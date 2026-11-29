@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from findajob import restore_lock
 from findajob.onboarding import is_complete
+from findajob.web.auth import refresh_auth_from_state
 from findajob.web.restore import MAX_UPLOAD_BYTES, RestoreResult, restore_from_tarball, validate_tarball
 
 router = APIRouter(prefix="/onboarding/restore", tags=["onboarding"])
@@ -191,5 +192,7 @@ async def post_restore(
 
     if hasattr(request.app.state, "onboarding_complete"):
         request.app.state.onboarding_complete = True
+    # The archive may carry a data/.env with a sign-in pair; enforce it now.
+    refresh_auth_from_state(request.app.state, base)
 
     return RedirectResponse("/board/dashboard", status_code=303)

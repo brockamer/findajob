@@ -4,6 +4,8 @@ By default findajob has no authentication. That is fine when access is restricte
 
 The pair can be set in two places. You can put it in `compose.yaml` and restart (see [Setup](#setup)), or enter it at `/onboarding/` in the browser (see [Setting the pair at `/onboarding/`](#setting-the-pair-at-onboarding)). The second way writes it to `state/data/.env`. Rotation and Disabling must change the place the pair actually lives.
 
+The web process reads the pair when it starts. A complete pair in `state/data/.env` is used first; otherwise a complete pair in the container environment is used. Each place is read whole, so a username from one place is never paired with a password from the other. `python -m findajob.web.verify_auth` reads the pair the same way.
+
 ## Threat model
 
 This is **shared-secret authentication**, not an identity system. It defends against:
@@ -80,7 +82,9 @@ The middleware sits inside the findajob FastAPI app. There is no separate auth L
 
 While no pair is set, `/onboarding/` shows a form for a username and a password. It also asks for a one-time setup token, which the container writes to its log at start-up (`docker logs <container-name> 2>&1 | grep FINDAJOB_SETUP_TOKEN`). The token stops anyone who finds the URL first from setting the password.
 
-On save, findajob writes both values to `state/data/.env` and turns the gate on at once. Then do steps 4–6 above. The form is not shown again once a pair is set.
+On save, findajob writes both values to `state/data/.env` and turns the gate on at once. Then do steps 4–6 above. The form is not shown again once a pair is set. A username or password cannot start or end with a quote mark, because readers of `state/data/.env` strip surrounding quotes.
+
+If `state/data/.env` exists but cannot be read, and the container environment holds no pair, every request except the [allowlisted paths](#allowlist) gets `503`. The container log names the file. Make it readable, then restart the container.
 
 ## Allowlist
 
@@ -96,7 +100,7 @@ Every other path requires the credential.
 
 To rotate the credential:
 
-1. Change `FINDAJOB_AUTH_PASS` where the pair lives: under `environment:` in `compose.yaml`, or in `state/data/.env` if it was set at `/onboarding/`. If it is in both, change both. A value under `environment:` overrides the same variable from `env_file:`.
+1. Change `FINDAJOB_AUTH_PASS` where the pair lives: under `environment:` in `compose.yaml`, or in `state/data/.env` if it was set at `/onboarding/`. If it is in both, change both. The web process uses the pair in `state/data/.env` when that file holds both values, even if `environment:` sets a different pair.
 2. `docker compose up -d` — the container restarts with the new credential.
 3. Share the new credential out-of-band with anyone who needs access.
 
