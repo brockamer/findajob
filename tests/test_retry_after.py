@@ -31,6 +31,10 @@ def test_value_is_capped() -> None:
     assert retry_after_seconds({"Retry-After": "9999"}, cap=5) == 5
 
 
+def test_huge_digit_string_is_capped_not_raised() -> None:
+    assert retry_after_seconds({"Retry-After": "9" * 5000}) == 60
+
+
 def test_http_date_gives_a_sane_wait() -> None:
     when = datetime.now(UTC) + timedelta(seconds=30)
     wait = retry_after_seconds({"Retry-After": format_datetime(when, usegmt=True)})

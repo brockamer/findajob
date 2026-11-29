@@ -223,6 +223,7 @@ def main(gmail_since_days: int | None = None):
                 log_event(
                     "adapter_failed",
                     adapter=adapter.name,
+                    phase="fetch",
                     error_type=type(exc).__name__,
                     error=str(exc)[:500],
                     attempt=attempt,
@@ -231,12 +232,15 @@ def main(gmail_since_days: int | None = None):
             raw_jobs.extend(rows)
             adapter_counts[adapter.name] = len(rows)
 
+        # Only add the key when a source failed. health_check counts any
+        # event with a key named exactly "failed" as an error event.
+        fetched_extra: dict[str, object] = {"failed_adapters": failed_adapters} if failed_adapters else {}
         log_event(
             "jobs_fetched",
             count=len(raw_jobs),
             adapters=adapter_counts,
-            failed=failed_adapters,
             attempt=attempt,
+            **fetched_extra,
         )
 
         if raw_jobs or attempt == MAX_FETCH_ATTEMPTS:

@@ -129,8 +129,21 @@ def iter_configured_adapters() -> Iterator[JobSourceAdapter]:
     for cls in REGISTERED_ADAPTERS:
         if cls.name not in active_names:
             continue
-        instance = cls()
-        if not instance.is_configured():
+        # A source whose setup raises (unreadable config file, bad env value)
+        # is skipped like a failed fetch, so later sources still run (#1140).
+        try:
+            instance = cls()
+            configured = instance.is_configured()
+        except Exception as exc:
+            log_event(
+                "adapter_failed",
+                adapter=cls.name,
+                phase="setup",
+                error_type=type(exc).__name__,
+                error=str(exc)[:500],
+            )
+            continue
+        if not configured:
             log_event("adapter_not_configured", adapter=cls.name)
             continue
         yield instance

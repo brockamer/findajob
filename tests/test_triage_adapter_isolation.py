@@ -34,7 +34,8 @@ class _WorkingAdapter:
         ]
 
 
-def test_failing_adapter_is_logged_and_the_run_continues(tmp_path: Path, monkeypatch) -> None:
+def _run_triage(tmp_path: Path, monkeypatch, adapters: list) -> list[tuple[str, dict]]:
+    """Run orchestrator.main() against ``adapters``; return the events it logged."""
     from findajob.triage import orchestrator
 
     db = tmp_path / "pipeline.db"
@@ -54,14 +55,19 @@ def test_failing_adapter_is_logged_and_the_run_continues(tmp_path: Path, monkeyp
     monkeypatch.setattr(orchestrator, "BASE", str(tmp_path))
     monkeypatch.setattr(orchestrator, "DB_PATH", str(db))
     monkeypatch.setattr(orchestrator, "PROFILE_PATH", str(profile))
-    monkeypatch.setattr(orchestrator, "iter_configured_adapters", lambda: iter([_BrokenAdapter(), _WorkingAdapter()]))
+    monkeypatch.setattr(orchestrator, "iter_configured_adapters", lambda: iter(adapters))
     monkeypatch.setattr(orchestrator, "fetch_jd", lambda job: "A usable job description. " * 10)
     monkeypatch.setattr(orchestrator, "find_contacts", lambda company: [])
     monkeypatch.setattr(orchestrator, "log_event", _capture)
 
     orchestrator.main()
+    return events
 
-    conn = sqlite3.connect(db)
+
+def test_failing_adapter_is_logged_and_the_run_continues(tmp_path: Path, monkeypatch) -> None:
+    events = _run_triage(tmp_path, monkeypatch, [_BrokenAdapter(), _WorkingAdapter()])
+
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
     rows = conn.execute("SELECT title, company FROM jobs").fetchall()
     conn.close()
     assert rows == [("Software Engineer", "Acme")]
@@ -70,7 +76,57 @@ def test_failing_adapter_is_logged_and_the_run_continues(tmp_path: Path, monkeyp
     assert len(failed) == 1
     assert failed[0]["adapter"] == "broken"
     assert failed[0]["error_type"] == "ValueError"
+    assert failed[0]["phase"] == "fetch"
 
     fetched = [kw for name, kw in events if name == "jobs_fetched"]
     assert fetched[0]["adapters"] == {"working": 1}
-    assert fetched[0]["failed"] == ["broken"]
+    assert fetched[0]["failed_adapters"] == ["broken"]
+
+
+def test_clean_run_jobs_fetched_is_not_a_health_check_error(tmp_path: Path, monkeypatch) -> None:
+    """health_check (notifications/health_check.py) counts any event with a key
+    named "error", "exception" or "failed" as an error event, so a run with no
+    failed source must emit a jobs_fetched event without such a key."""
+    from findajob.notifications import health_check
+
+    events = _run_triage(tmp_path, monkeypatch, [_WorkingAdapter()])
+    fetched = [{"event": name, **kw} for name, kw in events if name == "jobs_fetched"]
+    assert len(fetched) == 1
+    assert not any(k in fetched[0] for k in ("error", "exception", "failed", "failed_adapters"))
+    assert health_check._extract_source_counts(fetched[0]) == {"working": 1}
+
+
+def test_adapter_that_raises_during_setup_is_skipped(monkeypatch) -> None:
+    from findajob.fetchers.adapters import registry
+
+    class _SetupFails:
+        name = "setup-fails"
+
+        def __init__(self) -> None:
+            raise PermissionError("feed_urls.txt: permission denied")
+
+    class _Fine:
+        name = "fine"
+
+        def is_configured(self) -> bool:
+            return True
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(registry, "REGISTERED_ADAPTERS", (_SetupFails, _Fine))
+    monkeypatch.setattr(registry, "_read_active_sources", lambda: ["setup-fails", "fine"])
+    monkeypatch.setattr(registry, "log_event", lambda name, **kw: events.append((name, kw)))
+
+    names = [a.name for a in registry.iter_configured_adapters()]
+
+    assert names == ["fine"]
+    assert events == [
+        (
+            "adapter_failed",
+            {
+                "adapter": "setup-fails",
+                "phase": "setup",
+                "error_type": "PermissionError",
+                "error": "feed_urls.txt: permission denied",
+            },
+        )
+    ]

@@ -25,7 +25,9 @@ def retry_after_seconds(headers: Mapping[str, str], *, default: int = 10, cap: i
     """
     raw = (headers.get("Retry-After") or "").strip()
     if _DELAY_SECONDS.fullmatch(raw):
-        return min(int(raw), cap)
+        # Past 9 digits the wait is over the cap anyway, and int() on a
+        # string over 4300 digits raises ValueError on Python 3.11+.
+        return cap if len(raw) > 9 else min(int(raw), cap)
     if raw:
         try:
             when = parsedate_to_datetime(raw)
