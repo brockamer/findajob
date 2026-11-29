@@ -269,11 +269,59 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 
+# Every copied column of a rebuilt table gets a distinct, non-default, non-NULL
+# value, so a rebuild that swaps or drops two columns changes a seeded row.
+_JOB_SEED: dict[str, object] = {
+    "id": "job-seed-1",
+    "fingerprint": "fp-seed-1",
+    "loose_fingerprint": "loose-fp-seed-1",
+    "url": "https://example.test/1",
+    "title": "Seed Title",
+    "company": "Seed Co",
+    "location": "Seed City",
+    "source": "seed-source",
+    "raw_jd_text": "seed raw jd text",
+    "relevance_score": 7,
+    "interview_likelihood": 6,
+    "strengths_alignment": "seed strengths",
+    "industry_sector": "seed sector",
+    "comp_estimate": "seed comp",
+    "ai_notes": "seed ai notes",
+    "score_status": "scored",
+    "score_flag_reason": "seed flag reason",
+    "remote_status": "Hybrid",
+    "known_contacts": "seed contacts",
+    "stage": "applied",
+    "stage_updated": "2026-03-04 05:06:07",
+    "status": "interviewing",
+    "apply_flag": 2,
+    "reject_reason": "seed reject reason",
+    "prep_folder_path": "seed/prep/folder",
+    "fit_score": 0.75,
+    "probability_score": 0.25,
+    "user_notes": "seed user notes",
+    "created_at": "2026-01-02 03:04:05",
+    "updated_at": "2026-02-03 04:05:06",
+    "dupe_of": "seed-dupe-of",
+    "synthetic": 1,
+    "speculative_briefing_folder": "seed/briefing/folder",
+    "company_tier": "target",
+    "scored_by": "model-x",
+    # Drift columns the rebuild drops; they exist on some shapes.
+    "gdrive_folder_url": "https://example.test/gdrive",
+    "network_depth": 3,
+    "company_signal": "seed signal",
+    "feedback_version": "seed-fv",
+}
+
+
 def seed_rows(conn: sqlite3.Connection, stamp: int) -> None:
     """Insert rows that are valid for a database stamped at ``stamp``.
 
-    - ``jobs``: one row always; ``company_tier``/``scored_by`` set when
-      ``stamp`` >= 7 (0007 added them).
+    Every column the table has at that stamp gets a distinct, non-default,
+    non-NULL value (see ``_JOB_SEED`` and the literals below).
+
+    - ``jobs``: one row, ``job-seed-1``, with every column present on the shape.
     - ``background_tasks`` ids 1-3 with id 3 deleted when ``stamp`` >= 2, so
       ``sqlite_sequence`` holds 3 while ``max(id)`` is 2.
     - ``notes_history`` ids 1-3 with id 3 deleted, when ``stamp`` >= 4.
@@ -282,26 +330,33 @@ def seed_rows(conn: sqlite3.Connection, stamp: int) -> None:
     The foreign-key pragma stays off, so a dangling ``notes_history`` reference
     does not block the inserts.
     """
-    conn.execute(
-        "INSERT INTO jobs (id, fingerprint, url, title, company, source) "
-        "VALUES ('job-seed-1', 'fp-seed-1', 'https://example.test/1', 'Seed Title', 'Seed Co', 'test')"
-    )
-    if stamp >= 7:
-        conn.execute("UPDATE jobs SET company_tier='target', scored_by='model-x' WHERE id='job-seed-1'")
+    present = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+    values = {col: val for col, val in _JOB_SEED.items() if col in present}
+    names = ", ".join(values)
+    marks = ", ".join("?" for _ in values)
+    conn.execute(f"INSERT INTO jobs ({names}) VALUES ({marks})", tuple(values.values()))
     if stamp >= 2:
-        for n in (1, 2, 3):
+        for n, kind, status, err in (
+            (1, "prep", "succeeded", "bg error one"),
+            (2, "interview_prep", "failed", "bg error two"),
+            (3, "prep", "running", "bg error three"),
+        ):
             conn.execute(
-                "INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep', 'succeeded')",
-                (f"job-seed-{n}",),
+                "INSERT INTO background_tasks (job_id, kind, started_at, finished_at, status, error_message, pid) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (f"job-seed-{n}", kind, f"2026-04-0{n} 01:02:03", f"2026-05-0{n} 04:05:06", status, err, 1000 + n),
             )
         conn.execute("DELETE FROM background_tasks WHERE id = 3")
     if stamp >= 4:
         for n in (1, 2, 3):
             conn.execute(
-                "INSERT INTO notes_history (job_id, notes) VALUES ('job-seed-1', ?)",
-                (f"note {n}",),
+                "INSERT INTO notes_history (job_id, notes, updated_at, author) VALUES ('job-seed-1', ?, ?, ?)",
+                (f"note {n}", f"2026-06-0{n} 07:08:09", f"seed-author-{n}"),
             )
         conn.execute("DELETE FROM notes_history WHERE id = 3")
     if stamp >= 13:
-        conn.execute("INSERT INTO view_prefs (tab, query_string, cols_ordered) VALUES ('applied', 'sort=title', 1)")
+        conn.execute(
+            "INSERT INTO view_prefs (tab, query_string, updated_at, cols_ordered) "
+            "VALUES ('applied', 'sort=title', '2026-07-08 09:10:11', 1)"
+        )
     conn.commit()
