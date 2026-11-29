@@ -14,13 +14,7 @@ along with its sentinel-file concurrency control — replaced by the
 
 from __future__ import annotations
 
-import importlib
-import sys
-
-
-def _reimport(name: str):
-    sys.modules.pop(name, None)
-    return importlib.import_module(name)
+from tests._reimport import reimport
 
 
 def test_orchestrator_loads_without_env_read(monkeypatch):
@@ -31,7 +25,7 @@ def test_orchestrator_loads_without_env_read(monkeypatch):
 
     monkeypatch.setattr(findajob.paths, "load_env", lambda *a, **kw: calls.append(("load_env", a, kw)) or {})
 
-    _reimport("findajob.interview.orchestrator")
+    reimport(monkeypatch, "findajob.interview.orchestrator")
 
     assert calls == [], f"importing findajob.interview.orchestrator called load_env() {len(calls)} time(s); expected 0"
 

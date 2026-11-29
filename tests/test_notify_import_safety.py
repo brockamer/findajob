@@ -16,26 +16,11 @@ ntfy POSTs.
 
 from __future__ import annotations
 
-import importlib
 import sys
 
 import pytest
 
-
-def _reimport(monkeypatch, name: str):
-    """Force a fresh import so module-level code runs under our spies.
-
-    Both changes go through ``monkeypatch``, so the original module is back in
-    ``sys.modules`` and on its parent package after the test. Without that,
-    later tests patch the fresh module while code that imported names from
-    the original keeps calling it, unpatched (the conftest ntfy guard among
-    them).
-    """
-    parent, _, child = name.rpartition(".")
-    if parent and parent in sys.modules and hasattr(sys.modules[parent], child):
-        monkeypatch.setattr(sys.modules[parent], child, getattr(sys.modules[parent], child))
-    monkeypatch.delitem(sys.modules, name, raising=False)
-    return importlib.import_module(name)
+from tests._reimport import reimport
 
 
 def test_reimport_restores_the_original_module():
@@ -49,7 +34,7 @@ def test_reimport_restores_the_original_module():
     from findajob.notifications import ntfy as original
 
     with pytest.MonkeyPatch.context() as mp:
-        fresh = _reimport(mp, "findajob.notifications.ntfy")
+        fresh = reimport(mp, "findajob.notifications.ntfy")
         assert fresh is not original
 
     assert sys.modules["findajob.notifications.ntfy"] is original
@@ -69,7 +54,7 @@ def test_ntfy_module_loads_without_env_read(monkeypatch):
 
     monkeypatch.setattr(findajob.paths, "load_env", lambda *a, **kw: calls.append(("load_env", a, kw)) or {})
 
-    _reimport(monkeypatch, "findajob.notifications.ntfy")
+    reimport(monkeypatch, "findajob.notifications.ntfy")
 
     assert calls == [], (
         f"Importing findajob.notifications.ntfy called load_env() {len(calls)} time(s); "
@@ -110,7 +95,7 @@ def test_each_command_module_loads_without_db_or_ntfy(monkeypatch):
         "findajob.notifications.health_check",
         "findajob.notifications.send_raw",
     ):
-        _reimport(monkeypatch, module_name)
+        reimport(monkeypatch, module_name)
 
 
 def test_cli_dispatch_table_is_complete():

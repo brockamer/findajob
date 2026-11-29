@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import signal
 
+from tests._reimport import reimport
+
 
 def test_signal_handler_not_installed_at_import(monkeypatch):
     """Importing `findajob.triage.orchestrator` must NOT install a SIGTERM handler.
@@ -37,11 +39,7 @@ def test_signal_handler_not_installed_at_import(monkeypatch):
     monkeypatch.setattr(signal, "signal", _spy)
 
     # Force a fresh import so the module-level code runs under the spy.
-    import importlib
-    import sys
-
-    sys.modules.pop("findajob.triage.orchestrator", None)
-    importlib.import_module("findajob.triage.orchestrator")
+    reimport(monkeypatch, "findajob.triage.orchestrator")
 
     sigterm_handlers = [h for sig, h in installed_handlers if sig == signal.SIGTERM]
     assert sigterm_handlers == [], (
