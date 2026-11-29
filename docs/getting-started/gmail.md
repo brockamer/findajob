@@ -21,37 +21,48 @@ test mechanic are identical.
 
 > ⓘ **What findajob does — and doesn't do — with your Gmail.**
 
-findajob reads job-alert emails from senders you list (LinkedIn by
-default) so it can score them and surface them on your board. It
-**does not** read other mail, send mail, modify labels, or move
-messages. Your app password is stored only on the findajob instance you
-use; the findajob project never receives it. If someone else operates
-that instance for you, the password is stored on their server and they
-are able to read it.
+findajob reads your Gmail inbox for two purposes. It reads job-alert
+emails from senders you list (LinkedIn by default) so it can score them
+and surface them on your board. Every 30 minutes by default it also looks for rejection emails: it reads mail from a built-in list of hiring-system and employer senders, and mail from any sender that contains one of a few fixed rejection phrases. For each rejection it finds, it keeps the sender, subject, date, a short excerpt, and the company and role it names, for you to review. From job alerts it keeps each job's title, company and link, and the job goes to the AI model that scores it. It **does not** send mail, modify labels, or move messages. Your
+app password is stored only on the findajob instance you use; the
+findajob project never receives it. If someone else operates that
+instance for you, the password and what findajob keeps from your mail are stored on their server, and they are able to read both.
 
 findajob is open source. You can audit the exact code that touches
 your mailbox before granting access:
 
 - [`src/findajob/gmail_imap.py`](https://github.com/brockamer/findajob/blob/main/src/findajob/gmail_imap.py) — IMAP client
 - [`src/findajob/fetchers/adapters/gmail.py:GmailLinkedInAdapter`](https://github.com/brockamer/findajob/blob/main/src/findajob/fetchers/adapters/gmail.py)
+- [`scripts/detect_rejections.py`](https://github.com/brockamer/findajob/blob/main/scripts/detect_rejections.py) — rejection reader
+- [`src/findajob/rejection_detector/classifier.py`](https://github.com/brockamer/findajob/blob/main/src/findajob/rejection_detector/classifier.py) — rejection classifier
 
 <details markdown="1">
 <summary>Show full disclosure</summary>
 
 ### 1. Exact scope (what we touch)
 
-- IMAP `LOGIN` to `imap.gmail.com:993`
-- IMAP `SEARCH (FROM "<sender>")` for each allowlisted sender, with `UID > <last seen>`
-- IMAP `FETCH (BODY.PEEK[])` of message bodies
-- IMAP `LOGOUT`
+Both readers open INBOX read-only (IMAP `LOGIN` to `imap.gmail.com:993`, then `SELECT INBOX` read-only), fetch with `FETCH (BODY.PEEK[])` so nothing is marked as read, and `LOGOUT`.
 
-That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEND`, no folder traversal beyond INBOX.
+Job-alert reader (when the job search runs):
+
+- `SEARCH (UID <last seen + 1>:* FROM "<sender>")` for each sender you list.
+- On the first connection, or after Gmail resets the mailbox's message IDs, `SEARCH (SINCE <30 days ago> FROM "<sender>")` instead.
+
+Rejection reader (`scripts/detect_rejections.py`, every 30 minutes by default):
+
+- `SEARCH (UID <last seen + 1>:* FROM "<domain>")` for each built-in hiring-system domain (Greenhouse, Ashby, Lever, Workday, SmartRecruiters and a few employer domains). Whoever runs the instance can add domains by editing `config/gmail.json`; nobody can remove the built-in ones.
+- `SEARCH (UID <last seen + 1>:* BODY "<phrase>")` for each of 7 fixed rejection phrases, with no sender filter.
+- On its first run, and again after Gmail is disconnected and reconnected, both searches use `SINCE <30 days ago>` instead.
+
+Whoever runs the instance can also re-run either reader by hand over a longer window: the rejection reader up to 60 days back, the job-alert reader with no limit.
+
+That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEND`, no folder other than INBOX.
 
 ### 2. What we can't do
 
 - findajob has no SMTP code path. It cannot send mail.
 - findajob never calls `STORE`/`MOVE`/`EXPUNGE`. It cannot modify, label, or delete your messages.
-- findajob never reads outside your allowlisted senders. The `SEARCH FROM` filter is applied server-side by Gmail before anything is fetched.
+- findajob fetches only the mail the searches above match. Gmail runs each search on its own server before anything is fetched. The rejection-phrase search matches mail from any sender.
 
 ### 3. Where your credentials live
 
@@ -61,7 +72,7 @@ That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEN
 ### 4. How to revoke access
 
 - **At Google (instant, total revocation):** [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) — revoke the app password labeled `findajob-<your-handle>`.
-- **In findajob (instant, your copy only):** click *Disconnect Gmail integration* on `/config/gmail/`. Wipes both config files. Google-side app password remains valid until separately revoked there.
+- **In findajob (instant, your copy only):** click *Disconnect Gmail integration* on `/config/gmail/`. Wipes both config files. Rejection records and jobs already kept stay on the instance. Google-side app password remains valid until separately revoked there.
 - **Recommendation:** revoke at Google for any "I want this to stop now" scenario.
 
 </details>

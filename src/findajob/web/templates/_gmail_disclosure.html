@@ -6,13 +6,12 @@
     ⓘ&nbsp; What findajob does — and doesn't do — with your Gmail.
   </p>
   <p class="mt-2 text-sm text-slate-700">
-    findajob reads job-alert emails from senders you list (LinkedIn by
-    default) so it can score them and surface them on your board. It
-    <strong>does not</strong> read other mail, send mail, modify labels,
-    or move messages. Your app password is stored only on the findajob
-    instance you use; the findajob project never receives it. If someone
-    else operates that instance for you, the password is stored on their
-    server and they are able to read it.
+    findajob reads your Gmail inbox for two purposes. It reads job-alert
+    emails from senders you list (LinkedIn by default) so it can score
+    them and surface them on your board. Every 30 minutes by default it also looks for rejection emails: it reads mail from a built-in list of hiring-system and employer senders, and mail from any sender that contains one of a few fixed rejection phrases. For each rejection it finds, it keeps the sender, subject, date, a short excerpt, and the company and role it names, for you to review. From job alerts it keeps each job's title, company and link, and the job goes to the AI model that scores it. It <strong>does not</strong> send mail, modify labels, or move
+    messages. Your app password is stored only on the findajob instance
+    you use; the findajob project never receives it. If someone else
+    operates that instance for you, the password and what findajob keeps from your mail are stored on their server, and they are able to read both.
   </p>
   <p class="mt-2 text-sm text-slate-700">
     findajob is open source. You can audit the exact code that touches
@@ -31,6 +30,18 @@
          target="_blank" rel="noopener">
         src/findajob/fetchers/adapters/gmail.py:GmailLinkedInAdapter</a>
     </li>
+    <li>
+      <a class="text-blue-700 underline"
+         href="{{ github_blob_url('scripts/detect_rejections.py') }}"
+         target="_blank" rel="noopener">
+        scripts/detect_rejections.py</a> — rejection reader
+    </li>
+    <li>
+      <a class="text-blue-700 underline"
+         href="{{ github_blob_url('src/findajob/rejection_detector/classifier.py') }}"
+         target="_blank" rel="noopener">
+        src/findajob/rejection_detector/classifier.py</a> — rejection classifier
+    </li>
   </ul>
 
   <details class="mt-3">
@@ -40,17 +51,40 @@
     <div class="mt-3 space-y-3 text-sm text-slate-700">
       <div>
         <p class="font-semibold">1. Exact scope (what we touch)</p>
+        <p>
+          Both readers open INBOX read-only (IMAP <code>LOGIN</code> to
+          <code>imap.gmail.com:993</code>, then <code>SELECT INBOX</code>
+          read-only), fetch with <code>FETCH (BODY.PEEK[])</code> so nothing
+          is marked as read, and <code>LOGOUT</code>.
+        </p>
+        <p class="mt-2">Job-alert reader (when the job search runs):</p>
         <ul class="list-disc pl-6">
-          <li>IMAP <code>LOGIN</code> to <code>imap.gmail.com:993</code></li>
-          <li>IMAP <code>SEARCH (FROM "&lt;sender&gt;")</code> for each
-            allowlisted sender, with <code>UID &gt; &lt;last seen&gt;</code></li>
-          <li>IMAP <code>FETCH (BODY.PEEK[])</code> of message bodies</li>
-          <li>IMAP <code>LOGOUT</code></li>
+          <li><code>SEARCH (UID &lt;last seen + 1&gt;:* FROM "&lt;sender&gt;")</code>
+            for each sender you list.</li>
+          <li>On the first connection, or after Gmail resets the mailbox's
+            message IDs, <code>SEARCH (SINCE &lt;30 days ago&gt; FROM "&lt;sender&gt;")</code>
+            instead.</li>
         </ul>
+        <p class="mt-2">Rejection reader (<code>scripts/detect_rejections.py</code>, every 30 minutes by default):</p>
+        <ul class="list-disc pl-6">
+          <li><code>SEARCH (UID &lt;last seen + 1&gt;:* FROM "&lt;domain&gt;")</code>
+            for each built-in hiring-system domain (Greenhouse, Ashby, Lever,
+            Workday, SmartRecruiters and a few employer domains). Whoever runs the instance can add domains by editing <code>config/gmail.json</code>; nobody can remove the built-in ones.</li>
+          <li><code>SEARCH (UID &lt;last seen + 1&gt;:* BODY "&lt;phrase&gt;")</code>
+            for each of 7 fixed rejection phrases, with no sender filter.</li>
+          <li>On its first run, and again after Gmail is disconnected and
+            reconnected, both searches use <code>SINCE &lt;30 days ago&gt;</code>
+            instead.</li>
+        </ul>
+        <p class="mt-1">
+          Whoever runs the instance can also re-run either reader by hand
+          over a longer window: the rejection reader up to 60 days back, the
+          job-alert reader with no limit.
+        </p>
         <p class="mt-1">
           That is the entire wire protocol. No <code>STORE</code>, no
           <code>COPY</code>, no <code>EXPUNGE</code>, no <code>APPEND</code>,
-          no folder traversal beyond INBOX.
+          no folder other than INBOX.
         </p>
       </div>
 
@@ -60,9 +94,9 @@
           <li>findajob has no SMTP code path. It cannot send mail.</li>
           <li>findajob never calls <code>STORE</code>/<code>MOVE</code>/<code>EXPUNGE</code>.
             It cannot modify, label, or delete your messages.</li>
-          <li>findajob never reads outside your allowlisted senders. The
-            <code>SEARCH FROM</code> filter is applied server-side by Gmail
-            before anything is fetched.</li>
+          <li>findajob fetches only the mail the searches above match. Gmail
+            runs each search on its own server before anything is fetched.
+            The rejection-phrase search matches mail from any sender.</li>
         </ul>
       </div>
 
@@ -90,7 +124,7 @@
             → revoke the app password labeled <code>findajob-&lt;your-handle&gt;</code>.</li>
           <li><strong>In findajob (instant, your copy only):</strong>
             click <em>Disconnect Gmail integration</em> on
-            <code>/config/gmail/</code>. Wipes both config files.
+            <code>/config/gmail/</code>. Wipes both config files. Rejection records and jobs already kept stay on the instance.
             Google-side app password remains valid until separately
             revoked there.</li>
           <li><strong>Recommendation:</strong> revoke at Google for any "I
