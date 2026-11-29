@@ -92,8 +92,10 @@ once you close the dialog.
 (After your stack is deployed:) open `/config/gmail/` on your findajob
 stack. Paste your Gmail address and the 16-character app password.
 Click **Save**. Save runs the connection test, and within ~3 seconds
-the status pill should change to **● Authorized**. **Test connection**
-checks the saved credentials again later.
+a green "Connection authorized" message appears under the buttons and
+the status pill changes to **● Authorized**. A rejected app password or
+an unreachable Gmail shows a red or amber message in the same place.
+**Test connection** checks the saved credentials again later.
 
 Once saved, the app password is not shown on the page again, and the
 field stays blank. Leave it blank when you change other settings to

@@ -13,19 +13,6 @@
     {% include 'gmail_config/_validation_error.html' %}
   </div>
 
-  {% if status == 'login_failed' %}
-    <p class="mb-3 rounded bg-rose-50 p-2 text-sm text-rose-800">
-      App password rejected. Generate a new one at
-      <a class="font-medium underline" target="_blank" rel="noopener"
-         href="https://myaccount.google.com/apppasswords">myaccount.google.com/apppasswords</a>
-      and save again.
-    </p>
-  {% elif status == 'connection_error' %}
-    <p class="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-800">
-      Couldn't reach Gmail. Check your network and try again.
-    </p>
-  {% endif %}
-
   <form>
     <label class="mb-3 block">
       <span class="text-sm font-medium">Gmail address</span>
@@ -75,6 +62,25 @@
               class="rounded bg-slate-200 px-4 py-2 hover:bg-slate-300 disabled:cursor-not-allowed disabled:opacity-50">
         Test connection
       </button>
+    </div>
+    {# The Save / Test outcome sits beside the buttons, in the pill's colours (#1254). #}
+    <div id="gmail-config-outcome" role="status" aria-live="polite">
+      {% if status == 'authorized' %}
+        <p class="mt-3 rounded bg-emerald-100 p-2 text-sm text-emerald-800">
+          Gmail accepted the login. Connection authorized.
+        </p>
+      {% elif status == 'login_failed' %}
+        <p class="mt-3 rounded bg-rose-100 p-2 text-sm text-rose-800">
+          App password rejected. Generate a new one at
+          <a class="font-medium underline" target="_blank" rel="noopener"
+             href="https://myaccount.google.com/apppasswords">myaccount.google.com/apppasswords</a>
+          and save again.
+        </p>
+      {% elif status == 'connection_error' %}
+        <p class="mt-3 rounded bg-amber-100 p-2 text-sm text-amber-800">
+          Couldn't reach Gmail. Check your network and try again.
+        </p>
+      {% endif %}
     </div>
     <p class="mt-2 text-xs text-slate-600">
       Save runs the connection test when the address or app password changes.

@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+## [0.38.0] — 2026-11-29
+
+No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.
+
 ### Added
 
 - **`/materials/` now lists a "Briefing ready" group above "In flight"** — jobs at stage `briefing_ready`, plus `scored` jobs the decision-window reaper reset that still hold a saved briefing in their prep folder. Previously such a row showed up nowhere on the materials index until Phase B started; it now links straight to the folder page's Continue-prep decision (#1273).
@@ -21,6 +25,7 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ### Fixed
 
+- **The Gmail settings card now shows the result of Save and Test connection right under those buttons.** A green "connection authorized", red "app password rejected" or amber "couldn't reach Gmail" box appears beside the buttons, in the status label's colours, on `/config/gmail/` and on the onboarding Gmail step. The result used to show only in the small status label at the top of the card, where a user looking at the buttons missed it; that label stays (#1254).
 - **The pipeline log's "Filter by event" dropdown now lists every event name while a filter is active.** It used to shrink to the selected event, so switching to another event meant clearing the filter first. The "Started" message on `/tools/` now links to the full pipeline log and says "all events"; it used to open a view filtered to `cron_started`, where a user missed the events they were looking for (#1255).
 - **The target-role guard's "Not open to:" line stripper now recognizes a markdown bullet list item, and closing bold/italic emphasis landing before the colon instead of after it.** A `Not open to:` line written as `- Not open to: ...` or `Not open to**: ...` used to stay in the Target Role(s) text the guard checks, making a proposal matching only the rejected role look like a match on the candidate's own target role and vanish silently instead of queuing as pending (#1269, follow-up to #1264).
 - **LLM-response JSON extraction no longer truncates a bare payload that itself contains a bracket, or drops a fenced block followed by trailing prose.** A bare object or array containing a list value, or a string value with a `[`/`{` character, used to get cut at that inner bracket instead of its own opening one; a response whose fenced JSON block was followed by extra text used to be returned unparsed. Both now parse correctly (#1144).
@@ -1765,7 +1770,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.37.2...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/brockamer/findajob/releases/tag/v0.38.0
 [0.37.2]: https://github.com/brockamer/findajob/releases/tag/v0.37.2
 [0.37.1]: https://github.com/brockamer/findajob/releases/tag/v0.37.1
 [0.37.0]: https://github.com/brockamer/findajob/releases/tag/v0.37.0
