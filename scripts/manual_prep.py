@@ -68,11 +68,12 @@ def main():
     job_id = f"manual-{uuid.uuid4().hex[:8]}"
     now = datetime.now(UTC).isoformat()
 
-    # Insert into DB
+    # Insert into DB, already claimed: prep_application.py runs only on a
+    # prep_in_progress row (#1141), and its final write is guarded on it.
     conn = connect(DB_PATH, timeout=30)
     conn.execute(
         """INSERT INTO jobs (id, fingerprint, source, title, company, url, raw_jd_text, stage, created_at, updated_at)
-        VALUES (?, ?, 'manual', ?, ?, ?, ?, 'discovered', ?, ?)""",
+        VALUES (?, ?, 'manual', ?, ?, ?, ?, 'prep_in_progress', ?, ?)""",
         (job_id, hashlib.sha256(url.encode()).hexdigest()[:16], title, company, url, jd_text, now, now),
     )
     conn.commit()

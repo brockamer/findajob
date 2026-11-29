@@ -75,7 +75,7 @@ def _read_cmdline(pid: int) -> list[str]:
     return [arg.decode(errors="replace") for arg in raw.split(b"\0") if arg]
 
 
-def stop_prep_process(pid: int | None, job_id: str) -> bool:
+def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str) -> bool:
     """SIGTERM a stuck prep run's process group before its row is reset (#1141).
 
     The launcher starts prep with ``start_new_session=True``, so the recorded
@@ -84,8 +84,16 @@ def stop_prep_process(pid: int | None, job_id: str) -> bool:
     leader whose argv runs ``prep_application.py`` for this ``job_id``. A
     missing PID, a mismatch, or a process that exits first is skipped: the
     orchestrator's guarded final write still drops a late result.
+
+    The signal goes only while the row is still ``prep_in_progress``. A
+    ``--phase=all`` run records ``kind='prep'`` but runs Phase B with the row
+    at ``briefing_ready``; that run is past its Phase A and the reset below
+    leaves it alone, so it is not stopped either.
     """
     if not pid:
+        return False
+    row = conn.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if row is None or row[0] != "prep_in_progress":
         return False
     argv = _read_cmdline(pid)
     if not any(os.path.basename(arg) == PREP_SCRIPT_NAME for arg in argv) or job_id not in argv:
@@ -111,7 +119,7 @@ def reap_prep(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep", max_age_minutes=timeout)
     count = 0
     for row in stuck:
-        stop_prep_process(row["pid"], row["job_id"])
+        stop_prep_process(conn, row["pid"], row["job_id"])
         record_failed(
             conn,
             row["id"],
@@ -136,7 +144,7 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep_phase_b", max_age_minutes=timeout)
     count = 0
     for row in stuck:
-        stop_prep_process(row["pid"], row["job_id"])
+        stop_prep_process(conn, row["pid"], row["job_id"])
         record_failed(
             conn,
             row["id"],

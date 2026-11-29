@@ -797,3 +797,18 @@ def test_reap_prep_survives_a_process_that_exits_before_the_signal(db, monkeypat
 
     assert watchdog.reap_prep(db) == 1
     assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "scored"
+
+
+def test_reap_prep_leaves_a_phase_all_run_in_its_phase_b_running(db, monkeypatch):
+    """A ``--phase=all`` run records ``kind='prep'`` but its Phase B runs with
+    the row at ``briefing_ready``. The watchdog must not stop it."""
+    job_id = _insert_job(db, stage="briefing_ready")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    argv = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", job_id]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    watchdog.reap_prep(db)
+
+    assert signalled == []
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "briefing_ready"

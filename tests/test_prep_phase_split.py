@@ -1272,3 +1272,36 @@ def test_phase_b_refuses_an_unexpected_entry_stage(
 
     assert roles == []
     assert _read_job(db_path)["stage"] == stage
+
+
+def test_phase_b_failure_leaves_a_row_a_second_run_claimed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A ``--phase=all`` Phase B starts at ``briefing_ready``. If Continue prep
+    or Regenerate claims the row for a second run and this run then fails,
+    its reset must not knock the second run's ``prep_in_progress`` back."""
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    real_run = orch.subprocess.run
+
+    def _claimed_then_crash(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and len(cmd) > 1 and "find_contacts.py" in str(cmd[1]):
+            conn = sqlite3.connect(db_path)
+            conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
+            conn.commit()
+            conn.close()
+            raise subprocess.CalledProcessError(returncode=1, cmd=cmd)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(orch.subprocess, "run", _claimed_then_crash)
+    ntfy = _capture_ntfy(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert not any(t.startswith("Prep failed") for t in ntfy)

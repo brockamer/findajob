@@ -232,8 +232,10 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> bool:
     On any failure, resets stage to ``scored`` (same as the pre-split path).
 
     Returns True when the job ends at ``briefing_ready`` (a new briefing, or a
-    resumed one), False on an early return (duplicate skip, no JD, missing
-    candidate files, failed validation). ``--phase=all`` runs Phase B only on
+    resumed one), False on an early return (duplicate skip, a row not at
+    ``prep_in_progress``, no JD, missing candidate files, failed validation)
+    or when the guarded final write matched no row because the job moved
+    mid-run (#1141). ``--phase=all`` runs Phase B only on
     True, so an early return sends one notice, not a second
     "aborted_no_folder" one from Phase B (#1142).
     """
@@ -657,6 +659,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
     # ── Re-read state from DB ──
     conn = connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
+    entry_stage: str | None = None
     try:
         row = conn.execute(
             "SELECT raw_jd_text, stage, synthetic, prep_folder_path, fit_score, probability_score, "
@@ -697,7 +700,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
             log_event(
                 "prep_jd_unavailable", phase="b", company=company, title=title, job_id=job_id, jd_chars=len(jd_text)
             )
-            _handle_phase_b_failure(conn, job_id, company, title, "jd_unavailable")
+            _handle_phase_b_failure(conn, job_id, company, title, "jd_unavailable", expected_stage=entry_stage)
             raise SystemExit(1)
 
         # ── Re-read profile and master resume ──
@@ -942,7 +945,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
             )
             # Phase B validation failure: reset to briefing_ready (NOT scored).
             # Briefing + folder stay intact so operator can retry Phase B.
-            _handle_phase_b_failure(conn, job_id, company, title, "validation_failed")
+            _handle_phase_b_failure(conn, job_id, company, title, "validation_failed", expected_stage=entry_stage)
             return
 
         # ── Step 8: Update SQLite (stage = materials_drafted) ──
@@ -979,17 +982,24 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
         # #956: ceiling breach mid-Phase-B — reset to briefing_ready (NOT
         # scored), preserving the briefing folder so the operator can retry
         # Phase B without re-paying Phase A. Same recovery as a subprocess crash.
-        _handle_phase_b_failure(conn, job_id, company, title, "spend_ceiling")
+        _handle_phase_b_failure(conn, job_id, company, title, "spend_ceiling", expected_stage=entry_stage)
         raise SystemExit(1) from exc
     except sqlite3.OperationalError as exc:
         # #956: fail-closed ceiling-gate DB error mid-Phase-B — recover, don't crash.
-        _handle_phase_b_failure(conn, job_id, company, title, "db_error")
+        _handle_phase_b_failure(conn, job_id, company, title, "db_error", expected_stage=entry_stage)
         raise SystemExit(1) from exc
     except subprocess.CalledProcessError as exc:
         # Phase B subprocess failure: reset to briefing_ready (NOT scored).
         # Preserves the briefing folder so operator can retry without re-paying Phase A.
         cmd_name = exc.cmd[0] if isinstance(exc.cmd, list) and exc.cmd else str(exc.cmd)
-        _handle_phase_b_failure(conn, job_id, company, title, f"subprocess_failed:{os.path.basename(cmd_name)}")
+        _handle_phase_b_failure(
+            conn,
+            job_id,
+            company,
+            title,
+            f"subprocess_failed:{os.path.basename(cmd_name)}",
+            expected_stage=entry_stage,
+        )
         raise SystemExit(1) from exc
 
 
@@ -1023,8 +1033,15 @@ def _handle_phase_b_failure(
     company: str,
     title: str,
     reason: str,
+    expected_stage: str | None = None,
 ) -> None:
     """Roll Phase B back to ``briefing_ready``.
+
+    ``expected_stage`` is the stage Phase B read at entry (#1141). When it is
+    set, the reset runs only while the row is still at that stage: a row that
+    moved on (an operator reject or waitlist, or a second prep run that
+    claimed it) is left alone, with no ntfy. ``None`` (the entry read itself
+    failed) keeps the two-stage check below.
 
     Does NOT call ``_handle_prep_subprocess_failure`` (which resets to
     ``scored`` and rmtrees the folder). Phase B preserves the briefing
@@ -1051,6 +1068,8 @@ def _handle_phase_b_failure(
         old_stage = "unknown"
     if old_stage not in ("prep_in_progress", "briefing_ready"):
         return  # already advanced (or unreadable) — don't revert a completed prep or false-notify
+    if expected_stage is not None and old_stage != expected_stage:
+        return  # the row left the stage this run started from (#1141) — not this run's to reset
     now = datetime.now(UTC).isoformat()
     try:
         cur = conn.execute(
