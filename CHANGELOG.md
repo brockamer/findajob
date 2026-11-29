@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+## [0.38.1] — 2026-11-29
+
+No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.
+
 ### Security
 
 - **Restore from backup no longer holds up the web server, and refuses oversized archives.** The upload at `/onboarding/restore/` is read from the temporary file it was received into, not copied into memory, and the restore runs in a worker thread, so other pages and `/healthz` keep answering while it works. An archive that unpacks to more than 8 GiB, has more than 200,000 entries, or holds anything but files and directories is refused before anything is changed. Only one restore runs at a time; a second upload while one runs gets a "restore already in progress" message. The check that every archive path stays inside the restore directory now compares whole path components. A backup leaves out a restore's temporary working directories.
@@ -1789,7 +1793,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.38.1...HEAD
+[0.38.1]: https://github.com/brockamer/findajob/releases/tag/v0.38.1
 [0.38.0]: https://github.com/brockamer/findajob/releases/tag/v0.38.0
 [0.37.2]: https://github.com/brockamer/findajob/releases/tag/v0.37.2
 [0.37.1]: https://github.com/brockamer/findajob/releases/tag/v0.37.1
