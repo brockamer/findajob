@@ -67,7 +67,7 @@ Synthesized results:
 - **The spend gates use recorded spend.** `check_call_gate()` and `check_launch_gate()` sum `cost_log` (`src/findajob/spend_ceiling.py:1-23`, `:144`, `:168`). They do not price a model, so the live list cannot weaken them.
 - The prep projection is a non-blocking alert built from history medians (`src/findajob/prep/orchestrator.py:417-452`).
 - The cron-tile estimates are placeholders that return `"—"` (`src/findajob/web/cron_registry.py:45-50`).
-- **The rule the brief calls "Safety gates" is not in `AGENTS.md`.** A case-insensitive grep of `AGENTS.md`, `CONTRIBUTING.md` and `docs/architecture/` finds no such section. The fail-closed contract that does exist is in the `src/findajob/spend_ceiling.py` docstring at `:5-13`.
+- **The "Safety gates" rule named in the design request is not in `AGENTS.md`.** A case-insensitive grep of `AGENTS.md`, `CONTRIBUTING.md` and `docs/architecture/` finds no such section. The fail-closed contract that does exist is in the `src/findajob/spend_ceiling.py` docstring at `:5-13`.
 - **The hand-written rates have drifted.** On 2026-11-29 the live list disagreed with `config/model_pricing.yaml` for three models:
 
   | Model | Live list ($/M in, out) | `model_pricing.yaml` |
@@ -244,7 +244,7 @@ Each call resolves the model fresh. A save takes effect on the next LLM call in 
    - the smoke model from the resolver;
    - the test that fails on any model id in `src/`.
 
-Why the discoverer header moves to (a0), not (b): once overrides exist, a hard-coded header would be wrong. Why (a0) is split out: it touches 11 files of call-site plumbing, and mixing them into the feature PR would hide the cost-path changes under UI churn. The two-PR split in the brief also works if review bandwidth is short: fold (a0) into (a) as its first commits.
+Why the discoverer header moves to (a0), not (b): once overrides exist, a hard-coded header would be wrong. Why (a0) is split out: it touches 11 files of call-site plumbing, and mixing them into the feature PR would hide the cost-path changes under UI churn. The two-PR split proposed at session start also works if review bandwidth is short: fold (a0) into (a) as its first commits.
 
 ## Tasks
 
@@ -570,9 +570,9 @@ None of the three PRs gets the `migration-required` label. Each CHANGELOG entry 
 | Route tests reach the page and the save; route classified for the HTMX guard | 6 |
 | Docs and CHANGELOG | 3, 8, 13 |
 
-**Coverage map, brief item → section:**
+**Coverage map, design question → section:**
 
-| Brief item | Where |
+| Design question | Where |
 |---|---|
 | 1 (called = priced = logged, caching) | Findings "Where a role's model is read"; Tasks 1, 2, 7 |
 | 2 (TTS and smoke ids) | Tasks 10, 11; Open decisions 4, 5, 8 |
@@ -669,3 +669,128 @@ None of the three PRs gets the `migration-required` label. Each CHANGELOG entry 
 - src/findajob/web/routes/onboarding_interview.py
 - src/findajob/metrics/config_changes.py
 - src/findajob/llm/tts.py
+
+## Design review (Opus, 2026-11-29)
+
+The one design review that issue Decision 2 requires. The amendments are applied after the open decisions are answered.
+
+### Verdict
+Ship with amendments. The core mechanism holds up: the transport reports the id it sent, and every cost_log writer logs that id. Five gaps need fixing before code: id validation, the single config source, the provenance hash, stream plumbing and test isolation.
+
+### Findings
+
+1. **Important. Router, alias and variant ids pass the list filter, so "the id sent" stops naming "the model that ran".** I fetched the live list read-only on 2026-11-29: 475 models.
+   - `openrouter/free` is priced `0`, so it passes the plan's "≥ 0" rule. It routes to arbitrary free endpoints. Those may log prompts that carry the candidate profile and resume, so this is a privacy problem.
+   - There are 19 `~vendor/…-latest` aliases with real prices, including `~anthropic/claude-{opus,sonnet,haiku,fable}-latest`. They are moving targets.
+   - There are 96 `:batch` variants at half price. Whether they can be called through synchronous chat completions is unverified.
+   - `openrouter/auto` and its siblings are priced `-1`, so the current rule already drops them.
+   - The pin rule `api_id.startswith("anthropic/")` drops the pin for `~anthropic/…`, which silently loses cache hits.
+   - **Amendment:** at save, accept only concrete `^[a-z0-9-]+/[a-z0-9._-]+$` ids. Reject a leading `~`, the `openrouter/` vendor and any `:suffix`, or decide `:free`/`:batch` explicitly as an Open decision. Use the same parse for the pin's vendor test. Optionally record the response's `model` field in an event when it differs from the id sent.
+
+2. **Important. "The role" has two sources of truth after the change.**
+   - The transport reads the role file (system prompt, `max_tokens`, `temperature`) from import-time `_DEFAULT_ROLES_DIR = Path(BASE)/…` (`src/findajob/llm/openrouter.py:61`, `:247`, `:508`). `cost_tracking._ROLES_DIR` is also import-time (`src/findajob/cost_tracking.py:38`).
+   - The resolver would read `findajob.paths.BASE` at call time.
+   - The settings route writes under `request.app.state.base_root`. That defaults to `JSP_BASE` or `/app` (`src/findajob/web/app.py:156`), while `BASE` falls back to the repo when `JSP_BASE` is unset (`src/findajob/paths.py:49-51`). Docker sets `JSP_BASE=/app` (`Dockerfile:137`), so production agrees; local runs and tests do not.
+   - Task 7 monkeypatches `findajob.paths.BASE`. That moves the resolver but not the transport's role-file read. The test passes only because the copied role file is identical, so it cannot catch this split.
+   - **Amendment:** `complete()` and `complete_stream()` get one call-time `config_dir` (from `roles_dir.parent` when given, else the resolver's default) and read both the role file and the override from it. Delete the import-time role-dir constants. State that the page writes to the same directory the resolver reads, and assert it in Task 7.
+
+3. **Important. `record_lever()` must store `content_hash`, or the daily drift scan writes a second provenance row attributed to the wrong source.**
+   - `detect_and_record()` records any lever whose latest row hash differs (`src/findajob/metrics/config_changes.py:61-67`, `_latest_hash` at `:45-50`).
+   - Triage runs it daily as `changed_by="manual"`, "pre-triage drift scan" (`src/findajob/triage/orchestrator.py:277`).
+   - The only precedent for a focused writer, `filter_proposals.py:199` and `:274`, inserts no hash. Copying it would make every page save produce a follow-up "manual" row.
+   - **Amendment:** `record_lever` hashes the file just written and inserts it. Add a test that a page save followed by `detect_and_record()` adds no row.
+
+4. **Important. Test isolation is left as an "or" between two fixtures, and only one of them works.**
+   - Option "points the overrides path at a missing file" closes the leak.
+   - The alternative "monkeypatch the default `config_dir`" does not cover callers that pass the real repo roles dir. `tests/test_cost_tracking.py:92-95` passes `Path(BASE)/"config"/"roles"`, so the rule `config_dir = roles_dir.parent` would read the developer's real `config/model_overrides.yaml`.
+   - Task 5's replacement test (`test_every_shipped_role_default_is_in_the_fixture`) must use `default_model()`, not `role_model()`.
+   - **Amendment:** pick the override-path patch. Apply `roles_dir.parent` only when `roles_dir.name == "roles"`; otherwise use no overrides.
+
+5. **Important. The streaming plumbing is under-specified, and the plan's test lists miss the files that will break.**
+   - `complete_stream()` has no `model=` kwarg (`openrouter.py:436-448`), so "the `model=` kwarg … still wins" applies to `complete()` only.
+   - Stream failures after resolution are yielded as `StreamError` dicts, not raised (`:629-649`, `:740-750`). "Stream errors where an OpenRouterError is raised" covers only the pre-resolution config errors. Say so.
+   - `_record_turn_cost(conn, *, session_id, message, assistant_text, usage, generation_id)` never receives the finish chunk. It needs a `model` parameter at both call sites, the length branch (~`onboarding_interview.py:637`) and the success branch (~`:663`). Use `finish_chunk["model"]`, not `usage["model"]`.
+   - A required `StreamFinish.model` breaks the hand-built finish dicts in `tests/test_onboarding_interview_stream_route.py` and `tests/test_onboarding_interview_stream_partial.py`. The second file is not in Task 1 or Task 2.
+   - The `MagicMock` results in `tests/discoverer/test_runner.py:96` and `tests/test_scoring.py:180` would put a Mock into the JSON header and into `log_call`.
+   - **Amendment:** list these files in Task 2's verification, along with `tests/test_llm_role_runner.py`. The plan's `tests/test_role_runner*.py` glob misses it.
+
+6. **Minor (pre-existing, but this PR is the place to close it). A scorer call that writes no cost row at all.** `src/findajob/triage/null_score_retry.py:49` calls `score_job` and discards `_completion`, so the spend gate under-counts. Other pre-existing gaps of the same kind:
+   - the discoverer's `OpenRouterError` path writes no row (`discoverer/runner.py:215+`);
+   - `find_contacts`, `speculative` and `voice_processor` skip the row on empty text and on billed errors (`find_contacts.py:166-178`, `speculative/runner.py:186-194`, `voice_processor.py:118-129`);
+   - the non-stream onboarding length path drops a billed turn (`interview_runner.py:202-203`).
+
+   **Amendment:** add one `log_call` with `completion.model` in (a0), or file a follow-up. Do not claim "every writer" without one or the other.
+
+7. **Minor. The projection under-prices an overridden role, and Task 7's "Priced" check is form, not substance.** `_role_median` joins on the exact `(operation, model)` (`src/findajob/prep/cost_projection.py:74-83`). A newly chosen model has no history, so that role contributes nothing. `prep_cost_projection_high` then goes quiet right after a switch to a pricier model. **Amendment:** at minimum add `n_roles_without_history_for_model` to the event and document it. Better: for a cold model, price the role's historical token medians at the live list's rates.
+
+8. **Minor. A blocking fetch can stall the event loop.** uvicorn runs one process (`ops/entrypoint.sh:156`), and the precedent POST is `async def` (`settings_spend_ceiling.py:104`). A 10-second `fetch_models(fresh=True)` inside an async handler stalls `/healthz` and the onboarding SSE keepalives. **Amendment:** make the routes sync `def` (FastAPI's threadpool). Call `fetch_models` outside the `threading.Lock`, and take the lock only for the read-modify-write.
+
+9. **Minor. A delisted override silently breaks the scheduled run.** A 400 or 404 maps to `kind="upstream"` (`openrouter.py:870-874`), which is in `RETRY_KINDS` (`:59`), so each job retries three times and then lands in `manual_review`. Only the page shows "not in list". **Amendment:** emit a `model_unavailable` event, plus an ntfy at most once per role per day.
+
+10. **Minor. Per-call event spam.** `resolve()` reads the file on every call, so `model_override_ignored` and `model_overrides_unreadable` would fire on every scorer call (hundreds a day). Dedupe per process per file mtime.
+
+11. **Minor.** `e.model or role_model(role)` hides bugs. A billed error (`cost_usd is not None`) happens only after resolution, so `e.model` is always set there. Use `e.model` and emit an event if it is `None`, rather than silently re-reading the file.
+
+12. **Minor. Model names in prose that the plan does not list and the Task 12 regex will not catch:**
+    - `openrouter.py:177-180` ("Opus 4.7")
+    - `openrouter_smoke.py:21`
+    - `voice_processor.py:12` and `:104` ("Opus 5.5")
+    - `llm_parsing.py:23`
+    - `background_tasks.py:42`
+    - `web/templates/onboarding/index.html:86` ("Claude Sonnet 5.5"). This one is user-facing and goes stale after an override.
+
+    The plan's comment citation `speculative/runner.py:35` is actually `:36`.
+
+13. **Minor. Product warnings the page needs.**
+    - The four Perplexity roles (`company_discoverer`, `company_researcher`, `fit_analyst`, `candidate_led_briefing`) depend on built-in web search. Overriding one to a non-search model quietly produces research with no sources.
+    - The page's per-million-token prices omit `pricing.web_search` (Perplexity: 0.005 per request) and the long-context tier `pricing.overrides[min_prompt_tokens]` (88 models).
+
+    Show a note for each.
+
+14. **Minor. Docs and wording.**
+    - The CHANGELOG line "no … config … change" contradicts PR (b)'s reshaped `model_pricing.yaml`. Reword to "no operator step".
+    - Document in config-reference that rolling back to an image older than this feature silently ignores the overrides.
+    - The atomic temp file must be created in `config/` with a `.tmp` suffix so backups skip a leftover (`src/findajob/web/backup.py:39`).
+
+15. **Minor. Public-file hygiene.** No PII or topology found: I grepped for hosts, stack paths, names and employers. The plan does cite a private "brief" (lines 70, 573-585); reword those to cite the issue.
+
+### Citations checked
+- **Correct:**
+  - `openrouter.py:247-256` and `:508-516`, and the frontmatter reads.
+  - `model=` kwarg used only at `tests/test_llm_openrouter.py:139`.
+  - The `role_model` log sites: `role_runner:69`, `:103`; `find_contacts:184`; `speculative:200`; `voice_processor:138`; `discoverer:195`; header at `:178`.
+  - The caches: `onboarding_interview:67`, `:304`, `:431`; `rescore_all:31`, `:188`; `triage/orchestrator:159`, `:600`.
+  - The `scoring.py:236-246` synthesized result.
+  - 11 `CompletionResult(` constructions.
+  - The pin sites (all 10 plus `openrouter.py:301-302`; `scripts/diag/cache_control_spike.py` also pins, which is fine).
+- **Pricing:** no caller of `estimate_*` or `_rates` outside `tests/test_cost_tracking.py`. The spend gates sum `cost_log` and price nothing (`spend_ceiling.py:144-164`). The cron estimates return "—". No other SQL reader of `cost_log.model` exists in `src/` or `scripts/`. So the live list cannot weaken a gate.
+- **Backup, restore, image:**
+  - Backup tars all of `config/` (`backup.py:41`).
+  - Restore swaps `config/` wholesale (`restore.py:143`, `:322-340`), and `restore_lock` holds jobs off during the swap.
+  - `.dockerignore` has `config/*` with re-includes, and `!config/roles/` re-includes subdirectories.
+  - The entrypoint `cp -R` is at `:84-85`.
+- **Web and TTS:** HTMX `_guard + _htmx` at `routes/__init__.py:46-76`. `require_htmx` passes safe methods. The guard inventory is at `:144-152`. `config_files.py:79-91` matches direct children only. TTS rates at `:49-52`, cost at `:222`, log at `:311-323`. Smoke callers at `onboarding.py:326` and `injector.py:486`. `network_analyst` has no caller.
+- **Live list (fetched read-only):** `top_provider.max_completion_tokens` exists but can be `None`. The drift table is exact (0.26/0.38, 0.50/3.00, 2/8). Gemini TTS is absent from the list.
+- **Wrong or incomplete:**
+  - `speculative/runner.py:35` should be `:36`.
+  - The plan's log-site list misses `null_score_retry.py:49` (no row at all).
+  - The `tests/test_role_runner*.py` glob misses `test_llm_role_runner.py`.
+- **Could not verify:** OpenRouter's response to a mismatched pin; whether `:batch` ids can be called synchronously; that the CI image build carries `config/roles/podcast_formats/` (the `.dockerignore` rules suggest it does).
+
+### Open decisions
+1. Agree (a). Stopping the daily run is worse. Dedupe the event (Finding 10).
+2. Agree (a), provided the vendor test parses the id and alias ids are rejected (Finding 1). Keep (c) as the follow-up shape.
+3. Agree (c). The drift table shows the hand-written rows are already wrong.
+4. Agree (b). Gemini returns tokens, not cost, so the transport cannot carry it.
+5. Agree (a). A rename leaves a stale copy, because the entrypoint never deletes.
+6. Agree (a). Clear needs no validation.
+7. Agree (a). Each row logs what it called, and the projection is only an alert.
+8. Lean disagree: use the `job_scorer` shipped default (`default_model`), not the override. Key validity does not depend on the override, and a `max_tokens: 1` ping to a reasoning-model override can fail and wrongly report a bad key.
+9. Agree (a). The field can be `None` (confirmed in the live list).
+10. Agree with three PRs (see below).
+11. Agree (a). A raw edit skips validation.
+12. Agree (a). The operation names do not map one-to-one to roles.
+13. Agree (a). Every role enumerator globs direct children only.
+
+### PR split
+Agree with three PRs (a0 → a → b). (a0) is mechanical plumbing that makes called = logged true without any behaviour change, and it should also take Finding 5's test churn and the missing `null_score_retry` row.
