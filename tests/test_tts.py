@@ -212,6 +212,8 @@ class TestGenerateAudio:
         assert "key=" not in req.full_url
         assert "secret-test-key" not in req.full_url
         assert req.get_header("X-goog-api-key") == "secret-test-key"
+        # Not in req.headers, which a redirect copies to the next request.
+        assert "X-goog-api-key" not in req.headers
 
 
 class TestPcmToMp3:
