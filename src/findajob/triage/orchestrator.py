@@ -52,6 +52,26 @@ DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
 
 SCORE_WORKERS = 6  # concurrent LLM scoring threads
+DUPLICATE_FLUSH_BATCH = 100  # duplicate_groups rows written per commit (#1236)
+
+
+def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, str]]) -> None:
+    """Write buffered ``duplicate_groups`` rows in one transaction and commit.
+
+    The ingest loop buffers duplicates instead of writing one per iteration
+    with no commit: an implicit write transaction left open across a long
+    run of duplicates held the SQLite write lock past the web app's busy
+    timeout (#1236). ``duplicate_groups`` is a write-only log, so deferring
+    the rows changes no reader; a killed run loses at most one batch (100 rows).
+    """
+    if not pending:
+        return
+    conn.executemany(
+        "INSERT OR IGNORE INTO duplicate_groups (canonical_fingerprint, duplicate_job_id) VALUES (?, ?)",
+        pending,
+    )
+    conn.commit()
+    pending.clear()
 
 
 # ── Signal handler: log a termination event before exiting ───────────────────
@@ -243,6 +263,7 @@ def main(gmail_since_days: int | None = None):
     dupe_count = 0
     scored_count = 0
     noise_count = 0
+    pending_duplicates: list[tuple[str, str]] = []
 
     for job in raw_jobs:
         if not job.get("title") or not job.get("url"):
@@ -313,10 +334,10 @@ def main(gmail_since_days: int | None = None):
                     break
 
         if existing:
-            conn.execute(
-                "INSERT OR IGNORE INTO duplicate_groups (canonical_fingerprint, duplicate_job_id) VALUES (?, ?)",
-                (fp, job.get("url", "")),
-            )
+            # #1236: buffer, never leave a write open between iterations.
+            pending_duplicates.append((fp, job.get("url", "")))
+            if len(pending_duplicates) >= DUPLICATE_FLUSH_BATCH:
+                _flush_duplicate_groups(conn, pending_duplicates)
             dupe_count += 1
             continue
 
@@ -463,6 +484,8 @@ def main(gmail_since_days: int | None = None):
                     )
                     dupe_count += 1
                     break
+
+    _flush_duplicate_groups(conn, pending_duplicates)
 
     # ── Phase 2: Parallel scoring ──────────────────────────────────────────
     # Collect all enriched jobs (newly ingested + orphans from prior crashed runs)

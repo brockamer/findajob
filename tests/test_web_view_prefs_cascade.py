@@ -440,3 +440,78 @@ def test_update_flash_renders_and_preserves_persisted_view(
     assert "Update requested" in r.text
     # Saved filters untouched — not clobbered by the bare flash-view.
     assert _read_view_prefs(db, "dashboard") == "company=meta"
+
+
+# ── Locked database while saving a view (#1236) ─────────────────────────
+
+
+def _dashboard_parsed(params: dict[str, str]):
+    from findajob.web.filters import registry as filter_registry
+    from findajob.web.filters.url import parse_filter_params
+
+    return parse_filter_params(filter_registry.DASHBOARD_COLUMNS, params)
+
+
+def test_persist_view_skips_save_and_logs_when_database_is_locked(
+    client_and_db: tuple[TestClient, Path], monkeypatch
+) -> None:
+    from findajob.web.routes import board
+
+    _, db = client_and_db
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(board, "log_event", lambda event, **fields: events.append((event, fields)))
+
+    holder = sqlite3.connect(db, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        blocked = sqlite3.connect(db, timeout=0.05)
+        try:
+            board._persist_view(blocked, "dashboard", _dashboard_parsed({"company": "meta"}))
+            assert not blocked.in_transaction, "the failed save must be rolled back"
+        finally:
+            blocked.close()
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+    assert [e for e, _ in events] == ["view_prefs_save_skipped"]
+    assert events[0][1]["tab"] == "dashboard"
+    assert "locked" in events[0][1]["error"]
+    assert _read_view_prefs(db, "dashboard") is None
+
+
+def test_rows_get_renders_when_view_prefs_save_is_locked(client_and_db: tuple[TestClient, Path], monkeypatch) -> None:
+    from findajob.web.routes import board
+
+    client, db = client_and_db
+    events: list[str] = []
+    monkeypatch.setattr(board, "log_event", lambda event, **fields: events.append(event))
+
+    def _locked_save(conn, tab, qs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(view_prefs, "save", _locked_save)
+    r = client.get("/board/dashboard/rows?company=meta", headers={"HX-Request": "true"})
+
+    assert r.status_code == 200
+    assert "NPI PM" in r.text
+    assert "Staff Eng" not in r.text
+    assert events == ["view_prefs_save_skipped"]
+    assert _read_view_prefs(db, "dashboard") is None
+
+
+def test_persist_view_still_raises_other_database_errors(client_and_db: tuple[TestClient, Path], monkeypatch) -> None:
+    from findajob.web.routes import board
+
+    _, db = client_and_db
+
+    def _broken_save(conn, tab, qs):
+        raise sqlite3.OperationalError("no such table: view_prefs")
+
+    monkeypatch.setattr(view_prefs, "save", _broken_save)
+    conn = sqlite3.connect(db)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="no such table"):
+            board._persist_view(conn, "dashboard", _dashboard_parsed({"company": "meta"}))
+    finally:
+        conn.close()
