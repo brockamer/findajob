@@ -247,3 +247,13 @@ def test_non_ascii_credentials_return_401(auth_client: TestClient) -> None:
         "/", headers={"Authorization": "Basic " + base64.b64encode(raw).decode("ascii")}, follow_redirects=False
     )
     assert r.status_code == 401
+
+
+def test_startup_warns_when_username_contains_colon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("FINDAJOB_AUTH_USER", "team:ops")
+    monkeypatch.setenv("FINDAJOB_AUTH_PASS", "s3cret-token-xyz")
+    with caplog.at_level("WARNING", logger="findajob.web.auth"):
+        _make_app(tmp_path)
+    assert any("contains ':'" in r.getMessage() for r in caplog.records)

@@ -123,6 +123,11 @@ def install_basic_auth(
 
     if user and pw:
         logger.info("basic auth: ENABLED (FINDAJOB_AUTH_USER + FINDAJOB_AUTH_PASS both set)")
+        if ":" in user:
+            logger.warning(
+                "basic auth: FINDAJOB_AUTH_USER contains ':', which HTTP Basic Auth cannot carry; "
+                "no login can succeed until it is changed"
+            )
         return True
 
     # Middleware is fail-open below this point — generate a one-time setup

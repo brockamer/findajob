@@ -80,16 +80,6 @@ def main() -> int:
         )
         return 2
 
-    if ":" in user:
-        # Basic Auth sends "user:password" and the server splits at the first
-        # colon, so these credentials can never log in.
-        print(
-            "FAIL: FINDAJOB_AUTH_USER contains ':', which HTTP Basic Auth cannot carry; "
-            "no login can succeed. Set a username without ':'.",
-            file=sys.stderr,
-        )
-        return 4
-
     try:
         anon_code, anon_headers = _probe({})
     except Exception as exc:  # noqa: BLE001
@@ -104,6 +94,16 @@ def main() -> int:
             file=sys.stderr,
         )
         return 3
+
+    if ":" in user:
+        # Basic Auth sends "user:password" and the server splits at the first
+        # colon, so these credentials can never log in.
+        print(
+            "FAIL: FINDAJOB_AUTH_USER contains ':', which HTTP Basic Auth cannot carry; "
+            "no login can succeed. Set a username without ':'.",
+            file=sys.stderr,
+        )
+        return 4
 
     auth_header = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
     try:
