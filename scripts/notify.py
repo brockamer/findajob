@@ -19,6 +19,7 @@ import sys
 
 from findajob.audit import cron_event_span
 from findajob.notifications.cli import main as _inner_main
+from findajob.restore_lock import state_job
 
 # Map notify.py subcommand → cron slug declared in CRON_TILES + ops/scheduled-jobs.yaml.
 # Subcommands not in this map run without a cron span (send-raw / ad-hoc).
@@ -41,4 +42,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Hold off while a restore swaps state (findajob.restore_lock).
+    with state_job("notify"):
+        main()

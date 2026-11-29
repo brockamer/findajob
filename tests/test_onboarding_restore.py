@@ -329,8 +329,10 @@ class TestRestoreDoesNotBlockTheServer:
                 release.set()
                 worker.join(timeout=15)
 
-        assert second.status_code == 409
-        assert "already in progress" in second.text.lower()
+        # The gate middleware refuses it before routing: every request but
+        # /healthz gets 503 while a restore runs.
+        assert second.status_code == 503
+        assert "restore from backup is in progress" in second.text.lower()
         assert first.get("status") == 303
 
 

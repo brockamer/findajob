@@ -27,12 +27,29 @@ To restore onto an already-onboarded instance: navigate directly to
 `/onboarding/restore/`. The app will ask you to confirm the overwrite. The
 instance keeps its own API keys and sign-in.
 
-Limits: the restore page refuses a tarball larger than 512 MB once it has been
-received, and an archive that unpacks to more than 8 GiB of files or holds more
-than 200,000 entries. A backup holds only files and directories, so an archive
-with any other kind of entry is refused too. Refusals happen before anything is
-changed. Only one restore runs at a time. While it runs, the rest of the web UI
-keeps answering.
+Limits: the restore page refuses an upload larger than 512 MB while it is
+still being received. It stops an upload that stalls for 30 seconds or
+averages under 16 KiB/s after its first minute. It refuses an archive that
+unpacks to more than 8 GiB of files
+or holds more than 200,000 entries. A backup holds only files and directories,
+so an archive with any other kind of entry is refused too. An archive that is
+damaged or incomplete (a bad checksum, a broken entry, data after its end, or
+a backup cut off before its end) is refused rather than restored in part. Refusals happen before anything is
+changed. Only one restore upload runs at a time.
+
+While a restore runs, the instance holds still so nothing writes to the state
+it is replacing:
+
+- Every other page and request gets `503` ("A restore from backup is in
+  progress"); `/healthz` keeps answering. Reload the page when the restore is
+  done.
+- Scheduled jobs (triage, the watchdog, notifications, company discovery,
+  rejection detection) that come due skip that run and print a line to the
+  container log; the next scheduled run goes ahead as normal.
+- Before it changes anything, the restore waits up to 15 seconds for requests
+  already in progress to finish, and refuses to start while a scheduled job or
+  a prep run is still running. Either refusal leaves the instance unchanged:
+  close other findajob tabs, or wait for the job to finish, and upload again.
 
 ---
 
