@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Documentation
+
+- **`SECURITY.md` matches the repository** (#1101). Supported versions list the four image tags the release process publishes. The scope names both model call paths (`openrouter.complete` and `llm.tts`) and the cross-site request check and restore gate. The dependency bullet describes what Dependabot does (alerts for `uv.lock`, version-update PRs for GitHub Actions only), and the disclosure history lists the two published advisories. **No `migration-required`.**
+
 ### Fixed
 
 - **A dropped connection no longer loses an onboarding interview reply.** While the interviewer's reply streams, `/onboarding/interview/turn-stream` sends a keepalive line every 15 seconds, so a reverse proxy with a 60-second idle timeout no longer closes the connection while a long file is written. Each file the reply completes is saved at once. If the stream then stops (a dropped connection, an error, or the output-length limit), the completed files and the reply up to the last of them stay in the interview, the page says how many were saved, and sending "continue" gets the rest without repeating them. A reply stopped by the output-length limit now records its cost. Nothing to change on upgrade.
