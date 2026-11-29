@@ -1444,3 +1444,97 @@ def test_phase_a_with_its_own_running_task_still_lands(isolated_base, mocked_orc
 
     assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=task) is True
     assert _read_job(db_path)["stage"] == "briefing_ready"
+
+
+def test_phase_all_phase_b_write_is_dropped_after_flag_for_prep_resumes_the_briefing(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """While a ``--phase=all`` run is in Phase B (row at ``briefing_ready``),
+    Flag for Prep claims it, and the new run's Phase A resume writes
+    ``briefing_ready`` again. The stage matches the old run's guard, so only
+    the run token keeps its late ``materials_drafted`` write out."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task) is True
+    ntfy = _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            _claim_prep_slot(db_path)
+            _start_task(db_path)  # the newer run's task row
+            conn = sqlite3.connect(db_path)
+            conn.execute("UPDATE jobs SET stage='briefing_ready' WHERE id=?", (JOB_ID,))  # its Phase A resume
+            conn.commit()
+            conn.close()
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+    assert "materials_drafted" not in _stage_audit_targets(db_path)
+    assert not any(t.startswith("Drafts ready") for t in ntfy)
+
+
+def test_phase_all_phase_b_write_lands_after_the_watchdog_failed_its_task(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The watchdog fails a ``--phase=all`` run's task after 60 minutes but
+    leaves a run in Phase B alive. With no newer run, its result must land."""
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import record_failed
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task) is True
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            conn = sqlite3.connect(db_path)
+            record_failed(conn, old_task, "reaped")
+            conn.close()
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "materials_drafted"
+    assert _task_status(db_path, old_task) == "failed"
+
+
+def test_phase_b_alone_write_is_blocked_once_its_task_was_reaped(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """``--phase=b`` enters at ``prep_in_progress``: a reaped run's task is
+    ``failed``, so its late write is refused even before a newer task exists."""
+    import findajob.prep.orchestrator as orch
+    from findajob.actions import reset_prep_to_briefing_ready
+    from findajob.background_tasks import record_failed
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    _claim_prep_slot(db_path)  # the Continue-prep claim
+    old_task = _start_task(db_path, kind="prep_phase_b")
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            conn = sqlite3.connect(db_path)
+            record_failed(conn, old_task, "reaped")
+            reset_prep_to_briefing_ready(conn, JOB_ID, reason="watchdog")
+            conn.close()
+            _claim_prep_slot(db_path)  # a second Continue-prep, no task row yet
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert "materials_drafted" not in _stage_audit_targets(db_path)

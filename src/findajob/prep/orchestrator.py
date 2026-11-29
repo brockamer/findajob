@@ -964,12 +964,19 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         # Guarded on the stage Phase B saw at entry (#1141): prep_in_progress for
         # --phase=b, briefing_ready for --phase=all. Anything else means the
         # operator or the watchdog moved the row while the roles ran.
+        # Also guarded on the run token (#1319), in the same statement. Only a
+        # --phase=b run (entry prep_in_progress) must still be ``running``: the
+        # watchdog fails a --phase=all run's task at 60 minutes but leaves its
+        # Phase B alive, and that run keeps its result unless a newer run
+        # has claimed the job.
+        guard, guard_params = prep_run_guard(task_id, require_running=(entry_stage == "prep_in_progress"))
         cur = conn.execute(
             """
             UPDATE jobs SET stage='materials_drafted', stage_updated=?, updated_at=?
             WHERE id=? AND stage=?
-            """,
-            (now, now, job_id, old_stage),
+            """
+            + guard,
+            (now, now, job_id, old_stage, *guard_params),
         )
         conn.commit()
         if cur.rowcount == 0:
