@@ -103,7 +103,7 @@ def _unavailable_503() -> HTTPException:
 
 def _conn(request: Request) -> sqlite3.Connection:
     db_path: Path = request.app.state.db_path
-    conn = connect(db_path, timeout=30, check_same_thread=False)
+    conn = connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -803,7 +803,7 @@ def post_turn_stream(
     is opened so the client can handle them as normal HTTP failures.
     """
     db_path: Path = request.app.state.db_path
-    conn = connect(db_path, timeout=30, check_same_thread=False)
+    conn = connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
         sess = get_session(conn, session_id)
