@@ -40,7 +40,7 @@ Your complete, unabridged resume in Markdown. This is the source of truth for th
 
 The resume tailor selects and reorders content from this file — it doesn't add content that isn't here.
 
-Tailored resumes include your Education section whenever this file has one. To leave it off, say so in `profile.md` under `## Employer Formatting Rules` or `## Things to Avoid Mentioning`.
+Tailored resumes include your Education section whenever this file has one. To leave it off, say so in `profile.md` under `## Employer Formatting Rules` or `## Things to Avoid Mentioning`. When this file has no Education section, the tailored resume has none either: prep removes one the tailor adds and logs `resume_education_invented_removed`.
 
 **Material that must never go on a submitted resume** — peer quotes, for example — can stay in this file for the cover letter, outreach and interview prep. Mark its section: put the words "not for submitted resumes" in the section's heading or on the first line under it, for example:
 

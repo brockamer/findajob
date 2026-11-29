@@ -853,6 +853,40 @@ def test_clean_resume_logs_no_marked_content_event(
     assert "Fix before sending" not in _checklist_text(isolated_base)
 
 
+def _resume_text(base: Path) -> str:
+    folder = Path(_read_job(str(base / "data" / "pipeline.db"))["prep_folder_path"])
+    return next(p for p in folder.glob("* Resume - *.md") if " Resume Changes - " not in p.name).read_text()
+
+
+def test_invented_education_is_removed_and_logged(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """#1224 criterion 5: the master resume has no Education section, so one
+    in the tailored resume was invented and is removed before the file is written."""
+    invented = (
+        "# Resume\n\n## Summary\nHistory here.\n\n"
+        "## Education\n[MISSING: degree, institution, and year if applicable]\n\n"
+        "## Certifications\n- Forklift\n" + "x" * 600
+    )
+    _run_both_phases_recording(isolated_base, monkeypatch, tailor_output=invented)
+
+    resume = _resume_text(isolated_base)
+    assert "## Education" not in resume
+    assert "[MISSING: degree" not in resume
+    assert "## Certifications" in resume
+    events = [e for e in _events(isolate_event_log) if e.get("event") == "resume_education_invented_removed"]
+    assert len(events) == 1, events
+
+
+def test_education_from_master_is_kept(isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch) -> None:
+    master = "# Resume\n\nHistory here.\n\n## Education\nB.A., Example University\n"
+    tailored = "# Resume\n\n## Summary\nHistory here.\n\n## Education\nB.A., Example University\n" + "x" * 600
+    _run_both_phases_recording(isolated_base, monkeypatch, master=master, tailor_output=tailored)
+
+    assert "## Education\nB.A., Example University" in _resume_text(isolated_base)
+    assert not [e for e in _events(isolate_event_log) if e.get("event") == "resume_education_invented_removed"]
+
+
 def test_unrecognized_marker_is_logged(isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch) -> None:
     master = "# Resume\n\n## Experience\n- Ran the night shift.\n- This line is not for submitted resumes.\n"
     _run_both_phases_recording(isolated_base, monkeypatch, master=master)
