@@ -22,7 +22,7 @@ It does **not** defend against:
 - Anyone who is signed in. One pair is shared by everyone who signs in, and a signed-in request to `POST /onboarding/auth` replaces it at once.
 - Anything your reverse proxy + TLS layer don't already handle
 
-For real per-user identity (RBAC, 2FA, OIDC), a dedicated auth layer is needed. That is intentionally out of scope here — it is a separate, future change.
+For real per-user identity (RBAC, 2FA, OIDC), a dedicated auth layer is needed. Per-user identity is out of scope for findajob (see [`../status.md`](../status.md)).
 
 ## Topology
 

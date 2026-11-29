@@ -20,7 +20,7 @@ Pre-1.0 means active development.
 
 - **Cuts the noise so you can focus.** Every morning it pulls hundreds of fresh listings, scores each one against your background, and surfaces only the handful worth your attention. Most job tools track what you applied to; this one finds the few worth applying to.
 - **Writes the application for you to finish.** Flag a job and findajob researches the company and drafts a briefing; approve it and a second pass produces the full package — a tailored resume, a cover letter, and outreach drafts that name real contacts from your network.
-- **Learns from every rejection.** Each job that doesn't pan out gets tagged with a reason — *Skills Mismatch*, *Geography*, *Compensation* — and those reasons train the next day's scoring.
+- **Learns from every rejection.** Each job that doesn't pan out gets tagged with a reason — *Skills Mismatch*, *Geography*, *Compensation* — findajob feeds your own rejection reasons straight into how it scores each new job, with no approval step.
 - **Works for any field.** It works for a social worker, teacher, accountant, software engineer, or trades professional alike. Only your profile changes.
 
 Example: thirty days on one instance:
@@ -79,7 +79,7 @@ Once it's live, a one-time onboarding interview — a roughly hour-long chat ins
 
 ## For contributors
 
-findajob is a real, daily-driven system, and the codebase is a worked example of how a multi-stage LLM pipeline holds together in production.
+findajob runs in production on maintainer-run instances, and the codebase is a worked example of how a multi-stage LLM pipeline holds together in production.
 
 - **[Architecture](docs/architecture.md)** — system design, the prep pipeline's stage-by-stage data flow, and the per-stage model choices
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — dev setup, commit conventions, and the architectural invariants the code enforces
