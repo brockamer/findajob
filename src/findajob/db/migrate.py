@@ -37,7 +37,8 @@ every active deployment to the current minor; first boot under that
 image hits the heuristic exactly once, then ``_meta.schema_version=1``
 and all subsequent boots are no-ops.
 
-Migration files live in ``$BASE/migrations/{NNNN}_{slug}.sql``. Numbering
+Migration files live in ``{NNNN}_{slug}.sql`` under ``MIGRATIONS_DIR``, the
+``migrations/`` directory inside the installed ``findajob`` package. Numbering
 starts at 0001. The scheme is intentionally append-only: never rename or
 edit an applied migration; ship a new numbered file instead.
 
@@ -107,7 +108,7 @@ class AppliedMigration:
     name: str
     path: Path
     skipped: bool = False
-    """True when ``dry_run`` is set or the heuristic fast-pathed past this version."""
+    """True when ``dry_run`` is set: the migration was considered but not applied."""
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -232,6 +233,8 @@ def _refuse_needs_info_rows(conn: sqlite3.Connection) -> None:
     reaches the operator at boot (the container stops) and at an in-app restore
     (the restore rolls back).
     """
+    if "score_status" not in _columns(conn, "jobs"):
+        return  # no jobs table yet (a dry run on an empty DB): nothing to refuse
     count = conn.execute("SELECT COUNT(*) FROM jobs WHERE score_status='needs_info'").fetchone()[0]
     if count > 0:
         raise RuntimeError(
@@ -339,6 +342,8 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
         RuntimeError: ``PRAGMA foreign_keys`` could not be switched off
             before the apply pass, so a table rebuild would run with
             foreign keys enforced.
+            Also raised, in a dry run too, when a ``jobs`` row still has
+            ``score_status='needs_info'`` and version 17 is pending.
     """
     applied: list[AppliedMigration] = []
 
@@ -380,11 +385,12 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
         for version, slug, path in _list_migrations():
             if version <= current:
                 continue
+            # Read-only, so a dry run refuses exactly where the real run would.
+            if version == _JOBS_REBUILD_VERSION:
+                _refuse_needs_info_rows(conn)
             if dry_run:
                 applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=True))
                 continue
-            if version == _JOBS_REBUILD_VERSION:
-                _refuse_needs_info_rows(conn)
             sql = path.read_text(encoding="utf-8")
             # ``executescript`` issues an implicit COMMIT before running, so a
             # hand-rolled ``conn.execute("BEGIN")`` is committed away to nothing

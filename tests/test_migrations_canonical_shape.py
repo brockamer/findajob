@@ -499,6 +499,30 @@ def test_needs_info_rows_block_upgrade(tmp_path: Path) -> None:
     assert _rows(db, "SELECT name FROM sqlite_master WHERE name = 'jobs_new'") == []
 
 
+def test_dry_run_refuses_needs_info_rows_like_the_real_run(tmp_path: Path) -> None:
+    """A dry run reports the same refusal and changes nothing."""
+    db = _seeded_shape(tmp_path, "pre_m5_stamped_1", PRE_M5_STAMP)
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute("UPDATE jobs SET score_status='needs_info' WHERE id='job-seed-1'")
+        conn.commit()
+        with pytest.raises(RuntimeError, match=r"1 job.*needs_info.*before upgrading or restoring"):
+            apply_pending(conn, dry_run=True)
+    finally:
+        conn.close()
+    assert _rows(db, "SELECT value FROM _meta WHERE key='schema_version'") == [("1",)]
+
+
+def test_dry_run_on_a_clean_db_lists_the_jobs_rebuild(tmp_path: Path) -> None:
+    db = _seeded_shape(tmp_path, "pre_m5_stamped_1", PRE_M5_STAMP)
+    conn = sqlite3.connect(str(db))
+    try:
+        pending = apply_pending(conn, dry_run=True)
+    finally:
+        conn.close()
+    assert pending[-1].version == 17 and pending[-1].skipped
+
+
 def test_failed_jobs_rebuild_rolls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A statement that fails after the rebuild's own statements leaves ``jobs``,
     its indexes and the version exactly as they were."""
