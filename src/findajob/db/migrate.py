@@ -332,6 +332,9 @@ def _rebuild_table_with_indexes(
 
     legacy_cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
 
+    # Put the caller's setting back, never a blanket ON: ``apply_pending`` turns
+    # foreign keys off around its whole pass and restores them once, at the end.
+    fk_was_on = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
     conn.execute("PRAGMA foreign_keys=OFF")
     try:
         conn.execute("BEGIN")
@@ -372,7 +375,8 @@ def _rebuild_table_with_indexes(
             conn.rollback()
             raise
     finally:
-        conn.execute("PRAGMA foreign_keys=ON")
+        if fk_was_on:
+            conn.execute("PRAGMA foreign_keys=ON")
 
 
 def _relax_jobs_stage_check_if_needed(conn: sqlite3.Connection) -> None:
@@ -678,6 +682,9 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
         sqlite3.OperationalError: any error inside a migration's
             transaction; the migration's transaction is rolled back, no
             ``schema_version`` write occurs.
+        RuntimeError: ``PRAGMA foreign_keys`` could not be switched off
+            before the apply pass, so a table rebuild would run with
+            foreign keys enforced.
     """
     applied: list[AppliedMigration] = []
 
@@ -702,54 +709,71 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
             _write_schema_version(conn, current)
             conn.commit()
 
-    for version, slug, path in _list_migrations():
-        if version <= current:
-            continue
-        if dry_run:
-            applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=True))
-            continue
-        sql = path.read_text(encoding="utf-8")
-        # ``executescript`` issues an implicit COMMIT before running, so a
-        # hand-rolled ``conn.execute("BEGIN")`` is committed away to nothing
-        # and the statements then run in autocommit — a partial apply cannot
-        # be rolled back. The fix is to put transaction control *inside* the
-        # script ``executescript`` runs, where SQLite honors it. The
-        # ``schema_version`` stamp is folded into the same transaction so the
-        # version bump and the migration's statements commit (or roll back)
-        # as one unit — no window where the schema advanced but the version
-        # row didn't. On failure the transaction is left open; ``rollback``
-        # discards every statement, including the version stamp.
-        script = (
-            "BEGIN;\n"
-            f"{sql}\n"
-            "INSERT INTO _meta(key, value) "
-            f"VALUES('schema_version', '{int(version)}') "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value;\n"
-            "COMMIT;\n"
-        )
-        try:
-            conn.executescript(script)
-        except sqlite3.Error:
-            conn.rollback()
-            raise
-        applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=False))
-        current = version
-
-    # Constraint-only relaxations that can't bump schema_version (no new
-    # tables or columns to track). Each helper is idempotent — short-
-    # circuits on a no-op probe of the live schema. Hook order matters
-    # only when one helper depends on another; today they don't.
+    # Foreign keys must be OFF while a rebuild migration drops and renames
+    # tables, and a PRAGMA inside a migration's own BEGIN is silently ignored.
+    # So the runner switches them off here, outside any transaction, checks
+    # that the switch took, and puts the caller's setting back afterwards.
+    fk_was_on = False
     if not dry_run:
-        # Tightening helper runs first: its specific row-count guard
-        # must fire before any other helper triggers a generic rebuild
-        # that would surface a buried CHECK-violation IntegrityError.
-        _tighten_score_status_check_if_needed(conn)
-        _add_briefing_ready_stage_if_needed(conn)
-        _add_prep_phase_b_kind_if_needed(conn)
-        _add_podcast_kind_if_needed(conn)
-        _add_study_materials_kinds_if_needed(conn)
-        _add_withdrawn_fallback_stage_if_needed(conn)
-        _add_fallback_tab_to_view_prefs_if_needed(conn)
-        _clear_onboarding_keys_if_needed(conn)
+        fk_was_on = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+        conn.execute("PRAGMA foreign_keys=OFF")
+        if conn.execute("PRAGMA foreign_keys").fetchone()[0] != 0:
+            raise RuntimeError(
+                "could not switch PRAGMA foreign_keys off before applying migrations "
+                "(SQLite ignores the PRAGMA inside an open transaction); refusing to rebuild tables"
+            )
+    try:
+        for version, slug, path in _list_migrations():
+            if version <= current:
+                continue
+            if dry_run:
+                applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=True))
+                continue
+            sql = path.read_text(encoding="utf-8")
+            # ``executescript`` issues an implicit COMMIT before running, so a
+            # hand-rolled ``conn.execute("BEGIN")`` is committed away to nothing
+            # and the statements then run in autocommit — a partial apply cannot
+            # be rolled back. The fix is to put transaction control *inside* the
+            # script ``executescript`` runs, where SQLite honors it. The
+            # ``schema_version`` stamp is folded into the same transaction so the
+            # version bump and the migration's statements commit (or roll back)
+            # as one unit — no window where the schema advanced but the version
+            # row didn't. On failure the transaction is left open; ``rollback``
+            # discards every statement, including the version stamp.
+            script = (
+                "BEGIN;\n"
+                f"{sql}\n"
+                "INSERT INTO _meta(key, value) "
+                f"VALUES('schema_version', '{int(version)}') "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value;\n"
+                "COMMIT;\n"
+            )
+            try:
+                conn.executescript(script)
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+            applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=False))
+            current = version
+
+        # Constraint-only relaxations that can't bump schema_version (no new
+        # tables or columns to track). Each helper is idempotent — short-
+        # circuits on a no-op probe of the live schema. Hook order matters
+        # only when one helper depends on another; today they don't.
+        if not dry_run:
+            # Tightening helper runs first: its specific row-count guard
+            # must fire before any other helper triggers a generic rebuild
+            # that would surface a buried CHECK-violation IntegrityError.
+            _tighten_score_status_check_if_needed(conn)
+            _add_briefing_ready_stage_if_needed(conn)
+            _add_prep_phase_b_kind_if_needed(conn)
+            _add_podcast_kind_if_needed(conn)
+            _add_study_materials_kinds_if_needed(conn)
+            _add_withdrawn_fallback_stage_if_needed(conn)
+            _add_fallback_tab_to_view_prefs_if_needed(conn)
+            _clear_onboarding_keys_if_needed(conn)
+    finally:
+        if fk_was_on:
+            conn.execute("PRAGMA foreign_keys=ON")
 
     return applied

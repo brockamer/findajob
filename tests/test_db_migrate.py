@@ -1425,3 +1425,111 @@ def test_clear_keys_hook_tolerates_missing_table() -> None:
         _clear_onboarding_keys_if_needed(conn)  # must not raise
     finally:
         conn.close()
+
+
+# ── #1176: the runner owns the foreign_keys pragma ──────────────────────
+#
+# A PRAGMA inside a migration's BEGIN is silently ignored, so a rebuild
+# migration cannot switch foreign keys off itself. ``apply_pending`` switches
+# them off outside any transaction, checks that the switch took, and puts the
+# caller's setting back.
+
+
+def _v13_db_with_notes(tmp_path: Path) -> Path:
+    from tests.fixtures._historical_schema_shapes import V13_STAMP, build_shape, seed_rows
+
+    db = tmp_path / "v13.db"
+    build_shape(db, "v13_live_after_hooks")
+    conn = sqlite3.connect(str(db))
+    try:
+        seed_rows(conn, V13_STAMP)
+    finally:
+        conn.close()
+    return db
+
+
+def test_apply_pending_restores_foreign_keys_on(tmp_path: Path) -> None:
+    """A connection with foreign_keys=ON and ``notes_history`` child rows
+    upgrades, keeps its rows, and still has foreign_keys=ON afterwards."""
+    db = _v13_db_with_notes(tmp_path)
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        before = conn.execute("SELECT COUNT(*) FROM notes_history").fetchone()[0]
+        assert before == 2  # control: child rows exist
+        apply_pending(conn)
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM notes_history").fetchone()[0] == before
+    finally:
+        conn.close()
+
+
+def test_apply_pending_leaves_foreign_keys_off_when_caller_had_them_off(tmp_path: Path) -> None:
+    """The pre-M5 shape still runs the legacy jobs hooks, which used to switch
+    foreign_keys on for the caller. The caller's OFF setting must survive."""
+    from tests.fixtures._historical_schema_shapes import build_shape
+
+    db = tmp_path / "pre_m5.db"
+    build_shape(db, "pre_m5_stamped_1")
+    conn = sqlite3.connect(str(db))
+    try:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 0
+        apply_pending(conn)
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_migrations_run_with_foreign_keys_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A migration body observes foreign_keys=0 even when the caller had it ON."""
+    db = tmp_path / "probe.db"
+    conn = sqlite3.connect(str(db))
+    try:
+        apply_pending(conn)
+    finally:
+        conn.close()
+
+    probe = tmp_path / f"{HEAD_VERSION + 1:04d}_fk_probe.sql"
+    probe.write_text(
+        "CREATE TABLE fk_probe_1176 (v INTEGER);\n"
+        "INSERT INTO fk_probe_1176 SELECT foreign_keys FROM pragma_foreign_keys;\n",
+        encoding="utf-8",
+    )
+    import findajob.db.migrate as migrate_mod
+
+    monkeypatch.setattr(migrate_mod, "_list_migrations", lambda: [(HEAD_VERSION + 1, "fk_probe", probe)])
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        apply_pending(conn)
+        assert conn.execute("SELECT v FROM fk_probe_1176").fetchall() == [(0,)]
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_apply_pending_raises_when_foreign_keys_stay_on(tmp_path: Path) -> None:
+    """If the OFF switch does not take (SQLite ignores the PRAGMA inside an
+    open transaction), the runner refuses to rebuild tables with FKs enforced."""
+
+    class _IgnoresFkOff:
+        def __init__(self, inner: sqlite3.Connection) -> None:
+            self._inner = inner
+
+        def execute(self, sql: str, *args: object):  # type: ignore[no-untyped-def]
+            if sql.strip().lower().replace(" ", "") == "pragmaforeign_keys=off":
+                return self._inner.execute("SELECT 1")
+            return self._inner.execute(sql, *args)
+
+        def __getattr__(self, name: str):  # type: ignore[no-untyped-def]
+            return getattr(self._inner, name)
+
+    db = tmp_path / "fk_stuck.db"
+    inner = sqlite3.connect(str(db))
+    try:
+        inner.execute("PRAGMA foreign_keys=ON")
+        with pytest.raises(RuntimeError, match="foreign_keys"):
+            apply_pending(_IgnoresFkOff(inner))  # type: ignore[arg-type]
+        assert inner.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        inner.close()
