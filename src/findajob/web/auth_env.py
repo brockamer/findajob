@@ -46,8 +46,9 @@ class AuthPair:
 def read_env_file_pair(base_root: Path) -> tuple[str, str]:
     """Return ``(user, password)`` as ``data/.env`` defines them; ``("", "")`` if the file is absent.
 
-    Lines are parsed exactly as :func:`findajob.paths.load_env` parses them (universal
-    newlines, ``#`` comments, surrounding quotes stripped, the last definition wins), so
+    Lines are parsed as :func:`findajob.paths.load_env` parses them (universal
+    newlines, ``#`` comments, surrounding quotes stripped, the last definition wins), then
+    stripped of whitespace as the gate strips environment values, so
     every reader of the file sees the same pair. Raises :class:`AuthEnvUnreadableError`
     when the file exists but cannot be opened or decoded.
     """
@@ -73,9 +74,8 @@ def read_env_file_pair(base_root: Path) -> tuple[str, str]:
 def resolve_auth_pair(base_root: Path | None) -> AuthPair:
     """The pair the web process enforces at start-up. One rule for every reader.
 
-    A complete pair in ``data/.env`` wins: it is the file the onboarding step writes, and
-    a container's environment keeps the values it was created with, so the file is
-    the newer record. Otherwise a complete pair in the environment is used. Each
+    A complete pair in ``data/.env`` wins: it is the file ``/onboarding/`` writes.
+    Otherwise a complete pair in the environment is used. Each
     source is taken whole; a user from one is never paired with a password from the other.
     With no complete pair, ``user`` and ``password`` carry the environment's values as they
     are, so callers can report a half-set pair.

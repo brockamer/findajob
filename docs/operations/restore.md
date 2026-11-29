@@ -73,7 +73,9 @@ any API keys stored in the restored database.
 
 If the tarball does carry a `data/.env` with a complete `FINDAJOB_AUTH_USER` /
 `FINDAJOB_AUTH_PASS` pair, the instance enforces that pair as soon as the
-restore finishes. A restore never turns off a sign-in that is already on.
+restore finishes, and the browser asks for that pair on the next page. A restore
+never turns off a sign-in that is already on: when the restored `data/.env`
+holds no complete pair, the pair in force is written back to it.
 
 What to do after a restore:
 

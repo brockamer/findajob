@@ -86,9 +86,9 @@ def test_pair_only_in_env_file_is_enforced_at_startup(tmp_path: Path) -> None:
     "password",
     ["plain-password", 'mid"quote1', "has#hash12", "a=b=c=d=e", "dollar$sign1", "inner space 1"],
 )
-def test_pair_saved_by_onboarding_writer_is_enforced_by_a_fresh_process(tmp_path: Path, password: str) -> None:
+def test_pair_saved_by_onboarding_writer_round_trips_through_env_file(tmp_path: Path, password: str) -> None:
     write_auth_credentials(tmp_path, "operator", password)
-    # A fresh process: the environment holds nothing the writer put there.
+    # Read the pair back from the file alone.
     for key in _KEYS:
         os.environ.pop(key, None)
     client = _client(tmp_path)

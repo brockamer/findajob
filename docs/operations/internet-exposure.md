@@ -84,7 +84,7 @@ While no pair is set, `/onboarding/` shows a form for a username and a password.
 
 On save, findajob writes both values to `state/data/.env` and turns the gate on at once. Then do steps 4–6 above. The form is not shown again once a pair is set. A username or password cannot start or end with a quote mark, because readers of `state/data/.env` strip surrounding quotes.
 
-If `state/data/.env` exists but cannot be read, and the container environment holds no pair, every request except the [allowlisted paths](#allowlist) gets `503` until the file can be read. The container log names the file.
+If `state/data/.env` exists but cannot be read, and the container environment holds no pair, every request except the [allowlisted paths](#allowlist) gets `503`. The container log names the file. Make it readable, then restart the container.
 
 ## Allowlist
 

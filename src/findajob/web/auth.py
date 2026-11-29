@@ -28,6 +28,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
+from findajob.env_file import set_vars
 from findajob.web.auth_env import resolve_auth_pair
 
 logger = logging.getLogger(__name__)
@@ -114,7 +115,8 @@ def refresh_auth_from_state(state: Any, base_root: Path) -> None:
     Called at the end of a successful restore. A complete pair (resolved as at
     start-up) is enforced at once and any setup token is cleared. An unreadable
     ``data/.env`` with no pair in force turns on the 503 state. A gate that is
-    already on is never turned off here; the next start applies the file as it is.
+    already on is never turned off: when the restored file holds no complete pair,
+    the pair in force is written back to it, so the next start enforces it too.
     """
     pair = resolve_auth_pair(base_root)
     if pair.complete:
@@ -124,10 +126,24 @@ def refresh_auth_from_state(state: Any, base_root: Path) -> None:
         state.auth_unavailable = False
         logger.info("basic auth: ENABLED (pair re-read from %s)", pair.source)
         return
+    live_user = getattr(state, "auth_user", "")
+    live_pw = getattr(state, "auth_pass", "")
+    if live_user and live_pw and not pair.env_file_unreadable:
+        try:
+            # The file only: the process already enforces this pair from app.state.
+            set_vars(base_root / "data" / ".env", {"FINDAJOB_AUTH_USER": live_user, "FINDAJOB_AUTH_PASS": live_pw})
+        except (OSError, ValueError):
+            logger.exception("basic auth: could not write the pair in force back to %s", base_root / "data" / ".env")
+        else:
+            logger.info("basic auth: the restored data/.env held no complete pair; the pair in force was kept")
+        return
     if pair.env_file_unreadable and not (getattr(state, "auth_user", "") and getattr(state, "auth_pass", "")):
         state.setup_token = ""
         state.auth_unavailable = True
-        logger.error("basic auth: %s could not be read; refusing requests with 503", base_root / "data" / ".env")
+        logger.error(
+            "basic auth: %s could not be read; refusing requests with 503; make the file readable, then restart",
+            base_root / "data" / ".env",
+        )
 
 
 def install_basic_auth(
@@ -168,7 +184,7 @@ def install_basic_auth(
             else:
                 logger.error(
                     "basic auth: %s could not be read and the environment holds no pair; "
-                    "refusing every request but /healthz with 503 until the file is readable",
+                    "refusing every request but /healthz with 503; make the file readable, then restart",
                     env_path,
                 )
                 app.state.auth_user = ""  # type: ignore[attr-defined]

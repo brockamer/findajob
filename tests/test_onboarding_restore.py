@@ -390,8 +390,7 @@ def _post_restore(client: TestClient, tarball: bytes, **kwargs: object) -> objec
 
 
 def test_pair_in_restored_env_file_is_enforced_at_once(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("FINDAJOB_AUTH_USER", raising=False)
-    monkeypatch.delenv("FINDAJOB_AUTH_PASS", raising=False)
+    _clear_auth_env(monkeypatch)
     client = _client(fresh_base)
     assert client.get("/board/dashboard").status_code != 401
     tarball = _make_valid_tarball(b"FINDAJOB_AUTH_USER=restored\nFINDAJOB_AUTH_PASS=restored-pass-1\n")
@@ -403,12 +402,29 @@ def test_pair_in_restored_env_file_is_enforced_at_once(fresh_base: Path, monkeyp
     assert client.app.state.setup_token == ""  # type: ignore[attr-defined]
 
 
-def test_restore_without_a_pair_keeps_the_gate_in_force(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("FINDAJOB_AUTH_USER", raising=False)
-    monkeypatch.delenv("FINDAJOB_AUTH_PASS", raising=False)
+def _clear_auth_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clear the pair; setting it through monkeypatch first undoes direct os.environ writes."""
+    for key in ("FINDAJOB_AUTH_USER", "FINDAJOB_AUTH_PASS"):
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
+
+
+@pytest.mark.parametrize(
+    "env", [b"OPENROUTER_API_KEY=sk-test\n", b"FINDAJOB_AUTH_USER=half\nOPENROUTER_API_KEY=sk-test\n"]
+)
+def test_restore_without_a_pair_keeps_the_gate_in_force(
+    fresh_base: Path, monkeypatch: pytest.MonkeyPatch, env: bytes
+) -> None:
+    _clear_auth_env(monkeypatch)
     client = _client(fresh_base)
     client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
     client.app.state.auth_pass = "operator-pass-1"  # type: ignore[attr-defined]
-    r = _post_restore(client, _make_valid_tarball(), auth=("operator", "operator-pass-1"))
+    r = _post_restore(client, _make_valid_tarball(env), auth=("operator", "operator-pass-1"))
     assert r.status_code == 303  # type: ignore[attr-defined]
     assert client.get("/board/dashboard").status_code == 401
+    # The next start reads the same pair from the restored data/.env.
+    env_text = (fresh_base / "data" / ".env").read_text()
+    assert "OPENROUTER_API_KEY=sk-test" in env_text
+    restarted = _client(fresh_base)
+    assert restarted.get("/board/dashboard").status_code == 401
+    assert restarted.get("/board/dashboard", auth=("operator", "operator-pass-1")).status_code != 401
