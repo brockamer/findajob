@@ -347,3 +347,41 @@ Banding both columns shows whether the loop made calibration better or worse wit
 - `src/findajob/actions.py`
 - `src/findajob/triage/orchestrator.py`
 - `src/findajob/migrations/0018_scorer_learning_loop.sql` (new)
+
+## 10. Review and decision log
+
+### 10.1 Risk-class review, 2026-11-29
+
+Verdict: approve with changes. Every current-code claim in §1 was checked against the lines it cites, with two corrections (10.2). The write-side synthetic-guard defect was reproduced. The rows below are resolved in this spec, whichever way the open ruling (10.3) goes. A section that conflicts with this log is superseded by it until it is rewritten.
+
+| Finding | Resolution |
+|---|---|
+| C2: a job the operator acted on returns to `scored` (prep failure `actions.py:402`, stale briefing `:482`, un-waitlist `:345`) and becomes eligible again | A row is ineligible once `audit_log` holds any operator stage move for it. Such rows count as advanced counter-evidence after a reset. `refresh_active_job` sets `scored_by='operator'` on every call. |
+| I1: reversal keyed on the five stored neighbours is not exact | Un-reject, reason change and scope edit recompute every eligible row. Triage recomputes at its end as well as its start, with a freshly loaded history. |
+| I2: recompute can hold the write lock (the #1236 class) | All evidence is computed in memory before any write. Only rows whose delta, status or neighbour set changed are written, in batches of 100. The compare-and-set check is in the UPDATE's WHERE clause. `age_days` and `computed_at` are not part of the change test. Web handlers load the history before the first write. |
+| I3: SQLite's scalar `MAX(NULL, x)` is NULL | The danger check is `max(llm_relevance_score or 0, relevance_score or 0)`, in Python, with a test on a NULL base. |
+| I5: `jobs.stage_updated` is not the time of entry into the current stage, and can be NULL | An advance is dated by its first `audit_log` row into an advanced stage, falling back to `jobs.created_at`. A row with no usable date is skipped and is not an error. |
+| I6: synthetic jobs could feed counter-evidence | The synthetic filter applies to rejects, advanced jobs and the IDF corpus. `feedback_log` is INNER JOINed to `jobs`, so an orphan row fails closed. A test covers a synthetic applied job. |
+| I7: rollback is not only an image swap | The documented rollback is: set the switch to off, run the one-shot recompute command, then swap the image. `rescore_all` skips `scored_by='operator'`. `scripts/backfill_scored_by.py` is retired or guarded. The CHANGELOG entry says an older image's settings save drops `scorer_scope`. |
+| I8 (part): an unmapped reason defaulting to `role` fails open | An unmapped reason defaults to `none`. The settings page lists reasons that have no scope. |
+| Minor: clamp ambiguity | `learned_adjustment` stores the effective value, `final − base`, so `relevance_score = llm_relevance_score + learned_adjustment` always holds. |
+| Minor: score flapping near a threshold | A row is re-evaluated only when its neighbour set or reason scopes change. |
+| Minor: harness writes events into the tracked tree | The harness copies the fixture base to a temporary directory and sets `JSP_BASE` there. |
+| Minor: shared `Kind.SCORE` | The marker gets its own rendering for `relevance_score` only. |
+| Minor: `docs/architecture.md:279` describes `scored_by` as model provenance | Updated for `operator`. Manual ingest and the speculative approver write no `scored_by`, so they stay ineligible. |
+| Scope: too large for one PR | Three PRs: (1) precursor fixes with no score change and no migration; (2) migration 0018 and the module in `shadow` mode; (3) switch on. |
+
+### 10.2 Corrections to §1 and §3.4
+
+- `src/findajob/db/migrate.py:386` is `if version <= current: continue`. An older image runs cleanly because it has no 0018 file, not because it skips higher versions. No downgrade guard exists.
+- The §3.4 worked similarity figures do not reproduce. With the §3.4 formula on an 8-title made-up corpus: "Senior Data Analyst"/"Data Analyst" 0.74, "Data Analyst"/"Data Engineer" 0.38. On a 1,000-title skewed corpus: 0.89 and 0.42. Two different-role pairs cross θ = 0.6 in one corpus and not the other (I4, open).
+
+### 10.3 Open, waiting on an operator ruling
+
+The operator asked for the rejection history to reach the scorer prompt. Removing it (§3.2) changes that request, so these findings wait on the ruling:
+
+- **C1:** the loop lowers the candidate's own target titles, and the effect reinforces itself under the dashboard floor. The proposed fix: role evidence as a reject rate among decided neighbours, with advances weighted 3 to 5 times a reject; a cap of −1 or 0 for titles matching the profile's target-role section (`findajob.profile.target_role_text`); evidence counted per distinct (normalised title, company); and a #1331 case for a target title with mixed rejects and advances.
+- **I4:** the similarity rule: agreement on the highest-IDF token of the shorter title as well as cosine; a realistic harness corpus size; corpus size recorded in the evidence.
+- **I8:** a `shadow` value for `FINDAJOB_LEARNED_ADJUSTMENT` that records evidence and shows "would lower" without changing `relevance_score`; a persistent dashboard notice; the lowered count in the daily stats message.
+- **I9:** a third #1331 arm that scores with today's prompt hint built from the scripted history.
+- **§3.2:** whether the prompt hint stays, alongside a shadow-mode code mechanism, until #1331 compares the two.
