@@ -21,6 +21,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **The running version shows on every page, and the update-available banner can appear** (#1061). The image did not carry `CHANGELOG.md`, the file the version is read from, so a deployed instance reported its version as `unknown` and the banner that compares it with the latest release could never show. The image now carries `CHANGELOG.md` at the image root, the lookup reads it from there (not from the state root, so it also works when `JSP_BASE` points elsewhere), and every page has a small `findajob vX.Y.Z` footer. CI's image build check now fails if the built image reports anything but the top released version. No migration is required: no schema, config, crontab, mount or compose change.
+
 - **A prep run that did nothing is no longer recorded as succeeded, and an old prep run can no longer overwrite a newer one.** A run that is refused because the job was not claimed, or whose result is discarded because the job moved, now exits with code 3 and its task is recorded `failed` with `prep_not_claimed` or `prep_result_discarded`. Each run's task id is now a run token: every terminal write, every failure reset and the watchdog's reset also check, in the same statement as the stage check, that no newer prep run has claimed the job, so a run the watchdog reaped and you re-flagged cannot move your new run's job. `scripts/manual_prep.py` now starts prep in its own process group and records its PID, so it has the same 60-minute ceiling as a board run: the watchdog stops it, and Ctrl-C stops it and exits non-zero. No migration is required: no schema, config, crontab, mount or compose change.
 
 ## [0.38.2] — 2026-11-29

@@ -84,6 +84,18 @@ jobs:
             findajob:ci-smoke \
             python3 -c "import findajob; import findajob.paths; print(findajob.paths.BASE)"
 
+      - name: Smoke — the image reports its version (#1061)
+        run: |
+          expected=$(grep -m1 -oE '^## \[[0-9][^]]*\]' CHANGELOG.md | tr -d '#[] ')
+          [ -n "$expected" ] || { echo "FAIL: no released version heading in CHANGELOG.md"; exit 1; }
+          for base in "" /app/state; do
+            got=$(docker run --rm ${base:+-e JSP_BASE=$base} --entrypoint /app/.venv/bin/python \
+              findajob:ci-smoke -c 'from findajob.version import findajob_version; print(findajob_version())')
+            echo "JSP_BASE=${base:-/app (image default)}: $got"
+            [ "$got" = "$expected" ] || { echo "FAIL: expected $expected, got $got"; exit 1; }
+          done
+          echo "OK: image reports $expected"
+
       - name: Smoke — entrypoint creates runtime user without error
         run: |
           docker run --rm \

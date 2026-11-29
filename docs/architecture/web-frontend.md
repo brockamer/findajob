@@ -4,6 +4,8 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 
 Lives at `src/findajob/web/`. One file per URL group in `routes/` (e.g. `routes/materials.py`, `routes/board.py`, `routes/landing.py`). Shared partials (`_nav.html`, `_job_row.html`) live in `templates/`.
 
+Every full page extends `templates/base.html`, which ends with a footer showing the running version (`findajob vX.Y.Z`, or `findajob version unknown`). The value is the `app_version` Jinja global, set once in `create_app` from `findajob.version.findajob_version()`, which reads the `CHANGELOG.md` baked into the image at `IMAGE_ROOT` (#1061). HTMX partials (`_*.html`) do not extend `base.html`, so they carry no footer.
+
 ## Top-level URL groups
 
 - `/config/` — raw text editor for allowlisted config files (`findajob.web.config_files`).
