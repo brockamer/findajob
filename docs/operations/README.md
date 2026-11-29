@@ -106,7 +106,8 @@ docker compose exec scheduler sqlite3 data/pipeline.db \
 1. Find the company's career-board URL (e.g., `https://boards.greenhouse.io/newcompany`; Lever, Ashby, Workday and Gem boards work the same way)
 2. For Greenhouse, verify: `curl -s "https://boards-api.greenhouse.io/v1/boards/newcompany/jobs" | python3 -m json.tool | head -20`
 3. Add the URL to `config/feed_urls.txt`, optionally followed by `  # Company Name`. A bare slug is ignored.
-4. Triage picks it up next morning
+4. Workday and Gem boards also need their source ticked at `/settings/active-sources/`; Greenhouse, Lever and Ashby run by default.
+5. Triage picks it up on its next run once the source is active.
 
 ### Add a new LinkedIn search query
 1. Test the query manually in LinkedIn Jobs

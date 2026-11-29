@@ -2,6 +2,8 @@
 # Copy this file to config/feed_urls.txt and replace with your target companies.
 # Format: one career-board URL per line (Greenhouse, Lever, Ashby, Workday, Gem),
 # optionally followed by "  # Company Name". A bare slug with no URL is ignored.
+# Workday and Gem boards are fetched only once their source is ticked at
+# /settings/active-sources/; Greenhouse, Lever and Ashby run by default.
 # For a Greenhouse URL the pipeline calls:
 #   boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true
 #

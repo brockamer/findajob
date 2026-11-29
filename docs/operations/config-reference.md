@@ -108,6 +108,9 @@ fetcher picks out the URLs on its own host; a bare slug with no URL is ignored.
 | Workday | `https://{tenant}.wd{N}.myworkdayjobs.com/{site}` |
 | Gem | `https://jobs.gem.com/{slug}` |
 
+Greenhouse, Lever and Ashby run by default. Workday and Gem boards are fetched only
+once their source is ticked at `/settings/active-sources/`.
+
 For a Greenhouse URL the pipeline fetches
 `https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true`.
 

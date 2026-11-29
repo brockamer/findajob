@@ -172,9 +172,9 @@ A job scoring 9 / 9 / 9 is unusual — most good jobs score 7–8 on two of the 
 | **Waitlist** | Defer. The job stays in the DB but moves off the Dashboard. Not a rejection — see *Waitlist* below. |
 | **Reject** | Remove with a reason. Reasons feed the next day's scorer as negative examples. |
 
-### REJECT_REASON — the 10 default options
+### REJECT_REASON — your reject reasons
 
-The reject dropdown ships with ten default reasons so they can be counted and charted over time. Pick the one that matches why you're passing:
+Onboarding writes your own reject reasons, in your words, to `config/reject_reasons.yaml`; edit them at `/settings/reject-reasons/`. Reasons are fixed labels so they can be counted and charted over time. When that file is missing or lists no reasons, the dropdown uses these ten defaults:
 
 1. **Not relevant** — the role isn't the kind of work you're after.
 2. **Skills Mismatch** — title matches, but the actual stack or domain doesn't.
