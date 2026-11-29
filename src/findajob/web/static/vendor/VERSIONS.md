@@ -31,6 +31,8 @@ The vendored files are redistributed under their own licences, not findajob's.
 | `alpinejs-3.17.5.min.js` | MIT | Copyright © 2019-2025 Caleb Porzio and contributors | <https://github.com/alpinejs/alpine/blob/v3.17.5/LICENSE.md> |
 | `tailwindcss-play-3.4.17-typography-0.5.16.js` | MIT (Tailwind CSS and @tailwindcss/typography) | Copyright (c) Tailwind Labs, Inc. | <https://github.com/tailwindlabs/tailwindcss/blob/v3.4.17/LICENSE>, <https://github.com/tailwindlabs/tailwindcss-typography/blob/v0.5.16/LICENSE> |
 
+The Tailwind Play build also bundles PostCSS and other MIT-licensed dependencies of Tailwind CSS. The upstream file carries no notices of its own.
+
 The MIT licence for Alpine.js and Tailwind CSS:
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and

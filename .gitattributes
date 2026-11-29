@@ -5,4 +5,4 @@ CHANGELOG.md merge=union
 
 # Vendored browser code is checked byte-for-byte against static/vendor/VERSIONS.md.
 # Never convert its line endings, or the sha256 check fails (#1126).
-src/findajob/web/static/vendor/*.js -text
+src/findajob/web/static/vendor/** -text
