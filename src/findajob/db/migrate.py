@@ -25,6 +25,11 @@ Algorithm:
    written inside that same transaction, so a migration's statements and
    its version row commit (or roll back) as one unit and a half-applied
    migration can never leave the DB stamped at the later version.
+4. Before version 17 (``0017_rebuild_jobs.sql``) runs, refuse to go on if any
+   ``jobs`` row still has ``score_status='needs_info'``. See
+   :func:`_refuse_needs_info_rows`.
+5. Run the one post-apply step that cannot be a numbered file:
+   :func:`_clear_onboarding_keys_if_needed` (it needs ``VACUUM``).
 
 The heuristic exists because real production stacks have no ``_meta``
 table on first contact with this runner. The migration runner bumps
@@ -32,17 +37,21 @@ every active deployment to the current minor; first boot under that
 image hits the heuristic exactly once, then ``_meta.schema_version=1``
 and all subsequent boots are no-ops.
 
-Migration files live in ``$BASE/migrations/{NNNN}_{slug}.sql``. Numbering
+Migration files live in ``{NNNN}_{slug}.sql`` under ``MIGRATIONS_DIR``, the
+``migrations/`` directory inside the installed ``findajob`` package. Numbering
 starts at 0001. The scheme is intentionally append-only: never rename or
 edit an applied migration; ship a new numbered file instead.
 
-Because the runner now wraps each migration in a transaction (step 3), a
-``.sql`` migration must NOT contain connection-level PRAGMAs that only
-take effect outside a transaction — ``PRAGMA foreign_keys=...`` and
-``PRAGMA journal_mode=...`` are silently ignored mid-transaction. If a
-future migration needs FK enforcement toggled (e.g. for a
-rename-create-copy-drop table rebuild), do it in a Python hook around the
-apply pass, not inside the migration script.
+Because the runner wraps each migration in a transaction (step 3), a ``.sql``
+migration must NOT contain connection-level PRAGMAs: ``PRAGMA foreign_keys=...``
+and ``PRAGMA journal_mode=...`` are silently ignored mid-transaction. The runner
+itself switches ``foreign_keys`` off around the whole apply pass, outside any
+transaction, checks that the switch took (it raises ``RuntimeError`` if not), and
+restores the caller's setting afterwards. A CHECK, column-type or column-order
+change is a numbered rebuild migration that creates a new table, copies the rows
+by name, drops the old table and renames the new one into place; see
+``src/findajob/migrations/README.md``. The runner reads no SQL out of migration
+files: it applies them as written.
 """
 
 from __future__ import annotations
@@ -99,7 +108,7 @@ class AppliedMigration:
     name: str
     path: Path
     skipped: bool = False
-    """True when ``dry_run`` is set or the heuristic fast-pathed past this version."""
+    """True when ``dry_run`` is set: the migration was considered but not applied."""
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -191,11 +200,8 @@ def _bridge_legacy_to_v1(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE jobs ADD COLUMN synthetic INTEGER NOT NULL DEFAULT 0")
         if "speculative_briefing_folder" not in jobs_cols:
             conn.execute("ALTER TABLE jobs ADD COLUMN speculative_briefing_folder TEXT")
-        # SQLite forbids ALTER CHECK; the only path to fix a legacy
-        # stage-CHECK constraint that lacks ``'not_selected'`` is the
-        # rename-create-copy-drop dance. Idempotent: skip when the
-        # constraint already includes it.
-        _relax_jobs_stage_check_if_needed(conn)
+        # A legacy ``stage`` CHECK that lacks newer values is replaced by
+        # 0017_rebuild_jobs.sql in the apply pass that follows; nothing here rebuilds it.
 
     if _table_exists(conn, "cost_calibration"):
         conn.execute("DROP INDEX IF EXISTS idx_cost_calibration_polled_at")
@@ -213,373 +219,28 @@ def _bridge_legacy_to_v1(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE onboarding_sessions DROP COLUMN tester_google_key")
 
 
-def _extract_table_ddl(migration_filename: str, table: str) -> tuple[str, list[str]]:
-    """Parse ``CREATE TABLE`` + every ``CREATE INDEX`` for a table out of a migration.
+_JOBS_REBUILD_VERSION = 17
+"""Version of ``0017_rebuild_jobs.sql``. :func:`_refuse_needs_info_rows` runs just before it."""
 
-    Returns ``(create_table_sql, [create_index_sql, ...])`` with ``IF NOT
-    EXISTS`` stripped — the rebuild path needs a fresh CREATE that would
-    otherwise short-circuit because the renamed shell still exists in
-    ``sqlite_master`` momentarily.
 
-    Used by the constraint-rebuild helpers below. SQLite has no
-    ``ALTER TABLE ... ALTER CHECK``, so the only way to change a CHECK
-    constraint is rename-create-copy-drop. Both the table and its
-    associated indexes must be re-created (indexes follow the renamed
-    table on rename, then vanish when the renamed shell is dropped —
-    verified empirically against sqlite_master).
+def _refuse_needs_info_rows(conn: sqlite3.Connection) -> None:
+    """Refuse to rebuild ``jobs`` while any row has ``score_status='needs_info'``.
+
+    The canonical ``score_status`` CHECK dropped ``needs_info`` (#498), so the
+    copy into the rebuilt table would fail on such a row with a generic CHECK
+    error. Mapping the value would silently change scoring state, so the runner
+    stops with a specific message instead. The message names no caller: it
+    reaches the operator at boot (the container stops) and at an in-app restore
+    (the restore rolls back).
     """
-    sql = (MIGRATIONS_DIR / migration_filename).read_text(encoding="utf-8")
-    create_re = re.compile(rf"CREATE TABLE IF NOT EXISTS {re.escape(table)} \(.*?\n\);", re.DOTALL)
-    create_match = create_re.search(sql)
-    if create_match is None:  # pragma: no cover — caller asserts a valid (file, table)
-        raise RuntimeError(f"Could not locate CREATE TABLE {table} in {migration_filename}")
-    create_sql = create_match.group(0).replace("IF NOT EXISTS ", "")
-
-    index_re = re.compile(
-        rf"CREATE\s+(?:UNIQUE\s+)?INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+\S+\s+ON\s+{re.escape(table)}\s*\([^)]*\)(?:\s+WHERE\s+[^;]*)?;",
-        re.IGNORECASE,
-    )
-    index_sqls = [m.group(0) for m in index_re.finditer(sql)]
-    return create_sql, index_sqls
-
-
-def _rebuild_table_with_indexes(
-    conn: sqlite3.Connection,
-    *,
-    table: str,
-    migration_filename: str,
-    legacy_alias: str,
-) -> None:
-    """Rebuild ``table`` from its DDL in ``migration_filename``, preserving rows + indexes.
-
-    The recipe: PRAGMA foreign_keys=OFF, rename original to ``legacy_alias``,
-    run the migration's CREATE TABLE, INSERT INTO new SELECT FROM old over
-    the column set the two schemas share, re-execute every CREATE INDEX from
-    the migration and from any later migration that targets the same table,
-    DROP the legacy shell.
-
-    Column-set discipline: the source schema may carry drift columns the
-    head schema no longer defines (see ``_DOCUMENTED_DEAD_COLUMNS`` in the
-    test suite for the historical set). Copying those raises
-    ``no such column`` mid-INSERT. The fix is to intersect ``legacy_cols``
-    with the head schema's columns and only carry forward the overlap.
-    Drift columns are dropped silently on the rebuild.
-
-    Row-count invariant: assert ``new == legacy`` before dropping the
-    legacy shell. Defense in depth against any future case where the
-    INSERT silently under-copies (e.g. a CHECK violation on one row);
-    without this, the rebuild can leave an empty new table next to a
-    populated legacy shell. The on-disk evidence of #723 was exactly
-    that shape.
-
-    Atomicity: an explicit BEGIN wraps every DDL/DML statement so a
-    failure in any step (rename / create / insert / drop / index)
-    rolls back to the pre-rebuild state instead of leaving a renamed
-    legacy + an empty new ``jobs`` for the next triage cycle to
-    repopulate from scratch.
-
-    Index re-creation is non-negotiable: ``DROP TABLE`` removes the named
-    indexes that ``ALTER TABLE RENAME`` left attached to the renamed
-    shell. Without re-applying them, the rebuilt table runs without
-    ``idx_jobs_fingerprint`` / ``idx_jobs_stage`` / etc., silently
-    degrading every dashboard query.
-
-    Later-migration index forward-compatibility: the primary DDL lives in
-    ``migration_filename`` (typically ``0001_initial.sql``), but later
-    migrations may add more indexes on the same table via their own SQL
-    files (e.g. ``idx_jobs_company_tier`` added in ``0007_tuning_loop_phase1.sql``).
-    After the named-file indexes are applied, a second pass over all
-    migration files (excluding ``migration_filename`` itself) gathers any
-    additional ``CREATE INDEX ... ON {table}`` statements and executes them.
-    All index statements carry ``IF NOT EXISTS`` so the pass is idempotent.
-    """
-    create_sql, index_sqls = _extract_table_ddl(migration_filename, table)
-
-    # Read the stamped schema version so we know which later migrations have
-    # already been applied to this DB. Columns + indexes from those migrations
-    # must be re-applied after the rebuild; columns from migrations NOT YET
-    # stamped must not be touched here (the migration runner will add them).
-    _stamped_version: int = _read_schema_version(conn) or 0
-
-    # Collect ADD COLUMN and index statements for this table from later migration files.
-    # Applied in migration order so column additions precede their dependent indexes.
-    _later_add_col_re = re.compile(
-        rf"ALTER\s+TABLE\s+{re.escape(table)}\s+ADD\s+COLUMN\s+[^;]+;",
-        re.IGNORECASE,
-    )
-    _later_index_re = re.compile(
-        rf"CREATE\s+(?:UNIQUE\s+)?INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+\S+\s+ON\s+{re.escape(table)}\s*\([^)]*\)(?:\s+WHERE\s+[^;]*)?;",
-        re.IGNORECASE,
-    )
-    # Tuple of (migration_version, add_col_stmts, index_stmts) per migration file,
-    # sorted by file name. Only files with version <= _stamped_version are eligible
-    # (those migrations have already run; their schema changes must survive the rebuild).
-    _later_col_and_idx: list[tuple[list[str], list[str]]] = []
-    for _mig_path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if _mig_path.name == migration_filename:
-            continue  # already handled by _extract_table_ddl above
-        _m = _FILENAME_RE.match(_mig_path.name)
-        if not _m:
-            continue
-        _mig_version = int(_m.group(1))
-        if _mig_version > _stamped_version:
-            continue  # migration not yet applied — runner will handle it
-        _sql = _mig_path.read_text(encoding="utf-8")
-        _cols = [m.group(0) for m in _later_add_col_re.finditer(_sql)]
-        _idxs = [m.group(0) for m in _later_index_re.finditer(_sql)]
-        if _cols or _idxs:
-            _later_col_and_idx.append((_cols, _idxs))
-
-    legacy_cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
-
-    conn.execute("PRAGMA foreign_keys=OFF")
-    try:
-        conn.execute("BEGIN")
-        try:
-            conn.execute(f"ALTER TABLE {table} RENAME TO {legacy_alias}")
-            conn.execute(create_sql)
-            new_cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-            copy_cols = [c for c in legacy_cols if c in new_cols]
-            cols_csv = ",".join(copy_cols)
-            conn.execute(f"INSERT INTO {table} ({cols_csv}) SELECT {cols_csv} FROM {legacy_alias}")
-            legacy_count = conn.execute(f"SELECT COUNT(*) FROM {legacy_alias}").fetchone()[0]
-            new_count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-            if new_count != legacy_count:
-                raise RuntimeError(f"row count mismatch rebuilding {table}: legacy={legacy_count}, new={new_count}")
-            conn.execute(f"DROP TABLE {legacy_alias}")
-            for index_sql in index_sqls:
-                conn.execute(index_sql)
-            # Re-apply ADD COLUMN + index statements from every migration that
-            # has already been stamped (version <= _stamped_version). The rebuild
-            # drops the table, losing those columns and indexes; we must restore
-            # them so the post-rebuild schema matches what the migration runner
-            # had previously established.
-            # Guard: skip ADD COLUMN if the column already exists (handles the
-            # case where the rebuild is somehow triggered multiple times, or
-            # where a future migration both rebuilds and alters).
-            for _add_cols, _idxs in _later_col_and_idx:
-                present_cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-                for add_col_sql in _add_cols:
-                    _col_match = re.search(r"ADD\s+COLUMN\s+(\w+)", add_col_sql, re.IGNORECASE)
-                    col_name = _col_match.group(1) if _col_match else None
-                    if col_name and col_name in present_cols:
-                        continue  # already present — idempotent skip
-                    conn.execute(add_col_sql)
-                for index_sql in _idxs:
-                    conn.execute(index_sql)
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-    finally:
-        conn.execute("PRAGMA foreign_keys=ON")
-
-
-def _relax_jobs_stage_check_if_needed(conn: sqlite3.Connection) -> None:
-    """If the legacy ``jobs.stage`` CHECK lacks ``'not_selected'``,
-    rebuild the table with the v1 CHECK. Idempotent: a no-op when the
-    CHECK already includes the value.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'not_selected'" in current_sql:
-        return  # already at v1 shape
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_legacy_pre_v1",
-    )
-
-
-def _add_briefing_ready_stage_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``jobs.stage`` CHECK lacks ``'briefing_ready'``,
-    rebuild the table from 0001_initial.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    Hooked from :func:`apply_pending` so every connect picks up the
-    constraint update without bumping ``_meta.schema_version`` (the
-    change is a constraint relaxation, not a new column or table —
-    invisible to schema_version readers).
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'briefing_ready'" in current_sql:
-        return  # already at #691 shape
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_pre_briefing_ready",
-    )
-
-
-def _tighten_score_status_check_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``jobs.score_status`` CHECK still permits ``'needs_info'``,
-    rebuild the table from 0001_initial.sql to drop it from the constraint.
-    Idempotent: a no-op once the constraint is already tightened.
-
-    Unlike the relaxation helpers above, this *tightens* the constraint.
-    The rebuild's ``INSERT INTO new SELECT FROM legacy`` would itself
-    fail with a CHECK violation if any row carried ``score_status =
-    'needs_info'`` — but the error message at that point is generic. A
-    pre-rebuild row-count probe lets us fail with a specific message
-    (and before the rename + create do any work). Per #498 AC#2:
-    "existing rows verified ``score_status != 'needs_info'`` before the
-    constraint tightens."
-
-    Verified at filing time that every active deployment carried
-    zero ``needs_info`` rows. The guard is defense in depth against
-    future drift, not a known-failure path.
-
-    Hooked from :func:`apply_pending` so every connect picks up the
-    tightening without bumping ``_meta.schema_version`` (constraint-only
-    change, invisible to schema_version readers).
-
-    Coverage note: the guard runs first among the post-migration
-    helpers, but ``_bridge_legacy_to_v1`` runs earlier still — its
-    ``_relax_jobs_stage_check_if_needed`` rebuilds the jobs table from
-    the (now-tightened) 0001 CHECK and would surface a generic
-    ``sqlite3.IntegrityError`` on a v0.10-shape stack that carried
-    ``needs_info`` rows. Cold path: every active deployment is at
-    ``schema_version=1`` already, so the bridge is unreachable. If a
-    future fresh v0.10 import needs the specific message, move the
-    guard ahead of :func:`_infer_baseline_version`.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'needs_info'" not in current_sql:
-        return  # already at #498 shape
-    legacy_count = conn.execute("SELECT COUNT(*) FROM jobs WHERE score_status='needs_info'").fetchone()[0]
-    if legacy_count > 0:
+    if "score_status" not in _columns(conn, "jobs"):
+        return  # no jobs table yet (a dry run on an empty DB): nothing to refuse
+    count = conn.execute("SELECT COUNT(*) FROM jobs WHERE score_status='needs_info'").fetchone()[0]
+    if count > 0:
         raise RuntimeError(
-            f"refusing to tighten jobs.score_status CHECK: {legacy_count} row(s) carry score_status='needs_info'. "
-            "Resolve these rows (re-score or update to 'scored'/'manual_review') before restarting; see #498."
+            f"the database has {count} job(s) with score_status='needs_info', which the current schema rejects. "
+            "Resolve them (re-score, or set 'scored' or 'manual_review') before upgrading or restoring; see #498."
         )
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_pre_score_status_tighten",
-    )
-
-
-def _add_prep_phase_b_kind_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``background_tasks.kind`` CHECK lacks ``'prep_phase_b'``,
-    rebuild from 0002_background_tasks.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    Companion to :func:`_add_briefing_ready_stage_if_needed` (#691). The
-    new Phase B subprocess registers a row with ``kind='prep_phase_b'``
-    so the watchdog can reap stuck Phase B runs into ``briefing_ready``
-    (preserving the briefing folder) instead of ``scored`` (the
-    legacy reset target for ``kind='prep'``).
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='background_tasks'").fetchone()
-    if schema_row is None:
-        return  # background_tasks table not yet created (pre-0002 stack)
-    current_sql = schema_row[0] or ""
-    if "'prep_phase_b'" in current_sql:
-        return  # already at #691 shape
-    _rebuild_table_with_indexes(
-        conn,
-        table="background_tasks",
-        migration_filename="0002_background_tasks.sql",
-        legacy_alias="_background_tasks_pre_phase_b",
-    )
-
-
-def _add_podcast_kind_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``background_tasks.kind`` CHECK lacks ``'podcast'``,
-    rebuild from 0002_background_tasks.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    #879: server-side progress tracking for synchronous podcast generation
-    via the ``background_tasks`` table (``writeback_sync`` pattern).
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='background_tasks'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'podcast'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="background_tasks",
-        migration_filename="0002_background_tasks.sql",
-        legacy_alias="_background_tasks_pre_podcast",
-    )
-
-
-def _add_study_materials_kinds_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``background_tasks.kind`` CHECK lacks ``'study_guide'`` or
-    ``'flashcards'``, rebuild from 0002_background_tasks.sql to pick up the new
-    values. Idempotent: a no-op when the constraint already includes both.
-
-    #873: on-demand study-guide / flashcard generation from the materials page
-    records a ``background_tasks`` row per kind for the same double-submit +
-    concurrency guard the podcast path uses (#879). Both kinds were added to
-    0002's CHECK in the same change, so a single presence probe gates both.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='background_tasks'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'study_guide'" in current_sql and "'flashcards'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="background_tasks",
-        migration_filename="0002_background_tasks.sql",
-        legacy_alias="_background_tasks_pre_study_materials",
-    )
-
-
-def _add_withdrawn_fallback_stage_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``jobs.stage`` CHECK lacks ``'withdrawn_fallback'``,
-    rebuild the table from 0001_initial.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    #358: fallback queue for withdrew-but-might-revisit jobs.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'withdrawn_fallback'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_pre_withdrawn_fallback",
-    )
-
-
-def _add_fallback_tab_to_view_prefs_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``view_prefs.tab`` CHECK lacks ``'fallback'``,
-    rebuild from 0005_view_prefs.sql. Idempotent.
-
-    #358: fallback queue needs its own tab in the view_prefs table.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='view_prefs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'fallback'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="view_prefs",
-        migration_filename="0005_view_prefs.sql",
-        legacy_alias="_view_prefs_pre_fallback",
-    )
 
 
 def _clear_onboarding_keys_if_needed(conn: sqlite3.Connection) -> None:
@@ -678,6 +339,11 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
         sqlite3.OperationalError: any error inside a migration's
             transaction; the migration's transaction is rolled back, no
             ``schema_version`` write occurs.
+        RuntimeError: ``PRAGMA foreign_keys`` could not be switched off
+            before the apply pass, so a table rebuild would run with
+            foreign keys enforced.
+            Also raised, in a dry run too, when a ``jobs`` row still has
+            ``score_status='needs_info'`` and version 17 is pending.
     """
     applied: list[AppliedMigration] = []
 
@@ -702,54 +368,63 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
             _write_schema_version(conn, current)
             conn.commit()
 
-    for version, slug, path in _list_migrations():
-        if version <= current:
-            continue
-        if dry_run:
-            applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=True))
-            continue
-        sql = path.read_text(encoding="utf-8")
-        # ``executescript`` issues an implicit COMMIT before running, so a
-        # hand-rolled ``conn.execute("BEGIN")`` is committed away to nothing
-        # and the statements then run in autocommit — a partial apply cannot
-        # be rolled back. The fix is to put transaction control *inside* the
-        # script ``executescript`` runs, where SQLite honors it. The
-        # ``schema_version`` stamp is folded into the same transaction so the
-        # version bump and the migration's statements commit (or roll back)
-        # as one unit — no window where the schema advanced but the version
-        # row didn't. On failure the transaction is left open; ``rollback``
-        # discards every statement, including the version stamp.
-        script = (
-            "BEGIN;\n"
-            f"{sql}\n"
-            "INSERT INTO _meta(key, value) "
-            f"VALUES('schema_version', '{int(version)}') "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value;\n"
-            "COMMIT;\n"
-        )
-        try:
-            conn.executescript(script)
-        except sqlite3.Error:
-            conn.rollback()
-            raise
-        applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=False))
-        current = version
-
-    # Constraint-only relaxations that can't bump schema_version (no new
-    # tables or columns to track). Each helper is idempotent — short-
-    # circuits on a no-op probe of the live schema. Hook order matters
-    # only when one helper depends on another; today they don't.
+    # Foreign keys must be OFF while a rebuild migration drops and renames
+    # tables, and a PRAGMA inside a migration's own BEGIN is silently ignored.
+    # So the runner switches them off here, outside any transaction, checks
+    # that the switch took, and puts the caller's setting back afterwards.
+    fk_was_on = False
     if not dry_run:
-        # Tightening helper runs first: its specific row-count guard
-        # must fire before any other helper triggers a generic rebuild
-        # that would surface a buried CHECK-violation IntegrityError.
-        _tighten_score_status_check_if_needed(conn)
-        _add_briefing_ready_stage_if_needed(conn)
-        _add_prep_phase_b_kind_if_needed(conn)
-        _add_podcast_kind_if_needed(conn)
-        _add_study_materials_kinds_if_needed(conn)
-        _add_withdrawn_fallback_stage_if_needed(conn)
-        _add_fallback_tab_to_view_prefs_if_needed(conn)
-        _clear_onboarding_keys_if_needed(conn)
+        fk_was_on = bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+        conn.execute("PRAGMA foreign_keys=OFF")
+        if conn.execute("PRAGMA foreign_keys").fetchone()[0] != 0:
+            raise RuntimeError(
+                "could not switch PRAGMA foreign_keys off before applying migrations "
+                "(SQLite ignores the PRAGMA inside an open transaction); refusing to rebuild tables"
+            )
+    try:
+        for version, slug, path in _list_migrations():
+            if version <= current:
+                continue
+            # Read-only, so a dry run refuses exactly where the real run would.
+            if version == _JOBS_REBUILD_VERSION:
+                _refuse_needs_info_rows(conn)
+            if dry_run:
+                applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=True))
+                continue
+            sql = path.read_text(encoding="utf-8")
+            # ``executescript`` issues an implicit COMMIT before running, so a
+            # hand-rolled ``conn.execute("BEGIN")`` is committed away to nothing
+            # and the statements then run in autocommit — a partial apply cannot
+            # be rolled back. The fix is to put transaction control *inside* the
+            # script ``executescript`` runs, where SQLite honors it. The
+            # ``schema_version`` stamp is folded into the same transaction so the
+            # version bump and the migration's statements commit (or roll back)
+            # as one unit — no window where the schema advanced but the version
+            # row didn't. On failure the transaction is left open; ``rollback``
+            # discards every statement, including the version stamp.
+            script = (
+                "BEGIN;\n"
+                f"{sql}\n"
+                "INSERT INTO _meta(key, value) "
+                f"VALUES('schema_version', '{int(version)}') "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value;\n"
+                "COMMIT;\n"
+            )
+            try:
+                conn.executescript(script)
+            except sqlite3.Error:
+                conn.rollback()
+                raise
+            applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=False))
+            current = version
+
+        # The one step that cannot be a numbered file: clearing stored API keys
+        # needs VACUUM, which cannot run inside a migration's transaction.
+        # Idempotent: it probes first and does nothing once the keys are gone.
+        if not dry_run:
+            _clear_onboarding_keys_if_needed(conn)
+    finally:
+        if fk_was_on:
+            conn.execute("PRAGMA foreign_keys=ON")
 
     return applied

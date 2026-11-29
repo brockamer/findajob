@@ -392,6 +392,10 @@ def _run_schema_migration(db_path: Path) -> str | None:
         # An older backup's DB carries the source instance's API keys.
         clear_stored_keys(conn)
         return None
+    except RuntimeError as exc:
+        # The runner's own refusals (needs_info rows, a foreign_keys switch that
+        # did not take) say what to fix; "older version" advice would mislead.
+        return f"Schema migration refused after restore: {exc}"
     except Exception as exc:
         return (
             f"Schema migration failed after restore: {exc}. "

@@ -277,7 +277,7 @@ score_status TEXT                -- scored | manual_review
 score_flag_reason TEXT
 company_tier TEXT                -- target-company signal (tuning loop)
 scored_by TEXT                   -- scorer model/version provenance
-stage TEXT                       -- lifecycle; full enum in 0001_initial.sql's CHECK:
+stage TEXT                       -- lifecycle; full enum in `0017_rebuild_jobs.sql`'s CHECK:
                                  --   discovered → enriched → scored / manual_review →
                                  --   prep_in_progress → briefing_ready → materials_drafted →
                                  --   applied → response_received → interview → offer, plus

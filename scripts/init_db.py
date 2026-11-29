@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Initialize / migrate the pipeline DB.
 
-Thin entry-point shim — the schema lives in ``migrations/0001_initial.sql``
+Thin entry-point shim — the schema lives in the numbered files under ``src/findajob/migrations/``
 and the runner lives in ``findajob.db.migrate``. This script is invoked
 by ``ops/entrypoint.sh`` at every container start; it is a no-op when
 the DB is already at the head migration version.

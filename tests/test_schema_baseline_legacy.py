@@ -12,9 +12,11 @@ The container entrypoint (``ops/entrypoint.sh``) runs ``scripts/init_db.py``,
 which calls ``findajob.db.migrate.apply_pending``. The runner's heuristic
 detects the v0.10.0 shape (missing columns, missing tables, presence of
 ``cost_calibration``, presence of ``tester_google_key``), bridges it to
-the equilibrium via :func:`findajob.db.migrate._bridge_legacy_to_v1`,
-then stamps ``_meta.schema_version=1``. This test asserts the bridged
-shape matches the fresh baseline.
+the equilibrium via :func:`findajob.db.migrate._bridge_legacy_to_v1`
+(missing columns, stale tables), then stamps ``_meta.schema_version=0`` so
+the numbered migrations run. ``0017_rebuild_jobs.sql`` replaces the old
+``jobs`` CHECK lists. This test asserts the resulting shape matches the
+fresh baseline.
 """
 
 from __future__ import annotations
@@ -63,8 +65,8 @@ def test_legacy_v0_10_0_upgrades_to_fresh_baseline(tmp_path: Path) -> None:
         diff = diff_summary(actual, expected)
         pytest.fail(
             "v0.10.0 → current upgrade path produced a schema that diverges "
-            "from the fresh baseline. Either a migration is missing from "
-            "migrations/0001_initial.sql, the M5 heuristic backfill in "
+            "from the fresh baseline. Either a numbered migration under "
+            "src/findajob/migrations/ is missing, the M5 heuristic backfill in "
             "findajob.db.migrate._bridge_legacy_to_v1 is incomplete, or the "
             "legacy fixture in tests/fixtures/_legacy_v0_10_setup.py has "
             "drifted from the actual v0.10.0 shape (verify with "
