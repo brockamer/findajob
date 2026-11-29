@@ -122,7 +122,7 @@ Reason labels belong to the operator, so code never maps a label to a weight. Ea
   | `Geography`, `Compensation`, `Company passed`, `Stale/Closed`, `Already Applied`, `Other` | `none` |
 
 - **Any other label defaults to `none`.** The shadow loop ignores a reason until the operator gives it a scope.
-- **Settings page:** `/settings/reject-reasons/` gets a scope select per reason, next to the title-signal checkbox. A banner names every reason that has no scope.
+- **Settings page:** `/settings/reject-reasons/` asks, for each reason, what the user was saying no to (§3.8), next to the title-signal checkbox. It says once that unanswered reasons are ignored.
 - **Level reasons.** A reason about level (for example a custom "Too Senior") should be `none`. Title similarity cannot tell a level apart (§3.4).
 - **The hint is unaffected.** Scopes apply only to the shadow loop. The hint keeps its own housekeeping exclusion (`src/findajob/scoring.py:93`).
 
@@ -226,19 +226,28 @@ Rows that are never eligible:
 | Value | Effect |
 |---|---|
 | `shadow` (default) | The pass runs. |
-| `off` | The pass does not run, and the materials page hides the shadow section. |
+| `off` | The pass does not run. The job-page sentence and the weekly sentence are not shown. |
 
 Any other value is treated as `off` and logged. No `on` value exists until switch-on.
 
 ### 3.8 Visibility in shadow
 
+**Rule: the user sees what findajob learned, in their own words, never how it computed it.** The web UI is built for a job seeker with no technical background (`docs/status.md`). The scores, deltas, shares, similarities and corpus size are measurement data. They live in `shadow_evidence` and the events, for the #1331 eval and for debugging, and they never appear on a page or in a notification. No user-facing text says "shadow", "would-score", "loop", "evidence" or a signed number.
+
 This is the whole UI scope for shadow:
 
-- **Materials page:** `/materials/{fp}/` shows a "Learning loop (shadow)" section with the base score, the would-score and the evidence: reasons, up to five neighbour titles with their age, the reject share, any target-role cap, and the corpus size.
-- **Counts:** the daily-stats message and the filter-proposals panel (`src/findajob/web/templates/board/_path_a_panel.html`) show how many eligible jobs it would lower, and how many of those would drop below 7. The panel copy states that the hint is live and the code loop is shadow only.
-- **Events:** the pass logs `shadow_pass_complete` with the eligible, would-lower and would-drop-below-7 counts, `LOOP_VERSION` and the corpus size.
+- **The board and job rows show nothing.** Shadow changes no ranking, so there is nothing for the user to act on.
+- **One weekly sentence** goes in the Sunday feedback push (`notify-feedback`, `src/findajob/notifications/feedback_review.py`). It is sent only when the latest shadow pass has at least one `would_lower` row, and it names the reason that accounts for the most of them:
+  > findajob is learning from the jobs you turn down. This week it would have ranked 4 new jobs lower because they look like ones you passed on for "Skills Mismatch". It isn't acting on this yet.
+- **One sentence on a job's page** (`/materials/{fp}/`), only when that job's status is `would_lower`, with a "Why?" disclosure listing up to three similar jobs by title and company:
+  > Similar to 3 jobs you turned down.
+  It shows no number or score.
+- **Settings.** `/settings/reject-reasons/` asks a question for each reason, in place of a "scope" picker:
+  > When you pick "Skills Mismatch", what are you saying no to?
+  The options are **The kind of job** (`role`), **The company** (`company`) and **Just this posting** (`none`). The shipped reasons come pre-answered (§3.3). A reason with no answer shows the question with no option selected, and the page says once that findajob ignores such reasons until they are answered. The word "scope" appears only in the YAML.
+- **Events (not user-facing):** the pass logs `shadow_pass_complete` with the eligible, would-lower and would-drop-below-7 counts, `LOOP_VERSION` and the corpus size.
 
-Not in shadow scope: a board score-cell marker (it would need its own renderer, because `Kind.SCORE` is shared), a dashboard filter, and a dashboard notice. These belong to switch-on.
+Not in shadow scope: anything on the board, the filter-proposals panel (its copy is unchanged), a dashboard notice and a filter. The visible parts of switch-on are in §7.3.
 
 ### 3.9 Gating, the prefilter and filter proposals
 
@@ -386,7 +395,7 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - `FINDAJOB_LEARNED_ADJUSTMENT` (`off` or `shadow`, default `shadow`).
 - `write_score` sets `llm_relevance_score` and resets the shadow columns.
 - The pass at the end of triage.
-- The shadow visibility in §3.8.
+- The shadow visibility in §3.8 (one task, last in PR 2).
 - Docs.
 
 ### 7.3 Switch-on: a future issue, not numbered yet
@@ -407,7 +416,8 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - a one-shot recompute command, and the rollback order: off, then recompute, then image swap;
 - `feedback_log` keeping the base score for false-positive mining;
 - a danger check of `max(llm_relevance_score or 0, relevance_score or 0)` in Python, with a test on a NULL base;
-- a board score marker with its own renderer, a dashboard notice and a filter;
+- a plain tag on a lowered job, "Ranked lower: looks like jobs you passed on", with its own renderer (`Kind.SCORE` is shared), and no number on it;
+- a one-tap **"No, this one's fine"** on that tag. It puts the job back at its LLM score, makes it ineligible, and records the job as counter-evidence for its neighbours, as an advance does. It is a web handler calling a `findajob.actions` helper, and it writes no `feedback_log` row. This is the user's main control over the loop and its most direct correction signal;
 - the Tier 1 decision.
 
 ### 7.4 Related issues
@@ -431,7 +441,7 @@ Banding the would-score next to the live score is in-instance evidence for the s
 7. **Advances are dated from `audit_log`.** `stage_updated` does not record stage entry (§1.2).
 8. **Shadow runs only at the end of a triage run that reaches scoring, in batches, writing only changed rows, and it cannot crash the run.** No web request holds the write lock for it, and unchanged rows do not churn.
 9. **The filter-proposals base-score reads and the danger-check change are deferred to switch-on.** Shadow lowers no score, so today's reads stay correct.
-10. **The shadow UI is the materials section plus two counts.** It is the smallest surface that makes the evidence inspectable.
+10. **The shadow UI is one weekly sentence, one job-page sentence and a plain settings question, with no numbers.** The operator, 2026-11-29 (§10): the earlier draft read as too technical for its users. Evidence stays in the database for measurement.
 
 ### 8.2 Open
 
@@ -454,7 +464,8 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - `docs/architecture.md`: Daily Triage (the shadow pass after scoring); Data Model (the three columns); Key Design Decisions (shadow first, switch-on criteria).
 - `docs/architecture/board-lifecycle.md`: Reject reasons gains scope.
 - `docs/architecture/models-and-paths.md`: the scorer prompt still carries the hint, unchanged.
-- `docs/architecture/web-frontend.md`: the materials shadow section and the panel counts.
+- `docs/architecture/web-frontend.md`: the job-page sentence and the settings question.
+- `docs/architecture/scripts.md` or the notifications reference: the weekly sentence in the Sunday feedback push.
 - `docs/architecture/file-map.md`: `scoring_loop.py`.
 - `docs/operations/config-reference.md` and `data/.env.example`: `FINDAJOB_LEARNED_ADJUSTMENT`.
 - `config/reject_reasons.yaml.example`: `scorer_scope`.
@@ -464,6 +475,7 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 - **Risk-class review, 2026-11-29.** Verdict: approve with changes. Two current-code claims were corrected in place (§1.4 on `migrate.py:386`; §3.4's worked figures, now computed on a shown corpus).
 - **Operator ruling, 2026-11-29 23:26:59Z, option A:** "keep today's AI reading of your reasons, and run the new code alongside in "shadow" mode". Switch-on is a later issue (§7.3).
+- **Operator, 2026-11-29, in the F2 pane, on the UI.** Asked whether the design could show its effect in a more understandable way, or show less: "All this sounds good, but it sounds a little bit too techy and not very understandable when you're looking at it. Can you not think of a better way in the user interface to represent the impact of these rankings or even reconsider how much of it does need to be exposed to the user?" To the plain-language proposal (one weekly sentence, one job-page sentence, the settings question, and the one-tap correction moved into switch-on): "Yes all". Resolved in §3.8 and §7.3.
 
 | Finding | Resolved in |
 |---|---|
