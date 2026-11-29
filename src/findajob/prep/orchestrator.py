@@ -268,7 +268,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
 
     Returns True when the job ends at ``briefing_ready`` (a new briefing, or a
     resumed one), False on an early return (duplicate skip, a row not at
-    ``prep_in_progress``, no JD, missing candidate files, failed validation)
+    ``prep_in_progress``, no JD, missing candidate files, failed validation).
     ``--phase=all`` runs Phase B only on True, so an early return sends one
     notice, not a second "aborted_no_folder" one from Phase B (#1142).
 
