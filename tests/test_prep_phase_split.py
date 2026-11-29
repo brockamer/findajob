@@ -1052,9 +1052,9 @@ def test_main_unexpected_error_in_phase_b_of_full_run_keeps_briefing(
 def test_full_run_skips_phase_b_when_phase_a_fails(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
 ) -> None:
-    """--phase=all: a Phase A early return (here, no usable JD) already reset
-    the job and sent one failure notice, so Phase B must not run and send a
-    second "aborted_no_folder" one (#1142)."""
+    """--phase=all: a Phase A failure (here, no usable JD) already reset the job
+    and sent one failure notice and exited 1, so Phase B must not run and send a
+    second "aborted_no_folder" one (#1142, #1343)."""
     import sqlite3 as _sqlite3
 
     import findajob.prep.orchestrator as orch
