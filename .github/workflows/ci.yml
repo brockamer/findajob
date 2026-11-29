@@ -91,7 +91,7 @@ jobs:
           for base in "" /app/state; do
             got=$(docker run --rm ${base:+-e JSP_BASE=$base} --entrypoint /app/.venv/bin/python \
               findajob:ci-smoke -c 'from findajob.version import findajob_version; print(findajob_version())')
-            echo "JSP_BASE=${base:-unset}: $got"
+            echo "JSP_BASE=${base:-/app (image default)}: $got"
             [ "$got" = "$expected" ] || { echo "FAIL: expected $expected, got $got"; exit 1; }
           done
           echo "OK: image reports $expected"

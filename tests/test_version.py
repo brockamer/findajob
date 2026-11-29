@@ -37,6 +37,7 @@ def test_findajob_version_reads_image_root_not_base(tmp_path):
     has none. Run in a fresh interpreter (as test_paths_image_root does) with
     JSP_BASE on an empty dir: the lookup must still find the real version.
     """
+    import os
     import re
     import subprocess
     import sys
@@ -51,7 +52,7 @@ def test_findajob_version_reads_image_root_not_base(tmp_path):
 
     out = subprocess.run(
         [sys.executable, "-c", "from findajob.version import findajob_version; print(findajob_version())"],
-        env={"JSP_BASE": str(state), "PATH": "/usr/bin:/bin"},
+        env={**os.environ, "JSP_BASE": str(state)},
         capture_output=True,
         text=True,
         check=True,
