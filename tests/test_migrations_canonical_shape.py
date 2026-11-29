@@ -295,3 +295,83 @@ def test_view_prefs_rows_preserved(tmp_path: Path, old_check: bool) -> None:
     assert [(r[0], r[3]) for r in before] == [("applied", 1)]  # control: seeded with cols_ordered=1
     _upgrade(db)
     assert _rows(db, query) == before
+
+
+# ── notes_history (0016) ─────────────────────────────────────────────────
+#
+# ``pre_m5_stamped_1`` is left out until the jobs rebuild lands: the legacy jobs
+# hooks still run after the apply pass on that shape, and their rename-first
+# rebuild re-points ``notes_history``'s foreign key at a dropped alias.
+
+_NH_SHAPES = ["v13_live_after_hooks"]
+_NH_COLS = "id, job_id, notes, updated_at, author"
+
+
+@pytest.mark.parametrize("shape", _NH_SHAPES)
+def test_notes_history_matches_fresh_raw(tmp_path: Path, fresh_db: Path, shape: str) -> None:
+    db = tmp_path / f"{shape}.db"
+    build_shape(db, shape)
+    _upgrade(db)
+    assert _raw_master(db, "notes_history") == _raw_master(fresh_db, "notes_history")
+
+
+@pytest.mark.parametrize("shape", _NH_SHAPES)
+def test_notes_history_fk_targets_jobs(tmp_path: Path, shape: str) -> None:
+    """The reference names ``jobs`` (the old hooks left it naming a dropped alias),
+    nothing is orphaned by the rebuild, and every job_id is stored as text."""
+    db = _seeded_shape(tmp_path, shape, V13_STAMP)
+    # control: the shape really holds the dangling reference before the upgrade
+    assert [r[2] for r in _rows(db, "PRAGMA foreign_key_list(notes_history)")] != ["jobs"]
+    _upgrade(db)
+    conn = sqlite3.connect(str(db))
+    try:
+        assert [r[2] for r in conn.execute("PRAGMA foreign_key_list(notes_history)")] == ["jobs"]
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("SELECT DISTINCT typeof(job_id) FROM notes_history").fetchall() == [("text",)]
+        assert [r[2] for r in conn.execute("PRAGMA table_info(notes_history)") if r[1] == "job_id"] == ["TEXT"]
+        # The repaired reference works with enforcement on.
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO notes_history (job_id, notes) VALUES ('job-seed-1', 'after')")
+    finally:
+        conn.close()
+
+
+def test_integer_job_id_cast_to_text(tmp_path: Path) -> None:
+    """A numeric-looking id was coerced to INTEGER by the old column's affinity;
+    the rebuild stores it as TEXT."""
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute("INSERT INTO notes_history (job_id, notes) VALUES (123, 'numeric id')")
+        conn.commit()
+        assert conn.execute("SELECT typeof(job_id) FROM notes_history WHERE notes='numeric id'").fetchone() == (
+            "integer",
+        )  # control
+    finally:
+        conn.close()
+    _upgrade(db)
+    assert _rows(db, "SELECT typeof(job_id), job_id FROM notes_history WHERE notes='numeric id'") == [("text", "123")]
+
+
+@pytest.mark.parametrize("shape", _NH_SHAPES)
+def test_notes_history_rows_preserved(tmp_path: Path, shape: str) -> None:
+    db = _seeded_shape(tmp_path, shape, V13_STAMP)
+    query = f"SELECT {_NH_COLS} FROM notes_history ORDER BY id"
+    before = _rows(db, query)
+    assert [r[0] for r in before] == [1, 2]  # control: seeded, id 3 deleted
+    _upgrade(db)
+    assert _rows(db, query) == before
+
+
+@pytest.mark.parametrize("shape", _NH_SHAPES)
+def test_notes_history_sequence_preserved(tmp_path: Path, shape: str) -> None:
+    db = _seeded_shape(tmp_path, shape, V13_STAMP)
+    assert _rows(db, "SELECT seq FROM sqlite_sequence WHERE name='notes_history'") == [(3,)]  # control
+    _upgrade(db)
+    assert _rows(db, "SELECT seq FROM sqlite_sequence WHERE name='notes_history'") == [(3,)]
+    conn = sqlite3.connect(str(db))
+    try:
+        cur = conn.execute("INSERT INTO notes_history (job_id, notes) VALUES ('job-seed-1', 'next')")
+        assert cur.lastrowid == 4
+    finally:
+        conn.close()

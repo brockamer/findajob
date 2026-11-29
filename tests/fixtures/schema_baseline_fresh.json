@@ -1003,7 +1003,7 @@
           "name": "job_id",
           "notnull": 1,
           "pk": 0,
-          "type": "INTEGER"
+          "type": "TEXT"
         },
         {
           "cid": 2,
@@ -1043,7 +1043,7 @@
         }
       ],
       "name": "notes_history",
-      "sql": "CREATE TABLE notes_history(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id INTEGER NOT NULL REFERENCES jobs(id),notes TEXT,updated_at TEXT NOT NULL DEFAULT(datetime('now')),author TEXT NOT NULL DEFAULT 'operator')",
+      "sql": "CREATE TABLE \"notes_history\"(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL REFERENCES jobs(id),notes TEXT,updated_at TEXT NOT NULL DEFAULT(datetime('now')),author TEXT NOT NULL DEFAULT 'operator')",
       "tbl_name": "notes_history",
       "type": "table"
     },
