@@ -111,7 +111,7 @@ CRON_TILES: list[CronTile] = [
     CronTile(
         slug="watchdog",
         label="Sweep stuck prep jobs",
-        description="Reset stages stuck in prep_in_progress > 60 min.",
+        description="Reset stages stuck in prep_in_progress > 60 min; fail stuck interview prep > 30 min.",
         script_path="scripts/watchdog.py",
         enabled=True,
         confirm_required=False,
