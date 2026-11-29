@@ -35,6 +35,7 @@ from findajob.prep.docx_postprocess import _add_cover_letter_spacing, _linkify_c
 from findajob.prep.docx_render import render_md_to_docx
 from findajob.prep.quarantine import quarantine_stale_prep_folders
 from findajob.prep.resume_markers import MARKER_RE, find_marked_text, split_marked_sections
+from findajob.prep.resume_sections import drop_invented_education
 from findajob.prep_naming import abbrev_title, build_prep_filenames
 from findajob.profile import load_voice_samples, read_file_prefix
 
@@ -699,6 +700,12 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
         rlines = [line for i, line in enumerate(rlines) if not (i < first_hdr and line.startswith("[VERIFY:"))]
         resume_md = "\n".join(rlines).strip()
         resume_md = _linkify_contact_info(resume_md)
+        # Post-check (#1224): rule 6 forbids an Education section the master
+        # resume lacks, but a JD that requires a degree can still produce one
+        # holding only [MISSING: ...] flags. Remove that; keep any section with text.
+        resume_md, education_removed = drop_invented_education(resume_md)
+        if education_removed:
+            log_event("resume_education_invented_removed", company=company, title=title, job_id=job_id)
         # Post-check (#1098): the briefing can still carry marked text to the tailor.
         marked_hits = find_marked_text(resume_md, marked_master, kept_master) if marked_master else []
         if marked_hits:

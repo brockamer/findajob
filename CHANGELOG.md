@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A tailored resume no longer gets an Education section that holds only a `[MISSING: ...]` flag.** The resume tailor's rule against adding Education when the master resume has none did not hold when the JD required a degree: a real prep produced `## Education` with only `[MISSING: degree, institution, and year if applicable]` under it. Phase B now removes an Education section whose text is nothing but `[MISSING: ...]`/`[VERIFY: ...]` flags before the resume is written, and logs `resume_education_invented_removed`. A section with any other text is kept, so a real degree is never removed (#1224).
+
 ## [0.38.0] — 2026-11-29
 
 No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.
