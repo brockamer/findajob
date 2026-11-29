@@ -2,15 +2,16 @@
 
 ## Supported versions
 
-findajob ships as a Docker image (`ghcr.io/brockamer/findajob`) with two release tracks:
+findajob ships as a Docker image (`ghcr.io/brockamer/findajob`). Fixes land on `main` and reach these tags:
 
-| Track | What it is | Security patches? |
-|-------|------------|-------------------|
-| `:latest` | Bleeding-edge, rolls on every merge to `main` | Yes |
-| `:vMAJOR.MINOR` (e.g. `:v0.20`) | Moving alias for the current minor; bugfix patches roll automatically on `docker compose pull` | Yes |
-| `:vMAJOR.MINOR.PATCH` (e.g. `:v0.20.1`) | Immutable per-patch tag | No — pin to `:v0.20` to receive bugfixes |
+| Tag | What it is | Receives security fixes? |
+|-----|------------|--------------------------|
+| `:latest` | Moving; rebuilt on every push to `main` | Yes, as soon as the fix merges |
+| `:vX.Y` | Moving alias for the newest patch release in a minor series | Yes, when a patch release in that series is cut |
+| `:vX.Y.Z` | Immutable; one release | No. Move to a newer release to pick up a fix |
+| `:main-<sha>` | Immutable; one `main` commit | No |
 
-If you're running an older minor (e.g. `:v0.19` while `:v0.20` is current), bump to the current minor before reporting — many issues are already fixed in newer patches.
+Only the current minor series gets patch releases. If you run an older minor, upgrade to the current release before you report: the issue may already be fixed. The [release notes](CHANGELOG.md) list each release's security fixes.
 
 ## Reporting a vulnerability
 
@@ -38,9 +39,10 @@ This is a personal project with one maintainer; timelines are best-effort. If yo
 
 The following surfaces are intended to be hardened. Vulnerabilities here will be triaged and patched:
 
-- **Basic-auth gate** (`findajob.web.auth`). The gate enforces HTTP Basic Auth on every protected route when `FINDAJOB_AUTH_USER` and `FINDAJOB_AUTH_PASS` are set. Issues to report: bypasses, timing oracles, missing protection on a route that should be gated, header-injection.
+- **Basic-auth gate** (`findajob.web.auth`). The gate enforces HTTP Basic Auth on every path but the [allowlist](docs/operations/internet-exposure.md#allowlist) when a `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair is set ([setup](docs/operations/internet-exposure.md)). Issues to report: bypasses, timing oracles, missing protection on a route that should be gated, header injection.
+- **Cross-site request check and restore gate** (`findajob.web.middleware`). The cross-site check rejects state-changing requests a browser marks as cross-site, whether or not auth is set; the restore gate answers `503` while an in-app restore runs. See [`docs/operations/internet-exposure.md`](docs/operations/internet-exposure.md). Issues to report: a state-changing request that passes the cross-site check from another site, or a request that reaches the app during a restore.
 - **State write surface** (`findajob.web.routes.board_actions` + `findajob.actions`). Every state transition runs through these. Issues to report: unauthenticated state mutation, SQL injection, CSRF on state-changing POST handlers, race conditions that corrupt state.
-- **LLM transport** (`findajob.llm.openrouter.complete`, and `findajob.llm.tts` for Gemini text-to-speech with `GEMINI_API_KEY`). The two outbound LLM paths in the codebase. Issues to report: credential leakage in logs/responses, request smuggling.
+- **LLM and TTS transport.** Two code paths call a model provider: `findajob.llm.openrouter.complete` (every LLM role, with `OPENROUTER_API_KEY`) and `findajob.llm.tts` (podcast audio, direct to Google's Gemini API with `GEMINI_API_KEY`). Issues to report: credential leakage in logs, URLs or responses; request smuggling.
 - **Pre-commit PII protection**. The `.git/hooks/pre-commit` hook (template at `docs/getting-started/pre-commit-hook.example.sh`) and the CI counterpart at `.github/workflows/pii-scan.yml` are designed to keep personal data out of the public repo. Issues to report: bypasses, false negatives on the documented PATTERNS, or CI workflow injection.
 - **Onboarding flow** (`findajob.onboarding.*`, `findajob.web.routes.onboarding_*`). The flow collects API keys and writes them to `data/.env`. Issues to report: leakage to the browser/templates/logs, race conditions during the atomic-write/backup path, sentinel-write bypass that leaves a half-onboarded stack accessible.
 
@@ -51,7 +53,7 @@ These are residual risks acknowledged by the design but not project vulnerabilit
 - **Prompt injection sourced from job descriptions.** The pipeline ingests JD text from third-party job boards and feeds it to LLM roles (scorer, briefing writer, resume tailor, cover letter writer). A malicious JD could attempt to inject instructions into a downstream prompt. The LLM transport doesn't try to defend against this; the impact is bounded to the operator's own pipeline output (a bad cover letter, a misleading briefing) — not other users, not the host system, not API key exposure. Operators who're worried can review prep materials before submission, which is the recommended workflow anyway.
 - **Operator deployment topology.** How the stack is reverse-proxied, what perimeter VPN sits in front of it, how backups are exfiltrated — these are operator decisions documented in operator-private notes. Vulnerabilities in third-party services (NAS firmware, VPN products, reverse-proxy products) should be reported to those vendors, not here.
 - **Third-party API key abuse.** API keys live in the operator's `data/.env`. If a key is exfiltrated by malware on the operator's host, that's an endpoint-security issue, not a findajob issue.
-- **Supply-chain risk in declared dependencies.** Dependabot updates ride through the normal PR flow. Report supply-chain-attack patterns (typosquatting in `pyproject.toml`, malicious upstream releases) but routine CVEs in dependencies are tracked through GitHub's normal Dependabot alerts.
+- **Known CVEs in declared dependencies.** Dependabot alerts are on for the Python dependencies in `uv.lock`. Dependabot opens version-update pull requests only for the pinned GitHub Actions (`.github/dependabot.yml`); Python dependency updates are made by hand. Do report supply-chain-attack patterns, such as a typosquatted name in `pyproject.toml` or a malicious upstream release.
 
 ### Operator responsibilities
 
@@ -61,7 +63,9 @@ These properties hold only while the operator keeps them. findajob does not enfo
 
 ## Disclosure history
 
-Two advisories have been published, both on 2026-09-16. All published advisories appear under **Security → Advisories** on this repository.
+Published advisories are listed under **Security → Advisories** on this repository.
 
-- [GHSA-f2hw-x3f5-q3g8](https://github.com/brockamer/findajob/security/advisories/GHSA-f2hw-x3f5-q3g8): the restore upload endpoint had no authorization check while Basic Auth was unset.
-- [GHSA-g6h9-8qj6-96vc](https://github.com/brockamer/findajob/security/advisories/GHSA-g6h9-8qj6-96vc): the restore rollback never restored `data/`, so any failed restore destroyed it.
+| Advisory | Published | Summary |
+|----------|-----------|---------|
+| [GHSA-f2hw-x3f5-q3g8](https://github.com/brockamer/findajob/security/advisories/GHSA-f2hw-x3f5-q3g8) | 2026-09-16 | Restore upload endpoint had no authorization check while Basic Auth was unset |
+| [GHSA-g6h9-8qj6-96vc](https://github.com/brockamer/findajob/security/advisories/GHSA-g6h9-8qj6-96vc) | 2026-09-16 | Restore rollback never restored `data/`, so any failed restore destroyed it |
