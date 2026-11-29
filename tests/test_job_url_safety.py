@@ -187,18 +187,16 @@ def test_fetch_jd_refuses_file_url_without_any_fetch(monkeypatch, no_subprocess)
 
 
 def test_fetch_jd_never_shells_out_to_curl(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
-    monkeypatch.setattr(requests, "get", lambda url, **k: _FakeResponse(body="<p>Real job text</p>"))
+    monkeypatch.setattr("findajob.fetchers._get_pinned", lambda url, **k: _FakeResponse(body="<p>Real job text</p>"))
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert "Real job text" in out
     assert not any(c and c[0] == "curl" for c in no_subprocess)
 
 
 def test_fetch_jd_does_not_follow_redirect_to_internal_host(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
@@ -209,14 +207,13 @@ def test_fetch_jd_does_not_follow_redirect_to_internal_host(monkeypatch, no_subp
         assert kwargs.get("allow_redirects") is False
         return _FakeResponse(302, location="https://169.254.169.254/latest/meta-data")
 
-    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get)
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert out.startswith("[ERROR fetching JD")
     assert seen == ["https://www.ziprecruiter.com/jobs/1"]
 
 
 def test_fetch_jd_does_not_follow_redirect_to_name_resolving_inside(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
@@ -230,14 +227,13 @@ def test_fetch_jd_does_not_follow_redirect_to_name_resolving_inside(monkeypatch,
         seen.append(url)
         return _FakeResponse(302, location="https://sneaky.example/admin")
 
-    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get)
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert out.startswith("[ERROR fetching JD")
     assert seen == ["https://www.ziprecruiter.com/jobs/1"]
 
 
 def test_fetch_jd_does_not_follow_redirect_to_file_scheme(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
@@ -247,10 +243,129 @@ def test_fetch_jd_does_not_follow_redirect_to_file_scheme(monkeypatch, no_subpro
         seen.append(url)
         return _FakeResponse(302, location="file:///app/data/.env")
 
-    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get)
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert out.startswith("[ERROR fetching JD")
     assert len(seen) == 1
+
+
+def test_public_addresses_returns_vetted_addresses_or_none(monkeypatch) -> None:
+    _fake_dns(monkeypatch, {"good.example": "93.184.216.34", "sneaky.example": "10.0.0.5"})
+    assert urlcheck.public_addresses("https://good.example/x") == ["93.184.216.34"]
+    assert urlcheck.public_addresses("https://sneaky.example/x") is None
+    assert urlcheck.public_addresses("https://unresolvable.example/x") is None
+
+
+def test_fetch_jd_connects_to_the_address_it_checked(monkeypatch, no_subprocess) -> None:
+    """The fetch dials the address the check vetted and never resolves the host again.
+
+    The resolver answers the first lookup with a public address and every
+    later one with an internal address (DNS rebinding). The real requests /
+    urllib3 path runs; only the final socket dial is replaced, so the test
+    sees the address actually dialled.
+    """
+    import urllib3.util.connection as u3conn
+
+    from findajob.fetchers import fetch_jd_http
+
+    answers = iter(["93.184.216.34"])
+
+    def rebinding_getaddrinfo(host, port, *a, **k):
+        return [(2, 1, 6, "", (next(answers, "10.0.0.5"), port or 0))]
+
+    monkeypatch.setattr(urlcheck.socket, "getaddrinfo", rebinding_getaddrinfo)
+    dialled: list[tuple[str, int]] = []
+
+    def fake_create_connection(address, *a, **k):
+        dialled.append(address)
+        raise OSError("test: no network")
+
+    monkeypatch.setattr(u3conn, "create_connection", fake_create_connection)
+
+    out = fetch_jd_http("https://jobs.example.com/posting/1")
+
+    assert out.startswith("[ERROR fetching JD")
+    assert dialled, "the fetch never reached the dial step"
+    assert all(host == "93.184.216.34" for host, _port in dialled)
+    assert not any(host == "10.0.0.5" for host, _port in dialled)
+
+
+def test_fetch_jd_tries_the_next_checked_address_when_one_is_unreachable(monkeypatch, no_subprocess) -> None:
+    """A host whose first address cannot be reached still fetches, through its
+    next checked address, and no unchecked address is ever dialled."""
+    import requests
+
+    from findajob.fetchers import fetch_jd_http
+
+    def two_addresses(host, port, *a, **k):
+        return [
+            (10, 1, 6, "", ("2606:2800:220:1::1", port or 0, 0, 0)),
+            (2, 1, 6, "", ("93.184.216.34", port or 0)),
+        ]
+
+    monkeypatch.setattr(urlcheck.socket, "getaddrinfo", two_addresses)
+    tried: list[str] = []
+
+    def fake_get_pinned(url, *, address, **kwargs):
+        tried.append(address)
+        if ":" in address:
+            raise requests.exceptions.ConnectionError("test: network unreachable")
+        return _FakeResponse(body="<p>Real job text</p>")
+
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get_pinned)
+
+    out = fetch_jd_http("https://jobs.example.com/posting/1")
+
+    assert "Real job text" in out
+    assert tried == ["2606:2800:220:1::1", "93.184.216.34"]
+
+
+def test_pinned_fetch_keeps_the_original_host_for_header_sni_and_certificate(monkeypatch) -> None:
+    """Dialling an IP must not change what the server and the TLS check see."""
+    import requests.adapters
+
+    from findajob import fetchers
+
+    seen: dict[str, object] = {}
+
+    def fake_send(self, request, **kwargs):
+        seen["url"] = request.url
+        seen["host_header"] = request.headers.get("Host")
+        seen["pool_kw"] = dict(self.poolmanager.connection_pool_kw)
+        seen["verify"] = kwargs.get("verify")
+        raise requests.exceptions.ConnectionError("test: stop before the network")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", fake_send)
+
+    with pytest.raises(requests.exceptions.ConnectionError):
+        fetchers._get_pinned("https://Jobs.Example.com:8443/p?q=1", address="93.184.216.34", timeout=5)
+
+    assert seen["url"] == "https://93.184.216.34:8443/p?q=1"
+    assert seen["host_header"] == "jobs.example.com:8443"
+    pool_kw = seen["pool_kw"]
+    assert isinstance(pool_kw, dict)
+    assert pool_kw["server_hostname"] == "jobs.example.com"
+    assert pool_kw["assert_hostname"] == "jobs.example.com"
+    assert seen["verify"] is not False
+
+
+def test_pinned_fetch_brackets_an_ipv6_address(monkeypatch) -> None:
+    import requests.adapters
+
+    from findajob import fetchers
+
+    seen: dict[str, object] = {}
+
+    def fake_send(self, request, **kwargs):
+        seen["url"] = request.url
+        raise requests.exceptions.ConnectionError("test: stop before the network")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", fake_send)
+
+    with pytest.raises(requests.exceptions.ConnectionError):
+        fetchers._get_pinned("https://jobs.example.com/p", address="2606:2800:220:1::1", timeout=5)
+
+    assert seen["url"] == "https://[2606:2800:220:1::1]/p"
 
 
 # ── Manual ingest ──

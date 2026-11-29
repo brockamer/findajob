@@ -3,14 +3,16 @@
 import subprocess
 import sys
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+from requests.adapters import HTTPAdapter
 
 from findajob.audit import log_event
 from findajob.classification import JD_MAX_CHARS, strip_jd_boilerplate
 from findajob.cleaning import clean_company, clean_title, extract_linkedin_job_id
 from findajob.fetchers.adapters._keys import resolve_rapidapi_key
 from findajob.paths import IMAGE_ROOT, PANDOC
-from findajob.urlcheck import is_fetchable_url, resolves_to_public, url_matches
+from findajob.urlcheck import is_fetchable_url, public_addresses, url_matches
 
 # Per-call throttle to keep morning triage from bursting past the RapidAPI
 # per-minute cap on /v2/linkedin/get. 214-job triage × ~30% LinkedIn ≈ 13s added.
@@ -43,14 +45,13 @@ def fetch_jd_http(url):
     so every hop passes the same check; a redirect to a non-https scheme or an
     internal host ends the fetch.
     """
-    import requests
-
     try:
         current = url
         for _ in range(_JD_FETCH_MAX_REDIRECTS + 1):
-            if not (is_fetchable_url(current) and resolves_to_public(current)):
+            addresses = public_addresses(current) if is_fetchable_url(current) else None
+            if not addresses:
                 return "[ERROR fetching JD: URL not allowed]"
-            resp = requests.get(current, timeout=_JD_FETCH_TIMEOUT_SEC, allow_redirects=False, stream=True)
+            resp = _get_first_reachable(current, addresses)
             try:
                 location = resp.headers.get("Location")
                 if resp.is_redirect and location:
@@ -67,6 +68,61 @@ def fetch_jd_http(url):
         return "[ERROR fetching JD: too many redirects]"
     except Exception as e:
         return f"[ERROR fetching JD: {e}]"
+
+
+def _get_first_reachable(url: str, addresses: list[str]):
+    """GET ``url`` through the first of the checked ``addresses`` that accepts a connection.
+
+    Tries them in resolver order, as a normal connect would, so a host whose
+    first answer is unreachable from here (an IPv6 address on an IPv4-only
+    network, say) still works. Only checked addresses are ever dialled.
+    """
+    import requests
+
+    last_error: requests.exceptions.ConnectionError | None = None
+    for address in addresses:
+        try:
+            return _get_pinned(url, address=address, timeout=_JD_FETCH_TIMEOUT_SEC, allow_redirects=False, stream=True)
+        except requests.exceptions.ConnectionError as e:
+            last_error = e
+    if last_error is None:
+        raise ValueError("no checked address to connect to")
+    raise last_error
+
+
+def _get_pinned(url: str, *, address: str, **kwargs):
+    """GET ``url`` by connecting to ``address``, an address its host was checked to resolve to.
+
+    The request goes to the IP so nothing resolves the host a second time.
+    The ``Host`` header, TLS SNI and the certificate hostname check all keep
+    the URL's own host, so the server and certificate validation see the
+    original name. Certificate verification stays on.
+    """
+    import requests
+
+    split = urlsplit(url)
+    host = (split.hostname or "").encode("idna").decode("ascii")
+    ip_host = f"[{address}]" if ":" in address else address
+    netloc = ip_host if split.port is None else f"{ip_host}:{split.port}"
+    host_header = host if split.port is None else f"{host}:{split.port}"
+    pinned_url = urlunsplit((split.scheme, netloc, split.path, split.query, ""))
+    with requests.Session() as session:
+        session.mount("https://", _HostnameAdapter(host))
+        session.mount("http://", _HostnameAdapter(host))
+        return session.get(pinned_url, headers={"Host": host_header}, **kwargs)
+
+
+class _HostnameAdapter(HTTPAdapter):
+    """Sends SNI for, and checks the certificate against, ``hostname``, whatever address is dialled."""
+
+    def __init__(self, hostname: str) -> None:
+        self._hostname = hostname
+        super().__init__()
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        pool_kwargs["server_hostname"] = self._hostname
+        pool_kwargs["assert_hostname"] = self._hostname
+        super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
 
 
 def _capped_chunks(resp):
