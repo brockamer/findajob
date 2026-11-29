@@ -27,6 +27,11 @@ To restore onto an already-onboarded instance: navigate directly to
 `/onboarding/restore/`. The app will ask you to confirm the overwrite. The
 instance keeps its own API keys and sign-in.
 
+Limits: the upload can be at most 512 MB, and the archive can unpack to at most
+8 GB of files in at most 200,000 entries. The restore page refuses a larger
+archive before it changes anything. Only one restore runs at a time. While it
+runs, the rest of the web UI keeps answering.
+
 ---
 
 ## Credentials are not in a backup

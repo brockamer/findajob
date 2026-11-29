@@ -20,10 +20,21 @@ import stat
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from findajob.env_file import SECRET_STATE_FILES, write_private
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MB
+
+# Bounds on what one archive may unpack to.  A gzip stream can expand far past
+# its own size, so the upload cap alone does not bound disk use or the member
+# list tarfile keeps in memory.  Both limits sit well above anything
+# backup.py produces from a working instance.
+MAX_EXTRACTED_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB, sum of regular-file sizes
+MAX_MEMBERS = 200_000
+# Secrets files are small .env-style files; they are read into memory whole.
+_MAX_SECRET_FILE_BYTES = 1024 * 1024  # 1 MiB
+_COPY_CHUNK_BYTES = 1024 * 1024
 
 _TARBALL_PREFIX = "state/"
 
@@ -47,18 +58,41 @@ class RestoreResult:
     error: str | None = None
 
 
-def validate_tarball(raw: bytes) -> str | None:
-    """Check tarball structure without extracting. Returns error or None."""
-    if len(raw) > MAX_UPLOAD_BYTES:
-        return f"File too large ({len(raw) // (1024 * 1024)} MB). Maximum is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB."
+def _upload_size(fileobj: BinaryIO) -> int:
+    fileobj.seek(0, 2)
+    size = fileobj.tell()
+    fileobj.seek(0)
+    return size
 
-    import io
 
+def validate_tarball(fileobj: BinaryIO) -> str | None:
+    """Check tarball structure without extracting. Returns error or None.
+
+    Reads ``fileobj`` from the start and streams it; the archive is never held
+    in memory whole.
+    """
+    size = _upload_size(fileobj)
+    if size > MAX_UPLOAD_BYTES:
+        return f"File too large ({size // (1024 * 1024)} MB). Maximum is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB."
+
+    names: set[str] = set()
+    extracted = 0
     try:
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
-            names = set(tar.getnames())
+        with tarfile.open(fileobj=fileobj, mode="r:gz") as tar:
+            # Iterate rather than getmembers(): the member count is checked as
+            # each header is read, before the list can grow without bound.
+            for count, member in enumerate(tar, start=1):
+                if count > MAX_MEMBERS:
+                    return f"Archive has more than {MAX_MEMBERS:,} entries."
+                names.add(member.name)
+                if member.isfile():
+                    extracted += member.size
+                    if extracted > MAX_EXTRACTED_BYTES:
+                        return _too_large_unpacked()
     except (tarfile.TarError, EOFError, OSError):
         return "Not a valid gzipped tar archive."
+    finally:
+        fileobj.seek(0)
 
     if not any(n.startswith(_TARBALL_PREFIX) or n == "state" for n in names):
         return "Tarball must have a top-level state/ directory."
@@ -73,21 +107,29 @@ def validate_tarball(raw: bytes) -> str | None:
     return None
 
 
-def _is_path_safe(member: tarfile.TarInfo, extract_root: Path) -> bool:
-    """Reject path-traversal attacks (../ sequences, absolute paths)."""
-    target = (extract_root / member.name).resolve()
-    return str(target).startswith(str(extract_root.resolve()))
+def _too_large_unpacked() -> str:
+    return f"Archive unpacks to more than {MAX_EXTRACTED_BYTES // (1024 * 1024 * 1024)} GB."
 
 
-def restore_from_tarball(raw: bytes, base: Path) -> RestoreResult:
+def _is_path_safe(name: str, extract_root: Path) -> bool:
+    """Reject path-traversal attacks (../ sequences, absolute paths).
+
+    Compares path components, not string prefixes: a prefix test accepts a
+    sibling such as ``<root>-other/x`` for the root ``<root>``.
+    """
+    return (extract_root / name).resolve().is_relative_to(extract_root.resolve())
+
+
+def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
     """Extract and atomically swap tarball contents into the state directory.
 
     Steps:
-    1. Extract to staging dir with path-traversal protection.
+    1. Extract to staging dir with path-traversal protection and size bounds.
     2. Swap existing dirs to rollback, move staged dirs in.
     3. Fix permissions on secrets files.
+
+    Blocking: callers on an event loop run it in a worker thread.
     """
-    import io
     from datetime import UTC, datetime
 
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -101,8 +143,12 @@ def restore_from_tarball(raw: bytes, base: Path) -> RestoreResult:
     try:
         staging.mkdir(parents=True, exist_ok=True)
 
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
-            for member in tar.getmembers():
+        fileobj.seek(0)
+        extracted = 0
+        with tarfile.open(fileobj=fileobj, mode="r:gz") as tar:
+            for count, member in enumerate(tar, start=1):
+                if count > MAX_MEMBERS:
+                    return _refuse(staging, f"Archive has more than {MAX_MEMBERS:,} entries.")
                 if not member.name.startswith(_TARBALL_PREFIX) and member.name != "state":
                     continue
 
@@ -119,42 +165,35 @@ def restore_from_tarball(raw: bytes, base: Path) -> RestoreResult:
                 # outright is stronger than target validation — there is no link
                 # to validate, so there is no bypass to find.
                 if member.issym() or member.islnk():
-                    return RestoreResult(
-                        success=False,
-                        error=(
-                            f"Unsafe link member in tarball: {member.name} -> "
-                            f"{member.linkname}. findajob backups never contain links."
-                        ),
+                    return _refuse(
+                        staging,
+                        f"Unsafe link member in tarball: {member.name} -> "
+                        f"{member.linkname}. findajob backups never contain links.",
                     )
 
-                if not _is_path_safe(
-                    tarfile.TarInfo(name=stripped),
-                    staging,
-                ):
-                    return RestoreResult(
-                        success=False,
-                        error=f"Unsafe path in tarball: {member.name}",
-                    )
-
-                member_copy = tarfile.TarInfo(name=stripped)
-                member_copy.size = member.size
-                member_copy.mode = member.mode
-                member_copy.type = member.type
-                member_copy.linkname = member.linkname
-                member_copy.mtime = member.mtime
+                if not _is_path_safe(stripped, staging):
+                    return _refuse(staging, f"Unsafe path in tarball: {member.name}")
 
                 if member.isdir():
                     (staging / stripped).mkdir(parents=True, exist_ok=True)
                 elif member.isfile():
+                    # tarfile reads exactly member.size bytes for a member, so
+                    # checking the declared size bounds what is written.
+                    extracted += member.size
+                    if extracted > MAX_EXTRACTED_BYTES:
+                        return _refuse(staging, _too_large_unpacked())
                     dest = staging / stripped
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     f = tar.extractfile(member)
                     if f is not None:
                         if stripped in _SECRETS_FILES:
+                            if member.size > _MAX_SECRET_FILE_BYTES:
+                                return _refuse(staging, f"File too large in tarball: {member.name}")
                             # 0600 from the first byte, not only after the final chmod below.
-                            write_private(dest, f.read())
+                            write_private(dest, f.read(_MAX_SECRET_FILE_BYTES))
                         else:
-                            dest.write_bytes(f.read())
+                            with dest.open("wb") as out:
+                                shutil.copyfileobj(f, out, _COPY_CHUNK_BYTES)
 
         rollback.mkdir(parents=True, exist_ok=True)
 
@@ -296,6 +335,12 @@ def _attempt_rollback(base: Path, rollback: Path) -> None:
     # operator rather than deleting it.
     if not any(p.is_file() for p in rollback.rglob("*")):
         _cleanup(rollback)
+
+
+def _refuse(staging: Path, error: str) -> RestoreResult:
+    """Fail before the swap: nothing outside ``staging`` has been touched yet."""
+    _cleanup(staging)
+    return RestoreResult(success=False, error=error)
 
 
 def _cleanup(path: Path) -> None:

@@ -12,15 +12,34 @@ the #700 confirm-modal pattern).
 from __future__ import annotations
 
 import hmac
+import threading
 from pathlib import Path
+from typing import BinaryIO
 
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from findajob.onboarding import is_complete
 from findajob.web.restore import MAX_UPLOAD_BYTES, RestoreResult, restore_from_tarball, validate_tarball
 
 router = APIRouter(prefix="/onboarding/restore", tags=["onboarding"])
+
+# One restore at a time.  The restore runs in a worker thread, so without this
+# two uploads could interleave their swaps of the same state directories.  The
+# web app runs as a single uvicorn process, so a thread lock covers it.
+_restore_lock = threading.Lock()
+
+
+def _validate_and_restore(fileobj: BinaryIO, base: Path) -> str | RestoreResult:
+    """Blocking: validate, then restore.  Runs in a worker thread.
+
+    Returns the validation error, or the restore's result once it passes.
+    """
+    error = validate_tarball(fileobj)
+    if error is not None:
+        return error
+    return restore_from_tarball(fileobj, base)
 
 
 def _auth_active(request: Request) -> bool:
@@ -95,23 +114,39 @@ async def post_restore(
             status_code=409,
         )
 
-    raw = await backup_tarball.read(MAX_UPLOAD_BYTES + 1)
-
-    error = validate_tarball(raw)
-    if error is not None:
+    if not _restore_lock.acquire(blocking=False):
         return templates.TemplateResponse(
             request=request,
             name="onboarding/restore.html",
             context={
                 "already_onboarded": already_onboarded,
-                "validation_error": error,
+                "validation_error": "A restore is already in progress. Wait for it to finish before you start another.",
+                "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+            },
+            status_code=409,
+        )
+    try:
+        # The multipart parser has already spooled the upload to a temporary
+        # file; read it from there instead of copying it into memory.  The
+        # work is blocking, so it runs off the event loop and other requests
+        # keep being served meanwhile.
+        outcome = await run_in_threadpool(_validate_and_restore, backup_tarball.file, base)
+    finally:
+        _restore_lock.release()
+
+    if isinstance(outcome, str):
+        return templates.TemplateResponse(
+            request=request,
+            name="onboarding/restore.html",
+            context={
+                "already_onboarded": already_onboarded,
+                "validation_error": outcome,
                 "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
             },
             status_code=400,
         )
 
-    result: RestoreResult = restore_from_tarball(raw, base)
-
+    result = outcome
     if not result.success:
         return templates.TemplateResponse(
             request=request,
