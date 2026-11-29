@@ -240,6 +240,28 @@ context_suppressors:
         assert lines
         assert any("leadership" in line for line in lines[1:])
 
+    def test_comma_title_suppressed_match_does_not_hide_overlapping_one(self, monkeypatch, tmp_path):
+        # "Engineer, Director" is suppressed (its phrases hold "Site
+        # Reliability"); it must not consume "Director" and hide the
+        # overlapping "Director, Platform" match, which production rejects.
+        rules_path = _write_rules(
+            tmp_path,
+            """
+hard_rejects:
+  leadership:
+    - "(?:engineer|director),\\\\s*\\\\w+"
+context_suppressors:
+  - "\\\\bsite\\\\s+reliability\\\\b"
+""",
+        )
+        monkeypatch.setattr(config_loader, "_RULES_PATH", rules_path)
+
+        profile = "## Target Roles\n\nSite Reliability Engineer, Director, Platform Engineering\n"
+        lines = _prefilter_target_overlap_issues(profile)
+
+        assert lines
+        assert any("leadership" in line for line in lines[1:])
+
     def test_comma_title_suppressor_in_touched_phrases_cancels(self, monkeypatch, tmp_path):
         # Production checks the suppressor against the whole title, so a
         # suppressor in the touched phrases ("Engineering") keeps the job —

@@ -178,6 +178,9 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
     a whole-line pass for matches that cross a comma. Their suppressor scope
     is the comma-separated phrases the match touches — the closest stand-in
     for that one title — never the whole line, so F1 still holds (#1285).
+    The check cannot tell a comma inside a title from one that separates two
+    listed roles, so it may warn for a rule that only spans that separator;
+    a spurious WARN is preferred over a silent hard reject.
     Never includes target_text itself in the output — only each rule's own
     category/pattern.
     """
@@ -221,8 +224,13 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
                     continue
                 record(category, pattern)
         # Whole-line pass for rules that only match across a comma (#1285).
+        # Rescans from each match's start + 1 (not finditer), so a suppressed
+        # match cannot consume the text of a later, overlapping one.
         for category, pattern in rules:
-            for m in re.finditer(pattern, line, re.IGNORECASE):
+            rx = re.compile(pattern, re.IGNORECASE)
+            pos = 0
+            while (m := rx.search(line, pos)) is not None:
+                pos = m.start() + 1
                 if "," not in m.group(0):
                     continue
                 span = _touched_phrases(line, m.start(), m.end())
