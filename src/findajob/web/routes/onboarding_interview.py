@@ -103,7 +103,7 @@ def _unavailable_503() -> HTTPException:
 
 def _conn(request: Request) -> sqlite3.Connection:
     db_path: Path = request.app.state.db_path
-    conn = connect(db_path, timeout=30)
+    conn = connect(db_path, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -486,16 +486,22 @@ def _stream_turn(
       records its cost (upstream reports usage on that path) and keeps the
       completed blocks.
 
-    Client disconnect (#743): the generator stops at a ``yield``. Starlette
-    either stops iterating it (``ClientDisconnect`` when ``send`` fails) or
-    the route's ``is_cancelled`` flag goes True. Either way ``finally`` sets
-    the stop flag the producer passes to ``complete_stream`` as its cancel
-    callback, so the upstream socket is closed at the next chunk. Upstream
+    Client disconnect (#743): Starlette cancels the response task and stops
+    iterating this generator at a ``yield``; ``DisconnectStateMiddleware``
+    sets the ``is_cancelled`` flag, which the producer's cancel callback
+    reads, so the upstream socket is closed at the next upstream chunk. The
+    generator itself may be closed only later, when it is collected; its
+    ``finally`` then sets the stop flag and logs, and does no database work.
+    Each partial save also writes the "N files saved" error state, so that
+    state is in place before any disconnect. Upstream
     usage arrives only in the last chunk, so a cancelled turn has no cost to
     record; the ``stream_cancelled`` event carries the ``generation_id`` so
     the charge can be found upstream.
     """
-    conn = connect(db_path, timeout=30)
+    # check_same_thread=False: Starlette resumes this sync generator through
+    # a threadpool, so consecutive next() calls can run on different worker
+    # threads. Only one thread drives the generator at a time.
+    conn = connect(db_path, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     saw_terminal = False
     closed_by_consumer = False
@@ -515,19 +521,36 @@ def _stream_turn(
     was_kickoff = not sess_history
 
     def _save_partial(text: str) -> None:
+        """Save the turn through the latest completed block, before its event is yielded.
+
+        The error state is written here too, not at disconnect: a dropped
+        connection can leave this generator unclosed until it is collected,
+        on whatever thread collects it, so ``finally`` does no database work.
+        A finish clears it. A failed save is logged and the stream goes on;
+        finish saves the whole turn again.
+        """
         nonlocal turn_pos, current_captured, saved_blocks
-        new_history, turn_pos = upsert_turn_pair(
-            conn,
-            session_id,
-            base_len=turn_pos,
-            user_content=message,
-            assistant_content=text,
-        )
-        captured = _captured_from_history(new_history)
-        if captured != current_captured:
-            update_captured_blocks(conn, session_id, captured)
-            current_captured = captured
-        saved_blocks += 1
+        try:
+            new_history, turn_pos = upsert_turn_pair(
+                conn,
+                session_id,
+                base_len=turn_pos,
+                user_content=message,
+                assistant_content=text,
+            )
+            captured = _captured_from_history(new_history)
+            if captured != current_captured:
+                update_captured_blocks(conn, session_id, captured)
+                current_captured = captured
+            saved_blocks += 1
+            set_error(conn, session_id, _partial_saved_message(saved_blocks))
+        except Exception as e:  # noqa: BLE001 — a lost partial save must not end the stream
+            log_event(
+                "partial_save_failed",
+                route="turn-stream",
+                session_id=session_id,
+                error=f"{type(e).__name__}: {e}",
+            )
 
     try:
         try:
@@ -726,8 +749,8 @@ def _stream_turn(
                 },
             )
     except GeneratorExit:
-        # The consumer stopped iterating: Starlette raises ClientDisconnect when
-        # a send fails on a dropped connection, and the response is closed.
+        # The generator was closed before a terminal chunk (an explicit close,
+        # or garbage collection after the response task was cancelled).
         closed_by_consumer = True
         raise
     finally:
@@ -736,24 +759,27 @@ def _stream_turn(
         # #743: log stream_cancelled iff the stream ended without a terminal
         # chunk AND the consumer went away (a closed generator, or the
         # disconnect flag). That distinguishes cancellation from an unexpected
-        # exception exiting the generator. Blocks saved before the stop stay
-        # saved (#1127); the error state tells the user how to continue.
+        # exception exiting the generator. No database work here: this block
+        # can run late and on any thread. The blocks saved before the stop and
+        # the error state telling the user how to continue were written by
+        # _save_partial (#1127).
         cancelled = closed_by_consumer or (is_cancelled is not None and is_cancelled())
         if not saw_terminal and cancelled:
-            if saved_blocks:
-                try:
-                    set_error(conn, session_id, _partial_saved_message(saved_blocks))
-                except Exception:  # noqa: BLE001 — never mask the close
-                    pass
-            log_event(
-                "stream_cancelled",
-                route="turn-stream",
-                session_id=session_id,
-                reason="client_disconnect",
-                generation_id=generation_id,
-                saved_blocks=saved_blocks,
-            )
-        conn.close()
+            try:
+                log_event(
+                    "stream_cancelled",
+                    route="turn-stream",
+                    session_id=session_id,
+                    reason="client_disconnect",
+                    generation_id=generation_id,
+                    saved_blocks=saved_blocks,
+                )
+            except Exception:  # noqa: BLE001 — never mask the close
+                pass
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @router.post("/onboarding/interview/turn-stream", response_model=None)
@@ -777,7 +803,7 @@ def post_turn_stream(
     is opened so the client can handle them as normal HTTP failures.
     """
     db_path: Path = request.app.state.db_path
-    conn = connect(db_path, timeout=30)
+    conn = connect(db_path, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     try:
         sess = get_session(conn, session_id)

@@ -127,6 +127,9 @@ def upsert_turn_pair(
         len(history) >= base_len + 2
         and history[base_len] == pair[0]
         and history[base_len + 1].get("role") == "assistant"
+        # The stored text must be a prefix of the new text: a second stream
+        # with the same message at the same position is a different turn.
+        and assistant_content.startswith(history[base_len + 1].get("content", ""))
     ):
         history[base_len : base_len + 2] = pair
         pos = base_len

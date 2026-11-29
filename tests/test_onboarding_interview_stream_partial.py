@@ -312,3 +312,85 @@ def test_drop_before_any_block_saves_nothing(
     assert sess.captured_blocks == {}
     assert sess.error_state is None
     assert [kw["saved_blocks"] for name, kw in events if name == "stream_cancelled"] == [0]
+
+
+# ── Review follow-ups ─────────────────────────────────────────────────────────
+
+
+def test_resume_on_another_thread_keeps_saving(
+    db_path: Path, session_id: str, events: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Starlette resumes the generator on threadpool workers: a hop between next() calls must not break the save."""
+
+    def _fake(**_kw: Any):
+        yield _captured("profile.md", _PROFILE)
+        yield StreamFinish(type="finish", text=_PROFILE, finish_reason="stop", usage=_usage(), generation_id="g")
+
+    monkeypatch.setattr(oi, "complete_stream", _fake)
+    gen = _turn(db_path, session_id, keepalive_s=5)
+    assert next(gen) == _KEEPALIVE  # opens the connection on this thread
+
+    frames: list[bytes] = []
+    errors: list[BaseException] = []
+
+    def _drain() -> None:
+        try:
+            frames.extend(gen)
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    worker = threading.Thread(target=_drain)
+    worker.start()
+    worker.join(timeout=10)
+
+    assert errors == []
+    assert frames[0].startswith(b"event: captured")
+    assert frames[-1].startswith(b"event: finish")
+    assert set(_session(db_path, session_id).captured_blocks) == {"profile.md"}
+
+
+def test_failed_partial_save_does_not_end_the_stream(
+    db_path: Path, session_id: str, events: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _fake(**_kw: Any):
+        yield _captured("profile.md", _PROFILE)
+        yield StreamFinish(type="finish", text=_PROFILE, finish_reason="stop", usage=_usage(), generation_id="g")
+
+    def _boom(*_a: Any, **_kw: Any):
+        raise sqlite3.OperationalError("database is locked")
+
+    real_upsert = oi.upsert_turn_pair
+    calls = {"n": 0}
+
+    def _flaky(*a: Any, **kw: Any):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            _boom()
+        return real_upsert(*a, **kw)
+
+    monkeypatch.setattr(oi, "complete_stream", _fake)
+    monkeypatch.setattr(oi, "upsert_turn_pair", _flaky)
+    frames = list(_turn(db_path, session_id, keepalive_s=5))
+
+    assert frames[-1].startswith(b"event: finish")
+    assert any(name == "partial_save_failed" for name, _ in events)
+    sess = _session(db_path, session_id)
+    assert set(sess.captured_blocks) == {"profile.md"}
+    assert len(sess.history) == 2
+
+
+def test_upsert_appends_when_stored_text_is_not_a_prefix(db_path: Path, session_id: str) -> None:
+    """Two streams with the same message at the same position must not overwrite each other."""
+    from findajob.onboarding.session_store import upsert_turn_pair
+
+    conn = sqlite3.connect(db_path)
+    try:
+        _, first = upsert_turn_pair(conn, session_id, base_len=0, user_content="go", assistant_content="A-part")
+        _, again = upsert_turn_pair(conn, session_id, base_len=0, user_content="go", assistant_content="A-part more")
+        _, other = upsert_turn_pair(conn, session_id, base_len=0, user_content="go", assistant_content="B-part")
+    finally:
+        conn.close()
+
+    assert (first, again, other) == (0, 0, 2)
+    history = _session(db_path, session_id).history
+    assert [t["content"] for t in history] == ["go", "A-part more", "go", "B-part"]

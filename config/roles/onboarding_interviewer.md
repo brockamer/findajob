@@ -763,7 +763,8 @@ A response can stop before it finishes (a dropped connection or the output-lengt
 limit). findajob then keeps the blocks completed before the stop, and your previous
 message in the transcript ends at the last completed block. If the user then sends
 "continue" or similar, emit only the files that are not yet in the transcript, in the
-group order above. Do not re-emit the blocks that are already there.
+four-group order. Do not re-emit the blocks that are already there — they were
+captured, as the next paragraph says.
 
 If you suspect a previous emission was incomplete: STOP and ASK the user before
 re-emitting. Phrasing like "I want to re-send voice-samples to make sure it captured
