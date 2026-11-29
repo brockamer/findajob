@@ -205,7 +205,11 @@ def complete(
         time before the final ``OpenRouterError`` bubbles. Other ``kind``s
         raise on the first failure with no retry. Synchronous callers
         whose UX depends on quick failure (loading spinners, chat turns)
-        should account for this added perceived latency.
+        should account for this added perceived latency. A read timeout
+        (no response within ``timeout_s``) counts as a ``network`` failure
+        and so is retried; each timed-out attempt emits
+        ``openrouter_read_timeout`` (#1143), because a timed-out request can
+        still be billed upstream but writes no ``cost_log`` row.
 
     Emits ``openrouter_truncated`` (#737):
         On any ``finish_reason == "length"`` outcome — both the partial-
@@ -355,6 +359,15 @@ def complete(
                     content_chars=0,
                 )
             raise
+        except TimeoutError:
+            # #1143: a read timeout (server accepted the connection but sent
+            # no response in time) surfaces as a bare TimeoutError, not a
+            # URLError. It is a transient network failure, so retry it.
+            _log_read_timeout(call="complete", role=role, job_id=job_id, attempt=attempt, timeout_s=timeout_s)
+            last_err = OpenRouterError(
+                f"OpenRouter did not respond within {timeout_s}s (read timed out).",
+                kind="network",
+            )
         except Exception as e:  # noqa: BLE001
             raise OpenRouterError(
                 f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
@@ -453,8 +466,10 @@ def complete_stream(
     Retry boundary:
         Before the first yield: up to ``DEFAULT_MAX_ATTEMPTS`` retries on
         transient failures (rate_limit, upstream, network) with exponential
-        backoff — same as :func:`complete`. After the first yield: no retries;
-        any failure yields an :class:`StreamError` and closes.
+        backoff — same as :func:`complete`. A read timeout before the first
+        yield is a ``network`` failure, retried, and emits
+        ``openrouter_read_timeout`` per attempt (#1143). After the first yield:
+        no retries; any failure yields an :class:`StreamError` and closes.
 
     Cleanup:
         The underlying HTTP response is closed in a ``try/finally`` block.
@@ -571,6 +586,13 @@ def complete_stream(
         except urllib.error.URLError as e:
             last_err = OpenRouterError(
                 f"Could not reach OpenRouter ({e.reason}).",
+                kind="network",
+            )
+        except TimeoutError:
+            # #1143: same read-timeout gap as complete(); pre-first-yield only.
+            _log_read_timeout(call="complete_stream", role=role, job_id=None, attempt=attempt, timeout_s=timeout_s)
+            last_err = OpenRouterError(
+                f"OpenRouter did not respond within {timeout_s}s (read timed out).",
                 kind="network",
             )
         except Exception as e:  # noqa: BLE001
@@ -749,6 +771,30 @@ def _compute_backoff_delay(attempt: int) -> float:
         RETRY_MAX_DELAY_S,
         RETRY_BASE_DELAY_S * (2**attempt) + random.random() * 0.5,
     )
+
+
+def _log_read_timeout(*, call: str, role: str, job_id: str | None, attempt: int, timeout_s: int) -> None:
+    """Emit ``openrouter_read_timeout`` for one timed-out attempt (#1143).
+
+    A read-timed-out request can still be billed upstream while writing no
+    ``cost_log`` row (no response, no usage), so each timeout leaves a trace
+    in ``pipeline.jsonl``. ``attempt`` is the 0-indexed loop variable; the
+    event's ``attempt`` is 1-indexed. A log-write failure is swallowed so it
+    can never turn a retryable timeout into a crash.
+    """
+    try:
+        log_event(
+            "openrouter_read_timeout",
+            call=call,
+            role=role,
+            job_id=job_id,
+            attempt=attempt + 1,
+            max_attempts=DEFAULT_MAX_ATTEMPTS,
+            timeout_s=timeout_s,
+            will_retry=attempt < DEFAULT_MAX_ATTEMPTS - 1,
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _read_role_file(path: Path) -> tuple[dict, str]:
