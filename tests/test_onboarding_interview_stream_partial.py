@@ -146,11 +146,17 @@ def test_keepalive_fills_every_gap_in_a_slow_stream(
         stamps.append(time.monotonic())
         frames.append(frame)
 
+    # Time only the gaps that end in a keepalive: they measure the timer alone.
+    # A gap that ends in a captured or finish frame also holds that frame's
+    # database writes, which a loaded CI box can slow past any timing margin.
     gaps = [b - a for a, b in zip([start, *stamps], stamps, strict=False)]
-    # Scheduling slack on a loaded CI box: a gap is at most 3 intervals, never the 6 the fake stalls.
-    assert max(gaps) < interval * 3
+    timer_gaps = [g for g, f in zip(gaps, frames, strict=True) if f == _KEEPALIVE]
     assert frames[0] == _KEEPALIVE
-    assert frames.count(_KEEPALIVE) >= 6
+    assert max(timer_gaps) < interval * 3, timer_gaps
+    # Each 6-interval stall is filled with keepalives, not left silent.
+    captured_at = next(i for i, f in enumerate(frames) if f.startswith(b"event: captured"))
+    assert frames[1:captured_at].count(_KEEPALIVE) >= 4, frames
+    assert frames[captured_at + 1 : -1].count(_KEEPALIVE) >= 4, frames
     assert frames[-1].startswith(b"event: finish")
     # The keepalive is a comment frame: no event: or data: line a client would dispatch.
     assert b"data:" not in _KEEPALIVE and b"event:" not in _KEEPALIVE
