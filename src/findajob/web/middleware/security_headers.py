@@ -3,16 +3,18 @@
 The policy is a second layer behind the Markdown sanitizer
 (``findajob.web.markdown``), not a replacement for it. The templates today
 rely on inline ``<script>`` blocks, inline ``on*=`` handlers, ``hx-on``
-attributes and Alpine.js expressions, and Tailwind's Play CDN compiles CSS in
-the browser and injects it as an inline ``<style>``. So ``script-src`` keeps
+attributes and Alpine.js expressions, and the Tailwind Play runtime compiles
+CSS in the browser and injects it as an inline ``<style>``. So ``script-src`` keeps
 ``'unsafe-inline'`` and ``'unsafe-eval'`` and ``style-src`` keeps
 ``'unsafe-inline'``; tightening those needs the templates moved off inline
 script first.
 
 What the policy does enforce today:
 
-- Scripts load only from this origin and the three CDN hosts the templates
-  name. An injected ``<script src>`` pointing anywhere else is refused.
+- Scripts load only from this origin. Third-party code (htmx, Alpine.js,
+  Tailwind) is vendored under ``static/vendor/`` at recorded versions and
+  hashes, so no CDN host is allowed. An injected ``<script src>`` pointing at
+  another origin is refused.
 - ``connect-src`` falls back to ``'self'``: ``fetch``/XHR/EventSource cannot
   send page data to another origin.
 - ``object-src 'none'``, ``base-uri 'self'``, ``form-action 'self'``: no
@@ -42,7 +44,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 CONTENT_SECURITY_POLICY = "; ".join(
     (
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com https://cdn.jsdelivr.net",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' https: http:",
         "object-src 'none'",

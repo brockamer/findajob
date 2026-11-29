@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Security
+
+- **The web UI no longer fetches third-party scripts from CDNs.** htmx, Alpine.js and the Tailwind runtime used to load from public CDNs at floating versions (`htmx.org@2`, `alpinejs@3`, unversioned Tailwind), so a compromised or changed CDN package would run on every page, including the pages where you enter API keys and passwords. They are now served from the image at exact versions: htmx 2.0.11, Alpine.js 3.17.5, Tailwind Play 3.4.17 with typography 0.5.16, the same versions the CDNs served. `src/findajob/web/static/vendor/VERSIONS.md` records each file's source URL and sha256, and a test fails when a file's bytes change or a template loads a script or stylesheet from another origin. The Content-Security-Policy now allows scripts from the instance's own origin only. Pages make no request to a CDN, so an instance works on a LAN with no internet access. If you run a reverse proxy with its own Content-Security-Policy, you can remove the three CDN hosts from it (#1126).
+
 ### Changed
 
 - **The `/materials/` index is easier to read.** Each section is a card with a heading, a row count and a one-line description, under a short intro that says what a folder holds. Each job row shows its stage as a plain-English badge ("Briefing ready", "Drafts ready", "Interviewing"; a reset row that still has its briefing shows "Briefing saved") in place of the raw stage code, the fit score as a "Fit 7.0" chip with a tooltip that explains it (an unscored job shows "Fit —"), and a date-only date. A stage with no label still shows its raw code. The section order, the "…and more" overflow note and the collapsed Rejected list are unchanged (#1241).

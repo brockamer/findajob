@@ -1,6 +1,6 @@
 """Page-content links are visibly links (#1225).
 
-Tailwind's preflight (loaded from the CDN in base.html) resets every ``<a>`` to
+Tailwind's preflight (vendored in ``static/vendor/``, loaded by base.html) resets every ``<a>`` to
 ``color: inherit; text-decoration: inherit``, so the bare anchors on
 ``/materials/`` looked like plain text. ``static/app.css`` restores a link
 style for *unclassed* anchors inside ``<main>`` only. These tests pin the three

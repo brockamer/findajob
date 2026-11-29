@@ -75,7 +75,7 @@ Reference docs — read the matching one before working in that area:
 Lives at `src/findajob/web/`, one file per URL group in `routes/`. Foundational decisions (design rationale lives in operator-private specs):
 - Server-rendered HTML + HTMX (no SPA)
 - Grouped URL IA — top-nav = `/`, `/board/`, `/materials/`, `/ingest/`, `/tools/`, `/config/`, `/settings/`, `/docs/`
-- Tailwind via CDN + `static/app.css` design tokens
+- Tailwind (Play runtime) + `static/app.css` design tokens. Third-party browser code (htmx, Alpine.js, Tailwind) is vendored in `static/vendor/` at exact versions; never load a CDN script — add or update a file per `static/vendor/VERSIONS.md` (`tests/test_web_vendored_assets.py` checks the hashes)
 - URL query params for UI state (not cookies/localStorage). The page URL is the only URL the address bar may hold (#1218): never put `hx-push-url` on a filter input.
 - Alpine.js added only when ephemeral client state is needed
 
