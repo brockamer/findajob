@@ -17,7 +17,7 @@ import hashlib
 from findajob.db.migrate import _list_migrations
 
 _PINNED: dict[str, str] = {
-    "0001_initial.sql": "0b851a150979ab40306ac685c6bb52ba682ab6b6eee5443ac22ea2d174128fa1",
+    "0001_initial.sql": "63a680ade305b0a0e4f1716d9b8620340be02d906fe889d9e98a430f6ae5b2cd",
     "0002_background_tasks.sql": "914cb72c1b4252b7945263c81fe8ec4382b164312481a78c68740944cb3878bf",
     "0003_rejection_suggestions.sql": "bdd606fe28e7e626c42e29af135021799f8d50f5316775f95d9dda4b56533c00",
     "0004_notes_history.sql": "47f3381a924ea38d54e7e8e5614beddf54d009957c773ee9009f980b480e2b07",

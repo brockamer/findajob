@@ -10,6 +10,23 @@
 -- to any stack. Future schema changes ship as ``0002_*.sql``,
 -- ``0003_*.sql``, etc.
 --
+-- ── Edit history (#1176) ──────────────────────────────────────────────────
+--
+-- The paragraph above was not honoured: this file was edited after it shipped,
+-- four times, each time to change a CHECK list in the ``jobs`` table:
+--
+--   * ``ca64cb5`` added ``not_selected`` to the ``stage`` list;
+--   * ``3fa1d4f`` added ``briefing_ready`` to the ``stage`` list;
+--   * ``e6b4a6d`` removed ``needs_info`` from the ``score_status`` list;
+--   * ``6e0dcbd`` added ``withdrawn_fallback`` to the ``stage`` list.
+--
+-- (``7bc0f69`` also edited this header, comments only.) Start-up hooks then
+-- rebuilt live tables from this text, until #1176 replaced them with numbered
+-- migrations. ``0017_rebuild_jobs.sql`` now defines the ``jobs`` table every
+-- database ends with; the CHECK lists below hold only until 0017 runs. Do not
+-- edit this file again: ship a new numbered migration
+-- (see ``migrations/README.md``).
+--
 -- Idempotency: every CREATE statement uses ``IF NOT EXISTS`` so re-running
 -- is safe (legacy stacks have already had these tables created via the
 -- pre-M5 path, and the M5 heuristic stamps them at version 1 without
@@ -29,12 +46,12 @@
 -- against this file. ``git grep`` across ``src/``, ``scripts/``, ``tests/``
 -- returns zero references for either name.
 --
--- Treatment per #560: leave the columns in place on existing stacks
--- (preserves the 196 rows of ``feedback_version`` data); don't add to 0001
--- (no fresh-install need); don't ship a DROP migration (no behavior gain
--- at the cost of irreversible data loss). The drift is documented here
--- so future readers comparing ``.schema jobs`` on a populated stack
--- against this file know the diff is intentional.
+-- Treatment per #560 was to leave the columns in place on existing stacks and
+-- document the drift here. #1176 reverses that (operator ruling, 2026-11-29):
+-- ``0017_rebuild_jobs.sql`` copies an explicit list of the canonical columns, so
+-- it drops ``company_signal`` and ``feedback_version`` from any database that
+-- still has them. Fresh installs never had them. Anyone who wants the
+-- ``feedback_version`` values must export them before upgrading.
 --
 -- If a future feature wants to revive either column, the right move is a
 -- new numbered migration (``ALTER TABLE jobs ADD COLUMN ... IF NOT EXISTS``
