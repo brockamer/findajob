@@ -31,6 +31,8 @@ Fetches jobs from all sources, deduplicates, enriches with JD text, then scores 
 
 The job must already be at `prep_in_progress`. On any other stage the script logs `prep_not_claimed` and exits before it calls a model, because the final stage write is guarded on the claimed stage (#1141). Flag for Prep on the board claims the row and launches its own run, so do not also run this command for that job. `manual_prep.py` inserts its row at `prep_in_progress` for this reason, with a `kind='prep'` `background_tasks` row so the watchdog resets the job if the run dies.
 
+**Exit codes:** 0 when the run applied its result or had nothing to do; 1 on a failure; 3 when the run did not apply: `prep_not_claimed` (the job was not at a stage the run may start from) or `prep_result_discarded` (the job moved, or a newer run owns it, so the guarded final write matched no row). The launcher's `background_tasks` row records an exit-3 run as `failed`, with the event name in `error_message`, never as `succeeded`. Early failures that already reset the job and notify (an unavailable JD, missing candidate files, a validation failure) still exit 0.
+
 Generates a full application package for one job. LLM calls run sequentially.
 
 **Outputs (in `companies/{Company}_{AbbrevTitle}_{date}_{time}/`):**
@@ -51,7 +53,7 @@ After completion: updates DB to `stage=materials_drafted`, sends ntfy notificati
 **Run by:** scheduler (every 10 min). No arguments.
 **Manual run:** `docker compose exec scheduler python3 scripts/watchdog.py`
 
-Resets any job stuck in `stage='prep_in_progress'` for more than 60 minutes: Phase A rows back to `scored` via `findajob.actions.reset_prep_to_scored()` (writes an `audit_log` row and emits `prep_failed_reset`), Phase B rows back to `briefing_ready` via `reset_prep_to_briefing_ready`. Returns `briefing_ready` jobs older than the decision window (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS`, default 14 days, `0` = off) to `scored`, keeping `prep_folder_path` (`briefing_ready_stale_reset`). Emits a `watchdog_run` summary event at the end of each run.
+Works from running `background_tasks` rows older than their kind's timeout, not from the job's stage alone. For each `kind='prep'` or `kind='prep_phase_b'` row older than 60 minutes it stops the run's process, marks the task `failed`, and resets the job if it is still at `prep_in_progress`: Phase A rows back to `scored` via `findajob.actions.reset_prep_to_scored()` (writes an `audit_log` row and emits `prep_failed_reset`), Phase B rows back to `briefing_ready` via `reset_prep_to_briefing_ready`. A reset skips a job that a newer prep run has claimed (a newer `prep` or `prep_phase_b` task exists for it). Returns `briefing_ready` jobs older than the decision window (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS`, default 14 days, `0` = off) to `scored`, keeping `prep_folder_path` (`briefing_ready_stale_reset`). Emits a `watchdog_run` summary event at the end of each run.
 
 ### `notify.py` (entry-point shim)
 *Entry-point shim; implementation in `src/findajob/notifications/`.*
@@ -84,7 +86,7 @@ url: https://...
 Full JD text below this line
 ```
 
-Inserts the job into DB and calls `scripts/prep_application.py` immediately.
+Inserts the job into DB and runs `scripts/prep_application.py` at once, with a `kind='prep'` `background_tasks` row. The run starts in its own process group and its PID is recorded, so it is under the same 60-minute ceiling as a board run: the watchdog stops it with SIGTERM and resets the job. Ctrl-C stops the run the same way and exits non-zero. The script exits with prep's own exit code.
 
 ### `rescore_all.py`
 **Run by:** manually (after model or prompt changes). No arguments.
