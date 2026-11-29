@@ -42,33 +42,46 @@ def lock_path(base: Path) -> Path:
 def _open_lock(base: Path) -> int:
     path = lock_path(base)
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Work relative to one handle on data/, so the open below and the owner
+    # used for a chown are the same directory even if the path is swapped.
+    dfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        return _open_lock_in(dfd, path)
+    finally:
+        os.close(dfd)
+
+
+def _open_lock_in(dfd: int, path: Path) -> int:
     # O_NOFOLLOW: data/ is writable by the app user, so a planted symlink must
-    # not lead a run as root to open (and chown) some other file.
+    # not lead a run as root to open (and chown) some other file.  O_EXCL
+    # never follows a link, dangling or not.
     flags = os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NOCTTY
     for _ in range(3):
         try:
-            fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(LOCK_NAME, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dfd)
             created = True
             break
         except FileExistsError:
             try:
-                fd = os.open(path, flags)
+                fd = os.open(LOCK_NAME, flags, dir_fd=dfd)
                 created = False
                 break
             except FileNotFoundError:
                 continue  # removed between the two opens: try again
+            except OSError as exc:
+                raise OSError(f"{path} is not a plain lock file ({exc.strerror}); remove it") from exc
     else:
         raise OSError(f"could not open {path}")
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise OSError(f"{path} is not a plain lock file")
+            raise OSError(f"{path} is not a plain lock file; remove it")
         if created and os.geteuid() == 0:
             # A manual run as root (docker exec) must not leave a root-owned
             # file the app user cannot open: hand the file it just created to
             # the owner of data/.  Only a file this call created, never an
             # existing one.
-            owner = os.stat(path.parent)
+            owner = os.fstat(dfd)
             os.fchown(fd, owner.st_uid, owner.st_gid)
         if info.st_uid == os.geteuid() or os.geteuid() == 0:
             # Owner-only, whatever the umask or an older copy left: any user

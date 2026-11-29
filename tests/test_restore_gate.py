@@ -301,6 +301,34 @@ class TestStateJob:
         assert target.read_text() == "keep"
         assert target.stat().st_mode & 0o777 == 0o644
 
+    def test_a_dangling_symlink_is_refused_and_nothing_is_created_through_it(self, base: Path, tmp_path: Path) -> None:
+        absent = tmp_path / "absent.txt"
+        restore_lock.lock_path(base).symlink_to(absent)
+        with pytest.raises(OSError, match="not a plain lock file"):
+            with restore_lock.restoring(base):
+                pass
+        assert not absent.exists()
+
+    def test_root_hands_a_file_it_created_to_the_owner_of_data(
+        self, base: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chowned: list[tuple[int, int]] = []
+        monkeypatch.setattr(restore_lock.os, "geteuid", lambda: 0)
+        monkeypatch.setattr(restore_lock.os, "fchown", lambda _fd, uid, gid: chowned.append((uid, gid)))
+        with restore_lock.state_job("demo", base):
+            pass
+        data = (base / "data").stat()
+        assert chowned == [(data.st_uid, data.st_gid)]
+
+    def test_root_never_chowns_an_existing_lock_file(self, base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        restore_lock.lock_path(base).write_text("")
+        chowned: list[tuple[int, int]] = []
+        monkeypatch.setattr(restore_lock.os, "geteuid", lambda: 0)
+        monkeypatch.setattr(restore_lock.os, "fchown", lambda _fd, uid, gid: chowned.append((uid, gid)))
+        with restore_lock.state_job("demo", base):
+            pass
+        assert chowned == []
+
     def test_a_hard_linked_lock_file_is_refused(self, base: Path, tmp_path: Path) -> None:
         other = base / "data" / "other.txt"
         other.write_text("")
