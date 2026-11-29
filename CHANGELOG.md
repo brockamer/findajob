@@ -14,7 +14,6 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 - **`SECURITY.md` matches the repository** (#1101). Supported versions list the four image tags the release process publishes. The scope names both model call paths (`openrouter.complete` and `llm.tts`) and the cross-site request check and restore gate. The dependency bullet describes what Dependabot does (alerts for `uv.lock`, version-update PRs for GitHub Actions only), and the disclosure history lists the two published advisories. **No `migration-required`.**
 
-### Fixed
 ## [0.38.2] — 2026-11-29
 
 No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.
