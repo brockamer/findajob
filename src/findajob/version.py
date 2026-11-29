@@ -1,7 +1,9 @@
 """Running-version lookup + dependency-free version comparison.
 
-``findajob_version()`` reads the baked CHANGELOG (relocated from
-``migrate/exporter.py`` so the web layer need not import the backup module).
+``findajob_version()`` reads the CHANGELOG baked into the image at
+``IMAGE_ROOT`` (relocated from ``migrate/exporter.py`` so the web layer need
+not import the backup module). It is image-bundled content, so it is read from
+``IMAGE_ROOT``, never ``BASE``: a ``JSP_BASE`` state root has no CHANGELOG (#1061).
 ``version_tuple()`` / ``is_newer()`` are pure, I/O-free, and back the
 update-availability check (#1016)."""
 
@@ -15,9 +17,9 @@ def findajob_version() -> str:
     ``## [Unreleased]``. Returns ``"unknown"`` if missing/unparseable — never
     load-bearing, so a malformed CHANGELOG must not raise."""
     try:
-        from findajob.paths import BASE
+        from findajob.paths import IMAGE_ROOT
 
-        changelog = Path(BASE) / "CHANGELOG.md"
+        changelog = Path(IMAGE_ROOT) / "CHANGELOG.md"
         if not changelog.exists():
             return "unknown"
         for line in changelog.read_text().splitlines():

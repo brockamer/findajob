@@ -20,6 +20,7 @@ from findajob.db import connect
 from findajob.paths import IMAGE_ROOT
 from findajob.prep.briefing import briefing_age_days
 from findajob.urlcheck import is_http_url
+from findajob.version import findajob_version
 from findajob.web.auth import install_basic_auth
 from findajob.web.constants import FOLDER_STAGES
 from findajob.web.helpers import (
@@ -58,6 +59,10 @@ def create_app(
     templates.env.globals["filter_qs_with"] = filter_qs_with
     templates.env.globals["briefing_age_days"] = briefing_age_days
     templates.env.globals["is_http_url"] = is_http_url
+    # Footer version line on every page (#1061). Read once: it is fixed for the process.
+    # It reads the image's CHANGELOG.md at findajob.paths.IMAGE_ROOT; the image_root
+    # argument is a test hook for docs and script paths and does not apply here.
+    templates.env.globals["app_version"] = findajob_version()
 
     def _reject_reason_options() -> tuple[str, ...]:
         from findajob.config_loader import load_reject_reasons
