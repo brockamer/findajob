@@ -21,6 +21,7 @@ Four scenarios:
 
 from __future__ import annotations
 
+import ast
 import sqlite3
 from pathlib import Path
 
@@ -797,3 +798,45 @@ def test_apply_pending_raises_when_foreign_keys_stay_on(tmp_path: Path) -> None:
         assert inner.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         inner.close()
+
+
+# ── #1176: the runner reads no DDL ──────────────────────────────────────
+
+
+def test_runner_has_no_regex_over_migration_sql() -> None:
+    """The runner applies numbered files and parses none of their SQL.
+
+    The only use of ``re`` in ``migrate.py`` is the one ``re.compile`` that
+    matches migration *file names* (``_FILENAME_RE``), plus its ``re.Pattern``
+    annotation. The two helpers that scraped DDL out of migration files are gone.
+    """
+    import findajob.db.migrate as migrate_mod
+
+    tree = ast.parse(Path(migrate_mod.__file__).read_text(encoding="utf-8"))
+
+    re_uses = [
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "re"
+    ]
+    assert set(re_uses) <= {"compile", "Pattern"}, f"unexpected re.* use in migrate.py: {sorted(set(re_uses))}"
+
+    compiles = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "re"
+        and node.func.attr == "compile"
+    ]
+    assert len(compiles) == 1, "migrate.py must hold exactly one re.compile: the file-name pattern"
+    assigned = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "_FILENAME_RE"
+    ]
+    assert len(assigned) == 1 and assigned[0].value is compiles[0]
+
+    defined = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    assert not {"_extract_table_ddl", "_rebuild_table_with_indexes"} & defined
