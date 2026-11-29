@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 
 from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
 from findajob.audit import log_event, write_audit
-from findajob.background_tasks import writeback_subprocess
+from findajob.background_tasks import prep_run_guard, writeback_subprocess
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.llm.openrouter import LLMSpendCeilingExceeded
@@ -88,15 +88,15 @@ def main() -> None:
     try:
         # Module-load side effect deferred to here so import is safe.
         load_env()
-        with writeback_subprocess(DB_PATH):
+        with writeback_subprocess(DB_PATH) as task_id:
             if args.phase == "a":
-                _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
+                _run_prep_phase_a(args.company, args.title, args.url, args.job_id, task_id=task_id)
             elif args.phase == "b":
-                _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+                _run_prep_phase_b(args.company, args.title, args.url, args.job_id, task_id=task_id)
             else:
-                if _run_prep_phase_a(args.company, args.title, args.url, args.job_id):
+                if _run_prep_phase_a(args.company, args.title, args.url, args.job_id, task_id=task_id):
                     phase = "all_b"
-                    _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+                    _run_prep_phase_b(args.company, args.title, args.url, args.job_id, task_id=task_id)
     except Exception as exc:
         _recover_from_unhandled_exception(args.company, args.title, args.job_id, phase, exc)
         raise
@@ -230,7 +230,7 @@ def _run_prep() -> None:
         _run_prep_phase_b(company, title, url, job_id)
 
 
-def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> bool:
+def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_id: int | None = None) -> bool:
     """Phase A: company_researcher → briefing_writer → fit_analyst.
 
     Writes briefing.md + briefing.docx to the prep folder, stores fit_score
@@ -610,13 +610,17 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> bool:
         old_stage = row["stage"] if row else "unknown"
         # Guarded on prep_in_progress (#1141): an operator reject or waitlist,
         # or a watchdog reset, may have moved the row while the roles ran.
+        # Also guarded on the run token (#1319), in the same statement: a newer
+        # run's claim, or a reaped run's failed task, refuses the write.
+        guard, guard_params = prep_run_guard(task_id, require_running=True)
         cur = conn.execute(
             """
             UPDATE jobs SET stage='briefing_ready', stage_updated=?, prep_folder_path=?,
                    fit_score=?, probability_score=?, updated_at=?
             WHERE id=? AND stage='prep_in_progress'
-            """,
-            (now, outdir, fit_score_avg, prob_score_avg, now, job_id),
+            """
+            + guard,
+            (now, outdir, fit_score_avg, prob_score_avg, now, job_id, *guard_params),
         )
         conn.commit()
         if cur.rowcount == 0:
@@ -654,7 +658,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> bool:
         raise SystemExit(1) from exc
 
 
-def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
+def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_id: int | None = None) -> None:
     """Phase B: resume_tailor → resume_change_reviewer → cover_letter_writer →
     recruiter_critic → find_contacts.
 
