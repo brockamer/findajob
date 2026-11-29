@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}findajob{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
-  <script src="https://unpkg.com/htmx.org@2" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js" defer></script>
+  {# Third-party code is vendored at exact versions; the versions, sources,
+     hashes and update procedure are in static/vendor/VERSIONS.md. #}
+  <script src="/static/vendor/tailwindcss-play-3.4.17-typography-0.5.16.js"></script>
+  <script src="/static/vendor/htmx-2.0.11.min.js" defer></script>
+  <script src="/static/vendor/alpinejs-3.17.5.min.js" defer></script>
   <script src="/static/filters.js" defer></script>
   <script src="/static/htmx_errors.js" defer></script>
   <script src="/static/row_fade.js" defer></script>

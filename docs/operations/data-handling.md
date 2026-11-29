@@ -49,7 +49,6 @@ Only the services you configure are called. Each row is a separate recipient.
 | Gmail over IMAP | Job-alert ingestion and rejection detection, only when Gmail is connected | The app password. The scan uses read-only commands and nothing is sent back. |
 | ntfy.sh | Push notifications | The notification text, sent to a topic name that works as a shared secret |
 | GitHub | Update check | A request for the latest release. No instance data. |
-| Browser CDNs (Tailwind, unpkg, jsDelivr) | Loading web UI scripts | Whatever a browser sends to a CDN. This happens in the viewer's browser, not on the server. |
 
 How long OpenRouter, the model vendors and Google keep a request is set by
 their own terms and by the account settings of the key. Review those settings

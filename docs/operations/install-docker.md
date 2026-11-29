@@ -106,6 +106,9 @@ FINDAJOB_AUTH_USER=<your username>
 FINDAJOB_AUTH_PASS=<a strong password>
 ```
 
+The username cannot contain a colon (`:`): HTTP Basic Auth sends
+`username:password` and splits it at the first colon.
+
 VPN-only / LAN-only instances can skip this — the perimeter is the gate.
 See [`internet-exposure.md`](internet-exposure.md) for the full threat model.
 

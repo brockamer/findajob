@@ -59,10 +59,12 @@ def test_policy_closes_the_vectors_it_claims_to() -> None:
     assert d["frame-ancestors"] == {"'none'"}
     # connect-src falls back to default-src 'self'.
     assert "connect-src" not in d
-    # Scripts: this origin plus the CDN hosts base.html names, nothing wider.
-    assert "*" not in d["script-src"]
-    assert "https:" not in d["script-src"]
-    assert "data:" not in d["script-src"]
+    # Scripts: this origin only. Third-party code is vendored under
+    # static/vendor/ (tests/test_web_vendored_assets.py), so no CDN host is
+    # allowed. The inline/eval keywords stay until the templates drop inline
+    # script and Alpine moves to its CSP build.
+    assert d["script-src"] == {"'self'", "'unsafe-inline'", "'unsafe-eval'"}
+    assert d["style-src"] == {"'self'", "'unsafe-inline'"}
 
 
 def test_every_external_script_in_templates_is_allowed_by_script_src() -> None:

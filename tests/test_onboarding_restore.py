@@ -176,6 +176,17 @@ class TestSetupTokenGate:
         assert r.status_code == 401
         assert not (fresh_base / "data" / ".onboarding-complete").exists()
 
+    def test_upload_with_non_ascii_token_is_refused_not_500(self, fresh_base: Path) -> None:
+        client = _client(fresh_base)
+        r = client.post(
+            "/onboarding/restore/upload",
+            data={"setup_token": "tökén-ünïcødé"},
+            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+            follow_redirects=False,
+        )
+        assert r.status_code == 401
+        assert not (fresh_base / "data" / ".onboarding-complete").exists()
+
     def test_confirm_overwrite_alone_cannot_bypass_the_gate(self, onboarded_base: Path) -> None:
         """The overwrite confirm is a form field, not an authorisation."""
         client = _client(onboarded_base)
