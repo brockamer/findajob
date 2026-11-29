@@ -11,6 +11,7 @@ from findajob.audit import log_event
 from findajob.classification import JD_MAX_CHARS, strip_jd_boilerplate
 from findajob.cleaning import clean_company, clean_title, extract_linkedin_job_id
 from findajob.fetchers.adapters._keys import resolve_rapidapi_key
+from findajob.fetchers.retry_after import retry_after_seconds
 from findajob.paths import IMAGE_ROOT, PANDOC
 from findajob.urlcheck import is_fetchable_url, public_addresses, url_matches
 
@@ -168,7 +169,7 @@ def fetch_linkedin_job_data(job_id):
     try:
         response = req.get(url, headers=headers, params=params, timeout=15)
         if response.status_code == 429:
-            wait = min(int(response.headers.get("Retry-After", "10")), 60)
+            wait = retry_after_seconds(response.headers)
             _linkedin_rate_limit_stats["count"] += 1
             _linkedin_rate_limit_stats["total_wait"] += wait
             time.sleep(wait)

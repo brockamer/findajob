@@ -24,6 +24,7 @@ import requests
 
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
+from findajob.fetchers.retry_after import retry_after_seconds
 
 from .base import LiveTestResult, QueryResult
 
@@ -93,7 +94,7 @@ class WeWorkRemotelyAdapter:
             log_event("we_work_remotely_fetch_error", error=str(e))
             return []
         if resp.status_code == 429:
-            wait = min(int(resp.headers.get("Retry-After", "10")), 60)
+            wait = retry_after_seconds(resp.headers)
             log_event("we_work_remotely_rate_limit", wait=wait)
             time.sleep(wait)
             try:

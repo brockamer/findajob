@@ -10,10 +10,15 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **One failing job source no longer stops the nightly triage.** If a source raises an error while it is set up or while it fetches, triage logs an `adapter_failed` event with the source name, the phase (`setup` or `fetch`) and the error, then continues with the other sources and scores what they returned. When a source fails while it fetches, the `jobs_fetched` event also lists it under `failed_adapters`. A `Retry-After` header that holds a date instead of a number of seconds no longer raises an error: every source reads the header through one shared parser. Nothing to change on upgrade.
+
 ### Security
 
 - **The Gemini API key is sent in a request header, not the URL.** Podcast audio generation used to put `GEMINI_API_KEY` in the request URL's query string, where a proxy or access log could record it. The key now goes in the `x-goog-api-key` header, and the URL carries no key. Nothing to change on upgrade.
 - **The instance holds still while a restore from backup runs.** While `/onboarding/restore/` restores, every other page and request gets `503` with `Retry-After: 30` (`/healthz` keeps answering), and the scheduled jobs and prep runs that come due skip that run with one line in the container log. Before it changes anything, the restore waits up to 15 seconds for requests already in progress and refuses to start while a scheduled job or a prep run is running; either refusal leaves the instance unchanged. The coordination is a lock on `data/.restore-lock`, which a backup leaves out. The restore upload is size-limited while it is received (`413` past 512 MB), only one upload is received at a time, and an upload that stalls for 30 seconds or averages under 16 KiB/s after its first minute is stopped with `408`. An archive that is damaged or incomplete, including one cut off between two entries, is refused instead of being restored in part.
+- **Notifications are sent over HTTP from Python, not by running `curl`.** The ntfy push now uses `requests` with a 10-second timeout. Control characters in the title, priority and tags become spaces, so a job title with a line break in it still arrives as one title, and non-ASCII titles are sent as UTF-8. The message body is sent exactly as written. Redirects are not followed, and a reply from the ntfy server outside 2xx now marks the notification "ntfy delivery failed" on `/notifications/`; before, `curl` reported success for any HTTP status. The unused `quick_notify()` helper is removed. Nothing to change on upgrade.
 
 ## [0.38.1] — 2026-11-29
 
