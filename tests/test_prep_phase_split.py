@@ -1094,3 +1094,181 @@ def test_prep_shim_has_no_stage_reset_logic() -> None:
     text = shim.read_text()
     assert "reset_prep" not in text
     assert "connect(" not in text
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# #1141 — a finishing prep must not clobber a row the operator moved mid-run
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _set_stage_when_role_runs(monkeypatch, db_path: str, role_name: str, **cols: str) -> None:
+    """Make ``run_role`` update the jobs row when ``role_name`` runs — the
+    stand-in for an operator action (or a watchdog reset) landing mid-prep."""
+    import findajob.prep.orchestrator as orch
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == role_name:
+            conn = sqlite3.connect(db_path)
+            sets = ", ".join(f"{col}=?" for col in cols)
+            conn.execute(f"UPDATE jobs SET {sets} WHERE id=?", (*cols.values(), JOB_ID))
+            conn.commit()
+            conn.close()
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+
+def _capture_ntfy(monkeypatch) -> list[str]:
+    import findajob.prep.orchestrator as orch
+
+    titles: list[str] = []
+    monkeypatch.setattr(orch, "ntfy_send", lambda title, *a, **k: titles.append(title))
+    return titles
+
+
+def _stage_audit_targets(db_path: str) -> list[str]:
+    conn = sqlite3.connect(db_path)
+    rows = conn.execute("SELECT new_value FROM audit_log WHERE job_id=? AND field_changed='stage'", (JOB_ID,))
+    targets = [r[0] for r in rows]
+    conn.close()
+    return targets
+
+
+@pytest.mark.parametrize("moved_to", ["rejected", "waitlisted"])
+def test_phase_a_discards_its_result_when_the_row_moved_mid_run(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, moved_to
+) -> None:
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    _set_stage_when_role_runs(monkeypatch, db_path, "fit_analyst", stage=moved_to)
+    ntfy = _capture_ntfy(monkeypatch)
+
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is False
+
+    row = _read_job(db_path)
+    assert row["stage"] == moved_to
+    assert row["prep_folder_path"] is None, "a discarded Phase A must not point the row at its folder"
+    assert "briefing_ready" not in _stage_audit_targets(db_path)
+    assert not any(t.startswith("Briefing ready") for t in ntfy)
+
+
+@pytest.mark.parametrize("moved_to", ["rejected", "waitlisted"])
+def test_phase_b_in_phase_all_keeps_a_reject_that_landed_mid_run(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, moved_to
+) -> None:
+    """``--phase=all`` runs Phase B on a ``briefing_ready`` row, so the web
+    routes cannot refuse the move. The final write is what must hold."""
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    moved_folder = str(isolated_base / "companies" / f"_{moved_to}" / "moved")
+    _set_stage_when_role_runs(
+        monkeypatch, db_path, "cover_letter_writer", stage=moved_to, prep_folder_path=moved_folder
+    )
+    ntfy = _capture_ntfy(monkeypatch)
+
+    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    row = _read_job(db_path)
+    assert row["stage"] == moved_to
+    assert row["prep_folder_path"] == moved_folder, "the folder must stay where the operator's move put it"
+    assert "materials_drafted" not in _stage_audit_targets(db_path)
+    assert not any(t.startswith("Drafts ready") for t in ntfy)
+
+
+def test_phase_b_does_not_flip_a_row_the_watchdog_reset(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A ``--phase=b`` run starts at ``prep_in_progress``. If the watchdog
+    resets the row to ``briefing_ready`` mid-run, the late finish is stale."""
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))  # the Continue-prep claim
+    conn.commit()
+    conn.close()
+    _set_stage_when_role_runs(monkeypatch, db_path, "cover_letter_writer", stage="briefing_ready")
+
+    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+    assert "materials_drafted" not in _stage_audit_targets(db_path)
+
+
+def test_phase_b_failure_does_not_revive_a_rejected_row(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The Phase B failure reset is guarded the same way as the success write."""
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    real_run = orch.subprocess.run
+
+    def _reject_then_crash(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and len(cmd) > 1 and "find_contacts.py" in str(cmd[1]):
+            conn = sqlite3.connect(db_path)
+            conn.execute("UPDATE jobs SET stage='rejected' WHERE id=?", (JOB_ID,))
+            conn.commit()
+            conn.close()
+            raise subprocess.CalledProcessError(returncode=1, cmd=cmd)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(orch.subprocess, "run", _reject_then_crash)
+
+    with pytest.raises(SystemExit):
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert _read_job(db_path)["stage"] == "rejected"
+
+
+@pytest.mark.parametrize("stage", ["scored", "rejected", "waitlisted"])
+def test_phase_a_refuses_a_row_that_was_never_claimed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, stage
+) -> None:
+    """Phase A spends nothing on a row that is not ``prep_in_progress`` — its
+    final write would be discarded anyway."""
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path, stage=stage)
+    roles: list[str] = []
+    monkeypatch.setattr(orch, "run_role", lambda role, *a, **k: roles.append(role) or "")
+
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is False
+
+    assert roles == []
+    assert _read_job(db_path)["stage"] == stage
+
+
+@pytest.mark.parametrize("stage", ["scored", "rejected", "waitlisted", "materials_drafted"])
+def test_phase_b_refuses_an_unexpected_entry_stage(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, stage
+) -> None:
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE jobs SET stage=? WHERE id=?", (stage, JOB_ID))
+    conn.commit()
+    conn.close()
+    roles: list[str] = []
+    monkeypatch.setattr(orch, "run_role", lambda role, *a, **k: roles.append(role) or "")
+
+    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert roles == []
+    assert _read_job(db_path)["stage"] == stage

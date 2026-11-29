@@ -8,7 +8,8 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    ``kind='prep'`` and ``status='running'`` older than 60 minutes is marked
    ``failed``; the corresponding ``jobs`` row is rolled back from
    ``prep_in_progress`` to ``scored`` via :func:`findajob.actions.reset_prep_to_scored`
-   so the operator can re-flag.
+   so the operator can re-flag. The stuck process group is sent SIGTERM first
+   (:func:`stop_prep_process`, #1141).
 2. **Reap stuck `interview_prep` and `speculative_research` rows.** Same
    pattern; per-kind timeouts from :data:`findajob.background_tasks.KIND_TIMEOUT_MINUTES`.
    Speculative research stamps the corresponding ``speculative_requests``
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -61,6 +63,43 @@ _WATCHDOG_REASON = "watchdog_stale_reset"
 _BRIEFING_STALE_REASON = "watchdog_briefing_ready_stale"
 
 
+PREP_SCRIPT_NAME = "prep_application.py"
+
+
+def _read_cmdline(pid: int) -> list[str]:
+    """argv of ``pid`` from ``/proc``, or ``[]`` when it is gone or unreadable."""
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return []
+    return [arg.decode(errors="replace") for arg in raw.split(b"\0") if arg]
+
+
+def stop_prep_process(pid: int | None, job_id: str) -> bool:
+    """SIGTERM a stuck prep run's process group before its row is reset (#1141).
+
+    The launcher starts prep with ``start_new_session=True``, so the recorded
+    PID leads its own group and the signal reaches the role subprocesses too.
+    A PID can be reused after 60 minutes, so the signal goes only to a group
+    leader whose argv runs ``prep_application.py`` for this ``job_id``. A
+    missing PID, a mismatch, or a process that exits first is skipped: the
+    orchestrator's guarded final write still drops a late result.
+    """
+    if not pid:
+        return False
+    argv = _read_cmdline(pid)
+    if not any(os.path.basename(arg) == PREP_SCRIPT_NAME for arg in argv) or job_id not in argv:
+        return False
+    try:
+        if os.getpgid(pid) != pid:
+            return False
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return False
+    log_event("watchdog_prep_signalled", job_id=job_id, pid=pid)
+    return True
+
+
 def reap_prep(conn: sqlite3.Connection) -> int:
     """Mark stuck `prep` background_tasks failed; reset jobs.stage to scored.
 
@@ -72,6 +111,7 @@ def reap_prep(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep", max_age_minutes=timeout)
     count = 0
     for row in stuck:
+        stop_prep_process(row["pid"], row["job_id"])
         record_failed(
             conn,
             row["id"],
@@ -96,6 +136,7 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep_phase_b", max_age_minutes=timeout)
     count = 0
     for row in stuck:
+        stop_prep_process(row["pid"], row["job_id"])
         record_failed(
             conn,
             row["id"],

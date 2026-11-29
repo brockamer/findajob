@@ -29,6 +29,8 @@ Fetches jobs from all sources, deduplicates, enriches with JD text, then scores 
 **Run by:** `POST /board/jobs/{fp}/prep` or `/regenerate` (detached subprocess); also callable manually. Args: `company title url job_id`.
 **Manual run:** `docker compose exec scheduler python3 scripts/prep_application.py "Acme" "Engineer" "https://..." "<job_id>"`
 
+The job must already be at `prep_in_progress` (claim it from the board with Flag for Prep). On any other stage the script logs `prep_not_claimed` and exits before it calls a model, because the final stage write is guarded on the claimed stage (#1141).
+
 Generates a full application package for one job. LLM calls run sequentially.
 
 **Outputs (in `companies/{Company}_{AbbrevTitle}_{date}_{time}/`):**

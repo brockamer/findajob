@@ -711,3 +711,89 @@ def test_reap_study_materials_leaves_fresh_rows_alone(db, _patch_log):
     assert count == 0
     status = db.execute("SELECT status FROM background_tasks WHERE id=?", (sg_task,)).fetchone()["status"]
     assert status == "running"
+
+
+# ── #1141: signal the stuck prep process before resetting its row ──────────
+
+
+def _fake_process(monkeypatch, db, *, pid: int, argv: list[str], pgid: int | None = None) -> list[tuple[int, int, str]]:
+    """Stand in for /proc and the kill syscalls. Each signal records the
+    job's stage at the moment it was sent."""
+    signalled: list[tuple[int, int, str]] = []
+    monkeypatch.setattr(watchdog, "_read_cmdline", lambda p: argv if p == pid else [])
+    monkeypatch.setattr(watchdog.os, "getpgid", lambda p: pgid if pgid is not None else p)
+
+    def _killpg(pgrp: int, sig: int) -> None:
+        stages = [r["stage"] for r in db.execute("SELECT stage FROM jobs").fetchall()]
+        signalled.append((pgrp, sig, ",".join(stages)))
+
+    monkeypatch.setattr(watchdog.os, "killpg", _killpg)
+    return signalled
+
+
+@pytest.mark.parametrize(
+    ("kind", "reap", "reset_to"),
+    [("prep", "reap_prep", "scored"), ("prep_phase_b", "reap_prep_phase_b", "briefing_ready")],
+)
+def test_reap_signals_the_prep_process_before_the_stage_reset(db, monkeypatch, kind, reap, reset_to):
+    import signal
+
+    job_id = _insert_job(db, stage="prep_in_progress")
+    task_id = record_start(db, job_id=job_id, kind=kind, pid=4242)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES[kind] + 1)
+    argv = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--phase=a", "--", "Acme", "Ops", "u", job_id]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    assert getattr(watchdog, reap)(db) == 1
+
+    assert signalled == [(4242, signal.SIGTERM, "prep_in_progress")]
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == reset_to
+
+
+@pytest.mark.parametrize(
+    ("argv", "pgid"),
+    [
+        (["/usr/bin/python3", "/app/scripts/notify.py"], None),  # PID reused by another process
+        (["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", "other-job"], None),
+        ([], None),  # process already gone
+        # not a group leader
+        (["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", "JOB"], 1),
+    ],
+)
+def test_reap_prep_signals_nothing_unless_the_pid_is_this_jobs_prep(db, monkeypatch, argv, pgid):
+    job_id = _insert_job(db, stage="prep_in_progress")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=[a.replace("JOB", job_id) for a in argv], pgid=pgid)
+
+    assert watchdog.reap_prep(db) == 1
+
+    assert signalled == []
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "scored"
+
+
+def test_reap_prep_without_a_recorded_pid_still_resets(db, monkeypatch):
+    job_id = _insert_job(db, stage="prep_in_progress")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=None)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=[])
+
+    assert watchdog.reap_prep(db) == 1
+
+    assert signalled == []
+
+
+def test_reap_prep_survives_a_process_that_exits_before_the_signal(db, monkeypatch):
+    job_id = _insert_job(db, stage="prep_in_progress")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    argv = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", job_id]
+    _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    def _gone(_pgrp: int, _sig: int) -> None:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(watchdog.os, "killpg", _gone)
+
+    assert watchdog.reap_prep(db) == 1
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "scored"

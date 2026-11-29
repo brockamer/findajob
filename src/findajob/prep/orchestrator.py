@@ -249,6 +249,22 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> bool:
         print(f"PREP_SKIPPED: materials already drafted for {job_id}")
         return False
 
+    # Claimed rows only (#1141): every launch path claims the row to
+    # prep_in_progress first, and the final write below is guarded on that
+    # stage. A row in any other stage would pay for every role and then have
+    # its result discarded, so refuse before spending anything.
+    if not existing or existing["stage"] != "prep_in_progress":
+        log_event(
+            "prep_not_claimed",
+            company=company,
+            title=title,
+            job_id=job_id,
+            phase="a",
+            stage=existing["stage"] if existing else None,
+        )
+        print(f"PREP_SKIPPED: job {job_id} is not at prep_in_progress")
+        return False
+
     # Resume, don't re-run (#1222): when the tracked folder already holds a
     # briefing, Phase A's work is on disk. Launch paths that keep the folder —
     # reactivate-and-prep of a job waitlisted after its briefing, a manual CLI
@@ -584,15 +600,21 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> bool:
         # ── Phase A DB write: transition to briefing_ready with scores ──
         now = datetime.now(UTC).isoformat()
         old_stage = row["stage"] if row else "unknown"
-        conn.execute(
+        # Guarded on prep_in_progress (#1141): an operator reject or waitlist,
+        # or a watchdog reset, may have moved the row while the roles ran.
+        cur = conn.execute(
             """
             UPDATE jobs SET stage='briefing_ready', stage_updated=?, prep_folder_path=?,
                    fit_score=?, probability_score=?, updated_at=?
-            WHERE id=?
+            WHERE id=? AND stage='prep_in_progress'
             """,
             (now, outdir, fit_score_avg, prob_score_avg, now, job_id),
         )
         conn.commit()
+        if cur.rowcount == 0:
+            _log_result_discarded(conn, job_id, company, title, "a", outdir)
+            conn.close()
+            return False
         write_audit(conn, job_id, "stage", old_stage, "briefing_ready")
 
         log_event("prep_phase_a_complete", company=company, title=title, folder=outdir)
@@ -645,6 +667,16 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
         is_synthetic = bool(row["synthetic"]) if row and "synthetic" in row.keys() else False
         mode_marker = "<<SPECULATIVE_MODE>>\n\n" if is_synthetic else ""
         outdir = row["prep_folder_path"] if row and row["prep_folder_path"] else ""
+
+        # #1141: --phase=b runs on a row claimed to prep_in_progress; --phase=all
+        # runs on the briefing_ready row Phase A just wrote. The final write is
+        # guarded on the stage read here, so refuse any other stage before spending.
+        entry_stage = row["stage"] if row else None
+        if entry_stage not in ("prep_in_progress", "briefing_ready"):
+            log_event("prep_not_claimed", company=company, title=title, job_id=job_id, phase="b", stage=entry_stage)
+            print(f"PREP_SKIPPED: job {job_id} is at {entry_stage}, not prep_in_progress or briefing_ready")
+            conn.close()
+            return
 
         if not outdir or not os.path.isdir(outdir):
             log_event(
@@ -916,14 +948,21 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
         # ── Step 8: Update SQLite (stage = materials_drafted) ──
         now = datetime.now(UTC).isoformat()
         old_stage = row["stage"] if row else "unknown"
-        conn.execute(
+        # Guarded on the stage Phase B saw at entry (#1141): prep_in_progress for
+        # --phase=b, briefing_ready for --phase=all. Anything else means the
+        # operator or the watchdog moved the row while the roles ran.
+        cur = conn.execute(
             """
             UPDATE jobs SET stage='materials_drafted', stage_updated=?, updated_at=?
-            WHERE id=?
+            WHERE id=? AND stage=?
             """,
-            (now, now, job_id),
+            (now, now, job_id, old_stage),
         )
         conn.commit()
+        if cur.rowcount == 0:
+            _log_result_discarded(conn, job_id, company, title, "b", outdir)
+            conn.close()
+            return
         write_audit(conn, job_id, "stage", old_stage, "materials_drafted")
 
         log_event("prep_complete", company=company, title=title, folder=outdir)
@@ -952,6 +991,30 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
         cmd_name = exc.cmd[0] if isinstance(exc.cmd, list) and exc.cmd else str(exc.cmd)
         _handle_phase_b_failure(conn, job_id, company, title, f"subprocess_failed:{os.path.basename(cmd_name)}")
         raise SystemExit(1) from exc
+
+
+def _log_result_discarded(
+    conn: sqlite3.Connection, job_id: str, company: str, title: str, phase: str, outdir: str
+) -> None:
+    """Record a finished phase whose guarded final write matched no row (#1141).
+
+    The row left the stage this run started from — an operator reject or
+    waitlist, or a watchdog reset. Its stage and ``prep_folder_path`` stay
+    as that move left them. No audit row and no ntfy: nothing changed. A
+    Phase A folder is left on disk unreferenced; the watchdog's orphan sweep
+    moves it to ``companies/.stale/``.
+    """
+    current = conn.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+    log_event(
+        "prep_result_discarded",
+        company=company,
+        title=title,
+        job_id=job_id,
+        phase=phase,
+        stage=current[0] if current else None,
+        folder=outdir,
+    )
+    print(f"PREP_RESULT_DISCARDED:{phase}:{job_id}")
 
 
 def _handle_phase_b_failure(
@@ -990,11 +1053,13 @@ def _handle_phase_b_failure(
         return  # already advanced (or unreadable) — don't revert a completed prep or false-notify
     now = datetime.now(UTC).isoformat()
     try:
-        conn.execute(
-            "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? WHERE id=?",
-            (now, now, job_id),
+        cur = conn.execute(
+            "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? WHERE id=? AND stage=?",
+            (now, now, job_id, old_stage),
         )
         conn.commit()
+        if cur.rowcount == 0:
+            return  # the row moved since the read above (#1141) — leave it alone
         write_audit(conn, job_id, "stage", old_stage, "briefing_ready")
     except Exception:
         pass  # best-effort; the original error is already propagating
