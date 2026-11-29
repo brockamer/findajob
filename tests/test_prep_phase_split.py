@@ -1009,6 +1009,31 @@ def test_main_unexpected_error_in_phase_a_resets_to_scored(
     assert [e for e in _events(isolate_event_log) if e.get("event") == "prep_failed"]
 
 
+def test_main_unexpected_error_in_phase_b_of_full_run_keeps_briefing(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """In --phase=all, Phase B runs at briefing_ready (Phase A committed it),
+    so the guarded Phase B reset is a no-op and the briefing stays linked."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    _claim_prep_slot(db_path)
+
+    def _disk_error_on_resume(role: str, prompt: str, **kwargs) -> str:
+        if role == "resume_tailor":
+            raise OSError("simulated disk error")
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _disk_error_on_resume)
+    _run_main_expecting_oserror(monkeypatch, "--phase=all")
+
+    row = _read_job(db_path)
+    assert row["stage"] == "briefing_ready", row["stage"]
+    assert row["prep_folder_path"]
+    assert Path(row["prep_folder_path"]).exists()
+
+
 def test_main_error_before_dispatch_still_resets(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
 ) -> None:
