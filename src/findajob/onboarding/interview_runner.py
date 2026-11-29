@@ -164,7 +164,7 @@ def run_turn(
     Returns:
         ``(assistant_text, usage_dict)``. ``usage_dict`` carries token + cost
         fields: prompt_tokens, completion_tokens, cached_tokens, cost,
-        generation_id.
+        generation_id, and ``model`` (the ``openrouter:<id>`` the call used).
 
     Raises:
         InterviewRunnerError: every non-success path — empty key, network,

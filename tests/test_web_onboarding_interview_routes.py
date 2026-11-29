@@ -633,7 +633,7 @@ def test_emission_split_across_turns_captures_after_close(
     # First /turn — captured_blocks stays empty
     monkeypatch.setattr(
         "findajob.web.routes.onboarding_interview.run_turn",
-        lambda *a, **kw: (turn1_text, {}),
+        lambda *a, **kw: (turn1_text, {"model": "openrouter:test/interviewer"}),
     )
     resp1 = client_with_key.post(
         "/onboarding/interview/turn",
@@ -648,7 +648,7 @@ def test_emission_split_across_turns_captures_after_close(
     # Second /turn — cumulative-transcript parse now finds the complete block
     monkeypatch.setattr(
         "findajob.web.routes.onboarding_interview.run_turn",
-        lambda *a, **kw: (turn2_text, {}),
+        lambda *a, **kw: (turn2_text, {"model": "openrouter:test/interviewer"}),
     )
     resp2 = client_with_key.post(
         "/onboarding/interview/turn",
