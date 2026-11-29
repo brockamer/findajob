@@ -85,10 +85,14 @@ def main() -> None:
     # "all_b" is Phase B under --phase=all: the row is at briefing_ready, the
     # stage an error would reset it to, so recovery leaves it alone (#1141).
     phase = "b" if args.phase == "b" else "a"
-    try:
-        # Module-load side effect deferred to here so import is safe.
-        load_env()
-        with writeback_subprocess(DB_PATH) as task_id:
+    # Recovery runs INSIDE the writeback context: writeback_subprocess marks the
+    # run's task ``failed`` as the exception leaves it, and the recovery's run-token
+    # guard (#1319) needs this run's task still ``running``. ``load_env`` sits
+    # inside it too, so an unreadable .env is recovered and recorded the same way.
+    with writeback_subprocess(DB_PATH) as task_id:
+        try:
+            # Module-load side effect deferred to here so import is safe.
+            load_env()
             if args.phase == "a":
                 _run_prep_phase_a(args.company, args.title, args.url, args.job_id, task_id=task_id)
             elif args.phase == "b":
@@ -97,12 +101,14 @@ def main() -> None:
                 if _run_prep_phase_a(args.company, args.title, args.url, args.job_id, task_id=task_id):
                     phase = "all_b"
                     _run_prep_phase_b(args.company, args.title, args.url, args.job_id, task_id=task_id)
-    except Exception as exc:
-        _recover_from_unhandled_exception(args.company, args.title, args.job_id, phase, exc)
-        raise
+        except Exception as exc:
+            _recover_from_unhandled_exception(args.company, args.title, args.job_id, phase, exc, task_id=task_id)
+            raise
 
 
-def _recover_from_unhandled_exception(company: str, title: str, job_id: str, phase: str, exc: Exception) -> None:
+def _recover_from_unhandled_exception(
+    company: str, title: str, job_id: str, phase: str, exc: Exception, *, task_id: int | None = None
+) -> None:
     """Log ``prep_failed`` and reset a job an unexpected error left at
     ``prep_in_progress`` (#1142).
 
@@ -123,9 +129,9 @@ def _recover_from_unhandled_exception(company: str, title: str, job_id: str, pha
             # belongs to a second run that claimed it, so do not reset it (#1141).
             pass
         elif phase == "b":
-            reset_prep_to_briefing_ready(conn, job_id, reason=reason)
+            reset_prep_to_briefing_ready(conn, job_id, reason=reason, task_id=task_id)
         else:
-            reset_prep_to_scored(conn, job_id, reason=reason)
+            reset_prep_to_scored(conn, job_id, reason=reason, task_id=task_id)
     except Exception:
         pass
     finally:
@@ -139,6 +145,7 @@ def _handle_prep_subprocess_failure(
     title: str,
     outdir: str,
     exc: subprocess.CalledProcessError,
+    task_id: int | None = None,
 ) -> None:
     # The 4 must-succeed subprocesses (3× pandoc, 1× find_contacts) raise
     # CalledProcessError when they fail. Without this handler the prep folder
@@ -170,7 +177,7 @@ def _handle_prep_subprocess_failure(
         cmd=cmd,
         returncode=exc.returncode,
     )
-    reset_prep_to_scored(conn, job_id, reason=f"subprocess_failed:{os.path.basename(cmd)}")
+    reset_prep_to_scored(conn, job_id, reason=f"subprocess_failed:{os.path.basename(cmd)}", task_id=task_id)
     ntfy_send(
         f"Prep failed: {company} — {title}",
         f"A: subprocess_error\n{cmd} exit {exc.returncode}",
@@ -185,6 +192,7 @@ def _handle_prep_runtime_failure(
     title: str,
     outdir: str,
     reason: str,
+    task_id: int | None = None,
 ) -> None:
     """Roll Phase A back to ``scored`` after a non-subprocess runtime failure.
 
@@ -203,7 +211,7 @@ def _handle_prep_runtime_failure(
     remains the backstop.
     """
     try:
-        did_reset = reset_prep_to_scored(conn, job_id, reason=reason)
+        did_reset = reset_prep_to_scored(conn, job_id, reason=reason, task_id=task_id)
     except Exception as e:  # noqa: BLE001 — recovery is best-effort; watchdog backstops
         log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(e).__name__}: {e}")
         did_reset = True  # the reset itself errored mid-failure — alert the operator
@@ -282,7 +290,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     if existing and existing["stage"] == "prep_in_progress":
         resume_conn = connect(DB_PATH, timeout=30)
         try:
-            resumed = resurface_briefing(resume_conn, job_id, from_stage="prep_in_progress")
+            resumed = resurface_briefing(resume_conn, job_id, from_stage="prep_in_progress", task_id=task_id)
         finally:
             resume_conn.close()
         if resumed:
@@ -342,7 +350,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 "prep_jd_unavailable", phase="a", company=company, title=title, job_id=job_id, jd_chars=len(jd_text)
             )
             shutil.rmtree(outdir, ignore_errors=True)
-            reset_prep_to_scored(conn, job_id, reason="jd_unavailable")
+            reset_prep_to_scored(conn, job_id, reason="jd_unavailable", task_id=task_id)
             ntfy_send(
                 f"Prep failed: {company} — {title}",
                 "A: jd_unavailable\nNo usable job description is stored. Paste the JD on the ingest form.",
@@ -372,7 +380,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         if missing_files:
             log_event("prep_missing_candidate_files", job_id=job_id, company=company, missing="; ".join(missing_files))
             shutil.rmtree(outdir, ignore_errors=True)
-            reset_prep_to_scored(conn, job_id, reason="missing_candidate_files")
+            reset_prep_to_scored(conn, job_id, reason="missing_candidate_files", task_id=task_id)
             ntfy_send(
                 f"Prep failed: {company} — {title}",
                 f"A: missing_files\n{'; '.join(missing_files)}",
@@ -597,7 +605,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 failures="; ".join(validation_failures),
             )
             shutil.rmtree(outdir, ignore_errors=True)
-            reset_prep_to_scored(conn, job_id, reason="validation_failed")
+            reset_prep_to_scored(conn, job_id, reason="validation_failed", task_id=task_id)
             ntfy_send(
                 f"Prep failed: {company} — {title}",
                 f"A: validation_fail\n{'; '.join(validation_failures)}",
@@ -645,16 +653,16 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         # affordability gate), not exotic. run_role re-raises it (it is
         # deliberately NOT an OpenRouterError). Reset + notify immediately
         # instead of stranding the job in prep_in_progress for the watchdog.
-        _handle_prep_runtime_failure(conn, job_id, company, title, outdir, reason="spend_ceiling")
+        _handle_prep_runtime_failure(conn, job_id, company, title, outdir, reason="spend_ceiling", task_id=task_id)
         raise SystemExit(1) from exc
     except sqlite3.OperationalError as exc:
         # #956: the ceiling gate is fail-closed — a missing/half-initialized
         # pipeline.db propagates a raw OperationalError through complete().
         # Recover the same way rather than crash uncaught.
-        _handle_prep_runtime_failure(conn, job_id, company, title, outdir, reason="db_error")
+        _handle_prep_runtime_failure(conn, job_id, company, title, outdir, reason="db_error", task_id=task_id)
         raise SystemExit(1) from exc
     except subprocess.CalledProcessError as exc:
-        _handle_prep_subprocess_failure(conn, job_id, company, title, outdir, exc)
+        _handle_prep_subprocess_failure(conn, job_id, company, title, outdir, exc, task_id=task_id)
         raise SystemExit(1) from exc
 
 
@@ -710,7 +718,9 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             log_event(
                 "prep_jd_unavailable", phase="b", company=company, title=title, job_id=job_id, jd_chars=len(jd_text)
             )
-            _handle_phase_b_failure(conn, job_id, company, title, "jd_unavailable", expected_stage=entry_stage)
+            _handle_phase_b_failure(
+                conn, job_id, company, title, "jd_unavailable", expected_stage=entry_stage, task_id=task_id
+            )
             raise SystemExit(1)
 
         # ── Re-read profile and master resume ──
@@ -955,7 +965,9 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             )
             # Phase B validation failure: reset to briefing_ready (NOT scored).
             # Briefing + folder stay intact so operator can retry Phase B.
-            _handle_phase_b_failure(conn, job_id, company, title, "validation_failed", expected_stage=entry_stage)
+            _handle_phase_b_failure(
+                conn, job_id, company, title, "validation_failed", expected_stage=entry_stage, task_id=task_id
+            )
             return
 
         # ── Step 8: Update SQLite (stage = materials_drafted) ──
@@ -999,11 +1011,13 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         # #956: ceiling breach mid-Phase-B — reset to briefing_ready (NOT
         # scored), preserving the briefing folder so the operator can retry
         # Phase B without re-paying Phase A. Same recovery as a subprocess crash.
-        _handle_phase_b_failure(conn, job_id, company, title, "spend_ceiling", expected_stage=entry_stage)
+        _handle_phase_b_failure(
+            conn, job_id, company, title, "spend_ceiling", expected_stage=entry_stage, task_id=task_id
+        )
         raise SystemExit(1) from exc
     except sqlite3.OperationalError as exc:
         # #956: fail-closed ceiling-gate DB error mid-Phase-B — recover, don't crash.
-        _handle_phase_b_failure(conn, job_id, company, title, "db_error", expected_stage=entry_stage)
+        _handle_phase_b_failure(conn, job_id, company, title, "db_error", expected_stage=entry_stage, task_id=task_id)
         raise SystemExit(1) from exc
     except subprocess.CalledProcessError as exc:
         # Phase B subprocess failure: reset to briefing_ready (NOT scored).
@@ -1016,6 +1030,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             title,
             f"subprocess_failed:{os.path.basename(cmd_name)}",
             expected_stage=entry_stage,
+            task_id=task_id,
         )
         raise SystemExit(1) from exc
 
@@ -1051,6 +1066,7 @@ def _handle_phase_b_failure(
     title: str,
     reason: str,
     expected_stage: str | None = None,
+    task_id: int | None = None,
 ) -> None:
     """Roll Phase B back to ``briefing_ready``.
 
@@ -1059,6 +1075,9 @@ def _handle_phase_b_failure(
     moved on (an operator reject or waitlist, or a second prep run that
     claimed it) is left alone, with no ntfy. ``None`` (the entry read itself
     failed) keeps the two-stage check below.
+
+    ``task_id`` is this run's ``background_tasks`` id (#1319): the reset also
+    refuses a job a newer prep run has claimed, in the same UPDATE.
 
     Does NOT call ``_handle_prep_subprocess_failure`` (which resets to
     ``scored`` and rmtrees the folder). Phase B preserves the briefing
@@ -1089,9 +1108,12 @@ def _handle_phase_b_failure(
         return  # the row left the stage this run started from (#1141) — not this run's to reset
     now = datetime.now(UTC).isoformat()
     try:
+        # Run-token guard (#1319), as on the success write: only a run that
+        # entered at prep_in_progress (--phase=b) must still be ``running``.
+        guard, guard_params = prep_run_guard(task_id, require_running=(old_stage == "prep_in_progress"))
         cur = conn.execute(
-            "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? WHERE id=? AND stage=?",
-            (now, now, job_id, old_stage),
+            "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? WHERE id=? AND stage=?" + guard,
+            (now, now, job_id, old_stage, *guard_params),
         )
         conn.commit()
         if cur.rowcount == 0:

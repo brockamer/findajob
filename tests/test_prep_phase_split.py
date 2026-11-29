@@ -1538,3 +1538,146 @@ def test_phase_b_alone_write_is_blocked_once_its_task_was_reaped(
 
     assert _read_job(db_path)["stage"] == "prep_in_progress"
     assert "materials_drafted" not in _stage_audit_targets(db_path)
+
+
+def test_phase_a_failure_reset_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """An old Phase A that hits the spend ceiling after the job was reaped and
+    re-flagged must not reset the new run's ``prep_in_progress`` claim."""
+    import findajob.prep.orchestrator as orch
+    from findajob.llm.openrouter import LLMSpendCeilingExceeded
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    ntfy = _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            _reap_and_reflag(db_path, old_task, start_new_task=True)
+            raise LLMSpendCeilingExceeded(ceiling_usd=50.0, current_sum_usd=55.0)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert not any(t.startswith("Prep failed") for t in ntfy)
+
+
+def test_phase_a_subprocess_failure_reset_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            _reap_and_reflag(db_path, old_task, start_new_task=True)
+            raise subprocess.CalledProcessError(returncode=1, cmd=["pandoc"])
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+
+
+def test_phase_b_failure_reset_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A ``--phase=b`` run that fails after its task was reaped and Continue
+    prep was clicked again must not reset the new run's claim."""
+    import findajob.prep.orchestrator as orch
+    from findajob.actions import reset_prep_to_briefing_ready
+    from findajob.background_tasks import record_failed
+    from findajob.llm.openrouter import LLMSpendCeilingExceeded
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    _claim_prep_slot(db_path)
+    old_task = _start_task(db_path, kind="prep_phase_b")
+    ntfy = _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            conn = sqlite3.connect(db_path)
+            record_failed(conn, old_task, "reaped")
+            reset_prep_to_briefing_ready(conn, JOB_ID, reason="watchdog")
+            conn.close()
+            _claim_prep_slot(db_path)
+            _start_task(db_path, kind="prep_phase_b")
+            raise LLMSpendCeilingExceeded(ceiling_usd=50.0, current_sum_usd=60.0)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert not any(t.startswith("Prep failed") for t in ntfy)
+
+
+def test_main_unexpected_error_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The recovery in ``main()`` reads the run token from the environment."""
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import TASK_ID_ENV_VAR
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    monkeypatch.setenv(TASK_ID_ENV_VAR, str(old_task))
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            _reap_and_reflag(db_path, old_task, start_new_task=True)
+            raise OSError("simulated disk error")
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=a"])
+
+    with pytest.raises(OSError):
+        orch.main()
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+
+
+def test_resume_of_a_stale_run_leaves_a_newer_runs_claim(isolated_base, mocked_orchestrator, isolate_event_log) -> None:
+    """Phase A's resume (#1222) moves ``prep_in_progress`` to ``briefing_ready``;
+    a reaped run must not do that to a newer run's claim."""
+    from findajob.actions import resurface_briefing
+    from findajob.background_tasks import record_failed
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    import findajob.prep.orchestrator as orch
+
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    _claim_prep_slot(db_path)  # row at prep_in_progress with a briefing folder
+    old_task = _start_task(db_path)
+    conn = sqlite3.connect(db_path)
+    record_failed(conn, old_task, "reaped")
+    conn.close()
+    _start_task(db_path)  # the newer run
+
+    conn = sqlite3.connect(db_path)
+    try:
+        assert resurface_briefing(conn, JOB_ID, from_stage="prep_in_progress", task_id=old_task) is False
+        assert resurface_briefing(conn, JOB_ID, from_stage="prep_in_progress") is True  # no token: stage-only guard
+    finally:
+        conn.close()
