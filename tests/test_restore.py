@@ -616,3 +616,29 @@ class TestEntryKinds:
         err = validate_tarball(io.BytesIO(buf.getvalue()))
         assert err is not None
         assert "pipeline.db" in err
+
+
+def test_corrupt_deflate_data_is_an_invalid_archive() -> None:
+    """Corrupt deflate data inside a skipped member raises zlib.error, which
+    subclasses neither OSError nor TarError; it must still read as invalid."""
+    import zlib
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in (
+            ("state/data/pipeline.db", b"SQLite format 3\0" + b"abc" * 400_000),
+            ("state/data/.onboarding-complete", b""),
+            ("state/logs/x.log", b"line of log text\n" * 200_000),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    blob = buf.getvalue()
+    step = max(1, len(blob) // 400)
+    for offset in range(30, len(blob) - 30, step):
+        mutated = bytearray(blob)
+        mutated[offset] ^= 0xA5
+        try:
+            validate_tarball(io.BytesIO(bytes(mutated)))
+        except zlib.error:
+            pytest.fail(f"zlib.error escaped validate_tarball at offset {offset}")

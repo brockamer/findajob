@@ -19,6 +19,7 @@ import gzip
 import shutil
 import stat
 import tarfile
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -32,7 +33,7 @@ MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MB
 # Bounds on what one archive may unpack to.  A gzip stream can expand far past
 # its own size, so the upload cap alone bounds neither disk use nor memory.
 # The limits sit well above anything backup.py produces from a working
-# instance (regular files and directories only).
+# instance.
 MAX_EXTRACTED_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB, sum of regular-file sizes
 MAX_MEMBERS = 200_000
 # Secrets files are small .env-style files; they are read into memory whole.
@@ -80,7 +81,8 @@ def _open_archive(fileobj: BinaryIO) -> Iterator[tarfile.TarFile]:
 def _member_error(member: tarfile.TarInfo) -> str | None:
     """Refuse anything but a plain file or directory with a sane size.
 
-    backup.py writes nothing else.  Other types are refused rather than
+    A backup of ordinary state holds nothing else (links are refused
+    separately, with their own message).  Other types are refused rather than
     skipped: tarfile decompresses a skipped member's whole declared size, and
     sparse members can carry a size that defeats the unpacked-size count.
     """
@@ -155,7 +157,9 @@ def validate_tarball(fileobj: BinaryIO) -> str | None:
                         return _too_large_unpacked()
     except _ArchiveReadTooLarge as exc:
         return str(exc)
-    except (tarfile.TarError, EOFError, OSError):
+    except (tarfile.TarError, EOFError, OSError, zlib.error):
+        # zlib.error: tarfile seeks past member data outside its own error
+        # handling, and a forward seek on a gzip stream decompresses it.
         return "Not a valid gzipped tar archive."
     finally:
         fileobj.seek(0)
@@ -214,9 +218,9 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
             for count, member in enumerate(tar, start=1):
                 if count > MAX_MEMBERS:
                     return _refuse(staging, f"Archive has more than {MAX_MEMBERS:,} entries.")
-                # findajob backups never contain symlinks or hardlinks
-                # (backup.py only ever tars regular files and directories), so
-                # any link member is anomalous. Reject the whole restore rather
+                # findajob state holds no symlinks or hardlinks (backup.py
+                # would only archive one if someone planted it under a state
+                # dir), so any link member is anomalous. Reject the whole restore rather
                 # than materialize it: an unvalidated symlink target can escape
                 # the state root, and a planted symlink-to-dir enables a
                 # write-through escape via a following file member. Refusing
@@ -233,6 +237,15 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
                 if member_error is not None:
                     return _refuse(staging, member_error)
 
+                # Count before the outside-state/ skip: a skipped member is
+                # still decompressed.  tarfile reads exactly member.size bytes
+                # for a plain (non-sparse) member, so the declared size bounds
+                # what is written; _member_error has refused every other kind.
+                if member.isfile():
+                    extracted += member.size
+                    if extracted > MAX_EXTRACTED_BYTES:
+                        return _refuse(staging, _too_large_unpacked())
+
                 if not member.name.startswith(_TARBALL_PREFIX) and member.name != "state":
                     continue
 
@@ -246,12 +259,6 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
                 if member.isdir():
                     (staging / stripped).mkdir(parents=True, exist_ok=True)
                 elif member.isfile():
-                    # tarfile reads exactly member.size bytes for a plain
-                    # (non-sparse) member, so the declared size bounds what is
-                    # written; _member_error has refused every other kind.
-                    extracted += member.size
-                    if extracted > MAX_EXTRACTED_BYTES:
-                        return _refuse(staging, _too_large_unpacked())
                     dest = staging / stripped
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     f = tar.extractfile(member)

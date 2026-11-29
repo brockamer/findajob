@@ -110,6 +110,7 @@ async def post_restore(
                 "already_onboarded": True,
                 "needs_confirm": True,
                 "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+                "needs_setup_token": not _auth_active(request),
             },
             status_code=409,
         )

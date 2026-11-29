@@ -363,3 +363,16 @@ def test_lock_is_free_again_after_a_failed_restore(fresh_base: Path, monkeypatch
     assert upload() == 500
     monkeypatch.undo()
     assert upload() == 303
+
+
+def test_overwrite_confirm_page_keeps_the_setup_token_field(onboarded_base: Path) -> None:
+    """Without Basic Auth the confirm form must carry the token, or the retry gets a 401."""
+    client = _client(onboarded_base)
+    r = client.post(
+        "/onboarding/restore/upload",
+        data={"setup_token": _setup_token(client)},
+        files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+    )
+    assert r.status_code == 409
+    assert 'name="confirm_overwrite"' in r.text
+    assert 'name="setup_token"' in r.text
