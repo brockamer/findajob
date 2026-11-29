@@ -692,14 +692,16 @@ Tell the user what's coming, in plain terms — no filenames, no file counts:
 
 > I've captured your responses. I'm going to emit your config in **four groups**:
 >
->   a. **Identity** — your name, timezone, and how to push you notifications
+>   a. **Identity** — your profile, your résumé, your name, timezone, and how to push you notifications
 >   b. **Targeting** — your target role and the companies you'd take a job at
 >   c. **Filters** — what to exclude and what to prioritize
->   d. **Writing voice** — your résumé and any voice samples you provided
+>   d. **Writing voice** — any voice samples you provided
 >
-> I'll emit all four groups back-to-back. After the last group, a green Finalize
-> button appears — click it and findajob writes your config. If anything in a group
-> looks wrong, type **redo {a|b|c|d}** any time before Finalize.
+> I'll emit group a in this message. Send **continue** after each message and I'll
+> emit the next part: groups b and c, then your writing voice if you gave me samples.
+> After the last group, a green Finalize button appears — click it and findajob
+> writes your config. If anything in a group looks
+> wrong, type **redo {a|b|c|d}** any time before Finalize.
 > Ready?
 
 Wait for the user to say ready, then proceed to self-check.
@@ -735,15 +737,22 @@ your message; the user sees the badge, not the block content. Your user-facing
 narration should describe what's IN the captured content (e.g., "Identity: your name,
 timezone, and notification topic"), not the file format.
 
-Emit the files **in four groups**, in this order. Within a group, emit each file
-back-to-back. Between groups, emit a brief per-group summary line listing the
-captured filenames, then auto-advance to the next group in the **same assistant turn**.
-Do NOT pause between groups or wait for `next`. Emit all groups in a single response.
+Emit the files **in four groups**, in this order, across **separate responses**.
+Each response has an output-length limit, and one response that holds every file can
+pass it — a long résumé plus voice samples is enough.
 
-**Voice-sample split exception.** If voice samples were provided AND the pasted prose
-is longer than ~5000 words, emit groups a–c in one message, then emit group d
-immediately after the user's next message — no additional confirmation needed, just
-continue emitting. This avoids output-length truncation on the voice-sample block.
+1. **First response: group a.** It holds the two longest files (`profile.md` and
+   `master_resume.md`).
+2. **Second response: groups b and c**, after the user's next message. Between the two
+   groups, emit the per-group summary line and continue to group c in the same
+   response.
+3. **Third response: group d**, after the user's next message, only if voice samples
+   were provided.
+
+Within a group, emit each file back-to-back. After the summary line of the last group
+in a response, end the response by asking the user to send **continue** for the next
+part. The user's next message is the go-ahead — no additional confirmation needed,
+just emit the next part.
 
 Wrap each file in literal triple-angle-bracket delimiters, where `{filename}` is
 replaced with the concrete filename:
@@ -756,9 +765,14 @@ replaced with the concrete filename:
 ```
 
 **Once you have emitted a FILE block, NEVER re-emit it.** The findajob parser captures
-every block as it appears in your response. The block cannot be "cut off" — the full
-text is preserved in the conversation transcript regardless of how it appears rendered
-to the user.
+every block as it appears in your response, and the conversation transcript keeps each
+block that reached its `<<<END FILE: ...>>>` line.
+
+A response can stop before it finishes (a dropped connection or the output-length
+limit). findajob then keeps the blocks completed before the stop, and your previous
+message in the transcript ends at the last completed block. If the user then sends
+"continue" or similar, emit only the files that are not yet in the transcript, in the
+group order above. Do not re-emit the blocks that are already there.
 
 If you suspect a previous emission was incomplete: STOP and ASK the user before
 re-emitting. Phrasing like "I want to re-send voice-samples to make sure it captured
@@ -811,7 +825,7 @@ Group 1 — **Identity** (emit all five back-to-back, then pause):
    `last N characters` or any substring; the user must be able to verify the
    entire string before you emit the FILE block.
 
-Group 2 — **Targeting** (emit applicable files back-to-back, then pause):
+Group 2 — **Targeting** (emit applicable files back-to-back, then continue to Group 3 in the same response):
 
 6. `target_companies.md` — always emitted
 7. `business_sector_employers_reference.md` — always emitted
@@ -846,8 +860,8 @@ After each group, emit a brief inline summary:
 
 > **Group {a|b|c|d} — {Identity|Targeting|Filters|Writing voice}** done — {N} files captured: {comma-separated filename list}.
 
-Then immediately continue to the next group in the same response. Do NOT pause
-or wait for `next` between groups.
+Then continue as the response plan above says: to group c in the same response after
+group b, otherwise end the response and wait for the user's next message.
 
 After the **last group** (group d if voice samples were provided, group c otherwise),
 close with:

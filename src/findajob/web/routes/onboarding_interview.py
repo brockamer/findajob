@@ -21,7 +21,9 @@ Cross-task constraints (from #336 Session 2026-05-01):
 from __future__ import annotations
 
 import json
+import queue
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
@@ -38,6 +40,7 @@ from findajob.llm.openrouter import (
     StreamCaptured,
     StreamError,
     StreamFinish,
+    StreamUsage,
     complete_stream,
 )
 from findajob.onboarding import OnboardingSmokeCheckFailed, inject
@@ -54,6 +57,7 @@ from findajob.onboarding.session_store import (
     mark_complete,
     set_error,
     update_captured_blocks,
+    upsert_turn_pair,
 )
 from findajob.spend_ceiling import check_call_gate
 from findajob.web.htmx_guard import require_htmx
@@ -380,6 +384,69 @@ def _kickoff_error_kind(was_kickoff: bool, original_kind: str) -> dict[str, str]
     return {"kind": original_kind}
 
 
+# #1127: idle-timeout reverse proxies (nginx's proxy_read_timeout defaults to
+# 60s) close a connection that carries no bytes for that long, and a long FILE
+# block can take longer than that to write. The route sends an SSE comment
+# frame on a timer while a turn runs. Clients ignore comment frames
+# (onboarding-stream.js only dispatches frames that carry a data: line).
+_KEEPALIVE_S = 15.0
+_KEEPALIVE_FRAME = b": keepalive\n\n"
+
+
+def _partial_saved_message(saved: int) -> str:
+    """Error-state text for a turn that stopped after ``saved`` completed files."""
+    noun = "file" if saved == 1 else "files"
+    return (
+        f"The response stopped before it finished. The {saved} {noun} completed before the stop "
+        'are saved. Send "continue" and the interviewer will write the remaining files.'
+    )
+
+
+def _record_turn_cost(
+    conn: sqlite3.Connection,
+    *,
+    session_id: str,
+    message: str,
+    assistant_text: str,
+    usage: StreamUsage,
+    generation_id: str | None,
+) -> None:
+    """Write the turn's cost to the session total and to ``cost_log``."""
+    # Translate StreamUsage shape → run_turn-shape dict so add_turn_cost can
+    # read the "cost" key it expects.
+    usage_compat: dict = {
+        "prompt_tokens": usage["prompt_tokens"],
+        "completion_tokens": usage["completion_tokens"],
+        "cached_tokens": usage["cached_tokens"],
+        "cost": usage["cost_usd"],
+        "generation_id": generation_id,
+    }
+    add_turn_cost(conn, session_id, usage_compat)
+
+    try:
+        log_call(
+            conn,
+            job_id=None,
+            operation="onboarding_interviewer",
+            model=_INTERVIEWER_MODEL,
+            input_text=message,
+            output_text=assistant_text,
+            latency_ms=None,
+            success=True,
+            cost_usd_override=float(usage["cost_usd"]),
+            input_tokens_override=int(usage["prompt_tokens"]),
+            output_tokens_override=int(usage["completion_tokens"]),
+        )
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        log_event(
+            "cost_log_failed",
+            operation="onboarding_interviewer",
+            route="turn-stream",
+            error=f"{type(e).__name__}: {e}",
+        )
+
+
 def _stream_turn(
     *,
     db_path: Path,
@@ -389,33 +456,56 @@ def _stream_turn(
     sess_history: list[dict],
     sess_captured: dict,
     is_cancelled: Callable[[], bool] | None = None,
+    keepalive_s: float = _KEEPALIVE_S,
 ) -> Iterator[bytes]:
     """Drive ``complete_stream()`` and yield formatted SSE events.
 
     Opens its own SQLite connection — the outer route's connection is closed
     in ``finally`` before ``StreamingResponse`` iterates this generator.
 
+    ``complete_stream`` runs in a producer thread that feeds a queue (#1127).
+    This generator waits on the queue for at most ``keepalive_s`` seconds at a
+    time and yields a keepalive comment frame whenever the wait runs out, so
+    bytes reach the client during a slow connect, a retry backoff or a long
+    FILE block. Every SQLite call stays on this side of the queue.
+
     Chunk sequence:
 
-    - ``captured`` SSE event for each :class:`~findajob.llm.openrouter.StreamCaptured` chunk.
+    - A keepalive comment frame first, then one whenever ``keepalive_s``
+      passes with no other chunk.
+    - ``captured`` SSE event for each :class:`~findajob.llm.openrouter.StreamCaptured`
+      chunk. BEFORE the event is yielded, the user message and the assistant
+      text through that block's close marker are saved as the turn, and
+      ``captured_blocks`` is recomputed from the history (#1127). A stream
+      that stops at any later point keeps every completed block.
     - ``finish`` SSE event with pre-rendered ``assistant_html``, cost, and
-      progress fields on success — writes cost_log, append_turn × 2,
-      update_captured_blocks at that point.
-    - ``error`` SSE event (and ``set_error``) on failure paths:
-      mid-stream error chunk, or ``finish_reason == "length"``.
+      progress fields on success — writes cost_log and replaces the saved
+      partial turn with the full assistant text.
+    - ``error`` SSE event (and ``set_error``) on failure paths: mid-stream
+      error chunk, or ``finish_reason == "length"``. A ``length`` finish
+      records its cost (upstream reports usage on that path) and keeps the
+      completed blocks.
 
-    Client disconnect (#743): ``is_cancelled`` is polled inside
-    ``complete_stream``'s SSE-read loop. On True, ``complete_stream`` returns
-    WITHOUT yielding a terminal ``finish`` or ``error`` chunk. The for-loop
-    here exits naturally and persistence (cost_log, append_turn,
-    update_captured_blocks) is automatically skipped — those calls live
-    inside the ``finish`` branch which never executes. A ``stream_cancelled``
-    event is logged so the operator can correlate cancelled streams with
-    pipeline events.
+    Client disconnect (#743): the generator stops at a ``yield``. Starlette
+    either stops iterating it (``ClientDisconnect`` when ``send`` fails) or
+    the route's ``is_cancelled`` flag goes True. Either way ``finally`` sets
+    the stop flag the producer passes to ``complete_stream`` as its cancel
+    callback, so the upstream socket is closed at the next chunk. Upstream
+    usage arrives only in the last chunk, so a cancelled turn has no cost to
+    record; the ``stream_cancelled`` event carries the ``generation_id`` so
+    the charge can be found upstream.
     """
     conn = connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     saw_terminal = False
+    closed_by_consumer = False
+    # #1127 partial-save state. ``turn_pos`` is where this turn's user/assistant
+    # pair sits in the history once the first save writes it.
+    turn_pos = len(sess_history)
+    current_captured = dict(sess_captured)
+    saved_blocks = 0
+    generation_id: str | None = None
+    stop = threading.Event()
     # #755 kickoff discriminator: an LLM call against an empty-history session
     # IS the kickoff turn (the chat page auto-fires this on load). Any error
     # path below promotes its SSE ``kind`` to ``'kickoff_failed'`` so the JS
@@ -423,6 +513,22 @@ def _stream_turn(
     # complete_stream loop so persistence below (which mutates history)
     # doesn't flip the meaning mid-stream.
     was_kickoff = not sess_history
+
+    def _save_partial(text: str) -> None:
+        nonlocal turn_pos, current_captured, saved_blocks
+        new_history, turn_pos = upsert_turn_pair(
+            conn,
+            session_id,
+            base_len=turn_pos,
+            user_content=message,
+            assistant_content=text,
+        )
+        captured = _captured_from_history(new_history)
+        if captured != current_captured:
+            update_captured_blocks(conn, session_id, captured)
+            current_captured = captured
+        saved_blocks += 1
+
     try:
         try:
             # #755 kickoff-replay guard: defense-in-depth idempotency check
@@ -446,19 +552,60 @@ def _stream_turn(
                 )
                 return
 
-            for chunk in complete_stream(
-                role="onboarding_interviewer",
-                prompt=message,
-                cache_system=True,
-                pin_provider="anthropic",
-                history=sess_history,
-                api_key=chat_key,
-                is_cancelled=is_cancelled,
-            ):
+            q: queue.Queue[tuple[str, object]] = queue.Queue()
+
+            def _cancelled() -> bool:
+                return stop.is_set() or (is_cancelled is not None and is_cancelled())
+
+            def _produce() -> None:
+                try:
+                    for produced in complete_stream(
+                        role="onboarding_interviewer",
+                        prompt=message,
+                        cache_system=True,
+                        pin_provider="anthropic",
+                        history=sess_history,
+                        api_key=chat_key,
+                        is_cancelled=_cancelled,
+                    ):
+                        q.put(("chunk", produced))
+                        if stop.is_set():
+                            return
+                except BaseException as exc:  # noqa: BLE001 — re-raised on the consumer side
+                    q.put(("exc", exc))
+                finally:
+                    q.put(("done", None))
+
+            threading.Thread(target=_produce, name="onboarding-turn-stream", daemon=True).start()
+
+            # First bytes at once: the response headers go out and the proxy's
+            # idle timer starts from a live connection.
+            yield _KEEPALIVE_FRAME
+
+            while True:
+                try:
+                    item_kind, item = q.get(timeout=keepalive_s)
+                except queue.Empty:
+                    yield _KEEPALIVE_FRAME
+                    continue
+                if item_kind == "done":
+                    break
+                if item_kind == "exc":
+                    raise cast(BaseException, item)
+
+                chunk = cast(StreamCaptured | StreamFinish | StreamError, item)
                 chunk_type = chunk["type"]
 
                 if chunk_type == "captured":
                     captured_chunk = cast(StreamCaptured, chunk)
+                    if captured_chunk.get("generation_id"):
+                        generation_id = captured_chunk.get("generation_id")
+                    partial_text = captured_chunk.get("text")
+                    # #1127 write-ahead: save before the yield. A dropped
+                    # connection abandons this generator at a yield, so code
+                    # after the loop is not guaranteed to run.
+                    if partial_text is not None:
+                        _save_partial(partial_text)
                     yield _sse_event("captured", {"name": captured_chunk["name"]})
 
                 elif chunk_type == "finish":
@@ -468,18 +615,29 @@ def _stream_turn(
                     assistant_text = finish_chunk["text"]
                     usage = finish_chunk["usage"]  # StreamUsage TypedDict
 
-                    # finish_reason="length" mirrors run_turn's raise before
-                    # persistence — no append_turn, no cost_log, just error SSE.
+                    # finish_reason="length" mirrors run_turn's refusal to save
+                    # the truncated text as a turn. #1127: the blocks completed
+                    # before the cap stay saved, and the cost upstream reported
+                    # is recorded.
                     if finish_reason == "length":
+                        _record_turn_cost(
+                            conn,
+                            session_id=session_id,
+                            message=message,
+                            assistant_text=assistant_text,
+                            usage=usage,
+                            generation_id=finish_chunk.get("generation_id"),
+                        )
                         err = _translate(OpenRouterError("max_tokens cap hit", kind="length"))
-                        set_error(conn, session_id, err.user_message)
+                        user_message = _partial_saved_message(saved_blocks) if saved_blocks else err.user_message
+                        set_error(conn, session_id, user_message)
                         conn.commit()
                         yield _sse_event(
                             "error",
                             {
                                 **_kickoff_error_kind(was_kickoff, "length"),
                                 "user_message": message,
-                                "message": err.user_message,
+                                "message": user_message,
                             },
                         )
                         return
@@ -489,50 +647,28 @@ def _stream_turn(
                     # Clear any prior error_state (#623 parity with /turn).
                     clear_error(conn, session_id)
 
-                    # Translate StreamUsage shape → run_turn-shape dict so
-                    # add_turn_cost can read the "cost" key it expects.
-                    usage_compat: dict = {
-                        "prompt_tokens": usage["prompt_tokens"],
-                        "completion_tokens": usage["completion_tokens"],
-                        "cached_tokens": usage["cached_tokens"],
-                        "cost": usage["cost_usd"],
-                        "generation_id": finish_chunk.get("generation_id"),
-                    }
-                    add_turn_cost(conn, session_id, usage_compat)
+                    _record_turn_cost(
+                        conn,
+                        session_id=session_id,
+                        message=message,
+                        assistant_text=assistant_text,
+                        usage=usage,
+                        generation_id=finish_chunk.get("generation_id"),
+                    )
 
-                    try:
-                        log_call(
-                            conn,
-                            job_id=None,
-                            operation="onboarding_interviewer",
-                            model=_INTERVIEWER_MODEL,
-                            input_text=message,
-                            output_text=assistant_text,
-                            latency_ms=None,
-                            success=True,
-                            cost_usd_override=float(usage["cost_usd"]),
-                            input_tokens_override=int(usage["prompt_tokens"]),
-                            output_tokens_override=int(usage["completion_tokens"]),
-                        )
-                        conn.commit()
-                    except Exception as e:  # noqa: BLE001
-                        log_event(
-                            "cost_log_failed",
-                            operation="onboarding_interviewer",
-                            route="turn-stream",
-                            error=f"{type(e).__name__}: {e}",
-                        )
-
-                    append_turn(conn, session_id, "user", message)
-                    append_turn(conn, session_id, "assistant", assistant_text)
-
-                    new_history = sess_history + [
-                        {"role": "user", "content": message},
-                        {"role": "assistant", "content": assistant_text},
-                    ]
+                    # Replaces the partial pair written at a captured event,
+                    # or appends the pair when nothing was saved yet.
+                    new_history, turn_pos = upsert_turn_pair(
+                        conn,
+                        session_id,
+                        base_len=turn_pos,
+                        user_content=message,
+                        assistant_content=assistant_text,
+                    )
                     captured = _captured_from_history(new_history)
-                    if captured != sess_captured:
+                    if captured != current_captured:
                         update_captured_blocks(conn, session_id, captured)
+                        current_captured = captured
                     conn.commit()
 
                     # Re-read session to get the updated cumulative cost.
@@ -559,14 +695,19 @@ def _stream_turn(
                     saw_terminal = True
                     error_chunk = cast(StreamError, chunk)
                     translated = _translate(OpenRouterError(error_chunk["message"], kind=error_chunk["kind"]))
-                    set_error(conn, session_id, translated.user_message)
+                    user_message = (
+                        f"{translated.user_message} {_partial_saved_message(saved_blocks)}"
+                        if saved_blocks
+                        else translated.user_message
+                    )
+                    set_error(conn, session_id, user_message)
                     conn.commit()
                     yield _sse_event(
                         "error",
                         {
                             **_kickoff_error_kind(was_kickoff, translated.kind),
                             "user_message": message,
-                            "message": translated.user_message,
+                            "message": user_message,
                         },
                     )
         except LLMSpendCeilingExceeded as e:
@@ -584,21 +725,33 @@ def _stream_turn(
                     "message": translated.user_message,
                 },
             )
+    except GeneratorExit:
+        # The consumer stopped iterating: Starlette raises ClientDisconnect when
+        # a send fails on a dropped connection, and the response is closed.
+        closed_by_consumer = True
+        raise
     finally:
-        # #743: log stream_cancelled iff complete_stream returned without a
-        # terminal chunk AND the callback confirms cancellation was the cause.
-        # Querying is_cancelled() (rather than just trusting `not saw_terminal`)
-        # distinguishes cancellation from a hypothetical unexpected exception
-        # exiting the generator — the latter shouldn't masquerade as a clean
-        # cancel. Persistence (cost_log, append_turn, update_captured_blocks)
-        # is automatically skipped either way because those calls live inside
-        # the never-executed `finish` branch.
-        if not saw_terminal and is_cancelled is not None and is_cancelled():
+        # Tell the producer thread to close the upstream socket at its next chunk.
+        stop.set()
+        # #743: log stream_cancelled iff the stream ended without a terminal
+        # chunk AND the consumer went away (a closed generator, or the
+        # disconnect flag). That distinguishes cancellation from an unexpected
+        # exception exiting the generator. Blocks saved before the stop stay
+        # saved (#1127); the error state tells the user how to continue.
+        cancelled = closed_by_consumer or (is_cancelled is not None and is_cancelled())
+        if not saw_terminal and cancelled:
+            if saved_blocks:
+                try:
+                    set_error(conn, session_id, _partial_saved_message(saved_blocks))
+                except Exception:  # noqa: BLE001 — never mask the close
+                    pass
             log_event(
                 "stream_cancelled",
                 route="turn-stream",
                 session_id=session_id,
                 reason="client_disconnect",
+                generation_id=generation_id,
+                saved_blocks=saved_blocks,
             )
         conn.close()
 
