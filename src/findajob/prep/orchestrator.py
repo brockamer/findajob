@@ -69,6 +69,27 @@ def _fit_analysis_is_complete(text: str | None) -> bool:
     return bool(_PERCENT_SCORE_RE.search(parts[0]) and _PERCENT_SCORE_RE.search(parts[1]))
 
 
+class PrepNotApplied(SystemExit):
+    """A prep run that finished without changing the job (#1319).
+
+    Raised when a run is refused (``prep_not_claimed``) or its guarded final
+    write matched no row (``prep_result_discarded``). It is a ``SystemExit`` with
+    code 3, so the process exits 3 and :func:`writeback_subprocess` records the
+    run's ``background_tasks`` row ``failed``, never ``succeeded``. It is not an
+    ``Exception``: the unexpected-error recovery in :func:`main` does not run
+    for it, because nothing was left half-done.
+    """
+
+    def __init__(self, event: str, *, phase: str, stage: str | None) -> None:
+        super().__init__(3)
+        self.event = event
+        self.phase = phase
+        self.stage = stage
+
+    def __str__(self) -> str:
+        return f"{self.event}: phase={self.phase} stage={self.stage}"
+
+
 def main() -> None:
     import argparse
 
@@ -248,10 +269,12 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     Returns True when the job ends at ``briefing_ready`` (a new briefing, or a
     resumed one), False on an early return (duplicate skip, a row not at
     ``prep_in_progress``, no JD, missing candidate files, failed validation)
-    or when the guarded final write matched no row because the job moved
-    mid-run (#1141). ``--phase=all`` runs Phase B only on
-    True, so an early return sends one notice, not a second
-    "aborted_no_folder" one from Phase B (#1142).
+    ``--phase=all`` runs Phase B only on True, so an early return sends one
+    notice, not a second "aborted_no_folder" one from Phase B (#1142).
+
+    Raises :class:`PrepNotApplied` (exit 3) when the row is not at
+    ``prep_in_progress`` or when the guarded final write matched no row because
+    the job moved mid-run or a newer run owns it (#1141, #1319).
     """
     rec_re = re.compile(r"^##[^\n]*Overall Recommendation\s*:", re.MULTILINE)
 
@@ -279,7 +302,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             stage=existing["stage"] if existing else None,
         )
         print(f"PREP_SKIPPED: job {job_id} is not at prep_in_progress")
-        return False
+        raise PrepNotApplied("prep_not_claimed", phase="a", stage=existing["stage"] if existing else None)
 
     # Resume, don't re-run (#1222): when the tracked folder already holds a
     # briefing, Phase A's work is on disk. Launch paths that keep the folder —
@@ -632,9 +655,9 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         )
         conn.commit()
         if cur.rowcount == 0:
-            _log_result_discarded(conn, job_id, company, title, "a", outdir)
+            stage_now = _log_result_discarded(conn, job_id, company, title, "a", outdir)
             conn.close()
-            return False
+            raise PrepNotApplied("prep_result_discarded", phase="a", stage=stage_now)
         write_audit(conn, job_id, "stage", old_stage, "briefing_ready")
 
         log_event("prep_phase_a_complete", company=company, title=title, folder=outdir)
@@ -697,7 +720,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             log_event("prep_not_claimed", company=company, title=title, job_id=job_id, phase="b", stage=entry_stage)
             print(f"PREP_SKIPPED: job {job_id} is at {entry_stage}, not prep_in_progress or briefing_ready")
             conn.close()
-            return
+            raise PrepNotApplied("prep_not_claimed", phase="b", stage=entry_stage)
 
         if not outdir or not os.path.isdir(outdir):
             log_event(
@@ -992,9 +1015,9 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         )
         conn.commit()
         if cur.rowcount == 0:
-            _log_result_discarded(conn, job_id, company, title, "b", outdir)
+            stage_now = _log_result_discarded(conn, job_id, company, title, "b", outdir)
             conn.close()
-            return
+            raise PrepNotApplied("prep_result_discarded", phase="b", stage=stage_now)
         write_audit(conn, job_id, "stage", old_stage, "materials_drafted")
 
         log_event("prep_complete", company=company, title=title, folder=outdir)
@@ -1037,7 +1060,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
 
 def _log_result_discarded(
     conn: sqlite3.Connection, job_id: str, company: str, title: str, phase: str, outdir: str
-) -> None:
+) -> str | None:
     """Record a finished phase whose guarded final write matched no row (#1141).
 
     The row left the stage this run started from — an operator reject or
@@ -1045,6 +1068,9 @@ def _log_result_discarded(
     as that move left them. No audit row and no ntfy: nothing changed. A
     Phase A folder is left on disk unreferenced; the watchdog's orphan sweep
     moves it to ``companies/.stale/``.
+
+    Returns the row's current stage; the caller raises :class:`PrepNotApplied`
+    so the run exits 3 and is recorded ``failed`` (#1319).
     """
     current = conn.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
     log_event(
@@ -1057,6 +1083,7 @@ def _log_result_discarded(
         folder=outdir,
     )
     print(f"PREP_RESULT_DISCARDED:{phase}:{job_id}")
+    return current[0] if current else None
 
 
 def _handle_phase_b_failure(
