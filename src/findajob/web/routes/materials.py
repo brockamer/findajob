@@ -1139,6 +1139,7 @@ def reject_from_materials(
     redirect.
     """
     from findajob.actions import handle_rejection, notify_waitlist_resurface
+    from findajob.web.routes.board_actions import _refuse_while_prep_runs
 
     job = db.execute(
         "SELECT id, fingerprint, title, company, url, stage, relevance_score, prep_folder_path "
@@ -1149,6 +1150,7 @@ def reject_from_materials(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "rejected":
         return RedirectResponse(url="/materials/", status_code=303)
+    _refuse_while_prep_runs(job, "Reject")
 
     handle_rejection(db, job, (reason or "").strip() or "Other")
     notify_waitlist_resurface(db, job["company"])

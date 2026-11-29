@@ -884,6 +884,18 @@ def withdraw(
     return HTMLResponse(_stage_change_toast_html(request, "withdrawn"))
 
 
+def _refuse_while_prep_runs(job: sqlite3.Row, action: str) -> None:
+    """409 for a row whose prep subprocess is running (#1141).
+
+    Waitlist and reject move the prep folder. The running prep would keep
+    writing into the old path, and its own final write is guarded, so the
+    move would leave a half-written folder behind. The status and reject
+    cells hide both options for this stage; this is the server-side gate.
+    """
+    if job["stage"] == "prep_in_progress":
+        raise HTTPException(status_code=409, detail=f"{action} is not available while prep is running")
+
+
 @router.post("/board/jobs/{fingerprint}/waitlist", response_class=HTMLResponse, dependencies=_HTMX)
 def waitlist(
     fingerprint: str,
@@ -896,6 +908,7 @@ def waitlist(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "waitlisted":
         return HTMLResponse("")
+    _refuse_while_prep_runs(job, "Waitlist")
     handle_waitlist(db, job)
     return _row_leaves("waitlisted")
 
@@ -1202,6 +1215,7 @@ def reject(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "rejected":
         return HTMLResponse("")
+    _refuse_while_prep_runs(job, "Reject")
     handle_rejection(db, job, (reason or "").strip() or "Other")
     notify_waitlist_resurface(db, job["company"])
     return _row_leaves("rejected")

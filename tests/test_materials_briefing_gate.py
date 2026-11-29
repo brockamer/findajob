@@ -411,6 +411,14 @@ class TestRejectFromMaterials:
         conn.close()
         assert row[0] == "Other"
 
+    def test_409_while_prep_runs(self, folder_client, tmp_path):
+        """#1141: a stale briefing-gate tab after Continue prep must not move
+        the folder under the running Phase B."""
+        client = folder_client(stage="prep_in_progress")
+        resp = client.post("/materials/fp/reject", data={"reason": "Wrong fit"}, follow_redirects=False)
+        assert resp.status_code == 409
+        assert _stage_from_tmp(tmp_path) == "prep_in_progress"
+
     def test_404_on_unknown_fingerprint(self, folder_client):
         client = folder_client(stage="briefing_ready")
         resp = client.post("/materials/fp_nonexistent/reject", data={"reason": "x"}, follow_redirects=False)

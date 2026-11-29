@@ -40,10 +40,13 @@
         {% if stage in ('prep_in_progress', 'materials_drafted') %}
           <option value="regenerate">Regenerate</option>
         {% endif %}
-        <option value="waitlist">Waitlist</option>
-        {# prep_in_progress is intentionally excluded: orchestrator stage
-           writes have no current-stage guard, so a finishing subprocess
-           would flip an apply'd row back to materials_drafted. #}
+        {# #1141: no Waitlist while prep runs — the route returns 409, because
+           the move would strand the running prep's folder writes. #}
+        {% if stage != 'prep_in_progress' %}
+          <option value="waitlist">Waitlist</option>
+        {% endif %}
+        {# Apply is offered only once prep has finished (briefing_ready or
+           materials_drafted), never while it runs. #}
         {% if stage in ('briefing_ready', 'materials_drafted') %}
           {% if row.title and row.title.startswith('[SPEC]') %}
             <option value="apply">Sent Outreach</option>
