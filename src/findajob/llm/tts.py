@@ -114,12 +114,13 @@ def _render_segment(
         },
     }
 
-    url = f"{GEMINI_API_BASE}/models/{model}:generateContent?key={api_key}"
+    # The key goes in a header, never the URL: URLs end up in proxy and access logs.
+    url = f"{GEMINI_API_BASE}/models/{model}:generateContent"
     data = json.dumps(body).encode()
     req = urllib.request.Request(
         url,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST",
     )
 
