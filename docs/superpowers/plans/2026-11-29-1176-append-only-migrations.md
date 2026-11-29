@@ -463,6 +463,8 @@ makes any further edit to a shipped migration fail CI.
 
 ### Task 7 — Read-only schema diff tool for operators
 
+> **Dropped by amendment 5.** The `schema_diff.py` material in this plan (this task and the mentions below) is not built; it moves to the follow-up issue on drift in other tables.
+
 **Files:**
 - Move `tests/_schema_introspect.py` → `src/findajob/db/introspect.py`, and update the imports in `tests/test_schema_baseline_fresh.py`, `tests/test_schema_baseline_legacy.py` and `tests/test_migrations_canonical_shape.py`
 - Create `scripts/diag/schema_diff.py`
@@ -531,7 +533,7 @@ docs: migrations 0014-0017 and the hook-free runner (#1176)
 - **`docs/architecture/file-map.md`:** add entries for `src/findajob/db/migrate.py` (runner: numbered files, pre-apply checks, key-clearing hook), `src/findajob/db/introspect.py`, `src/findajob/migrations/` (+ `README.md`) and `scripts/diag/schema_diff.py`.
 - **`docs/architecture/scripts.md`:**
   - `init_db.py` (line 107): "Safe to re-run — uses `CREATE TABLE IF NOT EXISTS`" becomes "Safe to re-run — a no-op once the DB is at the newest migration".
-  - Add a `schema_diff.py` entry under § Diag scripts with its manual-run command.
+  - (Dropped, amendment 5.) Add a `schema_diff.py` entry under § Diag scripts with its manual-run command.
 - **`docs/status.md:65`:** append "A CHECK, type or column change ships as a numbered rebuild migration (see `src/findajob/migrations/README.md`)."
 - **`docs/operations/restore.md`:** one sentence. Restoring a backup from an older version brings its database to the current schema; a restore fails and rolls back if the backup has any `score_status='needs_info'` rows.
 - **`docs/architecture/data-ownership.md`:** none — backup classification is unchanged.
@@ -548,7 +550,7 @@ docs: migrations 0014-0017 and the hook-free runner (#1176)
 - [ ] `tests/test_schema_baseline_legacy.py` (v0.10) passes against the regenerated snapshot.
 - [ ] Snapshot gate: comparing the regenerated `schema_baseline_fresh.json` with `origin/main`'s shows only the `sql` of the four tables and `notes_history.columns[1].type` changing.
 - [ ] `grep -n "re\.\(search\|finditer\|sub\|findall\)" src/findajob/db/migrate.py` is empty, and the AST test passes.
-- [ ] Manual check: `python3 scripts/init_db.py <tmp>/a.db` twice, then `python3 scripts/diag/schema_diff.py <tmp>/a.db` exits 0.
+- [ ] ~~Manual check~~ (dropped, amendment 5): `python3 scripts/init_db.py <tmp>/a.db` twice, then `python3 scripts/diag/schema_diff.py <tmp>/a.db` exits 0.
 - [ ] Rollback check, a throwaway snippet not committed: take a DB at v17 from this branch, check out `origin/main`'s `src/findajob/db/migrate.py` into a scratch copy, run its `apply_pending`, and confirm `sqlite_master` is unchanged.
 
 ---
@@ -578,7 +580,7 @@ Pre-upgrade checks run on a **copy**, never on the live file. Use placeholders: 
    It should exit 0 and print `applied 0014_rebuild_jobs` through `applied 0017_notes_history_job_id_text`. Then:
    - Re-run the count query: the four counts match.
    - `schema_version` is `17`.
-   - Run `docker run --rm --entrypoint python3 -v <scratch-dir>:/scratch ghcr.io/brockamer/findajob:<new-tag> scripts/diag/schema_diff.py /scratch/pipeline.db`. Differences in `jobs`, `background_tasks`, `view_prefs` or `notes_history` mean a bug: stop and report it. Differences in other tables are expected on older instances; note them for the follow-up described under scope.
+   - (Dropped, amendment 5.) Run `docker run --rm --entrypoint python3 -v <scratch-dir>:/scratch ghcr.io/brockamer/findajob:<new-tag> scripts/diag/schema_diff.py /scratch/pipeline.db`. Differences in `jobs`, `background_tasks`, `view_prefs` or `notes_history` mean a bug: stop and report it. Differences in other tables are expected on older instances; note them for the follow-up described under scope.
 5. **Upgrade:** `docker compose pull && docker compose up -d`. If the container exits, `docker compose logs` shows the migration error; the failed table is unchanged.
 6. **Verify after the upgrade:**
    - `python -m findajob.web.verify_auth` inside the container (the AGENTS.md rule).
@@ -595,7 +597,7 @@ Pre-upgrade checks run on a **copy**, never on the live file. Use placeholders: 
 - **Data dropped from drift columns** (`feedback_version`). Preflight lists it, and the backup holds it.
 - **Rebuild time and disk.** `jobs` holds full JD text, so the rebuild needs about twice the table size, temporarily in the DB file or WAL. It is a one-time cost of seconds to a minute at the expected sizes.
 - **Migration-number collision** with another open PR adding `0014`. Renumber at rebase, and update the `_PRE_APPLY_CHECKS` key and the hash pins.
-- **Restoring a backup with `needs_info` rows** now fails with the specific message at version 14, after 0002-0013 have been committed on the staging copy. `restore.py` unwinds the swap, so the operator's live data is untouched.
+- **Restoring a backup with `needs_info` rows** now fails with the specific message before 0017 runs, after 0002-0016 have been committed on the staging copy. `restore.py` unwinds the swap, so the operator's live data is untouched.
 
 ## Ties
 
@@ -621,8 +623,8 @@ Pre-upgrade checks run on a **copy**, never on the live file. Use placeholders: 
   - No `.sql` file contains PRAGMA or BEGIN.
 
 ### Critical Files for Implementation
-- /home/brockamer/Code/findajob-1176/src/findajob/db/migrate.py
-- /home/brockamer/Code/findajob-1176/src/findajob/migrations/0001_initial.sql
-- /home/brockamer/Code/findajob-1176/tests/test_db_migrate.py
-- /home/brockamer/Code/findajob-1176/tests/fixtures/schema_baseline_fresh.json
-- /home/brockamer/Code/findajob-1176/src/findajob/web/restore.py
+- <repo>/src/findajob/db/migrate.py
+- <repo>/src/findajob/migrations/0001_initial.sql
+- <repo>/tests/test_db_migrate.py
+- <repo>/tests/fixtures/schema_baseline_fresh.json
+- <repo>/src/findajob/web/restore.py

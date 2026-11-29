@@ -59,7 +59,7 @@ Then, in the same change:
 ## Editing a comment in a shipped file
 
 A comment-only edit is the one exception, and the pin test still fails on it. Precedents:
-`3baa282` (comments in 0003 and 0011) and #1176 (header notes in 0002, 0005 and 0007).
+`3baa282` (comments in 0003 and 0011) and #1176 (header notes in 0001, 0002, 0005 and 0007).
 
 1. Make the edit. Change comment lines only.
 2. Prove `sqlite_master` is unchanged: `executescript` the old text and the new text of the
