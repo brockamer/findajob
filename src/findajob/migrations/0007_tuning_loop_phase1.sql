@@ -1,7 +1,8 @@
 -- Migration 0007: tuning loop Phase 1
 -- Adds config_changes and recall_audit tables, and company_tier + scored_by
--- columns to jobs. All DDL is idempotent (CREATE IF NOT EXISTS / ADD COLUMN
--- with no-op on duplicate-column error handled by the migration runner).
+-- columns to jobs. The CREATE statements use IF NOT EXISTS. The two ADD COLUMN
+-- statements are not idempotent: the runner applies this file once, inside a
+-- transaction, and a duplicate-column error fails the migration and rolls it back.
 
 CREATE TABLE IF NOT EXISTS config_changes (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

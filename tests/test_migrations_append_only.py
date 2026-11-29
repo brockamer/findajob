@@ -1,0 +1,62 @@
+"""#1176 — shipped migrations are append-only.
+
+Every numbered migration file is pinned by the SHA-256 of its bytes. A change to a
+file that has shipped fails here. To change the schema, add a new numbered file
+(see ``src/findajob/migrations/README.md``). A comment-only edit is the one
+exception: prove that ``sqlite_master`` is unchanged (README § Editing a comment in
+a shipped file) and update the pin in the same commit.
+
+``.gitattributes`` marks the files ``-text`` so a checkout never converts line
+endings and changes the hash.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+from findajob.db.migrate import _list_migrations
+
+_PINNED: dict[str, str] = {
+    "0001_initial.sql": "0b851a150979ab40306ac685c6bb52ba682ab6b6eee5443ac22ea2d174128fa1",
+    "0002_background_tasks.sql": "914cb72c1b4252b7945263c81fe8ec4382b164312481a78c68740944cb3878bf",
+    "0003_rejection_suggestions.sql": "bdd606fe28e7e626c42e29af135021799f8d50f5316775f95d9dda4b56533c00",
+    "0004_notes_history.sql": "47f3381a924ea38d54e7e8e5614beddf54d009957c773ee9009f980b480e2b07",
+    "0005_view_prefs.sql": "002976b380c3c75afa8f228b77fb277cc0f3331195e1d924cc7338d069ab91c8",
+    "0006_rename_tester_keys_to_user.sql": "2ecaec5fba92612302b21b6d8d759c59a000574d59cbee5d34900a248dd53046",
+    "0007_tuning_loop_phase1.sql": "8c77cf0bd5e516844c8e6a4074977b2bb3a86a0c6b2895992c21e739f8b85438",
+    "0008_gemini_api_key.sql": "6f66c6db1617fdb2f18b1d2359a975458b0ae1fc93714aeca48b4dfeb8e14598",
+    "0009_drop_gdrive_folder_url.sql": "93fb1a650ad19d9a1131dac5372237860439bfb96bcdee06457b3dc687061ece",
+    "0010_drop_network_depth.sql": "31f38acafa25cac96a9d042ca624fdaadcc8981f58f5f5300def2edde7715cfa",
+    "0011_filter_proposals.sql": "607fe6b04aab84695c62368f685895a667c8f626752765d0f52146558aca06fa",
+    "0012_drop_recall_audit.sql": "556e797fc4339459a078e46f43196bac51b0398fe4db41563df526fd81c89f32",
+    "0013_view_prefs_cols_ordered.sql": "272e166e8d96fa6dbac496880b6ef0637de7aa9e489341d007d3a607f9a676bc",
+    "0014_rebuild_background_tasks.sql": "d95359988352f0948711605da419269c559c29fb92095ea62f193b29fb557ff5",
+    "0015_rebuild_view_prefs.sql": "2c064da8584253ed36c64dd1ba62635c8507c1e32c02734cb439b87adfad0ea4",
+    "0016_notes_history_job_id_text.sql": "e73eb1791d647e64ab69f3b1c643d9aa83c1549a45b3f6aeb89c3e5154153c6e",
+}
+
+_HINT = (
+    "shipped migrations are append-only — add a new numbered file "
+    "(see src/findajob/migrations/README.md). A comment-only edit must leave "
+    "sqlite_master unchanged and update this pin in the same commit."
+)
+
+
+def test_every_migration_is_pinned() -> None:
+    unpinned = [path.name for _, _, path in _list_migrations() if path.name not in _PINNED]
+    assert not unpinned, f"{unpinned} not in _PINNED: add the new file's SHA-256 to this test. {_HINT}"
+
+
+def test_every_pin_matches_a_file() -> None:
+    present = {path.name for _, _, path in _list_migrations()}
+    missing = sorted(set(_PINNED) - present)
+    assert not missing, f"pinned migration files are missing or renamed: {missing}. {_HINT}"
+
+
+def test_migration_hashes_match_pins() -> None:
+    changed = [
+        path.name
+        for _, _, path in _list_migrations()
+        if path.name in _PINNED and hashlib.sha256(path.read_bytes()).hexdigest() != _PINNED[path.name]
+    ]
+    assert not changed, f"{changed} changed after shipping: {_HINT}"

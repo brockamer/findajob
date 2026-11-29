@@ -6,3 +6,7 @@ CHANGELOG.md merge=union
 # Vendored browser code is checked byte-for-byte against static/vendor/VERSIONS.md.
 # Never convert its line endings, or the sha256 check fails (#1126).
 src/findajob/web/static/vendor/** -text
+
+# Shipped migrations are pinned by SHA-256 in tests/test_migrations_append_only.py.
+# Never convert their line endings, or the pin fails on a checkout that does (#1176).
+src/findajob/migrations/*.sql -text
