@@ -9,6 +9,7 @@ import time
 
 from findajob.audit import log_event
 from findajob.classification import jd_is_usable
+from findajob.cost_tracking import billed_error_model
 from findajob.db import connect
 from findajob.llm.openrouter import CompletionResult, OpenRouterError, complete
 from findajob.llm_parsing import extract_json_payload, validate_llm_json
@@ -240,6 +241,7 @@ def score_job(
                 cached_tokens=0,
                 cost_usd=e.cost_usd,
                 generation_id=None,
+                model=billed_error_model(e, "job_scorer"),
                 finish_reason=e.finish_reason,
             )
             if e.cost_usd is not None

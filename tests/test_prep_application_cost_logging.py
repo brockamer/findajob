@@ -282,6 +282,7 @@ def test_run_role_passes_cached_prefix_to_wrapper():
             cached_tokens=0,
             cost_usd=0.001,
             generation_id="g",
+            model="openrouter:test/model",
         )
 
     conn = sqlite3.connect(":memory:")

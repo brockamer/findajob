@@ -657,3 +657,25 @@ def test_is_cancelled_default_none_preserves_pre_743_behavior(monkeypatch, tmp_p
     # Exactly one terminal finish chunk.
     assert len(chunks) == 1
     assert chunks[0]["type"] == "finish"
+
+
+# ---------------------------------------------------------------------------
+# #1169: the finish chunk reports the model that was sent
+# ---------------------------------------------------------------------------
+
+
+def test_stream_finish_reports_model(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    roles = _setup_role(tmp_path, model="openrouter:foo/bar")
+    captured: dict = {}
+
+    def _capture(req, timeout=None):
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _FakeStreamResp(_FIXTURE_PATH.read_bytes())
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture):
+        chunks = list(complete_stream(role="test_role", prompt="test", roles_dir=roles))
+
+    finish = chunks[-1]
+    assert finish["type"] == "finish"
+    assert finish["model"] == "openrouter:" + captured["body"]["model"]

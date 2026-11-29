@@ -47,6 +47,7 @@ def _make_completion_result(text: str = "Generalized prose output.", cost: float
         cached_tokens=0,
         cost_usd=cost,
         generation_id="gen-vp-test",
+        model="openrouter:test/model",
     )
 
 

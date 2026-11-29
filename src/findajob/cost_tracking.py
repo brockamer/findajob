@@ -1,10 +1,18 @@
 """cost_log row writer for `findajob.llm.openrouter` callers.
 
 Wrap-pattern for every call site: after `complete()` returns successfully,
-call `log_call(conn, job_id=..., operation=role, model=role_model(role),
+call `log_call(conn, job_id=..., operation=role, model=result.model,
 input_text=prompt, output_text=result.text, latency_ms=..., success=True,
 cost_usd_override=result.cost_usd, input_tokens_override=result.prompt_tokens,
 output_tokens_override=result.completion_tokens)`.
+
+The ``model`` a row records is the one the transport reports it sent
+(``CompletionResult.model``, ``StreamFinish.model``, or ``OpenRouterError.model``
+on a billed failure), never a re-read of the role file: a role file edited
+while a call is in flight, or a value cached at import, cannot make a row
+name a model that was not called. :func:`role_model` is for the rows where no
+call happened (a prefilter hit that logs an explicit zero) and for the
+pre-call projection.
 
 The override trio is required on every call — API-authoritative cost
 from ``response.usage.cost`` when the LLM was actually called, or an
@@ -15,9 +23,9 @@ heuristic when an override is omitted (#1145) — the heuristic in
 non-zero placeholder.
 
 Usage:
-    from findajob.cost_tracking import log_call, role_model
+    from findajob.cost_tracking import log_call
     log_call(conn, job_id="...", operation="score",
-             model=role_model("job_scorer"),
+             model=result.model,
              input_text=prompt, output_text=response,
              latency_ms=2300, success=True,
              cost_usd_override=result.cost_usd,
@@ -29,10 +37,15 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 
+from findajob.audit import log_event
 from findajob.paths import BASE
+
+if TYPE_CHECKING:
+    from findajob.llm.openrouter import OpenRouterError
 
 _PRICING_PATH = Path(BASE) / "config" / "model_pricing.yaml"
 _ROLES_DIR = Path(BASE) / "config" / "roles"
@@ -62,6 +75,21 @@ def role_model(role_name: str, roles_dir: Path | None = None) -> str:
     except OSError:
         pass
     return "unknown"
+
+
+def billed_error_model(err: OpenRouterError, role: str) -> str:
+    """Return the model a billed :class:`OpenRouterError` should log.
+
+    A billed error (``err.cost_usd is not None``) is raised only after the
+    transport resolved the model, so ``err.model`` is always set there. If it
+    is ``None`` something upstream broke that contract: emit
+    ``cost_log_model_missing`` so the gap is visible, then fall back to the
+    role file's model rather than writing a row with no model.
+    """
+    if err.model:
+        return err.model
+    log_event("cost_log_model_missing", operation=role, kind=err.kind)
+    return role_model(role)
 
 
 def _load_pricing() -> tuple[dict, dict]:
@@ -98,8 +126,8 @@ def _rates(model: str) -> dict:
     """Look up pricing for a model. Prefers longest prefix match."""
     if model in _MODELS:
         return _MODELS[model]
-    # Longest prefix match — e.g. "claude:claude-opus-4-6:thinking" without
-    # an explicit entry falls back to "claude:claude-opus-4-6".
+    # Longest prefix match — a model id with a variant suffix and no explicit
+    # entry falls back to the entry for its base id.
     best_key = None
     for key in _MODELS:
         if model.startswith(key) and (best_key is None or len(key) > len(best_key)):

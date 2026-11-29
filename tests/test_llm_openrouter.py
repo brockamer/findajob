@@ -767,3 +767,124 @@ def test_openrouter_error_carries_finish_reason_on_null_content(monkeypatch, tmp
             complete(role="r", prompt="hi", roles_dir=roles)
     assert exc_info.value.kind == "malformed"
     assert exc_info.value.finish_reason == "length"
+
+
+# ── The transport reports the model it sent (#1169) ─────────────────────
+
+
+def _one_role(tmp_path, model_line: str = "openrouter:foo/bar"):
+    roles = tmp_path / "roles"
+    roles.mkdir()
+    (roles / "r.md").write_text(f"---\nmodel: {model_line}\n---\nSYS\n")
+    return roles
+
+
+def test_complete_result_reports_model_sent(monkeypatch, tmp_path):
+    """result.model is the id on the wire, in the openrouter:<id> log form."""
+    roles = _one_role(tmp_path, "openrouter:anthropic/claude-sonnet-4-6")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    captured: dict = {}
+
+    def _capture(req, timeout=None):
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _ok_resp(_success_body())
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture):
+        result = complete(role="r", prompt="hi", roles_dir=roles)
+
+    assert result.model == "openrouter:" + captured["body"]["model"]
+
+
+def test_model_kwarg_override_is_reported(monkeypatch, tmp_path):
+    """A model= kwarg wins on the wire, and the result reports that model."""
+    roles = _one_role(tmp_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    captured: dict = {}
+
+    def _capture(req, timeout=None):
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _ok_resp(_success_body())
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture):
+        result = complete(role="r", prompt="hi", roles_dir=roles, model="zzz/qq")
+
+    assert captured["body"]["model"] == "zzz/qq"
+    assert result.model == "openrouter:zzz/qq"
+
+
+def test_result_reports_model_sent_even_if_role_file_changes_mid_call(monkeypatch, tmp_path):
+    """The reported model is what was sent, not a re-read of the role file."""
+    roles = _one_role(tmp_path, "openrouter:foo/bar")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+
+    def _rewrite_then_respond(req, timeout=None):
+        (roles / "r.md").write_text("---\nmodel: openrouter:other/model\n---\nSYS\n")
+        return _ok_resp(_success_body())
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_rewrite_then_respond):
+        result = complete(role="r", prompt="hi", roles_dir=roles)
+
+    assert result.model == "openrouter:foo/bar"
+
+
+@pytest.mark.parametrize("code", [402, 500])
+def test_http_error_after_resolution_carries_model(monkeypatch, tmp_path, code):
+    roles = _one_role(tmp_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    monkeypatch.setattr("findajob.llm.openrouter.time.sleep", lambda _: None)
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_http_error(code, "{}")):
+        with pytest.raises(OpenRouterError) as exc:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    assert exc.value.model == "openrouter:foo/bar"
+
+
+def test_network_error_after_resolution_carries_model(monkeypatch, tmp_path):
+    roles = _one_role(tmp_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    monkeypatch.setattr("findajob.llm.openrouter.time.sleep", lambda _: None)
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=URLError("down")):
+        with pytest.raises(OpenRouterError) as exc:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    assert exc.value.model == "openrouter:foo/bar"
+
+
+def test_config_error_before_resolution_model_is_none(monkeypatch, tmp_path):
+    """No key, and a role without a model, raise before a model is resolved."""
+    roles = tmp_path / "roles"
+    roles.mkdir()
+    (roles / "broken.md").write_text("---\ntemperature: 0.1\n---\nbody\n")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    with pytest.raises(OpenRouterError) as no_model:
+        complete(role="broken", prompt="hi", roles_dir=roles)
+    assert no_model.value.kind == "config"
+    assert no_model.value.model is None
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    with pytest.raises(OpenRouterError) as no_key:
+        complete(role="broken", prompt="hi", roles_dir=roles)
+    assert no_key.value.kind == "config"
+    assert no_key.value.model is None
+
+
+def test_null_content_length_error_carries_model(monkeypatch, tmp_path):
+    """The billed null-content failure names the model that was called."""
+    roles = _one_role(tmp_path, "openrouter:anthropic/claude-sonnet-4-6")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    body = _success_body(text="placeholder")
+    body["choices"][0]["message"]["content"] = None
+    body["choices"][0]["finish_reason"] = "length"
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", return_value=_ok_resp(body)):
+        with pytest.raises(OpenRouterError) as exc:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    assert exc.value.model == "openrouter:anthropic/claude-sonnet-4-6"
+    assert exc.value.cost_usd is not None
+
+
+def test_malformed_response_error_carries_model(monkeypatch, tmp_path):
+    roles = _one_role(tmp_path)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", return_value=_FakeResp(b"not json")):
+        with pytest.raises(OpenRouterError) as exc:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    assert exc.value.kind == "malformed"
+    assert exc.value.model == "openrouter:foo/bar"

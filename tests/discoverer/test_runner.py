@@ -91,6 +91,7 @@ def _stub_complete(text: str = VALID_LLM_OUTPUT, *, cost: float = 0.02, finish_r
         cached_tokens=0,
         cost_usd=cost,
         generation_id="gen-test-1",
+        model="openrouter:test/model",
         finish_reason=finish_reason,
     )
     return MagicMock(return_value=result)
@@ -359,6 +360,7 @@ def test_company_discoverer_uses_wrapper_and_no_cache_args(tmp_path: Path) -> No
             cached_tokens=0,
             cost_usd=0.01,
             generation_id="g",
+            model="openrouter:test/model",
         )
 
     conn = sqlite3.connect(":memory:")
@@ -389,6 +391,7 @@ def test_company_discoverer_cost_log_from_api(tmp_path: Path) -> None:
             cached_tokens=0,
             cost_usd=0.01,
             generation_id="g",
+            model="openrouter:test/model",
         )
 
     db_path = tmp_path / "pipeline.db"

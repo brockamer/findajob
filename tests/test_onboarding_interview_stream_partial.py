@@ -135,7 +135,14 @@ def test_keepalive_fills_every_gap_in_a_slow_stream(
         time.sleep(interval * 6)  # slow connect, nothing yielded
         yield _captured("profile.md", _PROFILE)
         time.sleep(interval * 6)  # long block
-        yield StreamFinish(type="finish", text=_PROFILE, finish_reason="stop", usage=_usage(), generation_id="g")
+        yield StreamFinish(
+            type="finish",
+            text=_PROFILE,
+            finish_reason="stop",
+            usage=_usage(),
+            generation_id="g",
+            model="openrouter:test/interviewer",
+        )
 
     monkeypatch.setattr(oi, "complete_stream", _slow)
 
@@ -237,7 +244,14 @@ def test_next_turn_sees_the_partial_emission(
     def _continue(**kwargs: Any):
         seen_history.append(kwargs["history"])
         yield _captured("target_companies.md", _COMPANIES)
-        yield StreamFinish(type="finish", text=_COMPANIES, finish_reason="stop", usage=_usage(), generation_id="g2")
+        yield StreamFinish(
+            type="finish",
+            text=_COMPANIES,
+            finish_reason="stop",
+            usage=_usage(),
+            generation_id="g2",
+            model="openrouter:test/interviewer",
+        )
 
     monkeypatch.setattr(oi, "complete_stream", _continue)
     list(_turn(db_path, session_id, message="continue", keepalive_s=0.02))
@@ -257,7 +271,14 @@ def test_finish_replaces_the_partial_turn_without_a_second_copy(
     def _fake(**_kw: Any):
         yield _captured("profile.md", _PROFILE)
         yield _captured("master_resume.md", _PROFILE + "\n" + _RESUME)
-        yield StreamFinish(type="finish", text=full, finish_reason="stop", usage=_usage(), generation_id="g")
+        yield StreamFinish(
+            type="finish",
+            text=full,
+            finish_reason="stop",
+            usage=_usage(),
+            generation_id="g",
+            model="openrouter:test/interviewer",
+        )
 
     monkeypatch.setattr(oi, "complete_stream", _fake)
     list(_turn(db_path, session_id, keepalive_s=0.02))
@@ -282,6 +303,7 @@ def test_length_finish_records_cost_and_keeps_blocks(
             finish_reason="length",
             usage=_usage(0.25),
             generation_id="g",
+            model="openrouter:test/interviewer",
         )
 
     monkeypatch.setattr(oi, "complete_stream", _fake)
@@ -334,7 +356,14 @@ def test_resume_on_another_thread_keeps_saving(
 
     def _fake(**_kw: Any):
         yield _captured("profile.md", _PROFILE)
-        yield StreamFinish(type="finish", text=_PROFILE, finish_reason="stop", usage=_usage(), generation_id="g")
+        yield StreamFinish(
+            type="finish",
+            text=_PROFILE,
+            finish_reason="stop",
+            usage=_usage(),
+            generation_id="g",
+            model="openrouter:test/interviewer",
+        )
 
     monkeypatch.setattr(oi, "complete_stream", _fake)
     gen = _turn(db_path, session_id, keepalive_s=5)
@@ -365,7 +394,14 @@ def test_failed_partial_save_does_not_end_the_stream(
 ) -> None:
     def _fake(**_kw: Any):
         yield _captured("profile.md", _PROFILE)
-        yield StreamFinish(type="finish", text=_PROFILE, finish_reason="stop", usage=_usage(), generation_id="g")
+        yield StreamFinish(
+            type="finish",
+            text=_PROFILE,
+            finish_reason="stop",
+            usage=_usage(),
+            generation_id="g",
+            model="openrouter:test/interviewer",
+        )
 
     def _boom(*_a: Any, **_kw: Any):
         raise sqlite3.OperationalError("database is locked")

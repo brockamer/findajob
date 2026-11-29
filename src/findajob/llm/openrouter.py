@@ -5,6 +5,8 @@ Stdlib-only HTTP client. Promotes the pattern from
 ``complete()`` function. Reads role frontmatter, supports Anthropic
 ``cache_control`` breakpoints, surfaces ``response.usage.cost`` directly,
 and raises a typed :class:`OpenRouterError` on every non-success path.
+Every result, stream finish and post-resolution error reports the model the
+request was sent to (``.model``), so a cost row logs the model actually called.
 
 Cache_control plumbing exposes two axes:
 
@@ -72,6 +74,11 @@ class CompletionResult:
     OpenAI/OpenRouter completion-reason flag — typically ``"stop"`` on a
     clean completion, ``"length"`` when ``max_tokens`` capped the output
     mid-stream (#632), or ``None`` for providers that omit it.
+
+    ``model`` is the model the request was sent to, in the ``openrouter:<id>``
+    form that ``cost_log.model`` and :func:`findajob.cost_tracking.role_model`
+    use. It is what the transport sent, not a re-read of the role file, so a
+    cost row that logs it names the model that was actually called (#1169).
     """
 
     text: str
@@ -80,6 +87,7 @@ class CompletionResult:
     cached_tokens: int
     cost_usd: float
     generation_id: str | None
+    model: str
     finish_reason: str | None = None
 
 
@@ -111,6 +119,11 @@ class OpenRouterError(Exception):
     ``None`` means no usage was returned (a pre-response failure that never
     billed — network, auth, malformed shape); the caller writes no cost row
     in that case so spend totals aren't inflated by free failures. #955.
+
+    ``model`` is the ``openrouter:<id>`` the request was sent to. It is set on
+    every error raised after the model is resolved, so a billed failure can
+    log the model it actually called. It is ``None`` for the config errors
+    raised before resolution (missing key, role without a model). #1169.
     """
 
     def __init__(
@@ -123,6 +136,7 @@ class OpenRouterError(Exception):
         completion_tokens: int | None = None,
         prompt_tokens: int | None = None,
         cost_usd: float | None = None,
+        model: str | None = None,
     ) -> None:
         super().__init__(message)
         self.kind = kind
@@ -131,6 +145,7 @@ class OpenRouterError(Exception):
         self.completion_tokens = completion_tokens
         self.prompt_tokens = prompt_tokens
         self.cost_usd = cost_usd
+        self.model = model
 
 
 class LLMSpendCeilingExceeded(Exception):
@@ -176,7 +191,7 @@ def complete(
             **For cross-call cache hits on Anthropic models, also pass
             pin_provider="anthropic"** — sticky routing isn't auto-triggered
             by cache writes alone (verified empirically 2026-05-06 against
-            Opus 4.7: without pinning, second call routes to a different
+            an Anthropic model: without pinning, second call routes to a different
             edge with cold cache, hit rate falls to 0%).
         cache_system: When True, wrap the system message in a cache_control-
             marked block.
@@ -196,7 +211,8 @@ def complete(
 
     Returns:
         :class:`CompletionResult` with text, token counts, cost_usd from
-        ``response.usage.cost``, and the generation id.
+        ``response.usage.cost``, the generation id, and ``model``: the
+        ``openrouter:<id>`` the request was sent to. Cost rows log that value.
 
     Retries:
         Transient failures (``kind`` in ``{rate_limit, upstream, network}``)
@@ -227,7 +243,9 @@ def complete(
         identical fix shapes pre-centralization.
 
     Raises:
-        OpenRouterError: every non-success path. ``.kind`` classifies.
+        OpenRouterError: every non-success path. ``.kind`` classifies, and
+            ``.model`` names the model the request was sent to (``None`` for
+            the config errors raised before a model is resolved).
     """
     key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
     if not key or not key.strip():
@@ -254,6 +272,7 @@ def complete(
             f"Role '{role}' has no model: in frontmatter.",
             kind="config",
         )
+    model_log_id = f"openrouter:{model}"
     raw_max = overrides.get("max_tokens", front.get("max_tokens", DEFAULT_MAX_TOKENS))
     max_tokens = int(raw_max)  # type: ignore[call-overload]
     temperature = overrides.get("temperature", front.get("temperature"))
@@ -319,7 +338,7 @@ def complete(
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
                 raw = resp.read().decode("utf-8")
-            result = _parse_response(raw)
+            result = _parse_response(raw, model=model_log_id)
             # #737: partial-truncation success path — content present but
             # finish_reason=length. Emit BEFORE returning so a downstream
             # consumer that fails on the truncated text still leaves the
@@ -335,13 +354,14 @@ def complete(
             return result
         except urllib.error.HTTPError as e:
             try:
-                _raise_for_http_error(e)
+                _raise_for_http_error(e, model=model_log_id)
             except OpenRouterError as oe:
                 last_err = oe
         except urllib.error.URLError as e:
             last_err = OpenRouterError(
                 f"Could not reach OpenRouter ({e.reason}).",
                 kind="network",
+                model=model_log_id,
             )
         except OpenRouterError as oe:
             # _parse_response can raise OpenRouterError directly (malformed/etc).
@@ -367,11 +387,13 @@ def complete(
             last_err = OpenRouterError(
                 f"OpenRouter did not finish responding within {timeout_s}s (read timed out).",
                 kind="network",
+                model=model_log_id,
             )
         except Exception as e:  # noqa: BLE001
             raise OpenRouterError(
                 f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
                 kind="unknown",
+                model=model_log_id,
             ) from e
 
         assert last_err is not None  # set in every except branch above
@@ -416,10 +438,17 @@ class StreamFinish(TypedDict):
     finish_reason: str | None  # "stop", "length", etc.
     usage: StreamUsage
     generation_id: str | None
+    # The ``openrouter:<id>`` the request was sent to (#1169). A cost row
+    # logs this, not a re-read of the role file.
+    model: str
 
 
 class StreamError(TypedDict):
-    """Emitted on failure; always the final chunk when yielded."""
+    """Emitted on failure; always the final chunk when yielded.
+
+    Carries no ``model``: no consumer writes a cost row for a failed stream
+    (a failure before or during the stream has no billed usage to record).
+    """
 
     type: Literal["error"]
     kind: str  # OpenRouterError.kind values
@@ -515,6 +544,7 @@ def complete_stream(
             f"Role '{role}' has no model: in frontmatter.",
             kind="config",
         )
+    model_log_id = f"openrouter:{model}"
     raw_max = max_tokens if max_tokens is not None else front.get("max_tokens", DEFAULT_MAX_TOKENS)
     effective_max_tokens = int(raw_max)
     temperature = front.get("temperature")
@@ -587,13 +617,14 @@ def complete_stream(
             break  # success — exit retry loop, proceed to streaming read
         except urllib.error.HTTPError as e:
             try:
-                _raise_for_http_error(e)
+                _raise_for_http_error(e, model=model_log_id)
             except OpenRouterError as oe:
                 last_err = oe
         except urllib.error.URLError as e:
             last_err = OpenRouterError(
                 f"Could not reach OpenRouter ({e.reason}).",
                 kind="network",
+                model=model_log_id,
             )
         except TimeoutError:
             # #1143: same read-timeout gap as complete(); covers urlopen() only
@@ -602,11 +633,13 @@ def complete_stream(
             last_err = OpenRouterError(
                 f"OpenRouter did not finish responding within {timeout_s}s (read timed out).",
                 kind="network",
+                model=model_log_id,
             )
         except Exception as e:  # noqa: BLE001
             last_err = OpenRouterError(
                 f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
                 kind="unknown",
+                model=model_log_id,
             )
 
         assert last_err is not None
@@ -771,6 +804,7 @@ def complete_stream(
         finish_reason=last_finish_reason,
         usage=last_usage,
         generation_id=generation_id,
+        model=model_log_id,
     )
 
 
@@ -848,8 +882,8 @@ def _read_role_file(path: Path) -> tuple[dict, str]:
     return front, "\n".join(body_lines).lstrip("\n")
 
 
-def _raise_for_http_error(e: urllib.error.HTTPError) -> None:
-    """Map HTTPError to typed OpenRouterError.kind."""
+def _raise_for_http_error(e: urllib.error.HTTPError, *, model: str | None = None) -> None:
+    """Map HTTPError to typed OpenRouterError.kind; ``model`` is the id the request was sent to."""
     try:
         body = e.read().decode("utf-8", errors="replace")
     except Exception:  # noqa: BLE001
@@ -859,45 +893,56 @@ def _raise_for_http_error(e: urllib.error.HTTPError) -> None:
             "OpenRouter rejected the API key (401).",
             kind="auth",
             status_code=401,
+            model=model,
         ) from e
     if e.code == 402:
         raise OpenRouterError(
             "OpenRouter account out of credit (402). Add credit at https://openrouter.ai/credits.",
             kind="payment",
             status_code=402,
+            model=model,
         ) from e
     if e.code == 429:
         raise OpenRouterError(
             "OpenRouter rate-limited (429).",
             kind="rate_limit",
             status_code=429,
+            model=model,
         ) from e
     if 500 <= e.code < 600:
         raise OpenRouterError(
             f"OpenRouter/upstream server error ({e.code}).",
             kind="upstream",
             status_code=e.code,
+            model=model,
         ) from e
     raise OpenRouterError(
         f"OpenRouter returned HTTP {e.code}: {body[:200]}",
         kind="upstream",
         status_code=e.code,
+        model=model,
     ) from e
 
 
-def _parse_response(raw: str) -> CompletionResult:
-    """Parse a successful chat-completions response into CompletionResult."""
+def _parse_response(raw: str, *, model: str) -> CompletionResult:
+    """Parse a successful chat-completions response into CompletionResult.
+
+    ``model`` is the ``openrouter:<id>`` the request was sent to; it lands on the
+    result and on every :class:`OpenRouterError` raised here.
+    """
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
         raise OpenRouterError(
             f"Non-JSON response: {raw[:200]}",
             kind="malformed",
+            model=model,
         ) from e
     if not isinstance(data, dict) or not data.get("choices"):
         raise OpenRouterError(
             f"Unexpected shape: {raw[:200]}",
             kind="malformed",
+            model=model,
         )
     try:
         text = data["choices"][0]["message"]["content"]
@@ -905,6 +950,7 @@ def _parse_response(raw: str) -> CompletionResult:
         raise OpenRouterError(
             f"Could not parse content: {raw[:200]}",
             kind="malformed",
+            model=model,
         ) from e
     # #737: extract usage BEFORE the not-isinstance check so the null-content
     # branch can pass completion_tokens through to the OpenRouterError. The
@@ -938,6 +984,7 @@ def _parse_response(raw: str) -> CompletionResult:
             # for this billed-but-unusable response.
             prompt_tokens=int(usage.get("prompt_tokens", 0)),
             cost_usd=float(usage.get("cost", 0.0)),
+            model=model,
         )
     # #632: finish_reason lives at choices[0].finish_reason in the OpenAI/
     # OpenRouter shape. ``"length"`` signals the response was capped by
@@ -951,5 +998,6 @@ def _parse_response(raw: str) -> CompletionResult:
         cached_tokens=int(ptd.get("cached_tokens", 0)),
         cost_usd=float(usage.get("cost", 0.0)),
         generation_id=data.get("id"),
+        model=model,
         finish_reason=finish_reason,
     )

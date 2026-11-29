@@ -99,6 +99,7 @@ def _make_completion_result(text: str, cost: float = 0.02) -> CompletionResult:
         cached_tokens=0,
         cost_usd=cost,
         generation_id="gen-test-1",
+        model="openrouter:test/model",
     )
 
 

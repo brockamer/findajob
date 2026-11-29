@@ -37,6 +37,7 @@ class _MockCompletion:
         self.completion_tokens = 20
         self.cached_tokens = 0
         self.generation_id = "gen-test"
+        self.model = "openrouter:test/scorer"
 
 
 def test_score_job_returns_three_tuple_on_llm_path() -> None:

@@ -160,6 +160,7 @@ def test_generate_outreach_passes_cached_prefix() -> None:
             cached_tokens=0,
             cost_usd=0.001,
             generation_id="g",
+            model="openrouter:test/model",
         )
 
     from findajob.find_contacts import generate_outreach
