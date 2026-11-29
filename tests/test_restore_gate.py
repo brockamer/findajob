@@ -282,6 +282,33 @@ class TestStateJob:
         mode = restore_lock.lock_path(base).stat().st_mode & 0o777
         assert mode == 0o600
 
+    def test_an_existing_lock_file_is_made_owner_only(self, base: Path) -> None:
+        lock = restore_lock.lock_path(base)
+        lock.write_text("")
+        lock.chmod(0o666)
+        with restore_lock.state_job("demo", base):
+            pass
+        assert lock.stat().st_mode & 0o777 == 0o600
+
+    def test_a_symlinked_lock_file_is_refused_and_its_target_untouched(self, base: Path, tmp_path: Path) -> None:
+        target = tmp_path / "elsewhere.txt"
+        target.write_text("keep")
+        target.chmod(0o644)
+        restore_lock.lock_path(base).symlink_to(target)
+        with pytest.raises(OSError):
+            with restore_lock.restoring(base):
+                pass
+        assert target.read_text() == "keep"
+        assert target.stat().st_mode & 0o777 == 0o644
+
+    def test_a_hard_linked_lock_file_is_refused(self, base: Path, tmp_path: Path) -> None:
+        other = base / "data" / "other.txt"
+        other.write_text("")
+        os.link(other, restore_lock.lock_path(base))
+        with pytest.raises(OSError, match="not a plain lock file"):
+            with restore_lock.restoring(base):
+                pass
+
     def test_a_restore_that_dies_leaves_no_lock_behind(self, base: Path) -> None:
         # A child takes the restore lock and exits without releasing it.
         code = (
