@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -78,7 +79,39 @@ def test_log_viewer_filter_by_event_narrows(client: tuple[TestClient, Path]) -> 
     assert resp.status_code == 200
     assert "cron_started" in resp.text
     assert "cron_finished" in resp.text
-    assert "scoring_complete" not in resp.text
+    rows = resp.text.split("<tbody>")[1]
+    assert "scoring_complete" not in rows
+    assert "cron_started" in rows
+
+
+def test_log_viewer_filter_keeps_all_event_names_in_dropdown(client: tuple[TestClient, Path]) -> None:
+    """A filter narrows the table rows, never the dropdown (#1255)."""
+    c, log_path = client
+    _write_events(
+        log_path,
+        [
+            {"ts": "2026-05-20T12:00:00Z", "event": "cron_started", "cron": "triage"},
+            {"ts": "2026-05-20T12:05:00Z", "event": "cron_finished", "cron": "triage"},
+            {"ts": "2026-05-20T12:10:00Z", "event": "scoring_complete"},
+        ],
+    )
+    resp = c.get("/tools/logs/pipeline/?event=cron_started")
+    assert resp.status_code == 200
+    options = dict(re.findall(r'<option value="([^"]+)"\s*(selected)?\s*>', resp.text))
+    assert options == {"cron_finished": "", "cron_started": "selected", "scoring_complete": ""}
+    rows = resp.text.split("<tbody>")[1]
+    assert "scoring_complete" not in rows
+
+
+def test_tools_started_banner_links_to_unfiltered_log(client: tuple[TestClient, Path]) -> None:
+    """The "Started" banner opens the full log and says so (#1255)."""
+    c, _ = client
+    resp = c.get("/tools/?triggered=triage")
+    assert resp.status_code == 200
+    banner = resp.text.split("Started:")[1].split("</div>")[0]
+    assert "/tools/logs/pipeline/?event=cron_started" not in resp.text
+    assert 'href="/tools/logs/pipeline/"' in banner
+    assert "all events" in banner
 
 
 def test_log_viewer_malformed_line_silently_skipped(client: tuple[TestClient, Path]) -> None:

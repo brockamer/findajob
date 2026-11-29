@@ -39,8 +39,8 @@ def logs_pipeline(
 
     # tail_events yields newest-first.
     # Pass 1 — collect all observed event names from the full tail for the
-    # dropdown (when no filter is active).  Pass 2 — collect the display
-    # rows, honouring the filter cap.
+    # dropdown, which always lists every one of them, filter or not (#1255).
+    # Pass 2 — collect the display rows, honouring the filter and the cap.
     all_events: list[dict] = []
     observed_names: set[str] = set()
     raw_events: list[dict] = list(tail_events(log_path))
@@ -57,11 +57,6 @@ def logs_pipeline(
         all_events.append(ev)
         if len(all_events) >= _TAIL_LIMIT:
             break
-
-    # When a filter is active, restrict the dropdown to what's visible so
-    # non-matching names don't leak into the rendered HTML.
-    if selected_events:
-        observed_names = {n for n in observed_names if n in selected_events}
 
     templates = request.app.state.templates
     return templates.TemplateResponse(
