@@ -54,28 +54,46 @@ def is_fetchable_url(url: object) -> bool:
     return parts is not None and parts[0] == "https" and _is_public_host(parts[1])
 
 
-def resolves_to_public(url: object) -> bool:
-    """True when every address the URL's host resolves to is a public one.
+def public_addresses(url: object) -> list[str] | None:
+    """The addresses the URL's host resolves to, when every one is public.
 
-    Fails closed: an unresolvable host is rejected. This narrows, but does not
-    close, DNS rebinding (the fetch resolves again); the caller re-checks each
-    redirect hop.
+    Returns them in resolver order, or ``None`` when any address is not
+    public or the host does not resolve (fails closed). A server-side fetch
+    connects to one of these addresses rather than resolving the host again,
+    so a second DNS answer cannot point the connection somewhere the check
+    never saw.
     """
     parts = _parts(url)
     if parts is None:
-        return False
+        return None
     host = parts[1]
     try:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
-        return False
-    addrs = {str(info[4][0]).split("%", 1)[0] for info in infos}
+        return None
+    addrs: list[str] = []
+    for info in infos:
+        addr = str(info[4][0]).split("%", 1)[0]
+        if addr not in addrs:
+            addrs.append(addr)
     if not addrs:
-        return False
+        return None
     try:
-        return all(ipaddress.ip_address(a).is_global for a in addrs)
+        if not all(ipaddress.ip_address(a).is_global for a in addrs):
+            return None
     except ValueError:
-        return False
+        return None
+    return addrs
+
+
+def resolves_to_public(url: object) -> bool:
+    """True when every address the URL's host resolves to is a public one.
+
+    Fails closed: an unresolvable host is rejected. A fetch that must not be
+    redirected by a second DNS answer uses ``public_addresses`` and connects
+    to the address it returns.
+    """
+    return public_addresses(url) is not None
 
 
 def url_matches(url: object, domain: str, path_prefix: str = "/") -> bool:

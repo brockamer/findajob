@@ -6,6 +6,7 @@ server-side JD fetch, manual ingest, and the prep orchestrator's short-JD path.
 
 from __future__ import annotations
 
+import socket
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -13,6 +14,8 @@ from pathlib import Path
 import pytest
 
 from findajob import urlcheck
+
+_REAL_GETADDRINFO = socket.getaddrinfo  # saved before any test fakes DNS
 
 # ── urlcheck ──
 
@@ -187,18 +190,16 @@ def test_fetch_jd_refuses_file_url_without_any_fetch(monkeypatch, no_subprocess)
 
 
 def test_fetch_jd_never_shells_out_to_curl(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
-    monkeypatch.setattr(requests, "get", lambda url, **k: _FakeResponse(body="<p>Real job text</p>"))
+    monkeypatch.setattr("findajob.fetchers._get_pinned", lambda url, **k: _FakeResponse(body="<p>Real job text</p>"))
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert "Real job text" in out
     assert not any(c and c[0] == "curl" for c in no_subprocess)
 
 
 def test_fetch_jd_does_not_follow_redirect_to_internal_host(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
@@ -209,14 +210,13 @@ def test_fetch_jd_does_not_follow_redirect_to_internal_host(monkeypatch, no_subp
         assert kwargs.get("allow_redirects") is False
         return _FakeResponse(302, location="https://169.254.169.254/latest/meta-data")
 
-    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get)
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert out.startswith("[ERROR fetching JD")
     assert seen == ["https://www.ziprecruiter.com/jobs/1"]
 
 
 def test_fetch_jd_does_not_follow_redirect_to_name_resolving_inside(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
@@ -230,14 +230,13 @@ def test_fetch_jd_does_not_follow_redirect_to_name_resolving_inside(monkeypatch,
         seen.append(url)
         return _FakeResponse(302, location="https://sneaky.example/admin")
 
-    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get)
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert out.startswith("[ERROR fetching JD")
     assert seen == ["https://www.ziprecruiter.com/jobs/1"]
 
 
 def test_fetch_jd_does_not_follow_redirect_to_file_scheme(monkeypatch, no_subprocess) -> None:
-    import requests
 
     from findajob.fetchers import fetch_jd
 
@@ -247,10 +246,129 @@ def test_fetch_jd_does_not_follow_redirect_to_file_scheme(monkeypatch, no_subpro
         seen.append(url)
         return _FakeResponse(302, location="file:///app/data/.env")
 
-    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get)
     out = fetch_jd({"source": "gmail_ziprecruiter", "url": "https://www.ziprecruiter.com/jobs/1"})
     assert out.startswith("[ERROR fetching JD")
     assert len(seen) == 1
+
+
+def test_public_addresses_returns_vetted_addresses_or_none(monkeypatch) -> None:
+    _fake_dns(monkeypatch, {"good.example": "93.184.216.34", "sneaky.example": "10.0.0.5"})
+    assert urlcheck.public_addresses("https://good.example/x") == ["93.184.216.34"]
+    assert urlcheck.public_addresses("https://sneaky.example/x") is None
+    assert urlcheck.public_addresses("https://unresolvable.example/x") is None
+
+
+def test_fetch_jd_connects_to_the_address_it_checked(monkeypatch, no_subprocess) -> None:
+    """The fetch dials the address the check vetted and never resolves the host again.
+
+    The resolver answers the first lookup with a public address and every
+    later one with an internal address (DNS rebinding). The real requests /
+    urllib3 path runs; only the final socket dial is replaced, so the test
+    sees the address actually dialled.
+    """
+    import urllib3.util.connection as u3conn
+
+    from findajob.fetchers import fetch_jd_http
+
+    answers = iter(["93.184.216.34"])
+
+    def rebinding_getaddrinfo(host, port, *a, **k):
+        return [(2, 1, 6, "", (next(answers, "10.0.0.5"), port or 0))]
+
+    monkeypatch.setattr(urlcheck.socket, "getaddrinfo", rebinding_getaddrinfo)
+    dialled: list[tuple[str, int]] = []
+
+    def fake_create_connection(address, *a, **k):
+        dialled.append(address)
+        raise OSError("test: no network")
+
+    monkeypatch.setattr(u3conn, "create_connection", fake_create_connection)
+
+    out = fetch_jd_http("https://jobs.example.com/posting/1")
+
+    assert out.startswith("[ERROR fetching JD")
+    assert dialled, "the fetch never reached the dial step"
+    assert all(host == "93.184.216.34" for host, _port in dialled)
+    assert not any(host == "10.0.0.5" for host, _port in dialled)
+
+
+def test_fetch_jd_tries_the_next_checked_address_when_one_is_unreachable(monkeypatch, no_subprocess) -> None:
+    """A host whose first address cannot be reached still fetches, through its
+    next checked address, and no unchecked address is ever dialled."""
+    import requests
+
+    from findajob.fetchers import fetch_jd_http
+
+    def two_addresses(host, port, *a, **k):
+        return [
+            (10, 1, 6, "", ("2606:2800:220:1::1", port or 0, 0, 0)),
+            (2, 1, 6, "", ("93.184.216.34", port or 0)),
+        ]
+
+    monkeypatch.setattr(urlcheck.socket, "getaddrinfo", two_addresses)
+    tried: list[str] = []
+
+    def fake_get_pinned(url, *, address, **kwargs):
+        tried.append(address)
+        if ":" in address:
+            raise requests.exceptions.ConnectionError("test: network unreachable")
+        return _FakeResponse(body="<p>Real job text</p>")
+
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get_pinned)
+
+    out = fetch_jd_http("https://jobs.example.com/posting/1")
+
+    assert "Real job text" in out
+    assert tried == ["2606:2800:220:1::1", "93.184.216.34"]
+
+
+def test_pinned_fetch_keeps_the_original_host_for_header_sni_and_certificate(monkeypatch) -> None:
+    """Dialling an IP must not change what the server and the TLS check see."""
+    import requests.adapters
+
+    from findajob import fetchers
+
+    seen: dict[str, object] = {}
+
+    def fake_send(self, request, **kwargs):
+        seen["url"] = request.url
+        seen["host_header"] = request.headers.get("Host")
+        seen["pool_kw"] = dict(self.poolmanager.connection_pool_kw)
+        seen["verify"] = kwargs.get("verify")
+        raise requests.exceptions.ConnectionError("test: stop before the network")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", fake_send)
+
+    with pytest.raises(requests.exceptions.ConnectionError):
+        fetchers._get_pinned("https://Jobs.Example.com:8443/p?q=1", address="93.184.216.34", timeout=5)
+
+    assert seen["url"] == "https://93.184.216.34:8443/p?q=1"
+    assert seen["host_header"] == "jobs.example.com:8443"
+    pool_kw = seen["pool_kw"]
+    assert isinstance(pool_kw, dict)
+    assert pool_kw["server_hostname"] == "jobs.example.com"
+    assert pool_kw["assert_hostname"] == "jobs.example.com"
+    assert seen["verify"] is not False
+
+
+def test_pinned_fetch_brackets_an_ipv6_address(monkeypatch) -> None:
+    import requests.adapters
+
+    from findajob import fetchers
+
+    seen: dict[str, object] = {}
+
+    def fake_send(self, request, **kwargs):
+        seen["url"] = request.url
+        raise requests.exceptions.ConnectionError("test: stop before the network")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", fake_send)
+
+    with pytest.raises(requests.exceptions.ConnectionError):
+        fetchers._get_pinned("https://jobs.example.com/p", address="2606:2800:220:1::1", timeout=5)
+
+    assert seen["url"] == "https://[2606:2800:220:1::1]/p"
 
 
 # ── Manual ingest ──
@@ -439,3 +557,192 @@ def test_prep_main_reads_option_like_fields_as_data(monkeypatch) -> None:
     orch.main()
 
     assert seen == [("a", ("-Acme", "--help", "https://example.com/j", "j1"))]
+
+
+# ── Pinned fetch over real TLS (loopback) ──
+
+
+@pytest.fixture()
+def tls_server(tmp_path, monkeypatch):
+    """A loopback HTTPS server with a self-signed cert for two job hosts.
+
+    ``/start`` redirects to the second host; ``/final`` returns a page. The
+    fetch trusts the cert through ``REQUESTS_CA_BUNDLE``. Each request's SNI
+    and ``Host`` header are recorded.
+    """
+    import datetime
+    import http.server
+    import ssl
+    import threading
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    names = ["jobs.example.com", "next.example.com"]
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in names]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "cert.pem"
+    key_path = tmp_path / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+
+    seen: dict[str, list[str]] = {"sni": [], "host": []}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen["host"].append(self.headers.get("Host", ""))
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", f"https://next.example.com:{port}/final")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = b"<p>Final job text</p>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    class QuietServer(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            pass  # a client closing a streamed response early is expected here
+
+    server = QuietServer(("127.0.0.1", 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert_path, key_path)
+    ctx.sni_callback = lambda sock, name, c: seen["sni"].append(name or "")
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    # The dial resolves the IP literal; give it the real resolver back.
+    monkeypatch.setattr(socket, "getaddrinfo", _REAL_GETADDRINFO)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(cert_path))
+    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    try:
+        yield port, seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _loopback_public_addresses(monkeypatch) -> list[str]:
+    """Let the loopback server stand in for a public host; record each check."""
+    checked: list[str] = []
+
+    def fake_public_addresses(url):
+        checked.append(url)
+        return ["127.0.0.1"]
+
+    monkeypatch.setattr("findajob.fetchers.public_addresses", fake_public_addresses)
+    return checked
+
+
+def test_pinned_tls_fetch_verifies_the_original_name_and_repins_each_hop(monkeypatch, tls_server, no_subprocess):
+    import urllib3.util.connection as u3conn
+
+    from findajob.fetchers import fetch_jd_http
+
+    port, seen = tls_server
+    checked = _loopback_public_addresses(monkeypatch)
+    real_create_connection = u3conn.create_connection
+    dialled: list[tuple[str, int]] = []
+
+    def recording_create_connection(address, *a, **k):
+        dialled.append(address)
+        return real_create_connection(address, *a, **k)
+
+    monkeypatch.setattr(u3conn, "create_connection", recording_create_connection)
+
+    out = fetch_jd_http(f"https://jobs.example.com:{port}/start")
+
+    assert "Final job text" in out
+    assert checked == [f"https://jobs.example.com:{port}/start", f"https://next.example.com:{port}/final"]
+    assert dialled == [("127.0.0.1", port), ("127.0.0.1", port)]
+    assert seen["sni"] == ["jobs.example.com", "next.example.com"]
+    assert seen["host"] == [f"jobs.example.com:{port}", f"next.example.com:{port}"]
+
+
+def test_pinned_tls_fetch_refuses_a_certificate_for_another_name(monkeypatch, tls_server, no_subprocess):
+    import requests
+
+    from findajob import fetchers
+
+    port, _seen = tls_server
+    with pytest.raises(requests.exceptions.SSLError):
+        fetchers._get_pinned(f"https://other.example.com:{port}/final", address="127.0.0.1", timeout=5)
+
+
+def test_pinned_tls_fetch_accepts_a_trailing_dot_host(monkeypatch, tls_server, no_subprocess):
+    from findajob import fetchers
+
+    port, seen = tls_server
+    resp = fetchers._get_pinned(f"https://jobs.example.com.:{port}/final", address="127.0.0.1", timeout=5)
+    assert resp.status_code == 200
+    assert seen["sni"] == ["jobs.example.com"]
+
+
+def test_pinned_adapter_gives_a_proxy_the_original_hostname() -> None:
+    from findajob.fetchers import _HostnameAdapter
+
+    manager = _HostnameAdapter("jobs.example.com").proxy_manager_for("http://127.0.0.1:9")
+    assert manager.connection_pool_kw["server_hostname"] == "jobs.example.com"
+    assert manager.connection_pool_kw["assert_hostname"] == "jobs.example.com"
+
+
+def test_fetch_jd_does_not_retry_a_certificate_failure_on_another_address(monkeypatch, no_subprocess) -> None:
+    import requests
+
+    from findajob.fetchers import fetch_jd_http
+
+    monkeypatch.setattr("findajob.fetchers.public_addresses", lambda url: ["93.184.216.34", "93.184.216.35"])
+    tried: list[str] = []
+
+    def fake_get_pinned(url, *, address, **kwargs):
+        tried.append(address)
+        raise requests.exceptions.SSLError("test: certificate verify failed")
+
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get_pinned)
+
+    out = fetch_jd_http("https://jobs.example.com/posting/1")
+
+    assert out.startswith("[ERROR fetching JD")
+    assert tried == ["93.184.216.34"]
