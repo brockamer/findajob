@@ -403,3 +403,62 @@ def test_audit_links_pin_to_build_sha(client, monkeypatch):
     r = client.get("/config/gmail/")
     assert "/blob/abc1234567/" in r.text
     assert "/blob/main/" not in r.text
+
+
+def _button_area(html: str) -> str:
+    """The card text from the Test connection button to the end of the form."""
+    start = html.index('hx-post="/config/gmail/test"')
+    return html[start : html.index("</form>", start)]
+
+
+def test_outcome_region_after_test_connection_sits_below_the_buttons(client):
+    """The test result shows beside the buttons, not only in the header pill (#1254)."""
+    _write_config()
+    with patch(
+        "findajob.gmail_imap.test_login",
+        return_value=gmail_imap.TestResult.SUCCESS,
+    ):
+        r = client.post("/config/gmail/test")
+    assert r.status_code == 200
+    area = _button_area(r.text)
+    assert 'id="gmail-config-outcome"' in area
+    assert 'aria-live="polite"' in area
+    assert "Connection authorized" in area
+    assert "bg-emerald-100" in area
+    assert "Authorized" in r.text[: r.text.index("<form")]
+
+
+@pytest.mark.parametrize(
+    ("result", "message", "colour"),
+    [
+        (gmail_imap.TestResult.AUTH_FAILED, "App password rejected", "bg-rose-100"),
+        (gmail_imap.TestResult.CONNECTION_ERROR, "Couldn't reach Gmail", "bg-amber-100"),
+    ],
+)
+def test_outcome_region_after_save_shows_failure_below_the_buttons(client, result, message, colour):
+    with patch("findajob.gmail_imap.test_login", return_value=result):
+        r = client.post(
+            "/config/gmail/save",
+            data={
+                "address": "user@gmail.com",
+                _PW: "abcdefghijklmnop",
+                "sender_allowlist": "jobalerts-noreply@linkedin.com",
+            },
+        )
+    assert r.status_code == 200
+    area = _button_area(r.text)
+    assert 'id="gmail-config-outcome"' in area
+    assert message in area
+    assert colour in area
+    assert r.text.count(message) == 1
+
+
+def test_outcome_region_renders_in_the_onboarding_gate_card(client):
+    _write_config()
+    _write_state(last_error="auth_failed")
+    r = client.get("/onboarding/gmail-config/some-session/")
+    assert r.status_code == 200
+    area = _button_area(r.text)
+    assert 'id="gmail-config-outcome"' in area
+    assert 'aria-live="polite"' in area
+    assert "App password rejected" in area
