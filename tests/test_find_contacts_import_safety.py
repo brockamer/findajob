@@ -11,13 +11,7 @@ and ``test_triage_import_safety.py``.
 
 from __future__ import annotations
 
-import importlib
-import sys
-
-
-def _reimport(name: str):
-    sys.modules.pop(name, None)
-    return importlib.import_module(name)
+from tests._reimport import reimport
 
 
 def test_find_contacts_loads_without_env_read(monkeypatch):
@@ -35,7 +29,7 @@ def test_find_contacts_loads_without_env_read(monkeypatch):
 
     monkeypatch.setattr(findajob.paths, "load_env", lambda *a, **kw: calls.append(("load_env", a, kw)) or {})
 
-    _reimport("findajob.find_contacts")
+    reimport(monkeypatch, "findajob.find_contacts")
 
     assert calls == [], f"importing findajob.find_contacts called load_env() {len(calls)} time(s); expected 0"
 

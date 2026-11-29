@@ -15,13 +15,7 @@ Mirrors the M3 import-safety pattern from ``test_prep_import_safety.py``,
 
 from __future__ import annotations
 
-import importlib
-import sys
-
-
-def _reimport(name: str):
-    sys.modules.pop(name, None)
-    return importlib.import_module(name)
+from tests._reimport import reimport
 
 
 def test_analyze_feedback_loads_without_yaml_read(monkeypatch):
@@ -41,7 +35,7 @@ def test_analyze_feedback_loads_without_yaml_read(monkeypatch):
         lambda *a, **kw: calls.append(("load_reject_reasons", a, kw)) or ([], frozenset()),
     )
 
-    _reimport("findajob.analyze_feedback")
+    reimport(monkeypatch, "findajob.analyze_feedback")
 
     assert calls == [], (
         f"importing findajob.analyze_feedback called load_reject_reasons() {len(calls)} time(s); expected 0"
@@ -61,7 +55,7 @@ def test_analyze_feedback_loads_without_env_read(monkeypatch):
 
     monkeypatch.setattr(findajob.paths, "load_env", lambda *a, **kw: calls.append(("load_env", a, kw)) or {})
 
-    _reimport("findajob.analyze_feedback")
+    reimport(monkeypatch, "findajob.analyze_feedback")
 
     assert calls == [], f"importing findajob.analyze_feedback called load_env() {len(calls)} time(s); expected 0"
 
