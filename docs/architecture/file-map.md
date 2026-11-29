@@ -2,7 +2,7 @@
 
 This is the authoritative file map for the findajob codebase. Pointed at from `AGENTS.md` § Key File Locations.
 
-When this map drifts from the actual code (renamed file, new route module, retired script), update this file in the same change. CLAUDE.md keeps only the pointer; the inventory lives here.
+When this map drifts from the actual code (renamed file, new route module, retired script), update this file in the same change. AGENTS.md keeps only the pointer; the inventory lives here.
 
 ## Layout
 
@@ -15,8 +15,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/timeutil.py             # central TZ helper — local_tz/local_zoneinfo + local-calendar bucketing of naïve-UTC DB timestamps (today_local, day_window_start_utc, utc_str_to_local_date); reads deployment TZ, UTC fallback (#967); read_timezone_file/pending_timezone read data/timezone for entrypoint export (#981)
 <repo>/src/findajob/config_seed.py          # seed_runtime_config() — entrypoint-invoked .example→live materialization for configs with hard 500-on-missing paths (#627)
 <repo>/src/findajob/ingest.py               # ingest_manual_job() — shared entry point for the /ingest/ web form
-<repo>/src/findajob/fetchers/                 # Greenhouse, Gmail job fetching; RapidAPI feeds via adapters/
-<repo>/src/findajob/fetchers/adapters/      # JobSourceAdapter Protocol + REGISTERED_ADAPTERS + per-source adapter classes (jobs_api14, jobs_api14_indeed, jobs_api14_bing, jsearch, greenhouse, ashby, lever, gmail, workday_cxs, gem); curation.py = per-adapter signup metadata loaded by /onboarding/feed-config/
+<repo>/src/findajob/fetchers/                 # job-source fetching: every source is an adapter under adapters/, plus the shared helpers below
+<repo>/src/findajob/fetchers/adapters/      # JobSourceAdapter Protocol + REGISTERED_ADAPTERS + per-source adapter classes (jobs_api14, jobs_api14_indeed, jobs_api14_bing, jsearch, greenhouse, ashby, lever, gmail, workday_cxs, remote_ok, himalayas, we_work_remotely, remotive, jobicy, algora_bounties, hn_firebase, gem); curation.py = per-adapter signup metadata loaded by /onboarding/feed-config/
 <repo>/src/findajob/fetchers/retry_after.py # retry_after_seconds(headers): parse Retry-After (delay-seconds or HTTP-date) into a 0..cap wait; never raises; every fetcher's 429 path uses it (#1140)
 <repo>/src/findajob/fetchers/feed_probe.py  # shared ATS feed-URL liveness probe (#984) — probe_feed_line/probe_feed_urls/is_plausible_company_name + FeedProbeResult; reuses each adapter's _SLUG_RE/_ENDPOINT_TEMPLATE/User-Agent (no drift), never raises; reused by onboarding validation (#984) + verify-feed-urls button (#985); the #983 404 health-check is a separate path that reads logged *_fetch_skip outcomes, not this helper
 <repo>/src/findajob/scoring.py              # score_job(), _build_feedback_block() — calls findajob.llm.openrouter (#470)
@@ -44,7 +44,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/config_files.py      # allowlist + resolve_editable() for /config/ editor
 <repo>/src/findajob/web/onboarding_guard.py # NUX guard dependency — 307s /board,/materials to /onboarding when sentinel missing
 <repo>/src/findajob/web/routes/onboarding.py # GET /onboarding/, POST /onboarding/keys (Step 1 keys collection)
-<repo>/src/findajob/web/routes/onboarding_interview.py # In-app interview routes: /onboarding/interview/start | /turn | /{sid} | /{sid}/finalize. _resolved_chat_key reads user's OpenRouter key from session credentials; 503 if no key. Step 1 keys mandatory before /start.
+<repo>/src/findajob/web/routes/onboarding_interview.py # In-app interview routes: /onboarding/interview/start | /turn | /turn-stream | /{sid} | /{sid}/finalize. _resolved_chat_key returns the OpenRouter key saved at Step 1 (data/.env and the process environment); 503 if no key. Step 1 keys mandatory before /start.
 <repo>/src/findajob/web/routes/onboarding_feed_check.py # GET /onboarding/feed-check/{sid}/{,results} — validate emitted feed_urls.txt ATS slugs (#984); non-blocking, runs between interview finalize and timezone; page renders instantly + async-loads probe_feed_urls() results; propagates voice_redact_failed onward
 <repo>/src/findajob/web/routes/onboarding_feed_config.py # GET/POST /onboarding/feed-config/{sid} — per-adapter signup walkthrough (#408)
 <repo>/src/findajob/web/routes/onboarding_gmail_config.py # GET/POST /onboarding/gmail-config/{sid}/{,skip,finish} — Gmail IMAP gate; /finish blocks until IMAP verify (#407 invariant) then hands off to the connections gate (#571); no longer writes the sentinel
@@ -74,7 +74,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/find_contacts.py         # find_contacts implementation (called by scripts/find_contacts.py shim)
 <repo>/src/findajob/critique_aggregator/      # recruiter_critic aggregator (#265) — parse, anchor (fuzzy source-line), cluster, corpus, analyze, report, pipeline
 
-# ── Entry point scripts (called by systemd / CLI) ──────────────────────────
+# ── Entry point scripts (called by supercronic, the web app or the CLI) ──────────────────────────
 <repo>/scripts/triage.py                    # daily ingest → score → DB
 <repo>/scripts/watchdog.py                  # resets stuck prep_in_progress jobs > 60 min and undecided briefings past the decision window (every 10 min cron)
 <repo>/scripts/prep_application.py          # entry-point shim → findajob.prep.orchestrator
@@ -93,7 +93,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 # ── Config (pipeline operation — mostly gitignored) ──────────────────────────
 <repo>/config/paths.env                     # binary path overrides (gitignored; see paths.env.example)
-<repo>/config/roles/                        # role .md files (9 roles; podcast_scriptwriter added #870)
+<repo>/config/roles/                        # role .md files (19 roles)
 <repo>/config/scoring_schema.json           # JSON schema for LLM scorer output validation
 <repo>/config/rapidapi_feeds.yaml            # operator-curated feed table (gitignored; see rapidapi_feeds.yaml.example)
 <repo>/config/active_sources.txt           # per-stack active adapter list (gitignored; interview-emitted via 3h picker)
@@ -114,7 +114,13 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/logs/pipeline.jsonl                  # structured event log
 
 # ── Operations ──────────────────────────────────────────────────────────────
+<repo>/docs/operations/README.md                       # operator reference: manual commands, monitoring, notifications
 <repo>/docs/operations/install-docker.md               # external-user Docker install + operations guide
+<repo>/docs/operations/config-reference.md             # per-file configuration reference
+<repo>/docs/operations/restore.md                      # restore from backup: the state/ contract and verification
+<repo>/docs/operations/internet-exposure.md            # exposing an instance to the internet: auth, threat model
+<repo>/docs/operations/data-handling.md                # who controls what, and what leaves the host
+<repo>/docs/operations/fly-deploy.md                   # Fly.io deploy runbook
 
 # ── Agent / maintainer reference (linked from AGENTS.md § Key File Locations) ─
 <repo>/docs/status.md                         # one page: audience, posture, what is next, standing rulings (#1157); roadmap.md stays the decision log
@@ -129,6 +135,6 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 # ── Quality ─────────────────────────────────────────────────────────────────
 <repo>/pyproject.toml                       # deps, pytest, ruff, mypy config
-<repo>/tests/                               # ~900 unit tests (pytest)
-<repo>/.github/workflows/ci.yml            # CI: ruff + mypy + pytest on every push
+<repo>/tests/                               # ~4,600 tests (pytest)
+<repo>/.github/workflows/ci.yml            # CI on push and PR to main: jobs lint-and-test (ruff, mypy, pytest) and docker-build-smoke (image build, no push)
 ```

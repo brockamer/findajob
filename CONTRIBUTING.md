@@ -25,10 +25,10 @@ Issues here are about the product, not about any one running instance. Keep them
 git clone https://github.com/brockamer/findajob.git
 cd findajob
 uv sync --extra dev                              # install findajob (editable) + dev deps
-uv run pytest                                    # test suite
-uv run ruff check src/ tests/                    # lint
-uv run ruff format --check src/ tests/           # format check
-uv run mypy src/                                 # type check (advisory)
+uv run ruff check src/ scripts/ tests/           # lint
+uv run ruff format --check src/ scripts/ tests/  # format check
+uv run mypy src/findajob/                        # type check (a required CI gate)
+uv run pytest tests/ -q -n 2                     # full test suite, in parallel
 ```
 
 **Pre-commit hook (PII protection).** Install on each clone — the hook is not tracked because patterns include personal identifiers:

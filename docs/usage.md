@@ -10,10 +10,10 @@ This page walks through each `/board/` tab in the order you'll use them. If you'
 
 A normal morning is five steps, usually under 30 minutes:
 
-1. **Check ntfy.** Overnight triage sent a push notification with the scored-jobs count and the number needing manual review.
+1. **Check ntfy.** At 06:00 the apply reminder arrives, and at 06:15 the daily-stats push with counts of jobs ranked overnight and strong matches waiting. Triage itself sends no push.
 2. **Open the Dashboard** (`/board/dashboard`). Scan the jobs sorted by score. Each row has three scores, a contacts count, and a set of AI notes.
-3. **Flag prep-worthy jobs.** Choose *Flag for Prep* from the STATUS dropdown. Prep runs in the background; ntfy pings you when materials are ready.
-4. **Review materials** (`/materials/<folder>`). A tailored resume, cover letter, company briefing, and network-outreach drafts land in a folder per job. Read them in the browser; download the resume as `.docx` when you're ready to submit.
+3. **Flag prep-worthy jobs.** Choose *Flag for Prep* from the STATUS dropdown. Phase A (company research, briefing, fit analysis) runs in the background; ntfy pings you when the briefing is ready.
+4. **Review materials** (`/materials/<folder>`). Read the briefing, then click *Continue prep* to run Phase B. A tailored resume, cover letter, recruiter critique, and network-outreach drafts join the company briefing in a folder per job. Read them in the browser; download the resume as `.docx` when you're ready to submit.
 5. **Submit applications, mark them Applied.** STATUS → *Applied* moves the job to the Applied tab with a days-since-applied timer running.
 
 Rejections come later — from the Applied tab when a company comes back "no", or from the Dashboard when you decide a listing isn't worth prepping. Each rejection has a reason, and reasons feed back into tomorrow's scoring.
@@ -128,7 +128,7 @@ source line it came from, and organizes the findings into three parts:
 - **Recurring themes** — patterns that keep showing up across many
   critiques but don't trace to one line (often a generated cover-letter
   pattern or a profile gap). These point at a prompt or profile fix.
-- **One-offs** — lines flagged at only one company, collapsed to a
+- **One-offs** — lines flagged at fewer than 3 companies, collapsed to a
   count. Per-prep nitpicks, safe to ignore until they recur.
 
 ---
@@ -166,27 +166,28 @@ A job scoring 9 / 9 / 9 is unusual — most good jobs score 7–8 on two of the 
 
 | Option | What happens |
 |---|---|
-| **Flag for Prep** | Starts materials generation in the background. You'll get an ntfy ping when it finishes (~3–5 min). |
-| **Regenerate** | Re-runs prep with fresh output (profile changed, model flaked, first pass was off). |
+| **Flag for Prep** | Runs Phase A in the background: company research, briefing, fit analysis. You'll get an ntfy ping when the briefing is ready (~3–5 min); the job waits at Briefing ready. Click **Continue prep** on its materials page to run Phase B (resume, cover letter, critique, outreach). |
+| **Regenerate** | Re-runs both phases of prep with fresh output (profile changed, model flaked, first pass was off). |
 | **Applied** | You already applied through another channel; skip prep and jump straight to the Applied tab. |
 | **Waitlist** | Defer. The job stays in the DB but moves off the Dashboard. Not a rejection — see *Waitlist* below. |
 | **Reject** | Remove with a reason. Reasons feed the next day's scorer as negative examples. |
 
-### REJECT_REASON — the 11 options
+### REJECT_REASON — your reject reasons
 
-The reject dropdown has eleven preset reasons so they can be counted and charted over time. Pick the one that matches why you're passing:
+Onboarding writes your own reject reasons, in your words, to `config/reject_reasons.yaml`; edit them at `/settings/reject-reasons/`. Reasons are fixed labels so they can be counted and charted over time. When that file is missing or lists no reasons, the dropdown uses these ten defaults:
 
-1. **Too Senior** — role is a level above what you're after.
-2. **Too Junior** — role is a level below.
-3. **Skills Mismatch** — title matches, but the actual stack or domain doesn't.
-4. **Too TPM-Heavy** — role drifted from hands-on into pure program management (or whatever the equivalent drift is for your field — this label is being generalized in #65).
-5. **Geography/Onsite** — unworkable location.
-6. **Company Not a Fit** — ethical, cultural, or trajectory objection.
-7. **Comp Too Low** — published band is below your floor.
+1. **Not relevant** — the role isn't the kind of work you're after.
+2. **Skills Mismatch** — title matches, but the actual stack or domain doesn't.
+3. **Geography** — unworkable location.
+4. **Compensation** — published band is below your floor.
+5. **Company Not a Fit** — ethical, cultural, or trajectory objection.
+6. **Stale/Closed** — posting is dead.
+7. **Already Applied** — duplicate of one you've already sent.
 8. **Low Fit Score** — scorer rated it low and you agree; you're acknowledging the cut.
-9. **Stale/Closed** — posting is dead.
-10. **Already Applied** — duplicate of one you've already sent.
-11. **Other** — free-form; pair with a note.
+9. **Company passed** — the company turned you down; the default reason when you mark a job Not Selected.
+10. **Other** — free-form; pair with a note.
+
+The dropdown sorts the fit reasons by how often you've used them, most-used first, and always puts **Already Applied**, **Stale/Closed**, **Company passed** and **Other** last.
 
 If the reason you want isn't here, use *Other* and put the detail in the notes column.
 
@@ -200,19 +201,21 @@ A reason you remove from the taxonomy doesn't break older rejections that used i
 
 Prep is the heaviest AI step — it uses Claude Opus to write a tailored resume and cover letter, Perplexity Sonar Pro for company research, and a few lighter-weight models for the outreach drafts. It costs roughly $1.50–$3.00 per job.
 
-Prep runs in the background. An ntfy notification arrives when materials are ready (~3–5 minutes). If the run doesn't complete within an hour, the job returns to your dashboard automatically and you can try again.
+Prep runs in two phases in the background. **Flag for Prep** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's materials page, then click **Continue prep** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or reject the job. **Regenerate** and **Flag for Prep** on the Waitlist tab run both phases in one go. If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your dashboard, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
 
-**Output:** a folder under `companies/{Company}_{AbbrevTitle}_{YYYY-MM-DD}_{HHMMSS}/` containing:
+**Output:** a folder under `companies/{Company}_{AbbrevTitle}_{YYYY-MM-DD}_{HHMMSS}/` containing the files below. `{Prefix}` is the name prefix onboarding set from your name, and `{stamp}` is `YYYYMMDD-HHMMSS`:
 
 | File | What it is |
 |---|---|
-| `resume.md` | Tailored resume (your master resume reshaped for this posting) |
-| `resume.docx` | Same, converted to Word for submission |
-| `Resume Changes - ….md` | What the tailor changed against your master resume. Every quoted passage is checked against the two resumes; a line marked `[UNVERIFIED]` quotes text that was not found, so do not rely on it |
-| `cover_letter.md` | Cover letter, voice-calibrated against your writing samples |
-| `company_briefing.md` | Perplexity-sourced notes on the company — recent news, culture, known fit issues |
-| `network_outreach_*.md` | Drafts for messaging LinkedIn connections at the company |
-| `job_description.md` | JD snapshot from ingest (so you don't re-fetch the URL) |
+| `{Prefix} Resume - {Company} - {Title} - {stamp}.md` | Tailored resume (your master resume reshaped for this posting) |
+| `{Prefix} Resume - … .docx` | Same, converted to Word for submission |
+| `{Prefix} Resume Changes - … .md` | What the tailor changed against your master resume. Every quoted passage is checked against the two resumes; a line marked `[UNVERIFIED]` quotes text that was not found, so do not rely on it |
+| `{Prefix} Cover - … .md` and `.docx` | Cover letter, voice-calibrated against your writing samples |
+| `{Prefix} Briefing - … .md` and `.docx` | Notes on the company — recent news, culture, known fit issues — plus the fit analysis (written in Phase A) |
+| `{Prefix} Critique - … .md` | Recruiter critique of the tailored resume |
+| `{Prefix} Outreach to {Contact} - … .txt` | Drafts for messaging LinkedIn connections at the company |
+| `JD - {Company} - {Title}.txt` | JD snapshot from ingest (so you don't re-fetch the URL) |
+| `Review Checklist - {Company} - {Title}.md` | Items to check before you send |
 
 **Viewing materials:** the web UI at `/materials/<folder>/` renders everything inline — Markdown is styled, the JD is linked, `.docx` is offered as a download. You don't need to sync or copy anything. If a tailored resume contains text from a master-resume section you marked "not for submitted resumes", the page shows a red warning that lists it; edit the resume and the warning goes away.
 
@@ -245,7 +248,7 @@ A filter row sits under each column header: substring inputs for Title, Company,
 |---|---|
 | **Interviewing** | Got a reply, scheduled something. Row turns purple. findajob also generates interview-prep materials in your folder for that job. |
 | **Offer** | Got the offer. Row turns gold. |
-| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job stays on Applied — company rejections don't feed the scorer the way your own reject-with-reason calls do. |
+| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`) — company rejections don't feed the scorer the way your own reject-with-reason calls do. |
 | **Withdrew** | You pulled out. |
 
 ### Row color coding (silent = likely ghosted)
@@ -312,7 +315,7 @@ Every job the pipeline has ever ingested, in one paginated, filterable, sortable
 
 ## The Rejected tab (`/board/rejected`)
 
-Every rejection, including rejections *from* you and rejections *from companies*. The per-column filter row lets you narrow by Title or Company (substring), Reject Reason (popover multi-select), Stage, and Date range. Active-filter chips appear below the header with ✕ to clear individual filters or **Clear all** to reset. The 🔗 Copy link button copies the current filtered URL. Useful for catching patterns — if `Skills Mismatch` is spiking, the profile's wrong; if `Geography/Onsite` is spiking, the search queries are.
+Every rejection, including rejections *from* you and rejections *from companies*. The per-column filter row lets you narrow by Title or Company (substring), Reject Reason (popover multi-select), Stage, and Date range. Active-filter chips appear below the header with ✕ to clear individual filters or **Clear all** to reset. The 🔗 Copy link button copies the current filtered URL. Useful for catching patterns — if `Skills Mismatch` is spiking, the profile's wrong; if `Geography` is spiking, the search queries are.
 
 ---
 

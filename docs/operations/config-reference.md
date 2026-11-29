@@ -63,10 +63,13 @@ The section runs to the next heading of the same or higher level, so its sub-sec
 > `.backups/{UTC-stamp}/`.
 
 > **Activating JSearch.** This file's queries only run if `jsearch` is
-> listed in `config/active_sources.txt`. The onboarding picker writes
-> that for new stacks; to flip JSearch on or off later, tick the
-> checkbox at `/settings/active-sources/`. Stacks shipping the default
-> `['jobs-api14']` need this step before any queries here are used.
+> among the active sources. The onboarding picker writes
+> `config/active_sources.txt` for new stacks; to flip JSearch on or off
+> later, tick the checkbox at `/settings/active-sources/`. When
+> `active_sources.txt` is absent before onboarding finishes, or has no
+> names, the default list applies: `jobs-api14`, `jobs-api14-indeed`,
+> `jsearch`, `greenhouse`, `ashby`, `lever` and `gmail`. After onboarding
+> finishes, a missing `active_sources.txt` means no adapters run.
 
 LinkedIn and Indeed search queries. One per line. Blank lines and `#` comments ignored.
 
@@ -94,15 +97,29 @@ data center AI GPU infrastructure engineer lead
 
 ## config/feed_urls.txt
 
-Greenhouse company slugs — one per line. The pipeline fetches:
-`https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true`
+Career-board URLs — one per line, optionally followed by `  # Company Name`. Each
+fetcher picks out the URLs on its own host; a bare slug with no URL is ignored.
 
-To find a company's Greenhouse slug:
+| Board | URL form |
+|---|---|
+| Greenhouse | `https://boards.greenhouse.io/{slug}` |
+| Lever | `https://jobs.lever.co/{slug}` |
+| Ashby | `https://jobs.ashbyhq.com/{slug}` |
+| Workday | `https://{tenant}.wd{N}.myworkdayjobs.com/{site}` |
+| Gem | `https://jobs.gem.com/{slug}` |
+
+Greenhouse, Lever and Ashby run by default. Workday and Gem boards are fetched only
+once their source is ticked at `/settings/active-sources/`.
+
+For a Greenhouse URL the pipeline fetches
+`https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true`.
+
+To find a company's board URL:
 1. Go to their jobs page
-2. Look for `boards.greenhouse.io/{slug}` or `jobs.lever.co/{slug}` in the URL
-3. Test: `curl https://boards-api.greenhouse.io/v1/boards/{slug}/jobs | head -c 200`
+2. Copy the URL when its host is one of those above
+3. Test a Greenhouse slug: `curl https://boards-api.greenhouse.io/v1/boards/{slug}/jobs | head -c 200`
 
-Companies that don't use Greenhouse won't have a slug — use LinkedIn/Indeed search for them instead.
+Companies on another applicant-tracking system have no feed here — use LinkedIn/Indeed search for them instead.
 
 ---
 
@@ -199,7 +216,7 @@ See `docs/getting-started/api-keys.md` for per-feed sign-up walkthroughs.
 
 ## data/.env
 
-API keys and secrets. See `data/.env.example` for the full list.
+API keys and secrets. `data/.env.example` is the template. The block below also lists variables that file does not carry (`FINDAJOB_WATCHTOWER_HTTP_URL` and `FINDAJOB_WATCHTOWER_HTTP_TOKEN`, read by `findajob.web.watchtower`).
 
 ```bash
 OPENROUTER_API_KEY=sk-or-...
@@ -222,8 +239,10 @@ Design details for the in-app onboarding interview live in operator-private note
 
 Every LLM call goes through `findajob.llm.openrouter.complete()`. The
 wrapper writes a `cost_log` row per call with `cost_usd` populated directly
-from OpenRouter's `response.usage.cost` — no heuristic, no calibration. All
-LLM access uses the single `OPENROUTER_API_KEY` credential.
+from OpenRouter's `response.usage.cost` — no heuristic, no calibration. LLM
+access uses the single `OPENROUTER_API_KEY` credential, with one exception:
+podcast text-to-speech (`findajob.llm.tts`) calls Gemini directly with
+`GEMINI_API_KEY`.
 
 ---
 
@@ -256,13 +275,13 @@ Include:
 - Any project-specific abbreviations that Claude might misinterpret
 - Your personal target company list
 
-Claude Code loads `CLAUDE.md` and then appends `CLAUDE.local.md` (via the `@CLAUDE.local.md` directive at the bottom of CLAUDE.md).
+Claude Code loads `CLAUDE.local.md` from the repo root alongside `CLAUDE.md`.
 
 ---
 
 ## Voice Samples
 
-Place writing samples in `candidate_context/voice_samples/` as plain text `.txt` files. The cover letter writer role uses these for voice calibration.
+Place writing samples in `candidate_context/voice_samples/` as `.md` or `.txt` files (files named `README*` are skipped). The cover letter writer and the outreach drafter read them for voice calibration.
 
 Good samples:
 - Cover letters you've written and sent
@@ -289,7 +308,7 @@ generate outreach drafts during prep.
 
 ## Pre-commit PII hook (strongly recommended)
 
-This repo is intended to be domain-agnostic and eventually public. A local pre-commit hook
+This repo is public and domain-agnostic. A local pre-commit hook
 blocks accidental commits of personal identifiers (your name, employer history, ntfy topic, etc.).
 
 The hook lives at `.git/hooks/pre-commit` — **not tracked by git**, so each clone of the
@@ -308,7 +327,6 @@ identifiers. Categories to add:
 - Phone number (if ever a risk of leaking)
 - Employer names from your career history
 - Personal service handles (ntfy topic)
-- systemd unit label prefixes
 
 **Test:** Create a dummy file with one of your patterns, stage it, and attempt a commit.
 The hook should block it. Then unstage and delete the file.
@@ -382,12 +400,12 @@ The rule for domain-specific content in tracked files is `AGENTS.md` § PII and 
 
 ## Rotating API keys on a deployed stack
 
-With Phase 2 of the OpenRouter cutover, 10 of 11 roles depend on
-`OPENROUTER_API_KEY`. Rotating it cleanly on a running stack:
+All 19 role files in `config/roles/` name an `openrouter:` model, so every
+role depends on `OPENROUTER_API_KEY`. Rotating it cleanly on a running stack:
 
 1. Generate a new key in the OpenRouter dashboard and note both the
    old and new values.
-2. Edit your stack's env file (`/opt/stacks/findajob-<you>/state/data/.env`
+2. Edit your stack's env file (`<stack-dir>/state/data/.env`
    or wherever you keep credentials — check your compose file's
    `env_file:` directive) and replace the `OPENROUTER_API_KEY=…` line.
 3. Recreate the container so the OpenRouter wrapper picks up the new value:
