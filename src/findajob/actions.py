@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from findajob.audit import log_event, write_audit
+from findajob.background_tasks import prep_run_guard
 from findajob.paths import BASE, IMAGE_ROOT
 
 FsOp = Callable[[], None]
@@ -375,6 +376,9 @@ def reset_prep_to_scored(
     conn: sqlite3.Connection,
     job_id: str,
     reason: str,
+    *,
+    task_id: int | None = None,
+    require_running: bool = True,
 ) -> bool:
     """Roll a failed prep attempt back from prep_in_progress to scored.
 
@@ -384,13 +388,20 @@ def reset_prep_to_scored(
     the 60-min stale-prep reset can't distinguish real hangs from silent
     error-path resets (see #172).
 
+    ``task_id`` is the calling run's ``background_tasks`` id (#1319). When it
+    is given, the same UPDATE also refuses a job that a newer prep run has
+    claimed, and (with ``require_running``) a run whose task is no longer
+    ``running``; see :func:`findajob.background_tasks.prep_run_guard`. Without
+    it the guard is the stage alone.
+
     Returns True if the reset actually happened.
     """
     now = datetime.now(UTC).isoformat()
+    guard, guard_params = prep_run_guard(task_id, require_running=require_running)
     cur = conn.execute(
         "UPDATE jobs SET stage='scored', prep_folder_path=NULL, "
-        "stage_updated=?, updated_at=? WHERE id=? AND stage='prep_in_progress'",
-        (now, now, job_id),
+        "stage_updated=?, updated_at=? WHERE id=? AND stage='prep_in_progress'" + guard,
+        (now, now, job_id, *guard_params),
     )
     if cur.rowcount == 0:
         conn.commit()  # release the no-op transaction
@@ -405,6 +416,9 @@ def reset_prep_to_briefing_ready(
     conn: sqlite3.Connection,
     job_id: str,
     reason: str,
+    *,
+    task_id: int | None = None,
+    require_running: bool = True,
 ) -> bool:
     """Roll a failed Phase B attempt back from prep_in_progress to briefing_ready.
 
@@ -421,12 +435,17 @@ def reset_prep_to_briefing_ready(
     ``prep_folder_path`` — that's how Phase B re-entry knows where to
     re-read the briefing.
 
+    ``task_id`` and ``require_running`` add the run-token guard, as in
+    :func:`reset_prep_to_scored` (#1319).
+
     Returns True if the reset actually happened.
     """
     now = datetime.now(UTC).isoformat()
+    guard, guard_params = prep_run_guard(task_id, require_running=require_running)
     cur = conn.execute(
-        "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? WHERE id=? AND stage='prep_in_progress'",
-        (now, now, job_id),
+        "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? "
+        "WHERE id=? AND stage='prep_in_progress'" + guard,
+        (now, now, job_id, *guard_params),
     )
     if cur.rowcount == 0:
         conn.commit()  # release the no-op transaction
@@ -478,6 +497,8 @@ def resurface_briefing(
     *,
     from_stage: str = "scored",
     changed_by: str | None = None,
+    task_id: int | None = None,
+    require_running: bool = True,
 ) -> bool:
     """Move a job back to ``briefing_ready`` when its prep folder still holds a briefing.
 
@@ -495,7 +516,9 @@ def resurface_briefing(
       ``reactivate_and_prep`` and a manual CLI run.
 
     The UPDATE is guarded on ``from_stage`` and on the unchanged
-    ``prep_folder_path``, so a concurrent transition wins. Returns True if the
+    ``prep_folder_path``, so a concurrent transition wins. Phase A passes its
+    ``task_id`` (#1319) so a stale run cannot resume a newer run's claim; see
+    :func:`findajob.background_tasks.prep_run_guard`. Returns True if the
     row moved; False (and no write) when there is no briefing or the row
     changed underneath.
     """
@@ -506,10 +529,11 @@ def resurface_briefing(
         return False
     folder = row[1]
     now = datetime.now(UTC).isoformat()
+    guard, guard_params = prep_run_guard(task_id, require_running=require_running)
     cur = conn.execute(
         "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? "
-        "WHERE id=? AND stage=? AND prep_folder_path=?",
-        (now, now, job_id, from_stage, folder),
+        "WHERE id=? AND stage=? AND prep_folder_path=?" + guard,
+        (now, now, job_id, from_stage, folder, *guard_params),
     )
     if cur.rowcount == 0:
         conn.commit()  # release the no-op transaction

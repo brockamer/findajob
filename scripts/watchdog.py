@@ -114,6 +114,10 @@ def reap_prep(conn: sqlite3.Connection) -> int:
     Stage reset routes through :func:`findajob.actions.reset_prep_to_scored`
     so the audit_log entry + folder cleanup are consistent with the
     user-driven path. Watchdog never bypasses the action layer.
+
+    The task is failed first, so the reset passes ``require_running=False`` and
+    only the "no newer prep run" half of the run token (#1319): a job a newer
+    run has claimed is left alone.
     """
     timeout = KIND_TIMEOUT_MINUTES["prep"]
     stuck = find_stuck(conn, kind="prep", max_age_minutes=timeout)
@@ -125,7 +129,7 @@ def reap_prep(conn: sqlite3.Connection) -> int:
             row["id"],
             error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
         )
-        if reset_prep_to_scored(conn, row["job_id"], reason=_WATCHDOG_REASON):
+        if reset_prep_to_scored(conn, row["job_id"], reason=_WATCHDOG_REASON, task_id=row["id"], require_running=False):
             count += 1
     return count
 
@@ -150,7 +154,9 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
             row["id"],
             error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
         )
-        if reset_prep_to_briefing_ready(conn, row["job_id"], reason=_WATCHDOG_REASON):
+        if reset_prep_to_briefing_ready(
+            conn, row["job_id"], reason=_WATCHDOG_REASON, task_id=row["id"], require_running=False
+        ):
             count += 1
     return count
 

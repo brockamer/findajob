@@ -812,3 +812,56 @@ def test_reap_prep_leaves_a_phase_all_run_in_its_phase_b_running(db, monkeypatch
 
     assert signalled == []
     assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "briefing_ready"
+
+
+def test_reap_prep_leaves_a_newer_runs_claim(db, monkeypatch):
+    """#1319: an old ``kind='prep'`` task past the timeout is failed, but the job
+    a newer Continue-prep run has since claimed is not reset out from under it."""
+    job_id = _insert_job(db, stage="prep_in_progress")
+    old_task = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, old_task, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    newer_task = record_start(db, job_id=job_id, kind="prep_phase_b")
+
+    assert watchdog.reap_prep(db) == 0
+
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "prep_in_progress"
+    assert db.execute("SELECT status FROM background_tasks WHERE id=?", (old_task,)).fetchone()["status"] == "failed"
+    assert db.execute("SELECT status FROM background_tasks WHERE id=?", (newer_task,)).fetchone()["status"] == "running"
+
+
+def test_reap_prep_phase_b_leaves_a_newer_runs_claim(db):
+    job_id = _insert_job(db, stage="prep_in_progress")
+    old_task = record_start(db, job_id=job_id, kind="prep_phase_b")
+    _backdate_task(db, old_task, minutes_ago=KIND_TIMEOUT_MINUTES["prep_phase_b"] + 1)
+    record_start(db, job_id=job_id, kind="prep")  # a Regenerate / Flag for Prep claimed the job since
+
+    assert watchdog.reap_prep_phase_b(db) == 0
+
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "prep_in_progress"
+    assert db.execute("SELECT status FROM background_tasks WHERE id=?", (old_task,)).fetchone()["status"] == "failed"
+
+
+def test_reap_prep_signals_a_manual_run(db, monkeypatch):
+    """#1319: ``manual_prep.py`` launches prep in its own session and records the
+    PID, so the watchdog stops it on the same policy as a board run. The argv is
+    the one ``manual_prep.py`` builds."""
+    import signal
+
+    job_id = _insert_job(db, stage="prep_in_progress")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    argv = [
+        "/app/.venv/bin/python",
+        "/app/scripts/prep_application.py",
+        "--",
+        "Acme",
+        "Ops Lead",
+        "https://x.test/j",
+        job_id,
+    ]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    assert watchdog.reap_prep(db) == 1
+
+    assert signalled == [(4242, signal.SIGTERM, "prep_in_progress")]
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "scored"
