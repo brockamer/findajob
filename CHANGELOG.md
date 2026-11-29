@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Security
+
+- **The Gemini API key is sent in a request header, not the URL.** Podcast audio generation used to put `GEMINI_API_KEY` in the request URL's query string, where a proxy or access log could record it. The key now goes in the `x-goog-api-key` header, and the URL carries no key. Nothing to change on upgrade.
+
 ## [0.38.1] — 2026-11-29
 
 No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.

@@ -195,6 +195,26 @@ class TestGenerateAudio:
         assert voices[0]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Zephyr"
         assert voices[1]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Charon"
 
+    @patch("findajob.llm.tts._check_call_gate")
+    @patch("findajob.llm.tts.urllib.request.urlopen")
+    def test_api_key_sent_in_header_not_url(self, mock_urlopen, mock_gate):
+        resp_data = _mock_gemini_response()
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(resp_data).encode()
+        mock_resp.__enter__ = MagicMock(return_value=mock_resp)
+        mock_resp.__exit__ = MagicMock(return_value=False)
+        mock_urlopen.return_value = mock_resp
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "secret-test-key"}):
+            generate_audio("[Speaker A] Hello.")
+
+        req = mock_urlopen.call_args[0][0]
+        assert "key=" not in req.full_url
+        assert "secret-test-key" not in req.full_url
+        assert req.get_header("X-goog-api-key") == "secret-test-key"
+        # Not in req.headers, which a redirect copies to the next request.
+        assert "X-goog-api-key" not in req.headers
+
 
 class TestPcmToMp3:
     def test_ffmpeg_not_found(self, tmp_path):

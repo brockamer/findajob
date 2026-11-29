@@ -114,7 +114,9 @@ def _render_segment(
         },
     }
 
-    url = f"{GEMINI_API_BASE}/models/{model}:generateContent?key={api_key}"
+    # The key goes in a header, never the URL: URLs end up in proxy and access logs.
+    # An unredirected header is not copied onto a redirect to another host.
+    url = f"{GEMINI_API_BASE}/models/{model}:generateContent"
     data = json.dumps(body).encode()
     req = urllib.request.Request(
         url,
@@ -122,6 +124,7 @@ def _render_segment(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    req.add_unredirected_header("x-goog-api-key", api_key)
 
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
