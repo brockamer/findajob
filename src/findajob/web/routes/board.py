@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from findajob.audit import log_event
 from findajob.config_loader import load_spend_ceiling
 from findajob.fetchers.adapters import registry as _adapter_registry
 from findajob.timeutil import pending_timezone
@@ -87,7 +88,15 @@ def _persist_view(db: sqlite3.Connection, tab: str, parsed: ParsedFilters) -> No
     the operator's perceived default view.
     """
     default_cols = _default_cols_for_storage_tab(tab)
-    view_prefs.save(db, tab, view_prefs.serialize(parsed, default_cols=default_cols))
+    try:
+        view_prefs.save(db, tab, view_prefs.serialize(parsed, default_cols=default_cols))
+    except sqlite3.OperationalError as exc:
+        # #1236: a busy writer (e.g. triage) must not turn a filter or column
+        # change into a 500. Render the rows and skip remembering the view.
+        if "locked" not in str(exc):
+            raise
+        db.rollback()
+        log_event("view_prefs_save_skipped", tab=tab, error=str(exc))
 
 
 def _default_cols_for_storage_tab(tab: str) -> tuple[str, ...]:
