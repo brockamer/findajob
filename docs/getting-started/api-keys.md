@@ -51,8 +51,8 @@ findajob routes its AI features across several models — each task uses the
 model best suited to it:
 
 - **Job scoring** → DeepSeek v3.2
-- **Briefings, cover letters, resume tailoring, outreach, interview prep, recruiter critique** → Claude Opus 4.8
-- **Onboarding interview, speculative role synthesis** → Claude Sonnet 4.6
+- **Briefings, cover letters, resume tailoring, outreach, interview prep, recruiter critique** → Claude Opus 5.5
+- **Onboarding interview, speculative role synthesis** → Claude Sonnet 5.5
 - **Network analysis, resume change review** → Gemini 3 Flash
 - **Company research, company discovery, fit analysis** → Perplexity Sonar Reasoning Pro
 - **Candidate-led speculative briefing** → Perplexity Sonar Deep Research

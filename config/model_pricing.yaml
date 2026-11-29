@@ -4,11 +4,11 @@
 # to a default rate and get logged as best-effort estimates.
 #
 # Matching: cost_tracking.py looks up the longest prefix match of the
-# OpenRouter model string, so "openrouter:anthropic/claude-opus-4.8"
+# OpenRouter model string, so "openrouter:anthropic/claude-opus-5.5"
 # matches the entry below regardless of provider routing.
 #
-# Last updated: 2026-05-30 (opus-4.8 row added at the same $5/$25 tier as 4.7;
-# 4.7 row retained for historical cost_log attribution, #928)
+# Last updated: 2026-11-29 (opus-5.5 and sonnet-5.5 rows added; the 4.8, 4.7
+# and 4.6 rows are retained for historical cost_log attribution, #1123, #928)
 
 default:
   input_per_mtok: 1.00
@@ -19,10 +19,21 @@ models:
   "openrouter:deepseek/deepseek-v3.2":
     input_per_mtok: 0.27
     output_per_mtok: 1.10
+  "openrouter:anthropic/claude-opus-5.5":
+    # Verified against the live OpenRouter catalog 2026-11-29: $4/$20 on every
+    # provider, including the pinned "anthropic" one. All Opus-pinned roles
+    # route here as of #1123. The -fast variant ($8/$40) is deliberately NOT used.
+    input_per_mtok: 4.0
+    output_per_mtok: 20.0
+  "openrouter:anthropic/claude-sonnet-5.5":
+    # Verified against the live OpenRouter catalog 2026-11-29: $2/$10. All
+    # Sonnet-pinned roles route here as of #1123.
+    input_per_mtok: 2.0
+    output_per_mtok: 10.0
   "openrouter:anthropic/claude-opus-4.8":
-    # Opus 4.8 launched at the same $5/$25 tier as 4.7 (verified against the
-    # live OpenRouter catalog 2026-05-30). All Opus-pinned roles route here
-    # as of #928. The -fast variant ($10/$50) is deliberately NOT used.
+    # Retained for historical cost_log attribution — #928..#1123 rows reference
+    # this string. Opus 4.8 launched at the same $5/$25 tier as 4.7 (verified against the
+    # live OpenRouter catalog 2026-05-30).
     input_per_mtok: 5.0
     output_per_mtok: 25.0
   "openrouter:anthropic/claude-opus-4.7":
@@ -34,6 +45,7 @@ models:
     input_per_mtok: 5.0
     output_per_mtok: 25.0
   "openrouter:anthropic/claude-sonnet-4.6":
+    # Retained for historical cost_log attribution (pre-#1123 rows).
     input_per_mtok: 3.0
     output_per_mtok: 15.0
   "openrouter:google/gemini-3-flash-preview":

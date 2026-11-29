@@ -7,18 +7,18 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 | Role | Model | Notes |
 |------|-------|-------|
 | `job_scorer` | `openrouter:deepseek/deepseek-v3.2` | profile.md injected directly; `--rag` NEVER used |
-| `resume_tailor` / `cover_letter_writer` | `openrouter:anthropic/claude-opus-4.8` | `max_tokens: 4096` |
-| `briefing_writer` | `openrouter:anthropic/claude-opus-4.8` | cascades into `resume_tailor` + `cover_letter_writer` |
-| `outreach_drafter` | `openrouter:anthropic/claude-opus-4.8` | profile + voice samples injected directly |
-| `recruiter_critic` | `openrouter:anthropic/claude-opus-4.8` | `max_tokens: 1024`; sees company, title, JD, tailored resume, cover; NOT profile/briefing/fit |
-| `interview_prep` | `openrouter:anthropic/claude-opus-4.8` | `max_tokens: 16384`; fires on `applied → interview` |
-| `study_guide_generator` / `flashcard_generator` | `openrouter:anthropic/claude-sonnet-4.6` | on-demand interview-study artifacts from `/materials/{fp}/` (#873/#1029) |
-| `podcast_scriptwriter` | `openrouter:anthropic/claude-opus-4.8` | interview-prep podcast script artifact |
+| `resume_tailor` / `cover_letter_writer` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 4096` |
+| `briefing_writer` | `openrouter:anthropic/claude-opus-5.5` | cascades into `resume_tailor` + `cover_letter_writer` |
+| `outreach_drafter` | `openrouter:anthropic/claude-opus-5.5` | profile + voice samples injected directly |
+| `recruiter_critic` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 1024`; sees company, title, JD, tailored resume, cover; NOT profile/briefing/fit |
+| `interview_prep` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 16384`; fires on `applied → interview` |
+| `study_guide_generator` / `flashcard_generator` | `openrouter:anthropic/claude-sonnet-5.5` | on-demand interview-study artifacts from `/materials/{fp}/` (#873/#1029) |
+| `podcast_scriptwriter` | `openrouter:anthropic/claude-opus-5.5` | interview-prep podcast script artifact |
 | `company_discoverer` | `openrouter:perplexity/sonar-reasoning-pro` | weekly Sun 02:00; emits `candidate_context/discovered_companies.md` + `.json`; field-agnostic, augments static `## Target Companies` |
 | `company_researcher` | `openrouter:perplexity/sonar-reasoning-pro` | |
 | `fit_analyst` | `openrouter:perplexity/sonar-reasoning-pro` | appended to company briefing |
 | `candidate_led_briefing` | `openrouter:perplexity/sonar-deep-research` | async (1–5 min); drives speculative briefing pass |
-| `speculative_roles_synth` | `openrouter:anthropic/claude-sonnet-4.6` | `max_tokens: 4096`; synthesizes 1–5 candidate-tailored role cards |
+| `speculative_roles_synth` | `openrouter:anthropic/claude-sonnet-5.5` | `max_tokens: 4096`; synthesizes 1–5 candidate-tailored role cards |
 | `resume_change_reviewer` / `network_analyst` | `openrouter:google/gemini-3-flash-preview` | |
 
 > Every role file carries its own `model:` frontmatter; a role without one raises an `OpenRouterError`, so there is no default model. Auxiliary/meta roles (`onboarding_interviewer`, `voice_processor`) are intentionally not enumerated here.

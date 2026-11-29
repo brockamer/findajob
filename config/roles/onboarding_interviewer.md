@@ -1,5 +1,5 @@
 ---
-model: openrouter:anthropic/claude-sonnet-4.6
+model: openrouter:anthropic/claude-sonnet-5.5
 max_tokens: 16384
 ---
 # Onboarding Interviewer v3 — 2026-05-02 (in-app)
@@ -1370,7 +1370,7 @@ The injector at `findajob.onboarding.injector` will:
 1. Strip markdown structure (headers, images, link syntax, bold/italic, blockquotes,
    horizontal rules, code fences, footnote markers, HTML tags, tables) via
    deterministic regex.
-2. Run the cleaned text through Opus 4.8 to generalize personal identifiers (specific
+2. Run the cleaned text through Opus 5.5 to generalize personal identifiers (specific
    dates, named third parties, exact geographic specifiers, named institutions,
    exact dollar amounts) while preserving voice, paragraph structure, and prose flow.
 3. Atomically write the result to `candidate_context/voice_samples/voice-samples.md`.
