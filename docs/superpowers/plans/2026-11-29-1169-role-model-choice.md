@@ -794,3 +794,30 @@ Ship with amendments. The core mechanism holds up: the transport reports the id 
 
 ### PR split
 Agree with three PRs (a0 → a → b). (a0) is mechanical plumbing that makes called = logged true without any behaviour change, and it should also take Finding 5's test churn and the missing `null_score_retry` row.
+
+## Decisions taken (2026-11-29)
+
+These answer the open decisions and the review's new questions. Where they differ from the tasks above, they take precedence. Each PR applies the ones in its scope.
+
+| # | Ruling | PR |
+|---|---|---|
+| D1 | An unreadable override file → use the shipped defaults, emit `model_overrides_unreadable` (once per process per file mtime), and show a page banner. | (a) |
+| D2 | A pinned role overridden to another vendor → drop `only` and emit `openrouter_pin_dropped`. The payload then carries `provider: {"data_collection": "deny"}`, never no provider block, so a role that carries résumé and job data cannot route to a provider that trains on inputs. If no deny-compatible provider serves the model, the call fails visibly (N4). The vendor test parses the id (N1). The four-way pin test asserts the deny block. | (a) |
+| D3 | OpenRouter models are priced from the live list only. `config/model_pricing.yaml` keeps only direct (non-OpenRouter) models. | (a), (b) |
+| D4 | TTS is documented as the one sanctioned exception to the transport. Its rate moves to config. | (b) |
+| D5 | The TTS model and rate live in `config/model_pricing.yaml` under `direct_models:`. | (b) |
+| D6 | Clear is allowed while the list is unavailable. | (a) |
+| D7 | A save during a running prep takes effect on the next call. Each row logs what it called. | (a) |
+| D8 | The smoke check calls `job_scorer`'s **shipped default** (`default_model`), not the override. | (b) |
+| D9 | A role `max_tokens` above the model's max completion is a page warning, not a refusal. | (a) |
+| D10 | Three PRs: (a0) → (a) → (b). | — |
+| D11 | The override file is not in the raw `/config/` editor. | (a) |
+| D12 | The page shows per-million-token prices only. A per-call estimate is a follow-up. | (a) |
+| D13 | Podcast formats live in `config/roles/podcast_formats/<fmt>.md`. | (b) |
+| N1 | A save accepts only a concrete `vendor/model` id (`^[a-z0-9-]+/[a-z0-9._-]+$`). It rejects `~…` aliases, the `openrouter/` vendor (routers such as `openrouter/free`) and any `:suffix` (`:free`, `:batch`), and the page says why: these do not name one fixed model, or may route data to endpoints that log it. This is a privacy choice and can be relaxed later. The pin's vendor test uses the same parse. | (a) |
+| N2 | (a0) adds the missing `cost_log` row in `src/findajob/triage/null_score_retry.py:49`. The other calls that write no row on some paths go to one follow-up issue. | (a0) |
+| N3 | For a model with no history, the prep projection prices the role's historical token medians at the live list's rates. When the list is unavailable, it falls back to recording `n_roles_without_history_for_model` in the event. | (a) |
+| N4 | A call refused because the model is unavailable emits `model_unavailable` and sends at most one ntfy per role per day. | (a) |
+| N5 | The page warns when a web-search research role is overridden to a model without built-in search. It notes that web-search and long-context surcharges are not in the shown price. | (a) |
+
+**Review amendments, all approved:** one call-time config directory shared by the transport's role-file read, the resolver and the page (review 2); `record_lever` stores `content_hash`, tested against a following `detect_and_record()` (3); tests always point the override path at a missing file, `roles_dir.parent` only when `roles_dir.name == "roles"`, and the fixture test uses `default_model()` (4); full stream plumbing and test-file lists (5); sync routes, with the list fetch outside the lock (8); deduped per-call events (10); billed errors log `e.model`, with an event when it is `None` (11); model names removed from prose and the onboarding template (12); CHANGELOG says "no operator step"; config-reference notes that rolling back to an older image ignores overrides; the atomic temp file is `config/*.tmp` (14).
