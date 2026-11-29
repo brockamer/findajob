@@ -524,6 +524,7 @@ def _capture_timeout_events(monkeypatch) -> list[dict]:
 
 def test_read_timeout_retries_then_succeeds(monkeypatch, tmp_path):
     roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
     calls: list[int] = []
 
     def _attempt(req, timeout=None):
@@ -541,6 +542,7 @@ def test_read_timeout_retries_then_succeeds(monkeypatch, tmp_path):
 
 def test_read_timeout_exhausted_raises_network_after_max_attempts(monkeypatch, tmp_path):
     roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
     calls: list[int] = []
 
     def _attempt(req, timeout=None):
@@ -578,6 +580,7 @@ def test_read_timeout_logs_event_per_attempt(monkeypatch, tmp_path):
 
 def test_read_timeout_stream_retries_then_succeeds(monkeypatch, tmp_path):
     roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
     calls: list[int] = []
 
     def _attempt(req, timeout=None):
@@ -611,7 +614,8 @@ def test_read_timeout_stream_exhausted_yields_network_error(monkeypatch, tmp_pat
     assert len(chunks) == 1
     assert chunks[0]["type"] == "error"
     assert chunks[0]["kind"] == "network"
-    assert events, "expected openrouter_read_timeout events from complete_stream"
+    assert [e["attempt"] for e in events] == [1, 2, 3]
+    assert [e["will_retry"] for e in events] == [True, True, False]
     assert all(e["call"] == "complete_stream" for e in events)
     assert all(e["job_id"] is None for e in events)
 

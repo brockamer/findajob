@@ -365,7 +365,7 @@ def complete(
             # URLError. It is a transient network failure, so retry it.
             _log_read_timeout(call="complete", role=role, job_id=job_id, attempt=attempt, timeout_s=timeout_s)
             last_err = OpenRouterError(
-                f"OpenRouter did not respond within {timeout_s}s (read timed out).",
+                f"OpenRouter did not finish responding within {timeout_s}s (read timed out).",
                 kind="network",
             )
         except Exception as e:  # noqa: BLE001
@@ -466,9 +466,11 @@ def complete_stream(
     Retry boundary:
         Before the first yield: up to ``DEFAULT_MAX_ATTEMPTS`` retries on
         transient failures (rate_limit, upstream, network) with exponential
-        backoff — same as :func:`complete`. A read timeout before the first
-        yield is a ``network`` failure, retried, and emits
-        ``openrouter_read_timeout`` per attempt (#1143). After the first yield:
+        backoff — same as :func:`complete`. A read timeout while opening the
+        connection (before the response headers arrive) is a ``network``
+        failure, retried, and emits ``openrouter_read_timeout`` per attempt
+        (#1143). A timeout while reading the body is not retried, even before
+        the first yield: it takes the streaming-read path below. After the first yield:
         no retries; any failure yields an :class:`StreamError` and closes.
 
     Cleanup:
@@ -589,10 +591,11 @@ def complete_stream(
                 kind="network",
             )
         except TimeoutError:
-            # #1143: same read-timeout gap as complete(); pre-first-yield only.
+            # #1143: same read-timeout gap as complete(); covers urlopen() only
+            # (until the headers arrive). A body stall takes the streaming-read path.
             _log_read_timeout(call="complete_stream", role=role, job_id=None, attempt=attempt, timeout_s=timeout_s)
             last_err = OpenRouterError(
-                f"OpenRouter did not respond within {timeout_s}s (read timed out).",
+                f"OpenRouter did not finish responding within {timeout_s}s (read timed out).",
                 kind="network",
             )
         except Exception as e:  # noqa: BLE001
