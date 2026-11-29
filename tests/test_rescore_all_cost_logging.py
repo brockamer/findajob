@@ -191,3 +191,26 @@ def test_unbilled_scorer_error_zero_cost(tmp_path, monkeypatch) -> None:
 
     row = _run_rescore_with_scorer_error(tmp_path, monkeypatch, _raise_unbilled)
     assert row == (0.0, 0, 0)
+
+
+def test_rescore_billed_failure_logs_error_model(tmp_path, monkeypatch) -> None:
+    """A billed rescore failure logs the model the transport reported on the
+    error, not a re-read of the role file (#1169)."""
+    from findajob.llm.openrouter import OpenRouterError
+
+    def _raise_billed(**kw):
+        raise OpenRouterError(
+            "null content, finish_reason=length",
+            kind="malformed",
+            finish_reason="length",
+            prompt_tokens=1,
+            completion_tokens=1,
+            cost_usd=0.001,
+            model="openrouter:vendor/billed-model",
+        )
+
+    _run_rescore_with_scorer_error(tmp_path, monkeypatch, _raise_billed)
+    model = (
+        sqlite3.connect(tmp_path / "pipeline.db").execute("SELECT model FROM cost_log WHERE job_id='j1'").fetchone()[0]
+    )
+    assert model == "openrouter:vendor/billed-model"

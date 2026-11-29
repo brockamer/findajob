@@ -147,9 +147,10 @@ def _completion(model: str = "openrouter:vendor/called-model", text: str = "some
 def test_speculative_invoke_role_logs_completion_model(roles, conn):
     from findajob.speculative.runner import _invoke_role
 
-    with patch("findajob.speculative.runner.complete", return_value=_completion()):
+    # A model that differs from the r1 role file, so a revert to role_model() fails.
+    with patch("findajob.speculative.runner.complete", return_value=_completion("openrouter:vendor/other")):
         _invoke_role("r1", "hi", conn=conn)
-    assert _models(conn, "r1") == ["openrouter:vendor/called-model"]
+    assert _models(conn, "r1") == ["openrouter:vendor/other"]
 
 
 def test_voice_processor_logs_completion_model(roles, conn):

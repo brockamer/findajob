@@ -186,9 +186,9 @@ def score_job(
     # (#1217; omitted when config/target_locations.txt is absent) and the
     # rejection-history feedback block — content that is stable across every scoring call
     # within a session. The prompt argument carries only the per-job tail
-    # (title, company, location, JD). Even though job_scorer uses DeepSeek
-    # (which does not honor cache_control), the split sets the pattern for
-    # Phase 2's Opus-using ports where caching does cut cost.
+    # (title, company, location, JD). The split helps only when the scorer's
+    # model honours cache_control (Anthropic models do); on other models it is
+    # harmless.
     effective_jd = jd_text if usable else "[Job description unavailable — score from title and company only]"
     targets = target_lines()
     target_block = (

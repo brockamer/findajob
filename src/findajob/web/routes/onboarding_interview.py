@@ -293,13 +293,15 @@ def post_turn(
         # the stale banner now that this turn has self-corrected.
         clear_error(conn, session_id)
         add_turn_cost(conn, session_id, usage)
-        # Write cost_log row — subsumes #463 for onboarding turns.
+        # Write cost_log row — subsumes #463 for onboarding turns. The model is read
+        # outside the try, so a run_turn that breaks its contract fails loudly.
+        model = usage["model"]
         try:
             log_call(
                 conn,
                 job_id=None,
                 operation="onboarding_interviewer",
-                model=usage["model"],
+                model=model,
                 input_text=message,
                 output_text=assistant_text,
                 latency_ms=None,
