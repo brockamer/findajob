@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+## [0.38.0] — 2026-11-29
+
+No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.
+
 ### Added
 
 - **`/materials/` now lists a "Briefing ready" group above "In flight"** — jobs at stage `briefing_ready`, plus `scored` jobs the decision-window reaper reset that still hold a saved briefing in their prep folder. Previously such a row showed up nowhere on the materials index until Phase B started; it now links straight to the folder page's Continue-prep decision (#1273).
@@ -1765,7 +1769,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.37.2...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/brockamer/findajob/releases/tag/v0.38.0
 [0.37.2]: https://github.com/brockamer/findajob/releases/tag/v0.37.2
 [0.37.1]: https://github.com/brockamer/findajob/releases/tag/v0.37.1
 [0.37.0]: https://github.com/brockamer/findajob/releases/tag/v0.37.0
