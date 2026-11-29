@@ -137,3 +137,24 @@ def test_manual_prep_keeps_a_started_run_running_when_the_pid_backfill_fails(man
     status = conn.execute("SELECT status FROM background_tasks").fetchone()[0]
     conn.close()
     assert status == "running"
+
+
+def test_manual_prep_resets_the_job_when_the_launch_fails(manual_env, monkeypatch):
+    """A failed ``Popen`` must not leave the job it inserted at prep_in_progress
+    with no running task, which the watchdog never reaps (#1319)."""
+
+    def _boom(cmd, **kwargs):
+        raise OSError("no such interpreter")
+
+    monkeypatch.setattr(manual_prep.subprocess, "Popen", _boom)
+
+    with pytest.raises(OSError):
+        manual_prep.main()
+
+    conn = sqlite3.connect(manual_env)
+    stage = conn.execute("SELECT stage FROM jobs WHERE company='Acme'").fetchone()[0]
+    status, error = conn.execute("SELECT status, error_message FROM background_tasks").fetchone()
+    conn.close()
+    assert stage == "scored"
+    assert status == "failed"
+    assert "Popen failed" in error

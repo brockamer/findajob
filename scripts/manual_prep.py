@@ -24,6 +24,7 @@ import sys
 import uuid
 from datetime import UTC, datetime
 
+from findajob.actions import reset_prep_to_scored
 from findajob.background_tasks import TASK_ID_ENV_VAR, record_failed, record_start
 from findajob.db import connect
 from findajob.paths import BASE, IMAGE_ROOT
@@ -98,6 +99,10 @@ def main():
             env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
         )
     except Exception as exc:
+        # Reset while the task is still running (the guard's "task running"
+        # clause), then fail it: a failed task with the job left at
+        # prep_in_progress would never be reaped.
+        reset_prep_to_scored(conn, job_id, reason="launch_failed", task_id=task_id, require_running=True)
         record_failed(conn, task_id, error_message=f"Popen failed: {exc}")
         conn.close()
         raise
