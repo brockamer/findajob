@@ -145,6 +145,9 @@ Some `jobs` rows are *synthetic* — produced by the speculative ingest path for
 
 Two invariants worth restating because they bite if broken — synthetic rejections never feed the scorer (`feedback_log` skips them), and `prep_application.py` reuses the speculative briefing rather than running `company_researcher`. The rest is enforced in code (`findajob.speculative.approver`, `handle_rejection`, `_build_feedback_block`, role-prompt branching on `<<SPECULATIVE_MODE>>`). Full spec in operator-private notes.
 
+### Migrations are Append-Only
+A shipped file under `src/findajob/migrations/` is never edited; a CHECK, type or column change is a new numbered rebuild migration. Policy and recipe: [`src/findajob/migrations/README.md`](src/findajob/migrations/README.md).
+
 ### Abbreviation Clarifications
 Internally-branded teams, programs, or org names with ambiguous abbreviations must be spelled out in role prompts; LLMs will misinterpret them otherwise. Installation-specific clarifications live in CLAUDE.local.md.
 

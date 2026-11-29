@@ -30,6 +30,10 @@ To restore onto an already-onboarded instance: navigate directly to
 `/onboarding/restore/`. The app will ask you to confirm the overwrite. The
 instance keeps its own API keys and sign-in.
 
+Restoring a backup from an older version brings its database up to the current
+schema. The restore fails and rolls back, leaving the instance as it was, if the
+backup holds any job with `score_status='needs_info'`.
+
 Limits: the restore page refuses an upload larger than 512 MB while it is
 still being received. It stops an upload that stalls for 30 seconds or
 averages under 16 KiB/s after its first minute. It refuses an archive that

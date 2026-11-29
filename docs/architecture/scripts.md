@@ -104,7 +104,7 @@ Renames `companies/` folders from old format (`{Company}_{date}_{time}`) to new 
 **Run by:** the container entrypoint on every start. No arguments.
 **Manual run:** `docker compose exec scheduler python3 scripts/init_db.py`
 
-Creates `data/pipeline.db` with all tables and applies any pending migrations. Safe to re-run — uses `CREATE TABLE IF NOT EXISTS`.
+Creates `data/pipeline.db` with all tables and applies any pending migrations. Safe to re-run — a no-op once the database is at the newest migration.
 
 ## Diag scripts (`scripts/diag/`)
 

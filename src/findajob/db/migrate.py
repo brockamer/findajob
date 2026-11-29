@@ -25,6 +25,11 @@ Algorithm:
    written inside that same transaction, so a migration's statements and
    its version row commit (or roll back) as one unit and a half-applied
    migration can never leave the DB stamped at the later version.
+4. Before version 17 (``0017_rebuild_jobs.sql``) runs, refuse to go on if any
+   ``jobs`` row still has ``score_status='needs_info'``. See
+   :func:`_refuse_needs_info_rows`.
+5. Run the one post-apply step that cannot be a numbered file:
+   :func:`_clear_onboarding_keys_if_needed` (it needs ``VACUUM``).
 
 The heuristic exists because real production stacks have no ``_meta``
 table on first contact with this runner. The migration runner bumps
@@ -36,13 +41,16 @@ Migration files live in ``$BASE/migrations/{NNNN}_{slug}.sql``. Numbering
 starts at 0001. The scheme is intentionally append-only: never rename or
 edit an applied migration; ship a new numbered file instead.
 
-Because the runner now wraps each migration in a transaction (step 3), a
-``.sql`` migration must NOT contain connection-level PRAGMAs that only
-take effect outside a transaction — ``PRAGMA foreign_keys=...`` and
-``PRAGMA journal_mode=...`` are silently ignored mid-transaction. If a
-future migration needs FK enforcement toggled (e.g. for a
-rename-create-copy-drop table rebuild), do it in a Python hook around the
-apply pass, not inside the migration script.
+Because the runner wraps each migration in a transaction (step 3), a ``.sql``
+migration must NOT contain connection-level PRAGMAs: ``PRAGMA foreign_keys=...``
+and ``PRAGMA journal_mode=...`` are silently ignored mid-transaction. The runner
+itself switches ``foreign_keys`` off around the whole apply pass, outside any
+transaction, checks that the switch took (it raises ``RuntimeError`` if not), and
+restores the caller's setting afterwards. A CHECK, column-type or column-order
+change is a numbered rebuild migration that creates a new table, copies the rows
+by name, drops the old table and renames the new one into place; see
+``src/findajob/migrations/README.md``. The runner reads no SQL out of migration
+files: it applies them as written.
 """
 
 from __future__ import annotations

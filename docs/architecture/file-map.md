@@ -9,6 +9,9 @@ When this map drifts from the actual code (renamed file, new route module, retir
 ```
 # ── Package (uv sync --extra dev installs findajob editable + dev deps; uv sync --locked builds /app/.venv in the Docker image) ──
 <repo>/src/findajob/restore_lock.py         # flock on data/.restore-lock: an in-app restore holds it exclusive, every state-touching entry script holds it shared via state_job() and skips its run (exit 0) while a restore holds it
+<repo>/src/findajob/db/migrate.py           # versioned migration runner — apply_pending() applies numbered files from migrations/ in one transaction each, turns foreign_keys off around the pass, refuses a jobs rebuild while any row has score_status='needs_info', then runs the API-key clearing hook (VACUUM); reads no SQL out of the files
+<repo>/src/findajob/migrations/             # NNNN_slug.sql schema migrations, append-only (a SHA-256 pin in tests/test_migrations_append_only.py fails on any edit); 0014-0017 rebuild background_tasks, view_prefs, notes_history and jobs
+<repo>/src/findajob/migrations/README.md    # migration policy, the rebuild recipe for a CHECK / type / column-order change, and the comment-only-edit procedure
 <repo>/src/findajob/paths.py                # central path resolver — from findajob.paths import BASE, PANDOC; load_env() (.env reader)
 <repo>/src/findajob/audit.py                # log_event() → pipeline.jsonl, write_audit() → audit_log, cron_event_span()
 <repo>/src/findajob/cleaning.py             # normalize, fingerprint, clean_title, clean_company
