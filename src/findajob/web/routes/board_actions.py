@@ -216,9 +216,12 @@ def _launch_interview_prep_subprocess(db: sqlite3.Connection, job: sqlite3.Row) 
     ``background_tasks`` row is inserted only when no ``running`` interview_prep
     row exists for the job (one atomic statement, #1171). Returns the new
     task_id, or ``None`` when a run is already in flight and nothing was
-    launched — a re-click or double click is a no-op. The row also provides the
-    operator-visible status surface that the prior sentinel-file approach
-    lacked."""
+    launched — a re-click or double click is a no-op. The gate keys on the
+    ``running`` row, not the process: a run whose process died keeps blocking
+    until the watchdog reaps the row (30-minute ceiling, swept every 10
+    minutes), and a run still alive past that ceiling no longer blocks. The row
+    also provides the operator-visible status surface that the prior
+    sentinel-file approach lacked."""
     task_id = record_start_if_idle(db, job_id=job["id"], kind="interview_prep")
     if task_id is None:
         log_event("interview_prep_already_running", job_id=job["id"])
@@ -236,11 +239,19 @@ def _launch_interview_prep_subprocess(db: sqlite3.Connection, job: sqlite3.Row) 
             start_new_session=True,
             env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
         )
-        db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
-        db.commit()
     except Exception as e:
         record_failed(db, task_id, error_message=f"Popen failed: {e}")
         raise
+    # Backfill the PID once we have it. Best-effort, and outside the Popen try:
+    # the child is already running, so a failed backfill must not mark its task
+    # failed — that would reopen the in-flight gate while the run spends (#1171).
+    try:
+        db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
+        db.commit()
+    except Exception as e:  # noqa: BLE001 — the pid is forensic only
+        log_event(
+            "interview_prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}"
+        )
     return task_id
 
 

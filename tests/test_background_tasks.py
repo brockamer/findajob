@@ -90,34 +90,43 @@ def test_record_start_if_idle_allows_after_run_ended(db: sqlite3.Connection, sta
     assert record_start_if_idle(db, job_id="job-1", kind="interview_prep") is not None
 
 
-def test_record_start_if_idle_one_winner_across_connections(tmp_path: Path) -> None:
-    """Two connections racing on the same subject: exactly one inserts."""
+@pytest.mark.parametrize("journal_mode", ["delete", "wal"])
+def test_record_start_if_idle_one_winner_across_connections(tmp_path: Path, journal_mode: str) -> None:
+    """Connections racing on the same subject: exactly one inserts, in both
+    the rollback-journal mode a fresh DB uses and the WAL mode a live one uses.
+    The race is probabilistic, so each trial races several threads and the
+    trials repeat; a read-then-insert version fails nearly every run."""
     import threading
 
     path = tmp_path / "race.db"
     seed = sqlite3.connect(str(path))
     apply_pending(seed)
+    seed.execute(f"PRAGMA journal_mode={journal_mode}")
     seed.close()
 
-    results: list[int | None] = []
-    barrier = threading.Barrier(8)
+    for trial in range(10):
+        job_id = f"job-{trial}"
+        results: list[int | None] = []
+        barrier = threading.Barrier(8)
 
-    def _worker() -> None:
-        conn = sqlite3.connect(str(path), timeout=30)
-        try:
-            barrier.wait()
-            results.append(record_start_if_idle(conn, job_id="job-1", kind="interview_prep"))
-        finally:
-            conn.close()
+        def _worker(
+            job_id: str = job_id, results: list[int | None] = results, barrier: threading.Barrier = barrier
+        ) -> None:
+            conn = sqlite3.connect(str(path), timeout=30)
+            try:
+                barrier.wait()
+                results.append(record_start_if_idle(conn, job_id=job_id, kind="interview_prep"))
+            finally:
+                conn.close()
 
-    threads = [threading.Thread(target=_worker) for _ in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
 
-    assert sum(r is not None for r in results) == 1
-    assert len(results) == 8
+        assert len(results) == 8
+        assert sum(r is not None for r in results) == 1, f"trial {trial}: {results}"
 
 
 def test_record_start_pid_optional(db: sqlite3.Connection) -> None:

@@ -1456,11 +1456,48 @@ class TestInterview:
         assert second.text.strip().startswith("<tr")
         assert len(popen_calls) == 1
         conn = sqlite3.connect(client._db_path)
-        running = conn.execute(
+        rows = conn.execute(
             "SELECT COUNT(*) FROM background_tasks WHERE job_id='id_interview' AND kind='interview_prep'"
         ).fetchone()[0]
         conn.close()
-        assert running == 1
+        assert rows == 1
+
+    def test_pid_backfill_failure_keeps_the_run_marked_running(self, client: TestClient, popen_calls, monkeypatch):
+        """The child is already running when the pid backfill fails, so its task
+        must stay ``running`` and keep the gate closed (#1171)."""
+        from findajob.web.routes import board_actions
+
+        class _FailingPidUpdate:
+            """Proxy a connection, failing only the pid backfill UPDATE."""
+
+            def __init__(self, conn):
+                self._conn = conn
+
+            def execute(self, sql, *args):
+                if sql.startswith("UPDATE background_tasks SET pid="):
+                    raise sqlite3.OperationalError("database is locked")
+                return self._conn.execute(sql, *args)
+
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+
+        orig_launch = board_actions._launch_interview_prep_subprocess
+
+        def _launch(db, job):
+            return orig_launch(_FailingPidUpdate(db), job)
+
+        monkeypatch.setattr(board_actions, "_launch_interview_prep_subprocess", _launch)
+
+        first = client.post("/board/jobs/fp_interview/interview")
+        second = client.post("/board/jobs/fp_interview/interview")
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert len(popen_calls) == 1
+        conn = sqlite3.connect(client._db_path)
+        status = conn.execute("SELECT status FROM background_tasks WHERE job_id='id_interview'").fetchone()[0]
+        conn.close()
+        assert status == "running"
 
     def test_reclick_after_run_finished_launches_again(self, client: TestClient, popen_calls):
         """The gate holds only while a run is in flight; a finished run does not block a refresh."""
