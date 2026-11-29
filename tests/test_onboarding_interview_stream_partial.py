@@ -179,6 +179,9 @@ def test_closed_generator_keeps_completed_blocks(
             seen += 1
             if seen == 2:
                 break
+    # Write-ahead: the saved-files state is in place before the generator is closed.
+    pending = _session(db_path, session_id).error_state
+    assert pending and "2 files" in pending
     gen.close()
     release.set()
 
@@ -264,6 +267,7 @@ def test_finish_replaces_the_partial_turn_without_a_second_copy(
         {"role": "user", "content": "Yes, emit the files."},
         {"role": "assistant", "content": full},
     ]
+    assert sess.error_state is None
     assert _cost_rows(db_path) == 1
 
 
@@ -350,6 +354,7 @@ def test_resume_on_another_thread_keeps_saving(
     worker.join(timeout=10)
 
     assert errors == []
+    assert not any(name == "partial_save_failed" for name, _ in events)
     assert frames[0].startswith(b"event: captured")
     assert frames[-1].startswith(b"event: finish")
     assert set(_session(db_path, session_id).captured_blocks) == {"profile.md"}
