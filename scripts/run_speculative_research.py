@@ -19,6 +19,7 @@ from findajob.audit import log_event
 from findajob.background_tasks import writeback_subprocess
 from findajob.db import connect
 from findajob.paths import BASE
+from findajob.restore_lock import state_job
 from findajob.speculative.runner import run_research
 
 
@@ -69,4 +70,6 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    # Hold off while a restore swaps state (findajob.restore_lock).
+    with state_job("speculative-research"):
+        sys.exit(main(sys.argv))

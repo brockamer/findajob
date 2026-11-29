@@ -31,9 +31,12 @@ from findajob.web.helpers import (
 from findajob.web.middleware import (
     CrossSiteRequestMiddleware,
     DisconnectStateMiddleware,
+    RestoreGate,
+    RestoreGateMiddleware,
     SecurityHeadersMiddleware,
 )
 from findajob.web.onboarding_guard import onboarding_complete
+from findajob.web.restore import MAX_UPLOAD_BYTES
 from findajob.web.routes import materials as _materials_routes
 from findajob.web.routes import router as _aggregated_router
 
@@ -183,6 +186,13 @@ def create_app(
     from findajob.web.routes import onboarding_interview
 
     app.include_router(onboarding_interview.router)
+    # Restore gate (innermost of the four): while an in-app restore swaps the
+    # state directories, every request but /healthz gets 503, and the restore
+    # upload's body is bounded before multipart parsing. Inside the auth gate
+    # and the cross-site check, so an anonymous or cross-site request is
+    # refused by those first.
+    app.state.restore_gate = RestoreGate(max_upload_bytes=MAX_UPLOAD_BYTES)
+    app.add_middleware(RestoreGateMiddleware, gate=app.state.restore_gate)
     # Cross-site request check sits INSIDE the auth gate (registered before
     # install_basic_auth, so auth wraps it): an anonymous probe still meets
     # the 401 challenge first, and a browser that replays Basic Auth on a

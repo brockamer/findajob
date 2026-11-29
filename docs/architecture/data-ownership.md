@@ -12,6 +12,7 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 | `config/roles/`, `config/scoring_schema.json`, `config/model_pricing.yaml`, `config/reference.docx`, `config/strip-bookmarks.lua` | Repo-baked (in image, not bind-mount) | No | **Yes** — `docker compose pull` restores |
 | `data/.env` | Operator-curated (API keys, NTFY_TOPIC, onboarding sign-in pair) | **Yes** — but never in the `/settings/backup/` tarball; copy it host-side | **No** — rotation-grade pain to re-collect |
 | `data/.onboarding-complete` | Pipeline-generated sentinel | No | **Yes** — re-emit on next interview |
+| `data/.restore-lock` | Pipeline-generated lock file (`findajob.restore_lock`) | No | **Yes** — recreated by the next job run or restore |
 | `data/timezone` | Operator-picked at onboarding; read at container boot to set `TZ` (#981) | No | **Yes** — re-interview re-emits; effective only after restart |
 | `data/connections.csv` | Operator-uploaded (LinkedIn export) | No | **Yes** — re-export from LinkedIn (minutes) |
 | `companies/` (active + `_applied/` + `_waitlisted/` + `_rejected/` + `.stale/`) | Pipeline-generated | Selective (skip `.stale/`) | **Partially** — re-runnable per-job, but stale JD URLs no longer reachable |

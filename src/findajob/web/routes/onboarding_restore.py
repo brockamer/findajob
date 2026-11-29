@@ -12,7 +12,6 @@ the #700 confirm-modal pattern).
 from __future__ import annotations
 
 import hmac
-import threading
 from pathlib import Path
 from typing import BinaryIO
 
@@ -20,15 +19,23 @@ from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from findajob import restore_lock
 from findajob.onboarding import is_complete
 from findajob.web.restore import MAX_UPLOAD_BYTES, RestoreResult, restore_from_tarball, validate_tarball
 
 router = APIRouter(prefix="/onboarding/restore", tags=["onboarding"])
 
-# One restore at a time.  The restore runs in a worker thread, so without this
-# two uploads could interleave their swaps of the same state directories.  The
-# web app runs as a single uvicorn process, so a thread lock covers it.
-_restore_lock = threading.Lock()
+_IN_PROGRESS = "A restore is already in progress. Wait for it to finish before you start another."
+_BUSY_REQUESTS = (
+    "Other requests to this instance did not finish in time, so nothing was changed. "
+    "Close other findajob tabs (an onboarding chat keeps a request open) and try again."
+)
+_BUSY_JOBS = (
+    "A scheduled job or a prep run is running, so nothing was changed. "
+    "Wait for it to finish (see /tools/logs/pipeline/) and try again."
+)
+# How long the restore waits for requests already in flight to finish.
+_DRAIN_TIMEOUT_SECONDS = 15.0
 
 
 def _validate_and_restore(fileobj: BinaryIO, base: Path) -> str | RestoreResult:
@@ -40,6 +47,20 @@ def _validate_and_restore(fileobj: BinaryIO, base: Path) -> str | RestoreResult:
     if error is not None:
         return error
     return restore_from_tarball(fileobj, base)
+
+
+def _restore_page(request: Request, already_onboarded: bool, status: int, *, validation_error: str) -> HTMLResponse:
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="onboarding/restore.html",
+        context={
+            "already_onboarded": already_onboarded,
+            "validation_error": validation_error,
+            "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+            "needs_setup_token": not _auth_active(request),
+        },
+        status_code=status,
+    )
 
 
 def _auth_active(request: Request) -> bool:
@@ -115,29 +136,31 @@ async def post_restore(
             status_code=409,
         )
 
-    # No await may sit between the is_complete() check above and this acquire:
-    # a second upload could otherwise pass the fresh-instance branch and
+    # No await may sit between the is_complete() check above and raising the
+    # gate: a second upload could otherwise pass the fresh-instance branch and
     # overwrite a restore that has just finished, without the confirm step.
-    if not _restore_lock.acquire(blocking=False):
-        return templates.TemplateResponse(
-            request=request,
-            name="onboarding/restore.html",
-            context={
-                "already_onboarded": already_onboarded,
-                "validation_error": "A restore is already in progress. Wait for it to finish before you start another.",
-                "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-                "needs_setup_token": not _auth_active(request),
-            },
-            status_code=409,
-        )
+    # (The gate middleware already admits one upload request at a time; this
+    # check is the handler's own guard.)
+    gate = request.app.state.restore_gate
+    if gate.active:
+        return _restore_page(request, already_onboarded, 409, validation_error=_IN_PROGRESS)
+    gate.active = True
     try:
-        # The multipart parser has already spooled the upload to a temporary
-        # file; read it from there instead of copying it into memory.  The
-        # work is blocking, so it runs off the event loop and other requests
-        # keep being served meanwhile.
-        outcome = await run_in_threadpool(_validate_and_restore, backup_tarball.file, base)
+        # From here every new request gets 503.  Wait for the ones already in
+        # flight, then for the scheduled jobs and prep runs (restore_lock),
+        # before anything is changed.
+        if not await gate.drain(_DRAIN_TIMEOUT_SECONDS):
+            return _restore_page(request, already_onboarded, 409, validation_error=_BUSY_REQUESTS)
+        try:
+            with restore_lock.restoring(base):
+                # The multipart parser has already spooled the upload to a
+                # temporary file; read it from there instead of copying it into
+                # memory.  The work is blocking, so it runs off the event loop.
+                outcome = await run_in_threadpool(_validate_and_restore, backup_tarball.file, base)
+        except restore_lock.StateBusy:
+            return _restore_page(request, already_onboarded, 409, validation_error=_BUSY_JOBS)
     finally:
-        _restore_lock.release()
+        gate.active = False
 
     if isinstance(outcome, str):
         return templates.TemplateResponse(
