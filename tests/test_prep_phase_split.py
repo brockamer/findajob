@@ -1305,3 +1305,26 @@ def test_phase_b_failure_leaves_a_row_a_second_run_claimed(
 
     assert _read_job(db_path)["stage"] == "prep_in_progress"
     assert not any(t.startswith("Prep failed") for t in ntfy)
+
+
+def test_main_unexpected_error_in_phase_b_of_full_run_leaves_a_second_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """#1141: a --phase=all run's Phase B is at briefing_ready. If a second run
+    claims the row and this run then hits an unexpected error, recovery must
+    not reset the second run's prep_in_progress."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+
+    def _claimed_then_disk_error(role: str, prompt: str, **kwargs) -> str:
+        if role == "resume_tailor":
+            _claim_prep_slot(db_path)  # Continue prep for a second run
+            raise OSError("simulated disk error")
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _claimed_then_disk_error)
+    _run_main_expecting_oserror(monkeypatch, "--phase=all")
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"

@@ -82,6 +82,8 @@ def main() -> None:
 
     # The phase now running decides where an unexpected error resets the job
     # (#1142). In --phase=all it becomes "b" once Phase A has returned.
+    # "all_b" is Phase B under --phase=all: the row is at briefing_ready, the
+    # stage an error would reset it to, so recovery leaves it alone (#1141).
     phase = "b" if args.phase == "b" else "a"
     try:
         # Module-load side effect deferred to here so import is safe.
@@ -93,7 +95,7 @@ def main() -> None:
                 _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
             else:
                 if _run_prep_phase_a(args.company, args.title, args.url, args.job_id):
-                    phase = "b"
+                    phase = "all_b"
                     _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
     except Exception as exc:
         _recover_from_unhandled_exception(args.company, args.title, args.job_id, phase, exc)
@@ -116,7 +118,11 @@ def _recover_from_unhandled_exception(company: str, title: str, job_id: str, pha
     except Exception:
         return
     try:
-        if phase == "b":
+        if phase == "all_b":
+            # The row is already at briefing_ready. A prep_in_progress row here
+            # belongs to a second run that claimed it, so do not reset it (#1141).
+            pass
+        elif phase == "b":
             reset_prep_to_briefing_ready(conn, job_id, reason=reason)
         else:
             reset_prep_to_scored(conn, job_id, reason=reason)

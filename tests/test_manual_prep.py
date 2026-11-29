@@ -37,6 +37,8 @@ def test_manual_prep_inserts_the_row_already_claimed(tmp_path, monkeypatch):
 
     conn = sqlite3.connect(db_path)
     stage = conn.execute("SELECT stage FROM jobs WHERE company='Acme'").fetchone()[0]
+    tasks = conn.execute("SELECT kind, status FROM background_tasks").fetchall()
     conn.close()
     assert stage == "prep_in_progress"
+    assert tasks == [("prep", "running")], "the watchdog needs a task row to reset a run that dies"
     assert launched and any(arg.endswith("prep_application.py") for arg in launched[0])
