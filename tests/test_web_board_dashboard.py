@@ -326,3 +326,32 @@ def test_briefing_ready_row_shows_briefing_link_with_age(briefing_client: TestCl
 
     assert 'href="/materials/fpF"' in r.text
     assert "Briefing ready (today)" in r.text
+
+
+def _dashboard_row(client: TestClient, fingerprint: str) -> str:
+    text = client.get("/board/dashboard").text
+    anchor = text.find(f'data-fingerprint="{fingerprint}"')
+    assert anchor != -1, f"{fingerprint} not rendered"
+    return text[anchor : text.find("</tr>", anchor)]
+
+
+def test_dashboard_hides_waitlist_and_reject_while_prep_runs(client: TestClient) -> None:
+    """#1141: /waitlist and /reject return 409 for prep_in_progress, so the
+    row offers neither."""
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE fingerprint='fp1'")
+    conn.commit()
+    conn.close()
+
+    row = _dashboard_row(client, "fp1")
+
+    assert 'value="waitlist"' not in row
+    assert 'aria-label="Reject with reason"' not in row
+    assert "Prep is running" in row
+
+
+def test_dashboard_offers_waitlist_and_reject_for_a_scored_row(client: TestClient) -> None:
+    row = _dashboard_row(client, "fp1")
+
+    assert 'value="waitlist"' in row
+    assert 'aria-label="Reject with reason"' in row

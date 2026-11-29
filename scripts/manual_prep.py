@@ -23,6 +23,7 @@ import sys
 import uuid
 from datetime import UTC, datetime
 
+from findajob.background_tasks import TASK_ID_ENV_VAR, record_start
 from findajob.db import connect
 from findajob.paths import BASE, IMAGE_ROOT
 
@@ -68,14 +69,18 @@ def main():
     job_id = f"manual-{uuid.uuid4().hex[:8]}"
     now = datetime.now(UTC).isoformat()
 
-    # Insert into DB
+    # Insert into DB, already claimed: prep_application.py runs only on a
+    # prep_in_progress row (#1141), and its final write is guarded on it.
     conn = connect(DB_PATH, timeout=30)
     conn.execute(
         """INSERT INTO jobs (id, fingerprint, source, title, company, url, raw_jd_text, stage, created_at, updated_at)
-        VALUES (?, ?, 'manual', ?, ?, ?, ?, 'discovered', ?, ?)""",
+        VALUES (?, ?, 'manual', ?, ?, ?, ?, 'prep_in_progress', ?, ?)""",
         (job_id, hashlib.sha256(url.encode()).hexdigest()[:16], title, company, url, jd_text, now, now),
     )
     conn.commit()
+    # A background_tasks row lets the watchdog reset the job if this run dies
+    # (Ctrl-C, OOM) instead of leaving it at prep_in_progress for good.
+    task_id = record_start(conn, job_id=job_id, kind="prep")
     conn.close()
 
     print(f"Inserted {job_id}: {company} / {title}")
@@ -84,7 +89,9 @@ def main():
 
     # Kick off prep
     result = subprocess.run(
-        [sys.executable, f"{IMAGE_ROOT}/scripts/prep_application.py", "--", company, title, url, job_id], text=True
+        [sys.executable, f"{IMAGE_ROOT}/scripts/prep_application.py", "--", company, title, url, job_id],
+        text=True,
+        env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
     )
     sys.exit(result.returncode)
 

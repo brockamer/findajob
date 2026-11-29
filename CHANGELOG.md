@@ -12,6 +12,7 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ### Fixed
 
+- **A prep that finishes after you reject or waitlist the job no longer puts the job back.** The prep run's final stage write now runs only if the job is still in the stage the run started from. If the job has moved, the run discards its result and logs `prep_result_discarded`. The job keeps the stage and folder you gave it, and no "Briefing ready" or "Drafts ready" notification is sent. Waitlist and Reject return `409` while prep runs, and the dashboard hides both options for that job until prep finishes. A prep run started on a job that was never claimed for prep now exits at once, before it calls a model. Before the watchdog resets a prep run stuck for more than 60 minutes, it stops that process, but only after it confirms that the PID still belongs to that job's prep run. Nothing to change on upgrade.
 - **One failing job source no longer stops the nightly triage.** If a source raises an error while it is set up or while it fetches, triage logs an `adapter_failed` event with the source name, the phase (`setup` or `fetch`) and the error, then continues with the other sources and scores what they returned. When a source fails while it fetches, the `jobs_fetched` event also lists it under `failed_adapters`. A `Retry-After` header that holds a date instead of a number of seconds no longer raises an error: every source reads the header through one shared parser. Nothing to change on upgrade.
 
 ### Security

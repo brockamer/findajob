@@ -3274,3 +3274,21 @@ class TestRowOutcomeHeader:
         response = client.post("/board/jobs/fp_scored/prep")
         assert response.status_code == 200
         assert self.HEADER not in response.headers
+
+
+class TestInFlightPrepRefusesFolderMoves:
+    """#1141: waitlist and reject move the prep folder, so neither may land
+    while the prep subprocess is still writing into it."""
+
+    @pytest.mark.parametrize("action", ["waitlist", "reject"])
+    def test_409_on_prep_in_progress(self, client: TestClient, action: str):
+        response = client.post(f"/board/jobs/fp_prep/{action}", data={"reason": "Other"})
+
+        assert response.status_code == 409
+        assert _fetch_stage(client, "fp_prep") == "prep_in_progress"
+        assert _fetch_audit(client, "fp_prep") == []
+
+    def test_reject_on_prep_in_progress_writes_no_feedback(self, client: TestClient):
+        client.post("/board/jobs/fp_prep/reject", data={"reason": "Wrong Level"})
+
+        assert _fetch_feedback(client, "fp_prep") == []
