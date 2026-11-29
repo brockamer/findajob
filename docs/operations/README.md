@@ -17,9 +17,9 @@ The pipeline is mostly autonomous. Your job is:
 1. **Morning** — check the ntfy notification and open the Dashboard
 2. **Review** — look at new jobs with score ≥ 7
 3. **Action** — set STATUS in the Dashboard:
-   - `Flag for Prep` → generates application materials (~5–10 min)
+   - `Flag for Prep` → runs Phase A (company research, briefing, fit analysis) and stops at Briefing ready (~5–10 min)
    - `REJECT_REASON` (any value) → rejects, logs, moves to `_rejected/`
-4. **Apply** — when prep finishes, review the briefing and drafted materials on the job's Materials page, then submit
+4. **Apply** — review the briefing on the job's Materials page and click **Continue prep** to run Phase B (resume, cover letter, critique, outreach). When it finishes, review the drafted materials, then submit
 5. **Track** — set STATUS to `Applied` / `Interviewing` / `Offer` / `Withdrew` as appropriate
 
 ---
@@ -32,9 +32,7 @@ docker compose exec scheduler python3 scripts/triage.py
 ```
 
 ### Prep a specific job
-```bash
-docker compose exec scheduler python3 scripts/prep_application.py "Company Name" "Job Title" "https://url" "job-db-id"
-```
+Use **Flag for Prep** on the Dashboard. `scripts/prep_application.py` runs only on a job the web app has already claimed (stage `prep_in_progress`); run by hand on an unclaimed job, it exits with a `prep_not_claimed` event. To prep a job from the shell, use `scripts/manual_prep.py` (see "Inject a job manually" below), which inserts the job already claimed.
 
 ### Inject a job manually
 
@@ -74,13 +72,14 @@ docker compose exec scheduler tail -f logs/pipeline.jsonl | python3 -c "import s
 
 ### Check last triage completion
 ```bash
-docker compose exec scheduler bash -c 'grep "pipeline_complete" logs/pipeline.jsonl | tail -3 | python3 -c "import sys,json; [print(json.loads(l)[\"ts\"], json.loads(l).get(\"new_jobs\",0), \"new jobs\") for l in sys.stdin]"'
+docker compose exec scheduler bash -c 'grep "pipeline_complete" logs/pipeline.jsonl | tail -3 | python3 -c "import sys,json; [print(json.loads(l)[\"ts\"], json.loads(l).get(\"new\",0), \"new jobs\") for l in sys.stdin]"'
 ```
 
 ### Check for errors in last 24h
 ```bash
 docker compose exec scheduler python3 scripts/notify.py health-check
 ```
+The command prints nothing. When the check finds issues it sends one notification (to your ntfy topic and to `/notifications/`); a healthy stack sends nothing.
 
 Or directly against the JSONL log:
 ```bash
@@ -103,10 +102,10 @@ docker compose exec scheduler sqlite3 data/pipeline.db \
 
 ## Common Tasks
 
-### Add a new Greenhouse company
-1. Find their Greenhouse slug (e.g., from `https://boards.greenhouse.io/newcompany`)
-2. Verify: `curl -s "https://boards-api.greenhouse.io/v1/boards/newcompany/jobs" | python3 -m json.tool | head -20`
-3. Add slug to `config/feed_urls.txt`
+### Add a new career-board feed
+1. Find the company's career-board URL (e.g., `https://boards.greenhouse.io/newcompany`; Lever, Ashby, Workday and Gem boards work the same way)
+2. For Greenhouse, verify: `curl -s "https://boards-api.greenhouse.io/v1/boards/newcompany/jobs" | python3 -m json.tool | head -20`
+3. Add the URL to `config/feed_urls.txt`, optionally followed by `  # Company Name`. A bare slug is ignored.
 4. Triage picks it up next morning
 
 ### Add a new LinkedIn search query
@@ -119,7 +118,7 @@ docker compose exec scheduler sqlite3 data/pipeline.db \
 2. No restart needed — profile is read fresh on every triage + every prep
 
 ### Update a role prompt
-1. Edit `config/roles/{role_name}.md` — this file is **baked into the image** at `/app/config/roles/`, NOT bind-mounted. Edit the file in your repo clone, rebuild the image, and deploy to pick up the change.
+1. `config/roles/{role_name}.md` sits inside the `./state/config` bind mount, but the image re-seeds it on every container start, so a local edit is overwritten. Edit the file in your repo clone, rebuild the image, and deploy to pick up the change.
 2. The OpenRouter wrapper reads the role file (frontmatter `model:`, `temperature:`, `max_tokens:`) fresh on every invocation — no restart.
 
 ### Change a role's model
@@ -132,9 +131,9 @@ Free-text columns can shred under naive separator dumps; use `python3 -c` with `
 docker compose exec scheduler python3 -c '
 import csv, sqlite3, sys
 conn = sqlite3.connect("data/pipeline.db")
-rows = conn.execute("SELECT title, company, relevance_score, reject_reason, logged_at FROM feedback_log ORDER BY logged_at DESC").fetchall()
+rows = conn.execute("SELECT title, company, relevance_score, reject_reason, created_at FROM feedback_log ORDER BY created_at DESC").fetchall()
 w = csv.writer(sys.stdout, quoting=csv.QUOTE_ALL)
-w.writerow(["title","company","relevance_score","reject_reason","logged_at"])
+w.writerow(["title","company","relevance_score","reject_reason","created_at"])
 w.writerows(rows)
 ' > /tmp/feedback_export.csv
 ```
@@ -155,7 +154,7 @@ The container publishes the full web UI (board, ingest, materials viewer, config
 curl http://localhost:8090/healthz    # expect: ok
 ```
 
-The materials sub-view (`/materials/`) renders prep-folder contents grouped by stage (staged, applied, waitlisted, rejected), Markdown inline, `.docx` as download.
+The web UI is the write surface: every stage change is a button on a board or materials page. The materials sub-view (`/materials/`) renders prep-folder contents in the sections Briefing ready, In flight, Applied, Waitlisted and Rejected, Markdown inline, `.docx` as download.
 
 ---
 
@@ -215,7 +214,7 @@ ntfy push notifications sent by `scripts/notify.py`. The topic is read from `NTF
 ### `daily-stats` — Morning summary
 **Schedule:** 06:15 daily (15 min after triage's completion window).
 
-Queue depth, jobs added in the last 24h, in-progress applications (prepped/applied/interviewing), last successful triage timestamp.
+One push, "findajob — good morning!", with counts: jobs ranked in the last 24h, strong matches waiting, jobs flagged but not started, applications ready to send, applications submitted, jobs you passed on, applications where the company said no, and total jobs tracked.
 
 ### `health-check` — Pipeline health
 **Schedule:** 07:00 daily.
@@ -275,4 +274,4 @@ Notification modules live in `src/findajob/notifications/`. To add a new notific
 
 ---
 
-For a full reference of all pipeline scripts and their arguments, see `## Scripts Reference` in `CLAUDE.md`.
+For a full reference of all pipeline scripts and their arguments, see [`../architecture/scripts.md`](../architecture/scripts.md).

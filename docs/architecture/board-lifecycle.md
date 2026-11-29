@@ -12,7 +12,7 @@ responds in the same request — no poll cycle, no mirror table.
 ## Generator subprocesses
 
 Some transitions also spawn detached generator subprocesses:
-- `POST /board/jobs/{fp}/prep` and `/regenerate` → `scripts/prep_application.py` (briefing, tailored resume, cover, recruiter critique, outreach drafts). Default `--phase=all` runs Phase A then Phase B in sequence.
+- `POST /board/jobs/{fp}/prep` → `scripts/prep_application.py --phase=a` (company research, briefing, fit analysis); the row stops at `briefing_ready`. `/regenerate` and `/reactivate-and-prep` launch it with the default `--phase=all`, which runs Phase A then Phase B (tailored resume, cover, recruiter critique, outreach drafts) in sequence.
 - `POST /board/jobs/{fp}/continue-prep` → `scripts/prep_application.py --phase=b` (the briefing-first gate #691). Promotes a `briefing_ready` row to `prep_in_progress` and runs Phase B only (resume tailor → cover → critique → outreach). Operator-confirmed continuation after Phase A's briefing.
 - `POST /board/jobs/{fp}/interview` → `scripts/interview_prep.py` (interview prep artifact). Always (re)launches on each click — re-clicking is the regenerate mechanism after a recruiter sends panel info; a sentinel file `.interview_prep_in_progress` in the prep folder guards against concurrent runs.
 - `POST /ingest/speculative` and `POST /speculative/regenerate/{id}` → `scripts/run_speculative_research.py` (briefing + role-synth pipeline). Async — status page polls `/speculative/status/{id}/poll` every 5s until `status='ready_for_review'`. Full route surface in `findajob.web.routes.speculative` (POST `/ingest/speculative`, GET `/speculative/status/{id}` + `/poll`, GET `/speculative/review/{id}`, POST `/speculative/{approve,regenerate,trash}/{id}`).
@@ -86,4 +86,4 @@ The rejections-review row is keyed by `rejection_suggestions.id` rather than `jo
 
 ## Health checks
 
-`notify.py health-check` warns if manual_review backlog > 100, a source silently stopped producing jobs, or any target-company job scored 3–6 in last 7 days (potential mis-scores).
+`notify.py health-check` sends one notification listing what it finds, and sends nothing when the stack is healthy. The checks, in `findajob.notifications.health_check.cmd_health_check`: triage terminated, or no `pipeline_complete` in 25h; no `watchdog_run` in 25h; error events in the log; jobs scored `None`; a source that returned 0 jobs across the window after producing jobs in the last 7 days; feed-URL slugs that 404'd; hard-reject rules that match the profile's own Target Role; low available memory or high swap; null-score jobs in `manual_review`, or a `manual_review` backlog over 100; target-company jobs scored 3–6 in the last 7 days (potential mis-scores); duplicate company folders; folders in `companies/` with no matching DB row; jobs stuck in `prep_in_progress` over 1h; a `prep_folder_path` that points at a missing directory; and a stage that does not match its folder location.

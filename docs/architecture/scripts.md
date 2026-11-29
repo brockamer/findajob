@@ -21,12 +21,12 @@ Fetches jobs from all sources, deduplicates, enriches with JD text, then scores 
 - Gmail IMAP (LinkedIn job alerts, Indeed digests, recruiter messages — config at `/config/gmail/`).
 - Greenhouse / Lever / Ashby JSON APIs (slugs / URLs in `config/feed_urls.txt`).
 
-**Key events logged:** `triage_started`, `job_ingested`, `job_deduplicated`, `job_scored`, `pipeline_complete`.
+**Key events logged:** `pipeline_started`, `jobs_fetched`, `adapter_failed`, `ingest_skipped`, `scoring_started`, `scoring_complete`, `pipeline_complete`.
 
 ### `scripts/prep_application.py` (entry-point shim)
 *Entry-point shim; implementation in `src/findajob/prep/orchestrator.py`.*
 
-**Run by:** `POST /board/jobs/{fp}/prep` or `/regenerate` (detached subprocess); also callable manually. Args: `company title url job_id`.
+**Run by:** `POST /board/jobs/{fp}/prep` (`--phase=a`), `POST /board/jobs/{fp}/continue-prep` (`--phase=b`) or `/regenerate` (both phases) as a detached subprocess; also callable manually (`--phase=all` is the default). Args: `company title url job_id`.
 **Manual run:** `docker compose exec scheduler python3 scripts/prep_application.py "Acme" "Engineer" "https://..." "<job_id>"`
 
 The job must already be at `prep_in_progress`. On any other stage the script logs `prep_not_claimed` and exits before it calls a model, because the final stage write is guarded on the claimed stage (#1141). Flag for Prep on the board claims the row and launches its own run, so do not also run this command for that job. `manual_prep.py` inserts its row at `prep_in_progress` for this reason, with a `kind='prep'` `background_tasks` row so the watchdog resets the job if the run dies.
@@ -45,7 +45,7 @@ Generates a full application package for one job. LLM calls run sequentially.
 
 Names come from `findajob.prep_naming.build_prep_filenames`.
 
-After completion: updates DB to `stage=materials_drafted`, sends ntfy notification.
+After Phase A: updates DB to `stage=briefing_ready`, sends ntfy notification. After Phase B: updates DB to `stage=materials_drafted`, sends ntfy notification.
 
 ### `watchdog.py`
 **Run by:** scheduler (every 10 min). No arguments.
@@ -67,7 +67,7 @@ Resets any job stuck in `stage='prep_in_progress'` for more than 60 minutes: Pha
 
 Reads `data/connections.csv`, finds LinkedIn connections at the target company, generates personalized outreach drafts via the OpenRouter wrapper.
 
-**Output:** `{outdir}/outreach_{FirstName}_{LastName}.txt` for each match.
+**Output:** `{outdir}/{Prefix} Outreach to {Contact} - {Company} - {timestamp}.txt` for each match.
 
 **Key guard:** `company_match()` always checks `if not s or not c: return False` — blank company strings would otherwise match everything.
 
@@ -87,10 +87,10 @@ Full JD text below this line
 Inserts the job into DB and calls `scripts/prep_application.py` immediately.
 
 ### `rescore_all.py`
-**Run by:** manually (after model or prompt changes). No arguments.
+**Run by:** manually (after model or prompt changes). Optional flags: `--stage {scored,manual_review,enriched}`, `--min-score N`, `--limit N`, `--dry-run`.
 **Manual run:** `docker compose exec scheduler python3 scripts/rescore_all.py`
 
-Re-runs the scorer on all jobs that have JD text.
+Re-runs the scorer on jobs that have JD text and sit in `scored`, `manual_review` or `enriched` (`--stage` narrows it to one). Jobs further along (applied, interviewing, …) are not touched. `--dry-run` lists what would be rescored without calling a model.
 
 ### `rename_folders.py`
 **Run by:** manually. No arguments.
@@ -99,10 +99,10 @@ Re-runs the scorer on all jobs that have JD text.
 Renames `companies/` folders from old format (`{Company}_{date}_{time}`) to new format (`{Company}_{AbbrevTitle}_{date}_{time}`). Looks up DB for title, updates `prep_folder_path` in DB. Safe to re-run.
 
 ### `init_db.py`
-**Run by:** once on new install. No arguments.
+**Run by:** the container entrypoint on every start. No arguments.
 **Manual run:** `docker compose exec scheduler python3 scripts/init_db.py`
 
-Creates `data/pipeline.db` with all tables. Safe to re-run — uses `CREATE TABLE IF NOT EXISTS`.
+Creates `data/pipeline.db` with all tables and applies any pending migrations. Safe to re-run — uses `CREATE TABLE IF NOT EXISTS`.
 
 ## Diag scripts (`scripts/diag/`)
 

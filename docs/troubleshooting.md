@@ -37,10 +37,10 @@ jq -c 'select(.event == "pipeline_complete")' state/logs/pipeline.jsonl | tail -
 Runs inside the container:
 
 ```bash
-docker compose exec scheduler /app/scripts/notify.py health-check
+docker compose exec scheduler python3 /app/scripts/notify.py health-check
 ```
 
-Silent output means healthy. Any line of output names a thing that's off. See §"Health check alert reference" below for what each alert means.
+The command prints nothing. A healthy stack sends nothing either. When the check finds issues it sends one notification (to your ntfy topic and to `/notifications/`) with one line per issue. See §"Health check alert reference" below for what each alert means.
 
 ---
 
@@ -74,13 +74,13 @@ docker compose exec scheduler python3 -c "from findajob.llm.openrouter import co
 
 **Response works but jobs score null?** Health check will report `INFO: N jobs scored None`. Common cause: LLM timeout — the scoring loop falls back to `None` when the LLM errors. Retry by rerunning triage.
 
-**Score 5/6 for jobs without a JD is normal** — Stage 2 of the prefilter deterministically scores 5 when no JD is present, because there's nothing for the LLM to score. Not a bug.
+**Score 5 for jobs without a JD is normal** — Stage 2 of the prefilter deterministically scores 5 when no JD is present, because there's nothing for the LLM to score. Not a bug.
 
 **Score 2 with Flag reason `location_mismatch`** — the location gate (#1217) found a US state, country or non-US region in the posting's location that `config/target_locations.txt` does not cover, so no LLM was called. If a job you want was filtered out, add its state or country to the file at `/config/` (a commute area that crosses a state line needs one line per state). To turn the gate off and keep the file, set `FINDAJOB_LOCATION_GATE=off` in `data/.env`. If no job ever scores 2 although the file exists, look for a `location_gate_off` event in `logs/pipeline.jsonl`: it names the line the gate cannot read. Details: [config/target_locations.txt](operations/config-reference.md#configtarget_locationstxt).
 
 ### "Prep is stuck in 'Prep in Progress'"
 
-Prep normally finishes in 3–5 minutes. If a job stays in `prep_in_progress` beyond 60 minutes, the watchdog rolls it back to `scored` automatically.
+Prep normally finishes in 3–5 minutes. If a job stays in `prep_in_progress` beyond 60 minutes, the watchdog rolls it back automatically. A stuck Phase A prep returns to `scored`; a stuck Phase B prep (after Continue prep) returns to `briefing_ready` and keeps its briefing.
 
 ```bash
 jq -c 'select(.event == "watchdog_run")' state/logs/pipeline.jsonl | tail -5
@@ -110,7 +110,7 @@ Web form at `http://<your-host>:${FINDAJOB_MATERIALS_PORT}/ingest/` is the prima
 jq -c 'select(.event | test("ingest"))' state/logs/pipeline.jsonl | tail -5
 ```
 
-Look for `manual_job_ingested` (success) or `ingest_skipped` (duplicate fingerprint). Common causes of silent failure: `pipeline.db` is read-only (fix mount permissions), the URL is unparsable (malformed or blocked), the DB path in the container doesn't match the bind mount.
+Look for `manual_job_ingested` (success). A submission that matches an existing job is not inserted again. Common causes of silent failure: `pipeline.db` is read-only (fix mount permissions), the URL is unparsable (malformed or blocked), the DB path in the container doesn't match the bind mount.
 
 ### "Gmail isn't ingesting job alerts"
 
@@ -145,7 +145,7 @@ docker compose logs scheduler
 Typical failures on first boot:
 
 - **Mount path mismatch**: `compose.yaml` references a `state/` subdirectory that doesn't exist. Create the missing dir and restart.
-- **Permission denied writing to mount**: `chown -R` the `state/` tree to the UID the compose file uses (defaults to your shell UID).
+- **Permission denied writing to mount**: `chown -R` the `state/` tree to the UID the compose file uses (`PUID` / `PGID`, default 1000).
 - **Image not pulled**: `docker compose pull` then `docker compose up -d`.
 - **Port collision**: `${FINDAJOB_MATERIALS_PORT}` already in use — change in `.env` and restart.
 
@@ -153,7 +153,7 @@ Typical failures on first boot:
 
 ## Health check alert reference
 
-`notify.py health-check` fires one line per issue. Paraphrased alerts and what they mean:
+`notify.py health-check` sends one notification, with one line per issue. Paraphrased alerts and what they mean:
 
 | Alert | What triggered it | Typical fix |
 |---|---|---|
@@ -183,36 +183,36 @@ Every stage transition writes to `audit_log`. The table is useful for reconstruc
 
 ```bash
 docker compose exec scheduler sqlite3 /app/data/pipeline.db \
-  "SELECT timestamp, job_id, old_value, new_value, actor FROM audit_log ORDER BY timestamp DESC LIMIT 20"
+  "SELECT changed_at, job_id, field_changed, old_value, new_value, changed_by FROM audit_log ORDER BY changed_at DESC LIMIT 20"
 ```
 
 For one job by fingerprint:
 
 ```bash
 docker compose exec scheduler sqlite3 /app/data/pipeline.db \
-  "SELECT a.timestamp, a.old_value, a.new_value, a.actor
+  "SELECT a.changed_at, a.field_changed, a.old_value, a.new_value, a.changed_by
      FROM audit_log a JOIN jobs j ON a.job_id = j.id
     WHERE j.fingerprint = '<fp>'
-    ORDER BY a.timestamp"
+    ORDER BY a.changed_at"
 ```
 
 ### Manually re-triaging
 
 ```bash
-docker compose exec scheduler /app/scripts/triage.py
+docker compose exec scheduler python3 /app/scripts/triage.py
 ```
 
-Fetches from every source, dedupes, scores, writes. Takes 5–15 minutes depending on how many new listings surfaced. Add `--dry-run` if the script supports it in your version (check `--help`).
+Fetches from every source, dedupes, scores, writes. Takes 5–15 minutes depending on how many new listings surfaced.
 
 ### Rescoring with a changed profile
 
 After editing `profile.md`, rescore existing rows:
 
 ```bash
-docker compose exec scheduler /app/scripts/rescore_all.py
+docker compose exec scheduler python3 /app/scripts/rescore_all.py
 ```
 
-Only rescores jobs still in `scored` or `manual_review` — won't touch jobs you've already actioned on.
+Only rescores jobs still in `scored`, `manual_review` or `enriched` that have JD text — won't touch jobs you've already actioned on.
 
 ### Reading a single value from `data/.env`
 

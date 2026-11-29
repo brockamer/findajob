@@ -1,12 +1,15 @@
-# Greenhouse company slugs — EXAMPLE
+# Career-board URLs — EXAMPLE
 # Copy this file to config/feed_urls.txt and replace with your target companies.
-# Format: one slug per line. The slug is the company identifier in Greenhouse's API.
-# The pipeline calls: boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true
+# Format: one career-board URL per line (Greenhouse, Lever, Ashby, Workday, Gem),
+# optionally followed by "  # Company Name". A bare slug with no URL is ignored.
+# For a Greenhouse URL the pipeline calls:
+#   boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true
 #
-# To find a company's slug: look at their jobs page URL, e.g.
+# To find a company's board: look at their jobs page URL, e.g.
 #   https://boards.greenhouse.io/acmecorp  →  slug is "acmecorp"
+#   https://jobs.lever.co/acmecorp  /  https://jobs.ashbyhq.com/acmecorp
 #
-# Validate each slug works before adding: curl that URL and check for a jobs list.
+# Validate each Greenhouse slug works before adding: curl its API URL and check for a jobs list.
 #
 # Tip: after editing, open /settings/feed-urls/ and click "Verify feed URLs"
 # to check that each board still resolves (live / dead / unreachable).
@@ -19,4 +22,4 @@
 #
 # See docs/GENERALIZATION.md for notes on adding support for other ATSes.
 
-[replace these lines with slugs for your target companies, or leave empty]
+[replace these lines with career-board URLs for your target companies, or leave empty]

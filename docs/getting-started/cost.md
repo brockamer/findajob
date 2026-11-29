@@ -62,7 +62,7 @@ LLM cost depends almost entirely on **how much you use findajob to prep applicat
 | `fit_analyst` | $0.05–$0.10 | Once per prep |
 | `recruiter_critic` | $0.03–$0.05 | Once per prep |
 | `outreach_drafter` | $0.04–$0.08 | Once per prep, only if connections.csv uploaded |
-| `company_researcher` | $0.02–$0.05 | Once per company (cached across preps at that company) |
+| `company_researcher` | $0.02–$0.05 | Once per prep (no caching across preps) |
 | `resume_change_reviewer` | <$0.01 | Once per prep |
 | `interview_prep` | $0.20–$0.40 | When you flag a job as Interviewing |
 | `candidate_led_briefing` | $0.80–$1.20 | Once per speculative cold-outreach request |
@@ -101,7 +101,7 @@ When the running monthly OpenRouter total crosses your configured cap:
 
 - **Triage continues to ingest; scoring halts.** New jobs keep landing in your database from every configured source — ingest itself makes no LLM calls. But every score call fails until the cap is raised or the month resets. Unscored jobs sit at `enriched` stage and re-enter the scoring queue automatically on the next triage after LLM calls resume. No data loss, but no scored shortlist either until then.
 - **New prep, interview-prep, and speculative-ingest requests are refused** with an HTTP 402 PaymentRequired response. The "Flag for Prep" button shows a friendly error pointing you at `/settings/spend-ceiling/` to adjust the cap or wait until the next calendar month.
-- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job's stage stays at `prep_in_progress` until the next watchdog cycle (≤60 min) rolls it back to `scored` — within that window, clicking "Flag for Prep" again will be refused by the handler's idempotency guard. Once the watchdog reaps, you can re-flag the job after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk in the prep folder under `companies/` and are cleaned up automatically the next time you flag the same job for prep.
+- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job is reset at once, without waiting for the watchdog: a Phase A run returns to `scored`, and a Phase B run returns to `briefing_ready` with its briefing kept. You can then re-flag the job (or click Continue prep) after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk in the prep folder under `companies/` and are cleaned up automatically the next time you flag the same job for prep.
 - The top-nav cost chip turns amber at ≥90% of cap, rose at ≥100%.
 
 Reset is automatic at the start of each calendar month in your stack's local timezone — no action required.
@@ -126,15 +126,15 @@ You can change the cap any time; resetting it doesn't lose state. If you'd rathe
 
 Three things move LLM spend most:
 
-1. **Manual preps.** Every "Flag for Prep" click costs ~$1. Cheap individually, accumulates with volume. The dominant lever on monthly spend.
+1. **Manual preps.** A full prep costs ~$1: "Flag for Prep" runs Phase A (research, briefing, fit analysis) and "Continue prep" runs Phase B (resume, cover letter, critique, outreach). Cheap individually, accumulates with volume. The dominant lever on monthly spend.
 2. **Triage cadence and ingest volume.** Default triage runs once daily at 00:00 stack-time. Adding more frequent triage, more search queries, or more job sources scales scoring cost proportionally — but each individual score is so cheap that going from 200 to 500 jobs/day only adds ~$3/month.
 3. **Speculative cold-outreach.** Each speculative ingest runs `candidate_led_briefing` (~$1) plus a `speculative_roles_synth` step. Used sparingly is fine; used as the primary workflow gets expensive.
 
 Cost-reducing levers:
 
-- **Tune your prefilter.** Jobs that match `prefilter_rules.yaml` deny patterns are rejected before scoring — no LLM call. A well-tuned prefilter can cut triage cost in half. Edit it in the web UI at `/config/files/prefilter_rules.yaml`.
+- **Tune your prefilter.** Jobs that match `prefilter_rules.yaml` deny patterns are rejected before scoring — no LLM call. A well-tuned prefilter can cut triage cost in half. Edit it in the web UI at `/config/files/config/prefilter_rules.yaml`.
 - **Adjust scoring model.** Default is a small/cheap model. You won't drop below $0.0015/score without losing quality, but you can check what each call costs in the per-job cost breakdown on `/materials/<folder>` and in the dashboard burn-rate widget.
-- **Skip preps you won't apply to.** The flagged-for-prep queue isn't a bookmark list. Each prep is ~$1.
+- **Skip preps you won't apply to.** The flagged-for-prep queue isn't a bookmark list. Flag for Prep stops at Briefing ready, so you can decide there before paying for Phase B; a full prep is ~$1.
 
 ---
 

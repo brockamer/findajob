@@ -172,7 +172,7 @@ python -m findajob.web.verify_auth
 ```
 
 If `verify_auth` exits non-zero, the deployment is broken until it passes.
-See CLAUDE.md § "Auth Gate Must Be Verified Post-Deploy" for exit codes.
+See `AGENTS.md` § "Auth Gate Must Be Verified Post-Deploy" for exit codes.
 
 ---
 

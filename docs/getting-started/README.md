@@ -20,21 +20,23 @@ Prerequisites for each path are listed at the top of its respective runbook. Bot
 
 After the container is up, open `http://<your-host>:${FINDAJOB_MATERIALS_PORT}/` in a browser. A fresh stack 307s straight into `/onboarding/` — no need to know to navigate via Tools → Onboarding.
 
-The page presents three steps, plus a Gmail-config gate on the way to the dashboard:
+The page presents three steps, with a feed check, a timezone and spend-ceiling confirmation, a Gmail-config gate and the connections upload on the way to the dashboard:
 
 **Step 1 — API keys.** Collects your OpenRouter (required) and RapidAPI (optional, for LinkedIn / Indeed search) keys. The sign-up walkthrough is at [`api-keys.md`](api-keys.md). Keys are stored in your instance's `data/.env`. The findajob project never receives them: the code has no telemetry and no phone-home. Whoever runs the instance can read them. If someone else runs yours, or you run one for someone else, see [Data handling for operator-run instances](../operations/data-handling.md).
 
-**Step 2 — Run the interview.** Once Step 1 is saved, a "Start interview" button enables. Clicking it opens a chat surface inside findajob where you have a structured 60–90 minute conversation with an LLM (Claude Sonnet 4.6, billed against your own OpenRouter key). Server-side persistent: close the tab anytime and the index page surfaces a "Resume your interview" affordance. When the LLM finishes emitting your config blocks, a green Finalize button appears — click it and findajob writes your files, runs initial company discovery, and hands off to the Gmail-config gate.
+**Step 2 — Run the interview.** Once Step 1 is saved, a "Start interview" button enables. Clicking it opens a chat surface inside findajob where you have a structured 60–90 minute conversation with an LLM (Claude Sonnet 4.6, billed against your own OpenRouter key). Server-side persistent: close the tab anytime and the index page surfaces a "Resume your interview" affordance. When the LLM finishes emitting your config blocks, a green Finalize button appears — click it and findajob writes your files, runs initial company discovery, and hands off to the feed check.
+
+**Feed check, timezone and spend ceiling.** `/onboarding/feed-check/` (always shown, never blocks) checks that the job-board feeds your interview set up resolve. You then confirm your timezone and set a monthly spend ceiling (skippable; set it later at `/settings/spend-ceiling/`). A feed-config page follows only if the feed you chose is missing its API key; there you enter the key and run a live test.
 
 **Gmail-config gate (optional).** Configure IMAP credentials so findajob can ingest LinkedIn / Indeed / etc. job-alert emails directly, plus auto-detect ATS rejection emails (#362). Save to advance (Save runs the connection test), or Skip if you don't want Gmail ingestion — it's always opt-out. See [`gmail.md`](gmail.md) for the 2FA + app-password walkthrough.
 
-**Step 3 — Upload LinkedIn connections.** The terminal step. Upload your `Connections.csv` from a LinkedIn data export — findajob uses it to find people in your network at companies a job was posted by, and drafts outreach. Skippable; the explainer on the page walks through the export procedure. Headers are validated strictly against the canonical LinkedIn shape, so if your export has a `Notes:` preamble at the top, delete those lines before uploading (the error message reminds you). On upload or Skip, you land on the dashboard.
+**Step 3 — Upload LinkedIn connections.** The terminal step; it writes the `data/.onboarding-complete` sentinel. Upload your `Connections.csv` from a LinkedIn data export — findajob uses it to find people in your network at companies a job was posted by, and drafts outreach. Skippable; the explainer on the page walks through the export procedure. Headers are validated strictly against the canonical LinkedIn shape, so if your export has a `Notes:` preamble at the top, delete those lines before uploading (the error message reminds you). On upload or Skip, you land on the dashboard.
 
 Cost runs ~$3-6 per onboarding even with prompt caching enabled (the system prompt is cached server-side at OpenRouter so subsequent turns are billed at ~10% of the system tokens, but voice-samples emission and the cumulative chat history dominate the bill in long interviews).
 
 **Manual:** Skip the interview and edit the config files by hand. See [`config-reference.md`](../operations/config-reference.md) for the file-by-file walkthrough — which fields matter most, which have sensible defaults, and which you can safely leave blank.
 
-Once onboarding is done, the web UI unlocks `/board/`, `/materials/`, and `/config/`. The in-browser editor at `/config/` is how you edit these same files later without shelling in — it's the primary surface for ongoing tweaks.
+Once onboarding is done, the web UI unlocks `/board/` and `/materials/`. `/config/` is reachable from the start. The in-browser editor at `/config/` is how you edit these same files later without shelling in — it's the primary surface for ongoing tweaks.
 
 ## 3. Verify
 
@@ -49,10 +51,10 @@ fly ssh console --app findajob-<your-handle> --command "/app/.venv/bin/python3 /
 **If you deployed via Docker Compose:**
 
 ```bash
-docker compose exec scheduler /app/scripts/notify.py health-check
+docker compose exec scheduler python3 /app/scripts/notify.py health-check
 ```
 
-**Expected:** no output (silent = healthy), or a list of `WARN` / `ERROR` lines pointing at what's not wired yet. Each alert is documented in [`../troubleshooting.md`](../troubleshooting.md). A freshly-started container with no triage run yet will fire `WARN: pipeline_complete not seen in last 25h` — that's normal; it clears after the first scheduled triage at 00:00 in the stack's configured `TZ` (default `America/New_York` on Fly per [`install-fly.md` §6](install-fly.md#6-verify-and-wait-for-first-triage); editable via the `TZ` env var on Docker).
+**Expected:** no output and no notification (a healthy stack is silent). When the check finds issues it sends one notification, which lands on your ntfy topic and on `/notifications/`, listing `WARN` / `ERROR` lines that point at what's not wired yet. Each alert is documented in [`../troubleshooting.md`](../troubleshooting.md). A freshly-started container with no triage run yet will report `WARN: pipeline_complete not seen in last 25h` — that's normal; it clears after the first scheduled triage at 00:00 in the stack's configured `TZ` (default `America/New_York` on Fly per [`install-fly.md` §6](install-fly.md#6-verify-and-wait-for-first-triage); on Docker, set `FINDAJOB_TZ` in the stack `.env`, which compose maps to `TZ`; the timezone you pick at onboarding or at `/settings/timezone/` is saved to `data/timezone` and wins after a restart).
 
 ## 4. Gmail job-alert ingestion (optional) → [`gmail.md`](gmail.md)
 

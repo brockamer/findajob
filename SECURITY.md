@@ -40,7 +40,7 @@ The following surfaces are intended to be hardened. Vulnerabilities here will be
 
 - **Basic-auth gate** (`findajob.web.auth`). The gate enforces HTTP Basic Auth on every protected route when `FINDAJOB_AUTH_USER` and `FINDAJOB_AUTH_PASS` are set. Issues to report: bypasses, timing oracles, missing protection on a route that should be gated, header-injection.
 - **State write surface** (`findajob.web.routes.board_actions` + `findajob.actions`). Every state transition runs through these. Issues to report: unauthenticated state mutation, SQL injection, CSRF on state-changing POST handlers, race conditions that corrupt state.
-- **LLM transport** (`findajob.llm.openrouter.complete`). The single point of LLM call in the codebase. Issues to report: credential leakage in logs/responses, request smuggling.
+- **LLM transport** (`findajob.llm.openrouter.complete`, and `findajob.llm.tts` for Gemini text-to-speech with `GEMINI_API_KEY`). The two outbound LLM paths in the codebase. Issues to report: credential leakage in logs/responses, request smuggling.
 - **Pre-commit PII protection**. The `.git/hooks/pre-commit` hook (template at `docs/getting-started/pre-commit-hook.example.sh`) and the CI counterpart at `.github/workflows/pii-scan.yml` are designed to keep personal data out of the public repo. Issues to report: bypasses, false negatives on the documented PATTERNS, or CI workflow injection.
 - **Onboarding flow** (`findajob.onboarding.*`, `findajob.web.routes.onboarding_*`). The flow collects API keys and writes them to `data/.env`. Issues to report: leakage to the browser/templates/logs, race conditions during the atomic-write/backup path, sentinel-write bypass that leaves a half-onboarded stack accessible.
 
@@ -61,4 +61,7 @@ These properties hold only while the operator keeps them. findajob does not enfo
 
 ## Disclosure history
 
-No published advisories yet. When the first one ships, it'll appear under **Security → Advisories** on this repository.
+Two advisories have been published, both on 2026-09-16. All published advisories appear under **Security → Advisories** on this repository.
+
+- [GHSA-f2hw-x3f5-q3g8](https://github.com/brockamer/findajob/security/advisories/GHSA-f2hw-x3f5-q3g8): the restore upload endpoint had no authorization check while Basic Auth was unset.
+- [GHSA-g6h9-8qj6-96vc](https://github.com/brockamer/findajob/security/advisories/GHSA-g6h9-8qj6-96vc): the restore rollback never restored `data/`, so any failed restore destroyed it.
