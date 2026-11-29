@@ -3292,3 +3292,72 @@ class TestInFlightPrepRefusesFolderMoves:
         client.post("/board/jobs/fp_prep/reject", data={"reason": "Wrong Level"})
 
         assert _fetch_feedback(client, "fp_prep") == []
+
+
+# ── #1319: the PID backfill must not fail a run that started ──
+
+
+class _BackfillFails:
+    """A connection proxy whose PID backfill raises, as a locked database would."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, *args):
+        if sql.lstrip().startswith("UPDATE background_tasks SET pid"):
+            raise sqlite3.OperationalError("database is locked")
+        return self._conn.execute(sql, *args)
+
+    def commit(self):
+        return self._conn.commit()
+
+
+def _launch_db(tmp_path):
+    from findajob.db.migrate import apply_pending
+
+    conn = sqlite3.connect(str(tmp_path / "launch.db"))
+    apply_pending(conn)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
+        "VALUES ('j1', 'fp-j1', 'https://example.test/j', 'Role', 'Acme', 'test', 'prep_in_progress')"
+    )
+    conn.commit()
+    return conn
+
+
+def test_prep_launch_keeps_a_started_run_running_when_the_pid_backfill_fails(tmp_path, monkeypatch) -> None:
+    from findajob.web.routes import board_actions as ba
+
+    conn = _launch_db(tmp_path)
+
+    class _Proc:
+        pid = 4321
+
+    monkeypatch.setattr(ba.subprocess, "Popen", lambda *a, **k: _Proc())
+    job = {"id": "j1", "company": "Acme", "title": "Role", "url": "https://example.test/j"}
+
+    task_id = ba._launch_prep_subprocess(_BackfillFails(conn), job)
+
+    row = conn.execute("SELECT status, pid FROM background_tasks WHERE id=?", (task_id,)).fetchone()
+    assert row["status"] == "running", "a live child's task must not be failed over a forensic PID"
+    assert conn.execute("SELECT stage FROM jobs WHERE id='j1'").fetchone()["stage"] == "prep_in_progress"
+
+
+def test_prep_launch_still_fails_the_task_when_popen_fails(tmp_path, monkeypatch) -> None:
+    from findajob.web.routes import board_actions as ba
+
+    conn = _launch_db(tmp_path)
+
+    def _boom(*a, **k):
+        raise OSError("no such interpreter")
+
+    monkeypatch.setattr(ba.subprocess, "Popen", _boom)
+    job = {"id": "j1", "company": "Acme", "title": "Role", "url": "https://example.test/j"}
+
+    with pytest.raises(OSError):
+        ba._launch_prep_subprocess(conn, job)
+
+    row = conn.execute("SELECT status, error_message FROM background_tasks").fetchone()
+    assert row["status"] == "failed"
+    assert "Popen failed" in row["error_message"]

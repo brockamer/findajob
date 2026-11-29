@@ -21,10 +21,12 @@ import pytest
 
 from findajob.background_tasks import (
     KIND_TIMEOUT_MINUTES,
+    PREP_TASK_KINDS,
     TASK_ID_ENV_VAR,
     fetch_by_id,
     find_active_for_subject,
     find_stuck,
+    prep_run_guard,
     record_failed,
     record_start,
     record_succeeded,
@@ -307,3 +309,72 @@ def test_find_active_podcast_isolates_from_other_kinds(db: sqlite3.Connection) -
     record_succeeded(db, podcast_row["id"])
     assert find_active_for_subject(db, job_id="same-job", kind="podcast") is None
     assert find_active_for_subject(db, job_id="same-job", kind="prep") is not None
+
+
+# --- #1319: prep_run_guard ----------------------------------------------
+
+
+def _seed_prep_job(db: sqlite3.Connection, job_id: str = "job-guard") -> str:
+    db.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
+        "VALUES (?, ?, 'https://example.test/j', 'Role', 'Acme', 'test', 'prep_in_progress')",
+        (job_id, f"fp-{job_id}"),
+    )
+    db.commit()
+    return job_id
+
+
+def _guarded_update(db: sqlite3.Connection, job_id: str, task_id: int | None, *, require_running: bool) -> int:
+    clause, params = prep_run_guard(task_id, require_running=require_running)
+    cur = db.execute(
+        "UPDATE jobs SET stage='briefing_ready' WHERE id=? AND stage='prep_in_progress'" + clause,
+        (job_id, *params),
+    )
+    db.commit()
+    return cur.rowcount
+
+
+def test_prep_run_guard_is_empty_without_a_task_id() -> None:
+    assert prep_run_guard(None, require_running=True) == ("", ())
+    assert prep_run_guard(None, require_running=False) == ("", ())
+    assert PREP_TASK_KINDS == ("prep", "prep_phase_b")
+
+
+def test_prep_run_guard_blocks_when_a_newer_prep_task_exists(db: sqlite3.Connection) -> None:
+    job_id = _seed_prep_job(db)
+    old = record_start(db, job_id=job_id, kind="prep")
+    record_start(db, job_id=job_id, kind="prep_phase_b")  # newer run owns the job
+    assert _guarded_update(db, job_id, old, require_running=True) == 0
+    assert _guarded_update(db, job_id, old, require_running=False) == 0
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()[0] == "prep_in_progress"
+
+
+def test_prep_run_guard_ignores_other_jobs_and_other_kinds(db: sqlite3.Connection) -> None:
+    job_id = _seed_prep_job(db)
+    other = _seed_prep_job(db, "job-other")
+    old = record_start(db, job_id=job_id, kind="prep")
+    record_start(db, job_id=other, kind="prep")
+    record_start(db, job_id=job_id, kind="interview_prep")
+    assert _guarded_update(db, job_id, old, require_running=True) == 1
+
+
+def test_prep_run_guard_blocks_a_failed_task_when_running_required(db: sqlite3.Connection) -> None:
+    job_id = _seed_prep_job(db)
+    task = record_start(db, job_id=job_id, kind="prep")
+    record_failed(db, task, "reaped")
+    assert _guarded_update(db, job_id, task, require_running=True) == 0
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()[0] == "prep_in_progress"
+
+
+def test_prep_run_guard_allows_a_failed_task_when_running_not_required(db: sqlite3.Connection) -> None:
+    job_id = _seed_prep_job(db)
+    task = record_start(db, job_id=job_id, kind="prep")
+    record_failed(db, task, "reaped")
+    assert _guarded_update(db, job_id, task, require_running=False) == 1
+
+
+def test_prep_run_guard_allows_the_latest_running_task(db: sqlite3.Connection) -> None:
+    job_id = _seed_prep_job(db)
+    record_start(db, job_id=job_id, kind="prep")
+    latest = record_start(db, job_id=job_id, kind="prep")
+    assert _guarded_update(db, job_id, latest, require_running=True) == 1
