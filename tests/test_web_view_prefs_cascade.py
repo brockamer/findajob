@@ -467,6 +467,7 @@ def test_persist_view_skips_save_and_logs_when_database_is_locked(
         blocked = sqlite3.connect(db, timeout=0.05)
         try:
             board._persist_view(blocked, "dashboard", _dashboard_parsed({"company": "meta"}))
+            assert not blocked.in_transaction, "the failed save must be rolled back"
         finally:
             blocked.close()
     finally:
@@ -480,7 +481,11 @@ def test_persist_view_skips_save_and_logs_when_database_is_locked(
 
 
 def test_rows_get_renders_when_view_prefs_save_is_locked(client_and_db: tuple[TestClient, Path], monkeypatch) -> None:
+    from findajob.web.routes import board
+
     client, db = client_and_db
+    events: list[str] = []
+    monkeypatch.setattr(board, "log_event", lambda event, **fields: events.append(event))
 
     def _locked_save(conn, tab, qs):
         raise sqlite3.OperationalError("database is locked")
@@ -491,6 +496,7 @@ def test_rows_get_renders_when_view_prefs_save_is_locked(client_and_db: tuple[Te
     assert r.status_code == 200
     assert "NPI PM" in r.text
     assert "Staff Eng" not in r.text
+    assert events == ["view_prefs_save_skipped"]
     assert _read_view_prefs(db, "dashboard") is None
 
 

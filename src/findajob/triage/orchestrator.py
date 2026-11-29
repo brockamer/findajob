@@ -62,7 +62,7 @@ def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, s
     with no commit: an implicit write transaction left open across a long
     run of duplicates held the SQLite write lock past the web app's busy
     timeout (#1236). ``duplicate_groups`` is a write-only log, so deferring
-    the rows changes no reader; a killed run loses at most one batch.
+    the rows changes no reader; a killed run loses at most one batch (100 rows).
     """
     if not pending:
         return
