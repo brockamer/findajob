@@ -8,8 +8,6 @@ version = "0.1.0"
 description = "AI-powered, self-hosted job search pipeline"
 requires-python = ">=3.12"
 dependencies = [
-    "google-api-python-client>=2.194.0",
-    "google-auth-httplib2>=0.3.1",
     "requests>=2.31.0",
     "jsonschema>=4.26.0",
     "beautifulsoup4>=4.14.0",
@@ -32,6 +30,8 @@ dev = [
     "ruff>=0.11.0",
     "mypy>=1.20.0",
     "httpx>=0.27.0",
+    # tests/test_job_url_safety.py builds a test certificate with it (#1309).
+    "cryptography>=50.0.0",
     # Type stubs for the runtime deps that mypy needs to type-check
     # against. Added in M7 when the strict gate landed for
     # findajob.* — without these, the strict gate flags every
