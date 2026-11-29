@@ -307,6 +307,69 @@ _INDEX_QUERY_SECTIONS = [
     ("Applied", "stage IN ('applied', 'interview', 'offer')", "COALESCE(stage_updated, created_at) DESC"),
     ("Waitlisted", "stage = 'waitlisted'", "created_at DESC"),
 ]
+
+# One-line description under each /materials/ section heading (#1241).
+_SECTION_DESCRIPTIONS: dict[str, str] = {
+    "Briefing ready": "Company research is done. Open one to decide whether to write the full application.",
+    "In flight": "Materials being written, or drafted and waiting for you to apply.",
+    "Applied": "Sent applications, newest activity first.",
+    "Waitlisted": "Applications the employer has put on hold.",
+}
+
+# Plain-English stage badge for the /materials/ index (#1241): stage code →
+# (label, Tailwind badge classes). `scored` appears only in the Briefing ready
+# section, as a reset row that still holds a briefing (#1222, #1273).
+_STAGE_BADGES: dict[str, tuple[str, str]] = {
+    "briefing_ready": ("Briefing ready", "bg-sky-100 text-sky-800"),
+    "scored": ("Briefing saved", "bg-sky-50 text-sky-700"),
+    "prep_in_progress": ("Preparing", "bg-amber-100 text-amber-800"),
+    "materials_drafted": ("Drafts ready", "bg-indigo-100 text-indigo-800"),
+    "applied": ("Applied", "bg-emerald-100 text-emerald-800"),
+    "interview": ("Interviewing", "bg-purple-100 text-purple-800"),
+    "offer": ("Offer", "bg-yellow-100 text-yellow-800"),
+    "waitlisted": ("Waitlisted", "bg-slate-100 text-slate-700"),
+    "rejected": ("Rejected", "bg-slate-100 text-slate-600"),
+    "not_selected": ("Not selected", "bg-slate-100 text-slate-600"),
+}
+_UNKNOWN_STAGE_BADGE_CLASSES = "bg-slate-100 text-slate-700"
+
+
+def stage_badge(stage: str | None) -> tuple[str, str]:
+    """Return (label, badge classes) for a stage code. An unknown stage keeps
+    its raw code as the label, so a new stage never breaks the page."""
+    code = stage or ""
+    return _STAGE_BADGES.get(code, (code, _UNKNOWN_STAGE_BADGE_CLASSES))
+
+
+def _index_row(row: sqlite3.Row, *, by_created: bool = False) -> dict[str, Any]:
+    """Template view of one /materials/ index row: the stored fields plus
+    the stage badge and a date-only date. The date is the last stage change
+    (falling back to creation), or the creation date when ``by_created``."""
+    label, classes = stage_badge(row["stage"])
+    return {
+        "fingerprint": row["fingerprint"],
+        "title": row["title"],
+        "company": row["company"],
+        "stage": row["stage"],
+        "stage_label": label,
+        "stage_classes": classes,
+        "fit_score": row["fit_score"],
+        "date": ((row["created_at"] if by_created else row["stage_updated"] or row["created_at"]) or "")[:10],
+    }
+
+
+def _index_section(name: str, rows: list[sqlite3.Row], *, by_created: bool = False) -> dict[str, Any]:
+    shown = rows[:_PER_SECTION_CAP]
+    overflow = len(rows) > _PER_SECTION_CAP
+    return {
+        "name": name,
+        "description": _SECTION_DESCRIPTIONS.get(name, ""),
+        "rows": [_index_row(r, by_created=by_created) for r in shown],
+        "overflow": overflow,
+        "count": f"{_PER_SECTION_CAP}+" if overflow else len(shown),
+    }
+
+
 # Leaves out triage duplicates (stage='rejected' with dupe_of set): they are
 # not user rejections, and a large triage run would fill the capped list.
 _REJECTED_CLAUSE = "stage IN ('rejected', 'not_selected') AND (dupe_of = '' OR dupe_of IS NULL)"
@@ -349,24 +412,11 @@ def materials_index(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     regen_error: str = "",
 ) -> HTMLResponse:
-    briefing_ready_rows = _fetch_briefing_ready_rows(db)
-    sections = [
-        {
-            "name": "Briefing ready",
-            "rows": briefing_ready_rows[:_PER_SECTION_CAP],
-            "overflow": len(briefing_ready_rows) > _PER_SECTION_CAP,
-        }
-    ]
+    sections = [_index_section("Briefing ready", _fetch_briefing_ready_rows(db))]
     for name, where, order in _INDEX_QUERY_SECTIONS:
-        rows = _fetch_section(db, where, order)
-        overflow = len(rows) > _PER_SECTION_CAP
-        sections.append({"name": name, "rows": rows[:_PER_SECTION_CAP], "overflow": overflow})
-    rejected_rows = _fetch_section(db, _REJECTED_CLAUSE, "created_at DESC")
-    rejected = {
-        "rows": rejected_rows[:_PER_SECTION_CAP],
-        "overflow": len(rejected_rows) > _PER_SECTION_CAP,
-        "count": len(rejected_rows) if len(rejected_rows) <= _PER_SECTION_CAP else f"{_PER_SECTION_CAP}+",
-    }
+        sections.append(_index_section(name, _fetch_section(db, where, order)))
+    # The rejected list sorts by created_at, so its date column shows that.
+    rejected = _index_section("Rejected", _fetch_section(db, _REJECTED_CLAUSE, "created_at DESC"), by_created=True)
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,

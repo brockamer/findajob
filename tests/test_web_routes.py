@@ -441,7 +441,7 @@ def test_index_groups_jobs_by_stage(client: TestClient, companies_root: Path, db
     assert "Waitlisted" in r.text
     assert "WaitCo" in r.text
     # Rejected is in a <details>; content is still rendered in HTML
-    assert "<details>" in r.text
+    assert "<details" in r.text
     assert "RejCo" in r.text
 
 
