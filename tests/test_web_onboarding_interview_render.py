@@ -399,7 +399,7 @@ def test_turn_response_renders_user_and_assistant_bubbles(
     os.environ["OPENROUTER_API_KEY"] = "sk-or-v1-render-test"
 
     def _fake(api_key, history, user_message):
-        return "ASSISTANT_REPLY_MARKER", {}
+        return "ASSISTANT_REPLY_MARKER", {"model": "openrouter:vendor/test-model"}
 
     monkeypatch.setattr("findajob.web.routes.onboarding_interview.run_turn", _fake)
 
@@ -453,7 +453,7 @@ def test_turn_partial_file_block_shows_badge_not_raw_delimiter(
 
     monkeypatch.setattr(
         "findajob.web.routes.onboarding_interview.run_turn",
-        lambda *a, **kw: (emission_turn, {}),
+        lambda *a, **kw: (emission_turn, {"model": "openrouter:vendor/test-model"}),
     )
 
     resp = client_with_key.post(
