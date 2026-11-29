@@ -701,11 +701,9 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str) -> None:
         resume_md = "\n".join(rlines).strip()
         resume_md = _linkify_contact_info(resume_md)
         # Post-check (#1224): rule 6 forbids an Education section the master
-        # resume lacks, but a JD that requires a degree can still produce one.
-        # It compares against the full master, marked sections included, so it
-        # never removes a degree the master holds; copying from a marked
-        # section is the #1098 check's job below.
-        resume_md, education_removed = drop_invented_education(resume_md, master_text)
+        # resume lacks, but a JD that requires a degree can still produce one
+        # holding only [MISSING: ...] flags. Remove that; keep any section with text.
+        resume_md, education_removed = drop_invented_education(resume_md)
         if education_removed:
             log_event("resume_education_invented_removed", company=company, title=title, job_id=job_id)
         # Post-check (#1098): the briefing can still carry marked text to the tailor.

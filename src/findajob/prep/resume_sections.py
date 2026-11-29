@@ -7,34 +7,26 @@ flag for one. A JD that requires a degree can still make the model add one
 A prompt instruction cannot be relied on for this, so
 ``drop_invented_education`` removes such a section in code.
 
-Removing a real degree from a resume is the worst outcome, so the check reads
-the section's own body, not how the master resume labels its sections. An
-Education section is removed only when its body holds nothing the master
-resume could have supplied:
-
-- every non-blank line is a ``[MISSING: ...]`` or ``[VERIFY: ...]`` flag, or
-- no word of three or more letters in it (flags aside) appears anywhere in the
-  master resume, and the master resume never mentions education, academics or
-  a degree.
-
-A body that copies anything from the master resume is kept.
+Removing a real degree from a resume is the worst outcome, so only a section
+that holds nothing at all is removed: every non-blank line of its body is a
+``[MISSING: ...]`` or ``[VERIFY: ...]`` flag. A section with any other text is
+kept, even one the tailor may have made up. Comparing that text with the master
+resume was tried and deleted real degrees written in a different form
+("B.S. EE" against "Bachelor of Science"), so it is not done.
 """
 
 from __future__ import annotations
 
 import re
 
-from findajob.prep.resume_markers import _heading_levels, normalize_for_match
+from findajob.prep.resume_markers import _heading_levels
 
 # Characters stripped from a heading line before its text is compared.
 _LABEL_STRIP = "#*_: \t"
 # A tailored-resume heading that names an Education section.
 _EDU_HEADING_RE = re.compile(r"^(?:educat\w*|academic\w*)(?:\s+(?:background|history|and\s+training))?$")
-# Words in a master resume that mean it may hold education, however labelled.
-_MASTER_EDU_RE = re.compile(r"\b(?:educat\w*|academic\w*|degrees?)\b", re.IGNORECASE)
 _FLAG_RE = re.compile(r"\[(?:MISSING|VERIFY):[^\]]*\]", re.IGNORECASE)
 _BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*")
-_WORD_RE = re.compile(r"[a-z0-9]{3,}")
 
 
 def _heading_text(line: str) -> str:
@@ -46,20 +38,17 @@ def _is_education_heading(line: str) -> bool:
     return bool(_EDU_HEADING_RE.match(_heading_text(line)))
 
 
-def _body_is_invented(body: list[str], master_text: str) -> bool:
-    content = [_BULLET_RE.sub("", _FLAG_RE.sub("", line)).strip() for line in body]
-    content = [c for c in content if c]
-    if not content:
-        return True  # flags and blank lines only
-    if _MASTER_EDU_RE.search(master_text):
-        return False
-    master_words = set(_WORD_RE.findall(normalize_for_match(master_text)))
-    body_words = set(_WORD_RE.findall(normalize_for_match(" ".join(content))))
-    return not (body_words & master_words)
+def _body_is_flags_only(body: list[str]) -> bool:
+    """True when the body has at least one flag and no other text. A
+    sub-heading is text: a degree may be written as one."""
+    for line in body:
+        if _BULLET_RE.sub("", _FLAG_RE.sub("", line)).strip():
+            return False
+    return any(_FLAG_RE.search(line) for line in body)
 
 
-def drop_invented_education(resume_md: str, master_text: str) -> tuple[str, bool]:
-    """Remove each Education section of ``resume_md`` whose body is invented
+def drop_invented_education(resume_md: str) -> tuple[str, bool]:
+    """Remove each Education section of ``resume_md`` whose body is flags only
     (see the module docstring). Returns the text and whether anything went.
 
     A section ends at the next heading at or above its own level. An H1
@@ -86,7 +75,7 @@ def drop_invented_education(resume_md: str, master_text: str) -> tuple[str, bool
         end = i + 1
         while end < len(lines) and not (levels[end] and levels[end] <= stop_level):
             end += 1
-        if _body_is_invented(lines[i + 1 : end], master_text):
+        if _body_is_flags_only(lines[i + 1 : end]):
             removed = True
         else:
             keep.extend(lines[i:end])
