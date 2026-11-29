@@ -32,7 +32,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from findajob.audit import log_event
 from findajob.paths import BASE
@@ -394,6 +394,11 @@ class StreamCaptured(TypedDict):
 
     type: Literal["captured"]
     name: str  # e.g. "voice_samples_a.md"
+    # #1127: the assistant text from the start of the response through this
+    # close marker, so the consumer can save the completed blocks before the
+    # stream ends. Absent only on hand-built chunks in older tests.
+    text: NotRequired[str]
+    generation_id: NotRequired[str | None]
 
 
 class StreamUsage(TypedDict):
@@ -641,8 +646,8 @@ def complete_stream(
             # #743: cooperative cancellation. The callback typically reads the
             # client-disconnect flag set by DisconnectStateMiddleware. On True,
             # close the upstream socket and return WITHOUT yielding StreamFinish.
-            # Absence of the terminal chunk is the route's signal to skip
-            # persistence (cost_log, append_turn, update_captured_blocks).
+            # The route has already saved each completed FILE block as its
+            # captured chunk arrived (#1127); nothing else is saved.
             #
             # Polling cadence is gated by OpenRouter chunk arrival — if the
             # upstream goes quiet, the flag may be set but unpolled until the
@@ -715,7 +720,12 @@ def complete_stream(
                 full_so_far = "".join(accumulated)
                 for m in _END_FILE_RE.finditer(full_so_far, last_capture_pos):
                     last_capture_pos = m.end()
-                    yield StreamCaptured(type="captured", name=m.group(1))
+                    yield StreamCaptured(
+                        type="captured",
+                        name=m.group(1),
+                        text=full_so_far[: m.end()],
+                        generation_id=generation_id,
+                    )
 
     except Exception as e:  # noqa: BLE001
         # Mid-stream failure — no retries.
