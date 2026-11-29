@@ -13,6 +13,11 @@ The launcher passes the new row's ``id`` to the subprocess via the
 in :func:`task_id_from_env` and uses :func:`writeback_subprocess` to
 close the row.
 
+A run's task id doubles as its run token: :func:`prep_run_guard` builds the
+clauses that keep an old prep run from writing over a newer run's claim. A run
+that is refused or whose result is discarded exits non-zero, so it is recorded
+``failed``, never ``succeeded``.
+
 Why a helper module rather than inline SQL: every call site needs the
 same operations, and the watchdog query has a specific shape that
 benefits from being named. The orchestrator-side
@@ -47,6 +52,11 @@ KIND_TIMEOUT_MINUTES: dict[str, int] = {
     "flashcards": 10,
 }
 
+# Task kinds that represent one prep run of a job. A run's own task id is its
+# run token (#1319): a newer task of these kinds for the same job means a newer
+# run owns the job.
+PREP_TASK_KINDS: tuple[str, ...] = ("prep", "prep_phase_b")
+
 # Environment variable through which the launcher passes the task_id
 # to the spawned subprocess.
 TASK_ID_ENV_VAR: str = "FINDAJOB_BG_TASK_ID"
@@ -68,6 +78,35 @@ def task_id_from_env() -> int | None:
         return int(raw)
     except ValueError:
         return None
+
+
+def prep_run_guard(task_id: int | None, *, require_running: bool) -> tuple[str, tuple[int, ...]]:
+    """SQL fragment + params to AND into an ``UPDATE jobs ... WHERE id=? AND stage=?``.
+
+    The run token (#1319): a prep run's ``background_tasks.id`` identifies the
+    run. Both clauses live in the same statement as the stage check, so SQLite's
+    single writer lock leaves no gap between the check and the write.
+
+    Returns ``("", ())`` when ``task_id`` is ``None`` (a CLI run without the
+    launcher's env var, or a direct-call test): the stage-only guard. Otherwise:
+
+    * ``NOT EXISTS`` a newer prep-kind task for the same job: a newer run has
+      claimed the job, so this (older) run's write must not land.
+    * when ``require_running``, ``EXISTS`` this task still ``running``: the
+      watchdog fails a reaped run's task before it resets the job, so a reaped
+      run is blocked even in the window before the newer run's row exists.
+      Phase B of a ``--phase=all`` run passes ``False``, because the watchdog
+      deliberately leaves that run alive after failing its task.
+    """
+    if task_id is None:
+        return "", ()
+    kinds = ", ".join(f"'{k}'" for k in PREP_TASK_KINDS)
+    clause = f" AND NOT EXISTS (SELECT 1 FROM background_tasks WHERE job_id = jobs.id AND kind IN ({kinds}) AND id > ?)"
+    params: tuple[int, ...] = (task_id,)
+    if require_running:
+        clause += " AND EXISTS (SELECT 1 FROM background_tasks WHERE id = ? AND status = 'running')"
+        params += (task_id,)
+    return clause, params
 
 
 def record_start(
