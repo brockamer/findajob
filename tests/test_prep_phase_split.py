@@ -536,8 +536,10 @@ def test_phase_b_validation_failure_resets_to_briefing_ready(
 
     monkeypatch.setattr(orch, "run_role", _short_resume_run_role)
 
-    # Validation failure path returns rather than raising SystemExit.
-    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+    # A handled failure exits non-zero so the run's task is recorded failed (#1343).
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+    assert excinfo.value.code == 1
 
     row = _read_job(db_path)
     assert row["stage"] == "briefing_ready", f"validation failure must reset to briefing_ready, got {row['stage']!r}"
@@ -1047,7 +1049,7 @@ def test_main_unexpected_error_in_phase_b_of_full_run_keeps_briefing(
     assert Path(row["prep_folder_path"]).exists()
 
 
-def test_full_run_skips_phase_b_when_phase_a_returns_early(
+def test_full_run_skips_phase_b_when_phase_a_fails(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
 ) -> None:
     """--phase=all: a Phase A early return (here, no usable JD) already reset
@@ -1072,11 +1074,81 @@ def test_full_run_skips_phase_b_when_phase_a_returns_early(
     monkeypatch.setattr(orch, "writeback_subprocess", lambda *a, **kw: _NullContext())
     monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=all"])
 
-    orch.main()
+    with pytest.raises(SystemExit) as excinfo:
+        orch.main()
 
+    assert excinfo.value.code == 1
     assert phase_b_calls == []
     assert [kw.get("kind") for kw in ntfy_calls] == ["prep_failure"]
     assert _read_job(db_path)["stage"] == "scored"
+
+
+def _launch_task_env(db_path: str, monkeypatch, *, kind: str = "prep") -> int:
+    """Insert a running background_tasks row and expose it as the launcher does."""
+    from findajob.background_tasks import TASK_ID_ENV_VAR, record_start
+
+    conn = sqlite3.connect(db_path)
+    task_id = record_start(conn, job_id=JOB_ID, kind=kind)
+    conn.close()
+    monkeypatch.setenv(TASK_ID_ENV_VAR, str(task_id))
+    return task_id
+
+
+def test_main_records_a_handled_phase_a_failure_as_failed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A Phase A run that resets the job (here, no usable JD) and exits must be
+    recorded ``failed``, not ``succeeded`` (#1343)."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE jobs SET raw_jd_text='' WHERE id=?", (JOB_ID,))
+    conn.commit()
+    conn.close()
+    task_id = _launch_task_env(db_path, monkeypatch)
+    _capture_ntfy(monkeypatch)
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=a"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        orch.main()
+
+    assert excinfo.value.code == 1
+    assert _read_job(db_path)["stage"] == "scored"
+    assert _task_status(db_path, task_id) == "failed"
+
+
+def test_main_records_a_handled_phase_b_failure_as_failed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """Phase B validation failure resets to briefing_ready and must record the run failed (#1343)."""
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+
+    def _short_resume_run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "resume_tailor":
+            return "# Resume\n\nTiny."
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _short_resume_run_role)
+    task_id = _launch_task_env(db_path, monkeypatch, kind="prep_phase_b")
+    _capture_ntfy(monkeypatch)
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=b"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        orch.main()
+
+    assert excinfo.value.code == 1
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+    assert _task_status(db_path, task_id) == "failed"
 
 
 def test_main_error_before_dispatch_still_resets(
