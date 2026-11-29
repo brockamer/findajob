@@ -44,7 +44,7 @@ Security is something a reader can check. **Done when:** a threat-model page sta
 
 In order. Each step says what it unblocks.
 
-### Remove the retired on-ramp and correct the install reference
+### Correct the install reference
 Correct the Docker install and operations reference (#1105). The hosted-install documentation is already removed (#1103). Unblocks: an operator who follows the docs lands on the one supported path.
 
 ### Correct the documentation
