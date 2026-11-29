@@ -812,3 +812,30 @@ def test_reap_prep_leaves_a_phase_all_run_in_its_phase_b_running(db, monkeypatch
 
     assert signalled == []
     assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "briefing_ready"
+
+
+def test_reap_prep_leaves_a_newer_runs_claim(db, monkeypatch):
+    """#1319: an old ``kind='prep'`` task past the timeout is failed, but the job
+    a newer Continue-prep run has since claimed is not reset out from under it."""
+    job_id = _insert_job(db, stage="prep_in_progress")
+    old_task = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, old_task, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    newer_task = record_start(db, job_id=job_id, kind="prep_phase_b")
+
+    assert watchdog.reap_prep(db) == 0
+
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "prep_in_progress"
+    assert db.execute("SELECT status FROM background_tasks WHERE id=?", (old_task,)).fetchone()["status"] == "failed"
+    assert db.execute("SELECT status FROM background_tasks WHERE id=?", (newer_task,)).fetchone()["status"] == "running"
+
+
+def test_reap_prep_phase_b_leaves_a_newer_runs_claim(db):
+    job_id = _insert_job(db, stage="prep_in_progress")
+    old_task = record_start(db, job_id=job_id, kind="prep_phase_b")
+    _backdate_task(db, old_task, minutes_ago=KIND_TIMEOUT_MINUTES["prep_phase_b"] + 1)
+    record_start(db, job_id=job_id, kind="prep")  # a Regenerate / Flag for Prep claimed the job since
+
+    assert watchdog.reap_prep_phase_b(db) == 0
+
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "prep_in_progress"
+    assert db.execute("SELECT status FROM background_tasks WHERE id=?", (old_task,)).fetchone()["status"] == "failed"
