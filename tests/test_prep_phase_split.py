@@ -417,7 +417,7 @@ def test_main_phase_a_dispatches_only_phase_a(monkeypatch, isolated_base) -> Non
     import findajob.prep.orchestrator as orch
 
     calls: list[str] = []
-    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a"))
+    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a") or True)
     monkeypatch.setattr(orch, "_run_prep_phase_b", lambda *a, **kw: calls.append("b"))
     monkeypatch.setattr(orch, "load_env", lambda: None)
     monkeypatch.setattr(orch, "writeback_subprocess", lambda *a, **kw: _NullContext())
@@ -435,7 +435,7 @@ def test_main_phase_b_dispatches_only_phase_b(monkeypatch, isolated_base) -> Non
     import findajob.prep.orchestrator as orch
 
     calls: list[str] = []
-    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a"))
+    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a") or True)
     monkeypatch.setattr(orch, "_run_prep_phase_b", lambda *a, **kw: calls.append("b"))
     monkeypatch.setattr(orch, "load_env", lambda: None)
     monkeypatch.setattr(orch, "writeback_subprocess", lambda *a, **kw: _NullContext())
@@ -453,7 +453,7 @@ def test_main_default_runs_phase_a_then_phase_b(monkeypatch, isolated_base) -> N
     import findajob.prep.orchestrator as orch
 
     calls: list[str] = []
-    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a"))
+    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a") or True)
     monkeypatch.setattr(orch, "_run_prep_phase_b", lambda *a, **kw: calls.append("b"))
     monkeypatch.setattr(orch, "load_env", lambda: None)
     monkeypatch.setattr(orch, "writeback_subprocess", lambda *a, **kw: _NullContext())
@@ -471,7 +471,7 @@ def test_main_phase_all_explicit_runs_full_chain(monkeypatch, isolated_base) -> 
     import findajob.prep.orchestrator as orch
 
     calls: list[str] = []
-    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a"))
+    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: calls.append("a") or True)
     monkeypatch.setattr(orch, "_run_prep_phase_b", lambda *a, **kw: calls.append("b"))
     monkeypatch.setattr(orch, "load_env", lambda: None)
     monkeypatch.setattr(orch, "writeback_subprocess", lambda *a, **kw: _NullContext())
@@ -1032,6 +1032,38 @@ def test_main_unexpected_error_in_phase_b_of_full_run_keeps_briefing(
     assert row["stage"] == "briefing_ready", row["stage"]
     assert row["prep_folder_path"]
     assert Path(row["prep_folder_path"]).exists()
+
+
+def test_full_run_skips_phase_b_when_phase_a_returns_early(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """--phase=all: a Phase A early return (here, no usable JD) already reset
+    the job and sent one failure notice, so Phase B must not run and send a
+    second "aborted_no_folder" one (#1142)."""
+    import sqlite3 as _sqlite3
+
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    conn = _sqlite3.connect(db_path)
+    conn.execute("UPDATE jobs SET raw_jd_text='' WHERE id=?", (JOB_ID,))
+    conn.commit()
+    conn.close()
+
+    ntfy_calls: list[dict] = []
+    monkeypatch.setattr(orch, "ntfy_send", lambda *a, **kw: ntfy_calls.append(kw))
+    phase_b_calls: list[tuple] = []
+    monkeypatch.setattr(orch, "_run_prep_phase_b", lambda *a, **kw: phase_b_calls.append(a))
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr(orch, "writeback_subprocess", lambda *a, **kw: _NullContext())
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=all"])
+
+    orch.main()
+
+    assert phase_b_calls == []
+    assert [kw.get("kind") for kw in ntfy_calls] == ["prep_failure"]
+    assert _read_job(db_path)["stage"] == "scored"
 
 
 def test_main_error_before_dispatch_still_resets(
