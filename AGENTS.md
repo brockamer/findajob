@@ -47,7 +47,7 @@ If you find yourself wanting to put a real name, real employer, real city, or a 
 
 ## Pipeline Context
 
-The pipeline is Docker-only: image `ghcr.io/brockamer/findajob`, supercronic + uvicorn co-process inside one container, paths under `/app/...` (override via `JSP_BASE`). All scripts use `findajob.paths.BASE` — never hardcode `/home/...` or `/app/`. All LLM calls go through `findajob.llm.openrouter.complete()`. Per-role models, pipeline plumbing and container path shifts: [`docs/architecture/models-and-paths.md`](docs/architecture/models-and-paths.md).
+The pipeline is Docker-only: image `ghcr.io/brockamer/findajob`, supercronic + uvicorn co-process inside one container, paths under `/app/...` (override via `JSP_BASE`). Never hardcode `/home/...` or `/app/`. Per-role models, pipeline plumbing and container path shifts: [`docs/architecture/models-and-paths.md`](docs/architecture/models-and-paths.md).
 
 When authoring scripts or tests:
 
@@ -79,7 +79,7 @@ Lives at `src/findajob/web/`, one file per URL group in `routes/`. Foundational 
 - URL query params for UI state (not cookies/localStorage). The page URL is the only URL the address bar may hold (#1218): never put `hx-push-url` on a filter input.
 - Alpine.js added only when ephemeral client state is needed
 
-**Authorization model:** no per-user auth inside findajob — perimeter is the boundary. Default perimeter is VPN-only; internet-exposed instances add HTTP Basic Auth via `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` (see `findajob.web.auth` and [`docs/operations/internet-exposure.md`](docs/operations/internet-exposure.md)). Independently of auth, every `POST`/`PUT`/`PATCH`/`DELETE` passes `findajob.web.middleware.CrossSiteRequestMiddleware`, which rejects requests a browser marks as cross-site (`Sec-Fetch-Site`, then `Origin` vs `Host`); it is always on and sits inside the auth gate. Keep that order when touching `app.py` — `tests/test_web_cross_site.py` pins it. HTMX-only POST routes additionally carry `findajob.web.htmx_guard.require_htmx` (403 without `HX-Request`); **every new unsafe route must be classified** — gate it, or add it to `PLAIN_FORM_ROUTES` in `tests/test_web_htmx_guard.py` when a plain `<form>`, a `fetch` call, or a non-HTMX fallback reaches it. The inventory test fails either way until you do.
+**Authorization model:** no per-user auth inside findajob — perimeter is the boundary. Default perimeter is VPN-only; internet-exposed instances add HTTP Basic Auth via `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` (see `findajob.web.auth` and [`docs/operations/internet-exposure.md`](docs/operations/internet-exposure.md)). Independently of auth, every `POST`/`PUT`/`PATCH`/`DELETE` passes `findajob.web.middleware.CrossSiteRequestMiddleware`, which rejects requests a browser marks as cross-site (`Sec-Fetch-Site`, then `Origin` vs `Host`); it is always on and sits inside the auth gate. Inside that, `findajob.web.middleware.RestoreGateMiddleware` answers every request but `/healthz` with 503 while an in-app restore runs and bounds the restore upload. The order is auth → cross-site → restore gate; keep it when touching `app.py` — `tests/test_web_cross_site.py` pins the first two. HTMX-only POST routes additionally carry `findajob.web.htmx_guard.require_htmx` (403 without `HX-Request`); **every new unsafe route must be classified** — gate it, or add it to `PLAIN_FORM_ROUTES` in `tests/test_web_htmx_guard.py` when a plain `<form>`, a `fetch` call, or a non-HTMX fallback reaches it. The inventory test fails either way until you do.
 
 ---
 
@@ -95,8 +95,7 @@ Which transitions spawn generator subprocesses (prep, interview prep, speculativ
 
 ### Path Resolution
 The `PANDOC` binary path comes from `findajob.paths` (`src/findajob/paths.py`), which reads `config/paths.env`.
-Never hardcode platform paths in scripts. `BASE` is derived from `__file__` — the repo can live anywhere.
-For subprocess calls to other pipeline scripts, always use `sys.executable`, not a hardcoded Python path.
+`BASE` is derived from `__file__` — the repo can live anywhere.
 Library code lives in `src/findajob/` (installed editable via `uv sync` — into the project venv for local dev, and into `/app/.venv` in the Docker image via a `uv sync --locked` builder stage — #126, #997). Entry point scripts in `scripts/` import via `from findajob.* import ...`. No `sys.path.insert` hacks.
 
 ### Source Adapters are Pluggable
@@ -168,7 +167,9 @@ API title and company fields contain appended metadata (location, salary, recenc
 `clean_title()` and `clean_company()` must be applied at every ingest path before storing.
 
 ### Two-Tier Dedup
-Ingest runs two tiers. **Tier 1** is the strict `fingerprint(title, company, location)` hash;
+Ingest runs two tiers. **Tier 1** is the strict `fingerprint(title, company, location)` hash.
+Between the tiers, a strict-fingerprint miss falls back to an exact URL match, so a posting whose URL is unchanged
+is not re-ingested when its company, title or location text changes.
 **Tier 2** is `loose_fingerprint(title, company)`, checked only when the incoming row OR any
 existing same-(company, title) row has a coarse location (empty, country-only, or bare
 "Remote"). This dedupes cross-source syndication (Greenhouse "US" vs LinkedIn "Barstow, TX")
@@ -223,13 +224,13 @@ The one rule worth restating here because it bites often: **Same-PR docs rule.**
 
 - **Project board** — GitHub Projects v2 at https://github.com/users/brockamer/projects/1 is the single source of truth. Not on the board = not on the roadmap. Conventions in [`docs/project-board.md`](docs/project-board.md) (also jared's config file — the machine-readable header block is parsed on every board operation). Use the `/jared file` skill instead of manual `gh` calls — issue creation requires both `gh issue create` AND `gh project item-add` (new issues do not auto-add).
 - **Instance-specific work is tracked privately** — Work about running specific instances of findajob (the maintainer's own, or instances run for other people) and other maintainer-operational work is tracked in the maintainer's private tracker, not on this board. Public issues stay generic: no host names, instance names, people or business detail. When private work needs a product change, file a generic issue here; the link runs private → public only.
-- **Plans, specs, experiments** — generic plans and specs for public features are committed under `docs/superpowers/` (layout in its [README](docs/superpowers/README.md)); anything about the maintainer's own instances stays out of this repo (rule above). Content conventions in its [§ Plan structure](docs/superpowers/README.md#plan-structure). A plan without a **Documentation Impact** section is incomplete — push back rather than execute it.
+- **Plans, specs, experiments** — under `docs/superpowers/`; see [`## PII and Domain-Neutrality`](#pii-and-domain-neutrality) for what may go there. A plan without a **Documentation Impact** section is incomplete — push back rather than execute it.
 - **Releases** — Docker image tagged from main; CHANGELOG.md is the release-notes source. PRs with schema / config / crontab / mount / compose changes get `migration-required` at PR-open time.
 
 ---
 
 ## Working Style
 
-- Use paths from `findajob.paths`. No placeholders in commands.
+- No placeholders in commands.
 - Preserve the scheduler-driven daily run in all changes.
 - Working features first, polish later.
