@@ -19,7 +19,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 
-from findajob.actions import reset_prep_to_scored, resurface_briefing
+from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import writeback_subprocess
 from findajob.cliargs import positional_argv
@@ -72,9 +72,6 @@ def _fit_analysis_is_complete(text: str | None) -> bool:
 def main() -> None:
     import argparse
 
-    # Module-load side effect deferred to here so import is safe.
-    load_env()
-
     parser = argparse.ArgumentParser(description="Prep application materials")
     parser.add_argument("company")
     parser.add_argument("title")
@@ -83,14 +80,50 @@ def main() -> None:
     parser.add_argument("--phase", choices=["a", "b", "all"], default="all")
     args = parser.parse_args()
 
-    with writeback_subprocess(DB_PATH):
-        if args.phase == "a":
-            _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
-        elif args.phase == "b":
-            _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+    # The phase now running decides where an unexpected error resets the job
+    # (#1142). In --phase=all it becomes "b" once Phase A has returned.
+    phase = "b" if args.phase == "b" else "a"
+    try:
+        # Module-load side effect deferred to here so import is safe.
+        load_env()
+        with writeback_subprocess(DB_PATH):
+            if args.phase == "a":
+                _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
+            elif args.phase == "b":
+                _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+            else:
+                _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
+                phase = "b"
+                _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+    except Exception as exc:
+        _recover_from_unhandled_exception(args.company, args.title, args.job_id, phase, exc)
+        raise
+
+
+def _recover_from_unhandled_exception(company: str, title: str, job_id: str, phase: str, exc: Exception) -> None:
+    """Log ``prep_failed`` and reset a job an unexpected error left at
+    ``prep_in_progress`` (#1142).
+
+    A Phase B error resets to ``briefing_ready`` with the briefing folder kept,
+    so a retry does not re-pay Phase A; a Phase A error resets to ``scored``.
+    Both resets are guarded on ``prep_in_progress``, so a job that already moved
+    on is left alone. Best-effort: a recovery error is swallowed, and the
+    watchdog's stale-prep reset is the backstop."""
+    log_event("prep_failed", job_id=job_id, company=company, title=title, error=f"{type(exc).__name__}: {exc}")
+    reason = f"exception:{type(exc).__name__}"
+    try:
+        conn = connect(DB_PATH, timeout=30)
+    except Exception:
+        return
+    try:
+        if phase == "b":
+            reset_prep_to_briefing_ready(conn, job_id, reason=reason)
         else:
-            _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
-            _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+            reset_prep_to_scored(conn, job_id, reason=reason)
+    except Exception:
+        pass
+    finally:
+        conn.close()
 
 
 def _handle_prep_subprocess_failure(
