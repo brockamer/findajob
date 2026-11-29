@@ -20,8 +20,6 @@ _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"})
 _PAGES: dict[str, str] = {
     # Getting started
     "getting-started": "getting-started/README.md",
-    "getting-started/start-here-fly": "getting-started/start-here-fly.md",
-    "getting-started/install-fly": "getting-started/install-fly.md",
     "getting-started/api-keys": "getting-started/api-keys.md",
     "getting-started/cost": "getting-started/cost.md",
     "getting-started/gmail": "getting-started/gmail.md",
@@ -32,7 +30,6 @@ _PAGES: dict[str, str] = {
     "troubleshooting": "troubleshooting.md",
     # Operations
     "operations": "operations/README.md",
-    "operations/fly-deploy": "operations/fly-deploy.md",
     "operations/install-docker": "operations/install-docker.md",
     "operations/config-reference": "operations/config-reference.md",
     "operations/internet-exposure": "operations/internet-exposure.md",
@@ -41,8 +38,8 @@ _PAGES: dict[str, str] = {
 }
 
 _SEQUENCE: dict[str, str] = {
-    "getting-started/start-here-fly": "getting-started/install-fly",
-    "getting-started/install-fly": "getting-started/api-keys",
+    "getting-started": "operations/install-docker",
+    "operations/install-docker": "getting-started/api-keys",
     "getting-started/api-keys": "getting-started/cost",
     "getting-started/cost": "getting-started/gmail",
     "getting-started/gmail": "getting-started/notifications",

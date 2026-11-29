@@ -14,6 +14,8 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 - **`SECURITY.md` matches the repository** (#1101). Supported versions list the four image tags the release process publishes. The scope names both model call paths (`openrouter.complete` and `llm.tts`) and the cross-site request check and restore gate. The dependency bullet describes what Dependabot does (alerts for `uv.lock`, version-update PRs for GitHub Actions only), and the disclosure history lists the two published advisories. **No `migration-required`.**
 
+- **Docker is the one documented install path; the Fly.io on-ramp is removed** (#1103). Deleted `docs/getting-started/start-here-fly.md`, `docs/getting-started/install-fly.md`, their 19 screenshots, `docs/operations/fly-deploy.md`, the root `fly.toml`, `ops/fly.toml.example` and `ops/fly-deploy.sh`. The in-app docs "Next step" chain now runs Getting started → Docker install → API keys → cost → Gmail → notifications, and the docs index "New here?" link opens the getting-started page. The timezone banner's restart help names `docker compose restart` instead of linking a Fly page, and the setup-token hints show only the `docker logs` command. `cost.md` drops the Fly hosting table; its summary table now gives monthly LLM spend from the page's own scenario table. The getting-started page lists the feed-check, timezone and spend-ceiling onboarding steps. Code that a fork running on Fly still uses (`FLY_APP_NAME` detection, the `JSP_BASE`/`IMAGE_ROOT` split, `FINDAJOB_INTERNAL_PORT`) stays, undocumented. **No `migration-required`.**
+
 ## [0.38.2] — 2026-11-29
 
 No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.

@@ -185,9 +185,9 @@ def onboarding_auth(
     enforces auth and the browser prompts the user to log in.
 
     Drive-by squat defense: requires the one-time setup token written to
-    container stdout at boot.  Without log access (``fly logs`` / ``docker
-    logs``) an attacker who hits a freshly-deployed unprotected instance
-    can't lock out the legitimate operator.
+    container stdout at boot.  Without log access (``docker logs``) an
+    attacker who hits a freshly-deployed unprotected instance can't lock out
+    the legitimate operator.
     """
     # Token gate applies whenever the middleware isn't already enforcing
     # auth.  Failing closed on empty `expected_token` plugs the partial-
@@ -205,8 +205,7 @@ def onboarding_auth(
             return _render_auth_error(
                 request,
                 "Setup token is missing or incorrect. Find it in your container logs "
-                "(`fly logs --app findajob-<your-handle>` on Fly, or `docker logs "
-                "findajob-<stack>-scheduler-1` on Docker) — search for FINDAJOB_SETUP_TOKEN.",
+                "(`docker logs findajob-<stack>-scheduler-1`) — search for FINDAJOB_SETUP_TOKEN.",
                 auth_username.strip(),
             )
 
