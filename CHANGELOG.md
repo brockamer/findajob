@@ -16,6 +16,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **Each cost row now records the model the call used, and a retried score call is no longer missing from the spend total** (#1169). Every `cost_log` row named the model by re-reading the role file after the call returned, so a role file edited while a call was in flight, or a model cached when the web server started (the onboarding interview, the rescore script, one triage run), could put a different model on the row than the one that ran. The transport now reports the model it sent on every result, stream finish and error, and every cost row logs that. The company-discovery output file's `model` field is the called model too, not a fixed string. The retry pass for jobs whose first score failed called the scorer and wrote no cost row, so the monthly spend total under-counted it; it now writes one. A billed failure whose error carries no model is logged to `pipeline.jsonl` as `cost_log_model_missing`. The onboarding page no longer names the interview model. No operator step is required.
 - A refused "Interviewing" click, made while interview prep is already running, now says so in its toast instead of reporting a normal stage change. The watchdog descriptions now list its 30-minute interview-prep reap. (#1171)
 
 ## [0.38.3] — 2026-11-29
