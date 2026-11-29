@@ -19,11 +19,41 @@ from __future__ import annotations
 import importlib
 import sys
 
+import pytest
 
-def _reimport(name: str):
-    """Force a fresh import so module-level code runs under our spies."""
-    sys.modules.pop(name, None)
+
+def _reimport(monkeypatch, name: str):
+    """Force a fresh import so module-level code runs under our spies.
+
+    Both changes go through ``monkeypatch``, so the original module is back in
+    ``sys.modules`` and on its parent package after the test. Without that,
+    later tests patch the fresh module while code that imported names from
+    the original keeps calling it, unpatched (the conftest ntfy guard among
+    them).
+    """
+    parent, _, child = name.rpartition(".")
+    if parent and parent in sys.modules and hasattr(sys.modules[parent], child):
+        monkeypatch.setattr(sys.modules[parent], child, getattr(sys.modules[parent], child))
+    monkeypatch.delitem(sys.modules, name, raising=False)
     return importlib.import_module(name)
+
+
+def test_reimport_restores_the_original_module():
+    """After a test, ``sys.modules`` and the package hold the original ntfy again.
+
+    Modules bound ``send`` from the original at import. If a fresh copy stayed
+    in place, the conftest guard would patch the copy and leave their ``send``
+    on the real network call.
+    """
+    import findajob.notifications
+    from findajob.notifications import ntfy as original
+
+    with pytest.MonkeyPatch.context() as mp:
+        fresh = _reimport(mp, "findajob.notifications.ntfy")
+        assert fresh is not original
+
+    assert sys.modules["findajob.notifications.ntfy"] is original
+    assert findajob.notifications.ntfy is original
 
 
 def test_ntfy_module_loads_without_env_read(monkeypatch):
@@ -39,7 +69,7 @@ def test_ntfy_module_loads_without_env_read(monkeypatch):
 
     monkeypatch.setattr(findajob.paths, "load_env", lambda *a, **kw: calls.append(("load_env", a, kw)) or {})
 
-    _reimport("findajob.notifications.ntfy")
+    _reimport(monkeypatch, "findajob.notifications.ntfy")
 
     assert calls == [], (
         f"Importing findajob.notifications.ntfy called load_env() {len(calls)} time(s); "
@@ -71,7 +101,7 @@ def test_runtime_accessor_caches(monkeypatch):
     assert counter["n"] == 1, f"load_env called {counter['n']} times; expected 1 (cached)"
 
 
-def test_each_command_module_loads_without_db_or_ntfy():
+def test_each_command_module_loads_without_db_or_ntfy(monkeypatch):
     """Per-command modules must import cleanly without DB or ntfy reachable."""
     for module_name in (
         "findajob.notifications.daily_stats",
@@ -80,7 +110,7 @@ def test_each_command_module_loads_without_db_or_ntfy():
         "findajob.notifications.health_check",
         "findajob.notifications.send_raw",
     ):
-        _reimport(module_name)
+        _reimport(monkeypatch, module_name)
 
 
 def test_cli_dispatch_table_is_complete():

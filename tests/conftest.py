@@ -129,16 +129,15 @@ def _no_live_ntfy_post(monkeypatch):
     ``send()`` posts only when a topic is configured, and ``BASE`` follows the
     checkout, so a test run from a checkout whose ``data/.env`` holds a topic
     would push to it. ``_post`` is the module's only network call: replace it
-    with one that raises a ``requests`` error, which ``send()`` records as a
-    failed delivery. Tests that exercise the transport set ``ntfy._post``
-    themselves.
+    with one that raises ``AssertionError``. ``send()`` catches only
+    ``requests`` errors, so a test that reaches the network fails loudly
+    instead of recording a quiet failed delivery. Tests that exercise the
+    transport set ``ntfy._post`` themselves.
     """
-    import requests
-
     from findajob.notifications import ntfy
 
     def _blocked(url, **kw):
-        raise requests.ConnectionError("ntfy POST blocked in tests")
+        raise AssertionError("a test reached ntfy._post; patch it or leave NTFY_TOPIC unset")
 
     monkeypatch.setattr(ntfy, "_post", _blocked)
 

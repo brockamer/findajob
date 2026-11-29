@@ -22,19 +22,32 @@ _REAL_POST = ntfy._post
 
 class _Recorder(BaseHTTPRequestHandler):
     received: list[dict] = []
+    # Path → Location for paths that answer 302 instead of 200.
+    redirects: dict[str, str] = {}
 
-    def do_POST(self) -> None:  # noqa: N802 - http.server naming
+    def _record(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         _Recorder.received.append(
             {
+                "method": self.command,
                 "path": self.path,
                 "headers": self.headers,
                 "body": self.rfile.read(length),
             }
         )
-        self.send_response(200)
+        if self.path in _Recorder.redirects:
+            self.send_response(302)
+            self.send_header("Location", _Recorder.redirects[self.path])
+        else:
+            self.send_response(200)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def do_POST(self) -> None:  # noqa: N802 - http.server naming
+        self._record()
+
+    def do_GET(self) -> None:  # noqa: N802 - http.server naming
+        self._record()
 
     def log_message(self, *args) -> None:
         pass
@@ -68,6 +81,7 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     _Recorder.received = []
+    _Recorder.redirects = {}
 
     monkeypatch.setattr(ntfy, "DB_PATH", str(db))
     monkeypatch.setenv("NTFY_TOPIC", "test-topic")
@@ -75,7 +89,7 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ntfy._runtime.cache_clear()
     monkeypatch.setattr(ntfy, "_post", _REAL_POST)
     monkeypatch.setattr(ntfy, "_ntfy_url", lambda: f"http://127.0.0.1:{httpd.server_port}/test-topic")
-    yield db, _Recorder.received
+    yield db, _Recorder.received, httpd.server_port
     httpd.shutdown()
     httpd.server_close()
     ntfy._runtime.cache_clear()
@@ -95,7 +109,7 @@ def test_real_post_is_the_module_function():
 
 
 def test_newline_in_title_sends_one_title_header(server):
-    db, received = server
+    db, received, _port = server
     ntfy.send("Job at Acme\r\nX-Injected: yes", "body", kind="prep_briefing_ready")
 
     assert len(received) == 1
@@ -106,7 +120,7 @@ def test_newline_in_title_sends_one_title_header(server):
 
 
 def test_leading_and_trailing_control_characters_are_trimmed(server):
-    db, received = server
+    db, received, _port = server
     ntfy.send("\n\tDrafts ready\n", "body", priority="high\n", tags="memo\r", kind="prep_drafts_ready")
 
     headers = received[0]["headers"]
@@ -117,7 +131,7 @@ def test_leading_and_trailing_control_characters_are_trimmed(server):
 
 
 def test_non_ascii_title_arrives_as_utf8(server):
-    _db, received = server
+    _db, received, _port = server
     title = "Café Systems — Director 🚀"
     ntfy.send(title, "body", kind="prep_briefing_ready")
 
@@ -125,7 +139,7 @@ def test_non_ascii_title_arrives_as_utf8(server):
 
 
 def test_body_is_sent_verbatim(server):
-    _db, received = server
+    _db, received, _port = server
     body = "@/etc/hostname\nline two über"
     ntfy.send("t", body, kind="send_raw")
 
@@ -133,3 +147,19 @@ def test_body_is_sent_verbatim(server):
     assert req["body"] == body.encode("utf-8")
     assert req["path"] == "/test-topic"
     assert req["headers"]["Content-Type"] == "text/plain; charset=utf-8"
+
+
+def test_redirect_is_not_followed_and_counts_as_failed(server):
+    """A 3xx must not be chased: requests would replay it as a GET that publishes nothing."""
+    db, received, port = server
+    _Recorder.redirects["/test-topic"] = f"http://127.0.0.1:{port}/elsewhere"
+    ntfy.send("t", "body", kind="send_raw")
+
+    assert [(r["method"], r["path"]) for r in received] == [("POST", "/test-topic")]
+    assert _status(db) == "failed"
+    conn = sqlite3.connect(db)
+    try:
+        err = conn.execute("SELECT delivery_error FROM notifications").fetchone()[0]
+    finally:
+        conn.close()
+    assert err == "ntfy returned HTTP 302"

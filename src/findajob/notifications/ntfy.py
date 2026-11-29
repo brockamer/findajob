@@ -76,8 +76,12 @@ def _header_value(value: str) -> bytes:
 
 
 def _post(url: str, *, body: bytes, headers: dict[str, bytes]) -> requests.Response:
-    """POST one notification to ntfy. The single network call in this module."""
-    return requests.post(url, data=body, headers=headers, timeout=NTFY_TIMEOUT_S)
+    """POST one notification to ntfy. The single network call in this module.
+
+    Redirects are not followed: requests would replay a 301/302 as a GET,
+    which publishes nothing yet can answer 200. A 3xx is a failed delivery.
+    """
+    return requests.post(url, data=body, headers=headers, timeout=NTFY_TIMEOUT_S, allow_redirects=False)
 
 
 # Closed-set kind taxonomy (#440). Adding a new kind = update this tuple AND
