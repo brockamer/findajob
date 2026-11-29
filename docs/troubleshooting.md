@@ -24,7 +24,7 @@ One JSON object per line at `state/logs/pipeline.jsonl`. Every major pipeline ac
 jq -r '.event' state/logs/pipeline.jsonl | sort -u
 ```
 
-Lists every event type ever emitted. Common ones: `pipeline_complete`, `pipeline_started`, `jobs_fetched`, `scoring_complete`, `manual_job_ingested`, `prep_started`, `prep_complete`, `prep_failed`, `prep_subprocess_failed`, `prep_validation_failed`, `prep_failed_reset`, `watchdog_run`.
+Lists every event type ever emitted. Common ones: `pipeline_complete`, `pipeline_started`, `jobs_fetched`, `adapter_failed`, `scoring_complete`, `manual_job_ingested`, `prep_started`, `prep_complete`, `prep_failed`, `prep_subprocess_failed`, `prep_validation_failed`, `prep_failed_reset`, `watchdog_run`.
 
 To find events of one type, last 25 hours:
 

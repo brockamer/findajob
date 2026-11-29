@@ -10,6 +10,7 @@ import requests
 
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
+from findajob.fetchers.retry_after import retry_after_seconds
 
 from ._keys import resolve_rapidapi_key
 from ._locations import read_target_locations
@@ -89,7 +90,7 @@ class JSearchAdapter:
                         timeout=30,
                     )
                     if response.status_code == 429:
-                        wait = min(int(response.headers.get("Retry-After", "10")), 60)
+                        wait = retry_after_seconds(response.headers)
                         log_event("jsearch_rate_limit", query=query, wait=wait)
                         time.sleep(wait)
                         response = requests.get(

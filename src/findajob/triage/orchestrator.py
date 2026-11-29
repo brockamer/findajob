@@ -205,6 +205,7 @@ def main(gmail_since_days: int | None = None):
         )
         raw_jobs: list[dict] = []
         adapter_counts: dict[str, int] = {}
+        failed_adapters: list[str] = []
         for adapter in iter_configured_adapters():
             if adapter.name == "gmail" and gmail_since_days is not None:
                 # Diagnostic / backfill run — swap to a since_days-aware instance.
@@ -213,7 +214,20 @@ def main(gmail_since_days: int | None = None):
                 # the --gmail-since-days CLI flag. type: ignore mirrors the
                 # same Protocol-vs-ClassVar shim used in REGISTERED_ADAPTERS.
                 adapter = GmailLinkedInAdapter(since_days=gmail_since_days)  # type: ignore[assignment]
-            rows = adapter.fetch(queries)
+            # One source failing must not cost the day's run (#1140): log it
+            # and move on, so the other sources' rows still get scored.
+            try:
+                rows = adapter.fetch(queries)
+            except Exception as exc:
+                failed_adapters.append(adapter.name)
+                log_event(
+                    "adapter_failed",
+                    adapter=adapter.name,
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:500],
+                    attempt=attempt,
+                )
+                continue
             raw_jobs.extend(rows)
             adapter_counts[adapter.name] = len(rows)
 
@@ -221,6 +235,7 @@ def main(gmail_since_days: int | None = None):
             "jobs_fetched",
             count=len(raw_jobs),
             adapters=adapter_counts,
+            failed=failed_adapters,
             attempt=attempt,
         )
 

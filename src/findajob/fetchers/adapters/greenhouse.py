@@ -11,6 +11,7 @@ import requests
 
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
+from findajob.fetchers.retry_after import retry_after_seconds
 
 from .base import LiveTestResult, QueryResult
 
@@ -67,7 +68,7 @@ class GreenhouseAdapter:
             try:
                 resp = requests.get(api_url, headers=headers, timeout=15)
                 if resp.status_code == 429:
-                    wait = min(int(resp.headers.get("Retry-After", "10")), 60)
+                    wait = retry_after_seconds(resp.headers)
                     log_event("greenhouse_rate_limit", slug=slug, wait=wait)
                     time.sleep(wait)
                     resp = requests.get(api_url, headers=headers, timeout=15)
