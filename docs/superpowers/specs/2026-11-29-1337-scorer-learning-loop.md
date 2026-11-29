@@ -174,7 +174,7 @@ For a job J with base score `b` (the stored LLM score):
    - `now` is passed in.
 2. **Reject weight:** `R = Σ decay` over distinct keys of `role`-scope rejected neighbours of J. `n` is the number of those keys.
 3. **Advance weight:** `A = Σ decay` over distinct keys of advanced neighbours of J.
-4. **Reject share:** `s = R / (R + k·A)`, with k = 4. One advance outweighs four rejects of similar titles.
+4. **Reject share:** `s = R / (R + k·A)`, with k = 4, and `s = 0` when `R + k·A = 0`. One advance outweighs four rejects of similar titles. A key that was both advanced and rejected (prep, then reject) counts by its latest act.
 5. **Role delta:**
 
    | Role delta | Condition |
@@ -183,10 +183,10 @@ For a job J with base score `b` (the stored LLM score):
    | −1 | `n >= 2` and `s >= 0.75` and `R >= 1.2` |
    | 0 | otherwise |
 
-6. **Target-role cap:** when J's title is a neighbour (§3.4) of any line of `findajob.profile.target_role_text(profile)`, the role delta is at most −1, and it is 0 when `A > 0`.
-7. **Company evidence:** `C = Σ decay` over distinct titles with `company`-scope rejects at J's company. The company delta is −1 when `C >= 0.75` and −2 when `C >= 1.5`.
+6. **Target-role cap:** J is a target title when every token of J's title appears in the tokens of one line of `findajob.profile.target_role_text(profile)`. This is containment only: no cosine and no single-token rule, so an exact title written with a qualifier ("Program Manager (hardware)") still counts. For a target title, `role_delta = max(role_delta, −1)`, and `role_delta = 0` when `A > 0`. The rule errs toward not lowering.
+7. **Company evidence:** `C = max(0, Σ decay over distinct titles with `company`-scope rejects at J's company − k · Σ decay over advances at J's company)`. The company delta is −1 when `C >= 0.75` and −2 when `C >= 1.5`. An advance at the same company contradicts a company reject, so it offsets it the way it offsets role evidence.
 8. **Total:** `delta = max(−2, role delta + company delta)`.
-9. **Would-score:** `would_score = max(b + delta, min(b, 2))`, and never below 7 when `b >= 9`.
+9. **Would-score:** `would_score = max(b + delta, min(b, 2))`. When `b >= 9`, `would_score >= 7`. This is already implied by the −2 cap; it is kept as an explicit guard so a later `LoopParams` with a wider cap cannot drop a 9 below the dashboard floor, and a test pins it with a wider cap.
 10. **Stored delta:** `shadow_adjustment = would_score − b`, the effective value. So `would_score = llm_relevance_score + shadow_adjustment` always holds.
 
 All constants live in one frozen `LoopParams` (θ, half-life, k, thresholds, caps, floors) with `LOOP_VERSION = "reject-v1"`. Changing any constant bumps the version.
@@ -203,7 +203,7 @@ A job is **eligible** for a shadow result when all of these hold:
 
 - `stage='scored'`, `score_status='scored'` and `scored_by='llm'`;
 - `synthetic=0`, not a dupe, and `llm_relevance_score` is set;
-- `audit_log` holds no stage row for it with `new_value` outside `discovered`, `enriched`, `scored` and `manual_review`. Any trip to another stage is an operator act, and that row stays ineligible after a reset back to `scored`.
+- `audit_log` holds no stage row for it with `new_value` outside `discovered`, `enriched`, `scored` and `manual_review`. Any trip to another stage is an operator act or ends in a terminal state, and that row stays ineligible after a reset back to `scored`.
 
 Rows that are never eligible:
 
@@ -212,10 +212,11 @@ Rows that are never eligible:
 
 ### 3.7 The shadow pass
 
-`run_shadow_pass(conn, history)` runs once at the **end** of each triage run, after the null-score retry, with a history loaded fresh at that point.
+`run_shadow_pass(conn, history)` runs at the **end** of a triage run that reaches the scoring phase. It is called in `orchestrator.main` after `score_null_manual_review_rows` and before `conn.close()`, with a history loaded fresh at that point, inside `try/except Exception`. On a failure it logs `shadow_pass_failed` and triage continues, so the pass can never turn a run into `pipeline_crash`. It does not run on the zero-fetch early return or the not-onboarded return; a reject made on such a day is reflected at the next run that fetches jobs.
 
 - **Compute before writing.** It computes every eligible row in memory before its first write.
 - **Write only what changed.** It writes only rows whose delta, status or neighbour-key set changed; `age_days` and `computed_at` are not part of the change test. It commits in batches of 100.
+- **Eligibility in the WHERE clause.** Each UPDATE carries `stage='scored' AND scored_by='llm' AND llm_relevance_score=?`, so an operator act or a re-score between compute and write leaves the row alone.
 - **No audit rows.** It writes no `audit_log` row, because the score does not change.
 - **No `feedback_log` writes, no LLM call, no cost.**
 - **No web request runs it.** A reject, un-reject, reason edit or scope edit is reflected at the next triage run. The shared score writer (§4.2) resets a row's shadow columns whenever it writes a new LLM score, so no row shows a result computed for an older score.
@@ -267,7 +268,7 @@ ALTER TABLE jobs ADD COLUMN shadow_evidence TEXT;
 
 ### 4.2 Per-job storage
 
-One shared writer, `findajob.scoring.write_score(conn, job_id, scored)`, persists every scorer result. It sets:
+One shared writer, `findajob.scoring.write_score(conn, job_id, scored)`, persists every scorer result. It owns only the UPDATE: it does not commit, write `audit_log` or call `log_call`. Callers keep their own commit, audit and cost lines. It sets:
 
 - `scored_by`, `company_tier` and `status`;
 - from PR 2, `llm_relevance_score` (the LLM's score for an LLM row, NULL otherwise), plus `shadow_adjustment = 0` and `shadow_evidence = NULL`.
@@ -278,7 +279,7 @@ One shared writer, `findajob.scoring.write_score(conn, job_id, scored)`, persist
 | Prefilter or manual_review | As today | NULL | 0 / NULL |
 | Operator-set | The operator's value | Unchanged | Unchanged; no longer eligible |
 
-Shadow columns freeze once a row stops being eligible, so they hold the would-score at the moment the operator decided.
+Shadow columns freeze once a row stops being eligible, so they hold the would-score at the moment the operator decided. `rescore_all` skips audit-ineligible rows (§3.6) as well as `scored_by='operator'` rows, so a manual re-score does not clear a frozen value.
 
 ### 4.3 Evidence JSON
 
@@ -370,10 +371,11 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - `handle_rejection` reads `synthetic` from the row it fetches (`src/findajob/actions.py:118`).
 - `analyze_feedback` reads `feedback_log` INNER JOINed to `jobs` with `synthetic=0`.
 - Add `findajob.actions.change_reject_reason`. It updates `jobs.reject_reason` and `feedback_log.reject_reason` in one transaction, with its audit row, and the route calls it.
-- Add `findajob.scoring.write_score`, used by the orchestrator, `rescore_all` and `null_score_retry`. In `null_score_retry` only the UPDATE is replaced, and it now writes `scored_by`, `company_tier` and `status`.
+- Add `findajob.scoring.write_score` (UPDATE only; §4.2), used by the orchestrator, `rescore_all` and `null_score_retry`. In `null_score_retry` only the UPDATE is replaced; its scorer call, commit, audit and cost lines stay as they are. It now also writes `scored_by`, `company_tier` and `status`, so a retried row shows the retry's tier. No reader uses `jobs.status`. The CHANGELOG entry lists this.
 - `promote_to_scored`, `un_reject_job`, `reactivate_from_ingest` and `refresh_active_job` (on every call) set `scored_by='operator'`.
-- `rescore_all` skips `scored_by='operator'`. `scripts/backfill_scored_by.py` leaves `'operator'` rows alone.
-- Split out `format_feedback_block` and log `feedback_block_unavailable`. The prompt text does not change.
+- `rescore_all` skips `scored_by='operator'` rows unless `--include-operator` is given. This is a deliberate behaviour change to a manual script. Scores the operator set before PR 1 still carry `'llm'` and are not protected; `docs/architecture/scripts.md` says so. `scripts/backfill_scored_by.py` leaves `'operator'` rows alone.
+- Split out `format_feedback_block` and log `feedback_block_unavailable`. The prompt template does not change, and a test pins its output for fixed clusters.
+- **The one live effect of PR 1:** `change_reject_reason` keeps `feedback_log.reject_reason` in step with `jobs.reject_reason`, so the hint's inputs now follow reason edits. An edited reject moves between hint buckets (for example from `Other`, which the hint excludes, into a role reason, which it includes), and later LLM scores can change because of it. That fixes a stale hint and matches the ruling ("today's AI reading of your reasons"). Rows that are already stale get no backfill, because the shadow reader takes the reason from `jobs.reject_reason` (§4.4). The CHANGELOG Fixed entry says so.
 - Tests on the real code paths. Docs per §9.
 
 ### 7.2 PR 2: shadow (#1337; `migration-required`)
@@ -420,14 +422,14 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 ### 8.1 Settled
 
-1. **The hint stays, and D runs in shadow.** This is the operator's ruling (§10). Nothing about scoring changes until #1331 and the operator decide.
+1. **The hint stays, and D runs in shadow.** This is the operator's ruling (§10). The code loop changes no score until #1331 and the operator decide. The hint's template is unchanged; its inputs follow reason edits from PR 1 on (§7.1).
 2. **The base score is not history-free; measurement uses two LLM passes.** This is the cost of keeping the hint. It is paid once per #1331 run.
 3. **Role evidence is a reject share with advances weighted ×4, counted per distinct (title, company) key, with a target-role cap.** A normal search rejects more than it advances, and its rejects fall on target titles (C1).
 4. **Neighbours need containment and the single-token rule as well as cosine.** Computed figures show that cosine and the head-token rule alone match different roles (§3.4).
 5. **An unmapped reason means `none`, and the settings page names it.** A wrong scope must fail closed.
 6. **A row the operator moved is never eligible.** An operator act is a decision; a reset must not undo it (C2).
 7. **Advances are dated from `audit_log`.** `stage_updated` does not record stage entry (§1.2).
-8. **Shadow runs only at the end of triage, in batches, writing only changed rows.** No web request holds the write lock for it, and unchanged rows do not churn.
+8. **Shadow runs only at the end of a triage run that reaches scoring, in batches, writing only changed rows, and it cannot crash the run.** No web request holds the write lock for it, and unchanged rows do not churn.
 9. **The filter-proposals base-score reads and the danger-check change are deferred to switch-on.** Shadow lowers no score, so today's reads stay correct.
 10. **The shadow UI is the materials section plus two counts.** It is the smallest surface that makes the evidence inspectable.
 
@@ -483,6 +485,20 @@ Banding the would-score next to the live score is in-instance evidence for the s
 | Minor: `scored_by` readers and documentation | §3.6; §9 |
 | Minor: shared `Kind.SCORE` | §3.8; §7.3 |
 | Scope: too large for one PR | §7 |
+
+- **Scoped re-look of the revision (Opus), 2026-11-29.** Verdict: fix first. Resolved in this revision:
+
+| Finding | Resolved in |
+|---|---|
+| The target-role cap almost never fired (cosine against prose lines) | §3.5 step 6 (containment only; explicit `max(role_delta, −1)`) |
+| PR 1 changes the hint's inputs through the `feedback_log.reject_reason` sync | §7.1 (stated as PR 1's one live effect; no backfill); §8.1 item 1 |
+| The end-of-triage pass skipped early returns and could crash the run | §3.7 (call site, `try/except`, `shadow_pass_failed`) |
+| Minor: the `b >= 9` rule never fires | §3.5 step 9 (kept as a guard, with a test) |
+| Minor: division by zero; a key both advanced and rejected | §3.5 step 4 |
+| Minor: advances did not offset company evidence | §3.5 step 7 |
+| Minor: a race between compute and write | §3.7 (eligibility in the WHERE clause) |
+| Minor: `rescore_all` cleared frozen shadow values | §4.2 |
+| Minor: `write_score`'s boundary | §4.2; §7.1 |
 
 ## Critical files for implementation
 
