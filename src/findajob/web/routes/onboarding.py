@@ -200,7 +200,8 @@ def onboarding_auth(
     if not auth_active:
         expected_token = getattr(request.app.state, "setup_token", "")
         submitted_token = setup_token.strip()
-        if not expected_token or not hmac.compare_digest(submitted_token, expected_token):
+        # Compare as bytes: compare_digest raises TypeError on non-ASCII str.
+        if not expected_token or not hmac.compare_digest(submitted_token.encode(), expected_token.encode()):
             return _render_auth_error(
                 request,
                 "Setup token is missing or incorrect. Find it in your container logs "
@@ -215,6 +216,9 @@ def onboarding_auth(
 
     if not username:
         return _render_auth_error(request, "Username is required.", username)
+    if ":" in username:
+        # Basic Auth sends "username:password" and splits at the first colon.
+        return _render_auth_error(request, "Username cannot contain a colon (:).", username)
     if not password:
         return _render_auth_error(request, "Password is required.", username)
     if len(password) < 8:

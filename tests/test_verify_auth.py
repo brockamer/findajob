@@ -199,3 +199,21 @@ def test_probe_url_is_resolved_after_load_env(creds_set: None, monkeypatch: pyte
     )
     assert verify_auth.main() == 0
     assert seen == ["http://127.0.0.1:8081/board/dashboard"] * 2
+
+
+def test_returns_4_without_authenticated_probe_when_username_has_colon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Basic Auth cannot carry a colon in the username, so no login can work.
+    The anonymous probe still runs first, so exits 3 and 5 keep precedence."""
+    monkeypatch.setenv("FINDAJOB_AUTH_USER", "team:ops")
+    monkeypatch.setenv("FINDAJOB_AUTH_PASS", "s3cret")
+    sequence = [(401, {"WWW-Authenticate": 'Basic realm="findajob"'}), AssertionError("must not probe with creds")]
+    with patch.object(verify_auth, "_probe", side_effect=sequence) as probe:
+        assert verify_auth.main() == 4
+    assert probe.call_count == 1
+
+
+def test_colon_username_still_reports_a_broken_anonymous_gate_as_3(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FINDAJOB_AUTH_USER", "team:ops")
+    monkeypatch.setenv("FINDAJOB_AUTH_PASS", "s3cret")
+    with patch.object(verify_auth, "_probe", side_effect=[(200, {})]):
+        assert verify_auth.main() == 3

@@ -8,7 +8,8 @@ Exit codes:
     0  auth gate is healthy
     2  FINDAJOB_AUTH_USER and/or FINDAJOB_AUTH_PASS not set in container env
     3  anonymous probe did not return 401 + WWW-Authenticate: Basic
-    4  authenticated probe with configured creds did not return 200
+    4  authenticated probe with configured creds did not return 200, or
+       FINDAJOB_AUTH_USER contains ':' (Basic Auth cannot carry it)
     5  unexpected exception talking to the local app (network, decode, etc.)
 
 The probe targets 127.0.0.1 on ``FINDAJOB_INTERNAL_PORT`` (default 8090),
@@ -93,6 +94,16 @@ def main() -> int:
             file=sys.stderr,
         )
         return 3
+
+    if ":" in user:
+        # Basic Auth sends "user:password" and the server splits at the first
+        # colon, so these credentials can never log in.
+        print(
+            "FAIL: FINDAJOB_AUTH_USER contains ':', which HTTP Basic Auth cannot carry; "
+            "no login can succeed. Set a username without ':'.",
+            file=sys.stderr,
+        )
+        return 4
 
     auth_header = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
     try:
