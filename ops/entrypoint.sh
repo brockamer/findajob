@@ -6,7 +6,7 @@
 #     mounts under /app/{data,logs,companies,config,candidate_context,.backups}.
 #   * Fly / k8s ($JSP_BASE=/app/state via deploy config): one volume mounted at
 #     $JSP_BASE; this script materializes the six state subdirs underneath on
-#     first boot. See docs/operations/fly-deploy.md.
+#     first boot. Undocumented; kept for forks (#1103).
 #
 # On each container start:
 #   1. Create a non-root user matching PUID:PGID from env (for bind-mount
@@ -149,11 +149,10 @@ fi
 # child process. If it crashes, supercronic keeps running — /healthz is the
 # outside signal. Operator restarts the container if needed.
 #
-# Port: defaults to 8090 (compose, the CLI deploy, and ops/fly.toml all use
-# 8090). FINDAJOB_INTERNAL_PORT overrides it — the Fly web "Launch from GitHub"
-# path sets it to 8080 via the root fly.toml [env] so the launch wizard's 8080
-# port default matches the app with no user action (#1010). Keep the default
-# in sync with internal_port in ops/fly.toml and the compose port mapping.
+# Port: defaults to 8090, the port the compose template maps.
+# FINDAJOB_INTERNAL_PORT overrides it for a host that expects another port
+# (a Fly web launch defaults to 8080, #1010). Keep the default in sync with
+# the compose port mapping and the Dockerfile EXPOSE.
 gosu "$PUID:$PGID" python3 -m uvicorn findajob.web.app:default_app --factory --host 0.0.0.0 --port "${FINDAJOB_INTERNAL_PORT:-8090}" --log-level info --proxy-headers --forwarded-allow-ips='*' &
 UVICORN_PID=$!
 

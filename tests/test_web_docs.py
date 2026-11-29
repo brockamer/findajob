@@ -55,22 +55,23 @@ GETTING_STARTED_README_MD = textwrap.dedent(
 
 
 GETTING_STARTED_PREREQ_MD = "# Prerequisites\n\nNeeded before install.\n"
+# Stale copies of the Fly pages removed in #1103: on disk, but not in _PAGES.
 GETTING_STARTED_START_HERE_FLY_MD = "# Start Here (Fly)\n\nThe beginner Fly install.\n"
-GETTING_STARTED_INSTALL_FLY_MD = (
-    "# Install on Fly\n\nThe CLI-tier Fly install.\n\n"
-    "![Dashboard](install-fly-web/01-shot.png)\n\n"
-    "![Remote](https://example.com/remote.png)\n"
-)
+GETTING_STARTED_INSTALL_FLY_MD = "# Install on Fly\n\nThe CLI-tier Fly install.\n"
 
 # getting-started/README.md maps to slug "getting-started" — the img src must
 # resolve against the source FILE's dir, not the slug's.
-GETTING_STARTED_README_IMG = "\n![Readme shot](install-fly-web/01-shot.png)\n"
+GETTING_STARTED_README_IMG = "\n![Readme shot](shots/01-shot.png)\n"
 
 # Smallest valid PNG (1x1, transparent).
 _PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
-GETTING_STARTED_API_KEYS_MD = "# API Keys\n\nSign up for OpenRouter.\n"
+GETTING_STARTED_API_KEYS_MD = (
+    "# API Keys\n\nSign up for OpenRouter.\n\n"
+    "![Dashboard](shots/01-shot.png)\n\n"
+    "![Remote](https://example.com/remote.png)\n"
+)
 GETTING_STARTED_COST_MD = "# Cost\n\nWhat this costs to run.\n"
 GETTING_STARTED_GMAIL_MD = "# Gmail\n\nGmail integration setup.\n"
 GETTING_STARTED_NOTIFICATIONS_MD = "# Notifications\n\nntfy setup.\n"
@@ -101,8 +102,9 @@ def client(tmp_path: Path) -> TestClient:
     (docs / "getting-started" / "prerequisites.md").write_text(GETTING_STARTED_PREREQ_MD)
     (docs / "getting-started" / "start-here-fly.md").write_text(GETTING_STARTED_START_HERE_FLY_MD)
     (docs / "getting-started" / "install-fly.md").write_text(GETTING_STARTED_INSTALL_FLY_MD)
-    (docs / "getting-started" / "install-fly-web").mkdir(parents=True)
-    (docs / "getting-started" / "install-fly-web" / "01-shot.png").write_bytes(_PNG_1X1)
+    (docs / "operations" / "fly-deploy.md").write_text("# Fly deploy\n\nRemoved in #1103.\n")
+    (docs / "getting-started" / "shots").mkdir(parents=True)
+    (docs / "getting-started" / "shots" / "01-shot.png").write_bytes(_PNG_1X1)
     # Outside docs_root — the traversal guard must keep this unreachable.
     (tmp_path / "outside.png").write_bytes(_PNG_1X1)
     (docs / "getting-started" / "api-keys.md").write_text(GETTING_STARTED_API_KEYS_MD)
@@ -248,16 +250,15 @@ def test_anchor_fragment_links_pass_through(client: TestClient) -> None:
 
 def test_index_has_getting_started_cta(client: TestClient) -> None:
     r = client.get("/docs/")
-    assert "New here?" in r.text
-    assert 'href="/docs/getting-started/start-here-fly"' in r.text
+    assert 'href="/docs/getting-started">New here?' in r.text
 
 
 def test_breadcrumbs_on_subpage(client: TestClient) -> None:
-    r = client.get("/docs/getting-started/install-fly")
+    r = client.get("/docs/getting-started/api-keys")
     assert r.status_code == 200
     assert 'href="/docs/"' in r.text
     assert 'href="/docs/getting-started"' in r.text
-    assert "Install Fly" in r.text
+    assert "Api Keys" in r.text
 
 
 def test_breadcrumbs_on_top_level_page(client: TestClient) -> None:
@@ -267,11 +268,28 @@ def test_breadcrumbs_on_top_level_page(client: TestClient) -> None:
     assert "Usage" in r.text
 
 
-def test_next_step_on_sequential_page(client: TestClient) -> None:
-    r = client.get("/docs/getting-started/install-fly")
+@pytest.mark.parametrize(
+    ("slug", "next_slug"),
+    [
+        ("getting-started", "operations/install-docker"),
+        ("operations/install-docker", "getting-started/api-keys"),
+    ],
+)
+def test_next_step_on_sequential_page(client: TestClient, slug: str, next_slug: str) -> None:
+    """#1103: the getting-started chain runs through the Docker install."""
+    r = client.get(f"/docs/{slug}")
     assert r.status_code == 200
-    assert 'href="/docs/getting-started/api-keys"' in r.text
+    assert f'href="/docs/{next_slug}"' in r.text
     assert "Next:" in r.text
+
+
+@pytest.mark.parametrize(
+    "slug", ["getting-started/start-here-fly", "getting-started/install-fly", "operations/fly-deploy"]
+)
+def test_removed_fly_doc_slugs_404(client: TestClient, slug: str) -> None:
+    """#1103: the Fly pages are out of _PAGES, so they 404 even with a stale file on disk."""
+    r = client.get(f"/docs/{slug}")
+    assert r.status_code == 404
 
 
 def test_no_next_step_on_terminal_page(client: TestClient) -> None:
@@ -291,29 +309,29 @@ def test_removed_stats_doc_slugs_404(client: TestClient, slug: str) -> None:
 
 
 def test_doc_image_serves_through_viewer(client: TestClient) -> None:
-    r = client.get("/docs/getting-started/install-fly-web/01-shot.png")
+    r = client.get("/docs/getting-started/shots/01-shot.png")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("image/")
     assert r.content == _PNG_1X1
 
 
 def test_img_src_rewritten_to_docs_url(client: TestClient) -> None:
-    r = client.get("/docs/getting-started/install-fly")
+    r = client.get("/docs/getting-started/api-keys")
     assert r.status_code == 200
-    assert 'src="/docs/getting-started/install-fly-web/01-shot.png"' in r.text
-    assert 'src="install-fly-web/01-shot.png"' not in r.text
+    assert 'src="/docs/getting-started/shots/01-shot.png"' in r.text
+    assert 'src="shots/01-shot.png"' not in r.text
 
 
 def test_img_src_resolves_against_source_file_dir_not_slug(client: TestClient) -> None:
     # Slug "getting-started" maps to getting-started/README.md. Resolving
-    # against the slug would yield /docs/install-fly-web/01-shot.png.
+    # against the slug would yield /docs/shots/01-shot.png.
     r = client.get("/docs/getting-started")
     assert r.status_code == 200
-    assert 'src="/docs/getting-started/install-fly-web/01-shot.png"' in r.text
+    assert 'src="/docs/getting-started/shots/01-shot.png"' in r.text
 
 
 def test_external_img_src_untouched(client: TestClient) -> None:
-    r = client.get("/docs/getting-started/install-fly")
+    r = client.get("/docs/getting-started/api-keys")
     assert 'src="https://example.com/remote.png"' in r.text
 
 
@@ -326,7 +344,7 @@ def test_image_traversal_outside_docs_root_is_blocked(client: TestClient) -> Non
 
 def test_markdown_source_is_not_served_as_an_asset(client: TestClient) -> None:
     # The _PAGES allowlist stays the only way to reach a .md file.
-    r = client.get("/docs/getting-started/install-fly.md")
+    r = client.get("/docs/getting-started/api-keys.md")
     assert r.status_code == 404
 
 
