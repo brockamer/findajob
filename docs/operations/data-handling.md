@@ -4,8 +4,9 @@ This page is for the person who runs a findajob instance. It matters most when
 you run one for someone else. It says where an instance keeps data, what
 leaves the host, who can reach it, and how to remove it.
 
-One instance serves one person. Running findajob for several people means one
-instance per person, each with its own `state/` directory and its own keys.
+One instance serves one person. An operator may run instances for other
+people; that means one instance per person, each with its own `state/`
+directory and its own keys.
 See Decision 37(c) in [`../roadmap.md`](../roadmap.md). Separating the keys is
 the operator's job, and the code does not enforce it. The steps are in
 [Multi-tenant hosts](install-docker.md).

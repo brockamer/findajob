@@ -120,7 +120,6 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/docs/operations/restore.md                      # restore from backup: the state/ contract and verification
 <repo>/docs/operations/internet-exposure.md            # exposing an instance to the internet: auth, threat model
 <repo>/docs/operations/data-handling.md                # who controls what, and what leaves the host
-<repo>/docs/operations/fly-deploy.md                   # Fly.io deploy runbook
 
 # ── Agent / maintainer reference (linked from AGENTS.md § Key File Locations) ─
 <repo>/docs/status.md                         # one page: audience, posture, what is next, standing rulings (#1157); roadmap.md stays the decision log

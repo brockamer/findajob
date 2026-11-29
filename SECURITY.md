@@ -31,7 +31,7 @@ Include:
 - **Fix or mitigation**: aimed for within 30 days for high-severity issues; longer for low-severity. The advisory thread tracks progress.
 - **Disclosure**: coordinated with the reporter; default 90-day window from acknowledgement before public disclosure.
 
-This is a personal project with one maintainer; timelines are best-effort. If you need a faster response for a high-severity issue, say so in the report and I'll prioritize.
+findajob is maintained by one maintainer and security is a top priority (see [`docs/status.md`](docs/status.md)); timelines are best-effort. If you need a faster response for a high-severity issue, say so in the report and I'll prioritize.
 
 ## Scope
 

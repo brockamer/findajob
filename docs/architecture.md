@@ -391,5 +391,5 @@ an append-only audit log means the question "why is this job in this state?"
 always has an answer on disk. Combined with the local materials viewer — which
 removes the last external dependency, cloud file sync — the whole system stays
 inspectable end to end by one person reading a SQLite file and a folder tree.
-For a project meant to be self-hosted and forked, that inspectability *is* a
-feature.
+Priorities are set by maintainer-run instances, and self-hosters get the same
+code; for both, that inspectability *is* a feature.
