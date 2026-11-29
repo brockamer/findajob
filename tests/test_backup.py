@@ -77,6 +77,11 @@ class TestShouldExclude:
     def test_excludes_bak(self) -> None:
         assert _should_exclude("data/something.bak") is True
 
+    def test_excludes_restore_work_dirs(self) -> None:
+        """A restore's rollback dir holds copies of the secret files."""
+        assert _should_exclude("data/.restore-rollback-20260101T000000Z/data/.env") is True
+        assert _should_exclude("data/.restore-staging-20260101T000000Z/config/gmail.json") is True
+
     def test_allows_normal_files(self) -> None:
         assert _should_exclude("data/.env") is False
         assert _should_exclude("config/prefilter_rules.yaml") is False

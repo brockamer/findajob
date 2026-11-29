@@ -27,6 +27,13 @@ To restore onto an already-onboarded instance: navigate directly to
 `/onboarding/restore/`. The app will ask you to confirm the overwrite. The
 instance keeps its own API keys and sign-in.
 
+Limits: the restore page refuses a tarball larger than 512 MB once it has been
+received, and an archive that unpacks to more than 8 GiB of files or holds more
+than 200,000 entries. A backup holds only files and directories, so an archive
+with any other kind of entry is refused too. Refusals happen before anything is
+changed. Only one restore runs at a time. While it runs, the rest of the web UI
+keeps answering.
+
 ---
 
 ## Credentials are not in a backup
