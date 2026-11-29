@@ -21,6 +21,7 @@ import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -105,6 +106,28 @@ def _is_allowlisted(path: str) -> bool:
     if path in _ALLOWLIST_EXACT:
         return True
     return any(path.startswith(p) for p in _ALLOWLIST_PREFIXES)
+
+
+def refresh_auth_from_state(state: Any, base_root: Path) -> None:
+    """Re-read the pair after something replaced ``data/.env`` in a running process.
+
+    Called at the end of a successful restore. A complete pair (resolved as at
+    start-up) is enforced at once and any setup token is cleared. An unreadable
+    ``data/.env`` with no pair in force turns on the 503 state. A gate that is
+    already on is never turned off here; the next start applies the file as it is.
+    """
+    pair = resolve_auth_pair(base_root)
+    if pair.complete:
+        state.auth_user = pair.user
+        state.auth_pass = pair.password
+        state.setup_token = ""
+        state.auth_unavailable = False
+        logger.info("basic auth: ENABLED (pair re-read from %s)", pair.source)
+        return
+    if pair.env_file_unreadable and not (getattr(state, "auth_user", "") and getattr(state, "auth_pass", "")):
+        state.setup_token = ""
+        state.auth_unavailable = True
+        logger.error("basic auth: %s could not be read; refusing requests with 503", base_root / "data" / ".env")
 
 
 def install_basic_auth(

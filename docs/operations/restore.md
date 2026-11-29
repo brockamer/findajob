@@ -71,6 +71,10 @@ Restore never removes these files from the target instance. When the tarball
 does not contain one, the target's own copy stays in place. Restore also clears
 any API keys stored in the restored database.
 
+If the tarball does carry a `data/.env` with a complete `FINDAJOB_AUTH_USER` /
+`FINDAJOB_AUTH_PASS` pair, the instance enforces that pair as soon as the
+restore finishes. A restore never turns off a sign-in that is already on.
+
 What to do after a restore:
 
 - **Same instance, or one that is already set up:** nothing. Its keys and

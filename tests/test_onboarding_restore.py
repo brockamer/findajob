@@ -21,13 +21,13 @@ def _make_real_db_bytes() -> bytes:
         return Path(tmp.name).read_bytes()
 
 
-def _make_valid_tarball() -> bytes:
+def _make_valid_tarball(env: bytes = b"OPENROUTER_API_KEY=sk-test\n") -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         entries = {
             "state/data/pipeline.db": _make_real_db_bytes(),
             "state/data/.onboarding-complete": b"2026-05-24T00:00:00Z\n",
-            "state/data/.env": b"OPENROUTER_API_KEY=sk-test\n",
+            "state/data/.env": env,
             "state/config/prefilter_rules.yaml": b"rules: []\n",
         }
         for name, data in entries.items():
@@ -378,3 +378,37 @@ def test_overwrite_confirm_page_keeps_the_setup_token_field(onboarded_base: Path
     assert r.status_code == 409
     assert 'name="confirm_overwrite"' in r.text
     assert 'name="setup_token"' in r.text
+
+
+def _post_restore(client: TestClient, tarball: bytes, **kwargs: object) -> object:
+    return client.post(
+        "/onboarding/restore/upload",
+        files={"backup_tarball": ("backup.tar.gz", io.BytesIO(tarball), "application/gzip")},
+        follow_redirects=False,
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def test_pair_in_restored_env_file_is_enforced_at_once(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FINDAJOB_AUTH_USER", raising=False)
+    monkeypatch.delenv("FINDAJOB_AUTH_PASS", raising=False)
+    client = _client(fresh_base)
+    assert client.get("/board/dashboard").status_code != 401
+    tarball = _make_valid_tarball(b"FINDAJOB_AUTH_USER=restored\nFINDAJOB_AUTH_PASS=restored-pass-1\n")
+    r = _post_restore(client, tarball, data={"setup_token": _setup_token(client)})
+    assert r.status_code == 303  # type: ignore[attr-defined]
+    assert client.get("/board/dashboard").status_code == 401
+    assert client.get("/board/dashboard", auth=("restored", "wrong-pass-1")).status_code == 401
+    assert client.get("/board/dashboard", auth=("restored", "restored-pass-1")).status_code != 401
+    assert client.app.state.setup_token == ""  # type: ignore[attr-defined]
+
+
+def test_restore_without_a_pair_keeps_the_gate_in_force(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FINDAJOB_AUTH_USER", raising=False)
+    monkeypatch.delenv("FINDAJOB_AUTH_PASS", raising=False)
+    client = _client(fresh_base)
+    client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
+    client.app.state.auth_pass = "operator-pass-1"  # type: ignore[attr-defined]
+    r = _post_restore(client, _make_valid_tarball(), auth=("operator", "operator-pass-1"))
+    assert r.status_code == 303  # type: ignore[attr-defined]
+    assert client.get("/board/dashboard").status_code == 401
