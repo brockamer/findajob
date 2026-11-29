@@ -13,6 +13,11 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Security
 
 - **A new stack no longer sends notifications to a public ntfy topic before onboarding.** `data/.env.example`, which the install steps copy to `state/data/.env`, set `NTFY_TOPIC=your-ntfy-topic`, so until onboarding wrote the real topic every notification went to that topic on ntfy.sh, where anyone could read it. The template now ships the topic empty, and findajob treats the old placeholder value as no topic, so a stack seeded from the old template is covered too. With no topic, notifications appear only on `/notifications/`. Onboarding still writes your topic at Finalize. Nothing to change on upgrade.
+
+### Changed
+
+- **The Claude roles move to Opus 5.5 and Sonnet 5.5, which cost less** (#1123). The eight Opus roles (briefing, resume, cover letter, recruiter critique, outreach, interview prep, podcast script, voice-sample redaction) move from Opus 4.8 to Opus 5.5, $5/$25 → $4/$20 per million input/output tokens. The four Sonnet roles (onboarding interview, speculative role synthesis, study guide, flashcards) move from Sonnet 4.6 to Sonnet 5.5, $3/$15 → $2/$10. `config/model_pricing.yaml` has rows for both, and a test now fails if any shipped role's model has no pricing row. Sonnet 5.5 does not accept a temperature, so the study guide's `temperature: 0.3` no longer has an effect (the Opus roles already ran without one on 4.8). The cost figures in `docs/getting-started/cost.md` were measured on the old models and will read high until they are measured again. Nothing to change on upgrade: the entrypoint re-seeds the role files and the pricing table on every start.
+
 ### Documentation
 
 - **`SECURITY.md` matches the repository** (#1101). Supported versions list the four image tags the release process publishes. The scope names both model call paths (`openrouter.complete` and `llm.tts`) and the cross-site request check and restore gate. The dependency bullet describes what Dependabot does (alerts for `uv.lock`, version-update PRs for GitHub Actions only), and the disclosure history lists the two published advisories. **No `migration-required`.**
