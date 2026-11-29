@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Fixed
+
+- **One failing job source no longer stops the nightly triage.** If a source raises an error while it is set up or while it fetches, triage logs an `adapter_failed` event with the source name, the phase (`setup` or `fetch`) and the error, then continues with the other sources and scores what they returned. When a source fails while it fetches, the `jobs_fetched` event also lists it under `failed_adapters`. A `Retry-After` header that holds a date instead of a number of seconds no longer raises an error: every source reads the header through one shared parser. Nothing to change on upgrade.
+
 ### Security
 
 - **The Gemini API key is sent in a request header, not the URL.** Podcast audio generation used to put `GEMINI_API_KEY` in the request URL's query string, where a proxy or access log could record it. The key now goes in the `x-goog-api-key` header, and the URL carries no key. Nothing to change on upgrade.
