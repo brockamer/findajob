@@ -83,7 +83,11 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
         if b":" not in decoded:
             return False
         user, _, pw = decoded.partition(b":")
-        return hmac.compare_digest(user, expected_user) and hmac.compare_digest(pw, expected_pw)
+        # Constant time over both fields: run both comparisons, combine without
+        # short-circuit.
+        user_ok = hmac.compare_digest(user, expected_user)
+        pw_ok = hmac.compare_digest(pw, expected_pw)
+        return user_ok & pw_ok
 
 
 def _is_allowlisted(path: str) -> bool:

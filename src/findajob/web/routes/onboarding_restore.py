@@ -64,7 +64,8 @@ async def post_restore(
     if not _auth_active(request):
         expected_token = getattr(request.app.state, "setup_token", "")
         submitted = setup_token.strip()
-        if not expected_token or not hmac.compare_digest(submitted, expected_token):
+        # Compare as bytes: compare_digest raises TypeError on non-ASCII str.
+        if not expected_token or not hmac.compare_digest(submitted.encode(), expected_token.encode()):
             return templates.TemplateResponse(
                 request=request,
                 name="onboarding/restore.html",

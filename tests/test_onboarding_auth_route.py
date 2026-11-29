@@ -313,3 +313,36 @@ def test_partial_config_still_requires_setup_token(base_root: Path, monkeypatch:
     assert r.status_code == 400
     assert "Setup token" in r.text
     assert not is_auth_configured(base_root)
+
+
+def test_auth_non_ascii_setup_token_is_rejected_not_500(client: TestClient, base_root: Path) -> None:
+    """A wrong token with non-ASCII characters gets the normal error, not a crash."""
+    r = client.post(
+        "/onboarding/auth",
+        data={
+            "setup_token": "tökén-ünïcødé",
+            "auth_username": "user",
+            "auth_password": "password123",
+            "auth_password_confirm": "password123",
+        },
+    )
+    assert r.status_code == 400
+    assert "setup token" in r.text.lower()
+    assert not (base_root / "data" / ".env").exists()
+
+
+def test_auth_username_with_colon_returns_error(client: TestClient, base_root: Path) -> None:
+    """HTTP Basic Auth splits user:password at the first colon, so a username
+    with a colon could never log in. The form refuses it before writing."""
+    r = client.post(
+        "/onboarding/auth",
+        data={
+            "setup_token": _setup_token(client),
+            "auth_username": "team:ops",
+            "auth_password": "password123",
+            "auth_password_confirm": "password123",
+        },
+    )
+    assert r.status_code == 400
+    assert "colon" in r.text
+    assert not (base_root / "data" / ".env").exists()

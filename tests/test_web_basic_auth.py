@@ -215,3 +215,35 @@ def test_basic_with_no_colon_returns_401(auth_client: TestClient) -> None:
     raw = base64.b64encode(b"nocolonhere").decode("ascii")
     r = auth_client.get("/", headers={"Authorization": f"Basic {raw}"}, follow_redirects=False)
     assert r.status_code == 401
+
+
+def test_credential_check_compares_password_even_when_username_is_wrong(
+    auth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both comparisons always run, on bytes."""
+    import hmac as _hmac
+
+    from findajob.web import auth as auth_mod
+
+    calls: list[tuple[bytes, bytes]] = []
+    real = _hmac.compare_digest
+
+    def spy(a, b):  # type: ignore[no-untyped-def]
+        calls.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(auth_mod.hmac, "compare_digest", spy)
+    r = auth_client.get(
+        "/", headers={"Authorization": _basic("wrong-user", "s3cret-token-xyz")}, follow_redirects=False
+    )
+    assert r.status_code == 401
+    assert len(calls) == 2
+    assert all(isinstance(a, bytes) and isinstance(b, bytes) for a, b in calls)
+
+
+def test_non_ascii_credentials_return_401(auth_client: TestClient) -> None:
+    raw = "tëster:pässwörd".encode()
+    r = auth_client.get(
+        "/", headers={"Authorization": "Basic " + base64.b64encode(raw).decode("ascii")}, follow_redirects=False
+    )
+    assert r.status_code == 401

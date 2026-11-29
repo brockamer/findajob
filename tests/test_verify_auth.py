@@ -199,3 +199,11 @@ def test_probe_url_is_resolved_after_load_env(creds_set: None, monkeypatch: pyte
     )
     assert verify_auth.main() == 0
     assert seen == ["http://127.0.0.1:8081/board/dashboard"] * 2
+
+
+def test_returns_4_without_probing_when_username_has_colon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Basic Auth cannot carry a colon in the username, so no login can work."""
+    monkeypatch.setenv("FINDAJOB_AUTH_USER", "team:ops")
+    monkeypatch.setenv("FINDAJOB_AUTH_PASS", "s3cret")
+    with patch.object(verify_auth, "_probe", side_effect=AssertionError("must not probe")):
+        assert verify_auth.main() == 4
