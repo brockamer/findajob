@@ -85,10 +85,9 @@ rotating keys later (see "Rotating an API key" further down).
 # Seed state/data/.env from the documented template:
 curl -fsSL -o state/data/.env https://raw.githubusercontent.com/brockamer/findajob/main/data/.env.example
 chmod 600 state/data/.env
-# Clear the template's placeholder notification topic, so nothing is sent to a
-# public ntfy topic before onboarding sets yours:
-sed -i 's/^NTFY_TOPIC=.*/NTFY_TOPIC=/' state/data/.env
 ```
+
+The template leaves `NTFY_TOPIC` empty. Until onboarding sets your topic, notifications appear only on `/notifications/`; nothing is sent to ntfy.
 
 Other files under `state/`:
 
@@ -267,8 +266,8 @@ docker compose exec scheduler python3 /app/scripts/notify.py health-check
 ```
 
 The onboarding injector sets `NTFY_TOPIC` in `state/data/.env` from your
-interview emission. Until it does, the topic is empty (step 3 cleared the
-template's placeholder) and notifications appear only on `/notifications/`.
+interview emission. Until it does, the topic is empty and notifications
+appear only on `/notifications/`.
 
 ## Driving the pipeline
 

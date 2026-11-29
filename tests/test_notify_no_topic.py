@@ -115,3 +115,49 @@ def test_send_with_topic_still_posts(no_topic, monkeypatch):
     assert seen == ["https://ntfy.sh/my-private-topic-123"]
     assert _rows(db)[0]["delivery_status"] == "sent"
     assert events == []
+
+
+# ── #1328: the template placeholder is never a real topic ─────────────────────
+
+
+def test_template_placeholder_topic_is_treated_as_unset(no_topic, monkeypatch: pytest.MonkeyPatch):
+    """A stack seeded from the old template holds ``NTFY_TOPIC=your-ntfy-topic``: send nothing."""
+    db, events, calls = no_topic
+    monkeypatch.setattr(ntfy, "load_env", lambda: {"NTFY_TOPIC": "your-ntfy-topic"})
+    ntfy._runtime.cache_clear()
+
+    ntfy.send("Job at Acme", "/prep/acme", kind="prep_briefing_ready")
+
+    assert calls == []
+    assert [r["delivery_status"] for r in _rows(db)] == ["in_app_only"]
+    assert [name for name, _ in events] == ["ntfy_unconfigured"]
+
+
+def test_a_real_topic_is_kept(no_topic, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(ntfy, "load_env", lambda: {"NTFY_TOPIC": "findajob-abc123"})
+    ntfy._runtime.cache_clear()
+    assert ntfy._runtime()["ntfy_topic"] == "findajob-abc123"
+
+
+def test_env_template_ships_no_topic():
+    """data/.env.example seeds every new stack, so its topic must be empty."""
+    template = Path(__file__).resolve().parent.parent / "data" / ".env.example"
+    lines = [line for line in template.read_text().splitlines() if line.startswith("NTFY_TOPIC=")]
+    assert lines == ["NTFY_TOPIC="]
+
+
+def test_onboarding_fills_the_empty_template_topic():
+    """Finalize still writes the user's topic into the now-empty template line."""
+    from findajob.onboarding.injector import merge_env_content
+
+    template = (Path(__file__).resolve().parent.parent / "data" / ".env.example").read_text()
+    merged = merge_env_content(template, template, {"NTFY_TOPIC": "findajob-abc123"})
+    assert [line for line in merged.splitlines() if line.startswith("NTFY_TOPIC=")] == ["NTFY_TOPIC=findajob-abc123"]
+
+
+@pytest.mark.parametrize("placeholder", ["your-ntfy-topic", "your-topic-name"])
+def test_placeholder_from_the_container_environment_is_unset(no_topic, monkeypatch: pytest.MonkeyPatch, placeholder):
+    """Compose's env_file puts data/.env into the environment, so the placeholder can arrive there alone."""
+    monkeypatch.setenv("NTFY_TOPIC", placeholder)
+    ntfy._runtime.cache_clear()
+    assert ntfy._runtime()["ntfy_topic"] == ""
