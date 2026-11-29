@@ -13,6 +13,7 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 ### Security
 
 - **The Gemini API key is sent in a request header, not the URL.** Podcast audio generation used to put `GEMINI_API_KEY` in the request URL's query string, where a proxy or access log could record it. The key now goes in the `x-goog-api-key` header, and the URL carries no key. Nothing to change on upgrade.
+- **Notifications are sent over HTTP from Python, not by running `curl`.** The ntfy push now uses `requests` with a 10-second timeout. Control characters in the title, priority and tags become spaces, so a job title with a line break in it still arrives as one title, and non-ASCII titles are sent as UTF-8. The message body is sent exactly as written. A reply from the ntfy server outside 2xx now marks the notification "ntfy delivery failed" on `/notifications/`; before, `curl` reported success for any HTTP status. The unused `quick_notify()` helper is removed. Nothing to change on upgrade.
 
 ## [0.38.1] — 2026-11-29
 

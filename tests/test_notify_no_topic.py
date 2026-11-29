@@ -10,7 +10,6 @@ process.
 from __future__ import annotations
 
 import sqlite3
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -55,11 +54,11 @@ def no_topic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(ntfy, "log_event", lambda name, **kw: events.append((name, kw)), raising=False)
     calls: list[tuple] = []
 
-    def _fail_run(*a, **kw):
-        calls.append(a)
+    def _fail_post(url, **kw):
+        calls.append((url,))
         raise AssertionError("no HTTP request may be made when NTFY_TOPIC is unset")
 
-    monkeypatch.setattr(subprocess, "run", _fail_run)
+    monkeypatch.setattr(ntfy, "_post", _fail_post)
     yield db, events, calls
     ntfy._runtime.cache_clear()
 
@@ -106,15 +105,13 @@ def test_send_with_topic_still_posts(no_topic, monkeypatch):
     db, events, _calls = no_topic
     monkeypatch.setenv("NTFY_TOPIC", "my-private-topic-123")
     ntfy._runtime.cache_clear()
-    seen: list[list[str]] = []
+    seen: list[str] = []
 
-    class _Result:
-        returncode = 0
-        stderr = b""
+    class _Resp:
+        status_code = 200
 
-    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: seen.append(argv) or _Result())
+    monkeypatch.setattr(ntfy, "_post", lambda url, **kw: seen.append(url) or _Resp())
     ntfy.send("t", "b")
-    assert len(seen) == 1
-    assert "https://ntfy.sh/my-private-topic-123" in seen[0]
+    assert seen == ["https://ntfy.sh/my-private-topic-123"]
     assert _rows(db)[0]["delivery_status"] == "sent"
     assert events == []

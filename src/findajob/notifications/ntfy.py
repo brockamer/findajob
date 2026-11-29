@@ -1,10 +1,6 @@
 """Shared infrastructure for the notification suite.
 
 - `send()` — persist to `notifications` table, then POST to ntfy.sh
-- `quick_notify()` — fire-and-forget ntfy push; no DB persistence,
-  dual-source topic lookup. Used by background scripts (triage, prep,
-  interview) where the audit trail is pipeline.jsonl, not the
-  notifications table.
 - `_persist_notification()` — DB write that survives ntfy outages
 - `db_connect()` — pipeline DB connection
 - `recent_log_events()` — pipeline.jsonl tail
@@ -20,9 +16,11 @@ import time.
 import functools
 import json
 import os
+import re
 import sqlite3
-import subprocess
 from datetime import UTC, datetime, timedelta
+
+import requests
 
 from findajob.audit import log_event
 from findajob.db import connect
@@ -30,6 +28,12 @@ from findajob.paths import BASE, load_env
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 LOG_PATH = f"{BASE}/logs/pipeline.jsonl"
+
+NTFY_TIMEOUT_S = 10
+
+# C0 and C1 control characters, DEL included. A header value must hold none:
+# a line break in a title would start a new header line.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 # Set once `send()` has logged `ntfy_unconfigured`, so a run with no topic
 # logs the event a single time rather than once per notification.
@@ -59,6 +63,21 @@ def _runtime() -> dict[str, str]:
 
 def _ntfy_url() -> str:
     return f"https://ntfy.sh/{_runtime()['ntfy_topic']}"
+
+
+def _header_value(value: str) -> bytes:
+    """Return ``value`` as one safe header line, UTF-8 encoded.
+
+    Control characters become spaces and the ends are trimmed, so a title
+    with a line break still sends one header. Bytes, not ``str``: requests
+    sends a ``str`` header as Latin-1, which garbles or rejects non-ASCII.
+    """
+    return _CONTROL_CHARS.sub(" ", value).strip().encode("utf-8")
+
+
+def _post(url: str, *, body: bytes, headers: dict[str, bytes]) -> requests.Response:
+    """POST one notification to ntfy. The single network call in this module."""
+    return requests.post(url, data=body, headers=headers, timeout=NTFY_TIMEOUT_S)
 
 
 # Closed-set kind taxonomy (#440). Adding a new kind = update this tuple AND
@@ -127,9 +146,9 @@ def send(title, body, priority="default", tags=None, kind="send_raw", cta_url=No
 
     The DB row is the source of truth for the in-app notification dashboard
     (#440). We insert FIRST so the audit trail captures even ntfy outages,
-    then attempt delivery. If ntfy.sh fails (network, 5xx), the row stays
-    with `delivery_status='failed'` and `delivery_error` populated — never
-    deleted. Returns the row id (or None if persistence itself failed).
+    then attempt delivery. If ntfy.sh fails (a network error or any
+    non-2xx response), the row stays with `delivery_status='failed'` and
+    `delivery_error` populated — never deleted. Returns the row id (or None if persistence itself failed).
 
     `kind` must be one of NOTIFICATION_KINDS; ValueError on unknown kind.
 
@@ -154,36 +173,28 @@ def send(title, body, priority="default", tags=None, kind="send_raw", cta_url=No
             delivery_error=None,
             cta_url=cta_url,
         )
-    headers = [
-        "-H",
-        f"Title: {title}",
-        "-H",
-        f"Priority: {priority}",
-    ]
+    headers = {
+        "Content-Type": b"text/plain; charset=utf-8",
+        "Title": _header_value(title),
+        "Priority": _header_value(priority),
+    }
     if tags:
-        headers += ["-H", f"Tags: {tags}"]
-    result = subprocess.run(
-        [
-            "curl",
-            "-s",
-            "-X",
-            "POST",
-            _ntfy_url(),
-            "-H",
-            "Content-Type: text/plain; charset=utf-8",
-            *headers,
-            "-d",
-            body,
-        ],
-        check=False,
-        capture_output=True,
-    )
-    if result.returncode == 0:
-        delivery_status = "sent"
-        delivery_error = None
-    else:
+        headers["Tags"] = _header_value(tags)
+    delivery_error: str | None
+    try:
+        resp = _post(_ntfy_url(), body=body.encode("utf-8"), headers=headers)
+    except requests.RequestException as exc:
+        # The class name only: requests' message text holds the URL, and the
+        # URL holds the topic.
         delivery_status = "failed"
-        delivery_error = (result.stderr or b"").decode("utf-8", errors="replace")[:500] or "curl exited non-zero"
+        delivery_error = f"ntfy request failed: {type(exc).__name__}"
+    else:
+        if 200 <= resp.status_code < 300:
+            delivery_status = "sent"
+            delivery_error = None
+        else:
+            delivery_status = "failed"
+            delivery_error = f"ntfy returned HTTP {resp.status_code}"
     return _persist_notification(
         kind=kind,
         title=title,
@@ -223,54 +234,3 @@ def recent_log_events(hours: int = 25) -> list[dict]:
     except FileNotFoundError:
         pass
     return events
-
-
-def quick_notify(message: str) -> None:
-    """Fire-and-forget ntfy push for background scripts.
-
-    Used by `findajob.{triage,prep,interview}.orchestrator` to surface
-    pipeline events (completion, failure, abort) to the operator's
-    phone. Distinct from `send()`:
-
-    - **Dual-source topic lookup.** Reads ``config/ntfy_topic.txt``
-      first, falling back to ``data/.env``'s ``NTFY_TOPIC``. The legacy
-      ntfy_topic.txt path predates the .env convention; both are still
-      supported on existing stacks.
-    - **No DB persistence.** Skips the `notifications` table write.
-      Background scripts have their own structured audit trail in
-      `pipeline.jsonl` via ``log_event``; the in-app notification
-      dashboard is a separate concern (and on a brand-new stack the
-      table may not exist yet).
-    - **Silent failure.** Both topic-load paths and the curl shell-out
-      swallow exceptions — alerts are best-effort.
-
-    Consolidates the byte-equivalent copies that lived in each of the
-    three orchestrators after the M3 import-only extractions (#537).
-    """
-    topic = None
-    try:
-        with open(f"{BASE}/config/ntfy_topic.txt") as f:
-            topic = f.read().strip()
-    except FileNotFoundError:
-        pass
-    if not topic:
-        # Fall back to data/.env NTFY_TOPIC
-        try:
-            with open(f"{BASE}/data/.env") as f:
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("NTFY_TOPIC") and "=" in line:
-                        topic = line.split("=", 1)[1].strip().strip("'\"")
-                        break
-        except Exception:
-            pass
-    if not topic:
-        return
-    try:
-        subprocess.run(
-            ["curl", "-s", "-d", message, f"https://ntfy.sh/{topic}"],
-            capture_output=True,
-            timeout=10,
-        )
-    except Exception:
-        pass

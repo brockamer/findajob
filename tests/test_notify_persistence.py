@@ -7,10 +7,10 @@ Post-#537: notification logic lives in `findajob.notifications.*`; the
 from __future__ import annotations
 
 import sqlite3
-import subprocess
 from pathlib import Path
 
 import pytest
+import requests
 
 from findajob.notifications import ntfy
 
@@ -51,6 +51,11 @@ def notify(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ntfy._runtime.cache_clear()
 
 
+class _Resp:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+
 def _read_rows(db_path) -> list[sqlite3.Row]:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -62,11 +67,7 @@ def _read_rows(db_path) -> list[sqlite3.Row]:
 def test_send_persists_row_with_kind(notify, monkeypatch):
     """A successful ntfy POST persists a row tagged with kind + status='sent'."""
 
-    class _Result:
-        returncode = 0
-        stderr = b""
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Result())
+    monkeypatch.setattr(ntfy, "_post", lambda url, **kw: _Resp(200))
 
     notify.send("hello", "world", priority="low", tags="bell", kind="daily_stats")
 
@@ -85,11 +86,10 @@ def test_send_persists_row_with_kind(notify, monkeypatch):
 def test_send_persists_row_when_ntfy_fails(notify, monkeypatch):
     """ntfy.sh outage MUST NOT delete the audit row — it flips delivery_status."""
 
-    class _Result:
-        returncode = 7  # curl: failed to connect
-        stderr = b"curl: (7) Failed to connect to ntfy.sh"
+    def _refused(url, **kw):
+        raise requests.ConnectionError(f"Max retries exceeded with url: {url}")
 
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Result())
+    monkeypatch.setattr(ntfy, "_post", _refused)
 
     notify.send("alert", "the thing happened", kind="health_check")
 
@@ -97,16 +97,25 @@ def test_send_persists_row_when_ntfy_fails(notify, monkeypatch):
     assert len(rows) == 1
     r = rows[0]
     assert r["delivery_status"] == "failed"
-    assert r["delivery_error"] is not None
-    assert "Failed to connect" in r["delivery_error"]
+    assert r["delivery_error"] == "ntfy request failed: ConnectionError"
+    # requests' message holds the URL; the stored error must not carry the topic.
+    assert "test-topic" not in r["delivery_error"]
+
+
+@pytest.mark.parametrize("status", [400, 429, 500, 503])
+def test_send_marks_non_2xx_response_failed(notify, monkeypatch, status):
+    """A reply outside 2xx is a failed delivery, not a sent one."""
+    monkeypatch.setattr(ntfy, "_post", lambda url, **kw: _Resp(status))
+
+    notify.send("alert", "body", kind="health_check")
+
+    r = _read_rows(notify.DB_PATH)[0]
+    assert r["delivery_status"] == "failed"
+    assert r["delivery_error"] == f"ntfy returned HTTP {status}"
 
 
 def test_send_default_kind_is_send_raw(notify, monkeypatch):
-    class _Result:
-        returncode = 0
-        stderr = b""
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Result())
+    monkeypatch.setattr(ntfy, "_post", lambda url, **kw: _Resp(200))
 
     notify.send("title", "body")
 
@@ -115,11 +124,7 @@ def test_send_default_kind_is_send_raw(notify, monkeypatch):
 
 
 def test_send_returns_row_id(notify, monkeypatch):
-    class _Result:
-        returncode = 0
-        stderr = b""
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Result())
+    monkeypatch.setattr(ntfy, "_post", lambda url, **kw: _Resp(200))
 
     rid1 = notify.send("a", "b", kind="daily_stats")
     rid2 = notify.send("c", "d", kind="health_check")
@@ -134,11 +139,7 @@ def test_send_does_not_crash_when_table_missing(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ntfy, "DB_PATH", str(db))
 
-    class _Result:
-        returncode = 0
-        stderr = b""
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Result())
+    monkeypatch.setattr(ntfy, "_post", lambda url, **kw: _Resp(200))
 
     rid = ntfy.send("title", "body", kind="daily_stats")
     assert rid is None  # silent skip, no exception
@@ -174,11 +175,7 @@ def test_taxonomy_constant_includes_known_kinds(notify):
 def test_send_rejects_unknown_kind(notify, monkeypatch):
     """send() raises ValueError on unregistered kind."""
 
-    class _Result:
-        returncode = 0
-        stderr = b""
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _Result())
+    monkeypatch.setattr(ntfy, "_post", lambda url, **kw: _Resp(200))
 
     with pytest.raises(ValueError, match="Unknown notification kind"):
         notify.send("title", "body", kind="bogus_kind")
