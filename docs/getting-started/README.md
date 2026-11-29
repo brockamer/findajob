@@ -6,25 +6,27 @@ Allow ~2 hours end-to-end: ~20 minutes setup (install + API key signups), a 60�
 
 ---
 
-## 1. Install — pick a path
+## 1. Install → [`install-docker.md`](../operations/install-docker.md)
 
-Three docs cover the same Fly or Docker install at different paces. Both Fly options reach the same place; pick the runbook style that matches your comfort level.
-
-- **[`start-here-fly.md`](start-here-fly.md)** — **start here if you're not comfortable with the command line.** Step-by-step Fly.io install paced for first-timers, with screenshots at every UI decision point and "what to do if this didn't work" branches inline. Recommended for most non-engineers. ~$3–5/mo Fly hosting + LLM API spend.
-- **[`install-fly.md`](install-fly.md)** — denser, reference-style runbook for the same browser-based Fly "Launch an App" install (no terminal). ~20 minutes from Fly sign-in to the first onboarding screen. Same ~$3–5/mo cost. One Fly app per person; no server to operate.
-- **[`install-docker.md`](../operations/install-docker.md)** — have a Linux server? Self-host with docker-compose. Free if you already have the box; more knobs, more responsibility.
-
-Prerequisites for each path are listed at the top of its respective runbook. Both Fly paths need a Fly.io account with billing enabled; Docker needs a Linux host running Docker 24+ with Compose v2. All three need an OpenRouter API key (and optionally a RapidAPI key + ntfy topic) — picked up inside the runbook.
+findajob runs as one Docker container on a Linux host you operate (Docker 24+ with Compose v2). The guide covers the stack directory, the compose template and `.env`, first start and sign-in. You also need an OpenRouter API key (and optionally a RapidAPI key and an ntfy topic); [`api-keys.md`](api-keys.md) walks through the sign-ups.
 
 ## 2. Configure → in-app interview (or manual)
 
 After the container is up, open `http://<your-host>:${FINDAJOB_MATERIALS_PORT}/` in a browser. A fresh stack 307s straight into `/onboarding/` — no need to know to navigate via Tools → Onboarding.
 
-The page presents three steps, plus a Gmail-config gate on the way to the dashboard:
+The page presents three numbered steps. Between the interview and the last step come a few short setup pages:
 
 **Step 1 — API keys.** Collects your OpenRouter (required) and RapidAPI (optional, for LinkedIn / Indeed search) keys. The sign-up walkthrough is at [`api-keys.md`](api-keys.md). Keys are stored in your instance's `data/.env`. The findajob project never receives them: the code has no telemetry and no phone-home. Whoever runs the instance can read them. If someone else runs yours, or you run one for someone else, see [Data handling for operator-run instances](../operations/data-handling.md).
 
-**Step 2 — Run the interview.** Once Step 1 is saved, a "Start interview" button enables. Clicking it opens a chat surface inside findajob where you have a structured 60–90 minute conversation with an LLM (Claude Sonnet 4.6, billed against your own OpenRouter key). Server-side persistent: close the tab anytime and the index page surfaces a "Resume your interview" affordance. When the LLM finishes emitting your config blocks, a green Finalize button appears — click it and findajob writes your files, runs initial company discovery, and hands off to the Gmail-config gate.
+**Step 2 — Run the interview.** Once Step 1 is saved, a "Start interview" button enables. Clicking it opens a chat surface inside findajob where you have a structured 60–90 minute conversation with an LLM (Claude Sonnet 4.6, billed against your own OpenRouter key). Server-side persistent: close the tab anytime and the index page surfaces a "Resume your interview" affordance. When the LLM finishes emitting your config blocks, a green Finalize button appears — click it and findajob writes your files, runs initial company discovery, and moves on to the setup pages below.
+
+**Feed check.** findajob checks that each job-board feed your interview listed is reachable and lists the ones it could not verify. It never blocks you: Continue is always there.
+
+**Timezone.** Confirm the timezone that daily runs and displayed times use. You can change it later at `/settings/timezone/`.
+
+**Spend ceiling.** Set a monthly limit on LLM spend, or skip. See [`cost.md`](cost.md#capping-the-spend).
+
+**Feed setup (only when needed).** If an active feed needs its own API key, a walkthrough page collects it before you continue.
 
 **Gmail-config gate (optional).** Configure IMAP credentials so findajob can ingest LinkedIn / Indeed / etc. job-alert emails directly, plus auto-detect ATS rejection emails (#362). Save to advance (Save runs the connection test), or Skip if you don't want Gmail ingestion — it's always opt-out. See [`gmail.md`](gmail.md) for the 2FA + app-password walkthrough.
 
@@ -40,19 +42,11 @@ Once onboarding is done, the web UI unlocks `/board/`, `/materials/`, and `/conf
 
 Run the health check against your running stack.
 
-**If you deployed to Fly.io:**
-
-```bash
-fly ssh console --app findajob-<your-handle> --command "/app/.venv/bin/python3 /app/scripts/notify.py health-check"
-```
-
-**If you deployed via Docker Compose:**
-
 ```bash
 docker compose exec scheduler /app/scripts/notify.py health-check
 ```
 
-**Expected:** no output (silent = healthy), or a list of `WARN` / `ERROR` lines pointing at what's not wired yet. Each alert is documented in [`../troubleshooting.md`](../troubleshooting.md). A freshly-started container with no triage run yet will fire `WARN: pipeline_complete not seen in last 25h` — that's normal; it clears after the first scheduled triage at 00:00 in the stack's configured `TZ` (default `America/New_York` on Fly per [`install-fly.md` §6](install-fly.md#6-verify-and-wait-for-first-triage); editable via the `TZ` env var on Docker).
+**Expected:** no output (silent = healthy), or a list of `WARN` / `ERROR` lines pointing at what's not wired yet. Each alert is documented in [`../troubleshooting.md`](../troubleshooting.md). A freshly-started container with no triage run yet will fire `WARN: pipeline_complete not seen in last 25h` — that's normal; it clears after the first scheduled triage at 00:00 in the stack's timezone. Until onboarding saves your pick, that is the compose `TZ` default; after that, the timezone you set at `/settings/timezone/` wins on every start.
 
 ## 4. Gmail job-alert ingestion (optional) → [`gmail.md`](gmail.md)
 

@@ -2,7 +2,7 @@
 
 **Self-hosted job search infrastructure: AI triages thousands of listings down to a handful, generates tailored materials for the ones worth applying to, and learns from every rejection.**
 
-> **Notice (October 2026).** findajob is in a top-to-bottom audit. Until the audit completes, documentation and behaviour may change or break between releases. Issues and pull requests are still welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Under heavy active development (updated 2026-11-29).** Expect frequent changes, including to behaviour and documentation. Pin your install to a release tag, read the release notes before upgrading, and see [`docs/status.md`](docs/status.md) for where things stand. Issues and pull requests are still welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The modern job search grinds people down — hundreds of listings per day, most irrelevant; the same cover letter rewritten at midnight; black-hole rejections that tell you nothing about whether you targeted wrong, wrote wrong, or got unlucky. findajob absorbs the triage, the tailoring, and the tracking so your attention goes to the few applications actually worth sending.
 
@@ -57,16 +57,15 @@ Real per-call rates from the operator's instance (last 30 days):
 | Per fully-prepped job | ~$1.10 |
 | Per interview-prep run | ~$0.30 |
 
-**Most people: ~$20–50/month in AI spend**, plus ~$5/month if you host on Fly.io. Full breakdown across usage levels: [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
+**Most people: ~$20–50/month in AI spend.** Full breakdown across usage levels: [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
 
 ---
 
 ## Quick start
 
 - **Self-host with Docker** — the path the maintainer runs and verifies. Runs on a box you operate, with no hosting cost beyond the machine. You handle backups, TLS, and updates. **→ [Docker install guide](docs/operations/install-docker.md)**
-- **Fly.io** — runs under your own Fly account, about $5/month. The maintainer does not verify this on-ramp, and its documentation is being retired ([#1092](https://github.com/brockamer/findajob/issues/1092)). **→ [Fly guide](docs/getting-started/start-here-fly.md)**
 
-Both paths run the same image and reach the same dashboard. Once it's live, a one-time onboarding interview — a roughly hour-long chat inside the app about your background and target role — teaches findajob who you are. The next morning's triage then delivers your first scored shortlist.
+Once it's live, a one-time onboarding interview — a roughly hour-long chat inside the app about your background and target role — teaches findajob who you are. The next morning's triage then delivers your first scored shortlist.
 
 ---
 
