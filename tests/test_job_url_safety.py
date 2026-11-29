@@ -6,6 +6,7 @@ server-side JD fetch, manual ingest, and the prep orchestrator's short-JD path.
 
 from __future__ import annotations
 
+import socket
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -13,6 +14,8 @@ from pathlib import Path
 import pytest
 
 from findajob import urlcheck
+
+_REAL_GETADDRINFO = socket.getaddrinfo  # saved before any test fakes DNS
 
 # ── urlcheck ──
 
@@ -554,3 +557,173 @@ def test_prep_main_reads_option_like_fields_as_data(monkeypatch) -> None:
     orch.main()
 
     assert seen == [("a", ("-Acme", "--help", "https://example.com/j", "j1"))]
+
+
+# ── Pinned fetch over real TLS (loopback) ──
+
+
+@pytest.fixture()
+def tls_server(tmp_path, monkeypatch):
+    """A loopback HTTPS server with a self-signed cert for two job hosts.
+
+    ``/start`` redirects to the second host; ``/final`` returns a page. The
+    fetch trusts the cert through ``REQUESTS_CA_BUNDLE``. Each request's SNI
+    and ``Host`` header are recorded.
+    """
+    import datetime
+    import http.server
+    import ssl
+    import threading
+
+    pytest.importorskip("cryptography")
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    names = ["jobs.example.com", "next.example.com"]
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in names]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "cert.pem"
+    key_path = tmp_path / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+
+    seen: dict[str, list[str]] = {"sni": [], "host": []}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen["host"].append(self.headers.get("Host", ""))
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", f"https://next.example.com:{port}/final")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = b"<p>Final job text</p>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert_path, key_path)
+    ctx.sni_callback = lambda sock, name, c: seen["sni"].append(name or "")
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    # The dial resolves the IP literal; give it the real resolver back.
+    monkeypatch.setattr(socket, "getaddrinfo", _REAL_GETADDRINFO)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(cert_path))
+    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    try:
+        yield port, seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _loopback_public_addresses(monkeypatch) -> list[str]:
+    """Let the loopback server stand in for a public host; record each check."""
+    checked: list[str] = []
+
+    def fake_public_addresses(url):
+        checked.append(url)
+        return ["127.0.0.1"]
+
+    monkeypatch.setattr("findajob.fetchers.public_addresses", fake_public_addresses)
+    return checked
+
+
+def test_pinned_tls_fetch_verifies_the_original_name_and_repins_each_hop(monkeypatch, tls_server, no_subprocess):
+    import urllib3.util.connection as u3conn
+
+    from findajob.fetchers import fetch_jd_http
+
+    port, seen = tls_server
+    checked = _loopback_public_addresses(monkeypatch)
+    real_create_connection = u3conn.create_connection
+    dialled: list[tuple[str, int]] = []
+
+    def recording_create_connection(address, *a, **k):
+        dialled.append(address)
+        return real_create_connection(address, *a, **k)
+
+    monkeypatch.setattr(u3conn, "create_connection", recording_create_connection)
+
+    out = fetch_jd_http(f"https://jobs.example.com:{port}/start")
+
+    assert "Final job text" in out
+    assert checked == [f"https://jobs.example.com:{port}/start", f"https://next.example.com:{port}/final"]
+    assert dialled == [("127.0.0.1", port), ("127.0.0.1", port)]
+    assert seen["sni"] == ["jobs.example.com", "next.example.com"]
+    assert seen["host"] == [f"jobs.example.com:{port}", f"next.example.com:{port}"]
+
+
+def test_pinned_tls_fetch_refuses_a_certificate_for_another_name(monkeypatch, tls_server, no_subprocess):
+    import requests
+
+    from findajob import fetchers
+
+    port, _seen = tls_server
+    with pytest.raises(requests.exceptions.SSLError):
+        fetchers._get_pinned(f"https://other.example.com:{port}/final", address="127.0.0.1", timeout=5)
+
+
+def test_pinned_tls_fetch_accepts_a_trailing_dot_host(monkeypatch, tls_server, no_subprocess):
+    from findajob import fetchers
+
+    port, seen = tls_server
+    resp = fetchers._get_pinned(f"https://jobs.example.com.:{port}/final", address="127.0.0.1", timeout=5)
+    assert resp.status_code == 200
+    assert seen["sni"] == ["jobs.example.com"]
+
+
+def test_pinned_adapter_gives_a_proxy_the_original_hostname() -> None:
+    from findajob.fetchers import _HostnameAdapter
+
+    manager = _HostnameAdapter("jobs.example.com").proxy_manager_for("http://127.0.0.1:9")
+    assert manager.connection_pool_kw["server_hostname"] == "jobs.example.com"
+    assert manager.connection_pool_kw["assert_hostname"] == "jobs.example.com"
+
+
+def test_fetch_jd_does_not_retry_a_certificate_failure_on_another_address(monkeypatch, no_subprocess) -> None:
+    import requests
+
+    from findajob.fetchers import fetch_jd_http
+
+    monkeypatch.setattr("findajob.fetchers.public_addresses", lambda url: ["93.184.216.34", "93.184.216.35"])
+    tried: list[str] = []
+
+    def fake_get_pinned(url, *, address, **kwargs):
+        tried.append(address)
+        raise requests.exceptions.SSLError("test: certificate verify failed")
+
+    monkeypatch.setattr("findajob.fetchers._get_pinned", fake_get_pinned)
+
+    out = fetch_jd_http("https://jobs.example.com/posting/1")
+
+    assert out.startswith("[ERROR fetching JD")
+    assert tried == ["93.184.216.34"]

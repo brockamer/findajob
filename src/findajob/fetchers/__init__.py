@@ -83,6 +83,8 @@ def _get_first_reachable(url: str, addresses: list[str]):
     for address in addresses:
         try:
             return _get_pinned(url, address=address, timeout=_JD_FETCH_TIMEOUT_SEC, allow_redirects=False, stream=True)
+        except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
+            raise  # a certificate or proxy failure is not fixed by another address
         except requests.exceptions.ConnectionError as e:
             last_error = e
     if last_error is None:
@@ -96,15 +98,18 @@ def _get_pinned(url: str, *, address: str, **kwargs):
     The request goes to the IP so nothing resolves the host a second time.
     The ``Host`` header, TLS SNI and the certificate hostname check all keep
     the URL's own host, so the server and certificate validation see the
-    original name. Certificate verification stays on.
+    original name. Certificate verification stays on. Behind an
+    ``HTTPS_PROXY`` the tunnel is opened to the IP, so a ``NO_PROXY`` entry
+    must name the address, not the host, to bypass the proxy.
     """
     import requests
 
     split = urlsplit(url)
-    host = (split.hostname or "").encode("idna").decode("ascii")
+    host = (split.hostname or "").rstrip(".").encode("idna").decode("ascii")
     ip_host = f"[{address}]" if ":" in address else address
     netloc = ip_host if split.port is None else f"{ip_host}:{split.port}"
-    host_header = host if split.port is None else f"{host}:{split.port}"
+    header_host = f"[{host}]" if ":" in host else host
+    host_header = header_host if split.port is None else f"{header_host}:{split.port}"
     pinned_url = urlunsplit((split.scheme, netloc, split.path, split.query, ""))
     with requests.Session() as session:
         session.mount("https://", _HostnameAdapter(host))
@@ -123,6 +128,13 @@ class _HostnameAdapter(HTTPAdapter):
         pool_kwargs["server_hostname"] = self._hostname
         pool_kwargs["assert_hostname"] = self._hostname
         super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
+    def proxy_manager_for(self, proxy, **proxy_kwargs):
+        # A proxied connection is built by a separate manager; give it the same
+        # hostname, or SNI and the certificate check would fall back to the IP.
+        proxy_kwargs["server_hostname"] = self._hostname
+        proxy_kwargs["assert_hostname"] = self._hostname
+        return super().proxy_manager_for(proxy, **proxy_kwargs)
 
 
 def _capped_chunks(resp):
