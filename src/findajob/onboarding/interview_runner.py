@@ -208,5 +208,7 @@ def run_turn(
         "cached_tokens": result.cached_tokens,
         "cost": result.cost_usd,
         "generation_id": result.generation_id,
+        # The model the transport sent (#1169); the route logs it to cost_log.
+        "model": result.model,
     }
     return result.text, usage

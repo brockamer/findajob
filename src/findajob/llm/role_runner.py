@@ -18,7 +18,7 @@ import sqlite3
 import time
 
 from findajob.audit import log_event
-from findajob.cost_tracking import log_call, role_model
+from findajob.cost_tracking import billed_error_model, log_call
 from findajob.llm.openrouter import LLMSpendCeilingExceeded, OpenRouterError, complete
 
 
@@ -66,7 +66,7 @@ def run_role(
                     conn,
                     job_id=job_id,
                     operation=role,
-                    model=role_model(role),
+                    model=billed_error_model(e, role),
                     input_text=prompt,
                     output_text="",
                     latency_ms=int((time.time() - start) * 1000),
@@ -100,7 +100,7 @@ def run_role(
                 conn,
                 job_id=job_id,
                 operation=role,
-                model=role_model(role),
+                model=result.model,
                 input_text=prompt,
                 output_text=result.text,
                 latency_ms=latency_ms,

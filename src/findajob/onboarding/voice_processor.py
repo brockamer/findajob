@@ -9,7 +9,7 @@ This module turns that paste into a clean, generalized voice-samples.md file:
    horizontal rules, footnote markers, tables, HTML tags, frontmatter).
    Deterministic, no LLM, fully testable.
 
-2. ``redact_voice_samples`` — LLM-backed (Opus 5.5) generalization of personal
+2. ``redact_voice_samples`` — LLM-backed generalization, run on this role's model, of personal
    identifiers the operator may not have thought to scrub: specific dates,
    named third parties, exact geographic specifiers, named institutions,
    exact dollar amounts. Conservative bias: preserve prose flow above all.
@@ -29,7 +29,7 @@ import sqlite3
 import time
 
 from findajob.audit import log_event
-from findajob.cost_tracking import log_call, role_model
+from findajob.cost_tracking import log_call
 from findajob.llm.openrouter import OpenRouterError, complete
 
 _FRONTMATTER_RE = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
@@ -101,7 +101,7 @@ def redact_voice_samples(
     timeout: int = 120,
     conn: sqlite3.Connection | None = None,
 ) -> tuple[str, bool]:
-    """Generalize PII via Opus 5.5, preserving voice.
+    """Generalize PII via this role's model, preserving voice.
 
     Returns ``(redacted_text, success)``. On LLM failure returns
     ``(cleaned, False)`` so the caller can degrade gracefully and warn the user.
@@ -135,7 +135,7 @@ def redact_voice_samples(
                 conn,
                 job_id=None,
                 operation="voice_processor",
-                model=role_model("voice_processor"),
+                model=result.model,
                 input_text=cleaned,
                 output_text=result.text,
                 latency_ms=latency_ms,

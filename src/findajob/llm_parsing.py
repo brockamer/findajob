@@ -20,7 +20,7 @@ import re
 
 _FENCED_JSON_RE: re.Pattern[str] = re.compile(r"```(?:json|JSON)?\s*\n(.*?)\n```", re.DOTALL)
 
-# Markdown-bold-around-keys drift (#638). DeepSeek V3.2 intermittently emits
+# Markdown-bold-around-keys drift (#638). The scorer's model intermittently emits
 # JSON with keys wrapped in `**` despite the prompt forbidding markdown.
 # Matches both observed shapes from 2026-05-11 pipeline.jsonl:
 #   Variant A: **score_status**: "scored",     (bold around bare keyword)

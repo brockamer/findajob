@@ -18,9 +18,9 @@ import urllib.request
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-# The pipeline's default-model choice for cheap calls (Gemini 3 Flash) —
-# the same model role frontmatter selects, so a successful smoke call
-# tells us the key works for the routes the pipeline actually uses.
+# The pipeline's default-model choice for cheap calls — the same model a
+# role's frontmatter selects, so a successful smoke call tells us the key
+# works for the routes the pipeline actually uses.
 SMOKE_MODEL = "google/gemini-3-flash-preview"
 SMOKE_TIMEOUT_S = 30
 

@@ -28,8 +28,6 @@ from findajob.scoring import _build_feedback_block, score_job
 DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
 
-SCORER_MODEL = role_model("job_scorer")
-
 load_env()
 
 _FEEDBACK_BLOCK = _build_feedback_block()
@@ -185,7 +183,7 @@ def main():
             conn,
             job_id=job_id,
             operation="rescore",
-            model=SCORER_MODEL,
+            model=completion.model if completion is not None else role_model("job_scorer"),
             input_text=scoring_input,
             output_text=scoring_output,
             latency_ms=latency_ms,

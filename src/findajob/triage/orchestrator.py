@@ -2,7 +2,7 @@
 
 Extracted from `scripts/triage.py` in M3 (#537). Module-load side effects
 (SIGTERM hijack, `_FEEDBACK_BLOCK = _build_feedback_block()` DB read,
-`SCORER_MODEL = role_model(...)` file read, `load_env()`) all moved
+the scorer's model read, `load_env()`) all moved
 into `main()` so this module can be imported safely from tests and other
 modules without producing real I/O. The script-entry-point behavior is
 preserved by `scripts/triage.py` which installs the SIGTERM handler and
@@ -156,7 +156,6 @@ def _resolve_degenerate_linkedin_title(conn: sqlite3.Connection, job: dict, job_
 def main(gmail_since_days: int | None = None):
     # Module-load side effects deferred to here so import is safe:
     load_env()
-    scorer_model = role_model("job_scorer")
     feedback_block = _build_feedback_block()
 
     # Don't crash on stacks where the operator hasn't completed onboarding —
@@ -591,13 +590,15 @@ def main(gmail_since_days: int | None = None):
                 # no-completion hit (prefilter reject, pre-response scorer error)
                 # logs an explicit zero rather than a heuristic estimate (#1145) —
                 # log_call requires a real value and can never fall back silently.
+                # The model is the one the transport reported sending (#1169); only a
+                # row with no call at all reads the role file.
                 scoring_input = (row["raw_jd_text"] or "") + candidate_profile + (feedback_block or "")
                 scoring_output = str(scored)
                 log_call(
                     conn,
                     job_id=job_id,
                     operation="score",
-                    model=scorer_model,
+                    model=completion.model if completion is not None else role_model("job_scorer"),
                     input_text=scoring_input,
                     output_text=scoring_output,
                     latency_ms=latency_ms,

@@ -23,7 +23,7 @@ from datetime import datetime
 
 from findajob.audit import log_event
 from findajob.config_loader import load_ranking_boost_terms
-from findajob.cost_tracking import log_call, role_model
+from findajob.cost_tracking import log_call
 from findajob.db import connect
 from findajob.llm.openrouter import OpenRouterError, complete
 from findajob.paths import BASE, load_env
@@ -181,7 +181,7 @@ def generate_outreach(
                 conn,
                 job_id=job_id,
                 operation="outreach_drafter",
-                model=role_model("outreach_drafter"),
+                model=result.model,
                 input_text=prompt,
                 output_text=result.text,
                 latency_ms=latency_ms,
