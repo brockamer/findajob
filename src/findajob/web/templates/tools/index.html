@@ -12,9 +12,8 @@
 
   {% if triggered_slug %}
   <div class="bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded mb-4 text-sm">
-    Started: <code>{{ triggered_slug }}</code> — check
-    <a href="/tools/logs/pipeline/?event=cron_started"
-       class="underline">/tools/logs/pipeline/</a> for progress.
+    Started: <code>{{ triggered_slug }}</code> — see the
+    <a href="/tools/logs/pipeline/" class="underline">pipeline log (all events)</a> for progress.
   </div>
   {% endif %}
 

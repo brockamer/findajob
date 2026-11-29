@@ -131,7 +131,7 @@ Every issue carries exactly one **Type** label. The other groups are optional.
 | PR / automation | `dependencies` | Pull requests that update a dependency file | Dependabot |
 | PR / automation | `github_actions` | Pull requests that update GitHub Actions code | Dependabot (`.github/dependabot.yml`) |
 | History | `queue` | History only: an idea filed for the agent work queue, retired 2026-11-28. Do not apply. | Nobody (kept on the issues that carry it) |
-| History | `follow-up` | History only: a review concern the agent work queue filed as its own item, retired 2026-11-28. Do not apply. | Nobody (kept on the issues that carry it) |
+| History | `follow-up` | History only: a review concern the work queue filed as its own item (retired 2026-11-28). | Nobody (kept on the issues that carry it) |
 
 Retired 2026-11-28 (Decision 39): the agent work queue's control labels `paused`, `approve`, `needs me`, `done` and `queue:check-failed`. Retired 2026-09-26 (Decision 38(g)): `severity:major` / `severity:minor` (duplicated the Priority field), the six `area:*` labels (each duplicated a Type label or grouped by theme — a theme belongs in sub-issues, see Epics), `help wanted`, `good first issue`, and a label from an early beta walkthrough. The older `priority: high / med / low` labels were retired earlier and no longer exist.
 
