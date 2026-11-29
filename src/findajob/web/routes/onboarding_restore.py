@@ -114,6 +114,9 @@ async def post_restore(
             status_code=409,
         )
 
+    # No await may sit between the is_complete() check above and this acquire:
+    # a second upload could otherwise pass the fresh-instance branch and
+    # overwrite a restore that has just finished, without the confirm step.
     if not _restore_lock.acquire(blocking=False):
         return templates.TemplateResponse(
             request=request,
@@ -122,6 +125,7 @@ async def post_restore(
                 "already_onboarded": already_onboarded,
                 "validation_error": "A restore is already in progress. Wait for it to finish before you start another.",
                 "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+                "needs_setup_token": not _auth_active(request),
             },
             status_code=409,
         )
@@ -142,6 +146,7 @@ async def post_restore(
                 "already_onboarded": already_onboarded,
                 "validation_error": outcome,
                 "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+                "needs_setup_token": not _auth_active(request),
             },
             status_code=400,
         )
@@ -155,6 +160,7 @@ async def post_restore(
                 "already_onboarded": already_onboarded,
                 "restore_error": result.error,
                 "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+                "needs_setup_token": not _auth_active(request),
             },
             status_code=500,
         )

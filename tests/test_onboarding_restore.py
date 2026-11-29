@@ -332,3 +332,34 @@ class TestRestoreDoesNotBlockTheServer:
         assert second.status_code == 409
         assert "already in progress" in second.text.lower()
         assert first.get("status") == 303
+
+
+def test_lock_is_free_again_after_a_failed_restore(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob.web.routes import onboarding_restore
+
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("restore blew up")
+
+    monkeypatch.setattr(onboarding_restore, "restore_from_tarball", boom)
+    client = TestClient(
+        create_app(
+            companies_root=fresh_base / "companies",
+            db_path=fresh_base / "data" / "pipeline.db",
+            base_root=fresh_base,
+        ),
+        follow_redirects=False,
+        raise_server_exceptions=False,
+    )
+    token = _setup_token(client)
+
+    def upload() -> int:
+        r = client.post(
+            "/onboarding/restore/upload",
+            data={"setup_token": token},
+            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+        )
+        return r.status_code
+
+    assert upload() == 500
+    monkeypatch.undo()
+    assert upload() == 303

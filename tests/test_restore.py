@@ -527,3 +527,92 @@ class TestUnpackBounds:
 
         assert result.success, result.error
         assert (base / "data" / ".onboarding-complete").exists()
+
+
+def _archive_with(extra: list[tuple[tarfile.TarInfo, bytes]], fmt: int = tarfile.PAX_FORMAT) -> bytes:
+    """A valid backup plus extra members built by the caller."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=fmt) as tar:
+        with tarfile.open(fileobj=io.BytesIO(_make_tarball()), mode="r:gz") as base_tar:
+            for member in base_tar.getmembers():
+                tar.addfile(member, base_tar.extractfile(member))
+        for info, data in extra:
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+class TestEntryKinds:
+    """Only plain files and directories are accepted, in both passes."""
+
+    def _negative_sparse(self) -> bytes:
+        # A sparse 1.0 member whose pax realsize sets a negative member.size,
+        # which would otherwise lower the running unpacked-size total.
+        info = tarfile.TarInfo("state/data/neg")
+        data = b"0\n".ljust(512, b"\0")  # empty sparse map
+        info.size = len(data)
+        info.pax_headers = {
+            "GNU.sparse.major": "1",
+            "GNU.sparse.minor": "0",
+            "GNU.sparse.name": "state/data/neg",
+            "GNU.sparse.realsize": "-1000000",
+        }
+        return _archive_with([(info, data)])
+
+    def _unknown_type(self) -> bytes:
+        info = tarfile.TarInfo("state/data/odd")
+        info.type = b"Z"
+        info.size = 0
+        return _archive_with([(info, b"")])
+
+    def _long_header(self) -> bytes:
+        # A GNU long-name header whose payload tarfile would read in one go.
+        info = tarfile.TarInfo("state/" + "a" * (5 * 1024 * 1024))
+        info.size = 0
+        return _archive_with([(info, b"")], fmt=tarfile.GNU_FORMAT)
+
+    @pytest.mark.parametrize("builder", ["_negative_sparse", "_unknown_type"])
+    def test_validate_refuses(self, builder: str) -> None:
+        err = validate_tarball(io.BytesIO(getattr(self, builder)()))
+        assert err is not None
+        assert "Unsupported entry" in err
+
+    @pytest.mark.parametrize("builder", ["_negative_sparse", "_unknown_type"])
+    def test_restore_refuses_and_leaves_state(self, builder: str, tmp_path: Path) -> None:
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "data" / "pipeline.db").write_bytes(b"original")
+
+        result = restore_from_tarball(io.BytesIO(getattr(self, builder)()), base)
+
+        assert not result.success
+        assert result.error is not None and "Unsupported entry" in result.error
+        assert (base / "data" / "pipeline.db").read_bytes() == b"original"
+        assert not any(p.name.startswith(".restore-") for p in (base / "data").iterdir())
+
+    def test_validate_refuses_an_oversized_header(self) -> None:
+        err = validate_tarball(io.BytesIO(self._long_header()))
+        assert err is not None
+        assert "header that is too large" in err
+
+    def test_restore_refuses_an_oversized_header(self, tmp_path: Path) -> None:
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "data" / "pipeline.db").write_bytes(b"original")
+
+        result = restore_from_tarball(io.BytesIO(self._long_header()), base)
+
+        assert not result.success
+        assert result.error is not None and "header that is too large" in result.error
+        assert (base / "data" / "pipeline.db").read_bytes() == b"original"
+
+    def test_required_entry_must_be_a_file(self) -> None:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("state/data/pipeline.db")
+            info.type = tarfile.DIRTYPE
+            tar.addfile(info)
+            sentinel = tarfile.TarInfo("state/data/.onboarding-complete")
+            tar.addfile(sentinel, io.BytesIO(b""))
+        err = validate_tarball(io.BytesIO(buf.getvalue()))
+        assert err is not None
+        assert "pipeline.db" in err
