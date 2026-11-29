@@ -128,6 +128,11 @@ COPY ops/scheduled-jobs.yaml /app/scheduled-jobs.yaml
 COPY ops/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+# CHANGELOG.md at IMAGE_ROOT is the version source for findajob.version (#1061).
+# Copied last among the app files: it changes every release, and an earlier
+# layer would invalidate the cache for src/, scripts/, config/ and docs/.
+COPY CHANGELOG.md /app/CHANGELOG.md
+
 # Path resolution — tell src/findajob/paths.py where we live.
 ENV JSP_BASE=/app
 

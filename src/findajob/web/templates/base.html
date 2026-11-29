@@ -28,5 +28,8 @@
     {% block content %}{% endblock %}
     {% block body %}{% endblock %}
   </main>
+  <footer data-testid="app-version" class="max-w-6xl mx-auto px-4 pb-6 text-xs text-slate-400">
+    {% if app_version and app_version != "unknown" %}findajob v{{ app_version }}{% else %}findajob version unknown{% endif %}
+  </footer>
 </body>
 </html>
