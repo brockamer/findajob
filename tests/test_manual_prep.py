@@ -1,9 +1,12 @@
-"""scripts/manual_prep.py inserts a row prep_application.py will run on (#1141)."""
+"""scripts/manual_prep.py inserts a row prep_application.py will run on (#1141)
+and runs prep so the watchdog can stop it (#1319)."""
 
+import signal
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from findajob.db.migrate import apply_pending
 
@@ -13,8 +16,25 @@ if str(SCRIPTS) not in sys.path:
 
 import manual_prep  # noqa: E402
 
+PREP_PID = 4321
 
-def test_manual_prep_inserts_the_row_already_claimed(tmp_path, monkeypatch):
+
+class _FakeProc:
+    """Stand-in for the ``Popen`` handle of the prep child."""
+
+    def __init__(self, waits: list[object]) -> None:
+        self.pid = PREP_PID
+        self._waits = list(waits)
+
+    def wait(self) -> int:
+        item = self._waits.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item  # type: ignore[return-value]
+
+
+@pytest.fixture()
+def manual_env(tmp_path, monkeypatch):
     db_path = tmp_path / "pipeline.db"
     conn = sqlite3.connect(db_path)
     apply_pending(conn)
@@ -23,22 +43,69 @@ def test_manual_prep_inserts_the_row_already_claimed(tmp_path, monkeypatch):
     job_file.write_text("company: Acme\ntitle: Ops Lead\nurl: https://example.com/j/1\n---\n" + "x" * 80)
     monkeypatch.setattr(manual_prep, "DB_PATH", str(db_path))
     monkeypatch.setattr(sys, "argv", ["manual_prep.py", str(job_file)])
-    launched: list[list[str]] = []
-    monkeypatch.setattr(
-        manual_prep.subprocess,
-        "run",
-        lambda cmd, **_k: launched.append(cmd) or subprocess.CompletedProcess(cmd, 0),
-    )
+    return db_path
 
+
+def _launch(monkeypatch, proc: _FakeProc) -> list[dict]:
+    """Replace ``Popen`` with one that returns ``proc`` and records the launch."""
+    launched: list[dict] = []
+
+    def _popen(cmd, **kwargs):
+        launched.append({"cmd": cmd, **kwargs})
+        return proc
+
+    monkeypatch.setattr(manual_prep.subprocess, "Popen", _popen)
+    return launched
+
+
+def _run_main() -> int | str | None:
     try:
         manual_prep.main()
     except SystemExit as exc:
-        assert exc.code == 0
+        return exc.code
+    return None
 
-    conn = sqlite3.connect(db_path)
+
+def test_manual_prep_inserts_the_row_already_claimed(manual_env, monkeypatch):
+    launched = _launch(monkeypatch, _FakeProc([0]))
+
+    assert _run_main() == 0
+
+    conn = sqlite3.connect(manual_env)
     stage = conn.execute("SELECT stage FROM jobs WHERE company='Acme'").fetchone()[0]
     tasks = conn.execute("SELECT kind, status FROM background_tasks").fetchall()
     conn.close()
     assert stage == "prep_in_progress"
     assert tasks == [("prep", "running")], "the watchdog needs a task row to reset a run that dies"
-    assert launched and any(arg.endswith("prep_application.py") for arg in launched[0])
+    assert launched and any(str(arg).endswith("prep_application.py") for arg in launched[0]["cmd"])
+
+
+def test_manual_prep_starts_prep_in_its_own_group_and_records_the_pid(manual_env, monkeypatch):
+    launched = _launch(monkeypatch, _FakeProc([0]))
+
+    _run_main()
+
+    assert launched[0]["start_new_session"] is True, "the watchdog signals the run's process group"
+    assert launched[0]["env"]["FINDAJOB_BG_TASK_ID"]
+    conn = sqlite3.connect(manual_env)
+    pid = conn.execute("SELECT pid FROM background_tasks").fetchone()[0]
+    conn.close()
+    assert pid == PREP_PID, "the watchdog only signals a run whose PID is recorded"
+
+
+@pytest.mark.parametrize("returncode", [0, 1, 3])
+def test_manual_prep_exits_with_the_prep_return_code(manual_env, monkeypatch, returncode):
+    _launch(monkeypatch, _FakeProc([returncode]))
+
+    assert _run_main() == returncode
+
+
+def test_manual_prep_stops_the_run_on_ctrl_c(manual_env, monkeypatch):
+    _launch(monkeypatch, _FakeProc([KeyboardInterrupt(), -signal.SIGTERM]))
+    signalled: list[tuple[int, int]] = []
+    monkeypatch.setattr(manual_prep.os, "killpg", lambda pgrp, sig: signalled.append((pgrp, sig)))
+
+    code = _run_main()
+
+    assert signalled == [(PREP_PID, signal.SIGTERM)]
+    assert code not in (0, None)

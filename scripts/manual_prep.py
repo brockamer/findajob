@@ -18,12 +18,13 @@ File format:
 
 import hashlib
 import os
+import signal
 import subprocess
 import sys
 import uuid
 from datetime import UTC, datetime
 
-from findajob.background_tasks import TASK_ID_ENV_VAR, record_start
+from findajob.background_tasks import TASK_ID_ENV_VAR, record_failed, record_start
 from findajob.db import connect
 from findajob.paths import BASE, IMAGE_ROOT
 
@@ -79,21 +80,45 @@ def main():
     )
     conn.commit()
     # A background_tasks row lets the watchdog reset the job if this run dies
-    # (Ctrl-C, OOM) instead of leaving it at prep_in_progress for good.
+    # (Ctrl-C, OOM) instead of leaving it at prep_in_progress for good. It is
+    # also the run's token (#1319): the orchestrator's final write checks it.
     task_id = record_start(conn, job_id=job_id, kind="prep")
-    conn.close()
 
     print(f"Inserted {job_id}: {company} / {title}")
     print(f"JD length: {len(jd_text)} chars")
     print("Launching prep_application.py ...")
 
-    # Kick off prep
-    result = subprocess.run(
-        [sys.executable, f"{IMAGE_ROOT}/scripts/prep_application.py", "--", company, title, url, job_id],
-        text=True,
-        env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
-    )
-    sys.exit(result.returncode)
+    # Kick off prep in its own session, as the board does, and record its PID:
+    # the watchdog stops a run past the 60-minute ceiling by signalling that
+    # process group, and it only signals a PID it can read from the task row.
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, f"{IMAGE_ROOT}/scripts/prep_application.py", "--", company, title, url, job_id],
+            start_new_session=True,
+            env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
+        )
+    except Exception as exc:
+        record_failed(conn, task_id, error_message=f"Popen failed: {exc}")
+        conn.close()
+        raise
+    conn.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
+    conn.commit()
+    conn.close()
+
+    try:
+        returncode = proc.wait()
+    except KeyboardInterrupt:
+        # The child leads its own session, so the terminal's Ctrl-C never reaches
+        # it. Stop its whole group, then leave a non-zero status; the watchdog
+        # resets the row from the still-running task.
+        print("Interrupted: stopping prep ...")
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait()
+        sys.exit(130)
+    sys.exit(returncode)
 
 
 if __name__ == "__main__":
