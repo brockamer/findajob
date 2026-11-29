@@ -109,3 +109,31 @@ def test_manual_prep_stops_the_run_on_ctrl_c(manual_env, monkeypatch):
 
     assert signalled == [(PREP_PID, signal.SIGTERM)]
     assert code not in (0, None)
+
+
+def test_manual_prep_keeps_a_started_run_running_when_the_pid_backfill_fails(manual_env, monkeypatch):
+    """The child is already running, so a failed forensic PID write must not
+    mark its task failed (#1319)."""
+    _launch(monkeypatch, _FakeProc([0]))
+    real_connect = manual_prep.connect
+
+    class _Conn:
+        def __init__(self, conn):
+            self._c = conn
+
+        def execute(self, sql, *args):
+            if sql.lstrip().startswith("UPDATE background_tasks SET pid"):
+                raise sqlite3.OperationalError("database is locked")
+            return self._c.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._c, name)
+
+    monkeypatch.setattr(manual_prep, "connect", lambda *a, **k: _Conn(real_connect(*a, **k)))
+
+    assert _run_main() == 0
+
+    conn = sqlite3.connect(manual_env)
+    status = conn.execute("SELECT status FROM background_tasks").fetchone()[0]
+    conn.close()
+    assert status == "running"

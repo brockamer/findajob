@@ -101,8 +101,13 @@ def main():
         record_failed(conn, task_id, error_message=f"Popen failed: {exc}")
         conn.close()
         raise
-    conn.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
-    conn.commit()
+    # Best-effort: the child is already running, so a failed backfill must not
+    # fail its task (#1319); the watchdog just cannot signal a run with no PID.
+    try:
+        conn.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
+        conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARNING: could not record the prep PID ({exc}); the watchdog cannot stop this run")
     conn.close()
 
     try:
