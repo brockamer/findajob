@@ -298,12 +298,7 @@ def test_view_prefs_rows_preserved(tmp_path: Path, old_check: bool) -> None:
 
 
 # ── notes_history (0016) ─────────────────────────────────────────────────
-#
-# ``pre_m5_stamped_1`` is left out until the jobs rebuild lands: the legacy jobs
-# hooks still run after the apply pass on that shape, and their rename-first
-# rebuild re-points ``notes_history``'s foreign key at a dropped alias.
-
-_NH_SHAPES = ["v13_live_after_hooks"]
+_NH_SHAPES = ["pre_m5_stamped_1", "v13_live_after_hooks"]
 _NH_COLS = "id, job_id, notes, updated_at, author"
 
 
@@ -319,19 +314,20 @@ def test_notes_history_matches_fresh_raw(tmp_path: Path, fresh_db: Path, shape: 
 def test_notes_history_fk_targets_jobs(tmp_path: Path, shape: str) -> None:
     """The reference names ``jobs`` (the old hooks left it naming a dropped alias),
     nothing is orphaned by the rebuild, and every job_id is stored as text."""
-    db = _seeded_shape(tmp_path, shape, V13_STAMP)
-    # control: the shape really holds the dangling reference before the upgrade
-    assert [r[2] for r in _rows(db, "PRAGMA foreign_key_list(notes_history)")] != ["jobs"]
+    db = _seeded_shape(tmp_path, shape, PRE_M5_STAMP if shape == "pre_m5_stamped_1" else V13_STAMP)
+    if shape == "v13_live_after_hooks":
+        # control: the shape really holds the dangling reference before the upgrade
+        assert [r[2] for r in _rows(db, "PRAGMA foreign_key_list(notes_history)")] != ["jobs"]
     _upgrade(db)
     conn = sqlite3.connect(str(db))
     try:
         assert [r[2] for r in conn.execute("PRAGMA foreign_key_list(notes_history)")] == ["jobs"]
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT DISTINCT typeof(job_id) FROM notes_history").fetchall() == [("text",)]
         assert [r[2] for r in conn.execute("PRAGMA table_info(notes_history)") if r[1] == "job_id"] == ["TEXT"]
-        # The repaired reference works with enforcement on.
+        # The repaired reference works with enforcement on, and ids are stored as text.
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("INSERT INTO notes_history (job_id, notes) VALUES ('job-seed-1', 'after')")
+        assert conn.execute("SELECT DISTINCT typeof(job_id) FROM notes_history").fetchall() == [("text",)]
     finally:
         conn.close()
 
@@ -353,9 +349,8 @@ def test_integer_job_id_cast_to_text(tmp_path: Path) -> None:
     assert _rows(db, "SELECT typeof(job_id), job_id FROM notes_history WHERE notes='numeric id'") == [("text", "123")]
 
 
-@pytest.mark.parametrize("shape", _NH_SHAPES)
-def test_notes_history_rows_preserved(tmp_path: Path, shape: str) -> None:
-    db = _seeded_shape(tmp_path, shape, V13_STAMP)
+def test_notes_history_rows_preserved(tmp_path: Path) -> None:
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
     query = f"SELECT {_NH_COLS} FROM notes_history ORDER BY id"
     before = _rows(db, query)
     assert [r[0] for r in before] == [1, 2]  # control: seeded, id 3 deleted
@@ -363,9 +358,8 @@ def test_notes_history_rows_preserved(tmp_path: Path, shape: str) -> None:
     assert _rows(db, query) == before
 
 
-@pytest.mark.parametrize("shape", _NH_SHAPES)
-def test_notes_history_sequence_preserved(tmp_path: Path, shape: str) -> None:
-    db = _seeded_shape(tmp_path, shape, V13_STAMP)
+def test_notes_history_sequence_preserved(tmp_path: Path) -> None:
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
     assert _rows(db, "SELECT seq FROM sqlite_sequence WHERE name='notes_history'") == [(3,)]  # control
     _upgrade(db)
     assert _rows(db, "SELECT seq FROM sqlite_sequence WHERE name='notes_history'") == [(3,)]
@@ -375,3 +369,157 @@ def test_notes_history_sequence_preserved(tmp_path: Path, shape: str) -> None:
         assert cur.lastrowid == 4
     finally:
         conn.close()
+
+
+# ── jobs (0017) ──────────────────────────────────────────────────────────
+
+_JOBS_COLS = [
+    "id", "fingerprint", "loose_fingerprint", "url", "title", "company", "location", "source",
+    "raw_jd_text", "relevance_score", "interview_likelihood", "strengths_alignment",
+    "industry_sector", "comp_estimate", "ai_notes", "score_status", "score_flag_reason",
+    "remote_status", "known_contacts", "stage", "stage_updated", "status", "apply_flag",
+    "reject_reason", "prep_folder_path", "fit_score", "probability_score", "user_notes",
+    "created_at", "updated_at", "dupe_of", "synthetic", "speculative_briefing_folder",
+    "company_tier", "scored_by",
+]  # fmt: skip
+_JOBS_SHAPES = [("pre_m5_stamped_1", PRE_M5_STAMP), ("v13_live_after_hooks", V13_STAMP)]
+
+
+def _old_jobs_stage_check(db: Path) -> None:
+    """Give ``db`` the ``jobs`` an instance held before #358: the stage CHECK lacks
+    ``withdrawn_fallback``. Rows are carried over, ``company_tier``/``scored_by`` too."""
+    conn = sqlite3.connect(str(db))
+    try:
+        create_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()[0]
+        index_sqls = [
+            r[0]
+            for r in conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='jobs' AND sql IS NOT NULL"
+            )
+        ]
+        old_sql = create_sql.replace("'withdrawn', 'withdrawn_fallback'", "'withdrawn'")
+        assert old_sql != create_sql
+        old_sql = old_sql.replace("CREATE TABLE jobs (", "CREATE TABLE jobs_old (", 1)
+        assert "jobs_old" in old_sql
+        cols = ",".join(r[1] for r in conn.execute("PRAGMA table_info(jobs)"))
+        conn.execute(old_sql)
+        conn.execute(f"INSERT INTO jobs_old ({cols}) SELECT {cols} FROM jobs")
+        conn.execute("DROP TABLE jobs")
+        conn.execute("ALTER TABLE jobs_old RENAME TO jobs")
+        for sql in index_sqls:
+            conn.execute(sql)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(("shape", "stamp"), _JOBS_SHAPES)
+def test_jobs_matches_fresh_raw(tmp_path: Path, fresh_db: Path, shape: str, stamp: int) -> None:
+    db = _seeded_shape(tmp_path, shape, stamp)
+    _upgrade(db)
+    assert _raw_master(db, "jobs") == _raw_master(fresh_db, "jobs")
+
+
+def test_jobs_old_stage_check_matches_fresh_raw(tmp_path: Path, fresh_db: Path) -> None:
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    _old_jobs_stage_check(db)
+    _upgrade(db)
+    assert _raw_master(db, "jobs") == _raw_master(fresh_db, "jobs")
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute(
+            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
+            "VALUES ('wf', 'fp-wf', 'https://example.test/wf', 'T', 'C', 'test', 'withdrawn_fallback')"
+        )
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(("shape", "stamp"), _JOBS_SHAPES)
+def test_jobs_drift_columns_dropped(tmp_path: Path, shape: str, stamp: int) -> None:
+    """Columns outside the canonical 35 go: ``gdrive_folder_url`` and ``network_depth``
+    (brought back by old rebuilds), ``company_signal`` and ``feedback_version``."""
+    db = _seeded_shape(tmp_path, shape, stamp)
+    before = {r[1] for r in sqlite3.connect(str(db)).execute("PRAGMA table_info(jobs)")}
+    assert {"gdrive_folder_url", "network_depth"} <= before  # control
+    _upgrade(db)
+    assert [r[1] for r in sqlite3.connect(str(db)).execute("PRAGMA table_info(jobs)")] == _JOBS_COLS
+
+
+@pytest.mark.parametrize(("shape", "stamp"), _JOBS_SHAPES)
+def test_jobs_rows_preserved(tmp_path: Path, shape: str, stamp: int) -> None:
+    """Every canonical column that existed before the upgrade keeps its value."""
+    db = _seeded_shape(tmp_path, shape, stamp)
+    before_cols = [r[1] for r in sqlite3.connect(str(db)).execute("PRAGMA table_info(jobs)")]
+    keep = [c for c in _JOBS_COLS if c in before_cols]
+    query = f"SELECT {', '.join(keep)} FROM jobs ORDER BY id"
+    before = _rows(db, query)
+    assert len(before) == 1  # control: seeded
+    _upgrade(db)
+    assert _rows(db, query) == before
+
+
+@pytest.mark.parametrize("old_check", [False, True], ids=["current_check", "old_check"])
+def test_jobs_tier_and_scorer_preserved(tmp_path: Path, old_check: bool) -> None:
+    """``company_tier`` and ``scored_by`` keep their values (the old hooks copied rows
+    before re-adding those columns, so a rebuild reset them)."""
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    if old_check:
+        _old_jobs_stage_check(db)
+    assert _rows(db, "SELECT company_tier, scored_by FROM jobs") == [("target", "model-x")]  # control
+    _upgrade(db)
+    assert _rows(db, "SELECT company_tier, scored_by FROM jobs") == [("target", "model-x")]
+
+
+def test_jobs_rebuild_leaves_no_foreign_key_violation(tmp_path: Path) -> None:
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    _upgrade(db)
+    assert _rows(db, "PRAGMA foreign_key_check") == []
+    assert (
+        _rows(db, "SELECT name FROM sqlite_master WHERE name LIKE 'jobs_new%' OR name LIKE '\\_jobs\\_%' ESCAPE '\\'")
+        == []
+    )
+
+
+def test_needs_info_rows_block_upgrade(tmp_path: Path) -> None:
+    """A DB with a ``needs_info`` row (the pre-#498 CHECK allowed it) is refused before
+    the jobs rebuild: version 16, the row intact, the old CHECK still in place."""
+    db = _seeded_shape(tmp_path, "pre_m5_stamped_1", PRE_M5_STAMP)
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute("UPDATE jobs SET score_status='needs_info' WHERE id='job-seed-1'")
+        conn.commit()
+        with pytest.raises(RuntimeError, match=r"1 job.*needs_info.*before upgrading or restoring"):
+            apply_pending(conn)
+    finally:
+        conn.close()
+    assert _rows(db, "SELECT value FROM _meta WHERE key='schema_version'") == [("16",)]
+    assert _rows(db, "SELECT id, score_status FROM jobs") == [("job-seed-1", "needs_info")]
+    assert "'needs_info'" in _sql_of(db, "jobs")
+    assert _rows(db, "SELECT name FROM sqlite_master WHERE name = 'jobs_new'") == []
+
+
+def test_failed_jobs_rebuild_rolls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A statement that fails after the rebuild's own statements leaves ``jobs``,
+    its indexes and the version exactly as they were."""
+    import findajob.db.migrate as migrate_mod
+
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    jobs_before = _raw_master(db, "jobs")
+    rows_before = _rows(db, "SELECT * FROM jobs")
+    real = next(path for v, _, path in migrate_mod._list_migrations() if v == 17)
+    bad = tmp_path / real.name
+    bad.write_text(
+        real.read_text(encoding="utf-8") + "\nINSERT INTO no_such_table_1176 VALUES (1);\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(migrate_mod, "_list_migrations", lambda: [(17, "rebuild_jobs", bad)])
+    conn = sqlite3.connect(str(db))
+    try:
+        with pytest.raises(sqlite3.Error):
+            apply_pending(conn)
+    finally:
+        conn.close()
+    assert _rows(db, "SELECT name FROM sqlite_master WHERE name = 'jobs_new'") == []
+    assert _raw_master(db, "jobs") == jobs_before
+    assert _rows(db, "SELECT * FROM jobs") == rows_before
+    assert _rows(db, "SELECT value FROM _meta WHERE key='schema_version'") == [("13",)]

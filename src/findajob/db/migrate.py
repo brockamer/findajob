@@ -191,11 +191,8 @@ def _bridge_legacy_to_v1(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE jobs ADD COLUMN synthetic INTEGER NOT NULL DEFAULT 0")
         if "speculative_briefing_folder" not in jobs_cols:
             conn.execute("ALTER TABLE jobs ADD COLUMN speculative_briefing_folder TEXT")
-        # SQLite forbids ALTER CHECK; the only path to fix a legacy
-        # stage-CHECK constraint that lacks ``'not_selected'`` is the
-        # rename-create-copy-drop dance. Idempotent: skip when the
-        # constraint already includes it.
-        _relax_jobs_stage_check_if_needed(conn)
+        # A legacy ``stage`` CHECK that lacks newer values is replaced by
+        # 0017_rebuild_jobs.sql in the apply pass that follows; nothing here rebuilds it.
 
     if _table_exists(conn, "cost_calibration"):
         conn.execute("DROP INDEX IF EXISTS idx_cost_calibration_polled_at")
@@ -379,120 +376,26 @@ def _rebuild_table_with_indexes(
             conn.execute("PRAGMA foreign_keys=ON")
 
 
-def _relax_jobs_stage_check_if_needed(conn: sqlite3.Connection) -> None:
-    """If the legacy ``jobs.stage`` CHECK lacks ``'not_selected'``,
-    rebuild the table with the v1 CHECK. Idempotent: a no-op when the
-    CHECK already includes the value.
+_JOBS_REBUILD_VERSION = 17
+"""Version of ``0017_rebuild_jobs.sql``. :func:`_refuse_needs_info_rows` runs just before it."""
+
+
+def _refuse_needs_info_rows(conn: sqlite3.Connection) -> None:
+    """Refuse to rebuild ``jobs`` while any row has ``score_status='needs_info'``.
+
+    The canonical ``score_status`` CHECK dropped ``needs_info`` (#498), so the
+    copy into the rebuilt table would fail on such a row with a generic CHECK
+    error. Mapping the value would silently change scoring state, so the runner
+    stops with a specific message instead. The message names no caller: it
+    reaches the operator at boot (the container stops) and at an in-app restore
+    (the restore rolls back).
     """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'not_selected'" in current_sql:
-        return  # already at v1 shape
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_legacy_pre_v1",
-    )
-
-
-def _add_briefing_ready_stage_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``jobs.stage`` CHECK lacks ``'briefing_ready'``,
-    rebuild the table from 0001_initial.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    Hooked from :func:`apply_pending` so every connect picks up the
-    constraint update without bumping ``_meta.schema_version`` (the
-    change is a constraint relaxation, not a new column or table —
-    invisible to schema_version readers).
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'briefing_ready'" in current_sql:
-        return  # already at #691 shape
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_pre_briefing_ready",
-    )
-
-
-def _tighten_score_status_check_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``jobs.score_status`` CHECK still permits ``'needs_info'``,
-    rebuild the table from 0001_initial.sql to drop it from the constraint.
-    Idempotent: a no-op once the constraint is already tightened.
-
-    Unlike the relaxation helpers above, this *tightens* the constraint.
-    The rebuild's ``INSERT INTO new SELECT FROM legacy`` would itself
-    fail with a CHECK violation if any row carried ``score_status =
-    'needs_info'`` — but the error message at that point is generic. A
-    pre-rebuild row-count probe lets us fail with a specific message
-    (and before the rename + create do any work). Per #498 AC#2:
-    "existing rows verified ``score_status != 'needs_info'`` before the
-    constraint tightens."
-
-    Verified at filing time that every active deployment carried
-    zero ``needs_info`` rows. The guard is defense in depth against
-    future drift, not a known-failure path.
-
-    Hooked from :func:`apply_pending` so every connect picks up the
-    tightening without bumping ``_meta.schema_version`` (constraint-only
-    change, invisible to schema_version readers).
-
-    Coverage note: the guard runs first among the post-migration
-    helpers, but ``_bridge_legacy_to_v1`` runs earlier still — its
-    ``_relax_jobs_stage_check_if_needed`` rebuilds the jobs table from
-    the (now-tightened) 0001 CHECK and would surface a generic
-    ``sqlite3.IntegrityError`` on a v0.10-shape stack that carried
-    ``needs_info`` rows. Cold path: every active deployment is at
-    ``schema_version=1`` already, so the bridge is unreachable. If a
-    future fresh v0.10 import needs the specific message, move the
-    guard ahead of :func:`_infer_baseline_version`.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'needs_info'" not in current_sql:
-        return  # already at #498 shape
-    legacy_count = conn.execute("SELECT COUNT(*) FROM jobs WHERE score_status='needs_info'").fetchone()[0]
-    if legacy_count > 0:
+    count = conn.execute("SELECT COUNT(*) FROM jobs WHERE score_status='needs_info'").fetchone()[0]
+    if count > 0:
         raise RuntimeError(
-            f"refusing to tighten jobs.score_status CHECK: {legacy_count} row(s) carry score_status='needs_info'. "
-            "Resolve these rows (re-score or update to 'scored'/'manual_review') before restarting; see #498."
+            f"the database has {count} job(s) with score_status='needs_info', which the current schema rejects. "
+            "Resolve them (re-score, or set 'scored' or 'manual_review') before upgrading or restoring; see #498."
         )
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_pre_score_status_tighten",
-    )
-
-
-def _add_withdrawn_fallback_stage_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``jobs.stage`` CHECK lacks ``'withdrawn_fallback'``,
-    rebuild the table from 0001_initial.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    #358: fallback queue for withdrew-but-might-revisit jobs.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'withdrawn_fallback'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="jobs",
-        migration_filename="0001_initial.sql",
-        legacy_alias="_jobs_pre_withdrawn_fallback",
-    )
 
 
 def _clear_onboarding_keys_if_needed(conn: sqlite3.Connection) -> None:
@@ -638,6 +541,8 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
             if dry_run:
                 applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=True))
                 continue
+            if version == _JOBS_REBUILD_VERSION:
+                _refuse_needs_info_rows(conn)
             sql = path.read_text(encoding="utf-8")
             # ``executescript`` issues an implicit COMMIT before running, so a
             # hand-rolled ``conn.execute("BEGIN")`` is committed away to nothing
@@ -665,17 +570,10 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
             applied.append(AppliedMigration(version=version, name=slug, path=path, skipped=False))
             current = version
 
-        # Constraint-only relaxations that can't bump schema_version (no new
-        # tables or columns to track). Each helper is idempotent — short-
-        # circuits on a no-op probe of the live schema. Hook order matters
-        # only when one helper depends on another; today they don't.
+        # The one step that cannot be a numbered file: clearing stored API keys
+        # needs VACUUM, which cannot run inside a migration's transaction.
+        # Idempotent: it probes first and does nothing once the keys are gone.
         if not dry_run:
-            # Tightening helper runs first: its specific row-count guard
-            # must fire before any other helper triggers a generic rebuild
-            # that would surface a buried CHECK-violation IntegrityError.
-            _tighten_score_status_check_if_needed(conn)
-            _add_briefing_ready_stage_if_needed(conn)
-            _add_withdrawn_fallback_stage_if_needed(conn)
             _clear_onboarding_keys_if_needed(conn)
     finally:
         if fk_was_on:

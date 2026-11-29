@@ -33,6 +33,7 @@ _PINNED: dict[str, str] = {
     "0014_rebuild_background_tasks.sql": "d95359988352f0948711605da419269c559c29fb92095ea62f193b29fb557ff5",
     "0015_rebuild_view_prefs.sql": "2c064da8584253ed36c64dd1ba62635c8507c1e32c02734cb439b87adfad0ea4",
     "0016_notes_history_job_id_text.sql": "e73eb1791d647e64ab69f3b1c643d9aa83c1549a45b3f6aeb89c3e5154153c6e",
+    "0017_rebuild_jobs.sql": "11d624e08cd4d23412be6b24d7fc223b2f6078ef2e432cc216e58dec9b36c6a0",
 }
 
 _HINT = (

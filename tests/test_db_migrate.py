@@ -392,35 +392,35 @@ def test_migration_filename_pattern(filename: str, should_match: bool) -> None:
 
 # ── #560: documented-dead column drift tripwires ────────────────────────────
 #
-# ``company_signal`` and ``feedback_version`` are columns that exist in the
-# operator's pre-M5 production stack but are absent from ``0001_initial.sql``.
-# Both are dead (no current code references; ``feedback_version`` retains
-# 196 rows of historical data on production). The migration file documents
-# them as intentionally-absent in its §"Intentionally-absent columns" block.
+# ``company_signal`` and ``feedback_version`` are columns that exist in some
+# pre-M5 stacks but are absent from ``0001_initial.sql``. Both are dead (no
+# current code references them). ``0017_rebuild_jobs.sql`` drops them from any DB
+# that still has them (operator ruling, 2026-11-29); 0001's header records the
+# history in its §"Intentionally-absent columns" block.
 #
 # These tests are tripwires: if ``src/`` or ``scripts/`` add a reference to
-# either name, OR if 0001 silently grows the column back, the introducer
-# must revisit the drift decision (re-add to 0001? new migration? drop?).
+# either name, OR if 0001 or 0017 silently grows the column, the introducer
+# must revisit the drift decision.
 
 _DOCUMENTED_DEAD_COLUMNS: tuple[str, ...] = ("company_signal", "feedback_version")
 
 
-def test_dead_columns_absent_from_0001() -> None:
-    """0001_initial.sql must not list either documented-dead column.
+@pytest.mark.parametrize("filename", ["0001_initial.sql", "0017_rebuild_jobs.sql"])
+def test_dead_columns_absent_from_jobs_ddl(filename: str) -> None:
+    """Neither ``0001_initial.sql`` nor ``0017_rebuild_jobs.sql`` lists a documented-dead column.
 
-    The fix in #560 is documentation-only — the columns stay absent from
-    fresh installs and stay present on existing stacks (preserving the
-    historical ``feedback_version`` data). Adding them to 0001 silently
-    would invalidate the drift documentation in the file's header.
+    Fresh installs never had the columns; 0017 drops them from DBs that did.
+    Adding them to either file's DDL would invalidate the drift documentation
+    in the file's header.
     """
-    initial_sql = (MIGRATIONS_DIR / "0001_initial.sql").read_text(encoding="utf-8")
+    sql = (MIGRATIONS_DIR / filename).read_text(encoding="utf-8")
     # Strip comment lines so the documentation block in the header doesn't
     # false-positive — only DDL bodies matter.
-    ddl_only = "\n".join(line for line in initial_sql.splitlines() if not line.lstrip().startswith("--"))
+    ddl_only = "\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))
     for col in _DOCUMENTED_DEAD_COLUMNS:
         assert col not in ddl_only, (
-            f"Documented-dead column {col!r} appeared in 0001_initial.sql DDL. "
-            f"See the §'Intentionally-absent columns' block in that file (#560)."
+            f"Documented-dead column {col!r} appeared in {filename} DDL. "
+            f"See the §'Intentionally-absent columns' block in 0001_initial.sql (#560)."
         )
 
 
@@ -452,11 +452,9 @@ def test_dead_columns_absent_from_tracked_code() -> None:
 #
 # The gate splits ``_run_prep`` into Phase A (briefing only) + Phase B
 # (continue-prep). The interstitial state is a new ``jobs.stage`` value
-# ``'briefing_ready'``. SQLite can't ALTER a CHECK constraint in place;
-# the runner adds a Python helper that does the rename-create-copy-drop
-# rebuild from the canonical 0001_initial.sql template. The helper runs
-# from ``apply_pending`` on every connect so existing stacks at
-# ``schema_version=1`` pick up the new constraint without a version bump.
+# ``'briefing_ready'``. SQLite can't ALTER a CHECK constraint in place, so
+# ``0017_rebuild_jobs.sql`` rebuilds ``jobs`` for every DB (#1176); the
+# old-instance cases are in tests/test_migrations_canonical_shape.py.
 
 
 def _stage_check_accepts(conn: sqlite3.Connection, stage_value: str) -> bool:
@@ -493,316 +491,6 @@ def test_fresh_db_accepts_briefing_ready_stage(tmp_path: Path) -> None:
         apply_pending(conn)
         assert _stage_check_accepts(conn, "briefing_ready"), (
             "fresh DB must accept stage='briefing_ready' after apply_pending"
-        )
-    finally:
-        conn.close()
-
-
-def test_existing_v1_db_gains_briefing_ready_via_helper(tmp_path: Path) -> None:
-    """A stack already at schema_version=1 with the OLD CHECK constraint
-    (no ``briefing_ready``) gets the constraint updated when
-    ``apply_pending`` runs again. Existing rows are preserved.
-
-    This is the migration path for every shipped deployment — they're
-    all at version 1 with the pre-#691 CHECK and need to absorb the new
-    constraint without losing data.
-    """
-    db = tmp_path / "existing_v1.db"
-
-    # First: bring the DB to current head (gives us a v1 jobs table with
-    # whatever CHECK is in 0001_initial.sql, which post-#691 includes
-    # briefing_ready).
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-    finally:
-        conn.close()
-
-    # Now: simulate a pre-#691 stack by rewriting jobs with the OLD CHECK
-    # (without briefing_ready). The new helper must detect this and rebuild.
-    conn = sqlite3.connect(str(db))
-    try:
-        old_check_create = """
-        CREATE TABLE jobs_old_check (
-            id TEXT PRIMARY KEY,
-            fingerprint TEXT UNIQUE NOT NULL,
-            url TEXT NOT NULL,
-            title TEXT NOT NULL,
-            company TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'test',
-            stage TEXT DEFAULT 'discovered' CHECK(stage IN (
-                'discovered', 'enriched', 'scored', 'manual_review',
-                'prep_in_progress', 'materials_drafted', 'waitlisted', 'applied',
-                'response_received', 'interview', 'offer', 'rejected',
-                'not_selected', 'withdrawn'
-            ))
-        )
-        """
-        # Capture an existing-row sentinel to verify preservation
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
-            "VALUES ('preserve-1', 'fp-preserve-1', 'https://x', 'T', 'C', 'test', 'scored')"
-        )
-        conn.commit()
-        sentinel = conn.execute("SELECT id, stage FROM jobs WHERE id='preserve-1'").fetchone()
-        assert sentinel == ("preserve-1", "scored")
-
-        # Rebuild jobs with the OLD CHECK (no briefing_ready), preserving
-        # the sentinel row. This simulates the shipped v1 schema.
-        conn.execute("PRAGMA foreign_keys=OFF")
-        cols = [row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()]
-        # Filter to the subset present in old_check_create
-        keep_cols = ["id", "fingerprint", "url", "title", "company", "source", "stage"]
-        keep_cols_csv = ",".join(c for c in keep_cols if c in cols)
-        conn.execute("ALTER TABLE jobs RENAME TO _jobs_v1_oldcheck")
-        conn.executescript(old_check_create.replace("jobs_old_check", "jobs"))
-        conn.execute(f"INSERT INTO jobs ({keep_cols_csv}) SELECT {keep_cols_csv} FROM _jobs_v1_oldcheck")
-        conn.execute("DROP TABLE _jobs_v1_oldcheck")
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys=ON")
-
-        # Sanity check the simulated old state
-        assert not _stage_check_accepts(conn, "briefing_ready"), (
-            "test setup is broken: simulated-old-state should reject briefing_ready"
-        )
-    finally:
-        conn.close()
-
-    # Re-run apply_pending; the new helper must add briefing_ready to the CHECK.
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        assert _stage_check_accepts(conn, "briefing_ready"), "after apply_pending, briefing_ready must be accepted"
-        # Existing row preserved
-        row = conn.execute("SELECT id, stage FROM jobs WHERE id='preserve-1'").fetchone()
-        assert row == ("preserve-1", "scored"), "existing row must survive the rebuild"
-    finally:
-        conn.close()
-
-
-def test_briefing_ready_helper_is_idempotent(tmp_path: Path) -> None:
-    """Running ``apply_pending`` twice on a DB that already has
-    ``briefing_ready`` in the CHECK constraint must not trigger a second
-    rebuild. The helper short-circuits.
-    """
-    db = tmp_path / "idempotent_briefing.db"
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        # Insert a row that depends on the table's identity surviving
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
-            "VALUES ('idem-1', 'fp-idem-1', 'https://x', 'T', 'C', 'test', 'briefing_ready')"
-        )
-        conn.commit()
-        rowid_before = conn.execute("SELECT rowid FROM jobs WHERE id='idem-1'").fetchone()[0]
-    finally:
-        conn.close()
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        # If the helper had rebuilt the table needlessly, the rowid may shift.
-        # (A rebuild via INSERT INTO ... SELECT does NOT preserve rowids; this
-        # is the cheapest probe that detects a non-no-op second run.)
-        rowid_after = conn.execute("SELECT rowid FROM jobs WHERE id='idem-1'").fetchone()[0]
-        assert rowid_after == rowid_before, "rebuild ran on second apply_pending — helper is not idempotent"
-    finally:
-        conn.close()
-
-
-# ── #691: rebuild helper must preserve indexes ────────────────────────────
-#
-# Regression: a constraint-relaxation rebuild that calls
-# ``ALTER TABLE ... RENAME`` + ``DROP TABLE`` drops every named index
-# attached to the renamed shell. Without re-applying them, the rebuilt
-# ``jobs`` runs without ``idx_jobs_fingerprint`` / ``idx_jobs_stage`` /
-# etc., silently degrading every dashboard query. Verified empirically
-# against sqlite_master before the fix landed.
-
-
-def _named_indexes(conn: sqlite3.Connection, table: str) -> list[str]:
-    """Return non-autoindex names attached to ``table`` (sorted)."""
-    rows = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? "
-        "AND name NOT LIKE 'sqlite_autoindex_%' ORDER BY name",
-        (table,),
-    ).fetchall()
-    return [r[0] for r in rows]
-
-
-def test_briefing_ready_rebuild_preserves_jobs_indexes(tmp_path: Path) -> None:
-    """The rebuild path on a legacy stack (CHECK without briefing_ready) must
-    leave every named ``jobs`` index in place. Without index re-creation
-    the rebuilt table runs without ``idx_jobs_fingerprint`` etc.,
-    silently degrading every dashboard query.
-    """
-    db = tmp_path / "rebuild_preserves_indexes.db"
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        indexes_at_head = _named_indexes(conn, "jobs")
-        assert indexes_at_head, "fixture-baseline broken: fresh DB should have named jobs indexes"
-    finally:
-        conn.close()
-
-    # Force the rebuild by simulating the pre-#691 CHECK constraint.
-    conn = sqlite3.connect(str(db))
-    try:
-        old_check_create = """
-        CREATE TABLE jobs_old_check (
-            id TEXT PRIMARY KEY,
-            fingerprint TEXT UNIQUE NOT NULL,
-            url TEXT NOT NULL,
-            title TEXT NOT NULL,
-            company TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'test',
-            stage TEXT DEFAULT 'discovered' CHECK(stage IN (
-                'discovered', 'enriched', 'scored', 'manual_review',
-                'prep_in_progress', 'materials_drafted', 'waitlisted', 'applied',
-                'response_received', 'interview', 'offer', 'rejected',
-                'not_selected', 'withdrawn'
-            ))
-        )
-        """
-        conn.execute("PRAGMA foreign_keys=OFF")
-        cols = [row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()]
-        keep_cols = ["id", "fingerprint", "url", "title", "company", "source", "stage"]
-        keep_cols_csv = ",".join(c for c in keep_cols if c in cols)
-        conn.execute("ALTER TABLE jobs RENAME TO _jobs_v1_oldcheck")
-        conn.executescript(old_check_create.replace("jobs_old_check", "jobs"))
-        conn.execute(f"INSERT INTO jobs ({keep_cols_csv}) SELECT {keep_cols_csv} FROM _jobs_v1_oldcheck")
-        conn.execute("DROP TABLE _jobs_v1_oldcheck")
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys=ON")
-    finally:
-        conn.close()
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        indexes_after_rebuild = _named_indexes(conn, "jobs")
-        assert indexes_after_rebuild == indexes_at_head, (
-            f"rebuild dropped jobs indexes: had {indexes_at_head}, now {indexes_after_rebuild}"
-        )
-    finally:
-        conn.close()
-
-
-# ── #723: rebuild must tolerate drift columns in the legacy schema ────────
-#
-# The operator's pre-M5 production ``jobs`` table carried two columns the
-# head schema no longer defines: ``company_signal`` and ``feedback_version``.
-# Pre-fix, the rebuild built ``cols_csv`` from ``PRAGMA table_info(jobs)``
-# before the rename and tried ``INSERT INTO jobs (..., company_signal, ...,
-# feedback_version, ...) SELECT ... FROM _jobs_pre_briefing_ready``. The new
-# table has no such columns; SQLite raised ``no such column`` mid-INSERT.
-# Because the helper ran outside the per-migration transaction wrapper,
-# the rename was already committed: legacy got stuck under its alias and
-# the new ``jobs`` stayed empty until the next triage repopulated it from
-# scratch — severing every prior ``audit_log`` job_id link. (#723.)
-#
-# Fix: intersect ``legacy_cols`` with the new table's columns and only
-# copy the overlap. Plus row-count invariant + BEGIN/COMMIT wrapper as
-# defense in depth.
-
-
-def test_rebuild_tolerates_drift_columns_absent_from_head_schema(tmp_path: Path) -> None:
-    """A legacy ``jobs`` carrying drift columns the head schema doesn't
-    define must still rebuild cleanly when the helper fires for an
-    unrelated CHECK relaxation. The drift columns are dropped silently;
-    row count is preserved; the new schema reaches its expected shape.
-
-    Regression target: #723. A pre-M5 stack carrying drift columns
-    on ``jobs`` caused the v0.27 ``briefing_ready`` CHECK relaxation
-    to silently abandon all historical rows under the legacy alias —
-    the rename committed, the INSERT raised mid-flight on a missing
-    column in the new schema, the DROP never ran, the new ``jobs``
-    sat empty until the next data-producing run repopulated it from
-    scratch.
-    """
-    db = tmp_path / "drift_columns.db"
-
-    # First: bring the DB to head so a clean jobs table exists.
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-    finally:
-        conn.close()
-
-    # Now: simulate the operator's pre-v0.27 schema — jobs has the OLD
-    # CHECK (no ``briefing_ready``) AND two drift columns the head
-    # schema doesn't define.
-    conn = sqlite3.connect(str(db))
-    try:
-        old_with_drift = """
-        CREATE TABLE jobs_old_drift (
-            id TEXT PRIMARY KEY,
-            fingerprint TEXT UNIQUE NOT NULL,
-            url TEXT NOT NULL,
-            title TEXT NOT NULL,
-            company TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'test',
-            company_signal TEXT DEFAULT '',
-            feedback_version TEXT,
-            stage TEXT DEFAULT 'discovered' CHECK(stage IN (
-                'discovered', 'enriched', 'scored', 'manual_review',
-                'prep_in_progress', 'materials_drafted', 'waitlisted', 'applied',
-                'response_received', 'interview', 'offer', 'rejected',
-                'not_selected', 'withdrawn'
-            ))
-        )
-        """
-        conn.execute("PRAGMA foreign_keys=OFF")
-        conn.execute("ALTER TABLE jobs RENAME TO _jobs_v1_clean")
-        conn.executescript(old_with_drift.replace("jobs_old_drift", "jobs"))
-        # Seed sentinel rows that exercise both shared cols and drift cols.
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, "
-            "company_signal, feedback_version) "
-            "VALUES ('drift-1', 'fp-drift-1', 'https://x', 'T1', 'C1', 'test', 'applied', "
-            "'positive', 'v2024-01-01')"
-        )
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
-            "VALUES ('drift-2', 'fp-drift-2', 'https://y', 'T2', 'C2', 'test', 'scored')"
-        )
-        conn.execute("DROP TABLE _jobs_v1_clean")
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys=ON")
-
-        # Sanity: drift columns present, CHECK rejects briefing_ready.
-        drift_cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
-        assert "company_signal" in drift_cols and "feedback_version" in drift_cols, (
-            "fixture-baseline broken: drift columns missing from simulated old jobs"
-        )
-        assert not _stage_check_accepts(conn, "briefing_ready"), (
-            "fixture-baseline broken: simulated-old-state should reject briefing_ready"
-        )
-    finally:
-        conn.close()
-
-    # The actual regression check: apply_pending must rebuild cleanly
-    # despite the drift columns, NOT raise no-such-column, NOT silently
-    # leave an empty new jobs next to a populated legacy shell.
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        # Drift columns dropped, head shape reached.
-        post_cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
-        assert "company_signal" not in post_cols, "drift column 'company_signal' must be dropped by rebuild"
-        assert "feedback_version" not in post_cols, "drift column 'feedback_version' must be dropped by rebuild"
-        # Both sentinel rows survived (row count + content).
-        row_count = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-        assert row_count == 2, f"sentinel rows lost: expected 2, got {row_count}"
-        ids_preserved = {r[0] for r in conn.execute("SELECT id FROM jobs").fetchall()}
-        assert ids_preserved == {"drift-1", "drift-2"}, f"specific ids lost: {ids_preserved}"
-        # Relaxed CHECK in effect.
-        assert _stage_check_accepts(conn, "briefing_ready"), "post-rebuild CHECK still rejects briefing_ready"
-        # No legacy table residue.
-        assert not _has_table(conn, "_jobs_pre_briefing_ready"), (
-            "rebuild left _jobs_pre_briefing_ready behind — atomic-rollback or drop step skipped"
         )
     finally:
         conn.close()
@@ -868,12 +556,9 @@ def test_fresh_db_accepts_study_materials_kinds(tmp_path: Path) -> None:
 
 # ── #498: tighten jobs.score_status CHECK — drop dead 'needs_info' value ───
 #
-# Constraint *tightening* (vs the relaxations above). The helper's
-# pre-rebuild row-count guard satisfies AC#2 ("existing rows verified
-# score_status != 'needs_info' before the constraint tightens") and gives
-# a specific error message before any rename/create work happens.
-# Verified at filing time that all eight cohort stacks carry zero such
-# rows; the guard is defense in depth.
+# ``needs_info`` left the ``score_status`` CHECK in #498. A DB that still holds
+# such a row is refused before the jobs rebuild (see
+# ``test_needs_info_rows_block_upgrade``); a fresh DB rejects the value.
 
 
 def _score_status_check_accepts(conn: sqlite3.Connection, value: str) -> bool:
@@ -908,148 +593,7 @@ def test_fresh_db_rejects_needs_info_score_status(tmp_path: Path) -> None:
         conn.close()
 
 
-def test_existing_v1_db_tightens_score_status_via_helper(tmp_path: Path) -> None:
-    """A stack at schema_version=1 with the OLD ``jobs.score_status``
-    CHECK (still permitting ``needs_info``) gets the constraint tightened
-    when ``apply_pending`` runs again. Existing rows preserved."""
-    db = tmp_path / "existing_v1_score_status.db"
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-    finally:
-        conn.close()
-
-    conn = sqlite3.connect(str(db))
-    try:
-        # Sentinel row to verify preservation across the rebuild.
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, score_status) "
-            "VALUES ('preserve-ss', 'fp-preserve-ss', 'https://x', 'T', 'C', 'test', 'scored')"
-        )
-        conn.commit()
-
-        # Simulate the pre-#498 CHECK (still includes 'needs_info').
-        old_check_create = """
-        CREATE TABLE jobs_old_check (
-            id TEXT PRIMARY KEY,
-            fingerprint TEXT UNIQUE NOT NULL,
-            url TEXT NOT NULL,
-            title TEXT NOT NULL,
-            company TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'test',
-            score_status TEXT CHECK(score_status IN ('scored', 'manual_review', 'needs_info'))
-        )
-        """
-        conn.execute("PRAGMA foreign_keys=OFF")
-        cols = [row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()]
-        keep_cols = ["id", "fingerprint", "url", "title", "company", "source", "score_status"]
-        keep_cols_csv = ",".join(c for c in keep_cols if c in cols)
-        conn.execute("ALTER TABLE jobs RENAME TO _jobs_v1_oldscore")
-        conn.executescript(old_check_create.replace("jobs_old_check", "jobs"))
-        conn.execute(f"INSERT INTO jobs ({keep_cols_csv}) SELECT {keep_cols_csv} FROM _jobs_v1_oldscore")
-        conn.execute("DROP TABLE _jobs_v1_oldscore")
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys=ON")
-
-        # Sanity check the simulated old state still accepts needs_info.
-        assert _score_status_check_accepts(conn, "needs_info"), (
-            "test setup is broken: simulated-old-state should accept 'needs_info'"
-        )
-    finally:
-        conn.close()
-
-    # Re-run apply_pending; the new helper must tighten the CHECK.
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        assert not _score_status_check_accepts(conn, "needs_info"), "after apply_pending, 'needs_info' must be rejected"
-        row = conn.execute("SELECT id, score_status FROM jobs WHERE id='preserve-ss'").fetchone()
-        assert row == ("preserve-ss", "scored"), "existing row must survive the rebuild"
-    finally:
-        conn.close()
-
-
-def test_score_status_helper_refuses_when_legacy_rows_exist(tmp_path: Path) -> None:
-    """If any row carries ``score_status='needs_info'`` when the helper
-    runs, the rebuild must refuse with a specific error before any
-    rename/create work happens. Satisfies AC#2 of #498.
-    """
-    db = tmp_path / "legacy_rows_score_status.db"
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-    finally:
-        conn.close()
-
-    # Rewrite jobs with the OLD CHECK so we can insert a 'needs_info' row.
-    conn = sqlite3.connect(str(db))
-    try:
-        old_check_create = """
-        CREATE TABLE jobs_old_check (
-            id TEXT PRIMARY KEY,
-            fingerprint TEXT UNIQUE NOT NULL,
-            url TEXT NOT NULL,
-            title TEXT NOT NULL,
-            company TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'test',
-            score_status TEXT CHECK(score_status IN ('scored', 'manual_review', 'needs_info'))
-        )
-        """
-        conn.execute("PRAGMA foreign_keys=OFF")
-        conn.execute("ALTER TABLE jobs RENAME TO _jobs_v1_legacy_rows")
-        conn.executescript(old_check_create.replace("jobs_old_check", "jobs"))
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, score_status) "
-            "VALUES ('legacy-needs-info', 'fp-legacy-needs-info', 'https://x', 'T', 'C', 'test', 'needs_info')"
-        )
-        conn.execute("DROP TABLE _jobs_v1_legacy_rows")
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys=ON")
-    finally:
-        conn.close()
-
-    # apply_pending must refuse rather than silently drop or fail with a
-    # generic CHECK violation buried inside _rebuild_table_with_indexes.
-    conn = sqlite3.connect(str(db))
-    try:
-        with pytest.raises(RuntimeError, match="needs_info"):
-            apply_pending(conn)
-        # Row is still there, untouched — fail-closed.
-        row = conn.execute("SELECT id, score_status FROM jobs WHERE id='legacy-needs-info'").fetchone()
-        assert row == ("legacy-needs-info", "needs_info"), "legacy row must not be mutated by the refused rebuild"
-    finally:
-        conn.close()
-
-
-def test_score_status_helper_is_idempotent(tmp_path: Path) -> None:
-    """Running ``apply_pending`` twice on a DB whose CHECK is already
-    tightened must not trigger a second rebuild.
-    """
-    db = tmp_path / "idempotent_score_status.db"
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, score_status) "
-            "VALUES ('idem-ss', 'fp-idem-ss', 'https://x', 'T', 'C', 'test', 'scored')"
-        )
-        conn.commit()
-        rowid_before = conn.execute("SELECT rowid FROM jobs WHERE id='idem-ss'").fetchone()[0]
-    finally:
-        conn.close()
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        rowid_after = conn.execute("SELECT rowid FROM jobs WHERE id='idem-ss'").fetchone()[0]
-        assert rowid_after == rowid_before, "rebuild ran on second apply_pending — helper is not idempotent"
-    finally:
-        conn.close()
-
-
-# ── #358: withdrawn_fallback stage CHECK relaxation ──────────────────────
+# ── #358: withdrawn_fallback stage ───────────────────────────────────────
 
 
 def test_fresh_db_accepts_withdrawn_fallback(tmp_path: Path) -> None:
@@ -1058,114 +602,6 @@ def test_fresh_db_accepts_withdrawn_fallback(tmp_path: Path) -> None:
     try:
         apply_pending(conn)
         assert _stage_check_accepts(conn, "withdrawn_fallback")
-    finally:
-        conn.close()
-
-
-def test_withdrawn_fallback_rebuild_preserves_rows(tmp_path: Path) -> None:
-    """Pre-seed every existing stage, run the rebuild, verify all rows survive."""
-    db = tmp_path / "wf_preserve.db"
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-    finally:
-        conn.close()
-
-    stages = [
-        "discovered",
-        "enriched",
-        "scored",
-        "manual_review",
-        "prep_in_progress",
-        "briefing_ready",
-        "materials_drafted",
-        "waitlisted",
-        "applied",
-        "response_received",
-        "interview",
-        "offer",
-        "rejected",
-        "not_selected",
-        "withdrawn",
-    ]
-
-    conn = sqlite3.connect(str(db))
-    try:
-        # Simulate a pre-#358 schema by replacing the CHECK constraint
-        old_check_create = (
-            "CREATE TABLE jobs_old_check ("
-            "    id TEXT PRIMARY KEY,"
-            "    fingerprint TEXT UNIQUE NOT NULL,"
-            "    url TEXT NOT NULL,"
-            "    title TEXT NOT NULL,"
-            "    company TEXT NOT NULL,"
-            "    source TEXT NOT NULL DEFAULT 'test',"
-            "    stage TEXT DEFAULT 'discovered' CHECK(stage IN ("
-            "        'discovered', 'enriched', 'scored', 'manual_review',"
-            "        'prep_in_progress', 'briefing_ready', 'materials_drafted',"
-            "        'waitlisted', 'applied',"
-            "        'response_received', 'interview', 'offer', 'rejected',"
-            "        'not_selected', 'withdrawn'"
-            "    ))"
-            ")"
-        )
-        for i, stage in enumerate(stages):
-            conn.execute(
-                "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
-                "VALUES (?, ?, 'https://x', 'T', 'C', 'test', ?)",
-                (f"wf-{i}", f"fp-wf-{i}", stage),
-            )
-        conn.commit()
-        pre_count = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-
-        # Rebuild with old CHECK (no withdrawn_fallback)
-        cols = [row[1] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()]
-        keep_cols = ["id", "fingerprint", "url", "title", "company", "source", "stage"]
-        keep_csv = ",".join(c for c in keep_cols if c in cols)
-        conn.execute("PRAGMA foreign_keys=OFF")
-        conn.execute("ALTER TABLE jobs RENAME TO _jobs_old_wf")
-        conn.executescript(old_check_create.replace("jobs_old_check", "jobs"))
-        conn.execute(f"INSERT INTO jobs ({keep_csv}) SELECT {keep_csv} FROM _jobs_old_wf")
-        conn.execute("DROP TABLE _jobs_old_wf")
-        conn.commit()
-        conn.execute("PRAGMA foreign_keys=ON")
-
-        assert not _stage_check_accepts(conn, "withdrawn_fallback")
-    finally:
-        conn.close()
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        assert _stage_check_accepts(conn, "withdrawn_fallback")
-        post_count = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-        assert post_count == pre_count, f"rows lost: had {pre_count}, now {post_count}"
-        for i, stage in enumerate(stages):
-            row = conn.execute("SELECT stage FROM jobs WHERE id=?", (f"wf-{i}",)).fetchone()
-            assert row[0] == stage, f"stage mismatch for wf-{i}: expected {stage}, got {row[0]}"
-    finally:
-        conn.close()
-
-
-def test_withdrawn_fallback_helper_is_idempotent(tmp_path: Path) -> None:
-    db = tmp_path / "wf_idempotent.db"
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
-            "VALUES ('wf-idem', 'fp-wf-idem', 'https://x', 'T', 'C', 'test', 'withdrawn_fallback')"
-        )
-        conn.commit()
-        rowid_before = conn.execute("SELECT rowid FROM jobs WHERE id='wf-idem'").fetchone()[0]
-    finally:
-        conn.close()
-
-    conn = sqlite3.connect(str(db))
-    try:
-        apply_pending(conn)
-        rowid_after = conn.execute("SELECT rowid FROM jobs WHERE id='wf-idem'").fetchone()[0]
-        assert rowid_after == rowid_before, "rebuild ran on second apply_pending — helper is not idempotent"
     finally:
         conn.close()
 
@@ -1293,8 +729,8 @@ def test_apply_pending_restores_foreign_keys_on(tmp_path: Path) -> None:
 
 
 def test_apply_pending_leaves_foreign_keys_off_when_caller_had_them_off(tmp_path: Path) -> None:
-    """The pre-M5 shape still runs the legacy jobs hooks, which used to switch
-    foreign_keys on for the caller. The caller's OFF setting must survive."""
+    """An upgrade that runs the whole apply pass (here, from a pre-M5 DB) used to
+    leave foreign_keys ON for the caller. The caller's OFF setting must survive."""
     from tests.fixtures._historical_schema_shapes import build_shape
 
     db = tmp_path / "pre_m5.db"
