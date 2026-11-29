@@ -57,16 +57,15 @@ Real per-call rates from the operator's instance (last 30 days):
 | Per fully-prepped job | ~$1.10 |
 | Per interview-prep run | ~$0.30 |
 
-**Most people: ~$20–50/month in AI spend**, plus ~$5/month if you host on Fly.io. Full breakdown across usage levels: [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
+**Most people: ~$20–50/month in AI spend.** Full breakdown across usage levels: [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
 
 ---
 
 ## Quick start
 
 - **Self-host with Docker** — the path the maintainer runs and verifies. Runs on a box you operate, with no hosting cost beyond the machine. You handle backups, TLS, and updates. **→ [Docker install guide](docs/operations/install-docker.md)**
-- **Fly.io** — runs under your own Fly account, about $5/month. The maintainer does not verify this on-ramp, and its documentation is being retired ([#1103](https://github.com/brockamer/findajob/issues/1103)). **→ [Fly guide](docs/getting-started/start-here-fly.md)**
 
-Both paths run the same image and reach the same dashboard. Once it's live, a one-time onboarding interview — a roughly hour-long chat inside the app about your background and target role — teaches findajob who you are. The next morning's triage then delivers your first scored shortlist.
+Once it's live, a one-time onboarding interview — a roughly hour-long chat inside the app about your background and target role — teaches findajob who you are. The next morning's triage then delivers your first scored shortlist.
 
 ---
 

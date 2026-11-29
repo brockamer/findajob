@@ -232,7 +232,7 @@ def install_basic_auth(
         )
         return False
 
-    logger.info("basic auth: DISABLED (no env vars set — set via onboarding or Fly secrets)")
+    logger.info("basic auth: DISABLED (no env vars set — set via onboarding or data/.env)")
     logger.info(
         "FINDAJOB_SETUP_TOKEN=%s — paste this into the onboarding auth form to set your password",
         token,

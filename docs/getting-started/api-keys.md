@@ -189,12 +189,9 @@ To rotate any key:
 The web app uses the new key at once and the pipeline from its next
 scheduled run; no restart needed.
 
-If you manage your own stack (self-hosted or on Fly), you can also edit
-`data/.env` directly:
-- **Docker self-host:** SSH into the host and edit `data/.env` — see
-  `docs/operations/install-docker.md` under "Operating an existing stack."
-- **Fly.io:** `fly secrets set OPENROUTER_API_KEY=sk-or-v1-... --app findajob-<your-handle>`
-  (Fly redeploys automatically when secrets change).
+If you manage the stack yourself, you can also edit `data/.env` on the host
+directly: see `docs/operations/install-docker.md` under "Operating an existing
+stack."
 
 ---
 

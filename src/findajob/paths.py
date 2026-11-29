@@ -30,10 +30,10 @@ other pipeline scripts.
 
 Containerized deploys:
     Docker compose sets ``JSP_BASE=/app`` (matches Dockerfile default), so
-    ``BASE == IMAGE_ROOT == /app``. Fly sets ``JSP_BASE=/app/state`` so
-    ``BASE = /app/state`` while ``IMAGE_ROOT = /app``. See
-    ``docs/operations/install-docker.md`` and
-    ``docs/operations/fly-deploy.md``.
+    ``BASE == IMAGE_ROOT == /app``. A single-volume deploy (Fly, k8s) sets
+    ``JSP_BASE=/app/state`` so ``BASE = /app/state`` while
+    ``IMAGE_ROOT = /app``. Docker is the documented path; see
+    ``docs/operations/install-docker.md``.
 """
 
 import os

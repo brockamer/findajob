@@ -2,8 +2,8 @@
 
 Conditional — only rendered when FINDAJOB_AUTH_USER / FINDAJOB_AUTH_PASS
 are not set (neither as environment variables nor in the saved config).
-When auth is already configured (via Fly secrets or a prior onboarding
-run) this partial is not included at all.
+When auth is already configured (via environment variables or a prior
+onboarding run) this partial is not included at all.
 
 After submit the middleware activates immediately and the browser will
 prompt for Basic Auth on the next request — the user re-enters the
@@ -34,8 +34,7 @@ credentials they just set (one-time confirmation).
       before you do.
     </p>
     <p class="text-xs">
-      <strong>Fly:</strong> <code>fly logs --app findajob-&lt;your-handle&gt; | grep FINDAJOB_SETUP_TOKEN</code><br>
-      <strong>Docker:</strong> <code>docker logs &lt;container-name&gt; 2&gt;&amp;1 | grep FINDAJOB_SETUP_TOKEN</code>
+      <code>docker logs &lt;container-name&gt; 2&gt;&amp;1 | grep FINDAJOB_SETUP_TOKEN</code>
     </p>
   </div>
   {% endif %}

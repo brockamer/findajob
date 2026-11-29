@@ -13,7 +13,7 @@ It carries no credentials: each instance keeps its own API keys and sign-in
 
 ## In-app restore (recommended)
 
-1. Deploy a fresh findajob instance (Docker or Fly). Do not start the
+1. Deploy a fresh findajob instance. Do not start the
    onboarding interview.
 2. Navigate to the onboarding page — the **"Restore from backup"** link is
    visible above Step 1.
@@ -90,7 +90,7 @@ What to do after a restore:
     logs), or with `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS`.
   - API keys: on Docker, add them to `state/data/.env` on the host and restart
     the stack (see [Rotating an API key](install-docker.md#rotating-an-api-key),
-    option B). On Fly, set them with `fly secrets set`.
+    option B).
   - Gmail ingestion: re-enter the app password at `/config/gmail/`.
 
   Never copy one instance's `data/.env` to an instance run for someone else —
@@ -134,8 +134,6 @@ dumped via `sqlite3 .backup` (online backup API) — a raw file copy of
 
 Use this only if the web UI is unreachable (e.g., the instance won't boot).
 
-### Docker
-
     cd <stack-dir>
     docker compose down
     sudo mv state/ state.pre-restore/
@@ -152,29 +150,6 @@ Use this only if the web UI is unreachable (e.g., the instance won't boot).
 
 Delete `state.pre-restore/` once the verification below passes.
 
-### Fly
-
-    fly ssh console --app <app-name>
-
-    # Inside the container:
-    cd /app/state
-    # Keep this instance's credentials. data/.env exists on Fly when the
-    # sign-in was set during onboarding rather than as a Fly secret.
-    mkdir -p /tmp/keep
-    cp -p data/.env /tmp/keep/          # if present
-    cp -p config/gmail.json /tmp/keep/  # if present
-    rm -rf data/ config/ candidate_context/ companies/ logs/
-    tar -xzf /tmp/backup.tar.gz --strip-components=1
-    cp -pn /tmp/keep/.env data/         # if present
-    cp -pn /tmp/keep/gmail.json config/ # if present
-    chmod 600 data/.env config/gmail.json   # whichever are present
-    rm -rf /tmp/keep
-    exit
-
-    fly apps restart <app-name>
-
-(Upload the tarball to `/tmp/` inside the Fly machine via `fly ssh sftp shell`
-before running the restore commands.)
 
 ---
 

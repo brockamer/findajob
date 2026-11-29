@@ -135,7 +135,7 @@ ENV JSP_BASE=/app
 # not a runtime binding — but Fly's "Launch from GitHub" scanner reads EXPOSE to
 # set internal_port; without it the scanner defaults to 8080 and the deploy's
 # health check targets the wrong port (#1008). Keep this in sync with the
-# uvicorn --port in ops/entrypoint.sh and internal_port in fly.toml / ops/fly.toml.
+# uvicorn --port in ops/entrypoint.sh.
 EXPOSE 8090
 
 # tini as PID 1 for signal propagation; entrypoint creates the runtime user

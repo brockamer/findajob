@@ -158,13 +158,9 @@ move to [§ Rollback](#rollback).
 
 ## Deploying to your instance
 
-The release is complete once the tagged image is on GHCR. How you deploy it
-depends on your infrastructure:
-
-- **Fly.io:** `fly deploy` against your `fly.toml`. See
-  [`docs/getting-started/install-fly.md`](../getting-started/install-fly.md).
-- **Docker Compose:** `docker compose pull && docker compose up -d`. See
-  [`docs/operations/install-docker.md`](../operations/install-docker.md).
+The release is complete once the tagged image is on GHCR. Deploy it with
+`docker compose pull && docker compose up -d`; see
+[`docs/operations/install-docker.md`](../operations/install-docker.md).
 
 After deploying, verify the auth gate:
 ```bash
@@ -218,6 +214,6 @@ notes. Mislabeling is low-stakes — the label is editable post-merge.
 
 ## Install templates
 
-`ops/fly.toml.example` and `ops/compose.yaml.example` both default to `:latest`.
+`ops/compose.yaml.example` defaults to `:latest`.
 Fresh users following the install docs land on the same image every existing
 deployment runs. No per-release template maintenance is required.

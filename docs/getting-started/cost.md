@@ -1,49 +1,32 @@
 # Cost expectations
 
-Before signing up, you should know — with reasonable confidence — what running findajob will cost you per month. Two providers bill you directly: **Fly.io** for hosting, **OpenRouter** for LLM calls. There's no findajob bill, no middleman, no usage-based markup. You can cap the LLM spend at any dollar amount you choose.
+Before signing up, you should know — with reasonable confidence — what running findajob will cost you per month. **OpenRouter** bills you directly for LLM calls, and you run the container on a machine you already operate. There's no findajob bill, no middleman, no usage-based markup. You can cap the LLM spend at any dollar amount you choose.
 
-This page answers four questions:
+This page answers three questions:
 
-1. [What does Fly hosting cost?](#fly-hosting)
-2. [What does the LLM spend look like?](#llm-spend)
-3. [How do I cap the LLM spend?](#capping-the-spend)
-4. [What makes the LLM spend go up?](#what-drives-cost-up)
+1. [What does the LLM spend look like?](#llm-spend)
+2. [How do I cap the LLM spend?](#capping-the-spend)
+3. [What makes the LLM spend go up?](#what-drives-cost-up)
 
-And a fifth, for the curious: [Where do these numbers come from?](#where-the-numbers-come-from)
+And a fourth, for the curious: [Where do these numbers come from?](#where-the-numbers-come-from)
 
 ---
 
 ## TL;DR
 
-| Scenario | Monthly cost |
+| Scenario | Monthly LLM spend |
 |---|---|
-| Hosting only, no LLM work | ~$4 (Fly only) |
-| Triage-only (scores incoming jobs, no preps) | ~$13–25 (Fly + $9–21 LLM) |
-| Light user — 1 prep per week | ~$17–30 |
-| Active user — 3 preps per week | ~$25–40 |
-| Power user — 1 prep per day + interview prep | ~$45–80 |
-| Sprint mode — 3–5 preps per day | ~$130–180 |
+| Triage-only (scores incoming jobs, no preps) | ~$9–21 |
+| Light user — 1 prep per week | ~$13–25 |
+| Active user — 3 preps per week | ~$21–33 |
+| Power user — 1 prep per day + interview prep | ~$40–52 |
+| Sprint mode — 3 preps per day + interview prep | ~$82–130 |
+
+The figures come from [Monthly scenarios](#monthly-scenarios) below.
 
 Onboarding is a one-time $3–6 LLM cost, separate from monthly.
 
 These are real-data ranges from one production instance over a 10-day window in May 2026. Different patterns (different ingest volume, different role mix, heavy speculative use) will sit outside these ranges. See [Where the numbers come from](#where-the-numbers-come-from) for methodology, caveats, and sample-size honesty.
-
----
-
-## Fly hosting
-
-Roughly **$3–5 per month** on the defaults that `ops/fly.toml.example` ships with:
-
-| Item | Default sizing | Rate | Monthly |
-|---|---|---|---|
-| `shared-cpu-1x` 1 GB machine, always-on | 1 machine | ~$3.19/mo | ~$3.19 |
-| Volume | 8 GB | $0.15 / GB-month | ~$1.20 |
-| Bandwidth | low-egress per-tenant | free tier covers | ~$0 |
-| **Total** | | | **~$3–5** |
-
-The machine has to stay always-on because supercronic runs the daily triage cron and the web UI must answer requests. `auto_stop_machines = "off"` in `fly.toml.example` is deliberate.
-
-Verify current Fly pricing at <https://fly.io/docs/about/pricing/>. Volume snapshots are billed separately starting January 2026 — if you take snapshots for backup, check that line item too.
 
 ---
 
@@ -151,13 +134,10 @@ Every dollar in the ranges above is grounded in `cost_log` — findajob's per-ca
 - **OpenRouter model swaps shift costs.** When a model deprecates or a new one drops in, prompt cache hits and per-token rates can move materially. Re-check the nav spend chip and the dashboard burn-rate widget after major model migrations.
 - **Prompt caching is on by default.** OpenRouter's prompt cache discounts repeated system-prompt tokens at ~10% of base rate. Without caching, the numbers above would be 2–3× higher. Don't disable caching unless you have a specific reason.
 
-For the operator-tier numbers (per-tenant Fly cost across multiple instances, snapshot pricing, etc.), see [`../operations/fly-deploy.md#cost-guide`](../operations/fly-deploy.md#cost-guide).
-
 ---
 
 ## See also
 
 - [Capping the spend](#capping-the-spend) — set a monthly limit
-- [`install-fly.md`](install-fly.md) — Fly install runbook (links back to this doc)
-- [`install-docker.md`](../operations/install-docker.md) — self-host install (same LLM cost structure)
+- [`install-docker.md`](../operations/install-docker.md) — the install guide
 - The nav spend chip and the `/board/dashboard` burn-rate widget in your running stack — real-time cost data for your own instance

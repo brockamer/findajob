@@ -2,11 +2,9 @@
 
 > **New to findajob?** Start at [`../usage.md`](../usage.md). This page is the operator reference for running the stack by hand — triage, sync, prep, notifications — from a shell.
 
-Day-to-day operation of the pipeline. The `ghcr.io/brockamer/findajob` image runs supercronic + uvicorn co-process inside one container. Setup: [`install-docker.md`](install-docker.md). Running an instance for someone else: [`data-handling.md`](data-handling.md). For cloud deployment on Fly.io — one Fly app per tenant, image runs unchanged — see [`fly-deploy.md`](fly-deploy.md).
+Day-to-day operation of the pipeline. The `ghcr.io/brockamer/findajob` image runs supercronic + uvicorn co-process inside one container. Setup: [`install-docker.md`](install-docker.md). Running an instance for someone else: [`data-handling.md`](data-handling.md).
 
-**Command forms:**
-- Docker: `docker compose exec scheduler python3 scripts/<script>.py`
-- Fly: `fly ssh console --app <app> --command "/app/.venv/bin/python3 scripts/<script>.py"`
+**Command form:** `docker compose exec scheduler python3 scripts/<script>.py`
 
 ---
 
@@ -178,13 +176,9 @@ docker compose logs -f scheduler
 
 # Drop into a shell inside the container
 docker compose exec scheduler bash
-# Fly equivalent:
-fly ssh console --app <app>
 
 # Force a one-shot run of a scheduled job (does not touch supercronic)
 docker compose exec scheduler python3 scripts/triage.py
-# Fly equivalent:
-fly ssh console --app <app> --command "/app/.venv/bin/python3 scripts/triage.py"
 
 # Recreate after editing data/.env or compose.yaml
 # (config/ files are hot-reloaded — no restart needed)
@@ -192,13 +186,9 @@ docker compose up -d --force-recreate
 
 # Pull a new image and recreate the container
 docker compose pull && docker compose up -d
-# Fly equivalent:
-fly deploy --config ops/fly.toml
 
 # Verify auth gate after every deploy (exit non-zero = take the stack down)
 docker compose exec scheduler python -m findajob.web.verify_auth
-# Fly equivalent:
-fly ssh console --app <app> --command "/app/.venv/bin/python -m findajob.web.verify_auth"
 
 # Stop the stack
 docker compose down
