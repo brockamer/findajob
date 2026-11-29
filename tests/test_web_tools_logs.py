@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -96,9 +97,8 @@ def test_log_viewer_filter_keeps_all_event_names_in_dropdown(client: tuple[TestC
     )
     resp = c.get("/tools/logs/pipeline/?event=cron_started")
     assert resp.status_code == 200
-    assert '<option value="cron_started" selected>' in resp.text
-    assert '<option value="cron_finished" >' in resp.text
-    assert '<option value="scoring_complete" >' in resp.text
+    options = dict(re.findall(r'<option value="([^"]+)"\s*(selected)?\s*>', resp.text))
+    assert options == {"cron_finished": "", "cron_started": "selected", "scoring_complete": ""}
     rows = resp.text.split("<tbody>")[1]
     assert "scoring_complete" not in rows
 
