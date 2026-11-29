@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Changed
+
+- **The `/materials/` index is easier to read.** Each section is a card with a heading, a row count and a one-line description, under a short intro that says what a folder holds. Each job row shows its stage as a plain-English badge ("Briefing ready", "Drafts ready", "Interviewing"; a reset row that still has its briefing shows "Briefing saved") in place of the raw stage code, the fit score as a "Fit 7.0" chip with a tooltip that explains it (an unscored job shows "Fit —"), and a date-only date. A stage with no label still shows its raw code. The section order, the "…and more" overflow note and the collapsed Rejected list are unchanged (#1241).
+
 ### Fixed
 
 - **Saving a change in the web app no longer fails with an error page while triage is recording duplicates.** Triage wrote each duplicate it found to the duplicate log without committing, so a long run of duplicates held the database write lock for minutes and web writes (Applied, notes, stage changes, filter and column choices) waited 30 seconds and then failed with `database is locked`. Triage now writes duplicates in batches of 100 with a commit after each batch, so the lock is free between jobs. If a filter or column choice still cannot be saved because the database is locked, the rows render anyway, the choice is not remembered, and a `view_prefs_save_skipped` event is logged; other database errors still raise. If triage is killed partway, at most one batch (100) of unwritten duplicate-log records from that run is lost; nothing reads that log, and the same duplicates are logged again on the next fetch (#1236).

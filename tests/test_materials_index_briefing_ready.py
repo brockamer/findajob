@@ -121,7 +121,7 @@ def test_reset_scored_row_with_briefing_is_listed(index_client):
 
     resp = client.get("/materials/")
     assert resp.status_code == 200
-    briefing_section = resp.text.split("Briefing ready", 1)[1].split("<h2>", 1)[0]
+    briefing_section = resp.text.split("Briefing ready", 1)[1].split("<h2", 1)[0]
     assert "Initech — Paperwork Coordinator" in briefing_section
 
 
@@ -150,7 +150,7 @@ def test_scored_row_without_briefing_is_skipped(index_client):
 
     resp = client.get("/materials/")
     assert resp.status_code == 200
-    briefing_section = resp.text.split("Briefing ready", 1)[1].split("<h2>", 1)[0]
+    briefing_section = resp.text.split("Briefing ready", 1)[1].split("<h2", 1)[0]
     assert "Umbrella — Field Technician" not in briefing_section
     assert "Vandelay — Loading Dock Lead" not in briefing_section
 
@@ -249,5 +249,5 @@ def test_cap_after_briefing_filter(index_client):
 
     resp = client.get("/materials/")
     assert resp.status_code == 200
-    briefing_section = resp.text.split("Briefing ready", 1)[1].split("<h2>", 1)[0]
+    briefing_section = resp.text.split("Briefing ready", 1)[1].split("<h2", 1)[0]
     assert "OldCo — Legacy Analyst" in briefing_section
