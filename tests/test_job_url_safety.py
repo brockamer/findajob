@@ -548,8 +548,8 @@ def test_prep_main_reads_option_like_fields_as_data(monkeypatch) -> None:
     seen: list[tuple] = []
     monkeypatch.setattr(orch, "load_env", lambda: None)
     monkeypatch.setattr(orch, "writeback_subprocess", lambda *_: __import__("contextlib").nullcontext())
-    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a: seen.append(("a", a)))
-    monkeypatch.setattr(orch, "_run_prep_phase_b", lambda *a: seen.append(("b", a)))
+    monkeypatch.setattr(orch, "_run_prep_phase_a", lambda *a, **kw: seen.append(("a", a)))
+    monkeypatch.setattr(orch, "_run_prep_phase_b", lambda *a, **kw: seen.append(("b", a)))
     monkeypatch.setattr(
         "sys.argv", ["prep_application.py", "--phase=a", "--", "-Acme", "--help", "https://example.com/j", "j1"]
     )

@@ -194,13 +194,18 @@ def _launch_prep_subprocess(
             start_new_session=True,
             env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
         )
-        # Backfill the PID once we have it. Best-effort; pid is
-        # forensic-only and a missing one doesn't break the contract.
-        db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
-        db.commit()
     except Exception as e:
         record_failed(db, task_id, error_message=f"Popen failed: {e}")
         raise
+    # Backfill the PID once we have it. Best-effort, and outside the Popen try:
+    # the child is already running, so a failed backfill (a locked database)
+    # must not mark its task failed. With the run token (#1319) that would make
+    # the orchestrator refuse every one of its writes and strand the job.
+    try:
+        db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
+        db.commit()
+    except Exception as e:  # noqa: BLE001 — the pid is forensic and the watchdog's signal path only
+        log_event("prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}")
     return task_id
 
 

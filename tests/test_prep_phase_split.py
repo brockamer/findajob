@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from findajob.prep.orchestrator import PrepNotApplied
+
 SCHEMA = """
 CREATE TABLE jobs (
     id TEXT PRIMARY KEY,
@@ -57,6 +59,17 @@ CREATE TABLE audit_log (
     new_value TEXT,
     changed_at TEXT DEFAULT (datetime('now')),
     changed_by TEXT DEFAULT 'system'
+);
+
+CREATE TABLE background_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'succeeded', 'failed')),
+    error_message TEXT,
+    pid INTEGER
 );
 """
 
@@ -488,7 +501,7 @@ class _NullContext:
     """Minimal context-manager stand-in for ``writeback_subprocess``."""
 
     def __enter__(self):
-        return self
+        return None  # writeback_subprocess yields the task id, None without a launcher
 
     def __exit__(self, *args):
         return False
@@ -1145,7 +1158,8 @@ def test_phase_a_discards_its_result_when_the_row_moved_mid_run(
     _set_stage_when_role_runs(monkeypatch, db_path, "fit_analyst", stage=moved_to)
     ntfy = _capture_ntfy(monkeypatch)
 
-    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is False
+    with pytest.raises(PrepNotApplied):
+        _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
 
     row = _read_job(db_path)
     assert row["stage"] == moved_to
@@ -1171,7 +1185,8 @@ def test_phase_b_in_phase_all_keeps_a_reject_that_landed_mid_run(
     )
     ntfy = _capture_ntfy(monkeypatch)
 
-    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+    with pytest.raises(PrepNotApplied):
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
 
     row = _read_job(db_path)
     assert row["stage"] == moved_to
@@ -1196,7 +1211,8 @@ def test_phase_b_does_not_flip_a_row_the_watchdog_reset(
     conn.close()
     _set_stage_when_role_runs(monkeypatch, db_path, "cover_letter_writer", stage="briefing_ready")
 
-    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+    with pytest.raises(PrepNotApplied):
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
 
     assert _read_job(db_path)["stage"] == "briefing_ready"
     assert "materials_drafted" not in _stage_audit_targets(db_path)
@@ -1245,7 +1261,8 @@ def test_phase_a_refuses_a_row_that_was_never_claimed(
     roles: list[str] = []
     monkeypatch.setattr(orch, "run_role", lambda role, *a, **k: roles.append(role) or "")
 
-    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is False
+    with pytest.raises(PrepNotApplied):
+        _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
 
     assert roles == []
     assert _read_job(db_path)["stage"] == stage
@@ -1268,7 +1285,8 @@ def test_phase_b_refuses_an_unexpected_entry_stage(
     roles: list[str] = []
     monkeypatch.setattr(orch, "run_role", lambda role, *a, **k: roles.append(role) or "")
 
-    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+    with pytest.raises(PrepNotApplied):
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
 
     assert roles == []
     assert _read_job(db_path)["stage"] == stage
@@ -1328,3 +1346,448 @@ def test_main_unexpected_error_in_phase_b_of_full_run_leaves_a_second_runs_claim
     _run_main_expecting_oserror(monkeypatch, "--phase=all")
 
     assert _read_job(db_path)["stage"] == "prep_in_progress"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# #1319 — the run token: an old run's terminal write must not land on a newer
+# run's claim
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _start_task(db_path: str, kind: str = "prep") -> int:
+    from findajob.background_tasks import record_start
+
+    conn = sqlite3.connect(db_path)
+    try:
+        return record_start(conn, job_id=JOB_ID, kind=kind)
+    finally:
+        conn.close()
+
+
+def _task_status(db_path: str, task_id: int) -> str:
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute("SELECT status FROM background_tasks WHERE id=?", (task_id,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _reap_and_reflag(db_path: str, old_task: int, *, start_new_task: bool) -> int | None:
+    """The watchdog fails the old task and resets the job; the operator
+    re-flags it (a new claim); optionally the new run records its task."""
+    from findajob.actions import reset_prep_to_scored
+    from findajob.background_tasks import record_failed
+
+    conn = sqlite3.connect(db_path)
+    try:
+        record_failed(conn, old_task, "reaped")
+        assert reset_prep_to_scored(conn, JOB_ID, reason="watchdog")
+        conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
+        conn.commit()
+    finally:
+        conn.close()
+    return _start_task(db_path) if start_new_task else None
+
+
+def test_phase_a_final_write_after_a_reflag_claim_affects_no_rows(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    new_task: list[int | None] = []
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            new_task.append(_reap_and_reflag(db_path, old_task, start_new_task=True))
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(PrepNotApplied):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    row = _read_job(db_path)
+    assert row["stage"] == "prep_in_progress"
+    assert row["prep_folder_path"] is None
+    assert "briefing_ready" not in _stage_audit_targets(db_path)
+    assert new_task[0] is not None
+    assert _task_status(db_path, new_task[0]) == "running"
+
+
+def test_phase_a_reaped_run_is_blocked_before_the_new_task_row_exists(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The window between the re-flag's claim and its ``record_start``: the
+    reaped run's own task is already ``failed``, so its write is refused."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            _reap_and_reflag(db_path, old_task, start_new_task=False)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(PrepNotApplied):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    row = _read_job(db_path)
+    assert row["stage"] == "prep_in_progress"
+    assert row["prep_folder_path"] is None
+    assert "briefing_ready" not in _stage_audit_targets(db_path)
+
+
+def test_phase_a_with_its_own_running_task_still_lands(isolated_base, mocked_orchestrator, isolate_event_log) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    task = _start_task(db_path)
+
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=task) is True
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+
+
+def test_phase_all_phase_b_write_is_dropped_after_flag_for_prep_resumes_the_briefing(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """While a ``--phase=all`` run is in Phase B (row at ``briefing_ready``),
+    Flag for Prep claims it, and the new run's Phase A resume writes
+    ``briefing_ready`` again. The stage matches the old run's guard, so only
+    the run token keeps its late ``materials_drafted`` write out."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task) is True
+    ntfy = _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            _claim_prep_slot(db_path)
+            _start_task(db_path)  # the newer run's task row
+            conn = sqlite3.connect(db_path)
+            conn.execute("UPDATE jobs SET stage='briefing_ready' WHERE id=?", (JOB_ID,))  # its Phase A resume
+            conn.commit()
+            conn.close()
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(PrepNotApplied):
+        orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+    assert "materials_drafted" not in _stage_audit_targets(db_path)
+    assert not any(t.startswith("Drafts ready") for t in ntfy)
+
+
+def test_phase_all_phase_b_write_lands_after_the_watchdog_failed_its_task(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The watchdog fails a ``--phase=all`` run's task after 60 minutes but
+    leaves a run in Phase B alive. With no newer run, its result must land."""
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import record_failed
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task) is True
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            conn = sqlite3.connect(db_path)
+            record_failed(conn, old_task, "reaped")
+            conn.close()
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "materials_drafted"
+    assert _task_status(db_path, old_task) == "failed"
+
+
+def test_phase_b_alone_write_is_blocked_once_its_task_was_reaped(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """``--phase=b`` enters at ``prep_in_progress``: a reaped run's task is
+    ``failed``, so its late write is refused even before a newer task exists."""
+    import findajob.prep.orchestrator as orch
+    from findajob.actions import reset_prep_to_briefing_ready
+    from findajob.background_tasks import record_failed
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    _claim_prep_slot(db_path)  # the Continue-prep claim
+    old_task = _start_task(db_path, kind="prep_phase_b")
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            conn = sqlite3.connect(db_path)
+            record_failed(conn, old_task, "reaped")
+            reset_prep_to_briefing_ready(conn, JOB_ID, reason="watchdog")
+            conn.close()
+            _claim_prep_slot(db_path)  # a second Continue-prep, no task row yet
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(PrepNotApplied):
+        orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert "materials_drafted" not in _stage_audit_targets(db_path)
+
+
+def test_phase_a_failure_reset_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """An old Phase A that hits the spend ceiling after the job was reaped and
+    re-flagged must not reset the new run's ``prep_in_progress`` claim."""
+    import findajob.prep.orchestrator as orch
+    from findajob.llm.openrouter import LLMSpendCeilingExceeded
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    ntfy = _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            _reap_and_reflag(db_path, old_task, start_new_task=True)
+            raise LLMSpendCeilingExceeded(ceiling_usd=50.0, current_sum_usd=55.0)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert not any(t.startswith("Prep failed") for t in ntfy)
+
+
+def test_phase_a_subprocess_failure_reset_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            _reap_and_reflag(db_path, old_task, start_new_task=True)
+            raise subprocess.CalledProcessError(returncode=1, cmd=["pandoc"])
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+
+
+def test_phase_b_failure_reset_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A ``--phase=b`` run that fails after its task was reaped and Continue
+    prep was clicked again must not reset the new run's claim."""
+    import findajob.prep.orchestrator as orch
+    from findajob.actions import reset_prep_to_briefing_ready
+    from findajob.background_tasks import record_failed
+    from findajob.llm.openrouter import LLMSpendCeilingExceeded
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    _claim_prep_slot(db_path)
+    old_task = _start_task(db_path, kind="prep_phase_b")
+    ntfy = _capture_ntfy(monkeypatch)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            conn = sqlite3.connect(db_path)
+            record_failed(conn, old_task, "reaped")
+            reset_prep_to_briefing_ready(conn, JOB_ID, reason="watchdog")
+            conn.close()
+            _claim_prep_slot(db_path)
+            _start_task(db_path, kind="prep_phase_b")
+            raise LLMSpendCeilingExceeded(ceiling_usd=50.0, current_sum_usd=60.0)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert not any(t.startswith("Prep failed") for t in ntfy)
+
+
+def test_main_unexpected_error_leaves_a_newer_runs_claim(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The recovery in ``main()`` reads the run token from the environment."""
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import TASK_ID_ENV_VAR
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    old_task = _start_task(db_path)
+    monkeypatch.setenv(TASK_ID_ENV_VAR, str(old_task))
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "fit_analyst":
+            _reap_and_reflag(db_path, old_task, start_new_task=True)
+            raise OSError("simulated disk error")
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=a"])
+
+    with pytest.raises(OSError):
+        orch.main()
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+
+
+def test_resume_of_a_stale_run_leaves_a_newer_runs_claim(isolated_base, mocked_orchestrator, isolate_event_log) -> None:
+    """Phase A's resume (#1222) moves ``prep_in_progress`` to ``briefing_ready``;
+    a reaped run must not do that to a newer run's claim."""
+    from findajob.actions import resurface_briefing
+    from findajob.background_tasks import record_failed
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    import findajob.prep.orchestrator as orch
+
+    assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    _claim_prep_slot(db_path)  # row at prep_in_progress with a briefing folder
+    old_task = _start_task(db_path)
+    conn = sqlite3.connect(db_path)
+    record_failed(conn, old_task, "reaped")
+    conn.close()
+    _start_task(db_path)  # the newer run
+
+    conn = sqlite3.connect(db_path)
+    try:
+        assert resurface_briefing(conn, JOB_ID, from_stage="prep_in_progress", task_id=old_task) is False
+        assert resurface_briefing(conn, JOB_ID, from_stage="prep_in_progress") is True  # no token: stage-only guard
+    finally:
+        conn.close()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# #1319 — a run that does not apply exits 3 and is recorded failed
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _run_main_with_task(
+    monkeypatch, db_path: str, task_id: int, phase_flag: str
+) -> pytest.ExceptionInfo[SystemExit] | None:
+    """Run ``main()`` with the real writeback context and the launcher's env var."""
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import TASK_ID_ENV_VAR
+
+    monkeypatch.setenv(TASK_ID_ENV_VAR, str(task_id))
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, phase_flag])
+    try:
+        orch.main()
+    except SystemExit as exc:
+        return exc  # type: ignore[return-value]
+    return None
+
+
+def _task_error(db_path: str, task_id: int) -> str:
+    conn = sqlite3.connect(db_path)
+    try:
+        return conn.execute("SELECT error_message FROM background_tasks WHERE id=?", (task_id,)).fetchone()[0] or ""
+    finally:
+        conn.close()
+
+
+def test_main_records_a_refused_run_as_failed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path, stage="scored")
+    task = _start_task(db_path)
+
+    exc = _run_main_with_task(monkeypatch, db_path, task, "--phase=a")
+
+    assert exc is not None
+    assert exc.code == 3
+    assert _task_status(db_path, task) == "failed"
+    assert "prep_not_claimed" in _task_error(db_path, task)
+    assert _read_job(db_path)["stage"] == "scored"
+
+
+def test_main_records_a_discarded_run_as_failed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    task = _start_task(db_path)
+    _set_stage_when_role_runs(monkeypatch, db_path, "fit_analyst", stage="rejected")
+
+    exc = _run_main_with_task(monkeypatch, db_path, task, "--phase=a")
+
+    assert exc is not None
+    assert exc.code == 3
+    assert _task_status(db_path, task) == "failed"
+    assert "prep_result_discarded" in _task_error(db_path, task)
+    assert _read_job(db_path)["stage"] == "rejected"
+
+
+def test_main_records_a_discarded_phase_b_of_a_full_run_as_failed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    task = _start_task(db_path)
+    _set_stage_when_role_runs(monkeypatch, db_path, "cover_letter_writer", stage="rejected")
+
+    exc = _run_main_with_task(monkeypatch, db_path, task, "--phase=all")
+
+    assert exc is not None
+    assert exc.code == 3
+    assert "prep_result_discarded: phase=b" in _task_error(db_path, task)
+    assert _task_status(db_path, task) == "failed"
+
+
+def test_main_records_a_completed_run_as_succeeded(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    task = _start_task(db_path)
+
+    assert _run_main_with_task(monkeypatch, db_path, task, "--phase=all") is None
+
+    assert _read_job(db_path)["stage"] == "materials_drafted"
+    assert _task_status(db_path, task) == "succeeded"
+
+
+def test_prep_not_applied_exits_three_and_names_the_event() -> None:
+    exc = PrepNotApplied("prep_not_claimed", phase="a", stage="scored")
+    assert isinstance(exc, SystemExit)
+    assert exc.code == 3
+    assert str(exc) == "prep_not_claimed: phase=a stage=scored"
