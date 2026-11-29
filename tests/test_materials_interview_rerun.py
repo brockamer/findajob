@@ -126,3 +126,14 @@ def test_post_spend_ceiling_gate(mock_gate, folder_client):
     resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
     assert resp.status_code == 303
     assert "interview_rerun_error=spend_ceiling" in resp.headers["location"]
+
+
+def test_rerun_redirects_already_running_when_launcher_gate_refuses(folder_client):
+    """A click that passes the pre-check but loses the launcher's atomic gate
+    (a double click race, #1171) redirects with already_running and spawns nothing."""
+    client = folder_client(stage="interview")
+    with patch("findajob.web.routes.board_actions._launch_interview_prep_subprocess", return_value=None) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"].endswith("interview_rerun_error=already_running")
+    assert launch.call_count == 1

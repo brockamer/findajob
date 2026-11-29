@@ -145,6 +145,38 @@ def _utcnow_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def record_start_if_idle(
+    conn: sqlite3.Connection,
+    *,
+    job_id: str,
+    kind: str,
+) -> int | None:
+    """Like :func:`record_start`, but only when no ``running`` row exists for
+    ``(job_id, kind)``. Returns the new ``background_tasks.id``, or ``None``
+    when a run is already in flight (#1171).
+
+    The check and the insert are ONE statement, so two concurrent callers (a
+    double click) cannot both pass: SQLite takes the write lock for the
+    ``INSERT``, and the loser re-evaluates ``NOT EXISTS`` against the winner's
+    committed row. A separate :func:`find_active_for_subject` read followed by
+    :func:`record_start` leaves a window between the two. Same shape as
+    ``board_actions._claim_prep_slot``.
+    """
+    cur = conn.execute(
+        "INSERT INTO background_tasks (job_id, kind) "
+        "SELECT ?, ? WHERE NOT EXISTS ("
+        "SELECT 1 FROM background_tasks WHERE job_id=? AND kind=? AND status='running')",
+        (job_id, kind, job_id, kind),
+    )
+    conn.commit()
+    if cur.rowcount != 1:
+        return None
+    task_id = cur.lastrowid
+    if task_id is None:  # pragma: no cover — sqlite3 always returns id on AUTOINCREMENT INSERT
+        raise RuntimeError("INSERT into background_tasks did not return a lastrowid")
+    return task_id
+
+
 def record_succeeded(conn: sqlite3.Connection, task_id: int) -> None:
     """Mark ``task_id`` as succeeded. Idempotent on already-finished rows."""
     conn.execute(

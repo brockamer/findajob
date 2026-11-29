@@ -29,6 +29,7 @@ from findajob.background_tasks import (
     prep_run_guard,
     record_failed,
     record_start,
+    record_start_if_idle,
     record_succeeded,
     task_id_from_env,
     writeback_sync,
@@ -56,6 +57,76 @@ def test_record_start_inserts_running_row(db: sqlite3.Connection) -> None:
     assert row["status"] == "running"
     assert row["finished_at"] is None
     assert row["error_message"] is None
+
+
+def test_record_start_if_idle_inserts_when_nothing_running(db: sqlite3.Connection) -> None:
+    task_id = record_start_if_idle(db, job_id="job-1", kind="interview_prep")
+    assert task_id is not None
+    row = fetch_by_id(db, task_id)
+    assert row is not None
+    assert (row["job_id"], row["kind"], row["status"]) == ("job-1", "interview_prep", "running")
+
+
+def test_record_start_if_idle_refuses_while_running(db: sqlite3.Connection) -> None:
+    first = record_start_if_idle(db, job_id="job-1", kind="interview_prep")
+    assert first is not None
+    assert record_start_if_idle(db, job_id="job-1", kind="interview_prep") is None
+    count = db.execute("SELECT COUNT(*) FROM background_tasks WHERE job_id='job-1'").fetchone()[0]
+    assert count == 1
+
+
+def test_record_start_if_idle_scopes_to_job_and_kind(db: sqlite3.Connection) -> None:
+    assert record_start_if_idle(db, job_id="job-1", kind="interview_prep") is not None
+    assert record_start_if_idle(db, job_id="job-2", kind="interview_prep") is not None
+    assert record_start_if_idle(db, job_id="job-1", kind="podcast") is not None
+
+
+@pytest.mark.parametrize("status", ["succeeded", "failed"])
+def test_record_start_if_idle_allows_after_run_ended(db: sqlite3.Connection, status: str) -> None:
+    first = record_start_if_idle(db, job_id="job-1", kind="interview_prep")
+    assert first is not None
+    db.execute("UPDATE background_tasks SET status=? WHERE id=?", (status, first))
+    db.commit()
+    assert record_start_if_idle(db, job_id="job-1", kind="interview_prep") is not None
+
+
+@pytest.mark.parametrize("journal_mode", ["delete", "wal"])
+def test_record_start_if_idle_one_winner_across_connections(tmp_path: Path, journal_mode: str) -> None:
+    """Connections racing on the same subject: exactly one inserts, in both
+    the rollback-journal mode a fresh DB uses and the WAL mode a live one uses.
+    The race is probabilistic, so each trial races several threads and the
+    trials repeat; a read-then-insert version fails nearly every run."""
+    import threading
+
+    path = tmp_path / "race.db"
+    seed = sqlite3.connect(str(path))
+    apply_pending(seed)
+    seed.execute(f"PRAGMA journal_mode={journal_mode}")
+    seed.close()
+
+    for trial in range(10):
+        job_id = f"job-{trial}"
+        results: list[int | None] = []
+        barrier = threading.Barrier(8)
+
+        def _worker(
+            job_id: str = job_id, results: list[int | None] = results, barrier: threading.Barrier = barrier
+        ) -> None:
+            conn = sqlite3.connect(str(path), timeout=30)
+            try:
+                barrier.wait()
+                results.append(record_start_if_idle(conn, job_id=job_id, kind="interview_prep"))
+            finally:
+                conn.close()
+
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert len(results) == 8
+        assert sum(r is not None for r in results) == 1, f"trial {trial}: {results}"
 
 
 def test_record_start_pid_optional(db: sqlite3.Connection) -> None:
