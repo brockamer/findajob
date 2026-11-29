@@ -495,26 +495,6 @@ def _add_withdrawn_fallback_stage_if_needed(conn: sqlite3.Connection) -> None:
     )
 
 
-def _add_fallback_tab_to_view_prefs_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``view_prefs.tab`` CHECK lacks ``'fallback'``,
-    rebuild from 0005_view_prefs.sql. Idempotent.
-
-    #358: fallback queue needs its own tab in the view_prefs table.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='view_prefs'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'fallback'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="view_prefs",
-        migration_filename="0005_view_prefs.sql",
-        legacy_alias="_view_prefs_pre_fallback",
-    )
-
-
 def _clear_onboarding_keys_if_needed(conn: sqlite3.Connection) -> None:
     """Remove API keys that an older version stored in ``onboarding_sessions``.
 
@@ -696,7 +676,6 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
             _tighten_score_status_check_if_needed(conn)
             _add_briefing_ready_stage_if_needed(conn)
             _add_withdrawn_fallback_stage_if_needed(conn)
-            _add_fallback_tab_to_view_prefs_if_needed(conn)
             _clear_onboarding_keys_if_needed(conn)
     finally:
         if fk_was_on:

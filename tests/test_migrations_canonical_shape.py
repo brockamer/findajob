@@ -232,3 +232,66 @@ def test_background_tasks_sequence_preserved(tmp_path: Path, old_check: bool) ->
         assert cur.lastrowid == 4
     finally:
         conn.close()
+
+
+# ── view_prefs (0015) ────────────────────────────────────────────────────
+
+_VP_COLS = "tab, query_string, updated_at, cols_ordered"
+
+
+def _old_view_prefs(db: Path) -> None:
+    """Give ``db`` the ``view_prefs`` an instance held before #358: no ``fallback`` tab."""
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.executescript(
+            f"""
+            CREATE TABLE vp_old (
+                tab TEXT PRIMARY KEY CHECK (tab IN (
+                    'dashboard','applied','review','waitlist',
+                    'rejected','not_selected','archive'
+                )),
+                query_string TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                cols_ordered INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO vp_old ({_VP_COLS}) SELECT {_VP_COLS} FROM view_prefs;
+            DROP TABLE view_prefs;
+            ALTER TABLE vp_old RENAME TO view_prefs;
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("shape", ["pre_m5_stamped_1", "v13_live_after_hooks"])
+def test_view_prefs_matches_fresh_raw(tmp_path: Path, fresh_db: Path, shape: str) -> None:
+    db = tmp_path / f"{shape}.db"
+    build_shape(db, shape)
+    _upgrade(db)
+    assert _raw_master(db, "view_prefs") == _raw_master(fresh_db, "view_prefs")
+
+
+def test_view_prefs_old_check_matches_fresh_raw(tmp_path: Path, fresh_db: Path) -> None:
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    _old_view_prefs(db)
+    _upgrade(db)
+    assert _raw_master(db, "view_prefs") == _raw_master(fresh_db, "view_prefs")
+    conn = sqlite3.connect(str(db))
+    try:
+        conn.execute("INSERT INTO view_prefs (tab, query_string) VALUES ('fallback', 'sort=title')")
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("old_check", [False, True], ids=["current_check", "old_check"])
+def test_view_prefs_rows_preserved(tmp_path: Path, old_check: bool) -> None:
+    """Every column survives, ``cols_ordered`` included (the old hook reset it to 0)."""
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    if old_check:
+        _old_view_prefs(db)
+    query = f"SELECT {_VP_COLS} FROM view_prefs ORDER BY tab"
+    before = _rows(db, query)
+    assert [(r[0], r[3]) for r in before] == [("applied", 1)]  # control: seeded with cols_ordered=1
+    _upgrade(db)
+    assert _rows(db, query) == before
