@@ -1034,7 +1034,12 @@ def rerun_interview_prep_from_materials(
             status_code=303,
         )
 
-    _launch_interview_prep_subprocess(db, job)
+    if _launch_interview_prep_subprocess(db, job) is None:
+        # A concurrent click won the launcher's atomic gate after the check above.
+        return RedirectResponse(
+            url=f"/materials/{fingerprint}?interview_rerun_error=already_running",
+            status_code=303,
+        )
 
     return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
 

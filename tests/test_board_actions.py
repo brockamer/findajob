@@ -1443,6 +1443,37 @@ class TestInterview:
         assert len(popen_calls) == 1
         assert "interview_prep.py" in popen_calls[0][1]
 
+    def test_double_click_launches_once(self, client: TestClient, popen_calls):
+        """A second click while the first run is in flight is a no-op (#1171).
+
+        The fake Popen never finishes, so the first run's background_tasks row
+        stays ``running`` — the state a real double click sees."""
+        first = client.post("/board/jobs/fp_interview/interview")
+        second = client.post("/board/jobs/fp_interview/interview")
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert second.text.strip().startswith("<tr")
+        assert len(popen_calls) == 1
+        conn = sqlite3.connect(client._db_path)
+        running = conn.execute(
+            "SELECT COUNT(*) FROM background_tasks WHERE job_id='id_interview' AND kind='interview_prep'"
+        ).fetchone()[0]
+        conn.close()
+        assert running == 1
+
+    def test_reclick_after_run_finished_launches_again(self, client: TestClient, popen_calls):
+        """The gate holds only while a run is in flight; a finished run does not block a refresh."""
+        client.post("/board/jobs/fp_interview/interview")
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE background_tasks SET status='succeeded' WHERE job_id='id_interview'")
+        conn.commit()
+        conn.close()
+
+        client.post("/board/jobs/fp_interview/interview")
+
+        assert len(popen_calls) == 2
+
     def test_404_on_unknown_fingerprint(self, client: TestClient, popen_calls):
         response = client.post("/board/jobs/fp_nonexistent/interview")
         assert response.status_code == 404
