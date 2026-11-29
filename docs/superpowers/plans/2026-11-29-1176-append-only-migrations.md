@@ -577,14 +577,14 @@ Pre-upgrade checks run on a **copy**, never on the live file. Use placeholders: 
 
 4. **Dry-run the upgrade on the copy:**
    `docker run --rm --entrypoint python3 -v <scratch-dir>:/scratch ghcr.io/brockamer/findajob:<new-tag> scripts/init_db.py /scratch/pipeline.db`
-   It should exit 0 and print `applied 0014_rebuild_jobs` through `applied 0017_notes_history_job_id_text`. Then:
+   It should exit 0 and print `applied 0014_rebuild_background_tasks` through `applied 0017_rebuild_jobs`. Then:
    - Re-run the count query: the four counts match.
    - `schema_version` is `17`.
    - (Dropped, amendment 5.) Run `docker run --rm --entrypoint python3 -v <scratch-dir>:/scratch ghcr.io/brockamer/findajob:<new-tag> scripts/diag/schema_diff.py /scratch/pipeline.db`. Differences in `jobs`, `background_tasks`, `view_prefs` or `notes_history` mean a bug: stop and report it. Differences in other tables are expected on older instances; note them for the follow-up described under scope.
 5. **Upgrade:** `docker compose pull && docker compose up -d`. If the container exits, `docker compose logs` shows the migration error; the failed table is unchanged.
 6. **Verify after the upgrade:**
    - `python -m findajob.web.verify_auth` inside the container (the AGENTS.md rule).
-   - `docker compose exec scheduler sqlite3 -readonly data/pipeline.db "SELECT value FROM _meta WHERE key='schema_version';"` shows `17`.
+   - `schema_version` is `17`: read it on a fresh backup copy (`?immutable=1`), never with `sqlite3` as root on the live DB (amendment 1).
    - The board loads, and notes can be edited.
 7. **Rollback:** pinning the previous image tag is safe. Restoring the step-1 backup returns the data to its pre-upgrade state.
 

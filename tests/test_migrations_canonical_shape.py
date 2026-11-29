@@ -547,3 +547,18 @@ def test_failed_jobs_rebuild_rolls_back(tmp_path: Path, monkeypatch: pytest.Monk
     assert _raw_master(db, "jobs") == jobs_before
     assert _rows(db, "SELECT * FROM jobs") == rows_before
     assert _rows(db, "SELECT value FROM _meta WHERE key='schema_version'") == [("13",)]
+
+
+def test_restore_reports_needs_info_refusal_without_old_version_advice(tmp_path: Path) -> None:
+    """The restore error for a runner refusal names the fix, not "pull a newer image"."""
+    from findajob.web.restore import _run_schema_migration
+
+    db = _seeded_shape(tmp_path, "pre_m5_stamped_1", PRE_M5_STAMP)
+    conn = sqlite3.connect(str(db))
+    conn.execute("UPDATE jobs SET score_status='needs_info' WHERE id='job-seed-1'")
+    conn.commit()
+    conn.close()
+    error = _run_schema_migration(db)
+    assert error is not None
+    assert "needs_info" in error
+    assert "Pull a newer image" not in error
