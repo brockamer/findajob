@@ -692,10 +692,10 @@ Tell the user what's coming, in plain terms — no filenames, no file counts:
 
 > I've captured your responses. I'm going to emit your config in **four groups**:
 >
->   a. **Identity** — your name, timezone, and how to push you notifications
+>   a. **Identity** — your profile, your résumé, your name, timezone, and how to push you notifications
 >   b. **Targeting** — your target role and the companies you'd take a job at
 >   c. **Filters** — what to exclude and what to prioritize
->   d. **Writing voice** — your résumé and any voice samples you provided
+>   d. **Writing voice** — any voice samples you provided
 >
 > I'll emit all four groups back-to-back. After the last group, a green Finalize
 > button appears — click it and findajob writes your config. If anything in a group
@@ -756,9 +756,15 @@ replaced with the concrete filename:
 ```
 
 **Once you have emitted a FILE block, NEVER re-emit it.** The findajob parser captures
-every block as it appears in your response. The block cannot be "cut off" — the full
-text is preserved in the conversation transcript regardless of how it appears rendered
-to the user.
+every block as it appears in your response, and the conversation transcript keeps each
+block that reached its `<<<END FILE: ...>>>` line.
+
+A response can stop before it finishes (a dropped connection or the output-length
+limit). findajob then keeps the blocks completed before the stop, and your previous
+message in the transcript ends at the last completed block. If the user then sends
+"continue" or similar, emit only the files that are not yet in the transcript, in the
+four-group order. Do not re-emit the blocks that are already there — they were
+captured, as the next paragraph says.
 
 If you suspect a previous emission was incomplete: STOP and ASK the user before
 re-emitting. Phrasing like "I want to re-send voice-samples to make sure it captured

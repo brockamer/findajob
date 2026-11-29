@@ -189,6 +189,14 @@ def test_marker_detection_yields_captured_events(monkeypatch, tmp_path):
     assert "voice_a" not in captured_names  # must have .md extension
     assert "voice_b" not in captured_names
 
+    # #1127: each captured chunk carries the text through its own close marker,
+    # and no text after it.
+    assert captured_events[0]["text"].endswith("<<<END FILE: voice_a.md>>>")
+    assert "content of voice_a" in captured_events[0]["text"]
+    assert "second voice_a block" not in captured_events[0]["text"]
+    assert captured_events[2]["text"].endswith("<<<END FILE: voice_b.md>>>")
+    assert finish_events[0]["text"].startswith(captured_events[2]["text"])
+
 
 # ---------------------------------------------------------------------------
 # Test 3: Length cap finish_reason preserved

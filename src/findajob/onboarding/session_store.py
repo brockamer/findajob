@@ -96,6 +96,54 @@ def append_turn(db: sqlite3.Connection, session_id: str, role: str, content: str
     db.commit()
 
 
+def upsert_turn_pair(
+    db: sqlite3.Connection,
+    session_id: str,
+    *,
+    base_len: int,
+    user_content: str,
+    assistant_content: str,
+) -> tuple[list[dict[str, str]], int]:
+    """Write one user/assistant pair at ``history[base_len:]``; return the new history and the pair's index.
+
+    The streaming route saves a turn more than once: a partial assistant text
+    after each completed FILE block, then the full text at finish (#1127). The
+    first call appends the pair. A later call for the same turn finds its own
+    user message at ``base_len`` and replaces the pair in place, so finish never
+    appends a second copy. If the history no longer holds that user message at
+    ``base_len`` (another writer changed it), the pair is appended instead;
+    the returned index says where it went, and the caller passes that index as
+    ``base_len`` on its next call so the turn is never written twice.
+    """
+    sess = get_session(db, session_id)
+    if sess is None:
+        raise KeyError(session_id)
+    history = list(sess.history)
+    pair = [
+        {"role": "user", "content": user_content},
+        {"role": "assistant", "content": assistant_content},
+    ]
+    if (
+        len(history) >= base_len + 2
+        and history[base_len] == pair[0]
+        and history[base_len + 1].get("role") == "assistant"
+        # The stored text must be a prefix of the new text: a second stream
+        # with the same message at the same position is a different turn.
+        and assistant_content.startswith(history[base_len + 1].get("content", ""))
+    ):
+        history[base_len : base_len + 2] = pair
+        pos = base_len
+    else:
+        pos = len(history)
+        history.extend(pair)
+    db.execute(
+        "UPDATE onboarding_sessions SET history_json = ?, last_turn_at = ? WHERE id = ?",
+        (json.dumps(history), _utcnow_iso(), session_id),
+    )
+    db.commit()
+    return history, pos
+
+
 def update_captured_blocks(db: sqlite3.Connection, session_id: str, blocks: dict[str, str]) -> None:
     db.execute(
         "UPDATE onboarding_sessions SET captured_blocks_json = ? WHERE id = ?",
