@@ -138,6 +138,13 @@ def _dead_slug_warning(dead_slugs: list[str]) -> str | None:
     return f"WARN: {len(dead_slugs)} feed URL(s) 404'd last triage: {listed}"
 
 
+def _touched_phrases(line: str, start: int, end: int) -> str:
+    """The comma-separated phrases of ``line`` that ``line[start:end]`` overlaps."""
+    left = line.rfind(",", 0, start) + 1
+    right = line.find(",", end)
+    return line[left : right if right != -1 else len(line)]
+
+
 def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
     """WARN: block lines for hard-reject rules that also match the candidate's
     own stated Target Role, or [] when there's nothing to report (#1265).
@@ -164,8 +171,15 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
     suppressor co-occurring with one role in that list must not cancel an
     unrelated hard-reject match on a different role in the same list —
     checking the suppressor against the whole line (instead of the matched
-    phrase) would hide a real conflict (#1265 F1). Never includes
-    target_text itself in the output — only each rule's own category/pattern.
+    phrase) would hide a real conflict (#1265 F1).
+
+    A job title can itself contain a comma ("Director, Platform
+    Engineering"), and production matches it whole. So each line also gets
+    a whole-line pass for matches that cross a comma. Their suppressor scope
+    is the comma-separated phrases the match touches — the closest stand-in
+    for that one title — never the whole line, so F1 still holds (#1285).
+    Never includes target_text itself in the output — only each rule's own
+    category/pattern.
     """
     target_text = target_role_text(profile_text)
     if not target_text:
@@ -187,6 +201,13 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
 
     matches: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+
+    def record(category: str, pattern: str) -> None:
+        key = (category, pattern)
+        if key not in seen:
+            seen.add(key)
+            matches.append(key)
+
     for line in target_text.splitlines():
         if not line.strip():
             continue
@@ -198,10 +219,17 @@ def _prefilter_target_overlap_issues(profile_text: str) -> list[str]:
                     continue
                 if any(sup.search(phrase) for sup in compiled_suppressors):
                     continue
-                key = (category, pattern)
-                if key not in seen:
-                    seen.add(key)
-                    matches.append(key)
+                record(category, pattern)
+        # Whole-line pass for rules that only match across a comma (#1285).
+        for category, pattern in rules:
+            for m in re.finditer(pattern, line, re.IGNORECASE):
+                if "," not in m.group(0):
+                    continue
+                span = _touched_phrases(line, m.start(), m.end())
+                if any(sup.search(span) for sup in compiled_suppressors):
+                    continue
+                record(category, pattern)
+                break
 
     if not matches:
         return []

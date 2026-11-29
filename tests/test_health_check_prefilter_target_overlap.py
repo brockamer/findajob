@@ -203,6 +203,54 @@ context_suppressors:
         assert lines == []
 
 
+class TestPrefilterTargetOverlapCommaTitle:
+    """A job title can itself contain a comma ('Director, Platform
+    Engineering'). Production matches the whole title, so a rule that only
+    matches across that comma still hard-rejects it — the check must see it
+    too, without letting a suppressor next to a different role cancel it.
+    """
+
+    RULES = """
+hard_rejects:
+  leadership:
+    - "director,\\\\s*platform"
+context_suppressors:
+  - "{suppressor}"
+"""
+
+    def _rules(self, monkeypatch, tmp_path, suppressor: str = "\\\\bnever-matches-anything\\\\b"):
+        rules_path = _write_rules(tmp_path, self.RULES.format(suppressor=suppressor))
+        monkeypatch.setattr(config_loader, "_RULES_PATH", rules_path)
+
+    def test_comma_title_rule_matching_across_comma_warns(self, monkeypatch, tmp_path):
+        self._rules(monkeypatch, tmp_path)
+
+        lines = _prefilter_target_overlap_issues("## Target Roles\n\nDirector, Platform Engineering\n")
+
+        assert lines
+        assert "WARN: 1 prefilter rule(s)" in lines[0]
+        assert any("leadership" in line and "director,\\s*platform" in line for line in lines[1:])
+
+    def test_comma_title_unrelated_suppressor_still_does_not_cancel(self, monkeypatch, tmp_path):
+        self._rules(monkeypatch, tmp_path, suppressor="\\\\bsite\\\\s+reliability\\\\b")
+
+        profile = "## Target Roles\n\nSite Reliability Engineer, Director, Platform Engineering\n"
+        lines = _prefilter_target_overlap_issues(profile)
+
+        assert lines
+        assert any("leadership" in line for line in lines[1:])
+
+    def test_comma_title_suppressor_in_touched_phrases_cancels(self, monkeypatch, tmp_path):
+        # Production checks the suppressor against the whole title, so a
+        # suppressor in the touched phrases ("Engineering") keeps the job —
+        # the check must not WARN about a reject that production never makes.
+        self._rules(monkeypatch, tmp_path, suppressor="\\\\bengineering\\\\b")
+
+        lines = _prefilter_target_overlap_issues("## Target Roles\n\nDirector, Platform Engineering\n")
+
+        assert lines == []
+
+
 class TestPrefilterTargetOverlapMalformedConfigWarnsOnce:
     """A malformed prefilter_rules.yaml must not crash the daily health check
     (F2 / sec-SEC-1265-1, round 2), and must not go silent either (F4, round
