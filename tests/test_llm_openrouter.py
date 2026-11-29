@@ -17,6 +17,7 @@ from findajob.llm.openrouter import (
     CompletionResult,
     OpenRouterError,
     complete,
+    complete_stream,
 )
 
 
@@ -475,6 +476,148 @@ def test_retry_exhausted_after_max_attempts(monkeypatch, tmp_path):
             complete(role="r", prompt="hi", roles_dir=roles)
     assert exc.value.kind == "rate_limit"
     assert len(calls) == 3
+
+
+# ── Read timeouts (#1143) ───────────────────────────────────────────────
+
+
+class _FakeStreamResp:
+    """Minimal streaming response: one data chunk, then the [DONE] sentinel.
+
+    Mirrors ``_FakeStreamResp`` in tests/test_openrouter_stream.py.
+    """
+
+    def __init__(self) -> None:
+        chunk = {
+            "id": "gen-timeout-test",
+            "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}],
+        }
+        self._lines = [f"data: {json.dumps(chunk)}\n".encode(), b"\n", b"data: [DONE]\n"]
+        self.close_called = False
+
+    def __iter__(self):
+        return iter(self._lines)
+
+    def close(self) -> None:
+        self.close_called = True
+
+
+def _timeout_role(tmp_path, monkeypatch):
+    roles = tmp_path / "roles"
+    roles.mkdir()
+    (roles / "r.md").write_text("---\nmodel: openrouter:foo/bar\n---\n")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    monkeypatch.setattr("findajob.llm.openrouter.time.sleep", lambda _: None)
+    return roles
+
+
+def _capture_timeout_events(monkeypatch) -> list[dict]:
+    events: list[dict] = []
+
+    def _capture(event, **fields):
+        if event == "openrouter_read_timeout":
+            events.append(fields)
+
+    monkeypatch.setattr("findajob.llm.openrouter.log_event", _capture)
+    return events
+
+
+def test_read_timeout_retries_then_succeeds(monkeypatch, tmp_path):
+    roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
+    calls: list[int] = []
+
+    def _attempt(req, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise TimeoutError("The read operation timed out")
+        return _ok_resp(_success_body(text="after timeout"))
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_attempt):
+        result = complete(role="r", prompt="hi", roles_dir=roles)
+
+    assert result.text == "after timeout"
+    assert len(calls) == 2
+
+
+def test_read_timeout_exhausted_raises_network_after_max_attempts(monkeypatch, tmp_path):
+    roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
+    calls: list[int] = []
+
+    def _attempt(req, timeout=None):
+        calls.append(1)
+        raise TimeoutError("The read operation timed out")
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_attempt):
+        with pytest.raises(OpenRouterError) as exc:
+            complete(role="r", prompt="hi", roles_dir=roles)
+
+    assert exc.value.kind == "network"
+    assert len(calls) == 3
+
+
+def test_read_timeout_logs_event_per_attempt(monkeypatch, tmp_path):
+    roles = _timeout_role(tmp_path, monkeypatch)
+    events = _capture_timeout_events(monkeypatch)
+
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen",
+        side_effect=TimeoutError("The read operation timed out"),
+    ):
+        with pytest.raises(OpenRouterError):
+            complete(role="r", prompt="hi", roles_dir=roles, timeout_s=45, job_id="job-1")
+
+    assert [e["attempt"] for e in events] == [1, 2, 3]
+    assert [e["will_retry"] for e in events] == [True, True, False]
+    for e in events:
+        assert e["max_attempts"] == 3
+        assert e["timeout_s"] == 45
+        assert e["call"] == "complete"
+        assert e["role"] == "r"
+        assert e["job_id"] == "job-1"
+
+
+def test_read_timeout_stream_retries_then_succeeds(monkeypatch, tmp_path):
+    roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
+    calls: list[int] = []
+
+    def _attempt(req, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise TimeoutError("The read operation timed out")
+        return _FakeStreamResp()
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_attempt):
+        chunks = list(complete_stream(role="r", prompt="hi", roles_dir=roles))
+
+    assert len(calls) == 2
+    assert chunks[-1]["type"] == "finish"
+    assert sum(1 for c in chunks if c["type"] == "finish") == 1
+    assert not any(c["type"] == "error" for c in chunks)
+
+
+def test_read_timeout_stream_exhausted_yields_network_error(monkeypatch, tmp_path):
+    roles = _timeout_role(tmp_path, monkeypatch)
+    events = _capture_timeout_events(monkeypatch)
+    calls: list[int] = []
+
+    def _attempt(req, timeout=None):
+        calls.append(1)
+        raise TimeoutError("The read operation timed out")
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_attempt):
+        chunks = list(complete_stream(role="r", prompt="hi", roles_dir=roles))
+
+    assert len(calls) == 3
+    assert len(chunks) == 1
+    assert chunks[0]["type"] == "error"
+    assert chunks[0]["kind"] == "network"
+    assert [e["attempt"] for e in events] == [1, 2, 3]
+    assert [e["will_retry"] for e in events] == [True, True, False]
+    assert all(e["call"] == "complete_stream" for e in events)
+    assert all(e["job_id"] is None for e in events)
 
 
 # ── Cost extraction edge cases + history passthrough ────────────────────
