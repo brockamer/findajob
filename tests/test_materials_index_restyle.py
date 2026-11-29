@@ -180,3 +180,12 @@ def test_overflow_note_and_collapsed_rejected(index_client, monkeypatch):
     assert "Rejected (2+)" in html
     rejected = html[html.index("<details") :]
     assert "…and more" in rejected
+
+
+def test_date_falls_back_to_created_when_stage_never_updated(index_client):
+    client, db_path = index_client
+    _insert(db_path, "fp-new", stage="applied", created_at="2026-04-11T07:00:00", stage_updated=None)
+
+    html = client.get("/materials/").text
+
+    assert ">2026-04-11</span>" in _section(html, "Applied")
