@@ -1,7 +1,26 @@
 {% extends "base.html" %}
 {% block title %}findajob — materials{% endblock %}
 {% block content %}
-<h1>findajob materials</h1>
+{% macro job_rows(rows) %}
+<ul class="mt-2 divide-y divide-slate-100">
+  {% for row in rows %}
+  <li class="flex items-center gap-3 py-2" data-stage="{{ row.stage }}">
+    {# The anchor stays unclassed so the #1225 link rule in app.css styles it. #}
+    <div class="min-w-0 flex-1 font-medium"><a href="/materials/{{ row.fingerprint }}">{{ row.company }} — {{ row.title }}</a></div>
+    <span class="rounded px-2 py-0.5 text-xs font-medium {{ row.stage_classes }}">{{ row.stage_label }}</span>
+    {% if row.fit_score is not none %}
+    <span title="Fit score: how well the job matches your profile, 1–10, from the scorer." class="rounded border border-slate-300 px-1.5 py-0.5 text-xs text-slate-700">Fit {{ '%.1f'|format(row.fit_score) }}</span>
+    {% else %}
+    <span title="Not scored yet" class="text-xs text-slate-400">Fit —</span>
+    {% endif %}
+    <span class="w-24 text-right text-xs text-slate-500">{{ row.date }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+<h1 class="text-2xl font-semibold">Materials</h1>
+<p class="mt-1 mb-5 text-sm text-slate-600">Each job you prepare gets a folder: the company briefing, tailored resume, cover letter and interview prep. Pick a job to open its folder.</p>
 
 {% if regen_error == 'queue_full' %}
 <aside class="my-3 border border-amber-300 bg-amber-50 text-amber-900 rounded-md px-3 py-2 text-sm">
@@ -10,40 +29,25 @@
 {% endif %}
 
 {% for section in sections %}
-<h2>{{ section.name }}</h2>
-{% if section.rows %}
-<ul>
-  {% for row in section.rows %}
-    <li>
-      <a href="/materials/{{ row.fingerprint }}">{{ row.company }} — {{ row.title }}</a>
-      {% if row.fit_score is not none %} <span class="score">[{{ '%.1f'|format(row.fit_score) }}]</span>{% endif %}
-      <span class="meta">
-        (<span class="stage">{{ row.stage }}</span>)
-        {% if row.stage_updated %} · {{ row.stage_updated[:10] }}{% endif %}
-      </span>
-    </li>
-  {% endfor %}
-</ul>
-{% if section.overflow %}<p class="meta">…and more</p>{% endif %}
-{% else %}
-<p class="meta">No materials in this stage yet.</p>
-{% endif %}
+<section class="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+  <h2 class="text-lg font-semibold">{{ section.name }} <span class="ml-1 rounded-full bg-slate-100 px-2 text-sm font-normal text-slate-600">{{ section.count }}</span></h2>
+  {% if section.description %}<p class="mt-0.5 text-xs text-slate-500">{{ section.description }}</p>{% endif %}
+  {% if section.rows %}
+  {{ job_rows(section.rows) }}
+  {% if section.overflow %}<p class="mt-2 text-xs text-slate-500">…and more. Only the newest {{ section.rows|length }} are shown.</p>{% endif %}
+  {% else %}
+  <p class="mt-2 text-sm text-slate-500">No jobs here yet.</p>
+  {% endif %}
+</section>
 {% endfor %}
 
-<details>
-  <summary>Rejected ({{ rejected.count }})</summary>
+<details class="mt-6 rounded-lg border border-slate-200 bg-white p-4">
+  <summary class="cursor-pointer text-sm font-medium text-slate-700">Rejected ({{ rejected.count }})</summary>
   {% if rejected.rows %}
-  <ul>
-    {% for row in rejected.rows %}
-      <li>
-        <a href="/materials/{{ row.fingerprint }}">{{ row.company }} — {{ row.title }}</a>
-        <span class="meta">· {{ row.stage }} · {{ row.created_at }}</span>
-      </li>
-    {% endfor %}
-  </ul>
-  {% if rejected.overflow %}<p class="meta">…and more</p>{% endif %}
+  {{ job_rows(rejected.rows) }}
+  {% if rejected.overflow %}<p class="mt-2 text-xs text-slate-500">…and more. Only the newest {{ rejected.rows|length }} are shown.</p>{% endif %}
   {% else %}
-  <p class="meta">No rejected materials yet.</p>
+  <p class="mt-2 text-sm text-slate-500">No rejected jobs yet.</p>
   {% endif %}
 </details>
 {% endblock %}
