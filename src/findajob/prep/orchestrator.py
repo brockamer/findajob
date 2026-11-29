@@ -19,7 +19,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 
-from findajob.actions import reset_prep_to_scored, resurface_briefing
+from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import writeback_subprocess
 from findajob.cliargs import positional_argv
@@ -72,9 +72,6 @@ def _fit_analysis_is_complete(text: str | None) -> bool:
 def main() -> None:
     import argparse
 
-    # Module-load side effect deferred to here so import is safe.
-    load_env()
-
     parser = argparse.ArgumentParser(description="Prep application materials")
     parser.add_argument("company")
     parser.add_argument("title")
@@ -83,14 +80,50 @@ def main() -> None:
     parser.add_argument("--phase", choices=["a", "b", "all"], default="all")
     args = parser.parse_args()
 
-    with writeback_subprocess(DB_PATH):
-        if args.phase == "a":
-            _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
-        elif args.phase == "b":
-            _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+    # The phase now running decides where an unexpected error resets the job
+    # (#1142). In --phase=all it becomes "b" once Phase A has returned.
+    phase = "b" if args.phase == "b" else "a"
+    try:
+        # Module-load side effect deferred to here so import is safe.
+        load_env()
+        with writeback_subprocess(DB_PATH):
+            if args.phase == "a":
+                _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
+            elif args.phase == "b":
+                _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+            else:
+                if _run_prep_phase_a(args.company, args.title, args.url, args.job_id):
+                    phase = "b"
+                    _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+    except Exception as exc:
+        _recover_from_unhandled_exception(args.company, args.title, args.job_id, phase, exc)
+        raise
+
+
+def _recover_from_unhandled_exception(company: str, title: str, job_id: str, phase: str, exc: Exception) -> None:
+    """Log ``prep_failed`` and reset a job an unexpected error left at
+    ``prep_in_progress`` (#1142).
+
+    A Phase B error resets to ``briefing_ready`` with the briefing folder kept,
+    so a retry does not re-pay Phase A; a Phase A error resets to ``scored``.
+    Both resets are guarded on ``prep_in_progress``, so a job that already moved
+    on is left alone. Best-effort: a recovery error is swallowed, and the
+    watchdog's stale-prep reset is the backstop."""
+    log_event("prep_failed", job_id=job_id, company=company, title=title, error=f"{type(exc).__name__}: {exc}")
+    reason = f"exception:{type(exc).__name__}"
+    try:
+        conn = connect(DB_PATH, timeout=30)
+    except Exception:
+        return
+    try:
+        if phase == "b":
+            reset_prep_to_briefing_ready(conn, job_id, reason=reason)
         else:
-            _run_prep_phase_a(args.company, args.title, args.url, args.job_id)
-            _run_prep_phase_b(args.company, args.title, args.url, args.job_id)
+            reset_prep_to_scored(conn, job_id, reason=reason)
+    except Exception:
+        pass
+    finally:
+        conn.close()
 
 
 def _handle_prep_subprocess_failure(
@@ -187,16 +220,22 @@ def _handle_prep_runtime_failure(
 def _run_prep() -> None:
     """Legacy wrapper: run Phase A then Phase B in sequence (--phase=all default)."""
     company, title, url, job_id = positional_argv()[:4]
-    _run_prep_phase_a(company, title, url, job_id)
-    _run_prep_phase_b(company, title, url, job_id)
+    if _run_prep_phase_a(company, title, url, job_id):
+        _run_prep_phase_b(company, title, url, job_id)
 
 
-def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> None:
+def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> bool:
     """Phase A: company_researcher → briefing_writer → fit_analyst.
 
     Writes briefing.md + briefing.docx to the prep folder, stores fit_score
     and probability_score in the DB, and transitions stage to ``briefing_ready``.
     On any failure, resets stage to ``scored`` (same as the pre-split path).
+
+    Returns True when the job ends at ``briefing_ready`` (a new briefing, or a
+    resumed one), False on an early return (duplicate skip, no JD, missing
+    candidate files, failed validation). ``--phase=all`` runs Phase B only on
+    True, so an early return sends one notice, not a second
+    "aborted_no_folder" one from Phase B (#1142).
     """
     rec_re = re.compile(r"^##[^\n]*Overall Recommendation\s*:", re.MULTILINE)
 
@@ -208,7 +247,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> None:
     if existing and existing["prep_folder_path"] and existing["stage"] == "materials_drafted":
         log_event("prep_skipped_duplicate", company=company, title=title, job_id=job_id)
         print(f"PREP_SKIPPED: materials already drafted for {job_id}")
-        return
+        return False
 
     # Resume, don't re-run (#1222): when the tracked folder already holds a
     # briefing, Phase A's work is on disk. Launch paths that keep the folder —
@@ -229,7 +268,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> None:
                 kind="prep_briefing_ready",
             )
             print(f"PREP_PHASE_A_RESUMED:{existing['prep_folder_path']}")
-            return
+            return True
 
     # Sanitize company for filesystem safety (title already goes through abbrev_title)
     safe_company = re.sub(r"[^\w\s\-&.,]", "_", company).strip()
@@ -285,7 +324,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> None:
                 "A: jd_unavailable\nNo usable job description is stored. Paste the JD on the ingest form.",
                 kind="prep_failure",
             )
-            return
+            return False
 
         with open(out["jd_txt"], "w") as f:
             f.write(jd_text)
@@ -315,7 +354,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> None:
                 f"A: missing_files\n{'; '.join(missing_files)}",
                 kind="prep_failure",
             )
-            return
+            return False
 
         # ── Per-prep cost projection (#713) ──
         # Whole-prep projection at Phase A start. Best-effort: a projection
@@ -540,7 +579,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> None:
                 f"A: validation_fail\n{'; '.join(validation_failures)}",
                 kind="prep_failure",
             )
-            return
+            return False
 
         # ── Phase A DB write: transition to briefing_ready with scores ──
         now = datetime.now(UTC).isoformat()
@@ -565,6 +604,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str) -> None:
 
         conn.close()
         print(f"PREP_PHASE_A_COMPLETE:{outdir}")
+        return True
 
     except LLMSpendCeilingExceeded as exc:
         # #956: a spend-ceiling breach mid-prep is routine (operator-configured
