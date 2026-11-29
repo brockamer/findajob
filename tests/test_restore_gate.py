@@ -272,6 +272,16 @@ class TestStateJob:
             with pytest.raises(restore_lock.StateBusy), restore_lock.restoring(base):
                 pass
 
+    def test_the_lock_file_is_owner_only(self, base: Path) -> None:
+        old = os.umask(0o022)
+        try:
+            with restore_lock.state_job("demo", base):
+                pass
+        finally:
+            os.umask(old)
+        mode = restore_lock.lock_path(base).stat().st_mode & 0o777
+        assert mode == 0o600
+
     def test_a_restore_that_dies_leaves_no_lock_behind(self, base: Path) -> None:
         # A child takes the restore lock and exits without releasing it.
         code = (
@@ -559,13 +569,13 @@ _NOT_WRAPPED = {
     "init_db.py": "entrypoint, before any restore can run",
     "render_crontab.py": "entrypoint; writes the image-internal crontab only",
     "resolve_timezone.py": "entrypoint; reads config",
-    "read_env_value.py": "manual troubleshooting command; reads one .env value",
     "seed_runtime_config.py": "entrypoint, before any restore can run",
     # Run only as children of a wrapped parent, which holds the lock.
     "find_contacts.py": "child of prep_application.py",
     "analyze_feedback.py": "shim; run inside notify.py feedback-review",
     "critique_review.py": "manual CLI; /tools/ renders its output within a request",
     # Manual maintenance commands an operator runs by hand.
+    "read_env_value.py": "manual troubleshooting command; reads one .env value",
     "manual_prep.py": "manual command",
     "rescore_all.py": "manual command",
     "backfill_company_tier.py": "manual one-off",

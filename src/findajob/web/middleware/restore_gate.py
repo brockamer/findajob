@@ -35,12 +35,14 @@ _UNGATED_PATHS: frozenset[str] = frozenset({"/healthz"})
 # Room for the multipart boundaries and the small form fields beside the file.
 _MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _RETRY_AFTER_SECONDS = 30
+_CONNECTION_CLOSE = (b"connection", b"close")
 _DRAIN_POLL_SECONDS = 0.05
 # An upload that sends nothing for this long is cut off.
 UPLOAD_IDLE_SECONDS = 30.0
-# After the grace period, an upload averaging less than this rate is cut off:
-# a 512 MB backup at 64 KiB/s still finishes in about 2 h 15 min.
-UPLOAD_MIN_BYTES_PER_SECOND = 64 * 1024
+# After the grace period, an upload averaging less than this rate is cut off.
+# Low enough for a slow uplink (about 128 kbit/s); it only stops a client
+# that trickles bytes to hold the single upload slot.
+UPLOAD_MIN_BYTES_PER_SECOND = 16 * 1024
 UPLOAD_RATE_GRACE_SECONDS = 60.0
 
 
@@ -180,7 +182,9 @@ class RestoreGateMiddleware:
             if cut_off == 413:
                 await _send_too_large(send, gate)
             else:
-                await _send_plain(send, 408, b"Upload stalled or too slow; it was stopped. Try again.")
+                await _send_plain(
+                    send, 408, b"Upload stalled or too slow; it was stopped. Try again.", [_CONNECTION_CLOSE]
+                )
 
 
 def _content_length(scope: Scope) -> int | None:
@@ -195,7 +199,8 @@ def _content_length(scope: Scope) -> int | None:
 
 async def _send_too_large(send: Send, gate: RestoreGate) -> None:
     limit_mb = (gate.max_body_bytes - _MULTIPART_OVERHEAD_BYTES) // (1024 * 1024)
-    await _send_plain(send, 413, f"Upload too large. Maximum is {limit_mb} MB.".encode())
+    # The rest of the body is not read, so close the connection.
+    await _send_plain(send, 413, f"Upload too large. Maximum is {limit_mb} MB.".encode(), [_CONNECTION_CLOSE])
 
 
 async def _send_plain(send: Send, status: int, body: bytes, extra: list[tuple[bytes, bytes]] | None = None) -> None:
