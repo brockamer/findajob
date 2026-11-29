@@ -197,9 +197,22 @@ def test_trigger_triage_blocked_by_spend_ceiling_refusal(
     client: TestClient,
     tmp_path: Path,
     popen_calls: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Ceiling reached → 402, no subprocess spawn."""
-    from findajob import cost_rollups
+    from findajob import cost_rollups, spend_ceiling
+    from findajob.notifications import ntfy
+
+    # The refusal fires a spend-ceiling alert through ntfy.send(). Stub the
+    # transport so the test never reaches ntfy.sh, whatever topic the machine
+    # has configured, and clear the once-per-month dedupe set so the result
+    # does not depend on which test ran earlier. The assertion below is about
+    # the 402 and the missing triage spawn, not about alert delivery.
+    class _OkResponse:
+        status_code = 200
+
+    monkeypatch.setattr(ntfy, "_post", lambda *_a, **_kw: _OkResponse())
+    monkeypatch.setattr(spend_ceiling, "_alerts_fired", set())
 
     # Force the launch gate to refuse by setting a tiny ceiling and a big sum.
     ceiling_path = tmp_path / "config" / "spend_ceiling.txt"
