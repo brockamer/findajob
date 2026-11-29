@@ -40,10 +40,10 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _unconfigured_logged = False
 
 
-# #1328: placeholder topics from shipped templates. A stack seeded from an older
+# #1328: placeholder topics from shipped templates and doc examples. A stack seeded from an older
 # `data/.env.example` holds one until onboarding writes the real topic; it is a
 # public topic anyone can subscribe to, so it counts as no topic.
-_PLACEHOLDER_TOPICS = frozenset({"your-ntfy-topic"})
+_PLACEHOLDER_TOPICS = frozenset({"your-ntfy-topic", "your-topic-name"})
 
 
 @functools.cache

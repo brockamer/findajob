@@ -153,3 +153,11 @@ def test_onboarding_fills_the_empty_template_topic():
     template = (Path(__file__).resolve().parent.parent / "data" / ".env.example").read_text()
     merged = merge_env_content(template, template, {"NTFY_TOPIC": "findajob-abc123"})
     assert [line for line in merged.splitlines() if line.startswith("NTFY_TOPIC=")] == ["NTFY_TOPIC=findajob-abc123"]
+
+
+@pytest.mark.parametrize("placeholder", ["your-ntfy-topic", "your-topic-name"])
+def test_placeholder_from_the_container_environment_is_unset(no_topic, monkeypatch: pytest.MonkeyPatch, placeholder):
+    """Compose's env_file puts data/.env into the environment, so the placeholder can arrive there alone."""
+    monkeypatch.setenv("NTFY_TOPIC", placeholder)
+    ntfy._runtime.cache_clear()
+    assert ntfy._runtime()["ntfy_topic"] == ""
