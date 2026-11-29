@@ -123,7 +123,7 @@ recommends one or more based on your interview answers:
 Need a feed that's not in the supported set? Each RapidAPI vendor has a
 different response format, so each feed needs a custom adapter. File an
 issue at <https://github.com/brockamer/findajob/issues> or see
-`CLAUDE.md` § "Source Adapters are Pluggable" for the contributor
+`AGENTS.md` § "Source Adapters are Pluggable" for the contributor
 walkthrough.
 
 <details markdown="1">
@@ -189,12 +189,9 @@ To rotate any key:
 The web app uses the new key at once and the pipeline from its next
 scheduled run; no restart needed.
 
-If you manage your own stack (self-hosted or on Fly), you can also edit
-`data/.env` directly:
-- **Docker self-host:** SSH into the host and edit `data/.env` — see
-  `docs/operations/install-docker.md` under "Operating an existing stack."
-- **Fly.io:** `fly secrets set OPENROUTER_API_KEY=sk-or-v1-... --app findajob-<your-handle>`
-  (Fly redeploys automatically when secrets change).
+If you manage the stack yourself, you can also edit `data/.env` on the host
+directly: see `docs/operations/install-docker.md` under "Operating an existing
+stack."
 
 ---
 

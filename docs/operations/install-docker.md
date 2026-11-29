@@ -31,17 +31,17 @@ See [config-reference.md](config-reference.md). API keys and personal config end
 
 Pick any directory for your stack — Docker Compose's bind mounts are relative to wherever `compose.yaml` lives, so the location is your choice:
 
-- Linux server: `/opt/stacks/findajob-<you>/` is the conventional system-path layout (will need `sudo`).
+- Linux server: a system path such as `/srv/findajob-<you>/` (will need `sudo`).
 - Anywhere under your home directory works too — pick what fits your other Docker stacks.
 
 > If you're on macOS or Windows, your Docker host needs to be a Linux VM, not Docker Desktop — see [Supported platforms](#supported-platforms) above. Then choose a stack directory *inside the VM*.
 
 ```bash
-# Replace <stack-dir> with your chosen path, e.g. /opt/stacks/findajob-<you> or ~/docker/findajob-<you>
+# Replace <stack-dir> with your chosen path, e.g. /srv/findajob-<you> or ~/docker/findajob-<you>
 mkdir -p <stack-dir>/state/{data,config,candidate_context,companies,logs,.backups}
 ```
 
-If you placed the stack in a system path like `/opt/stacks/`, prefix the `mkdir` with `sudo` and follow up with `sudo chown -R $(id -u):$(id -g) <stack-dir>/` so your user (rather than root) owns the bind-mount targets. Skip both for paths under your home directory.
+If you placed the stack in a system path like `/srv/`, prefix the `mkdir` with `sudo` and follow up with `sudo chown -R $(id -u):$(id -g) <stack-dir>/` so your user (rather than root) owns the bind-mount targets. Skip both for paths under your home directory.
 
 Replace `<you>` with a short user tag.
 
@@ -67,10 +67,12 @@ There are two `.env` files in a findajob deployment with different roles
 
 - **`./.env`** (next to `compose.yaml`, populated in step 2 above) —
   read by Docker Compose itself for `${VAR}` interpolation in
-  `compose.yaml`. Holds image tag, port, timezone, basic-auth credentials.
+  `compose.yaml`. Holds the image tag, port, timezone, UID/GID and
+  schedule overrides. It does not hold the basic-auth pair.
 - **`./state/data/.env`** — bind-mounted into the container as the
   runtime `env_file`. Holds API keys (`OPENROUTER_API_KEY`,
-  `RAPIDAPI_KEY`), `NTFY_TOPIC`, and similar runtime secrets.
+  `RAPIDAPI_KEY`), `NTFY_TOPIC`, the basic-auth pair
+  (`FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS`), and similar runtime secrets.
 
 **`state/data/.env` MUST exist (even with placeholder values) before
 `docker compose up -d`.** Docker Compose's `env_file:` directive errors
@@ -83,6 +85,9 @@ rotating keys later (see "Rotating an API key" further down).
 # Seed state/data/.env from the documented template:
 curl -fsSL -o state/data/.env https://raw.githubusercontent.com/brockamer/findajob/main/data/.env.example
 chmod 600 state/data/.env
+# Clear the template's placeholder notification topic, so nothing is sent to a
+# public ntfy topic before onboarding sets yours:
+sed -i 's/^NTFY_TOPIC=.*/NTFY_TOPIC=/' state/data/.env
 ```
 
 Other files under `state/`:
@@ -129,8 +134,9 @@ run any of these commands manually:
 
 - Creates `state/data/pipeline.db` with the full schema if it's missing.
   Idempotent: no-op on populated DBs (#116, #117).
-- Seeds tracked config files (`roles/`, `scoring_schema.json`,
-  `model_pricing.yaml`, `reference.docx`, `strip-bookmarks.lua`) into
+- Seeds tracked config files (`roles/`, `tool_prompts/`,
+  `scoring_schema.json`, `model_pricing.yaml`, `reference.docx`,
+  `strip-bookmarks.lua`, and the `*.example` templates) into
   `state/config/` on every start — these are always overwritten so image
   updates propagate on `docker compose up`. Your personal config files
   (`jsearch_queries.txt`, `feed_urls.txt`, etc.) are left alone because
@@ -149,9 +155,10 @@ FINDAJOB_MATERIALS_PORT=8090
 ```
 
 The container publishes the viewer at `http://<docker-host>:<port>/`. On a LAN or the perimeter VPN
-VPN this is reachable from any device. The viewer is read-only — it displays prep-folder
-contents grouped by stage (staged, applied, waitlisted, rejected), renders Markdown inline,
-and offers `.docx` files for download.
+this is reachable from any device. The web UI is the write surface: you flag, apply, waitlist
+and reject jobs from it. `/materials/` shows prep-folder contents in the sections Briefing ready,
+In flight, Applied, Waitlisted and Rejected, renders Markdown inline, and offers `.docx` files
+for download.
 
 The viewer has a top nav linking all feature groups. `/` is a pipeline-at-a-glance landing
 page with stage counts; `/materials/` is the prep-folder index (previously served at `/`).
@@ -161,8 +168,8 @@ page with stage counts; `/materials/` is the prep-folder index (previously serve
 curl http://<deployment-host>:8090/healthz    # expect: ok
 ```
 
-The viewer also serves six board pages under `/board/`: Dashboard, Applied,
-Review, Waitlist, Rejected, Archive. The Archive page covers every job in
+The viewer also serves eight board pages under `/board/`: Dashboard, Applied,
+Waitlist, Fallback, Review, Rejected, Not Selected, Archive. The Archive page covers every job in
 the DB (10k+) with infinite-scroll pagination, per-column sort, and a
 live text filter.
 
@@ -226,16 +233,24 @@ OpenRouter to re-verify the key, atomically writes the config files
 at runtime — no derived file post-#211), and runs initial company
 discovery. Errors are surfaced verbatim — fix and resubmit.
 
-**Step 3 — Gmail configuration (optional).** After Finalize, you're routed
-to `/onboarding/gmail-config/{session_id}/` to wire up IMAP + a Google
+**Step 3 — Feed check, timezone and spend ceiling.** After Finalize, you're
+routed to `/onboarding/feed-check/{session_id}/`, which checks that the
+job-board feeds your interview set up resolve. It's always shown and never
+blocks you. Next you confirm your timezone, then set a monthly spend ceiling
+(or skip it and set it later at `/settings/spend-ceiling/`). If the feed you
+chose needs an API key that isn't saved yet, a feed-config page follows where
+you enter the key and run a live test.
+
+**Step 4 — Gmail configuration (optional).** You're routed to
+`/onboarding/gmail-config/{session_id}/` to wire up IMAP + a Google
 app-password if you want findajob to ingest LinkedIn (and other ATS)
 job-alert emails. Skippable — you can configure later at `/config/gmail/`.
 
-**Step 4 — LinkedIn Connections.csv upload (optional, #571).** The Gmail
+**Step 5 — LinkedIn Connections.csv upload (optional, #571).** The Gmail
 gate routes to `/onboarding/connections/{session_id}/` where you upload
 your LinkedIn connections export so the outreach drafter can name real
 contacts at target companies. Skippable; can be uploaded later at
-`/onboarding/connections/`. The connections gate writes
+`/settings/connections/`. The connections gate writes
 `data/.onboarding-complete` (the sentinel that lets `onboarding_guard`
 stop redirecting), then lands you on the dashboard.
 
@@ -246,12 +261,14 @@ configured `TZ`) ingests its first batch of jobs.
 
 ```bash
 docker compose exec scheduler python3 /app/scripts/notify.py health-check
-# Sanity check: ntfy notification should land on your phone.
+# A healthy stack prints nothing and sends nothing. On a fresh stack that
+# has not run triage yet, the check finds "pipeline_complete not seen" and
+# sends one notification.
 ```
 
-This requires `NTFY_TOPIC` in `state/data/.env`, which the onboarding
-injector populates from your interview emission. Skip this step if you
-ran it before step 7 — it would silently no-op.
+The onboarding injector sets `NTFY_TOPIC` in `state/data/.env` from your
+interview emission. Until it does, the topic is empty (step 3 cleared the
+template's placeholder) and notifications appear only on `/notifications/`.
 
 ## Driving the pipeline
 
@@ -259,14 +276,19 @@ Once the scheduler is running, your daily workflow happens at `/board/*`
 in the web UI. Open
 `http://<host>:<FINDAJOB_MATERIALS_PORT>/board/dashboard` in a browser.
 The Dashboard tab lists high-scoring jobs; click **Flag for Prep** on the
-ones you want materials for. When prep completes, switch the status to
+ones you want materials for. Flag for Prep runs Phase A only (company
+research, briefing, fit analysis) and stops at Briefing ready. Open the job's
+materials page and click **Continue prep** to run Phase B (resume, cover
+letter, critique, outreach). When prep completes, switch the status to
 **Applied** to move the job to the Applied tab, then track it through
 **Interviewing / Offer / Withdrew / Not Selected**. Review and Waitlist
 tabs handle triage and deferred jobs respectively. Every click writes to
 the DB in the same request — no polling delay.
 
 `scripts/watchdog.py` runs every 10 min and resets any job stuck in
-`prep_in_progress` for more than 60 min back to `scored` so you can re-flag it.
+`prep_in_progress` for more than 60 min. A stuck Phase A prep returns to
+`scored` so you can re-flag it; a stuck Phase B prep returns to
+`briefing_ready` and keeps its briefing.
 
 ## Tag pinning strategy
 
@@ -353,13 +375,12 @@ and bounce the stack:
 
 ```bash
 ssh <deployment-host>
-cd /opt/stacks/findajob-<handle>/
+cd <stack-dir>/
 sudo sed -i 's|^OPENROUTER_API_KEY=.*|OPENROUTER_API_KEY=sk-or-v1-NEW...|' state/data/.env
 sudo docker compose up -d --force-recreate
 ```
 
-Per the project memory `feedback_never_print_secrets`, never `cat` or
-echo the `.env` to your terminal — copy + edit server-side only.
+Never `cat` or echo the `.env` to your terminal — copy + edit server-side only.
 Repeat for `RAPIDAPI_KEY` as needed. Stacks with legacy
 per-adapter vars (`JOBS_API14_KEY` / `JSEARCH_API_KEY`) can rotate those
 the same way — both still work as fallback (#414).
@@ -387,7 +408,7 @@ Before running `docker compose pull && docker compose up -d`:
 2. If the section is present, follow each linked PR's migration notes before pulling.
 3. If the section is absent, a straight pull-and-up is safe:
    ```bash
-   cd /opt/stacks/findajob-<you>/
+   cd <stack-dir>/
    docker compose pull
    docker compose up -d
    ```

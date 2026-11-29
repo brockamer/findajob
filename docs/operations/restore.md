@@ -13,12 +13,15 @@ It carries no credentials: each instance keeps its own API keys and sign-in
 
 ## In-app restore (recommended)
 
-1. Deploy a fresh findajob instance (Docker or Fly). Do not start the
+1. Deploy a fresh findajob instance. Do not start the
    onboarding interview.
 2. Navigate to the onboarding page — the **"Restore from backup"** link is
    visible above Step 1.
-3. Upload the `.tar.gz` tarball. The app validates the tarball structure,
-   extracts it atomically, fixes permissions, and redirects to the dashboard.
+3. Upload the `.tar.gz` tarball. On an instance with no sign-in set yet, the
+   form also asks for the one-time setup token; the container prints it at
+   start-up (`docker compose logs scheduler | grep FINDAJOB_SETUP_TOKEN`, newest
+   line). The app validates the tarball structure, extracts it atomically,
+   fixes permissions, and redirects to the dashboard.
 4. On a new instance, set its credentials (next section).
 5. Verify the dashboard renders, job counts match the source, and the cron
    schedule is active.
@@ -63,8 +66,9 @@ leaves out every file that holds a credential:
 - `config/gmail_token.json`, `config/gsheets_creds.json`, `config/ntfy_topic.txt`
   — no longer written, but an older instance can still have them
 
-Onboarding also stores the API keys you enter in `pipeline.db`. The backup's
-copy of the database has them cleared; the running instance's database is not
+API keys live in `data/.env`, not in `pipeline.db`. A database from an earlier
+version can still hold keys in its `onboarding_sessions` rows; the backup's copy
+of the database has them cleared, and the running instance's database is not
 changed.
 
 Restore never removes these files from the target instance. When the tarball
@@ -86,7 +90,7 @@ What to do after a restore:
     logs), or with `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS`.
   - API keys: on Docker, add them to `state/data/.env` on the host and restart
     the stack (see [Rotating an API key](install-docker.md#rotating-an-api-key),
-    option B). On Fly, set them with `fly secrets set`.
+    option B).
   - Gmail ingestion: re-enter the app password at `/config/gmail/`.
 
   Never copy one instance's `data/.env` to an instance run for someone else —
@@ -118,7 +122,9 @@ The tarball's top-level directory is `state/`. Contents:
         pipeline.jsonl               # rolling event log
 
 Exclusions: the credential files listed above, `companies/.stale/`,
-`pipeline.db-shm`, `pipeline.db-wal`, `*.bak`, `*.tmp`. The SQLite database must be
+`pipeline.db-shm`, `pipeline.db-wal`, `*.bak`, `*.tmp`, the restore work
+directories under `data/` (`.restore-staging-*`, `.restore-rollback-*`) and
+`data/.restore-lock`. The SQLite database must be
 dumped via `sqlite3 .backup` (online backup API) — a raw file copy of
 `pipeline.db` while the stack is running risks WAL inconsistency.
 
@@ -128,9 +134,7 @@ dumped via `sqlite3 .backup` (online backup API) — a raw file copy of
 
 Use this only if the web UI is unreachable (e.g., the instance won't boot).
 
-### Docker
-
-    cd /opt/stacks/findajob-<handle>
+    cd <stack-dir>
     docker compose down
     sudo mv state/ state.pre-restore/
     sudo tar -xzf /path/to/<your-tarball>.tar.gz
@@ -146,29 +150,6 @@ Use this only if the web UI is unreachable (e.g., the instance won't boot).
 
 Delete `state.pre-restore/` once the verification below passes.
 
-### Fly
-
-    fly ssh console --app <app-name>
-
-    # Inside the container:
-    cd /app/state
-    # Keep this instance's credentials. data/.env exists on Fly when the
-    # sign-in was set during onboarding rather than as a Fly secret.
-    mkdir -p /tmp/keep
-    cp -p data/.env /tmp/keep/          # if present
-    cp -p config/gmail.json /tmp/keep/  # if present
-    rm -rf data/ config/ candidate_context/ companies/ logs/
-    tar -xzf /tmp/backup.tar.gz --strip-components=1
-    cp -pn /tmp/keep/.env data/         # if present
-    cp -pn /tmp/keep/gmail.json config/ # if present
-    chmod 600 data/.env config/gmail.json   # whichever are present
-    rm -rf /tmp/keep
-    exit
-
-    fly apps restart <app-name>
-
-(Upload the tarball to `/tmp/` inside the Fly machine via `fly ssh sftp shell`
-before running the restore commands.)
 
 ---
 

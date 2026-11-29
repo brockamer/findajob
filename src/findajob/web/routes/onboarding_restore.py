@@ -115,9 +115,8 @@ async def post_restore(
                     "needs_setup_token": True,
                     "validation_error": (
                         "Setup token is missing or incorrect. Find it in your "
-                        "container logs (`fly logs --app findajob-<your-handle>` "
-                        "on Fly, or `docker logs findajob-<stack>-scheduler-1` on "
-                        "Docker) — search for FINDAJOB_SETUP_TOKEN."
+                        "container logs (`docker logs findajob-<stack>-scheduler-1`) "
+                        "— search for FINDAJOB_SETUP_TOKEN."
                     ),
                     "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
                 },

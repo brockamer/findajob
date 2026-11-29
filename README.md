@@ -20,7 +20,7 @@ Pre-1.0 means active development.
 
 - **Cuts the noise so you can focus.** Every morning it pulls hundreds of fresh listings, scores each one against your background, and surfaces only the handful worth your attention. Most job tools track what you applied to; this one finds the few worth applying to.
 - **Writes the application for you to finish.** Flag a job and findajob researches the company and drafts a briefing; approve it and a second pass produces the full package — a tailored resume, a cover letter, and outreach drafts that name real contacts from your network.
-- **Learns from every rejection.** Each job that doesn't pan out gets tagged with a reason — *Skills Mismatch*, *Geography*, *Compensation* — and those reasons train the next day's scoring. No other job tool closes that loop.
+- **Learns from every rejection.** Each job that doesn't pan out gets tagged with a reason — *Skills Mismatch*, *Geography*, *Compensation* — and those reasons train the next day's scoring.
 - **Works for any field.** It works for a social worker, teacher, accountant, software engineer, or trades professional alike. Only your profile changes.
 
 Example: thirty days on one instance:
@@ -57,16 +57,15 @@ Real per-call rates from the operator's instance (last 30 days):
 | Per fully-prepped job | ~$1.10 |
 | Per interview-prep run | ~$0.30 |
 
-**Most people: ~$20–50/month in AI spend**, plus ~$5/month if you host on Fly.io. Full breakdown across usage levels: [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
+**Most people: ~$20–50/month in AI spend.** Full breakdown across usage levels: [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
 
 ---
 
 ## Quick start
 
 - **Self-host with Docker** — the path the maintainer runs and verifies. Runs on a box you operate, with no hosting cost beyond the machine. You handle backups, TLS, and updates. **→ [Docker install guide](docs/operations/install-docker.md)**
-- **Fly.io** — runs under your own Fly account, about $5/month. The maintainer does not verify this on-ramp, and its documentation is being retired ([#1092](https://github.com/brockamer/findajob/issues/1092)). **→ [Fly guide](docs/getting-started/start-here-fly.md)**
 
-Both paths run the same image and reach the same dashboard. Once it's live, a one-time onboarding interview — a roughly hour-long chat inside the app about your background and target role — teaches findajob who you are. The next morning's triage then delivers your first scored shortlist.
+Once it's live, a one-time onboarding interview — a roughly hour-long chat inside the app about your background and target role — teaches findajob who you are. The next morning's triage then delivers your first scored shortlist.
 
 ---
 
@@ -90,9 +89,9 @@ findajob is a real, daily-driven system, and the codebase is a worked example of
 
 ## Privacy
 
-The repo contains no personal data. Candidate content lives in the stack's own `state/` directory, which is gitignored. Some of it comes from `.example` templates, such as `candidate_context/profile.md.example`. Onboarding writes the rest, such as the master resume. The pre-commit hook that blocks PII is an opt-in install for each clone; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+The repo contains no personal data. Candidate content lives in the stack's own `state/` directory, outside the repo. In a source checkout, the candidate files are gitignored by name. Some of it comes from `.example` templates, such as `candidate_context/profile.md.example`. Onboarding writes the rest, such as the master resume. The pre-commit hook that blocks PII is an opt-in install for each clone; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-An instance calls only the services you configure: the AI provider through OpenRouter, RapidAPI for job search, Gmail over IMAP if you connect it, ntfy.sh for push notifications, and Google Gemini for podcast audio if you set a key. If you run an instance for someone else, read [Data handling for operator-run instances](docs/operations/data-handling.md).
+An instance calls only the services you configure: the AI provider through OpenRouter, RapidAPI for job search, Gmail over IMAP if you connect it, ntfy.sh for push notifications, and Google Gemini for podcast audio if you set a key. The dashboard also checks GitHub once a day for a newer release; that request sends no instance data. If you run an instance for someone else, read [Data handling for operator-run instances](docs/operations/data-handling.md).
 
 - **[Issues](https://github.com/brockamer/findajob/issues)** — file a bug, request a feature, or ask a question
 - **Security** — please don't file public issues for security bugs; see [`SECURITY.md`](SECURITY.md)

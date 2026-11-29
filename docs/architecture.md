@@ -31,7 +31,8 @@ Schedules live in **`ops/scheduled-jobs.yaml`** (canonical, repo-tracked).
 and **supercronic** runs the resulting cron file in the foreground of the
 container. Per-job overrides (`FINDAJOB_<JOB>_SCHEDULE`,
 `FINDAJOB_<JOB>_ENABLED`) are consumed by the crontab renderer. See
-CLAUDE.md§"Container Context" for the full env-override surface.
+[`operations/install-docker.md`](operations/install-docker.md#multi-tenant-hosts-staggering-scheduled-jobs)
+for the env-override surface.
 
 ## Overview
 
@@ -40,7 +41,7 @@ Two distinct workflows, both scheduler-driven:
 | Workflow | Trigger | Duration | Output |
 |---|---|---|---|
 | **Daily Triage** | 00:00 daily (supercronic) | 30–60 min | 100–500 jobs scored and written to SQLite |
-| **Prep** | User flags a job in the Dashboard | 5–10 min | Folder with resume, cover letter, briefing, outreach drafts |
+| **Prep** | User flags a job in the Dashboard (Phase A), then clicks Continue prep (Phase B) | 5–10 min | Briefing after Phase A; folder with resume, cover letter, briefing, outreach drafts after Phase B |
 
 Everything between them is mediated by SQLite.
 
@@ -76,7 +77,7 @@ Everything between them is mediated by SQLite.
           │  scorer_prefilter.py                    │
           │  Stage 1: title regex → score 1, skip   │
           │  Location: off-target state → score 2   │
-          │  Stage 2: in-domain, no JD → score 5/6  │
+          │  Stage 2: in-domain, no JD → score 5    │
           └────────────┬────────────────────────────┘
                        │  (jobs that pass every stage)
           ┌────────────▼────────────────┐
@@ -127,15 +128,24 @@ User clicks "Flag for Prep" in /board/dashboard
 POST /board/jobs/{fp}/prep  (findajob.web.routes.board_actions)
   idempotency guard: no-op if stage in (prep_in_progress, materials_drafted)
   concurrency cap: 429 if 3 preps already in flight
-  stage → prep_in_progress; spawns scripts/prep_application.py via Popen
+  stage → prep_in_progress; spawns scripts/prep_application.py --phase=a via Popen
           │
           ▼
-scripts/prep_application.py (45-line entry-point shim, detached subprocess)
-  → findajob.prep.orchestrator.main() → _run_prep()
+scripts/prep_application.py (18-line entry-point shim, detached subprocess)
+  → findajob.prep.orchestrator.main() → Phase A
   Loads JD from DB (never fetches the URL; a JD under 50 chars fails prep with `prep_jd_unavailable`)
   Loads profile.md + master_resume.md (direct injection, no RAG)
   Builds shared cached_prefix blocks for cross-stage Anthropic prompt caching
+  Runs stages 1–3 and the merge, then stops: stage → briefing_ready
+          │
+          ▼
+Operator reads the briefing on /materials/{fp}/ and clicks "Continue prep"
+POST /board/jobs/{fp}/continue-prep → scripts/prep_application.py --phase=b
+  Runs stages 4–7 and the outreach sidecar: stage → materials_drafted
 ```
+
+Flag for Prep runs Phase A only. `/regenerate` and `/reactivate-and-prep` run
+both phases in one subprocess (`--phase=all`, the CLI default).
 
 ### Sequential LLM stages
 
@@ -158,7 +168,7 @@ After stage 7, the outreach sidecar runs as a blocking subprocess:
 Step 5: scripts/find_contacts.py (subprocess.run, check=True)
   → findajob.find_contacts entry → outreach_drafter role (Claude Opus 4.8)
   Reads LinkedIn connections.csv, finds known contacts at the company,
-  drafts personalized outreach messages → outreach_*.txt
+  drafts personalized outreach messages → `{Prefix} Outreach to {Contact} - ….txt`
 ```
 
 ### Retry / validation gates (inline)
@@ -190,16 +200,21 @@ cold-outreach voice.
 ### Pandoc + storage
 
 ```
-pandoc converts each .md → .docx (briefing, resume, cover)
-DB updated: stage = materials_drafted; fit_score + probability_score persisted
-ntfy notification sent
+Phase A: pandoc converts the briefing .md → .docx
+         DB updated: stage = briefing_ready; fit_score + probability_score persisted
+         ntfy notification sent
+Phase B: pandoc converts the resume and cover letter .md → .docx
+         DB updated: stage = materials_drafted
+         ntfy notification sent
 Materials viewer reflects new folder immediately (no sync required)
 ```
 
 ### Failure handling
 
 `scripts/watchdog.py` (runs every 10 min): resets any job stuck in
-`prep_in_progress > 60 min` back to `scored` so the operator can re-flag.
+`prep_in_progress > 60 min`. A stuck Phase A prep returns to `scored` so the
+operator can re-flag; a stuck Phase B prep returns to `briefing_ready` and keeps
+its briefing.
 
 The same watchdog run also ends the briefing decision window: a job left at
 `briefing_ready` for longer than `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` (default
@@ -208,21 +223,23 @@ dashboard still links the briefing, and Flag for Prep moves the job straight
 back to `briefing_ready` without running Phase A again
 (`findajob.actions.resurface_briefing`, #1222).
 
-If a pandoc or `find_contacts` subprocess fails (non-zero exit), the
-orchestrator immediately rolls stage back to `scored`, writes a
-`.failed_subprocess` sentinel into the prep folder (cmd / returncode /
-stderr tail) and emits `prep_subprocess_failed` — no waiting for the
-60-min watchdog (#495).
+If a pandoc subprocess fails in Phase A (non-zero exit), the orchestrator
+immediately rolls stage back to `scored`, writes a `.failed_subprocess`
+sentinel into the prep folder (cmd / returncode / stderr tail) and emits
+`prep_subprocess_failed` — no waiting for the 60-min watchdog (#495). Only
+Phase A rolls back to `scored`: a Phase B failure (a pandoc or `find_contacts`
+subprocess, or a spend-ceiling breach) resets to `briefing_ready` and keeps the
+briefing, so Phase B can be retried without paying for Phase A again.
 
-If `profile.md` or `master_resume.md` are missing, prep aborts before any
+If `profile.md` or `master_resume.md` are missing, Phase A aborts before any
 LLM call, rolls stage back to `scored`, and notifies via ntfy.
 
 ### Post-apply: interview prep
 
 Distinct from the prep pipeline above, an interview-prep generator fires on the
 `applied → interview` transition (`scripts/interview_prep.py`): it produces a
-study guide, an Anki flashcard deck, and a two-speaker audio podcast for the
-role. Re-running it (e.g. after a recruiter shares panel details) is a button
+study guide and an Anki flashcard deck for the role, plus a two-speaker audio
+podcast when `GEMINI_API_KEY` is set. Re-running it (e.g. after a recruiter shares panel details) is a button
 on the materials page. These long-running generators, along with prep and
 speculative research, are tracked in the `background_tasks` table so the UI can
 show progress and a watchdog can reap stalled runs.
@@ -244,7 +261,7 @@ The four tables a contributor reads or queries most often:
 **`jobs`** — one row per unique job posting; the spine of the whole system
 ```
 id TEXT PRIMARY KEY              -- UUID, or "manual-{hex}" for hand-added rows
-fingerprint TEXT UNIQUE          -- SHA-256[:16] of normalized title+company+url (Tier-1 dedup)
+fingerprint TEXT UNIQUE          -- SHA-256[:16] of normalized title+company+location (Tier-1 dedup)
 loose_fingerprint TEXT           -- title+company only (Tier-2 cross-source dedup)
 source TEXT                      -- adapter id: jobs-api14 | greenhouse | ashby | gmail_linkedin | web_speculative | ...
 title / company / location TEXT
@@ -261,8 +278,9 @@ score_flag_reason TEXT
 company_tier TEXT                -- target-company signal (tuning loop)
 scored_by TEXT                   -- scorer model/version provenance
 stage TEXT                       -- lifecycle; full enum in 0001_initial.sql's CHECK:
-                                 --   discovered → scored → prep_in_progress → briefing_ready →
-                                 --   materials_drafted → applied → interview → offer, plus
+                                 --   discovered → enriched → scored / manual_review →
+                                 --   prep_in_progress → briefing_ready → materials_drafted →
+                                 --   applied → response_received → interview → offer, plus
                                  --   waitlisted / rejected / not_selected / withdrawn[_fallback]
 status TEXT                      -- coarse legacy status (active | applied | rejected | ...)
 apply_flag INTEGER               -- 0/1, mirrors Dashboard STATUS
@@ -323,7 +341,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | Table | Purpose |
 |---|---|
 | `notifications` | In-app + ntfy notification log — kind, priority, delivery status, read state |
-| `background_tasks` | Tracks detached generators (`prep`, `prep_phase_b`, `interview_prep`, `speculative_research`, `podcast`) — pid, status, timing |
+| `background_tasks` | Tracks detached generators (`prep`, `prep_phase_b`, `interview_prep`, `speculative_research`, `podcast`, `study_guide`, `flashcards`) — pid, status, timing |
 | `speculative_requests` | Cold-outreach research requests and their async lifecycle (`researching → ready_for_review → approved`) |
 | `rejection_suggestions` | Gmail-detected rejection emails awaiting operator confirmation |
 | `notes_history` | Audit trail of edits to a job's `user_notes` |
@@ -331,6 +349,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | `duplicate_groups` | Maps duplicate job ids to their canonical fingerprint |
 | `onboarding_sessions` | First-run chat-interview state, captured profile blocks, cumulative cost (API keys live in `data/.env`, not here) |
 | `config_changes` | Ledger of scorer-config edits; the filter-proposals audit log (`changed_by='auto_tuner'`) |
+| `filter_proposals` | Rejection-mined Stage-1 prefilter regexes awaiting operator review at `/board/filter-proposals` — pattern, support and preview counts, status (`pending`, `applied`, `skipped`, `reverted`) |
 
 ---
 

@@ -1,49 +1,32 @@
 # Cost expectations
 
-Before signing up, you should know — with reasonable confidence — what running findajob will cost you per month. Two providers bill you directly: **Fly.io** for hosting, **OpenRouter** for LLM calls. There's no findajob bill, no middleman, no usage-based markup. You can cap the LLM spend at any dollar amount you choose.
+Before signing up, you should know — with reasonable confidence — what running findajob will cost you per month. **OpenRouter** bills you directly for LLM calls, and you run the container on a machine you already operate. There's no findajob bill, no middleman, no usage-based markup. You can cap the LLM spend at any dollar amount you choose.
 
-This page answers four questions:
+This page answers three questions:
 
-1. [What does Fly hosting cost?](#fly-hosting)
-2. [What does the LLM spend look like?](#llm-spend)
-3. [How do I cap the LLM spend?](#capping-the-spend)
-4. [What makes the LLM spend go up?](#what-drives-cost-up)
+1. [What does the LLM spend look like?](#llm-spend)
+2. [How do I cap the LLM spend?](#capping-the-spend)
+3. [What makes the LLM spend go up?](#what-drives-cost-up)
 
-And a fifth, for the curious: [Where do these numbers come from?](#where-the-numbers-come-from)
+And a fourth, for the curious: [Where do these numbers come from?](#where-the-numbers-come-from)
 
 ---
 
 ## TL;DR
 
-| Scenario | Monthly cost |
+| Scenario | Monthly LLM spend |
 |---|---|
-| Hosting only, no LLM work | ~$4 (Fly only) |
-| Triage-only (scores incoming jobs, no preps) | ~$13–25 (Fly + $9–21 LLM) |
-| Light user — 1 prep per week | ~$17–30 |
-| Active user — 3 preps per week | ~$25–40 |
-| Power user — 1 prep per day + interview prep | ~$45–80 |
-| Sprint mode — 3–5 preps per day | ~$130–180 |
+| Triage-only (scores incoming jobs, no preps) | ~$9–21 |
+| Light user — 1 prep per week | ~$13–25 |
+| Active user — 3 preps per week | ~$21–33 |
+| Power user — 1 prep per day + interview prep | ~$40–52 |
+| Sprint mode — 3 preps per day + interview prep | ~$82–130 |
+
+The figures come from [Monthly scenarios](#monthly-scenarios) below.
 
 Onboarding is a one-time $3–6 LLM cost, separate from monthly.
 
 These are real-data ranges from one production instance over a 10-day window in May 2026. Different patterns (different ingest volume, different role mix, heavy speculative use) will sit outside these ranges. See [Where the numbers come from](#where-the-numbers-come-from) for methodology, caveats, and sample-size honesty.
-
----
-
-## Fly hosting
-
-Roughly **$3–5 per month** on the defaults that `ops/fly.toml.example` ships with:
-
-| Item | Default sizing | Rate | Monthly |
-|---|---|---|---|
-| `shared-cpu-1x` 1 GB machine, always-on | 1 machine | ~$3.19/mo | ~$3.19 |
-| Volume | 8 GB | $0.15 / GB-month | ~$1.20 |
-| Bandwidth | low-egress per-tenant | free tier covers | ~$0 |
-| **Total** | | | **~$3–5** |
-
-The machine has to stay always-on because supercronic runs the daily triage cron and the web UI must answer requests. `auto_stop_machines = "off"` in `fly.toml.example` is deliberate.
-
-Verify current Fly pricing at <https://fly.io/docs/about/pricing/>. Volume snapshots are billed separately starting January 2026 — if you take snapshots for backup, check that line item too.
 
 ---
 
@@ -62,7 +45,7 @@ LLM cost depends almost entirely on **how much you use findajob to prep applicat
 | `fit_analyst` | $0.05–$0.10 | Once per prep |
 | `recruiter_critic` | $0.03–$0.05 | Once per prep |
 | `outreach_drafter` | $0.04–$0.08 | Once per prep, only if connections.csv uploaded |
-| `company_researcher` | $0.02–$0.05 | Once per company (cached across preps at that company) |
+| `company_researcher` | $0.02–$0.05 | Once per prep (no caching across preps) |
 | `resume_change_reviewer` | <$0.01 | Once per prep |
 | `interview_prep` | $0.20–$0.40 | When you flag a job as Interviewing |
 | `candidate_led_briefing` | $0.80–$1.20 | Once per speculative cold-outreach request |
@@ -101,7 +84,7 @@ When the running monthly OpenRouter total crosses your configured cap:
 
 - **Triage continues to ingest; scoring halts.** New jobs keep landing in your database from every configured source — ingest itself makes no LLM calls. But every score call fails until the cap is raised or the month resets. Unscored jobs sit at `enriched` stage and re-enter the scoring queue automatically on the next triage after LLM calls resume. No data loss, but no scored shortlist either until then.
 - **New prep, interview-prep, and speculative-ingest requests are refused** with an HTTP 402 PaymentRequired response. The "Flag for Prep" button shows a friendly error pointing you at `/settings/spend-ceiling/` to adjust the cap or wait until the next calendar month.
-- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job's stage stays at `prep_in_progress` until the next watchdog cycle (≤60 min) rolls it back to `scored` — within that window, clicking "Flag for Prep" again will be refused by the handler's idempotency guard. Once the watchdog reaps, you can re-flag the job after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk in the prep folder under `companies/` and are cleaned up automatically the next time you flag the same job for prep.
+- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job is reset at once, without waiting for the watchdog: a Phase A run returns to `scored`, and a Phase B run returns to `briefing_ready` with its briefing kept. You can then re-flag the job (or click Continue prep) after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk in the prep folder under `companies/` and are cleaned up automatically the next time you flag the same job for prep.
 - The top-nav cost chip turns amber at ≥90% of cap, rose at ≥100%.
 
 Reset is automatic at the start of each calendar month in your stack's local timezone — no action required.
@@ -126,15 +109,15 @@ You can change the cap any time; resetting it doesn't lose state. If you'd rathe
 
 Three things move LLM spend most:
 
-1. **Manual preps.** Every "Flag for Prep" click costs ~$1. Cheap individually, accumulates with volume. The dominant lever on monthly spend.
+1. **Manual preps.** A full prep costs ~$1: "Flag for Prep" runs Phase A (research, briefing, fit analysis) and "Continue prep" runs Phase B (resume, cover letter, critique, outreach). Cheap individually, accumulates with volume. The dominant lever on monthly spend.
 2. **Triage cadence and ingest volume.** Default triage runs once daily at 00:00 stack-time. Adding more frequent triage, more search queries, or more job sources scales scoring cost proportionally — but each individual score is so cheap that going from 200 to 500 jobs/day only adds ~$3/month.
 3. **Speculative cold-outreach.** Each speculative ingest runs `candidate_led_briefing` (~$1) plus a `speculative_roles_synth` step. Used sparingly is fine; used as the primary workflow gets expensive.
 
 Cost-reducing levers:
 
-- **Tune your prefilter.** Jobs that match `prefilter_rules.yaml` deny patterns are rejected before scoring — no LLM call. A well-tuned prefilter can cut triage cost in half. Edit it in the web UI at `/config/files/prefilter_rules.yaml`.
+- **Tune your prefilter.** Jobs that match `prefilter_rules.yaml` deny patterns are rejected before scoring — no LLM call. A well-tuned prefilter can cut triage cost in half. Edit it in the web UI at `/config/files/config/prefilter_rules.yaml`.
 - **Adjust scoring model.** Default is a small/cheap model. You won't drop below $0.0015/score without losing quality, but you can check what each call costs in the per-job cost breakdown on `/materials/<folder>` and in the dashboard burn-rate widget.
-- **Skip preps you won't apply to.** The flagged-for-prep queue isn't a bookmark list. Each prep is ~$1.
+- **Skip preps you won't apply to.** The flagged-for-prep queue isn't a bookmark list. Flag for Prep stops at Briefing ready, so you can decide there before paying for Phase B; a full prep is ~$1.
 
 ---
 
@@ -151,13 +134,10 @@ Every dollar in the ranges above is grounded in `cost_log` — findajob's per-ca
 - **OpenRouter model swaps shift costs.** When a model deprecates or a new one drops in, prompt cache hits and per-token rates can move materially. Re-check the nav spend chip and the dashboard burn-rate widget after major model migrations.
 - **Prompt caching is on by default.** OpenRouter's prompt cache discounts repeated system-prompt tokens at ~10% of base rate. Without caching, the numbers above would be 2–3× higher. Don't disable caching unless you have a specific reason.
 
-For the operator-tier numbers (per-tenant Fly cost across multiple instances, snapshot pricing, etc.), see [`../operations/fly-deploy.md#cost-guide`](../operations/fly-deploy.md#cost-guide).
-
 ---
 
 ## See also
 
 - [Capping the spend](#capping-the-spend) — set a monthly limit
-- [`install-fly.md`](install-fly.md) — Fly install runbook (links back to this doc)
-- [`install-docker.md`](../operations/install-docker.md) — self-host install (same LLM cost structure)
+- [`install-docker.md`](../operations/install-docker.md) — the install guide
 - The nav spend chip and the `/board/dashboard` burn-rate widget in your running stack — real-time cost data for your own instance
