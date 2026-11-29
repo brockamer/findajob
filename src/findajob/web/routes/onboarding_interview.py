@@ -32,7 +32,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
 from findajob.audit import log_event
-from findajob.cost_tracking import log_call, role_model
+from findajob.cost_tracking import log_call
 from findajob.db import connect
 from findajob.llm.openrouter import (
     LLMSpendCeilingExceeded,
@@ -63,8 +63,6 @@ from findajob.spend_ceiling import check_call_gate
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.markdown import render_chat_assistant_html
 from findajob.web.middleware import SCOPE_KEY as _DISCONNECT_SCOPE_KEY
-
-_INTERVIEWER_MODEL = role_model("onboarding_interviewer")
 
 router = APIRouter()
 # HX-Request gate for the HTMX-only POST routes in this module; see
@@ -295,13 +293,15 @@ def post_turn(
         # the stale banner now that this turn has self-corrected.
         clear_error(conn, session_id)
         add_turn_cost(conn, session_id, usage)
-        # Write cost_log row — subsumes #463 for onboarding turns.
+        # Write cost_log row — subsumes #463 for onboarding turns. The model is read
+        # outside the try, so a run_turn that breaks its contract fails loudly.
+        model = usage["model"]
         try:
             log_call(
                 conn,
                 job_id=None,
                 operation="onboarding_interviewer",
-                model=_INTERVIEWER_MODEL,
+                model=model,
                 input_text=message,
                 output_text=assistant_text,
                 latency_ms=None,
@@ -410,6 +410,7 @@ def _record_turn_cost(
     assistant_text: str,
     usage: StreamUsage,
     generation_id: str | None,
+    model: str,
 ) -> None:
     """Write the turn's cost to the session total and to ``cost_log``."""
     # Translate StreamUsage shape → run_turn-shape dict so add_turn_cost can
@@ -428,7 +429,7 @@ def _record_turn_cost(
             conn,
             job_id=None,
             operation="onboarding_interviewer",
-            model=_INTERVIEWER_MODEL,
+            model=model,
             input_text=message,
             output_text=assistant_text,
             latency_ms=None,
@@ -650,6 +651,7 @@ def _stream_turn(
                             assistant_text=assistant_text,
                             usage=usage,
                             generation_id=finish_chunk.get("generation_id"),
+                            model=finish_chunk["model"],
                         )
                         err = _translate(OpenRouterError("max_tokens cap hit", kind="length"))
                         user_message = _partial_saved_message(saved_blocks) if saved_blocks else err.user_message
@@ -677,6 +679,7 @@ def _stream_turn(
                         assistant_text=assistant_text,
                         usage=usage,
                         generation_id=finish_chunk.get("generation_id"),
+                        model=finish_chunk["model"],
                     )
 
                     # Replaces the partial pair written at a captured event,

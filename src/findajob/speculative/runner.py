@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from findajob.audit import log_event
-from findajob.cost_tracking import log_call, role_model
+from findajob.cost_tracking import log_call
 from findajob.llm.openrouter import OpenRouterError, complete
 from findajob.speculative.parser import parse_role_cards
 from findajob.speculative.storage import write_briefing
@@ -33,9 +33,9 @@ _SYNTH_PROMPT_VERSION = f"{_SYNTH_ROLE}@v1"
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
-# Timeout for deep-research calls (Perplexity sonar-deep-research can take 1-5 min).
+# Timeout for deep-research calls (the research model can take 1-5 min).
 _BRIEFING_TIMEOUT_S = 600
-# Timeout for synthesis calls (Anthropic Sonnet — faster).
+# Timeout for synthesis calls (a non-research model — faster).
 _SYNTH_TIMEOUT_S = 300
 
 
@@ -87,8 +87,8 @@ def run_research(
                 _BRIEFING_ROLE,
                 briefing_prompt,
                 conn=conn,
-                # Perplexity (sonar-deep-research) does not honor cache_control —
-                # do NOT pass cached_prefix or pin_provider here.
+                # This role's model (a web-search research model) does not honor
+                # cache_control — do NOT pass cached_prefix or pin_provider here.
                 timeout=_BRIEFING_TIMEOUT_S,
             )
         except Exception as e:
@@ -197,7 +197,7 @@ def _invoke_role(
                 conn,
                 job_id=None,
                 operation=role,
-                model=role_model(role),
+                model=result.model,
                 input_text=prompt,
                 output_text=result.text,
                 latency_ms=latency_ms,

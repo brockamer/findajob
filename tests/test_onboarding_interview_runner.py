@@ -104,7 +104,7 @@ def test_successful_turn_returns_text_and_usage() -> None:
 
 
 def test_usage_has_expected_keys() -> None:
-    """Phase 2 usage dict shape: prompt_tokens, completion_tokens, cached_tokens, cost, generation_id."""
+    """Usage dict shape: prompt_tokens, completion_tokens, cached_tokens, cost, generation_id, model (#1169)."""
     body = _success_body(
         text="ok",
         usage={
@@ -117,7 +117,15 @@ def test_usage_has_expected_keys() -> None:
     body["id"] = "gen-abc"
     with patch(_URLOPEN, return_value=_ok_resp(body)):
         _, usage = run_turn("sk-or-v1-operator", [], "hi")
-    assert set(usage.keys()) == {"prompt_tokens", "completion_tokens", "cached_tokens", "cost", "generation_id"}
+    assert set(usage.keys()) == {
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_tokens",
+        "cost",
+        "generation_id",
+        "model",
+    }
+    assert usage["model"].startswith("openrouter:")
     assert usage["generation_id"] == "gen-abc"
     assert usage["cached_tokens"] == 5
 

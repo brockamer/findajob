@@ -119,6 +119,7 @@ def test_interview_prep_passes_cached_prefix():
             cached_tokens=1500,
             cost_usd=0.02,
             generation_id="g-iv",
+            model="openrouter:test/model",
         )
 
     conn = sqlite3.connect(":memory:")

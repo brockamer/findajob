@@ -140,7 +140,12 @@ def _stub_run_turn(monkeypatch: pytest.MonkeyPatch, assistant_text: str) -> list
                 "user_message": user_message,
             }
         )
-        return assistant_text, {"prompt_tokens": 10, "completion_tokens": 20, "cost": 0.000123}
+        return assistant_text, {
+            "prompt_tokens": 10,
+            "completion_tokens": 20,
+            "cost": 0.000123,
+            "model": "openrouter:test/interviewer",
+        }
 
     monkeypatch.setattr("findajob.web.routes.onboarding_interview.run_turn", _fake)
     return calls
@@ -628,7 +633,7 @@ def test_emission_split_across_turns_captures_after_close(
     # First /turn — captured_blocks stays empty
     monkeypatch.setattr(
         "findajob.web.routes.onboarding_interview.run_turn",
-        lambda *a, **kw: (turn1_text, {}),
+        lambda *a, **kw: (turn1_text, {"model": "openrouter:test/interviewer"}),
     )
     resp1 = client_with_key.post(
         "/onboarding/interview/turn",
@@ -643,7 +648,7 @@ def test_emission_split_across_turns_captures_after_close(
     # Second /turn — cumulative-transcript parse now finds the complete block
     monkeypatch.setattr(
         "findajob.web.routes.onboarding_interview.run_turn",
-        lambda *a, **kw: (turn2_text, {}),
+        lambda *a, **kw: (turn2_text, {"model": "openrouter:test/interviewer"}),
     )
     resp2 = client_with_key.post(
         "/onboarding/interview/turn",
@@ -991,7 +996,7 @@ def test_turn_writes_cost_log_row(
     assert len(rows) == 1, f"expected 1 cost_log row, got {len(rows)}"
     operation, model, input_tokens, output_tokens, cost_usd = rows[0]
     assert operation == "onboarding_interviewer"
-    assert model != "unknown"
+    assert model == "openrouter:test/interviewer"
     assert input_tokens == 10
     assert output_tokens == 20
     assert abs(cost_usd - 0.000123) < 1e-9, f"cost_usd mismatch: {cost_usd}"

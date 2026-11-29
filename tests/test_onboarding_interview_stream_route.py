@@ -190,6 +190,7 @@ def test_happy_path_emits_captured_and_finish(
                 finish_reason="stop",
                 usage=_make_usage(),
                 generation_id="gen-1",
+                model="openrouter:test/interviewer",
             ),
         ],
     )
@@ -231,6 +232,7 @@ def test_cost_log_written_on_finish(client: TestClient, base_root: Path, monkeyp
                 finish_reason="stop",
                 usage=_make_usage(cost_usd=0.0042),
                 generation_id="gen-cost",
+                model="openrouter:test/interviewer",
             ),
         ],
     )
@@ -266,6 +268,7 @@ def test_append_turn_writes_both_turns(client: TestClient, base_root: Path, monk
                 finish_reason="stop",
                 usage=_make_usage(),
                 generation_id=None,
+                model="openrouter:test/interviewer",
             ),
         ],
     )
@@ -294,6 +297,7 @@ def test_captured_blocks_updated(client: TestClient, base_root: Path, monkeypatc
                 finish_reason="stop",
                 usage=_make_usage(),
                 generation_id=None,
+                model="openrouter:test/interviewer",
             ),
         ],
     )
@@ -328,6 +332,7 @@ def test_length_finish_reason_emits_error(client: TestClient, base_root: Path, m
                 finish_reason="length",
                 usage=_make_usage(),
                 generation_id=None,
+                model="openrouter:test/interviewer",
             ),
         ],
     )
@@ -417,6 +422,7 @@ def test_response_headers(client: TestClient, base_root: Path, monkeypatch: pyte
                 finish_reason="stop",
                 usage=_make_usage(),
                 generation_id=None,
+                model="openrouter:test/interviewer",
             ),
         ],
     )
@@ -455,6 +461,7 @@ def test_clear_error_called_on_success(client: TestClient, base_root: Path, monk
                 finish_reason="stop",
                 usage=_make_usage(),
                 generation_id=None,
+                model="openrouter:test/interviewer",
             ),
         ],
     )
@@ -550,6 +557,7 @@ def test_kickoff_failed_kind_on_length_finish_when_history_empty(
                 finish_reason="length",
                 usage=_make_usage(),
                 generation_id=None,
+                model="openrouter:test/interviewer",
             ),
         ],
     )

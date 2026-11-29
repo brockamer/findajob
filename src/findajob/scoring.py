@@ -9,6 +9,7 @@ import time
 
 from findajob.audit import log_event
 from findajob.classification import jd_is_usable
+from findajob.cost_tracking import billed_error_model
 from findajob.db import connect
 from findajob.llm.openrouter import CompletionResult, OpenRouterError, complete
 from findajob.llm_parsing import extract_json_payload, validate_llm_json
@@ -185,9 +186,9 @@ def score_job(
     # (#1217; omitted when config/target_locations.txt is absent) and the
     # rejection-history feedback block — content that is stable across every scoring call
     # within a session. The prompt argument carries only the per-job tail
-    # (title, company, location, JD). Even though job_scorer uses DeepSeek
-    # (which does not honor cache_control), the split sets the pattern for
-    # Phase 2's Opus-using ports where caching does cut cost.
+    # (title, company, location, JD). The split helps only when the scorer's
+    # model honours cache_control (Anthropic models do); on other models it is
+    # harmless.
     effective_jd = jd_text if usable else "[Job description unavailable — score from title and company only]"
     targets = target_lines()
     target_block = (
@@ -240,6 +241,7 @@ def score_job(
                 cached_tokens=0,
                 cost_usd=e.cost_usd,
                 generation_id=None,
+                model=billed_error_model(e, "job_scorer"),
                 finish_reason=e.finish_reason,
             )
             if e.cost_usd is not None

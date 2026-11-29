@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from findajob.audit import log_event
-from findajob.cost_tracking import log_call, role_model
+from findajob.cost_tracking import log_call
 from findajob.db import connect
 from findajob.discoverer.parser import DiscoveryParseError, parse_markdown
 from findajob.discoverer.prompt import build_prompt
@@ -154,8 +154,8 @@ def run(
         result = complete(
             role="company_discoverer",
             prompt=prompt,
-            # Perplexity (sonar-reasoning-pro) does not honor cache_control —
-            # do NOT pass cached_prefix or pin_provider here.
+            # This role's model (a web-search research model) does not honor
+            # cache_control — do NOT pass cached_prefix or pin_provider here.
             timeout_s=_DEFAULT_TIMEOUT_S,
         )
         latency_ms = int((time.time() - start) * 1000)
@@ -175,7 +175,7 @@ def run(
         parsed = parse_markdown(raw_md)
         json_payload: dict = {
             "generated_at": datetime.now(UTC).strftime("%Y-%m-%d"),
-            "model": "openrouter:perplexity/sonar-reasoning-pro",
+            "model": result.model,
             "companies": [
                 {
                     "name": c.name,
@@ -192,7 +192,7 @@ def run(
         _log_cost_safely(
             resolved_db,
             operation="company_discoverer",
-            model=role_model("company_discoverer"),
+            model=result.model,
             input_text=prompt,
             output_text=result.text,
             latency_ms=latency_ms,

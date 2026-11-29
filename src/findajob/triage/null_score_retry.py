@@ -7,6 +7,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from findajob.audit import log_event, write_audit
+from findajob.cost_tracking import log_call, role_model
 from findajob.scoring import score_job
 
 NULL_SCORE_RETRY_LIMIT = 50  # max null-score rows retried per triage run
@@ -46,7 +47,7 @@ def score_null_manual_review_rows(
     for row in rows:
         job_id = row["id"]
         try:
-            scored, _, _completion = score_job(
+            scored, latency_ms, completion = score_job(
                 row["title"],
                 row["company"] or "",
                 row["location"] or "",
@@ -57,6 +58,27 @@ def score_null_manual_review_rows(
         except Exception as e:
             log_event("null_score_retry_error", job_id=job_id, error=str(e))
             continue
+
+        # The retry's LLM call is billed like any other score call, so it writes a
+        # cost_log row; without one the spend gate under-counts. A prefilter hit or an
+        # unbilled error has no completion and logs an explicit zero. The model is the
+        # one the transport reported (#1169). A failed cost write never blocks the
+        # score write below.
+        try:
+            log_call(
+                conn,
+                job_id=job_id,
+                operation="score",
+                model=completion.model if completion is not None else role_model("job_scorer"),
+                latency_ms=latency_ms,
+                success=True,
+                cost_usd_override=(completion.cost_usd if completion is not None else 0.0),
+                input_tokens_override=(completion.prompt_tokens if completion is not None else 0),
+                output_tokens_override=(completion.completion_tokens if completion is not None else 0),
+            )
+            conn.commit()
+        except Exception as e:  # noqa: BLE001 — cost tracking is best-effort
+            log_event("cost_log_failed", operation="score", job_id=job_id, error=f"{type(e).__name__}: {e}")
 
         now = datetime.now(UTC).isoformat()
         stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"

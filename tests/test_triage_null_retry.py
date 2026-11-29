@@ -52,6 +52,19 @@ CREATE TABLE audit_log (
     changed_at TEXT DEFAULT (datetime('now')),
     changed_by TEXT DEFAULT 'system'
 );
+CREATE TABLE cost_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT,
+    operation TEXT NOT NULL,
+    model TEXT NOT NULL,
+    latency_ms INTEGER,
+    success INTEGER DEFAULT 1,
+    error_message TEXT,
+    logged_at TEXT DEFAULT (datetime('now')),
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_usd REAL
+);
 """
 
 GOOD_SCORE = {
@@ -108,6 +121,10 @@ def test_null_score_row_rescored_to_scored(db):
     ).fetchone()
     assert audit["old_value"] == "manual_review"
     assert audit["new_value"] == "scored"
+
+    # No completion (the double stands in for a prefilter hit): an explicit zero row.
+    cost = db.execute("SELECT operation, cost_usd, input_tokens, output_tokens, latency_ms FROM cost_log").fetchall()
+    assert [tuple(r) for r in cost] == [("score", 0.0, 0, 0, 500)]
 
 
 def test_real_flag_row_not_retried(db):
