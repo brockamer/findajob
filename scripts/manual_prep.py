@@ -106,28 +106,31 @@ def main():
         record_failed(conn, task_id, error_message=f"Popen failed: {exc}")
         conn.close()
         raise
-    # Best-effort: the child is already running, so a failed backfill must not
-    # fail its task (#1319); the watchdog just cannot signal a run with no PID.
     try:
-        conn.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
-        conn.commit()
-    except Exception as exc:  # noqa: BLE001
-        print(f"WARNING: could not record the prep PID ({exc}); the watchdog cannot stop this run")
-    conn.close()
-
-    try:
+        # Best-effort: the child is already running, so a failed backfill must not
+        # fail its task (#1319); the watchdog just cannot signal a run with no PID.
+        try:
+            conn.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: could not record the prep PID ({exc}); the watchdog cannot stop this run")
         returncode = proc.wait()
     except KeyboardInterrupt:
         # The child leads its own session, so the terminal's Ctrl-C never reaches
-        # it. Stop its whole group, then leave a non-zero status; the watchdog
-        # resets the row from the still-running task.
+        # it (nor does it when it lands during the backfill above). Stop its whole
+        # group. A SIGTERMed child writes nothing back, so reset the job and fail
+        # its task here, in that order: the guard needs the task still running.
         print("Interrupted: stopping prep ...")
         try:
             os.killpg(proc.pid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
             pass
         proc.wait()
+        reset_prep_to_scored(conn, job_id, reason="interrupted", task_id=task_id, require_running=True)
+        record_failed(conn, task_id, error_message="Interrupted (Ctrl-C)")
+        conn.close()
         sys.exit(130)
+    conn.close()
     sys.exit(returncode)
 
 

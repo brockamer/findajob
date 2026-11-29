@@ -109,6 +109,41 @@ def test_manual_prep_stops_the_run_on_ctrl_c(manual_env, monkeypatch):
 
     assert signalled == [(PREP_PID, signal.SIGTERM)]
     assert code not in (0, None)
+    conn = sqlite3.connect(manual_env)
+    stage = conn.execute("SELECT stage FROM jobs WHERE company='Acme'").fetchone()[0]
+    status = conn.execute("SELECT status FROM background_tasks").fetchone()[0]
+    conn.close()
+    assert stage == "scored", "the killed child cannot write back, so the job is reset here"
+    assert status == "failed", "the task must not keep holding a cap slot"
+
+
+def test_manual_prep_stops_the_run_on_ctrl_c_during_the_pid_backfill(manual_env, monkeypatch):
+    _launch(monkeypatch, _FakeProc([-signal.SIGTERM]))
+    signalled: list[tuple[int, int]] = []
+    monkeypatch.setattr(manual_prep.os, "killpg", lambda pgrp, sig: signalled.append((pgrp, sig)))
+    real_connect = manual_prep.connect
+
+    class _Conn:
+        def __init__(self, conn):
+            self._c = conn
+
+        def execute(self, sql, *args):
+            if sql.lstrip().startswith("UPDATE background_tasks SET pid"):
+                raise KeyboardInterrupt
+            return self._c.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._c, name)
+
+    monkeypatch.setattr(manual_prep, "connect", lambda *a, **k: _Conn(real_connect(*a, **k)))
+
+    code = _run_main()
+
+    assert signalled == [(PREP_PID, signal.SIGTERM)], "the detached child must still be stopped"
+    assert code not in (0, None)
+    conn = sqlite3.connect(manual_env)
+    assert conn.execute("SELECT stage FROM jobs WHERE company='Acme'").fetchone()[0] == "scored"
+    conn.close()
 
 
 def test_manual_prep_keeps_a_started_run_running_when_the_pid_backfill_fails(manual_env, monkeypatch):
