@@ -3345,10 +3345,10 @@ class TestRowOutcomeHeader:
 
 
 class TestInFlightPrepRefusesFolderMoves:
-    """#1141: waitlist and reject move the prep folder, so neither may land
-    while the prep subprocess is still writing into it."""
+    """#1141, #1343: waitlist, reject and apply move the prep folder, so none may
+    land while the prep subprocess is still writing into it."""
 
-    @pytest.mark.parametrize("action", ["waitlist", "reject"])
+    @pytest.mark.parametrize("action", ["waitlist", "reject", "apply"])
     def test_409_on_prep_in_progress(self, client: TestClient, action: str):
         response = client.post(f"/board/jobs/fp_prep/{action}", data={"reason": "Other"})
 

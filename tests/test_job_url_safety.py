@@ -472,8 +472,10 @@ def test_phase_a_short_jd_with_file_url_fails_with_event_and_no_fetch(prep_env) 
     db_path, events, ntfy, subprocess_calls = prep_env
     _seed(db_path, url="file:///app/data/.env", jd="too short", stage="prep_in_progress")
 
-    _run_prep_phase_a("Acme", "Widget Engineer", "file:///app/data/.env", JOB_ID)
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_a("Acme", "Widget Engineer", "file:///app/data/.env", JOB_ID)
 
+    assert excinfo.value.code == 1
     assert "prep_jd_unavailable" in [name for name, _ in events]
     assert not any(cmd and cmd[0] == "curl" for cmd in subprocess_calls)
     assert _stage(db_path) == "scored"

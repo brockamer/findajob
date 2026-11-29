@@ -770,6 +770,7 @@ def apply(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "applied":
         return HTMLResponse("")
+    _refuse_while_prep_runs(job, "Apply")
     changed_by = "outreach_button" if is_synthetic_job(job) else "user"
     _transition_stage(db, job, "applied", event_name="web_applied", changed_by=changed_by)
     _move_folder_to_applied(db, job)
@@ -911,7 +912,7 @@ def withdraw(
 def _refuse_while_prep_runs(job: sqlite3.Row, action: str) -> None:
     """409 for a row whose prep subprocess is running (#1141).
 
-    Waitlist and reject move the prep folder. The running prep would keep
+    Waitlist, reject and apply move the prep folder. The running prep would keep
     writing into the old path, and its own final write is guarded, so the
     move would leave a half-written folder behind. The status and reject
     cells hide both options for this stage; this is the server-side gate.

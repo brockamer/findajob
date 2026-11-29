@@ -267,10 +267,13 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     On any failure, resets stage to ``scored`` (same as the pre-split path).
 
     Returns True when the job ends at ``briefing_ready`` (a new briefing, or a
-    resumed one), False on an early return (duplicate skip, a row not at
-    ``prep_in_progress``, no JD, missing candidate files, failed validation).
-    ``--phase=all`` runs Phase B only on True, so an early return sends one
-    notice, not a second "aborted_no_folder" one from Phase B (#1142).
+    resumed one), False when materials were already drafted and nothing ran (a
+    duplicate skip). ``--phase=all`` runs Phase B only on True.
+
+    A handled failure (no usable JD, missing candidate files, failed validation)
+    resets the job to ``scored``, sends one notice, and raises ``SystemExit(1)``,
+    so the run's task is recorded ``failed`` and ``--phase=all`` does not run
+    Phase B to send a second "aborted_no_folder" notice (#1142, #1343).
 
     Raises :class:`PrepNotApplied` (exit 3) when the row is not at
     ``prep_in_progress`` or when the guarded final write matched no row because
@@ -379,7 +382,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 "A: jd_unavailable\nNo usable job description is stored. Paste the JD on the ingest form.",
                 kind="prep_failure",
             )
-            return False
+            raise SystemExit(1)
 
         with open(out["jd_txt"], "w") as f:
             f.write(jd_text)
@@ -409,7 +412,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 f"A: missing_files\n{'; '.join(missing_files)}",
                 kind="prep_failure",
             )
-            return False
+            raise SystemExit(1)
 
         # ── Per-prep cost projection (#713) ──
         # Whole-prep projection at Phase A start. Best-effort: a projection
@@ -634,7 +637,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 f"A: validation_fail\n{'; '.join(validation_failures)}",
                 kind="prep_failure",
             )
-            return False
+            raise SystemExit(1)
 
         # ── Phase A DB write: transition to briefing_ready with scores ──
         now = datetime.now(UTC).isoformat()
@@ -991,7 +994,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             _handle_phase_b_failure(
                 conn, job_id, company, title, "validation_failed", expected_stage=entry_stage, task_id=task_id
             )
-            return
+            raise SystemExit(1)
 
         # ── Step 8: Update SQLite (stage = materials_drafted) ──
         now = datetime.now(UTC).isoformat()
