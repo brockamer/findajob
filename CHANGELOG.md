@@ -12,7 +12,7 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ### Fixed
 
-- **One failing job source no longer stops the nightly triage.** If a source raises an error while it is set up or while it fetches, triage logs an `adapter_failed` event with the source name, the phase (`setup` or `fetch`) and the error, then continues with the other sources and scores what they returned. When a source fails, the `jobs_fetched` event lists it under `failed_adapters`. A `Retry-After` header that holds a date instead of a number of seconds no longer raises an error: every source reads the header through one shared parser. Nothing to change on upgrade.
+- **One failing job source no longer stops the nightly triage.** If a source raises an error while it is set up or while it fetches, triage logs an `adapter_failed` event with the source name, the phase (`setup` or `fetch`) and the error, then continues with the other sources and scores what they returned. When a source fails while it fetches, the `jobs_fetched` event also lists it under `failed_adapters`. A `Retry-After` header that holds a date instead of a number of seconds no longer raises an error: every source reads the header through one shared parser. Nothing to change on upgrade.
 
 ### Security
 
