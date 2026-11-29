@@ -83,8 +83,8 @@ def _get_first_reachable(url: str, addresses: list[str]):
     for address in addresses:
         try:
             return _get_pinned(url, address=address, timeout=_JD_FETCH_TIMEOUT_SEC, allow_redirects=False, stream=True)
-        except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
-            raise  # a certificate or proxy failure is not fixed by another address
+        except requests.exceptions.SSLError:
+            raise  # a certificate failure is not fixed by another address
         except requests.exceptions.ConnectionError as e:
             last_error = e
     if last_error is None:
