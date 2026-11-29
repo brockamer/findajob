@@ -41,6 +41,7 @@ from findajob.background_tasks import KIND_TIMEOUT_MINUTES, find_stuck, record_f
 from findajob.db import connect
 from findajob.paths import BASE
 from findajob.prep.quarantine import tracked_top_level_folder_names
+from findajob.restore_lock import state_job
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 ORPHAN_FOLDER_MIN_AGE_MIN = 120
@@ -363,4 +364,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Hold off while a restore swaps state (findajob.restore_lock).
+    with state_job("watchdog"):
+        main()

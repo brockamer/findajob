@@ -10,6 +10,9 @@ findajob.web.routes.board_actions).
 """
 
 from findajob.prep.orchestrator import main
+from findajob.restore_lock import state_job
 
 if __name__ == "__main__":
-    main()
+    # Hold off while a restore swaps state (findajob.restore_lock).
+    with state_job("prep"):
+        main()

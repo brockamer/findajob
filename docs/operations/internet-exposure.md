@@ -34,6 +34,8 @@ https://findajob-{handle}.example.com
         ↓
    FastAPI CrossSiteRequestMiddleware  ← always on, see below
         ↓
+   FastAPI RestoreGateMiddleware  ← 503 while a restore runs; bounds the restore upload
+        ↓
    findajob route handlers
 ```
 

@@ -13,6 +13,7 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 ### Security
 
 - **The Gemini API key is sent in a request header, not the URL.** Podcast audio generation used to put `GEMINI_API_KEY` in the request URL's query string, where a proxy or access log could record it. The key now goes in the `x-goog-api-key` header, and the URL carries no key. Nothing to change on upgrade.
+- **The instance holds still while a restore from backup runs.** While `/onboarding/restore/` restores, every other page and request gets `503` with `Retry-After: 30` (`/healthz` keeps answering), and the scheduled jobs and prep runs that come due skip that run with one line in the container log. Before it changes anything, the restore waits up to 15 seconds for requests already in progress and refuses to start while a scheduled job or a prep run is running; either refusal leaves the instance unchanged. The coordination is a lock on `data/.restore-lock`, which a backup leaves out. The restore upload is refused with `413` while it is still being received once it passes 512 MB, whether or not it declares its length, and only one upload is received at a time. An archive with a damaged entry, data after its end, or a bad gzip checksum is refused instead of being restored in part.
 
 ## [0.38.1] — 2026-11-29
 

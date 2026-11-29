@@ -8,6 +8,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 ```
 # ── Package (uv sync --extra dev installs findajob editable + dev deps; uv sync --locked builds /app/.venv in the Docker image) ──
+<repo>/src/findajob/restore_lock.py         # flock on data/.restore-lock: an in-app restore holds it exclusive, every state-touching entry script holds it shared via state_job() and skips its run (exit 0) while a restore holds it
 <repo>/src/findajob/paths.py                # central path resolver — from findajob.paths import BASE, PANDOC; load_env() (.env reader)
 <repo>/src/findajob/audit.py                # log_event() → pipeline.jsonl, write_audit() → audit_log, cron_event_span()
 <repo>/src/findajob/cleaning.py             # normalize, fingerprint, clean_title, clean_company
@@ -26,6 +27,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/app.py               # FastAPI app factory (create_app)
 <repo>/src/findajob/web/middleware/disconnect_state.py # ASGI middleware wrapping receive() to record http.disconnect into scope["findajob.client_disconnected"] (#743) — passive observation, no race with Starlette's listen_for_disconnect; SSE route reads the flag via is_cancelled closure
 <repo>/src/findajob/web/middleware/cross_site.py # ASGI middleware rejecting cross-site POST/PUT/PATCH/DELETE — Sec-Fetch-Site verdict first, then Origin host vs Host / X-Forwarded-Host; always installed inside the auth gate; see docs/operations/internet-exposure.md § Cross-site request protection
+<repo>/src/findajob/web/middleware/restore_gate.py # ASGI middleware, innermost: 503 for every request but /healthz while a restore runs, counts requests in flight so the restore can wait for them, and bounds the restore upload (Content-Length and counted chunked body → 413, one upload at a time → 409) ahead of multipart parsing; see docs/operations/restore.md
 <repo>/src/findajob/web/middleware/security_headers.py # ASGI middleware adding Content-Security-Policy to every response that lacks one (401 included); send-wrapper only, streaming untouched; see docs/operations/internet-exposure.md § Rendered content and the Content-Security-Policy
 <repo>/src/findajob/web/reject_reason_order.py # Reject-reason dropdown order (#1220): fit reasons by feedback_log use count, bookkeeping reasons last; 30 s per-database count memo
 <repo>/src/findajob/web/htmx_guard.py        # require_htmx dependency — 403 on POST/PUT/PATCH/DELETE without HX-Request; applied at include_router time to HTMX-only routers and per route on mixed modules; inventory enforced by tests/test_web_htmx_guard.py
@@ -49,7 +51,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/routes/onboarding_restore.py # GET/POST /onboarding/restore/{,upload} — restore from backup tarball as alternative to chat-interview onboarding (#841); confirm-overwrite gate on already-onboarded stacks
 <repo>/src/findajob/web/connections_upload.py # Shared validator + atomic-write for LinkedIn connections.csv — header/size/UTF-8 checks, REQUIRED_COLUMNS, MAX_BYTES, atomic os.replace; consumed by onboarding_connections (#571) AND settings_connections (#614) so the two upload paths can't drift
 <repo>/src/findajob/web/backup.py            # Streaming tarball creation with sqlite3 .backup API — produces state/ contract tarball for /settings/backup/ (#841)
-<repo>/src/findajob/web/restore.py           # Tarball validation + atomic extraction with rollback — consumed by /onboarding/restore/ (#841)
+<repo>/src/findajob/web/restore.py           # Tarball validation (incl. reading the gzip stream to its end: NUL-only trailer, CRC) + atomic extraction with rollback — consumed by /onboarding/restore/ (#841)
 <repo>/src/findajob/web/routes/settings_backup.py # GET /settings/backup/, POST /settings/backup/download — one-click backup tarball download (#841)
 <repo>/src/findajob/web/routes/settings_feed_urls.py # GET /settings/feed-urls/ (lists configured feeds) + POST /settings/feed-urls/verify — "Verify feed URLs" button; probes via findajob.fetchers.feed_probe (#985)
 <repo>/src/findajob/web/routes/notifications.py # GET /notifications/, POST /notifications/{id}/read, POST /notifications/mark-all-read, GET /notifications/badge — in-app notification dashboard (#440)

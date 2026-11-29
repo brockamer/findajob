@@ -13,20 +13,23 @@ regenerates a fresh artifact with a new timestamp.
 from findajob.audit import log_event
 from findajob.cliargs import positional_argv
 from findajob.interview.orchestrator import main
+from findajob.restore_lock import state_job
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as exc:
-        fields = positional_argv()
-        job_id = fields[2] if len(fields) > 2 else "unknown"
-        company = fields[0] if len(fields) > 0 else "unknown"
-        title = fields[1] if len(fields) > 1 else "unknown"
-        log_event(
-            "interview_prep_failed",
-            job_id=job_id,
-            company=company,
-            title=title,
-            error=f"{type(exc).__name__}: {exc}",
-        )
-        raise
+    # Hold off while a restore swaps state (findajob.restore_lock).
+    with state_job("interview-prep"):
+        try:
+            main()
+        except Exception as exc:
+            fields = positional_argv()
+            job_id = fields[2] if len(fields) > 2 else "unknown"
+            company = fields[0] if len(fields) > 0 else "unknown"
+            title = fields[1] if len(fields) > 1 else "unknown"
+            log_event(
+                "interview_prep_failed",
+                job_id=job_id,
+                company=company,
+                title=title,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise

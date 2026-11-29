@@ -4,6 +4,8 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 
 All scripts live in `scripts/`. Diag scripts live in `scripts/diag/` and are run manually only. All scripts import `BASE` and `PANDOC` from `findajob.paths` (`src/findajob/paths.py`). Never hardcode binary paths in scripts — add overrides to `config/paths.env` instead.
 
+Every entry script that reads or writes state (`triage.py`, `watchdog.py`, `notify.py`, `discover_companies.py`, `detect_rejections.py`, `prep_application.py`, `interview_prep.py`, `run_speculative_research.py`) runs its `__main__` block inside `findajob.restore_lock.state_job(...)`. While an in-app restore holds the lock, the script prints `<name>: skipped, a restore from backup is in progress` and exits 0; a restore will not start while one of them runs. A new entry script that touches state gets the same wrapper — `tests/test_restore_gate.py` lists the scripts it checks.
+
 **Docker vs Fly:** Docker: `docker compose exec scheduler <cmd>` · Fly: `fly ssh console --app <app> --command "<cmd>"`
 
 ## Core pipeline scripts

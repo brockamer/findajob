@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from findajob.env_file import SECRET_STATE_FILES, write_private
+from findajob.restore_lock import LOCK_NAME
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MB
 
@@ -44,6 +45,10 @@ _COPY_CHUNK_BYTES = 1024 * 1024
 # reads a long-name or pax header's payload in one read, so this caps those.
 _MAX_SINGLE_READ_BYTES = 4 * 1024 * 1024
 _ALLOWED_FILE_TYPES = (tarfile.REGTYPE, tarfile.AREGTYPE)
+# NUL padding after the end-of-archive marker.  tarfile pads to a 10 KiB
+# record; anything far past that is not padding.
+_MAX_TRAILER_BYTES = 1024 * 1024
+_DAMAGED = "Archive is damaged or incomplete: it has data past a broken entry or after its end."
 
 
 class _ArchiveReadTooLarge(Exception):
@@ -68,14 +73,34 @@ class _BoundedReads:
     def tell(self) -> int:
         return self._raw.tell()
 
+    def trailer_error(self) -> str | None:
+        """Check what follows the archive's end, reading the stream to its end.
+
+        tarfile stops at the first header it cannot parse past the start of an
+        archive and reports a clean end, so a damaged header in the middle of a
+        backup would otherwise validate as a shorter, partial backup.  A real
+        archive ends in NUL padding only.  Reading to the end also makes gzip
+        check its CRC and length, which catches damage tarfile never read.
+        """
+        trailing = 0
+        while chunk := self._raw.read(_COPY_CHUNK_BYTES):
+            trailing += len(chunk)
+            if trailing > _MAX_TRAILER_BYTES or chunk.strip(b"\0"):
+                return _DAMAGED
+        return None
+
 
 @contextmanager
-def _open_archive(fileobj: BinaryIO) -> Iterator[tarfile.TarFile]:
-    """Open a gzipped tar for streaming reads with the single-read bound."""
+def _open_archive(fileobj: BinaryIO) -> Iterator[tuple[tarfile.TarFile, _BoundedReads]]:
+    """Open a gzipped tar for streaming reads with the single-read bound.
+
+    Yields the archive and the decompressed stream it reads from.
+    """
     fileobj.seek(0)
     with gzip.GzipFile(fileobj=fileobj, mode="rb") as gz:
-        with tarfile.open(fileobj=_BoundedReads(gz), mode="r:") as tar:  # type: ignore[call-overload]
-            yield tar
+        stream = _BoundedReads(gz)
+        with tarfile.open(fileobj=stream, mode="r:") as tar:  # type: ignore[call-overload]
+            yield tar, stream
 
 
 def _member_error(member: tarfile.TarInfo) -> str | None:
@@ -108,8 +133,10 @@ _SECRETS_FILES = SECRET_STATE_FILES
 _STAGING_PREFIX = ".restore-staging-"
 _ROLLBACK_PREFIX = ".restore-rollback-"
 # A rollback dir holds the instance's previous state, secrets included, until
-# the restore finishes; backup.py leaves these dirs out of every backup.
-RESTORE_WORKDIR_PREFIXES = (_STAGING_PREFIX, _ROLLBACK_PREFIX)
+# the restore finishes; backup.py leaves these dirs out of every backup.  The
+# lock file (findajob.restore_lock) stays in data/ through the swap: the jobs
+# that wait on it hold it open, and a backup leaves it out too.
+RESTORE_WORKDIR_PREFIXES = (_STAGING_PREFIX, _ROLLBACK_PREFIX, LOCK_NAME)
 
 
 @dataclass(frozen=True)
@@ -139,7 +166,7 @@ def validate_tarball(fileobj: BinaryIO) -> str | None:
     has_state_dir = False
     extracted = 0
     try:
-        with _open_archive(fileobj) as tar:
+        with _open_archive(fileobj) as (tar, stream):
             # Iterate rather than getmembers(): the member count is checked as
             # each header is read, before the list can grow without bound.
             for count, member in enumerate(tar, start=1):
@@ -155,6 +182,9 @@ def validate_tarball(fileobj: BinaryIO) -> str | None:
                     extracted += member.size
                     if extracted > MAX_EXTRACTED_BYTES:
                         return _too_large_unpacked()
+            trailer_error = stream.trailer_error()
+            if trailer_error is not None:
+                return trailer_error
     except _ArchiveReadTooLarge as exc:
         return str(exc)
     except (tarfile.TarError, EOFError, OSError, zlib.error):
@@ -214,7 +244,7 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
         staging.mkdir(parents=True, exist_ok=True)
 
         extracted = 0
-        with _open_archive(fileobj) as tar:
+        with _open_archive(fileobj) as (tar, _stream):
             for count, member in enumerate(tar, start=1):
                 if count > MAX_MEMBERS:
                     return _refuse(staging, f"Archive has more than {MAX_MEMBERS:,} entries.")
@@ -368,7 +398,7 @@ def _is_restore_workdir(name: str, skip_names: set[str]) -> bool:
     and then ``rmtree``'d on success, destroying the last copy of the operator's
     pre-restore state.  Match the prefixes instead.
     """
-    return name in skip_names or name.startswith((_STAGING_PREFIX, _ROLLBACK_PREFIX))
+    return name in skip_names or name.startswith(RESTORE_WORKDIR_PREFIXES)
 
 
 def _attempt_rollback(base: Path, rollback: Path) -> None:

@@ -44,6 +44,7 @@ from findajob.gmail_imap import (
 from findajob.notifications import ntfy
 from findajob.paths import BASE
 from findajob.rejection_detector import classify_email, match_job
+from findajob.restore_lock import state_job
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 
@@ -333,5 +334,7 @@ def _parse_argv(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 if __name__ == "__main__":
-    args = _parse_argv()
-    sys.exit(main(since_days=args.since_days))
+    # Hold off while a restore swaps state (findajob.restore_lock).
+    with state_job("detect-rejections"):
+        args = _parse_argv()
+        sys.exit(main(since_days=args.since_days))
