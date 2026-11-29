@@ -38,17 +38,17 @@ Security is something a reader can check. **Done when:** a threat-model page sta
 
 **Ongoing, outside the milestones.** Onboarding and board improvements, and fixes reported by people using an instance, continue under the Rulings below.
 
-**Showcase.** A built-in demo dataset with real screenshots, and one architecture page on find → prep → learn that carries the M2 numbers. It is published only after a pending history and detail review is settled and a comparison with a similar open-source tool is done (#1237). Until that comparison is done, findajob makes no claim about how it compares to other tools.
+**Showcase.** A built-in demo dataset with real screenshots, and one architecture page on find → prep → learn that carries the M2 numbers. It is published only after a pending history and detail review is settled. A comparison with a similar open-source tool is done (#1237); findajob makes no claim about how it compares to other tools.
 
 ## Next
 
 In order. Each step says what it unblocks.
 
 ### Remove the retired on-ramp and correct the install reference
-Delete the hosted-install documentation and scripts (#1103) and correct the Docker install and operations reference (#1105). Unblocks: an operator who follows the docs lands on the one supported path.
+Correct the Docker install and operations reference (#1105). The hosted-install documentation is already removed (#1103). Unblocks: an operator who follows the docs lands on the one supported path.
 
 ### Correct the documentation
-Fix every doc claim that is false on `main` (#1323), then the remaining reference docs (#1104, #1110). Unblocks: people and agents reading only true documentation.
+Correct the remaining reference docs (#1104, #1110); the audit of false claims on `main` is done (#1323). Unblocks: people and agents reading only true documentation.
 
 ### Prune the backlog
 Keep the open issues that the roadmap, security or users of an instance need; close the rest as not planned. The list is proposed first and closed only after maintainer approval. Unblocks: a board that holds only planned work.
