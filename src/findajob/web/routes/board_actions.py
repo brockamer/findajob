@@ -354,15 +354,22 @@ _STAGE_LABELS = {
 }
 
 
-def _stage_change_toast_html(request: Request, new_stage: str) -> str:
-    """Render the stage-change toast partial (#830) as a string for OOB swap."""
+def _stage_change_toast_html(request: Request, new_stage: str, message: str | None = None) -> str:
+    """Render the stage-change toast partial (#830) as a string for OOB swap.
+
+    ``message`` replaces the default "Stage changed to …" text."""
     label = _STAGE_LABELS.get(new_stage, new_stage)
     templates = request.app.state.templates
-    return templates.get_template("board/_stage_change_toast.html").render({"message": f"Stage changed to {label}."})
+    text = message if message is not None else f"Stage changed to {label}."
+    return templates.get_template("board/_stage_change_toast.html").render({"message": text})
 
 
 def _applied_row_with_stage_toast(
-    request: Request, row: sqlite3.Row, new_stage: str, db: sqlite3.Connection
+    request: Request,
+    row: sqlite3.Row,
+    new_stage: str,
+    db: sqlite3.Connection,
+    message: str | None = None,
 ) -> HTMLResponse:
     """Render the Applied-tab row plus an OOB stage-change toast (#830).
 
@@ -372,7 +379,7 @@ def _applied_row_with_stage_toast(
     the primary swap, so concatenation order doesn't matter.
     """
     row_html = bytes(_render_applied_row(request, row, db).body).decode()
-    return HTMLResponse(row_html + _stage_change_toast_html(request, new_stage))
+    return HTMLResponse(row_html + _stage_change_toast_html(request, new_stage, message))
 
 
 def _transition_stage(
@@ -844,15 +851,19 @@ def interview(
     job = _fetch_job(db, fingerprint)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "interview":
+    stage_changed = job["stage"] != "interview"
+    if stage_changed:
         _transition_stage(db, job, "interview", event_name="web_interview")
-    # Re-clicking "Interviewing" regenerates the interview-prep artifact.
-    # Concurrency control via background_tasks (M6); the sentinel-file
-    # approach was removed when M6's row-based status surface landed.
-    _launch_interview_prep_subprocess(db, job)
+    # Re-clicking "Interviewing" regenerates the interview-prep artifact,
+    # unless a run is already in flight (#1171); the toast then says so.
+    launched = _launch_interview_prep_subprocess(db, job) is not None
+    message = None
+    if not launched:
+        refused = "Interview prep is already running; no new run started."
+        message = f"Stage changed to Interviewing. {refused}" if stage_changed else refused
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
-    return _applied_row_with_stage_toast(request, updated, "interview", db)
+    return _applied_row_with_stage_toast(request, updated, "interview", db, message)
 
 
 @router.post("/board/jobs/{fingerprint}/offer", response_class=HTMLResponse, dependencies=_HTMX)

@@ -1462,6 +1462,16 @@ class TestInterview:
         conn.close()
         assert rows == 1
 
+    def test_refused_click_says_a_run_is_in_flight(self, client: TestClient, popen_calls):
+        """A refused re-click must not claim a fresh run started (#1171)."""
+        first = client.post("/board/jobs/fp_interview/interview")
+        second = client.post("/board/jobs/fp_interview/interview")
+
+        assert "Stage changed to Interviewing." in first.text
+        assert "already running" not in first.text
+        assert "Interview prep is already running" in second.text
+        assert "Stage changed to Interviewing." not in second.text
+
     def test_pid_backfill_failure_keeps_the_run_marked_running(self, client: TestClient, popen_calls, monkeypatch):
         """The child is already running when the pid backfill fails, so its task
         must stay ``running`` and keep the gate closed (#1171)."""
