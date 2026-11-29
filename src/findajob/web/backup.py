@@ -22,6 +22,7 @@ from pathlib import Path
 from findajob.db import connect as db_connect
 from findajob.env_file import SECRET_STATE_FILES
 from findajob.onboarding.session_store import clear_stored_keys
+from findajob.web.restore import RESTORE_WORKDIR_PREFIXES
 
 _TARBALL_PREFIX = "state"
 
@@ -45,6 +46,10 @@ def _should_exclude(path: str) -> bool:
     parts = path.replace("\\", "/").split("/")
     for part in parts:
         if part in _EXCLUDED_NAMES:
+            return True
+        # A restore's work dirs under data/ hold copies of the secret files,
+        # which the exact-name secret check below does not see.
+        if part.startswith(RESTORE_WORKDIR_PREFIXES):
             return True
         if any(part.endswith(s) for s in _EXCLUDED_SUFFIXES):
             return True

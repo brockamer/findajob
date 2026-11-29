@@ -8,6 +8,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from findajob.web.restore import MAX_UPLOAD_BYTES, restore_from_tarball, validate_tarball
 from tests.conftest import init_test_db
 
@@ -43,22 +45,22 @@ def _make_tarball(**overrides: bytes | None) -> bytes:
 
 class TestValidateTarball:
     def test_valid_tarball(self) -> None:
-        assert validate_tarball(_make_tarball()) is None
+        assert validate_tarball(io.BytesIO(_make_tarball())) is None
 
     def test_rejects_non_gzip(self) -> None:
-        err = validate_tarball(b"not a tarball")
+        err = validate_tarball(io.BytesIO(b"not a tarball"))
         assert err is not None
         assert "valid" in err.lower()
 
     def test_rejects_missing_db(self) -> None:
         raw = _make_tarball(**{"state/data/pipeline.db": None})
-        err = validate_tarball(raw)
+        err = validate_tarball(io.BytesIO(raw))
         assert err is not None
         assert "pipeline.db" in err
 
     def test_rejects_missing_sentinel(self) -> None:
         raw = _make_tarball(**{"state/data/.onboarding-complete": None})
-        err = validate_tarball(raw)
+        err = validate_tarball(io.BytesIO(raw))
         assert err is not None
         assert ".onboarding-complete" in err
 
@@ -69,12 +71,18 @@ class TestValidateTarball:
             info = tarfile.TarInfo(name="data/pipeline.db")
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
-        err = validate_tarball(buf.getvalue())
+        err = validate_tarball(io.BytesIO(buf.getvalue()))
         assert err is not None
         assert "state/" in err
 
-    def test_rejects_oversized(self) -> None:
-        err = validate_tarball(b"x" * (MAX_UPLOAD_BYTES + 1))
+    def test_rejects_oversized(self, tmp_path: Path) -> None:
+        # A sparse file: the size check reads the length, not the bytes.
+        big = tmp_path / "big.tar.gz"
+        with big.open("wb") as fh:
+            fh.seek(MAX_UPLOAD_BYTES)
+            fh.write(b"x")
+        with big.open("rb") as fh:
+            err = validate_tarball(fh)
         assert err is not None
         assert "large" in err.lower()
 
@@ -86,7 +94,7 @@ class TestRestoreFromTarball:
         (base / "data").mkdir()
 
         raw = _make_tarball()
-        result = restore_from_tarball(raw, base)
+        result = restore_from_tarball(io.BytesIO(raw), base)
 
         assert result.success is True
         assert (base / "data" / "pipeline.db").exists()
@@ -99,7 +107,7 @@ class TestRestoreFromTarball:
         base.mkdir()
 
         raw = _make_tarball()
-        result = restore_from_tarball(raw, base)
+        result = restore_from_tarball(io.BytesIO(raw), base)
         assert result.success is True
 
         env_path = base / "data" / ".env"
@@ -129,7 +137,7 @@ class TestRestoreFromTarball:
         old = os.umask(0o022)
         try:
             with patch("findajob.web.restore.shutil.move", side_effect=spy):
-                result = restore_from_tarball(raw, base)
+                result = restore_from_tarball(io.BytesIO(raw), base)
         finally:
             os.umask(old)
         assert result.success is True
@@ -142,7 +150,7 @@ class TestRestoreFromTarball:
         (data / "old_file.txt").write_text("old content")
 
         raw = _make_tarball()
-        result = restore_from_tarball(raw, base)
+        result = restore_from_tarball(io.BytesIO(raw), base)
         assert result.success is True
         assert not (data / "old_file.txt").exists()
         assert (data / "pipeline.db").exists()
@@ -162,7 +170,7 @@ class TestRestoreFromTarball:
         (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
 
         raw = _make_tarball(**{"state/data/.env": None})
-        result = restore_from_tarball(raw, base)
+        result = restore_from_tarball(io.BytesIO(raw), base)
 
         assert result.success is True
         assert (base / "data" / ".env").read_bytes() == env
@@ -178,7 +186,7 @@ class TestRestoreFromTarball:
         (base / "data").mkdir(parents=True)
         (base / "data" / ".env").write_bytes(b"OPENROUTER_API_KEY=sk-live\n")
 
-        result = restore_from_tarball(_make_tarball(), base)
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
 
         assert result.success is True
         assert (base / "data" / ".env").read_bytes() == b"OPENROUTER_API_KEY=sk-test\n"
@@ -200,7 +208,7 @@ class TestRestoreFromTarball:
 
         base = tmp_path / "base"
         base.mkdir()
-        result = restore_from_tarball(_make_tarball(**{"state/data/pipeline.db": db_bytes}), base)
+        result = restore_from_tarball(io.BytesIO(_make_tarball(**{"state/data/pipeline.db": db_bytes})), base)
 
         assert result.success is True
         c = sqlite3.connect(base / "data" / "pipeline.db")
@@ -217,7 +225,7 @@ class TestRestoreFromTarball:
         (base / "config" / "prefilter_rules.yaml").write_bytes(b"rules: [live]\n")
 
         raw = _make_tarball(**{"state/data/.env": None, "state/config/prefilter_rules.yaml": None})
-        result = restore_from_tarball(raw, base)
+        result = restore_from_tarball(io.BytesIO(raw), base)
 
         assert result.success is True
         assert (base / "config" / "gmail.json").read_bytes() == b'{"app_password": "live"}'
@@ -238,7 +246,7 @@ class TestRestoreFromTarball:
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
 
-        result = restore_from_tarball(buf.getvalue(), base)
+        result = restore_from_tarball(io.BytesIO(buf.getvalue()), base)
         assert result.success is False
         assert "unsafe" in (result.error or "").lower()
 
@@ -260,7 +268,7 @@ class TestRestoreFromTarball:
             link.linkname = "../../../../etc/passwd"
             tar.addfile(link)
 
-        result = restore_from_tarball(buf.getvalue(), base)
+        result = restore_from_tarball(io.BytesIO(buf.getvalue()), base)
         assert result.success is False
         assert "link" in (result.error or "").lower()
         # No escaping symlink may be created.
@@ -285,7 +293,7 @@ class TestRestoreFromTarball:
             link.linkname = "/etc/passwd"
             tar.addfile(link)
 
-        result = restore_from_tarball(buf.getvalue(), base)
+        result = restore_from_tarball(io.BytesIO(buf.getvalue()), base)
         assert result.success is False
         assert "link" in (result.error or "").lower()
         assert not (base / "data" / "evil").exists()
@@ -321,7 +329,7 @@ class TestRestoreFromTarball:
             evil.size = len(payload)
             tar.addfile(evil, io.BytesIO(payload))
 
-        result = restore_from_tarball(buf.getvalue(), base)
+        result = restore_from_tarball(io.BytesIO(buf.getvalue()), base)
         assert result.success is False
         assert sentinel.read_text() == "untouched"
 
@@ -330,7 +338,7 @@ class TestRestoreFromTarball:
         base.mkdir()
 
         raw = _make_tarball()
-        result = restore_from_tarball(raw, base)
+        result = restore_from_tarball(io.BytesIO(raw), base)
         assert result.success is True
 
         remaining = [p.name for p in base.iterdir() if p.name.startswith(".restore-")]
@@ -358,7 +366,7 @@ class TestMigrationFailureRollsBack:
             (base / "data" / "pipeline.db").write_bytes(original)
 
             monkeypatch.setattr(restore_mod, "_run_schema_migration", lambda _p: "schema migration failed")
-            result = restore_from_tarball(_make_tarball(), base)
+            result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
 
             assert result.success is False
             assert (base / "data" / "pipeline.db").read_bytes() == original, (
@@ -375,7 +383,7 @@ class TestMigrationFailureRollsBack:
             (base / "data" / ".env").write_bytes(b"OPENROUTER_API_KEY=sk-live\n")
 
             monkeypatch.setattr(restore_mod, "_run_schema_migration", lambda _p: "boom")
-            result = restore_from_tarball(_make_tarball(**{"state/data/.env": None}), base)
+            result = restore_from_tarball(io.BytesIO(_make_tarball(**{"state/data/.env": None})), base)
 
             assert result.success is False
             assert (base / "data" / ".env").read_bytes() == b"OPENROUTER_API_KEY=sk-live\n"
@@ -389,7 +397,7 @@ class TestMigrationFailureRollsBack:
             (base / "data" / "pipeline.db").write_bytes(b"ORIGINAL")
 
             monkeypatch.setattr(restore_mod, "_run_schema_migration", lambda _p: "boom")
-            restore_from_tarball(_make_tarball(), base)
+            restore_from_tarball(io.BytesIO(_make_tarball()), base)
 
             leftovers = [
                 p.name
@@ -415,9 +423,222 @@ class TestMigrationFailureRollsBack:
             stray.mkdir()
             (stray / "pipeline.db").write_bytes(b"THE-ONLY-COPY")
 
-            result = restore_from_tarball(_make_tarball(), base)
+            result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
 
             assert result.success is True
             assert (stray / "pipeline.db").read_bytes() == b"THE-ONLY-COPY", (
                 "a prior attempt's rollback dir was swept up and destroyed"
             )
+
+
+class TestPathSafety:
+    def test_sibling_with_shared_prefix_is_unsafe(self, tmp_path: Path) -> None:
+        """A string-prefix test accepts ``<root>evil/x`` for root ``<root>``."""
+        from findajob.web.restore import _is_path_safe
+
+        root = tmp_path / "staging"
+        root.mkdir()
+        assert not _is_path_safe("../stagingevil/x", root)
+
+    def test_traversal_and_absolute_are_unsafe(self, tmp_path: Path) -> None:
+        from findajob.web.restore import _is_path_safe
+
+        assert not _is_path_safe("../x", tmp_path)
+        assert not _is_path_safe("/etc/passwd", tmp_path)
+
+    def test_nested_path_is_safe(self, tmp_path: Path) -> None:
+        from findajob.web.restore import _is_path_safe
+
+        assert _is_path_safe("data/pipeline.db", tmp_path)
+
+
+class TestUnpackBounds:
+    """An archive is refused before it can unpack past the bounds."""
+
+    def test_validate_refuses_too_many_members(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from findajob.web import restore
+
+        monkeypatch.setattr(restore, "MAX_MEMBERS", 3)
+        err = validate_tarball(io.BytesIO(_make_tarball()))
+        assert err is not None
+        assert "entries" in err
+
+    def test_validate_refuses_too_large_unpacked(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from findajob.web import restore
+
+        monkeypatch.setattr(restore, "MAX_EXTRACTED_BYTES", 10)
+        err = validate_tarball(io.BytesIO(_make_tarball()))
+        assert err is not None
+        assert "unpacks to more than" in err
+
+    def test_restore_refuses_too_large_unpacked_and_leaves_state(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from findajob.web import restore
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "data" / "pipeline.db").write_bytes(b"original")
+        monkeypatch.setattr(restore, "MAX_EXTRACTED_BYTES", 10)
+
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
+
+        assert not result.success
+        assert result.error is not None and "unpacks to more than" in result.error
+        assert (base / "data" / "pipeline.db").read_bytes() == b"original"
+        leftovers = [p.name for p in (base / "data").iterdir() if p.name.startswith(".restore-")]
+        assert leftovers == []
+
+    def test_restore_refuses_too_many_members(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from findajob.web import restore
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        monkeypatch.setattr(restore, "MAX_MEMBERS", 3)
+
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
+
+        assert not result.success
+        assert result.error is not None and "entries" in result.error
+
+    def test_restore_refuses_oversized_secrets_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from findajob.web import restore
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        monkeypatch.setattr(restore, "_MAX_SECRET_FILE_BYTES", 4)
+
+        result = restore_from_tarball(io.BytesIO(_make_tarball(**{"state/data/.env": b"KEY=longer-than-4\n"})), base)
+
+        assert not result.success
+        assert result.error is not None and "too large" in result.error.lower()
+        assert not (base / "data" / ".env").exists()
+
+    def test_restore_reads_from_a_disk_backed_file(self, tmp_path: Path) -> None:
+        """The route hands over the multipart parser's spooled temp file."""
+        spooled = tempfile.SpooledTemporaryFile(max_size=16)
+        spooled.write(_make_tarball())
+        spooled.seek(0)
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+
+        assert validate_tarball(spooled) is None  # type: ignore[arg-type]
+        result = restore_from_tarball(spooled, base)  # type: ignore[arg-type]
+
+        assert result.success, result.error
+        assert (base / "data" / ".onboarding-complete").exists()
+
+
+def _archive_with(extra: list[tuple[tarfile.TarInfo, bytes]], fmt: int = tarfile.PAX_FORMAT) -> bytes:
+    """A valid backup plus extra members built by the caller."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=fmt) as tar:
+        with tarfile.open(fileobj=io.BytesIO(_make_tarball()), mode="r:gz") as base_tar:
+            for member in base_tar.getmembers():
+                tar.addfile(member, base_tar.extractfile(member))
+        for info, data in extra:
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+class TestEntryKinds:
+    """Only plain files and directories are accepted, in both passes."""
+
+    def _negative_sparse(self) -> bytes:
+        # A sparse 1.0 member whose pax realsize sets a negative member.size,
+        # which would otherwise lower the running unpacked-size total.
+        info = tarfile.TarInfo("state/data/neg")
+        data = b"0\n".ljust(512, b"\0")  # empty sparse map
+        info.size = len(data)
+        info.pax_headers = {
+            "GNU.sparse.major": "1",
+            "GNU.sparse.minor": "0",
+            "GNU.sparse.name": "state/data/neg",
+            "GNU.sparse.realsize": "-1000000",
+        }
+        return _archive_with([(info, data)])
+
+    def _unknown_type(self) -> bytes:
+        info = tarfile.TarInfo("state/data/odd")
+        info.type = b"Z"
+        info.size = 0
+        return _archive_with([(info, b"")])
+
+    def _long_header(self) -> bytes:
+        # A GNU long-name header whose payload tarfile would read in one go.
+        info = tarfile.TarInfo("state/" + "a" * (5 * 1024 * 1024))
+        info.size = 0
+        return _archive_with([(info, b"")], fmt=tarfile.GNU_FORMAT)
+
+    @pytest.mark.parametrize("builder", ["_negative_sparse", "_unknown_type"])
+    def test_validate_refuses(self, builder: str) -> None:
+        err = validate_tarball(io.BytesIO(getattr(self, builder)()))
+        assert err is not None
+        assert "Unsupported entry" in err
+
+    @pytest.mark.parametrize("builder", ["_negative_sparse", "_unknown_type"])
+    def test_restore_refuses_and_leaves_state(self, builder: str, tmp_path: Path) -> None:
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "data" / "pipeline.db").write_bytes(b"original")
+
+        result = restore_from_tarball(io.BytesIO(getattr(self, builder)()), base)
+
+        assert not result.success
+        assert result.error is not None and "Unsupported entry" in result.error
+        assert (base / "data" / "pipeline.db").read_bytes() == b"original"
+        assert not any(p.name.startswith(".restore-") for p in (base / "data").iterdir())
+
+    def test_validate_refuses_an_oversized_header(self) -> None:
+        err = validate_tarball(io.BytesIO(self._long_header()))
+        assert err is not None
+        assert "header that is too large" in err
+
+    def test_restore_refuses_an_oversized_header(self, tmp_path: Path) -> None:
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "data" / "pipeline.db").write_bytes(b"original")
+
+        result = restore_from_tarball(io.BytesIO(self._long_header()), base)
+
+        assert not result.success
+        assert result.error is not None and "header that is too large" in result.error
+        assert (base / "data" / "pipeline.db").read_bytes() == b"original"
+
+    def test_required_entry_must_be_a_file(self) -> None:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("state/data/pipeline.db")
+            info.type = tarfile.DIRTYPE
+            tar.addfile(info)
+            sentinel = tarfile.TarInfo("state/data/.onboarding-complete")
+            tar.addfile(sentinel, io.BytesIO(b""))
+        err = validate_tarball(io.BytesIO(buf.getvalue()))
+        assert err is not None
+        assert "pipeline.db" in err
+
+
+def test_corrupt_deflate_data_is_an_invalid_archive() -> None:
+    """Corrupt deflate data inside a skipped member raises zlib.error, which
+    subclasses neither OSError nor TarError; it must still read as invalid."""
+    import zlib
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in (
+            ("state/data/pipeline.db", b"SQLite format 3\0" + b"abc" * 400_000),
+            ("state/data/.onboarding-complete", b""),
+            ("state/logs/x.log", b"line of log text\n" * 200_000),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    blob = buf.getvalue()
+    step = max(1, len(blob) // 400)
+    for offset in range(30, len(blob) - 30, step):
+        mutated = bytearray(blob)
+        mutated[offset] ^= 0xA5
+        try:
+            validate_tarball(io.BytesIO(bytes(mutated)))
+        except zlib.error:
+            pytest.fail(f"zlib.error escaped validate_tarball at offset {offset}")

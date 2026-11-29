@@ -219,3 +219,160 @@ class TestSetupTokenGate:
         client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
         client.app.state.auth_pass = "secret"  # type: ignore[attr-defined]
         assert 'name="setup_token"' not in client.get("/onboarding/restore/").text
+
+
+class TestRestoreDoesNotBlockTheServer:
+    """A restore runs off the event loop, so other requests keep being served.
+
+    One ``with TestClient(app)`` shares one event loop across threads.  A bare
+    ``TestClient`` gives each request its own loop and would let ``/healthz``
+    answer even while a handler blocked its loop.
+    """
+
+    def test_healthz_answers_during_a_restore(self, fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import threading
+
+        from findajob.web.restore import RestoreResult
+        from findajob.web.routes import onboarding_restore
+
+        started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+
+        def slow_restore(*_args: object, **_kwargs: object) -> RestoreResult:
+            started.set()
+            # On the old handler this wait ran on the event loop and blocked
+            # /healthz until it timed out.  The timeout turns that into a test
+            # failure instead of a deadlock.
+            release.wait(timeout=10)
+            finished.set()
+            return RestoreResult(success=True)
+
+        monkeypatch.setattr(onboarding_restore, "restore_from_tarball", slow_restore)
+
+        (fresh_base / "companies").mkdir()  # /healthz reports 503 without it
+        app = create_app(
+            companies_root=fresh_base / "companies",
+            db_path=fresh_base / "data" / "pipeline.db",
+            base_root=fresh_base,
+        )
+        with TestClient(app, follow_redirects=False) as client:
+            responses: dict[str, int] = {}
+
+            def upload() -> None:
+                r = client.post(
+                    "/onboarding/restore/upload",
+                    data={"setup_token": _setup_token(client)},
+                    files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+                )
+                responses["upload"] = r.status_code
+
+            worker = threading.Thread(target=upload)
+            worker.start()
+            try:
+                assert started.wait(timeout=10), "restore never started"
+                health = client.get("/healthz")
+                answered_mid_restore = not finished.is_set()
+            finally:
+                release.set()
+                worker.join(timeout=15)
+
+        assert health.status_code == 200
+        assert answered_mid_restore, "/healthz waited for the restore to finish"
+        assert responses.get("upload") == 303
+
+    def test_a_second_restore_is_refused_while_one_runs(
+        self, fresh_base: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+
+        from findajob.web.restore import RestoreResult
+        from findajob.web.routes import onboarding_restore
+
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_restore(*_args: object, **_kwargs: object) -> RestoreResult:
+            started.set()
+            release.wait(timeout=10)
+            return RestoreResult(success=True)
+
+        monkeypatch.setattr(onboarding_restore, "restore_from_tarball", slow_restore)
+
+        app = create_app(
+            companies_root=fresh_base / "companies",
+            db_path=fresh_base / "data" / "pipeline.db",
+            base_root=fresh_base,
+        )
+        with TestClient(app, follow_redirects=False) as client:
+            token = _setup_token(client)
+            first: dict[str, int] = {}
+
+            def upload() -> None:
+                r = client.post(
+                    "/onboarding/restore/upload",
+                    data={"setup_token": token},
+                    files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+                )
+                first["status"] = r.status_code
+
+            worker = threading.Thread(target=upload)
+            worker.start()
+            try:
+                assert started.wait(timeout=10), "restore never started"
+                second = client.post(
+                    "/onboarding/restore/upload",
+                    data={"setup_token": token},
+                    files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+                )
+            finally:
+                release.set()
+                worker.join(timeout=15)
+
+        assert second.status_code == 409
+        assert "already in progress" in second.text.lower()
+        assert first.get("status") == 303
+
+
+def test_lock_is_free_again_after_a_failed_restore(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob.web.routes import onboarding_restore
+
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("restore blew up")
+
+    monkeypatch.setattr(onboarding_restore, "restore_from_tarball", boom)
+    client = TestClient(
+        create_app(
+            companies_root=fresh_base / "companies",
+            db_path=fresh_base / "data" / "pipeline.db",
+            base_root=fresh_base,
+        ),
+        follow_redirects=False,
+        raise_server_exceptions=False,
+    )
+    token = _setup_token(client)
+
+    def upload() -> int:
+        r = client.post(
+            "/onboarding/restore/upload",
+            data={"setup_token": token},
+            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+        )
+        return r.status_code
+
+    assert upload() == 500
+    monkeypatch.undo()
+    assert upload() == 303
+
+
+def test_overwrite_confirm_page_keeps_the_setup_token_field(onboarded_base: Path) -> None:
+    """Without Basic Auth the confirm form must carry the token, or the retry gets a 401."""
+    client = _client(onboarded_base)
+    r = client.post(
+        "/onboarding/restore/upload",
+        data={"setup_token": _setup_token(client)},
+        files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+    )
+    assert r.status_code == 409
+    assert 'name="confirm_overwrite"' in r.text
+    assert 'name="setup_token"' in r.text
