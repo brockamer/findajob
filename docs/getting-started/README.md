@@ -22,7 +22,7 @@ After the container is up, open `http://<your-host>:${FINDAJOB_MATERIALS_PORT}/`
 
 The page presents three steps, plus a Gmail-config gate on the way to the dashboard:
 
-**Step 1 — API keys.** Collects your OpenRouter (required) and RapidAPI (optional, for LinkedIn / Indeed search) keys. The sign-up walkthrough is at [`api-keys.md`](api-keys.md). Keys live only in your stack's `data/.env`; findajob never sees them server-side.
+**Step 1 — API keys.** Collects your OpenRouter (required) and RapidAPI (optional, for LinkedIn / Indeed search) keys. The sign-up walkthrough is at [`api-keys.md`](api-keys.md). Keys are stored in your instance's `data/.env`. The findajob project never receives them: the code has no telemetry and no phone-home. Whoever runs the instance can read them. If someone else runs yours, or you run one for someone else, see [Data handling for operator-run instances](../operations/data-handling.md).
 
 **Step 2 — Run the interview.** Once Step 1 is saved, a "Start interview" button enables. Clicking it opens a chat surface inside findajob where you have a structured 60–90 minute conversation with an LLM (Claude Sonnet 4.6, billed against your own OpenRouter key). Server-side persistent: close the tab anytime and the index page surfaces a "Resume your interview" affordance. When the LLM finishes emitting your config blocks, a green Finalize button appears — click it and findajob writes your files, runs initial company discovery, and hands off to the Gmail-config gate.
 
