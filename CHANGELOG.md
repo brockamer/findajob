@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases are bugfix-only.
 
 ## [Unreleased]
 
+### Security
+
+- **A new stack no longer sends notifications to a public ntfy topic before onboarding.** `data/.env.example`, which the install steps copy to `state/data/.env`, set `NTFY_TOPIC=your-ntfy-topic`, so until onboarding wrote the real topic every notification went to that topic on ntfy.sh, where anyone could read it. The template now ships the topic empty, and findajob treats the old placeholder value as no topic, so a stack seeded from the old template is covered too. With no topic, notifications appear only on `/notifications/`. Onboarding still writes your topic at Finalize. Nothing to change on upgrade.
+
 ## [0.38.2] — 2026-11-29
 
 No migration required: no schema, config, crontab, mount or compose change. Upgrade by bumping the image tag.

@@ -40,6 +40,12 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _unconfigured_logged = False
 
 
+# #1328: placeholder topics from shipped templates. A stack seeded from an older
+# `data/.env.example` holds one until onboarding writes the real topic; it is a
+# public topic anyone can subscribe to, so it counts as no topic.
+_PLACEHOLDER_TOPICS = frozenset({"your-ntfy-topic"})
+
+
 @functools.cache
 def _runtime() -> dict[str, str]:
     """Lazy runtime config — env loaded on first call, not at import.
@@ -48,15 +54,19 @@ def _runtime() -> dict[str, str]:
     graceful no-op there. The defaults match the pre-extraction module
     globals literally, except the topic: there is no default. An unset
     topic is ``""`` and `send()` skips delivery, because any fixed topic
-    name is one anyone on the public ntfy service can subscribe to.
+    name is one anyone on the public ntfy service can subscribe to. A
+    template placeholder (`_PLACEHOLDER_TOPICS`) is read as unset.
     """
     env = load_env()
     web_url = env.get("FINDAJOB_WEB_URL") or os.environ.get("FINDAJOB_WEB_URL")
     if not web_url:
         fly_app = os.environ.get("FLY_APP_NAME")
         web_url = f"https://{fly_app}.fly.dev" if fly_app else "http://localhost:8090"
+    topic = (env.get("NTFY_TOPIC") or os.environ.get("NTFY_TOPIC") or "").strip()
+    if topic in _PLACEHOLDER_TOPICS:
+        topic = ""
     return {
-        "ntfy_topic": (env.get("NTFY_TOPIC") or os.environ.get("NTFY_TOPIC") or "").strip(),
+        "ntfy_topic": topic,
         "web_base_url": web_url.rstrip("/"),
     }
 
