@@ -2,3 +2,7 @@
 # conflicts on every PR. The union driver keeps both sides' lines. It can put a line
 # under the wrong heading: after each merge, check that no line left its section (#1280).
 CHANGELOG.md merge=union
+
+# Vendored browser code is checked byte-for-byte against static/vendor/VERSIONS.md.
+# Never convert its line endings, or the sha256 check fails (#1126).
+src/findajob/web/static/vendor/*.js -text
