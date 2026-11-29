@@ -225,6 +225,10 @@ def onboarding_auth(
         return _render_auth_error(request, "Password must be at least 8 characters.", username)
     if password != confirm:
         return _render_auth_error(request, "Passwords do not match.", username)
+    if any(v[0] in "'\"" or v[-1] in "'\"" for v in (username, password)):
+        # Every reader of data/.env strips surrounding quotes, so such a value
+        # would read back as a different one.
+        return _render_auth_error(request, "Username and password cannot start or end with a quote mark.", username)
 
     base_root: Path = request.app.state.base_root
     try:
