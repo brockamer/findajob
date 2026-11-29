@@ -21,37 +21,52 @@ test mechanic are identical.
 
 > ⓘ **What findajob does — and doesn't do — with your Gmail.**
 
-findajob reads job-alert emails from senders you list (LinkedIn by
-default) so it can score them and surface them on your board. It
-**does not** read other mail, send mail, modify labels, or move
-messages. Your app password is stored only on the findajob instance you
-use; the findajob project never receives it. If someone else operates
-that instance for you, the password is stored on their server and they
-are able to read it.
+findajob reads your Gmail inbox for two purposes. It reads job-alert
+emails from senders you list (LinkedIn by default) so it can score them
+and surface them on your board. Every 30 minutes it also looks for
+rejection emails about jobs you applied to: it reads mail from a
+built-in list of hiring-system senders, and mail from any sender that
+contains one of a few fixed rejection phrases. For each rejection it
+finds, it keeps the sender, subject and a short excerpt for you to
+review. It **does not** send mail, modify labels, or move messages. Your
+app password is stored only on the findajob instance you use; the
+findajob project never receives it. If someone else operates that
+instance for you, the password and the mail findajob keeps are stored
+on their server, and they are able to read both.
 
 findajob is open source. You can audit the exact code that touches
 your mailbox before granting access:
 
 - [`src/findajob/gmail_imap.py`](https://github.com/brockamer/findajob/blob/main/src/findajob/gmail_imap.py) — IMAP client
 - [`src/findajob/fetchers/adapters/gmail.py:GmailLinkedInAdapter`](https://github.com/brockamer/findajob/blob/main/src/findajob/fetchers/adapters/gmail.py)
+- [`scripts/detect_rejections.py`](https://github.com/brockamer/findajob/blob/main/scripts/detect_rejections.py) — rejection reader
+- [`src/findajob/rejection_detector/classifier.py`](https://github.com/brockamer/findajob/blob/main/src/findajob/rejection_detector/classifier.py) — rejection classifier
 
 <details markdown="1">
 <summary>Show full disclosure</summary>
 
 ### 1. Exact scope (what we touch)
 
-- IMAP `LOGIN` to `imap.gmail.com:993`
-- IMAP `SEARCH (FROM "<sender>")` for each allowlisted sender, with `UID > <last seen>`
-- IMAP `FETCH (BODY.PEEK[])` of message bodies
-- IMAP `LOGOUT`
+Both readers open INBOX read-only (IMAP `LOGIN` to `imap.gmail.com:993`, then `SELECT INBOX` read-only), fetch with `FETCH (BODY.PEEK[])` so nothing is marked as read, and `LOGOUT`.
 
-That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEND`, no folder traversal beyond INBOX.
+Job-alert reader (when the job search runs):
+
+- `SEARCH (UID <last seen + 1>:* FROM "<sender>")` for each sender you list.
+- On the first connection, or after Gmail resets the mailbox's message IDs, `SEARCH (SINCE <30 days ago> FROM "<sender>")` instead.
+
+Rejection reader (`scripts/detect_rejections.py`, every 30 minutes):
+
+- `SEARCH (UID <last seen + 1>:* FROM "<domain>")` for each built-in hiring-system domain (Greenhouse, Ashby, Lever, Workday, SmartRecruiters and a few employer domains). You can add domains; you cannot remove the built-in ones.
+- `SEARCH (UID <last seen + 1>:* BODY "<phrase>")` for each of 7 fixed rejection phrases, with no sender filter.
+- On its first run, both searches use `SINCE <30 days ago>` instead (the operator can set up to 60 days).
+
+That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEND`, no folder other than INBOX.
 
 ### 2. What we can't do
 
 - findajob has no SMTP code path. It cannot send mail.
 - findajob never calls `STORE`/`MOVE`/`EXPUNGE`. It cannot modify, label, or delete your messages.
-- findajob never reads outside your allowlisted senders. The `SEARCH FROM` filter is applied server-side by Gmail before anything is fetched.
+- findajob fetches only the mail the searches above match. Gmail runs each search on its own server before anything is fetched. The rejection-phrase search matches mail from any sender.
 
 ### 3. Where your credentials live
 

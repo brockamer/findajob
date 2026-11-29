@@ -407,11 +407,6 @@ pipeline run without error.
 
 ## Pre-commit hook patterns
 
-Each clone runs its own `.git/hooks/pre-commit` to block accidental PII commits. After cloning, extend the `PATTERNS` array in your local hook to cover Gmail integration files (introduced in #330):
+Each clone runs its own `.git/hooks/pre-commit` to block accidental PII commits. The Gmail credential files need no pattern of their own. The shipped hook's `SECRET_PATHS` array (`docs/getting-started/pre-commit-hook.example.sh`) refuses any commit that stages `config/gmail.json`, `config/gmail_state.json`, `config/gmail_token.json` or `config/gmail_oauth_client.json`. It checks paths, not content, so a document that mentions `config/gmail.json` does not trip it.
 
-```bash
-"\"app_password\":"
-"\"last_uid\":"
-```
-
-These patterns match the JSON keys in the credential files rather than the filenames, so documentation references to `config/gmail.json` don't trigger false positives. Both files are also covered by `.gitignore` — the hook is defense-in-depth in case someone runs `git add -f`.
+If your hook was installed before `SECRET_PATHS` existed, copy the shipped hook again and carry your `PATTERNS` entries across. Every one of these files is also in `.gitignore`. The hook is defense-in-depth for the case where someone runs `git add -f`.

@@ -188,6 +188,7 @@ def test_pre_commit_hook_blocks_gmail_creds():
         pytest.skip("No pre-commit hook installed in this clone")
     text = hook.read_text()
     assert "gmail.json" in text or "gmail_token" in text, (
-        "Pre-commit hook does not mention gmail credentials — extend its PATTERNS "
-        "array per docs/operations/config-reference.md."
+        "Pre-commit hook does not mention gmail credentials — copy the shipped hook "
+        "(docs/getting-started/pre-commit-hook.example.sh), whose SECRET_PATHS array "
+        "blocks them; see docs/operations/config-reference.md."
     )

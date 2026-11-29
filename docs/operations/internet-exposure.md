@@ -1,6 +1,8 @@
 # Exposing findajob to the public internet
 
-By default findajob has no authentication. That is fine when access is restricted by the network perimeter (the perimeter VPN, loopback, lab network). To expose an instance to the public internet — for example at `https://findajob-{handle}.example.com` — turn on HTTP Basic Auth via two env vars.
+By default findajob has no authentication. That is fine when access is restricted by the network perimeter (the perimeter VPN, loopback, lab network). To expose an instance to the public internet — for example at `https://findajob-{handle}.example.com` — turn on HTTP Basic Auth via two env vars, `FINDAJOB_AUTH_USER` and `FINDAJOB_AUTH_PASS`.
+
+The pair can be set in two places. You can put it in `compose.yaml` and restart (see [Setup](#setup)), or enter it at `/onboarding/` in the browser (see [Setting the pair at `/onboarding/`](#setting-the-pair-at-onboarding)). The second way writes it to `state/data/.env`. Rotation and Disabling must change the place the pair actually lives.
 
 ## Threat model
 
@@ -14,7 +16,8 @@ This is **shared-secret authentication**, not an identity system. It defends aga
 It does **not** defend against:
 
 - A determined attacker who learns the credential
-- A compromised endpoint (the password lives in `compose.yaml` plaintext)
+- A compromised endpoint. The password is stored in plaintext: in `compose.yaml` if you set it there, and in `state/data/.env` if you set it at `/onboarding/`.
+- Anyone who is signed in. One pair is shared by everyone who signs in, and a signed-in request to `POST /onboarding/auth` replaces it at once.
 - Anything your reverse proxy + TLS layer don't already handle
 
 For real per-user identity (RBAC, 2FA, OIDC), a dedicated auth layer is needed. That is intentionally out of scope here — it is a separate, future change.
@@ -73,6 +76,12 @@ The middleware sits inside the findajob FastAPI app. There is no separate auth L
 
 6. **Wire the reverse proxy**: in your reverse-proxy UI point your domain at `<host>:<port>`.
 
+### Setting the pair at `/onboarding/`
+
+While no pair is set, `/onboarding/` shows a form for a username and a password. It also asks for a one-time setup token, which the container writes to its log at start-up (`docker logs <container-name> 2>&1 | grep FINDAJOB_SETUP_TOKEN`). The token stops anyone who finds the URL first from setting the password.
+
+On save, findajob writes both values to `state/data/.env` and turns the gate on at once, with no restart. `ops/compose.yaml.example` loads that file through `env_file:`, so the pair survives restarts. Then do steps 4–6 above. The form is not shown again once a pair is set.
+
 ## Allowlist
 
 Three paths bypass the auth gate even when the env vars are set:
@@ -87,13 +96,13 @@ Every other path requires the credential.
 
 To rotate the credential:
 
-1. Edit `FINDAJOB_AUTH_PASS` in `compose.yaml`.
+1. Change `FINDAJOB_AUTH_PASS` where the pair lives: under `environment:` in `compose.yaml`, or in `state/data/.env` if it was set at `/onboarding/`. If it is in both, change both. A value under `environment:` overrides the same variable from `env_file:`.
 2. `docker compose up -d` — the container restarts with the new credential.
 3. Share the new credential out-of-band with anyone who needs access.
 
 ## Disabling
 
-Remove (or empty) `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` and `docker compose up -d`. The middleware becomes a no-op and all requests pass through.
+Remove (or empty) `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` everywhere they are set — under `environment:` in `compose.yaml` and in `state/data/.env` — then `docker compose up -d`. A pair set at `/onboarding/` lives only in `state/data/.env`, so clearing `compose.yaml` alone leaves the gate on. With both values gone the middleware becomes a no-op and all requests pass through.
 
 ## Cross-site request protection
 
