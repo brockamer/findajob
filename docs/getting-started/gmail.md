@@ -23,16 +23,10 @@ test mechanic are identical.
 
 findajob reads your Gmail inbox for two purposes. It reads job-alert
 emails from senders you list (LinkedIn by default) so it can score them
-and surface them on your board. Every 30 minutes it also looks for
-rejection emails about jobs you applied to: it reads mail from a
-built-in list of hiring-system senders, and mail from any sender that
-contains one of a few fixed rejection phrases. For each rejection it
-finds, it keeps the sender, subject and a short excerpt for you to
-review. It **does not** send mail, modify labels, or move messages. Your
+and surface them on your board. Every 30 minutes by default it also looks for rejection emails: it reads mail from a built-in list of hiring-system and employer senders, and mail from any sender that contains one of a few fixed rejection phrases. For each rejection it finds, it keeps the sender, subject, date, a short excerpt, and the company and role it names, for you to review. From job alerts it keeps each job's title, company and link, and the job goes to the AI model that scores it. It **does not** send mail, modify labels, or move messages. Your
 app password is stored only on the findajob instance you use; the
 findajob project never receives it. If someone else operates that
-instance for you, the password and the mail findajob keeps are stored
-on their server, and they are able to read both.
+instance for you, the password and what findajob keeps from your mail are stored on their server, and they are able to read both.
 
 findajob is open source. You can audit the exact code that touches
 your mailbox before granting access:
@@ -54,11 +48,13 @@ Job-alert reader (when the job search runs):
 - `SEARCH (UID <last seen + 1>:* FROM "<sender>")` for each sender you list.
 - On the first connection, or after Gmail resets the mailbox's message IDs, `SEARCH (SINCE <30 days ago> FROM "<sender>")` instead.
 
-Rejection reader (`scripts/detect_rejections.py`, every 30 minutes):
+Rejection reader (`scripts/detect_rejections.py`, every 30 minutes by default):
 
-- `SEARCH (UID <last seen + 1>:* FROM "<domain>")` for each built-in hiring-system domain (Greenhouse, Ashby, Lever, Workday, SmartRecruiters and a few employer domains). You can add domains; you cannot remove the built-in ones.
+- `SEARCH (UID <last seen + 1>:* FROM "<domain>")` for each built-in hiring-system domain (Greenhouse, Ashby, Lever, Workday, SmartRecruiters and a few employer domains). Whoever runs the instance can add domains by editing `config/gmail.json`; nobody can remove the built-in ones.
 - `SEARCH (UID <last seen + 1>:* BODY "<phrase>")` for each of 7 fixed rejection phrases, with no sender filter.
-- On its first run, both searches use `SINCE <30 days ago>` instead (the operator can set up to 60 days).
+- On its first run, and again after Gmail is disconnected and reconnected, both searches use `SINCE <30 days ago>` instead.
+
+Whoever runs the instance can also re-run either reader by hand over a longer window: the rejection reader up to 60 days back, the job-alert reader with no limit.
 
 That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEND`, no folder other than INBOX.
 
@@ -76,7 +72,7 @@ That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEN
 ### 4. How to revoke access
 
 - **At Google (instant, total revocation):** [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) — revoke the app password labeled `findajob-<your-handle>`.
-- **In findajob (instant, your copy only):** click *Disconnect Gmail integration* on `/config/gmail/`. Wipes both config files. Google-side app password remains valid until separately revoked there.
+- **In findajob (instant, your copy only):** click *Disconnect Gmail integration* on `/config/gmail/`. Wipes both config files. Rejection records and jobs already kept stay on the instance. Google-side app password remains valid until separately revoked there.
 - **Recommendation:** revoke at Google for any "I want this to stop now" scenario.
 
 </details>

@@ -80,7 +80,7 @@ The middleware sits inside the findajob FastAPI app. There is no separate auth L
 
 While no pair is set, `/onboarding/` shows a form for a username and a password. It also asks for a one-time setup token, which the container writes to its log at start-up (`docker logs <container-name> 2>&1 | grep FINDAJOB_SETUP_TOKEN`). The token stops anyone who finds the URL first from setting the password.
 
-On save, findajob writes both values to `state/data/.env` and turns the gate on at once, with no restart. `ops/compose.yaml.example` loads that file through `env_file:`, so the pair survives restarts. Then do steps 4–6 above. The form is not shown again once a pair is set.
+On save, findajob writes both values to `state/data/.env` and turns the gate on at once. Then do steps 4–6 above. The form is not shown again once a pair is set.
 
 ## Allowlist
 
@@ -102,7 +102,7 @@ To rotate the credential:
 
 ## Disabling
 
-Remove (or empty) `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` everywhere they are set — under `environment:` in `compose.yaml` and in `state/data/.env` — then `docker compose up -d`. A pair set at `/onboarding/` lives only in `state/data/.env`, so clearing `compose.yaml` alone leaves the gate on. With both values gone the middleware becomes a no-op and all requests pass through.
+Remove `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` everywhere they are set — under `environment:` in `compose.yaml` and in `state/data/.env` — then `docker compose up -d`. A pair set at `/onboarding/` lives only in `state/data/.env`, so clearing `compose.yaml` alone leaves the gate on. With both gone the middleware becomes a no-op and all requests pass through.
 
 ## Cross-site request protection
 
