@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from findajob.db.migrate import apply_pending
 from tests.fixtures._historical_schema_shapes import (
     PRE_M5_STAMP,
     SHAPE_NAMES,
@@ -91,3 +92,143 @@ def test_seed_rows_fits_the_stamp(tmp_path: Path, shape: str, stamp: int, counts
     if shape == "v13_live_after_hooks":
         assert seqs["background_tasks"] == 3
         assert seqs["notes_history"] == 3
+
+
+# ── helpers shared by the per-table tests ────────────────────────────────
+
+_RAW_MASTER = "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE tbl_name = ? ORDER BY type, name"
+
+
+def _raw_master(db_path: Path, table: str) -> list[tuple]:
+    """Every sqlite_master row for ``table`` (indexes and autoindexes included), raw text."""
+    conn = sqlite3.connect(str(db_path))
+    try:
+        return conn.execute(_RAW_MASTER, (table,)).fetchall()
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def fresh_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    db = tmp_path_factory.mktemp("fresh") / "fresh.db"
+    build_shape(db, "fresh")
+    return db
+
+
+def _upgrade(db: Path) -> None:
+    conn = sqlite3.connect(str(db))
+    try:
+        apply_pending(conn)
+    finally:
+        conn.close()
+
+
+def _seeded_shape(tmp_path: Path, shape: str, stamp: int) -> Path:
+    db = tmp_path / f"{shape}.db"
+    build_shape(db, shape)
+    conn = sqlite3.connect(str(db))
+    try:
+        seed_rows(conn, stamp)
+    finally:
+        conn.close()
+    return db
+
+
+def _rows(db: Path, query: str) -> list[tuple]:
+    conn = sqlite3.connect(str(db))
+    try:
+        return conn.execute(query).fetchall()
+    finally:
+        conn.close()
+
+
+# Shapes whose ``background_tasks`` is built by this tree's 0002. ``old_check``
+# below adds the table as an old instance held it.
+_BG_COLS = "id, job_id, kind, started_at, finished_at, status, error_message, pid"
+
+
+def _old_background_tasks(db: Path) -> None:
+    """Give ``db`` the ``background_tasks`` an instance held before #879/#873: the
+    kind list lacks ``podcast``, ``study_guide`` and ``flashcards``. Rows and the
+    AUTOINCREMENT counter are carried over, so the table still shows its delete gap."""
+    conn = sqlite3.connect(str(db))
+    try:
+        seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='background_tasks'").fetchone()[0]
+        conn.executescript(
+            f"""
+            CREATE TABLE bg_old (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('prep', 'prep_phase_b', 'interview_prep', 'speculative_research')),
+                started_at TEXT NOT NULL DEFAULT (datetime('now')),
+                finished_at TEXT,
+                status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'succeeded', 'failed')),
+                error_message TEXT,
+                pid INTEGER
+            );
+            INSERT INTO bg_old ({_BG_COLS}) SELECT {_BG_COLS} FROM background_tasks;
+            DROP TABLE background_tasks;
+            ALTER TABLE bg_old RENAME TO background_tasks;
+            CREATE INDEX idx_background_tasks_job_id ON background_tasks(job_id);
+            CREATE INDEX idx_background_tasks_status_kind ON background_tasks(status, kind);
+            UPDATE sqlite_sequence SET seq = {seq} WHERE name = 'background_tasks';
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ── background_tasks (0014) ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("shape", ["pre_m5_stamped_1", "v13_live_after_hooks"])
+def test_background_tasks_matches_fresh_raw(tmp_path: Path, fresh_db: Path, shape: str) -> None:
+    db = tmp_path / f"{shape}.db"
+    build_shape(db, shape)
+    _upgrade(db)
+    assert _raw_master(db, "background_tasks") == _raw_master(fresh_db, "background_tasks")
+
+
+def test_background_tasks_old_check_matches_fresh_raw(tmp_path: Path, fresh_db: Path) -> None:
+    """An instance with the old kind list ends with exactly the fresh text and accepts the new kinds."""
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    _old_background_tasks(db)
+    _upgrade(db)
+    assert _raw_master(db, "background_tasks") == _raw_master(fresh_db, "background_tasks")
+    conn = sqlite3.connect(str(db))
+    try:
+        for kind in ("podcast", "study_guide", "flashcards"):
+            conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES ('probe', ?)", (kind,))
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("old_check", [False, True], ids=["current_check", "old_check"])
+def test_background_tasks_rows_preserved(tmp_path: Path, old_check: bool) -> None:
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    if old_check:
+        _old_background_tasks(db)
+    query = f"SELECT {_BG_COLS} FROM background_tasks ORDER BY id"
+    before = _rows(db, query)
+    assert [r[0] for r in before] == [1, 2]  # control: seeded, id 3 deleted
+    _upgrade(db)
+    assert _rows(db, query) == before
+
+
+@pytest.mark.parametrize("old_check", [False, True], ids=["current_check", "old_check"])
+def test_background_tasks_sequence_preserved(tmp_path: Path, old_check: bool) -> None:
+    """The AUTOINCREMENT counter survives the rebuild: after ids 1-3 and a delete of
+    3, the next insert gets id 4, not 3 (the old hooks reset it to max(id))."""
+    db = _seeded_shape(tmp_path, "v13_live_after_hooks", V13_STAMP)
+    if old_check:
+        _old_background_tasks(db)
+    assert _rows(db, "SELECT seq FROM sqlite_sequence WHERE name='background_tasks'") == [(3,)]  # control
+    _upgrade(db)
+    assert _rows(db, "SELECT seq FROM sqlite_sequence WHERE name='background_tasks'") == [(3,)]
+    conn = sqlite3.connect(str(db))
+    try:
+        cur = conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES ('next', 'prep')")
+        assert cur.lastrowid == 4
+    finally:
+        conn.close()

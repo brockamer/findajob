@@ -474,77 +474,6 @@ def _tighten_score_status_check_if_needed(conn: sqlite3.Connection) -> None:
     )
 
 
-def _add_prep_phase_b_kind_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``background_tasks.kind`` CHECK lacks ``'prep_phase_b'``,
-    rebuild from 0002_background_tasks.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    Companion to :func:`_add_briefing_ready_stage_if_needed` (#691). The
-    new Phase B subprocess registers a row with ``kind='prep_phase_b'``
-    so the watchdog can reap stuck Phase B runs into ``briefing_ready``
-    (preserving the briefing folder) instead of ``scored`` (the
-    legacy reset target for ``kind='prep'``).
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='background_tasks'").fetchone()
-    if schema_row is None:
-        return  # background_tasks table not yet created (pre-0002 stack)
-    current_sql = schema_row[0] or ""
-    if "'prep_phase_b'" in current_sql:
-        return  # already at #691 shape
-    _rebuild_table_with_indexes(
-        conn,
-        table="background_tasks",
-        migration_filename="0002_background_tasks.sql",
-        legacy_alias="_background_tasks_pre_phase_b",
-    )
-
-
-def _add_podcast_kind_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``background_tasks.kind`` CHECK lacks ``'podcast'``,
-    rebuild from 0002_background_tasks.sql to pick up the new value.
-    Idempotent: a no-op when the constraint already includes it.
-
-    #879: server-side progress tracking for synchronous podcast generation
-    via the ``background_tasks`` table (``writeback_sync`` pattern).
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='background_tasks'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'podcast'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="background_tasks",
-        migration_filename="0002_background_tasks.sql",
-        legacy_alias="_background_tasks_pre_podcast",
-    )
-
-
-def _add_study_materials_kinds_if_needed(conn: sqlite3.Connection) -> None:
-    """If the live ``background_tasks.kind`` CHECK lacks ``'study_guide'`` or
-    ``'flashcards'``, rebuild from 0002_background_tasks.sql to pick up the new
-    values. Idempotent: a no-op when the constraint already includes both.
-
-    #873: on-demand study-guide / flashcard generation from the materials page
-    records a ``background_tasks`` row per kind for the same double-submit +
-    concurrency guard the podcast path uses (#879). Both kinds were added to
-    0002's CHECK in the same change, so a single presence probe gates both.
-    """
-    schema_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='background_tasks'").fetchone()
-    if schema_row is None:
-        return
-    current_sql = schema_row[0] or ""
-    if "'study_guide'" in current_sql and "'flashcards'" in current_sql:
-        return
-    _rebuild_table_with_indexes(
-        conn,
-        table="background_tasks",
-        migration_filename="0002_background_tasks.sql",
-        legacy_alias="_background_tasks_pre_study_materials",
-    )
-
-
 def _add_withdrawn_fallback_stage_if_needed(conn: sqlite3.Connection) -> None:
     """If the live ``jobs.stage`` CHECK lacks ``'withdrawn_fallback'``,
     rebuild the table from 0001_initial.sql to pick up the new value.
@@ -766,9 +695,6 @@ def apply_pending(conn: sqlite3.Connection, *, dry_run: bool = False) -> list[Ap
             # that would surface a buried CHECK-violation IntegrityError.
             _tighten_score_status_check_if_needed(conn)
             _add_briefing_ready_stage_if_needed(conn)
-            _add_prep_phase_b_kind_if_needed(conn)
-            _add_podcast_kind_if_needed(conn)
-            _add_study_materials_kinds_if_needed(conn)
             _add_withdrawn_fallback_stage_if_needed(conn)
             _add_fallback_tab_to_view_prefs_if_needed(conn)
             _clear_onboarding_keys_if_needed(conn)
