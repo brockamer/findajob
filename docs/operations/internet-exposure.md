@@ -29,7 +29,7 @@ For real per-user identity (RBAC, 2FA, OIDC), a dedicated auth layer is needed. 
 ```
 https://findajob-{handle}.example.com
         ↓
-   Geo-IP filter (e.g. Firewalla, restrict to expected regions)
+   Geo-IP filter (e.g. a network firewall, restrict to expected regions)
         ↓
    Reverse proxy (TLS termination — e.g. the reverse-proxy admin UI)
         ↓

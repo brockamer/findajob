@@ -123,7 +123,7 @@ recommends one or more based on your interview answers:
 Need a feed that's not in the supported set? Each RapidAPI vendor has a
 different response format, so each feed needs a custom adapter. File an
 issue at <https://github.com/brockamer/findajob/issues> or see
-`CLAUDE.md` § "Source Adapters are Pluggable" for the contributor
+`AGENTS.md` § "Source Adapters are Pluggable" for the contributor
 walkthrough.
 
 <details markdown="1">
