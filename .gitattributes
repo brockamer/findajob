@@ -1,1 +1,4 @@
+# Parallel sessions each add [Unreleased] lines to CHANGELOG.md, so a plain merge
+# conflicts on every PR. The union driver keeps both sides' lines. It can put a line
+# under the wrong heading: after each merge, check that no line left its section (#1280).
 CHANGELOG.md merge=union

@@ -18,16 +18,16 @@ Maintained, not wound down, with no feature arc and no cadence (Decisions 35 and
 
 ## Next
 
-In order. Each step says what it unblocks.
+In order. Each step says what it unblocks. Operator-reported fixes come first, per the Rulings below.
+
+### Operator-reported fixes
+Fixes and requests reported by people running instances for others, labelled `feedback` + `external-report` (#1255, #1254, #1224, #1241, #1221). Unblocks: operators keeping their users on a current release.
 
 ### Remove the retired on-ramp and correct the install reference
 Delete the hosted-install documentation and scripts (#1103) and correct the Docker install and operations reference (#1105). Unblocks: a newcomer who follows the docs lands on the one supported path, and the documentation prune below can judge the rest.
 
 ### Prune and correct the documentation
 Delete every doc that no longer applies; rewrite the ones whose subject exists but whose claims are wrong (2026-10 audit; `architecture/file-map.md` is the inventory). Unblocks: people and agents reading only true documentation.
-
-### Operator-reported fixes
-Fixes and requests reported by people running instances for others, labelled `feedback` + `external-report` (#1224, #1221, #1241). Unblocks: operators keeping their users on a current release.
 
 ### Reliability defects from the 2026-09 review
 #1140 to #1146: adapter isolation in the nightly run, guarded prep writes, correct failure resets, transport retries, provider-only cost figures. Unblocks: a nightly triage that survives one source failing, and cost figures that are only what the provider reported.

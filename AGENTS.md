@@ -215,7 +215,7 @@ A stack that intentionally has no app-level auth (e.g., behind an internal-mesh 
 
 PR-vs-main flow, branching, commit conventions, and the `migration-required` label live in [`CONTRIBUTING.md`](CONTRIBUTING.md). Read it before any non-trivial change.
 
-The one rule worth restating here because it bites often: **Same-PR docs rule.** When code touches a documented surface, update the docs in the same PR. Schema → CHANGELOG `### Migration required` entry; new env var → `configure.md`; new state transition → [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md); a changed area in any reference doc listed under [`## Key File Locations`](#key-file-locations) → that doc.
+The one rule worth restating here because it bites often: **Same-PR docs rule.** When code touches a documented surface, update the docs in the same PR. Schema → CHANGELOG `### Migration required` entry; new env var → [`docs/operations/config-reference.md`](docs/operations/config-reference.md) and `data/.env.example`; new state transition → [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md); a changed area in any reference doc listed under [`## Key File Locations`](#key-file-locations) → that doc.
 
 ---
 
