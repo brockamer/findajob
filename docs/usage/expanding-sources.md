@@ -1,6 +1,6 @@
 # Expanding job sources via LinkedIn alerts
 
-The pipeline's `gmail_linkedin` ingestion path is consistently the highest-yielding automated source by hit-rate. It also costs nothing in code or quota — adding more saved-search alerts on LinkedIn directly multiplies your input volume.
+The pipeline's `gmail_linkedin` ingestion path is often the highest-yielding automated source by hit-rate. It also costs nothing in code or quota — adding more saved-search alerts on LinkedIn directly multiplies your input volume.
 
 This guide walks through creating LinkedIn saved-search alerts that feed the pipeline, tuning them for signal-to-noise, and a cross-field bundle of example searches you can adapt.
 
