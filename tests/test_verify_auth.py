@@ -10,11 +10,18 @@ from __future__ import annotations
 
 import urllib.request
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from findajob.web import verify_auth
+
+
+@pytest.fixture(autouse=True)
+def _isolated_state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point paths.BASE at an empty dir so a real data/.env never feeds main()."""
+    monkeypatch.setattr("findajob.paths.BASE", str(tmp_path))
 
 
 @pytest.fixture

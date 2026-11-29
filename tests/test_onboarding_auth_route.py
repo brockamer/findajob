@@ -346,3 +346,25 @@ def test_auth_username_with_colon_returns_error(client: TestClient, base_root: P
     assert r.status_code == 400
     assert "colon" in r.text
     assert not (base_root / "data" / ".env").exists()
+
+
+@pytest.mark.parametrize(
+    ("username", "password"),
+    [("user", '"password123"'), ("user", "password123'"), ("'user", "password123")],
+)
+def test_auth_value_edged_with_quote_returns_error(
+    client: TestClient, base_root: Path, username: str, password: str
+) -> None:
+    """Readers of data/.env strip surrounding quotes, so such a value would read back changed."""
+    r = client.post(
+        "/onboarding/auth",
+        data={
+            "setup_token": _setup_token(client),
+            "auth_username": username,
+            "auth_password": password,
+            "auth_password_confirm": password,
+        },
+    )
+    assert r.status_code == 400
+    assert "quote mark" in r.text
+    assert not (base_root / "data" / ".env").exists()

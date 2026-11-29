@@ -6,7 +6,8 @@ Run after every `docker compose up -d`:
 
 Exit codes:
     0  auth gate is healthy
-    2  FINDAJOB_AUTH_USER and/or FINDAJOB_AUTH_PASS not set in container env
+    2  no complete FINDAJOB_AUTH_USER / FINDAJOB_AUTH_PASS pair in data/.env or
+       the container env (read with the web process's own rule)
     3  anonymous probe did not return 401 + WWW-Authenticate: Basic
     4  authenticated probe with configured creds did not return 200, or
        FINDAJOB_AUTH_USER contains ':' (Basic Auth cannot carry it)
@@ -27,6 +28,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 _DEFAULT_INTERNAL_PORT = "8090"
 _TIMEOUT = 10.0
@@ -58,26 +60,35 @@ def _probe(headers: dict[str, str]) -> tuple[int, dict[str, str]]:
 
 
 def main() -> int:
-    # Load data/.env so credentials set via in-app onboarding (#895) are
-    # visible to this standalone process — os.environ only has Fly secrets
-    # or compose env_file values, not runtime-written ones.
+    # Resolve the pair with the same rule the web process uses at start-up
+    # (findajob.web.auth_env.resolve_auth_pair: data/.env first, then the
+    # environment), and before load_env() below rewrites os.environ from the
+    # file. Whatever this finds, the anonymous probe is what proves the live
+    # process enforces a gate: a process that enforces none answers it 200.
+    from findajob import paths
+    from findajob.web.auth_env import resolve_auth_pair
+
+    pair = resolve_auth_pair(Path(paths.BASE))
+    user, password = pair.user, pair.password
+
+    # data/.env can also carry FINDAJOB_INTERNAL_PORT for the probe URL.
     try:
-        from findajob.paths import load_env
-
-        load_env()
+        paths.load_env()
     except Exception:  # noqa: BLE001
-        pass  # best-effort; env vars may already be set via secrets
+        pass  # best-effort; the port may already be in the environment
 
-    # Match install_basic_auth's whitespace-stripping behavior so the
-    # verifier's "both set" contract aligns with what the runtime actually
-    # sees after the env_file parser.
-    user = os.environ.get("FINDAJOB_AUTH_USER", "").strip()
-    password = os.environ.get("FINDAJOB_AUTH_PASS", "").strip()
-    if not user or not password:
-        print(
-            "FAIL: FINDAJOB_AUTH_USER and/or FINDAJOB_AUTH_PASS not set in container env",
-            file=sys.stderr,
-        )
+    if not pair.complete:
+        if pair.env_file_unreadable:
+            print(
+                "FAIL: data/.env could not be read and FINDAJOB_AUTH_USER/FINDAJOB_AUTH_PASS "
+                "are not set in container env",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "FAIL: FINDAJOB_AUTH_USER and/or FINDAJOB_AUTH_PASS not set in container env or data/.env",
+                file=sys.stderr,
+            )
         return 2
 
     try:

@@ -198,7 +198,7 @@ def create_app(
     # the 401 challenge first, and a browser that replays Basic Auth on a
     # cross-site post is stopped here. Always on, regardless of auth state.
     app.add_middleware(CrossSiteRequestMiddleware)
-    install_basic_auth(app)
+    install_basic_auth(app, base_root=app.state.base_root)
     # Content-Security-Policy on every response, including the auth gate's
     # 401 challenge: registered after install_basic_auth so it wraps the gate,
     # and before DisconnectStateMiddleware so #743's outermost position holds.
