@@ -1,5 +1,5 @@
 ---
-model: openrouter:anthropic/claude-opus-4.8
+model: openrouter:anthropic/claude-opus-5.5
 max_tokens: 4096
 temperature: 0.4
 ---

@@ -214,7 +214,7 @@ Full sign-up walk-throughs:
 
 **Step 2 — Run the interview.** Click "Start interview." findajob opens a
 chat surface where you have a structured 60–90 minute conversation with
-Claude Sonnet 4.6, billed against your own OpenRouter key. The session
+Claude Sonnet 5.5, billed against your own OpenRouter key. The session
 is server-side persistent — close the tab any time and the index page
 surfaces a "Resume your interview" affordance. When the LLM finishes
 emitting your config blocks (it does this in the chat itself; the
