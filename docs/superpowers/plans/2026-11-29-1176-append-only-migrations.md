@@ -13,6 +13,11 @@
 > 9. **Operator section:** the tarball path is `state/data/pipeline.db`. `restart: unless-stopped` means a failed migration loops, and `init_db` stdout goes to `/dev/null`, so only errors show. Add a preflight query for leftover tables (`jobs_new`, `_jobs_pre_%`, …), triggers and views.
 > 10. **Docs:** add one line to `AGENTS.md` pointing at `src/findajob/migrations/README.md`.
 > 11. **Dropping `company_signal`/`feedback_version`** reverses #560 (today's hooks already drop them on any rebuild). It is an irreversible deletion, so it is recorded as an operator ruling in #1176 `## Decisions` before Task 2 runs.
+> 12. **Order and numbering (foreman, 2026-11-29).** Ruling 11 is pending, so `jobs` goes LAST. The numbering is now **0014 `background_tasks`, 0015 `view_prefs`, 0016 `notes_history`, 0017 `jobs`**, and the `needs_info` check runs before 0017. Execution order:
+>     - Batch 1: the runner FK-off plus readback, the three shapes, 0014-0016 with their hooks deleted, then the README, SHA pins, `.gitattributes`, and the 0002/0005/0007 header notes.
+>     - Batch 2 (after the ruling): 0017 `jobs`, the `needs_info` check, deletion of the jobs hooks and both regex helpers, the AST acceptance test, the 0001 header note, the 0017 pin, and docs and CHANGELOG.
+>
+>     If the ruling is **no**, 0017 keeps `company_signal`/`feedback_version` when present (design to be settled then). Where the task text says 0014/0015/0016/0017, map it by table name.
 
 ## Goal + scope
 
