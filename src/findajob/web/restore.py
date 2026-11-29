@@ -48,7 +48,8 @@ _ALLOWED_FILE_TYPES = (tarfile.REGTYPE, tarfile.AREGTYPE)
 # NUL padding after the end-of-archive marker.  tarfile pads to a 10 KiB
 # record; anything far past that is not padding.
 _MAX_TRAILER_BYTES = 1024 * 1024
-_DAMAGED = "Archive is damaged or incomplete: it has data past a broken entry or after its end."
+_NUL_BLOCK = b"\0" * tarfile.BLOCKSIZE
+_DAMAGED = "Archive is damaged or incomplete. Restore from a complete backup."
 
 
 class _ArchiveReadTooLarge(Exception):
@@ -61,11 +62,16 @@ class _BoundedReads:
 
     def __init__(self, raw: gzip.GzipFile) -> None:
         self._raw = raw
+        # The last read tarfile made: after iteration ends, the block where
+        # it stopped (see trailer_error).
+        self._last_read = b""
 
     def read(self, size: int = -1) -> bytes:
         if size is None or size < 0 or size > _MAX_SINGLE_READ_BYTES:
             raise _ArchiveReadTooLarge("Archive has an entry header that is too large.")
-        return self._raw.read(size)
+        data = self._raw.read(size)
+        self._last_read = data
+        return data
 
     def seek(self, offset: int, whence: int = 0) -> int:
         return self._raw.seek(offset, whence)
@@ -73,15 +79,22 @@ class _BoundedReads:
     def tell(self) -> int:
         return self._raw.tell()
 
-    def trailer_error(self) -> str | None:
-        """Check what follows the archive's end, reading the stream to its end.
+    def trailer_error(self, stop_offset: int) -> str | None:
+        """Check how the archive ended, reading the stream to its end.
 
         tarfile stops at the first header it cannot parse past the start of an
-        archive and reports a clean end, so a damaged header in the middle of a
-        backup would otherwise validate as a shorter, partial backup.  A real
-        archive ends in NUL padding only.  Reading to the end also makes gzip
-        check its CRC and length, which catches damage tarfile never read.
+        archive, or at the end of the data, and reports a clean end either
+        way.  So a damaged header mid-backup, or a backup cut off between two
+        entries (a download or a backup write that stopped early), would
+        otherwise validate as a shorter, partial backup.
+
+        A real archive stops at an end-of-archive marker: a whole block of NUL
+        bytes at ``stop_offset``, followed by NUL padding only.  Reading to the
+        end also makes gzip check its CRC and length, which catches damage
+        tarfile never read.
         """
+        if self.tell() != stop_offset + tarfile.BLOCKSIZE or self._last_read != _NUL_BLOCK:
+            return _DAMAGED
         trailing = 0
         while chunk := self._raw.read(_COPY_CHUNK_BYTES):
             trailing += len(chunk)
@@ -182,7 +195,7 @@ def validate_tarball(fileobj: BinaryIO) -> str | None:
                     extracted += member.size
                     if extracted > MAX_EXTRACTED_BYTES:
                         return _too_large_unpacked()
-            trailer_error = stream.trailer_error()
+            trailer_error = stream.trailer_error(tar.offset)
             if trailer_error is not None:
                 return trailer_error
     except _ArchiveReadTooLarge as exc:

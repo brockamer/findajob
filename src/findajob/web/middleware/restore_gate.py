@@ -13,8 +13,9 @@ missing (which creates an empty one), or write ``data/.env``.  So:
   ``413`` when its ``Content-Length`` is over the limit, and its body is
   counted as it is received, so a chunked body over the limit is cut off
   instead of being spooled to disk whole.  Only one upload request runs at a
-  time; a second one gets ``409`` before any of its body is read.  These run
-  ahead of multipart parsing, which is also ahead of the setup-token check.
+  time; a second one gets ``409`` before any of its body is read.  An upload
+  that stalls, or arrives too slowly to finish in reasonable time, is cut off
+  with ``408`` so it cannot hold that one slot.
 
 The gate path writes nothing to ``logs/``: the restore is swapping it.
 """
@@ -35,6 +36,12 @@ _UNGATED_PATHS: frozenset[str] = frozenset({"/healthz"})
 _MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _RETRY_AFTER_SECONDS = 30
 _DRAIN_POLL_SECONDS = 0.05
+# An upload that sends nothing for this long is cut off.
+UPLOAD_IDLE_SECONDS = 30.0
+# After the grace period, an upload averaging less than this rate is cut off:
+# a 512 MB backup at 64 KiB/s still finishes in about 2 h 15 min.
+UPLOAD_MIN_BYTES_PER_SECOND = 64 * 1024
+UPLOAD_RATE_GRACE_SECONDS = 60.0
 
 
 class RestoreGate:
@@ -46,6 +53,9 @@ class RestoreGate:
 
     def __init__(self, max_upload_bytes: int) -> None:
         self.max_body_bytes = max_upload_bytes + _MULTIPART_OVERHEAD_BYTES
+        self.upload_idle_seconds = UPLOAD_IDLE_SECONDS
+        self.upload_min_bytes_per_second = UPLOAD_MIN_BYTES_PER_SECOND
+        self.upload_rate_grace_seconds = UPLOAD_RATE_GRACE_SECONDS
         self.active = False
         self.inflight = 0
         self.upload_busy = False
@@ -68,6 +78,10 @@ class _BodyTooLarge(Exception):
     pass
 
 
+class _UploadTooSlow(Exception):
+    pass
+
+
 class RestoreGateMiddleware:
     """Gate requests during a restore and bound the restore upload."""
 
@@ -82,7 +96,7 @@ class RestoreGateMiddleware:
 
         gate = self.gate
         if gate.active:
-            logger.warning("request refused during restore: %s %s", scope["method"], scope.get("path", ""))
+            logger.warning("request refused during restore: %s %r", scope["method"], scope.get("path", ""))
             await _send_plain(
                 send,
                 503,
@@ -116,24 +130,42 @@ class RestoreGateMiddleware:
     async def _bounded_upload(self, scope: Scope, receive: Receive, send: Send) -> None:
         gate = self.gate
         received = 0
-        exceeded = False
+        body_done = False
+        cut_off: int | None = None  # the status that replaces the app's response
         started = False
+        began = time.monotonic()
 
         async def counting_receive() -> Message:
-            nonlocal received, exceeded
-            message = await receive()
+            nonlocal received, body_done, cut_off
+            if body_done:
+                # After the body, receive() only waits for a disconnect.
+                return await receive()
+            try:
+                message = await asyncio.wait_for(receive(), timeout=gate.upload_idle_seconds)
+            except TimeoutError:
+                cut_off = 408
+                raise _UploadTooSlow from None
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
+                body_done = not message.get("more_body", False)
                 if received > gate.max_body_bytes:
-                    exceeded = True
+                    cut_off = 413
                     raise _BodyTooLarge
+                elapsed = time.monotonic() - began
+                if (
+                    not body_done
+                    and elapsed > gate.upload_rate_grace_seconds
+                    and received / elapsed < gate.upload_min_bytes_per_second
+                ):
+                    cut_off = 408
+                    raise _UploadTooSlow
             return message
 
         async def guarded_send(message: Message) -> None:
             nonlocal started
-            # Once the body is over the limit, the app's own response (a
-            # parse error) is replaced by the 413 below.
-            if exceeded:
+            # Once the body is cut off, the app's own response (a parse
+            # error) is replaced by the 413 or 408 below.
+            if cut_off is not None:
                 return
             if message["type"] == "http.response.start":
                 started = True
@@ -142,10 +174,13 @@ class RestoreGateMiddleware:
         try:
             await self.app(scope, counting_receive, guarded_send)
         except Exception:
-            if not exceeded:
+            if cut_off is None:
                 raise
-        if exceeded and not started:
-            await _send_too_large(send, gate)
+        if cut_off is not None and not started:
+            if cut_off == 413:
+                await _send_too_large(send, gate)
+            else:
+                await _send_plain(send, 408, b"Upload stalled or too slow; it was stopped. Try again.")
 
 
 def _content_length(scope: Scope) -> int | None:

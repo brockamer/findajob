@@ -28,11 +28,12 @@ To restore onto an already-onboarded instance: navigate directly to
 instance keeps its own API keys and sign-in.
 
 Limits: the restore page refuses an upload larger than 512 MB while it is
-still being received, and an archive that unpacks to more than 8 GiB of files
+still being received, and stops an upload that stalls for 30 seconds or
+averages under 64 KiB/s after its first minute, and an archive that unpacks to more than 8 GiB of files
 or holds more than 200,000 entries. A backup holds only files and directories,
 so an archive with any other kind of entry is refused too. An archive that is
-damaged or incomplete (a bad checksum, a broken entry, or data after its end)
-is refused rather than restored in part. Refusals happen before anything is
+damaged or incomplete (a bad checksum, a broken entry, data after its end, or
+a backup cut off before its end) is refused rather than restored in part. Refusals happen before anything is
 changed. Only one restore upload runs at a time.
 
 While a restore runs, the instance holds still so nothing writes to the state

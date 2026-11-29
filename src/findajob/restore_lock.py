@@ -42,11 +42,19 @@ def _open_lock(base: Path) -> int:
     path = lock_path(base)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        return os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
     except PermissionError:
         # flock needs only an open descriptor, and a read-only one does: a
-        # lock file another user created (a manual run as root) still works.
+        # lock file another user created (a manual run as root) still works,
+        # because the file is world-readable.
         return os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        # The file holds nothing; readable by all so any user can lock it.
+        # fchmod rather than the open() mode, which the umask can narrow.
+        os.fchmod(fd, 0o644)
+    except PermissionError:
+        pass  # another user's file: leave its mode alone
+    return fd
 
 
 @contextmanager

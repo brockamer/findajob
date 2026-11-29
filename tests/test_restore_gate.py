@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from findajob import restore_lock
 from findajob.web.app import create_app
 from findajob.web.backup import _should_exclude, stream_backup_tarball
-from findajob.web.restore import RestoreResult, restore_from_tarball, validate_tarball
+from findajob.web.restore import _DAMAGED, RestoreResult, restore_from_tarball, validate_tarball
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -68,10 +68,10 @@ def _app(base: Path):  # type: ignore[no-untyped-def]
     return create_app(companies_root=base / "companies", db_path=base / "data" / "pipeline.db", base_root=base)
 
 
-def _upload(client: TestClient, payload: bytes) -> object:
+def _upload(client: TestClient, payload: bytes, **fields: str) -> object:
     return client.post(
         "/onboarding/restore/upload",
-        data={"setup_token": client.app.state.setup_token},  # type: ignore[attr-defined]
+        data={"setup_token": client.app.state.setup_token, **fields},  # type: ignore[attr-defined]
         files={"backup_tarball": ("backup.tar.gz", io.BytesIO(payload), "application/gzip")},
     )
 
@@ -98,35 +98,47 @@ class TestGateDuringARestore:
 
         monkeypatch.setattr(onboarding_restore, "restore_from_tarball", slow_restore)
         payload = gzip.compress(_tar_bytes(_valid_entries(tmp_path)))
+        # Onboarded, so the settings write below reaches its handler and
+        # writes data/.env when no restore is running (the control at the end).
+        (base / "data" / ".onboarding-complete").write_text("2026-05-24T00:00:00Z\n")
 
         with TestClient(_app(base), follow_redirects=False) as client:
             result: dict[str, int] = {}
-            worker = threading.Thread(target=lambda: result.update(status=_upload(client, payload).status_code))  # type: ignore[attr-defined]
+            worker = threading.Thread(
+                target=lambda: result.update(
+                    status=_upload(client, payload, confirm_overwrite="yes").status_code  # type: ignore[attr-defined]
+                )
+            )
             worker.start()
             try:
                 assert started.wait(timeout=10), "restore never started"
                 before = sorted(p.name for p in (base / "data").iterdir())
                 read = client.get("/board/dashboard")
-                write = client.post("/settings/gemini", data={"gemini_api_key": "x"})
+                write = client.post("/settings/gemini/", data={"gemini_api_key": "gem-during"})
                 health = client.get("/healthz")
                 after = sorted(p.name for p in (base / "data").iterdir())
+                env_written_mid_restore = (base / "data" / ".env").exists()
             finally:
                 release.set()
                 worker.join(timeout=15)
 
-            # Once the restore is over the gate is down again.
+            # Once the restore is over the gate is down again, and the same
+            # write goes through: the 503 above was the gate, not the route.
             later = client.get("/healthz")
             assert client.app.state.restore_gate.active is False  # type: ignore[attr-defined]
+            control = client.post("/settings/gemini/", data={"gemini_api_key": "gem-after"})
 
         assert read.status_code == 503
         assert read.headers["retry-after"] == "30"
         assert "restore from backup is in progress" in read.text.lower()
         assert write.status_code == 503
         assert before == after
-        assert not (base / "data" / ".env").exists()
+        assert not env_written_mid_restore
         assert health.status_code == 200
         assert later.status_code == 200
         assert result.get("status") == 303
+        assert control.status_code == 303
+        assert "gem-after" in (base / "data" / ".env").read_text()
 
     def test_restore_is_refused_while_another_request_is_in_flight(
         self, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -152,6 +164,68 @@ class TestGateDuringARestore:
         assert called == []
         assert gate.active is False
         assert after.status_code == 200
+
+    def test_a_held_open_streaming_request_makes_the_restore_wait_then_refuse(
+        self, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+
+        from fastapi.responses import StreamingResponse
+
+        from findajob.web.routes import onboarding_restore
+
+        called: list[bool] = []
+        monkeypatch.setattr(onboarding_restore, "restore_from_tarball", lambda *_a, **_k: called.append(True))
+        monkeypatch.setattr(onboarding_restore, "_DRAIN_TIMEOUT_SECONDS", 0.3)
+        payload = gzip.compress(_tar_bytes(_valid_entries(tmp_path)))
+        release = threading.Event()
+        streaming = threading.Event()
+
+        app = _app(base)
+
+        @app.get("/test-stream")
+        def held_open() -> StreamingResponse:
+            async def body():  # type: ignore[no-untyped-def]
+                yield b"first"
+                streaming.set()
+                while not release.is_set():
+                    await asyncio.sleep(0.02)
+                yield b"last"
+
+            return StreamingResponse(body())
+
+        with TestClient(app, follow_redirects=False) as client:
+            got: dict[str, bytes] = {}
+            reader = threading.Thread(target=lambda: got.update(body=client.get("/test-stream").content))
+            reader.start()
+            try:
+                assert streaming.wait(timeout=10)
+                assert app.state.restore_gate.inflight == 1
+                r = _upload(client, payload)
+            finally:
+                release.set()
+                reader.join(timeout=10)
+            after = client.get("/healthz")
+
+        assert r.status_code == 409  # type: ignore[attr-defined]
+        assert "did not finish in time" in r.text  # type: ignore[attr-defined]
+        assert called == []
+        assert got["body"] == b"firstlast"  # the stream was not cut off
+        assert after.status_code == 200
+        assert app.state.restore_gate.inflight == 0
+
+    def test_the_in_flight_count_returns_to_zero_after_a_route_raises(self, base: Path) -> None:
+        app = _app(base)
+
+        @app.get("/test-raise")
+        def boom() -> None:
+            raise RuntimeError("boom")
+
+        with TestClient(app, raise_server_exceptions=False) as client:
+            r = client.get("/test-raise")
+        assert r.status_code == 500
+        assert app.state.restore_gate.inflight == 0
+        assert app.state.restore_gate.active is False
 
     def test_restore_is_refused_while_a_job_holds_the_state_lock(
         self, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -224,23 +298,19 @@ class TestStateJob:
         assert not (base / "data" / "pipeline.db").exists()
         assert not (base / "logs").exists()
 
-    @pytest.mark.parametrize(
-        "script",
-        [
-            "triage.py",
-            "watchdog.py",
-            "notify.py",
-            "discover_companies.py",
-            "detect_rejections.py",
-            "prep_application.py",
-            "interview_prep.py",
-            "run_speculative_research.py",
-        ],
-    )
-    def test_every_state_touching_entry_script_holds_the_lock(self, script: str) -> None:
-        source = (REPO_ROOT / "scripts" / script).read_text()
-        main_block = source.split('if __name__ == "__main__":', 1)[1]
-        assert main_block.lstrip().splitlines()[1].strip().startswith("with state_job("), script
+    def test_every_entry_script_holds_the_lock_or_is_listed_as_exempt(self) -> None:
+        """Inventory: a new script in scripts/ fails here until it is wrapped
+        in state_job() or added to _NOT_WRAPPED with the reason."""
+        unclassified = []
+        for path in sorted((REPO_ROOT / "scripts").glob("*.py")):
+            wrapped = _main_block_is_wrapped(path)
+            if wrapped and path.name in _NOT_WRAPPED:
+                unclassified.append(f"{path.name}: wrapped, so remove it from _NOT_WRAPPED")
+            elif not wrapped and path.name not in _NOT_WRAPPED:
+                unclassified.append(f"{path.name}: wrap its __main__ block in state_job() or list it")
+        assert unclassified == []
+        for name in _LAUNCHED_BY_SCHEDULER_OR_WEB:
+            assert _main_block_is_wrapped(REPO_ROOT / "scripts" / name), name
 
 
 def _child_env() -> dict[str, str]:
@@ -288,6 +358,23 @@ class TestUploadBounds:
         assert app.state.restore_gate.upload_busy is False
         assert app.state.restore_gate.inflight == 0
 
+    def test_a_stalled_upload_is_cut_off_and_frees_the_slot(self, base: Path) -> None:
+        app = _app(base)
+        app.state.restore_gate.upload_idle_seconds = 0.2
+        status, chunks_read = _drive_upload(app, content_length=None, stall_after=3)
+        assert status == 408
+        assert chunks_read == 4  # three chunks, then the receive that stalled
+        assert app.state.restore_gate.upload_busy is False
+        assert app.state.restore_gate.inflight == 0
+
+    def test_a_too_slow_upload_is_cut_off(self, base: Path) -> None:
+        app = _app(base)
+        app.state.restore_gate.upload_rate_grace_seconds = 0.0
+        app.state.restore_gate.upload_min_bytes_per_second = 10**12
+        status, chunks_read = _drive_upload(app, content_length=None)
+        assert status == 408
+        assert chunks_read <= 3
+
     def test_a_second_upload_is_refused_while_one_is_received(self, base: Path, tmp_path: Path) -> None:
         payload = gzip.compress(_tar_bytes(_valid_entries(tmp_path)))
         with TestClient(_app(base), follow_redirects=False) as client:
@@ -327,9 +414,7 @@ class TestDamagedArchives:
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
             assert len(tar.getmembers()) == 3  # tarfile reads it as a shorter archive
 
-        assert validate_tarball(io.BytesIO(payload)) == (
-            "Archive is damaged or incomplete: it has data past a broken entry or after its end."
-        )
+        assert validate_tarball(io.BytesIO(payload)) == _DAMAGED
 
     def test_data_after_the_end_of_the_archive_is_refused(self, tmp_path: Path) -> None:
         payload = gzip.compress(_tar_bytes(_valid_entries(tmp_path)) + b"trailing junk")
@@ -343,6 +428,47 @@ class TestDamagedArchives:
     def test_a_truncated_upload_is_refused(self, tmp_path: Path) -> None:
         payload = gzip.compress(_tar_bytes(_valid_entries(tmp_path)))
         assert validate_tarball(io.BytesIO(payload[: len(payload) - 20])) is not None
+
+    def test_an_archive_cut_off_between_two_entries_is_refused(self, tmp_path: Path) -> None:
+        entries = _valid_entries(tmp_path)
+        entries["state/companies/acme/notes.md"] = b"notes\n" * 100
+        raw = _tar_bytes(entries)
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+            cut = tar.getmembers()[3].offset
+        # A clean gzip around a tar that stops at an entry boundary: tarfile
+        # reports a clean end, and the required files are all there.
+        payload = gzip.compress(raw[:cut])
+        assert validate_tarball(io.BytesIO(payload)) == _DAMAGED
+
+    def test_a_backup_whose_writer_failed_partway_is_refused(self, tmp_path: Path) -> None:
+        """The real backup writer, stopped by an unreadable file, emits a valid
+        gzip with no end-of-archive marker before it raises."""
+        import sqlite3
+
+        if os.geteuid() == 0:
+            pytest.skip("root reads the unreadable file")
+        root = tmp_path / "src"
+        (root / "data").mkdir(parents=True)
+        db = root / "data" / "pipeline.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE t (id INTEGER)")
+        conn.commit()
+        conn.close()
+        (root / "data" / ".onboarding-complete").write_text("2026-05-24T00:00:00Z\n")
+        (root / "companies" / "acme").mkdir(parents=True)
+        blocked = root / "companies" / "acme" / "z-unreadable.md"
+        blocked.write_text("x")
+        blocked.chmod(0)
+        chunks: list[bytes] = []
+        try:
+            with pytest.raises(PermissionError):
+                for chunk in stream_backup_tarball(root, db):
+                    chunks.append(chunk)
+        finally:
+            blocked.chmod(0o644)
+        partial = b"".join(chunks)
+        assert gzip.decompress(partial)  # the partial download is a valid gzip
+        assert validate_tarball(io.BytesIO(partial)) == _DAMAGED
 
     def test_a_real_backup_still_validates(self, tmp_path: Path) -> None:
         import sqlite3
@@ -361,7 +487,9 @@ class TestDamagedArchives:
         assert validate_tarball(io.BytesIO(raw)) is None
 
 
-def _drive_upload(app: object, *, content_length: int | None, total_chunks: int = 1000) -> tuple[int, int]:
+def _drive_upload(
+    app: object, *, content_length: int | None, total_chunks: int = 1000, stall_after: int | None = None
+) -> tuple[int, int]:
     """Send a restore upload through the whole ASGI stack and count body reads.
 
     TestClient reads a streamed body in full before the app sees it, so it
@@ -374,6 +502,8 @@ def _drive_upload(app: object, *, content_length: int | None, total_chunks: int 
     async def receive() -> dict[str, object]:
         nonlocal chunks_read
         chunks_read += 1
+        if stall_after is not None and chunks_read > stall_after:
+            await asyncio.sleep(3600)  # the client stops sending
         if chunks_read == 1:
             # A well-formed multipart file part whose data then runs on.
             body = (
@@ -410,3 +540,58 @@ def _drive_upload(app: object, *, content_length: int | None, total_chunks: int 
     asyncio.run(app(scope, receive, send))  # type: ignore[operator]
     start = next(m for m in sent if m["type"] == "http.response.start")
     return int(start["status"]), chunks_read  # type: ignore[call-overload]
+
+
+# Scripts the scheduler or the web app launches: these must hold the lock.
+_LAUNCHED_BY_SCHEDULER_OR_WEB = (
+    "triage.py",
+    "watchdog.py",
+    "notify.py",
+    "discover_companies.py",
+    "detect_rejections.py",
+    "prep_application.py",
+    "interview_prep.py",
+    "run_speculative_research.py",
+)
+# Scripts that are not wrapped, and why.
+_NOT_WRAPPED = {
+    # Container start, before the web app and the scheduler run.
+    "init_db.py": "entrypoint, before any restore can run",
+    "render_crontab.py": "entrypoint; writes the image-internal crontab only",
+    "resolve_timezone.py": "entrypoint; reads config",
+    "read_env_value.py": "manual troubleshooting command; reads one .env value",
+    "seed_runtime_config.py": "entrypoint, before any restore can run",
+    # Run only as children of a wrapped parent, which holds the lock.
+    "find_contacts.py": "child of prep_application.py",
+    "analyze_feedback.py": "shim; run inside notify.py feedback-review",
+    "critique_review.py": "manual CLI; /tools/ renders its output within a request",
+    # Manual maintenance commands an operator runs by hand.
+    "manual_prep.py": "manual command",
+    "rescore_all.py": "manual command",
+    "backfill_company_tier.py": "manual one-off",
+    "backfill_jd.py": "manual one-off",
+    "backfill_linkedin_titles.py": "manual one-off",
+    "backfill_scored_by.py": "manual one-off",
+    "cleanup_reject_reasons.py": "manual one-off",
+    "rename_folders.py": "manual one-off",
+}
+
+
+def _main_block_is_wrapped(path: Path) -> bool:
+    """True when the script's ``if __name__ == "__main__":`` body is one
+    ``with state_job(...):`` statement."""
+    import ast
+
+    tree = ast.parse(path.read_text())
+    for node in tree.body:
+        if (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Compare)
+            and isinstance(node.test.left, ast.Name)
+            and node.test.left.id == "__name__"
+        ):
+            if len(node.body) != 1 or not isinstance(node.body[0], ast.With):
+                return False
+            item = node.body[0].items[0].context_expr
+            return isinstance(item, ast.Call) and isinstance(item.func, ast.Name) and item.func.id == "state_job"
+    return False
