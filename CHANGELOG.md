@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- A refused "Interviewing" click, made while interview prep is already running, now says so in its toast instead of reporting a normal stage change. The watchdog descriptions now list its 30-minute interview-prep reap. (#1171)
+
 ## [0.38.3] — 2026-11-29
 
 ### Security
