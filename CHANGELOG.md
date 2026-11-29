@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Until the pipeline stabilizes, 0.x releases are considered unstable. Breaking
-changes may land in minor version bumps; patch releases are bugfix-only.
+changes may land in minor version bumps; patch releases carry fixes and may carry small user-facing changes.
 
 ## [Unreleased]
 
