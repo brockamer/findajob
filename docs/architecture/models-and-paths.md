@@ -86,7 +86,7 @@ Two kinds of prompt text live in `config/roles/` subdirectories, shipped with th
 
 ## Onboarding key check
 
-`findajob.onboarding.openrouter_smoke.verify_openrouter_key` sends a 1-token completion with the model `resolve("job_scorer")` returns, the first model a scheduled run calls, so it follows the Models page. 401, 402 and 429 keep their own messages. When OpenRouter answers 400 or 404 and the body says a model cannot be used, the check says the key works but names the cause: the account's OpenRouter privacy settings blocking the model (`MSG_PRIVACY_BLOCKS_MODEL`, which points to those settings) or the model not being available (`MSG_MODEL_NOT_AVAILABLE`). Either case writes `onboarding_smoke_model_refused` (`http_code`, `model`, `excerpt`). The text names no model id.
+`findajob.onboarding.openrouter_smoke.verify_openrouter_key` sends a 1-token completion with `default_model("job_scorer")`, the scorer's shipped default (the first model a scheduled run calls), not the Models-page choice: the check tests the key with the model findajob ships. 401, 402 and 429 keep their own messages. When OpenRouter answers 400 or 404 and the body says a model cannot be used, the check says the key works but names the cause: the account's OpenRouter privacy settings blocking the model (`MSG_PRIVACY_BLOCKS_MODEL`, which points to those settings) or the model not being available (`MSG_MODEL_NOT_AVAILABLE`). Either case writes `onboarding_smoke_model_refused` (`http_code`, `model`, `excerpt`). The text names no model id.
 
 ## Pipeline plumbing
 

@@ -17,15 +17,18 @@ import urllib.error
 import urllib.request
 
 from findajob.audit import log_event
-from findajob.llm.model_resolver import default_model, resolve
+from findajob.llm.model_resolver import ModelConfigError, default_model
 from findajob.llm.openrouter import _body_says_data_policy, _body_says_model_unavailable, error_excerpt
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 SMOKE_TIMEOUT_S = 30
 
-# The check calls the model the first scheduled step will call: the job scorer,
-# as the Models page has it set (#1169).
+# The check tests the key with the model findajob ships for the first step a
+# scheduled run calls: the job scorer's default, from its role file. It ignores
+# any choice made on the Models page, so the result does not depend on a model
+# the operator picked and the "findajob uses to score jobs" messages below are
+# true (#1169, D8).
 SMOKE_ROLE = "job_scorer"
 
 # When OpenRouter accepts the key but refuses the model, one sentence per cause.
@@ -50,21 +53,17 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
         return False, "OpenRouter API key is empty."
 
     model: str | None
+    problem: Exception = ModelConfigError(f"Role '{SMOKE_ROLE}' has no model: in frontmatter.")
     try:
-        model = resolve(SMOKE_ROLE).api_id
+        model = default_model(SMOKE_ROLE)
     except Exception as exc:  # noqa: BLE001 - this function never raises
-        # The resolver could not name a model. The shipped default is the next
-        # best thing to call; when the role file has none either, there is no
-        # model to try, so report it like any other unexpected failure.
-        try:
-            model = default_model(SMOKE_ROLE)
-        except Exception:  # noqa: BLE001
-            model = None
-        if not model:
-            return False, (
-                f"Unexpected error verifying OpenRouter key: {type(exc).__name__}: {str(exc)[:200]}. "
-                "Verify the key at https://openrouter.ai/settings/keys."
-            )
+        model, problem = None, exc
+    if not model:
+        # No model to try: report it like any other unexpected failure.
+        return False, (
+            f"Unexpected error verifying OpenRouter key: {type(problem).__name__}: {str(problem)[:200]}. "
+            "Verify the key at https://openrouter.ai/settings/keys."
+        )
 
     payload = json.dumps(
         {

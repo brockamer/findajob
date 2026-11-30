@@ -168,7 +168,7 @@ def test_other_http_error_text_carries_no_account_id() -> None:
     assert "user_2Zfake123" not in text
 
 
-# ── the smoke check calls the scorer's resolved model (#1169) ─────────────────
+# ── the smoke check calls the scorer's shipped default (D8) (#1169) ─────────────────
 
 # Real OpenRouter error bodies (captured 2026-11-29).
 BODY_INVALID_ID = (
@@ -224,8 +224,8 @@ def _scorer_base(tmp_path, monkeypatch, *, role_text: str | None = None, overrid
 _SCORER_ROLE = "---\nmodel: openrouter:vendor-a/scorer-one\nlabel: Job scorer\n---\nBody.\n"
 
 
-def test_the_payload_model_is_the_resolvers_job_scorer_id() -> None:
-    from findajob.llm.model_resolver import resolve
+def test_the_payload_model_is_the_scorers_shipped_default() -> None:
+    from findajob.llm.model_resolver import default_model
 
     with patch(
         "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
@@ -233,21 +233,32 @@ def test_the_payload_model_is_the_resolvers_job_scorer_id() -> None:
     ) as urlopen:
         ok, _ = verify_openrouter_key("sk-or-v1-good")
     assert ok is True
-    assert _sent_model(urlopen) == resolve("job_scorer").api_id
+    sent = _sent_model(urlopen)
+    assert sent == default_model("job_scorer")
+    assert not sent.startswith("openrouter:")  # stripped to the bare id, as the transport does
 
 
-def test_an_override_changes_the_payload_model(tmp_path, monkeypatch, real_override_file) -> None:
-    _scorer_base(tmp_path, monkeypatch, role_text=_SCORER_ROLE)
+def test_an_override_does_not_change_the_payload_model(tmp_path, monkeypatch, real_override_file) -> None:
+    """D8: the check tests the key with the model findajob ships, whatever the operator chose."""
+    _scorer_base(
+        tmp_path,
+        monkeypatch,
+        role_text=_SCORER_ROLE,
+        overrides="overrides:\n  job_scorer: vendor-b/chosen\n",
+    )
+    from findajob.llm.model_resolver import resolve
+
+    assert resolve("job_scorer").api_id == "vendor-b/chosen"  # the override is live for real calls
     ok_body = _ok_response({"choices": [{"message": {"content": "hi"}}]})
     with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", return_value=ok_body) as urlopen:
         verify_openrouter_key("sk-or-v1-good")
     assert _sent_model(urlopen) == "vendor-a/scorer-one"
 
-    (tmp_path / "config" / "model_overrides.yaml").write_text("overrides:\n  job_scorer: vendor-b/chosen\n")
-    ok_body = _ok_response({"choices": [{"message": {"content": "hi"}}]})
-    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", return_value=ok_body) as urlopen:
-        verify_openrouter_key("sk-or-v1-good")
-    assert _sent_model(urlopen) == "vendor-b/chosen"
+
+def test_the_check_never_calls_the_resolver(monkeypatch) -> None:
+    import findajob.onboarding.openrouter_smoke as smoke
+
+    assert not hasattr(smoke, "resolve")
 
 
 def test_no_smoke_model_constant_is_left() -> None:
@@ -256,20 +267,18 @@ def test_no_smoke_model_constant_is_left() -> None:
     assert not hasattr(smoke, "SMOKE_MODEL")
 
 
-def test_a_resolver_failure_falls_back_to_the_shipped_default(tmp_path, monkeypatch) -> None:
-    from findajob.llm.model_resolver import ModelConfigError
-
-    _scorer_base(tmp_path, monkeypatch, role_text=_SCORER_ROLE)
-
+def test_a_default_model_that_raises_returns_false_without_raising(monkeypatch) -> None:
     def boom(*_a, **_k):
-        raise ModelConfigError("no usable model")
+        raise OSError("disk gone")
 
-    monkeypatch.setattr("findajob.onboarding.openrouter_smoke.resolve", boom)
-    ok_body = _ok_response({"choices": [{"message": {"content": "hi"}}]})
-    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", return_value=ok_body) as urlopen:
-        ok, _ = verify_openrouter_key("sk-or-v1-good")
-    assert ok is True
-    assert _sent_model(urlopen) == "vendor-a/scorer-one"
+    monkeypatch.setattr("findajob.onboarding.openrouter_smoke.default_model", boom)
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen") as urlopen:
+        ok, err = verify_openrouter_key("sk-or-v1-good")
+    assert ok is False
+    assert err is not None
+    assert err.startswith("Unexpected error verifying OpenRouter key:")
+    assert "https://openrouter.ai/settings/keys" in err
+    urlopen.assert_not_called()
 
 
 def test_with_no_model_at_all_it_returns_false_and_makes_no_request(tmp_path, monkeypatch) -> None:
@@ -326,7 +335,7 @@ def test_the_old_single_sentence_is_gone() -> None:
 def test_a_refused_model_is_logged_with_the_code_the_model_and_a_redacted_excerpt(
     logged, code, body, model_in_excerpt
 ) -> None:
-    from findajob.llm.model_resolver import resolve
+    from findajob.llm.model_resolver import default_model
 
     with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(code, body)):
         verify_openrouter_key("sk-or-v1-good")
@@ -334,7 +343,7 @@ def test_a_refused_model_is_logged_with_the_code_the_model_and_a_redacted_excerp
     name, fields = logged[0]
     assert name == "onboarding_smoke_model_refused"
     assert fields["http_code"] == code
-    assert fields["model"] == resolve("job_scorer").api_id
+    assert fields["model"] == default_model("job_scorer")
     assert fields["excerpt"] == error_excerpt(body)
     assert ("no-such-model-1169" in fields["excerpt"]) is model_in_excerpt
     assert "user_id" not in fields["excerpt"]
