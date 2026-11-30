@@ -2,7 +2,7 @@
 """Daily triage pipeline — entry-point shim.
 
 Logic lives in `findajob.triage.orchestrator`. This script:
-1. Installs the SIGTERM handler (so systemd timeouts log a termination event)
+1. Installs the SIGTERM handler (so a triage timeout logs a termination event)
 2. Parses CLI flags
 3. Calls `orchestrator.main(...)` and converts any unhandled exception into
    a `pipeline_crash` log event before re-raising.

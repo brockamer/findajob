@@ -269,7 +269,8 @@ def cmd_health_check() -> None:
     triage_events = [e for e in events if e.get("event") == "pipeline_complete"]
     triage_ok = bool(triage_events)
 
-    # Check if triage was terminated (SIGTERM from systemd timeout or manual stop)
+    # Check if triage was terminated (SIGTERM from the `timeout` wrapper in
+    # ops/scheduled-jobs.yaml, or a manual stop)
     triage_terminated = [e for e in events if e.get("event") == "pipeline_terminated"]
 
     # Check watchdog ran
@@ -281,14 +282,11 @@ def cmd_health_check() -> None:
         e for e in events if any(k in e for k in ("error", "exception", "failed")) or "error" in e.get("event", "")
     ]
 
-    # score=None events
-    null_score = [e for e in events if e.get("score") is None and "job_scored" in e.get("event", "")]
-
     issues: list[str] = []
     if triage_terminated:
         issues.append(
-            "ERROR: triage was terminated (SIGTERM) — likely systemd timeout. "
-            "Check TimeoutStartSec on findajob-triage.service."
+            "ERROR: triage was terminated (SIGTERM) — likely the triage timeout. "
+            "Raise FINDAJOB_TRIAGE_TIMEOUT (seconds, default 7200) in the stack .env."
         )
         for e in triage_terminated[:2]:
             issues.append(f"  • {e.get('ts', '?')}: {e.get('note', '?')}")
@@ -300,8 +298,6 @@ def cmd_health_check() -> None:
         issues.append(f"ERRORS: {len(error_events)} error events in log")
         for e in error_events[:3]:
             issues.append(f"  • [{e.get('event', '?')}] {e.get('error', e.get('reason', e.get('note', '')))}")
-    if null_score:
-        issues.append(f"INFO: {len(null_score)} jobs scored None (likely LLM timeout)")
 
     # ── Dead feed detection ─────────────────────────────────────────────
     # Warn if a source returned 0 jobs across ALL runs in the 25h window but
