@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from findajob.llm import model_resolver as mr
 from findajob.llm.model_resolver import (
@@ -344,6 +345,158 @@ def test_set_override_none_clears_that_role_only(cfg: Path) -> None:
     set_override("beta", None, config_dir=cfg)
     assert (cfg / "model_overrides.yaml").exists()
     assert load_overrides(config_dir=cfg) == {}
+
+
+# ── free mode (#1355) ────────────────────────────────────────────────────
+
+
+def test_free_mode_on_returns_the_free_id_even_with_an_override(free_mode_on: Path, real_override_file) -> None:
+    write_overrides({"alpha": "vendor-c/mine"}, config_dir=free_mode_on)
+    r = resolve("alpha", config_dir=free_mode_on)
+    assert (r.api_id, r.source) == ("vendorx/model-a:free", "free_mode")
+    assert r.log_id == "openrouter:vendorx/model-a:free"
+
+
+def test_free_mode_on_a_role_not_in_the_list_uses_override_else_default(free_mode_on: Path, real_override_file) -> None:
+    assert (resolve("beta", config_dir=free_mode_on).api_id, resolve("beta", config_dir=free_mode_on).source) == (
+        "vendorx/paid-model",
+        "default",
+    )
+    write_overrides({"beta": "vendor-c/mine"}, config_dir=free_mode_on)
+    r = resolve("beta", config_dir=free_mode_on)
+    assert (r.api_id, r.source) == ("vendor-c/mine", "override")
+
+
+def test_free_mode_off_leaves_overrides_and_defaults_unchanged(free_mode_on: Path, real_override_file) -> None:
+    mr.set_free_mode(False, config_dir=free_mode_on)
+    assert (resolve("alpha", config_dir=free_mode_on).api_id, resolve("alpha", config_dir=free_mode_on).source) == (
+        "vendorx/paid-model",
+        "default",
+    )
+    write_overrides({"alpha": "vendor-c/mine"}, config_dir=free_mode_on)
+    r = resolve("alpha", config_dir=free_mode_on)
+    assert (r.api_id, r.source) == ("vendor-c/mine", "override")
+
+
+def test_free_mode_off_never_reads_the_free_list(free_mode_on: Path, events, monkeypatch) -> None:
+    mr.set_free_mode(False, config_dir=free_mode_on)
+    (free_mode_on / mr.FREE_MODELS_FILENAME).unlink()
+    calls: list[object] = []
+    monkeypatch.setattr(mr, "load_free_models", lambda **kw: calls.append(kw) or {})
+    resolve("alpha", config_dir=free_mode_on)
+    resolve("alpha", roles_dir=free_mode_on / "roles")
+    assert calls == []
+    assert [name for name, _ in events] == []
+
+
+def test_free_mode_on_with_a_missing_list_reports_it_and_falls_back(free_mode_on: Path, events) -> None:
+    (free_mode_on / mr.FREE_MODELS_FILENAME).unlink()
+    r = resolve("alpha", config_dir=free_mode_on)
+    assert (r.api_id, r.source) == ("vendorx/paid-model", "default")
+    assert [name for name, _ in events] == ["free_models_unreadable"]
+
+
+def test_free_mode_does_not_apply_to_a_direct_provider_role(free_mode_on: Path) -> None:
+    (free_mode_on / "roles" / "direct.md").write_text("---\nmodel: gemini:some-model\n---\nBODY\n")
+    (free_mode_on / mr.FREE_MODELS_FILENAME).write_text(
+        "free_models:\n  direct: vendorx/model-d:free\n", encoding="utf-8"
+    )
+    r = resolve("direct", config_dir=free_mode_on)
+    assert (r.api_id, r.source) == ("gemini:some-model", "default")
+
+
+def test_free_mode_applies_through_a_roles_dir_named_roles(free_mode_on: Path) -> None:
+    r = resolve("alpha", roles_dir=free_mode_on / "roles")
+    assert (r.api_id, r.source) == ("vendorx/model-a:free", "free_mode")
+
+
+def test_a_roles_dir_not_named_roles_reads_no_flag(free_mode_on: Path) -> None:
+    other = free_mode_on / "other"
+    (free_mode_on / "roles").rename(other)
+    r = resolve("alpha", roles_dir=other)
+    assert (r.api_id, r.source) == ("vendorx/paid-model", "default")
+
+
+def test_toggling_free_mode_leaves_the_override_file_byte_identical(free_mode_on: Path, real_override_file) -> None:
+    write_overrides({"alpha": "vendor-c/one", "beta": "vendor-c/two"}, config_dir=free_mode_on)
+    path = free_mode_on / "model_overrides.yaml"
+    before = path.read_bytes()
+    mr.set_free_mode(True, config_dir=free_mode_on)
+    assert resolve("alpha", config_dir=free_mode_on).source == "free_mode"
+    mr.set_free_mode(False, config_dir=free_mode_on)
+    assert path.read_bytes() == before
+    r = resolve("alpha", config_dir=free_mode_on)
+    assert (r.api_id, r.source) == ("vendor-c/one", "override")
+
+
+def test_free_mode_enabled_reads_only_a_true_flag(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(mr, "FREE_MODE_FILENAME", "free_mode.yaml")
+    assert mr.free_mode_enabled(tmp_path) is False  # no file
+    for text, expected in [
+        ("enabled: true\n", True),
+        ("enabled: false\n", False),
+        ("", False),
+        ("enabled: yes please\n", False),
+        ("enabled: 'true'\n", False),
+        ("enabled: 1\n", False),
+        ("- enabled\n", False),
+    ]:
+        (tmp_path / "free_mode.yaml").write_text(text)
+        assert mr.free_mode_enabled(tmp_path) is expected, text
+
+
+@pytest.mark.parametrize("content", [b"enabled: [unclosed\n", b"\xff\xfe\x00bad", b"{{{"])
+def test_an_unreadable_flag_file_means_off(tmp_path: Path, monkeypatch, events, content: bytes) -> None:
+    monkeypatch.setattr(mr, "FREE_MODE_FILENAME", "free_mode.yaml")
+    (tmp_path / "free_mode.yaml").write_bytes(content)
+    assert mr.free_mode_enabled(tmp_path) is False
+    assert [name for name, _ in events] == ["free_mode_flag_unreadable"]
+    assert mr.free_mode_enabled(tmp_path) is False
+    assert [name for name, _ in events] == ["free_mode_flag_unreadable"]  # once per file version
+
+
+def test_a_flag_path_that_is_a_directory_means_off(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(mr, "FREE_MODE_FILENAME", "free_mode.yaml")
+    (tmp_path / "free_mode.yaml").mkdir()
+    assert mr.free_mode_enabled(tmp_path) is False
+
+
+def test_set_free_mode_writes_a_0600_file_and_off_keeps_it(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(mr, "FREE_MODE_FILENAME", "free_mode.yaml")
+    path = tmp_path / "free_mode.yaml"
+    mr.set_free_mode(True, config_dir=tmp_path)
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert yaml.safe_load(path.read_text()) == {"enabled": True}
+    assert mr.free_mode_enabled(tmp_path) is True
+    mr.set_free_mode(False, config_dir=tmp_path)
+    assert path.exists()
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert yaml.safe_load(path.read_text()) == {"enabled": False}
+    assert mr.free_mode_enabled(tmp_path) is False
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_set_free_mode_failure_leaves_the_old_flag_and_no_temp(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(mr, "FREE_MODE_FILENAME", "free_mode.yaml")
+    mr.set_free_mode(True, config_dir=tmp_path)
+    with patch.object(mr.os, "replace", side_effect=OSError("boom")), pytest.raises(OSError):
+        mr.set_free_mode(False, config_dir=tmp_path)
+    assert mr.free_mode_enabled(tmp_path) is True
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_set_free_mode_runs_under_the_write_lock(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(mr, "FREE_MODE_FILENAME", "free_mode.yaml")
+    held: list[bool] = []
+    real_replace = os.replace
+
+    def _spy(src, dst):
+        held.append(mr._write_lock.locked())
+        real_replace(src, dst)
+
+    monkeypatch.setattr(mr.os, "replace", _spy)
+    mr.set_free_mode(True, config_dir=tmp_path)
+    assert held == [True]
 
 
 # ── repo hygiene (text checks, no git) ───────────────────────────────────

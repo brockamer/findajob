@@ -1,6 +1,6 @@
-"""Which model a role calls: the operator's override, else the role file's default (#1169).
+"""Which model a role calls: free mode, else the operator's override, else the role file's default (#1169, #1355).
 
-Two inputs, read fresh on every call (both files are small and nothing caches
+Three inputs, read fresh on every call (all files are small and nothing caches
 them, so a save takes effect on the next LLM call in every process):
 
 - ``config/roles/<role>.md`` — the shipped default, the frontmatter ``model:``
@@ -13,6 +13,12 @@ them, so a save takes effect on the next LLM call in every process):
 
   Keys are role names, values are bare OpenRouter ids. An empty file or
   ``overrides: {}`` means "no overrides". The file is never deleted.
+- ``config/free_mode.yaml`` — the free-mode flag (``enabled: true|false``),
+  written by :func:`set_free_mode` and never shipped in the image. While it is
+  on, a role in ``free_models.yaml`` (the vetted free ids) resolves to its free
+  id, ahead of the override. Free mode never edits ``model_overrides.yaml``:
+  the operator's choices apply again when it is turned off. A missing or
+  unreadable flag file means off.
 
 The module imports only :mod:`findajob.paths`, :mod:`findajob.audit` and
 ``yaml``, so :mod:`findajob.llm.openrouter` and :mod:`findajob.cost_tracking`
@@ -102,7 +108,7 @@ class DirectModelUnavailable(ModelConfigError):
 class ResolvedModel:
     role: str
     api_id: str  # bare OpenRouter id: what goes on the wire
-    source: Literal["override", "default"]
+    source: Literal["free_mode", "override", "default"]
 
     @property
     def log_id(self) -> str:
@@ -404,10 +410,76 @@ def resolve(role: str, *, config_dir: Path | None = None, roles_dir: Path | None
     if not raw or not _strip_prefix(raw):
         raise ModelConfigError(f"Role '{role}' has no model: in frontmatter.")
     if cfg is not None and raw.startswith(_OPENROUTER_PREFIX):
+        # Free mode first. The free list is read only while the flag is on, so a
+        # missing list does not report on every call with free mode off.
+        if free_mode_enabled(cfg):
+            free_id = load_free_models(config_dir=cfg).get(role)
+            if free_id is not None:
+                return ResolvedModel(role=role, api_id=free_id, source="free_mode")
         chosen = _load(cfg).get(role)
         if chosen is not None:
             return ResolvedModel(role=role, api_id=chosen, source="override")
     return ResolvedModel(role=role, api_id=_strip_prefix(raw), source="default")
+
+
+# ── the free-mode flag (#1355) ───────────────────────────────────────────
+
+_FREE_MODE_HEADER = (
+    "# Written by the Models settings page. Do not edit by hand.\n"
+    "# While enabled is true, a role with a vetted free model calls that model.\n"
+    "# model_overrides.yaml is not changed by free mode.\n"
+)
+
+
+def free_mode_path(config_dir: Path | None = None) -> Path:
+    return (config_dir if config_dir is not None else default_config_dir()) / FREE_MODE_FILENAME
+
+
+def free_mode_enabled(config_dir: Path | None = None) -> bool:
+    """True only when ``config/free_mode.yaml`` holds ``enabled: true``. Never raises.
+
+    A missing file, an unreadable or non-UTF-8 one, invalid YAML, a non-mapping
+    or any other value for ``enabled`` all mean off. An unreadable file (not a
+    missing one) emits one ``free_mode_flag_unreadable`` event per file version.
+    """
+    path = free_mode_path(config_dir)
+    mtime_ns = 0
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except Exception as exc:  # noqa: BLE001 - OSError, UnicodeDecodeError, PyYAML's YAMLError/ValueError/RecursionError
+        _report_once("free_mode_flag_unreadable", path, mtime_ns, error=type(exc).__name__)
+        return False
+    return isinstance(data, dict) and data.get("enabled") is True
+
+
+def set_free_mode(enabled: bool, *, config_dir: Path) -> None:
+    """Write ``enabled: <bool>`` to ``config/free_mode.yaml`` (atomic, mode ``0600``).
+
+    Same write as :func:`_write_unlocked`, under the same lock: a ``.tmp`` file
+    in the same directory, ``os.replace``d over the flag, so a failure leaves
+    the old file intact. Off writes ``enabled: false``; the file is never
+    deleted. ``model_overrides.yaml`` is not touched.
+    """
+    body = _FREE_MODE_HEADER + yaml.safe_dump({"enabled": bool(enabled)}, default_flow_style=False)
+    path = free_mode_path(config_dir)
+    with _write_lock:
+        fd, tmp = tempfile.mkstemp(dir=config_dir, prefix=f"{FREE_MODE_FILENAME}.", suffix=".tmp")
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
 
 # ── the shipped list of free models (#1355) ──────────────────────────────
