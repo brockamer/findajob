@@ -14,6 +14,7 @@ from findajob.web.routes import (
     gmail_config,
     healthz,
     ingest,
+    jobs,
     landing,
     materials,
     notifications,
@@ -103,3 +104,4 @@ router.include_router(onboarding_timezone.router)
 router.include_router(docs.router)
 router.include_router(notifications.router, dependencies=_guard)
 router.include_router(ui.router, dependencies=_guard)
+router.include_router(jobs.router, dependencies=_guard)

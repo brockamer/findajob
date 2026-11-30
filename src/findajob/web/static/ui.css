@@ -706,3 +706,119 @@ button.chip:hover {
   font-size: 13px;
   color: var(--bad);
 }
+.job-head h1 {
+  margin-bottom: 4px;
+}
+.job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.learned {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.learned ul {
+  margin: 4px 0 0;
+  padding-left: 1.4em;
+}
+.story {
+  list-style: none;
+  margin: 24px 0;
+  padding: 0 0 0 20px;
+  border-left: 2px solid var(--line-strong);
+}
+.story-step {
+  position: relative;
+  padding: 0 0 20px 16px;
+}
+.story-step::before {
+  content: "";
+  position: absolute;
+  left: -27px;
+  top: 6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+}
+.story-step[aria-current="step"]::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.story-step h2 {
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+.story-step p {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.doc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.doc-row .doc-name {
+  font-weight: 600;
+  min-width: 140px;
+}
+.doc-row details {
+  flex: 1 1 100%;
+  order: 3;
+}
+.posting {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font);
+  line-height: 1.6;
+  max-height: 480px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.details,
+.notes {
+  margin: 0 0 16px;
+}
+.details h2,
+.notes h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.details dt {
+  color: var(--ink-3);
+}
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.details dd ul,
+.notes ul {
+  margin: 4px 0 0;
+  padding-left: 1.4em;
+}
+.note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 8px;
+}
+@media (max-width: 560px) {
+  .details dl {
+    grid-template-columns: 1fr;
+  }
+}

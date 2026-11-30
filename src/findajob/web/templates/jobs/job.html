@@ -1,0 +1,81 @@
+{#
+  The job page (#1400): the job's story as steps, with its posting, details and notes.
+  Context: fp, title, where, status (label, tone), score, posting_url, steps, learned,
+  pay, people, applied_before, found_on, notes, earlier_notes.
+  Read-only. It shows no cost figure.
+#}
+{% extends "ui/base.html" %}
+{% from "ui/_components.html" import button, pill, match_mark %}
+{% block title %}{{ title }} - findajob{% endblock %}
+{% block content %}
+<header class="job-head">
+  <h1>{{ title }}</h1>
+  <p class="muted">{{ where }}</p>
+  <p class="job-meta">
+    {{ pill(status[0], status[1]) }}
+    {% if score is not none %}{{ match_mark(score) }}{% endif %}
+  </p>
+  {% if posting_url %}
+  <p>{{ button("Open the posting", "ghost", href=posting_url, attrs={"target": "_blank", "rel": "noopener noreferrer"}) }}</p>
+  {% endif %}
+  {% include "jobs/_learned.html" %}
+</header>
+
+<ol class="story">
+  {% for step in steps %}
+  <li class="story-step"{% if step.current %} aria-current="step"{% endif %}>
+    <h2>{{ step.title }}</h2>
+    {% if step.text %}<p>{{ step.text }}</p>{% endif %}
+    {% if step.extra.posting is defined %}
+    <div class="doc-row">
+      <span class="doc-name">The posting</span>
+      {% if step.extra.posting %}
+      <details>
+        <summary>Read</summary>
+        <pre class="posting" id="posting-text">{{ step.extra.posting }}</pre>
+      </details>
+      {{ button("Copy", "ghost sm", attrs={"x-data": "", "@click": "navigator.clipboard.writeText(document.getElementById('posting-text').textContent)"}) }}
+      {% else %}
+      <span class="muted">No description saved for this job.</span>
+      {% endif %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+
+<section class="details card pad" aria-labelledby="details-h">
+  <h2 id="details-h">Details</h2>
+  <dl>
+    {% if pay %}<dt>Pay</dt><dd>{{ pay }}</dd>{% endif %}
+    {% if people %}<dt>People you know</dt><dd>{{ people }}</dd>{% endif %}
+    <dt>Applied here before</dt>
+    <dd>
+      {% if applied_before %}
+      Yes
+      <ul>
+        {% for entry in applied_before %}
+        <li><a href="{{ entry.url }}">{{ entry.title }}: {{ entry.status }}</a></li>
+        {% endfor %}
+      </ul>
+      {% else %}No{% endif %}
+    </dd>
+    <dt>Found on</dt><dd>{{ found_on }}</dd>
+  </dl>
+</section>
+
+<section class="notes card pad" aria-labelledby="notes-h">
+  <h2 id="notes-h">Notes</h2>
+  {% if notes %}<p class="note-text">{{ notes }}</p>{% else %}<p class="muted">No notes yet.</p>{% endif %}
+  {% if earlier_notes %}
+  <details>
+    <summary>Earlier versions</summary>
+    <ul>
+      {% for day, text in earlier_notes %}
+      <li>{{ day }} {{ text }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% endblock %}
