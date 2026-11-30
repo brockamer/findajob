@@ -133,6 +133,8 @@ its history, and `shadow_pass_failed` when it fails.
 
 The read-only `/board/score-check/` page compares interview rates across score bands for decided applications, using `findajob.outcomes` (#1339). The same reader (`findajob.calibration`) also bands `llm_relevance_score` and the frozen would-score as measurement data for #1331 and the switch-on check; that data is never shown on the board.
 
+The #1331 harness (`findajob.evals`) runs the scorer with and without the hint on made-up data and replays the shadow code over both. The results are in `docs/evals.md`.
+
 ---
 
 ## Prep Workflow
@@ -391,7 +393,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | JSON output validation | `jsonschema` validates every LLM scoring response. Malformed output → manual_review, not a crash. |
 | Web materials viewer (not Drive) | Prep folders are served locally via uvicorn/FastAPI — no cloud sync dependency. Markdown rendered inline; `.docx` offered as download. |
 | Web POST handlers are the sole write surface | Every handler in `findajob.web.routes.board_actions` calls straight into `findajob.actions` and responds in the same request — no poll cycle, no mirror table, single source of truth in SQLite. |
-| Learning loop runs in shadow first | The scorer's prompt keeps its live rejection-history hint, unchanged. Alongside it, a deterministic pass (`findajob.scoring_loop`, code, not prompt) records what the score would be if the operator's reject reasons were applied, and never changes `relevance_score`. There is no mode that applies it. Switching it on needs the #1331 results, a review of the stored shadow evidence and the operator's decision. The user sees only plain sentences about turned-down jobs, never scores. |
+| Learning loop runs in shadow first | The scorer's prompt keeps its live rejection-history hint, unchanged. Alongside it, a deterministic pass (`findajob.scoring_loop`, code, not prompt) records what the score would be if the operator's reject reasons were applied, and never changes `relevance_score`. There is no mode that applies it. Switching it on needs the #1331 results (`docs/evals.md`), a review of the stored shadow evidence and the operator's decision. The user sees only plain sentences about turned-down jobs, never scores. |
 | `abbrev_title()` in folder names | Same-day preps for the same company would overwrite each other without title disambiguation. HHMMSS suffix prevents same-title same-day overwrites. |
 | One instance per person (not tenancy inside one instance) | An instance holds one person's materials and one set of keys in its own `state/` directory. Running findajob for several people means one instance each (Decision 37(c) in [`roadmap.md`](roadmap.md)). Keeping each instance's keys separate is the operator's job; the code does not enforce it. Who controls what, and what leaves the host: [`operations/data-handling.md`](operations/data-handling.md). |
 

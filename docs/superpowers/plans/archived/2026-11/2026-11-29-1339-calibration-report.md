@@ -1,6 +1,6 @@
 # Plan: a calibration report — do higher scores lead to interviews? (#1339)
 
-**Spec:** [`docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md` §5.4 and §11.4](../specs/2026-11-29-1337-scorer-learning-loop.md). **Issue:** #1339. **Related:** #1331 (the M2 harness, which imports the pure helper and its params), #1338 (`job_outcomes`, already merged).
+**Spec:** [`docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md` §5.4 and §11.4](../../../specs/2026-11-29-1337-scorer-learning-loop.md). **Issue:** #1339. **Related:** #1331 (the M2 harness, which imports the pure helper and its params), #1338 (`job_outcomes`, already merged).
 
 ## Decisions made in planning (send to the foreman)
 

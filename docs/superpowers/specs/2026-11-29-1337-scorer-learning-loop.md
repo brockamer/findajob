@@ -350,6 +350,16 @@ Cost:
 - The actual figure is the sum of `CompletionResult.cost_usd`.
 - Only a scratch database is written, never an instance's `cost_log`.
 
+**Built (#1331).**
+
+- **Package and command:** `findajob.evals` (`stats`, `made_up_data`, `learning_loop`, `report`), run by `scripts/eval_learning_loop.py`. It prints an estimate and calls the AI only with `--run --max-usd`.
+- **Tracked data:** `evals/learning_loop/` holds 190 families of 8 jobs, 157 test families and 33 tune families, and a scripted history whose `now` is fixed at `2026-11-01T00:00:00+00:00`.
+- **Verdicts:** a family-level paired test, and a random-lowering control that a code arm must also pass to count as better (decisions (o) and (p)).
+- **Scratch database:** arm 2's hint is rendered through a scratch `feedback_log`, which departs from §3.2's "without touching a database" (decision (q)).
+- **Third pass:** `--repeat-arm1` scores arm 1 again to measure run-to-run movement, so a run that uses it makes three LLM passes, not two (decision (r)).
+- **Cost cap:** `--run` needs `--max-usd`, and a new call starts only while the spend, the calls in flight and the new call stay within it. The instance spend ceiling does not apply.
+- **Records:** the sample-size check is `docs/superpowers/experiments/2026-11-30-1331-eval-power.md`; a published run writes the dated results page, `docs/evals.md`.
+
 ### 5.3 What #1338 adds
 
 - **Built; see §11.** **Outcome records in `FeedbackHistory`:** `(job_id, title, company, kind ∈ {interview, offer, employer_rejection}, at)`.
@@ -440,7 +450,7 @@ Banding the would-score next to the live score is in-instance evidence for the s
 |---|---|
 | #1338 | Outcome records; `findajob.outcomes.job_outcomes`; outcome evidence in shadow; the AGENTS.md bullet on how outcomes reach the scorer. |
 | #1339 | `calibration_bands` and the web report over `llm_relevance_score`, `relevance_score` and the shadow would-score, with a sample-size floor per band. Built. |
-| #1331 | The made-up set, labels, scripted history and realistic corpus; one command for arms 1 to 3 plus the derived arm; the dated results page. |
+| #1331 | The made-up set, labels, scripted history and realistic corpus; one command for arms 1 to 3 plus the derived arm; the dated results page. Built. |
 
 ## 8. Decisions and open questions
 
@@ -459,11 +469,11 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 ### 8.2 Open
 
-1. **Are the constants right?** θ, the half-life, k, the thresholds and the caps are untested until #1331 runs.
-2. **Should a would-score below the Tier 1 floor stay possible at switch-on?**
-3. **Does the operator need a `level` scope?** Reasons such as "Too Senior" stay `none` until one exists.
-4. **Is containment too strict?** It misses reworded titles. Shadow evidence will show how often.
-5. **Should switch-on keep the hint and stack code on top, or drop the hint?** The derived arm (§5.2) informs this.
+1. **Are the constants right?** θ, the half-life, k, the thresholds and the caps are untested until #1331 runs. Measured once on made-up data with the shipped `LoopParams` (see `docs/evals.md`); not tuned. The tune split is held out.
+2. **Should a would-score below the Tier 1 floor stay possible at switch-on?** Not addressed by #1331.
+3. **Does the operator need a `level` scope?** Reasons such as "Too Senior" stay `none` until one exists. Not addressed by #1331.
+4. **Is containment too strict?** It misses reworded titles. Shadow evidence will show how often. On the made-up data the trial matched no history for 50 of the 128 role-pattern test jobs (status `no_match`), where half of the history titles are deliberately reworded (2026-11-30 run).
+5. **Should switch-on keep the hint and stack code on top, or drop the hint?** The derived arm (§5.2) informs this. On the made-up data, hint plus code showed no clear difference from today's hint alone (+36 jobs scored right, below the verdict bar); the derived arm counts the history twice, so this is a hint, not a fair comparison (2026-11-30 run).
 
 ## 9. Documentation impact
 
@@ -550,6 +560,11 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - (l) `_latest_per_key` carries the max `(weight, level)` among a key's advance acts onto the winning advance.
 - (m) The applied date for a job with no outcome (#1339) is the first `→applied` stage row, replayed in `(changed_at, id)` order. A row into any other pre-interview stage clears it, whatever the old stage was, so a re-apply after a withdrawal, a rejection or a Regenerate dates from the re-apply. A restore straight back into `applied` (for example `not_selected→applied`) never re-dates.
 - (n) The trend test (#1339) gives weights 0..m-1 over the readable bands only, so a too-small middle band leaves no gap. The published error rates hold for this rule only; the "30 decided" and "5 interviews" gates are summed over all four bands.
+- (o) The paired test (#1331) is a sign test on family totals, a McNemar test adjusted for groups. Templated jobs from one family score alike, so the family is the unit: per family `d_f` is the change in right answers, and `z = Σ d_f / √Σ d_f²` over families with `d_f ≠ 0`. "Better" needs z ≥ 1.96, "worse" z ≤ −1.96, and fewer than 10 differing families gives "not enough".
+- (p) A code arm counts as better only when it also beats a random-lowering control (#1331). The jobs it moved below 7 must be poorer fits than the base's 7-and-8 pool, at z ≥ 2.58 one-sided. Without the control, blind lowering of a poor-heavy pool is called better in about 10% of trials.
+- (q) Arm 2's hint is rendered through a scratch `feedback_log` (#1331), so it reuses the hint's own exclusions. This departs from §3.2's "without touching a database". The block shows at most six titles per reason, so a golden test pins it and the page says the AI saw only part of the history.
+- (r) `--repeat-arm1` is an optional third LLM pass (#1331), arm 1 scored again, which measures how far scores move between two runs of one prompt. It departs from "two LLM passes" when used. The probe always uses it, and without it the page says the movement was not measured.
+- (s) The history's `now` is fixed at `2026-11-01T00:00:00+00:00` and stored in `history.json` (#1331). Arm 3 and the derived arm never read the wall clock, so a replay gives the same answer on any day.
 
 ## 11. Outcomes (#1338)
 
@@ -679,5 +694,5 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - §3.5 closing line: `LOOP_VERSION` is now `"outcome-v1"`.
 - §4.3: the neighbour `outcome` field.
 - §5.3: "built; see §11".
-- Decisions made during implementation: items (h) to (l), added when #1338 was built; items (m) and (n), added when #1339 was built.
+- Decisions made during implementation: items (h) to (l), added when #1338 was built; items (m) and (n), added when #1339 was built; items (o) to (s), added when #1331 was built.
 
