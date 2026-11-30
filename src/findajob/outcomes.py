@@ -8,9 +8,10 @@ so it never reaches ``feedback_log``.
 
 ``job_outcomes`` replays each job's ``stage`` audit rows in ``(changed_at, id)``
 order and returns what still stands once the operator's reversals are applied
-(spec section 11.4, rules 9 to 15 of the #1337 spec). ``changed_by`` is ignored
-for employer rejections: every writer of ``not_selected`` is a route an operator
-clicks, and the rejection detector only writes ``rejection_suggestions``.
+(spec section 11.4, rules 9 to 15 of the #1337 spec). ``changed_by`` is never
+read: an undo is told by its target stage, not by who wrote it, and every writer
+of ``not_selected`` is a route an operator clicks (the rejection detector only
+writes ``rejection_suggestions``).
 
 This is the lower layer: it imports only ``findajob.timeutil``.
 """
@@ -27,6 +28,7 @@ from findajob.timeutil import parse_utc
 
 __all__ = [
     "PRE_INTERVIEW",
+    "UNDO_TARGETS",
     "REAL_JOB_SQL",
     "OutcomeRecord",
     "job_outcomes",
@@ -36,8 +38,7 @@ __all__ = [
 # and no duplicate. The shadow loop's other history reads share it.
 REAL_JOB_SQL = "j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL)"
 
-# Stages a job holds before an interview. Moving out of interview into one of
-# them is an operator's undo, not the employer's act.
+# Stages a job holds before an interview.
 PRE_INTERVIEW = frozenset(
     {
         "discovered",
@@ -51,11 +52,17 @@ PRE_INTERVIEW = frozenset(
     }
 )
 
+# Where Undo Interview or an offer correction may land (spec 11.4 rules 9 and 11).
+# ``prep_in_progress`` is left out: Materials Regenerate claims a job from any
+# stage, so ``interview -> prep_in_progress`` rebuilds the materials and undoes
+# nothing.
+UNDO_TARGETS = PRE_INTERVIEW - {"prep_in_progress"}
+
 _OUTCOME_STAGES_SQL = "'interview', 'offer', 'not_selected'"
 
 _OUTCOMES_SQL = f"""
     SELECT j.id, j.title, j.company, j.stage,
-           a.old_value, a.new_value, a.changed_at, a.changed_by
+           a.old_value, a.new_value, a.changed_at
     FROM jobs j
     LEFT JOIN audit_log a ON a.job_id = j.id AND a.field_changed = 'stage'
     WHERE {REAL_JOB_SQL}
@@ -100,23 +107,25 @@ class _State:
         self.reject_at: datetime | None = None
         self.reject_after = False
 
-    def apply(self, old: str | None, new: str | None, changed_by: str | None, at: datetime | None) -> None:
+    def apply(self, old: str | None, new: str | None, at: datetime | None) -> None:
         old = old or ""
         new = new or ""
-        # Rule 9: an un-interview cancels the interview and is never an entry.
-        # ``un_interview_job`` writes changed_by='user'; no forward transition
-        # out of interview does.
-        if old == "interview" and (changed_by == "user" or new in PRE_INTERVIEW):
+        # Rule 9: leaving interview for a pre-interview stage cancels the
+        # interview. ``changed_by`` is not read: after a restore or an offer
+        # correction, Undo Interview lands on withdrawn, not_selected or offer,
+        # and that reverses the restore, not the employer's interview. The
+        # row's ``new`` side still goes through the rules below.
+        if old == "interview" and new in UNDO_TARGETS:
             self.interview = False
             self.interview_at = None
-            return
         # Rule 10: leaving not_selected cancels the standing employer rejection.
         if old == "not_selected":
             self.reject = False
             self.reject_at = None
             self.reject_after = False
         # Rule 11: an offer taken back to interview or earlier is cancelled.
-        if old == "offer" and (new in PRE_INTERVIEW or new == "interview"):
+        # ``offer -> prep_in_progress`` (Regenerate) cancels nothing.
+        if old == "offer" and (new in UNDO_TARGETS or new == "interview"):
             self.offer = False
             self.offer_at = None
         # Rule 12: an entry sets its outcome only when none stands, so a restore
@@ -139,10 +148,10 @@ class _State:
 
 def _records_for(job_id: str, title: str, company: str, stage: str, rows: list[tuple[Any, ...]]) -> list[OutcomeRecord]:
     state = _State()
-    for _id, _title, _company, _stage, old, new, changed_at, changed_by in rows:
+    for _id, _title, _company, _stage, old, new, changed_at in rows:
         if old is None and new is None and changed_at is None:
             continue  # the LEFT JOIN's empty side: a job with no stage audit rows
-        state.apply(old, new, changed_by, parse_utc(changed_at))
+        state.apply(old, new, parse_utc(changed_at))
     # Rule 14: a stage with no audit history behind it still counts, undated.
     if stage == "interview" and not state.interview:
         state.interview = True

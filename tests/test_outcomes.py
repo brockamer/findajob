@@ -15,6 +15,7 @@ from findajob import audit
 from findajob.onboarding import mark_complete
 from findajob.outcomes import OutcomeRecord, job_outcomes
 from findajob.scoring_loop import LoopParams, load_history, run_shadow_pass
+from findajob.timeutil import parse_utc
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
 
@@ -100,26 +101,60 @@ def test_rejection_before_interview(conn):
     assert _triples(conn) == [("employer_rejection", _d(4), False)]
 
 
-def test_restore_into_interview_does_not_redate_and_buggy_un_interview_leaves_nothing(conn):
+def test_restore_into_interview_does_not_redate_and_undo_after_restore_keeps_interview(conn):
     _job(conn, "j1", "interview")
     _stage(conn, "j1", "applied", "interview", _ts(1))
     _stage(conn, "j1", "interview", "not_selected", _ts(2))
     _stage(conn, "j1", "not_selected", "interview", _ts(3), by="user")
     # After the restore alone: the interview keeps its first date, no rejection stands.
     assert _triples(conn) == [("interview", _d(1), False)]
-    # The un-interview restores the latest old_value, which is not_selected (existing bug):
-    # the row reads interview -> not_selected by 'user'. It is an un-interview, not a rejection.
+    # Undo Interview restores the latest old_value, which is not_selected: the row reads
+    # interview -> not_selected by 'user'. It reverses the restore and not the employer's
+    # interview, so the interview stands and the rejection is recorded again (rules 9, 13).
     _stage(conn, "j1", "interview", "not_selected", _ts(4), by="user")
     conn.execute("UPDATE jobs SET stage='not_selected' WHERE id='j1'")
     conn.commit()
-    assert _triples(conn) == [("employer_rejection", None, False)]
+    assert _triples(conn) == [("employer_rejection", _d(4), True), ("interview", _d(1), False)]
 
 
 def test_offer_correction_back_to_interview(conn):
     _job(conn, "j1", "interview")
     _stage(conn, "j1", "applied", "offer", _ts(1))
-    _stage(conn, "j1", "offer", "interview", _ts(2), by="user")
+    _stage(conn, "j1", "offer", "interview", _ts(2), by="system")  # what /interview writes
     assert _triples(conn) == [("interview", _d(2), False)]
+
+
+def test_un_interview_is_decided_by_the_target_stage_not_changed_by(conn):
+    # Same transition, either changed_by: an undo into a pre-interview stage cancels.
+    for jid, by in (("u1", "user"), ("u2", "system")):
+        _job(conn, jid, "applied")
+        _stage(conn, jid, "applied", "interview", _ts(1))
+        _stage(conn, jid, "interview", "applied", _ts(2), by=by)
+        assert _triples(conn, jid) == []
+
+
+def test_interview_to_prep_in_progress_cancels_nothing(conn):
+    # Materials Regenerate claims a job from any stage; it is a rebuild, not an undo.
+    _job(conn, "j1", "prep_in_progress")
+    _stage(conn, "j1", "applied", "interview", _ts(1))
+    _stage(conn, "j1", "interview", "prep_in_progress", _ts(2), by="system")
+    assert _triples(conn) == [("interview", _d(1), False)]
+
+
+def test_offer_to_prep_in_progress_cancels_nothing(conn):
+    _job(conn, "j1", "prep_in_progress")
+    _stage(conn, "j1", "applied", "offer", _ts(1))
+    _stage(conn, "j1", "offer", "prep_in_progress", _ts(2), by="system")
+    assert _triples(conn) == [("offer", _d(1), False)]
+
+
+def test_undo_interview_back_to_offer_reenters_the_offer(conn):
+    _job(conn, "j1", "offer")
+    _stage(conn, "j1", "applied", "interview", _ts(1))
+    _stage(conn, "j1", "interview", "offer", _ts(2))
+    _stage(conn, "j1", "offer", "interview", _ts(3))
+    _stage(conn, "j1", "interview", "offer", _ts(4), by="user")
+    assert _triples(conn) == [("interview", _d(1), False), ("offer", _d(4), False)]
 
 
 def test_offer_stands(conn):
@@ -168,7 +203,7 @@ def test_synthetic_and_dupe_jobs_are_never_read(conn):
 def test_sorted_one_record_per_kind(conn):
     _job(conn, "b", "not_selected", title="Gadget Analyst", company="Globex")
     _stage(conn, "b", "applied", "offer", _ts(1))
-    _stage(conn, "b", "offer", "interview", _ts(2), by="user")
+    _stage(conn, "b", "offer", "interview", _ts(2), by="system")
     _stage(conn, "b", "interview", "offer", _ts(3))
     _stage(conn, "b", "offer", "not_selected", _ts(4))
     _job(conn, "a", "interview")
@@ -209,7 +244,7 @@ def test_archive_reattribute_rejection_after_withdrawn(conn):
 def test_un_not_selected_cancels_rejection(conn):
     _job(conn, "j1", "applied")
     _stage(conn, "j1", "applied", "not_selected", _ts(1))
-    _stage(conn, "j1", "not_selected", "applied", _ts(2))
+    _stage(conn, "j1", "not_selected", "applied", _ts(2), by="user")  # what un_not_selected_job writes
     assert _triples(conn) == []
 
 
@@ -299,6 +334,77 @@ def test_route_not_selected_after_interview_then_undone(client):
     assert _outcomes(client) == [("id_w", "interview", False)]
 
 
+def _at(client, jid, kind):
+    c = sqlite3.connect(client._db_path)
+    try:
+        return [r.at for r in job_outcomes(c) if r.job_id == jid and r.kind == kind][0]
+    finally:
+        c.close()
+
+
+def _first_row_at(client, jid, new_value):
+    c = sqlite3.connect(client._db_path)
+    try:
+        ts = c.execute(
+            "SELECT changed_at FROM audit_log WHERE job_id=? AND field_changed='stage' AND new_value=? "
+            "ORDER BY changed_at, id LIMIT 1",
+            (jid, new_value),
+        ).fetchone()[0]
+    finally:
+        c.close()
+    return parse_utc(ts)
+
+
+def test_route_undo_interview_after_un_withdraw_keeps_the_interview(client):
+    _post(client, "/board/jobs/fp_w/interview")
+    _post(client, "/board/jobs/fp_w/withdraw")
+    _post(client, "/board/jobs/fp_w/un-withdraw")
+    _post(client, "/board/jobs/fp_w/un-interview")  # restores withdrawn: reverses the restore
+    assert _outcomes(client) == [("id_w", "interview", False)]
+    assert _at(client, "id_w", "interview") == _first_row_at(client, "id_w", "interview")
+
+
+def test_route_undo_interview_after_misclick_from_offer_reenters_the_offer(client):
+    _post(client, "/board/jobs/fp_w/interview")
+    _post(client, "/board/jobs/fp_w/offer")
+    _post(client, "/board/jobs/fp_w/interview")  # misclick from offer: corrects the offer away
+    _post(client, "/board/jobs/fp_w/un-interview")  # restores offer
+    assert _outcomes(client) == [("id_w", "interview", False), ("id_w", "offer", False)]
+    assert _at(client, "id_w", "interview") == _first_row_at(client, "id_w", "interview")
+    offer_at = _at(client, "id_w", "offer")
+    assert offer_at is not None
+    c = sqlite3.connect(client._db_path)
+    try:
+        undo_at = c.execute(
+            "SELECT changed_at FROM audit_log WHERE job_id='id_w' AND field_changed='stage' "
+            "AND old_value='interview' AND new_value='offer' AND changed_by='user'"
+        ).fetchone()[0]
+    finally:
+        c.close()
+    assert offer_at == parse_utc(undo_at)
+
+
+def test_route_undo_interview_after_un_not_selected_records_the_rejection(client):
+    _post(client, "/board/jobs/fp_w/interview")
+    _post(client, "/board/jobs/fp_w/not-selected")
+    _post(client, "/board/jobs/fp_w/un-not-selected")
+    _post(client, "/board/jobs/fp_w/un-interview")  # restores not_selected
+    assert _outcomes(client) == [("id_w", "employer_rejection", True), ("id_w", "interview", False)]
+    assert _at(client, "id_w", "interview") == _first_row_at(client, "id_w", "interview")
+
+
+def test_route_regenerate_from_interview_keeps_the_interview(client):
+    _post(client, "/board/jobs/fp_w/interview")
+    resp = client.post("/materials/fp_w/regenerate", follow_redirects=False)
+    assert resp.status_code == 303, resp.text[:300]
+    c = sqlite3.connect(client._db_path)
+    try:
+        assert c.execute("SELECT stage FROM jobs WHERE id='id_w'").fetchone()[0] == "prep_in_progress"
+    finally:
+        c.close()
+    assert _outcomes(client) == [("id_w", "interview", False)]
+
+
 def test_route_offer_from_applied(client):
     _post(client, "/board/jobs/fp_w/offer")
     assert _outcomes(client) == [("id_w", "offer", False)]
@@ -367,11 +473,45 @@ def test_only_two_route_modules_call_handle_not_selected():
     }
 
 
+_NOT_SELECTED_JOBS_UPDATE = re.compile(r"UPDATE\s+jobs\b[^;]*not_selected", re.IGNORECASE | re.DOTALL)
+_NOT_SELECTED_AUDIT_CALL = re.compile(r"write_audit\((?:[^()]|\([^()]*\))*['\"]not_selected['\"]", re.DOTALL)
+
+
+def test_not_selected_guard_patterns_match_a_positive_and_miss_a_negative():
+    assert _NOT_SELECTED_JOBS_UPDATE.search("db.execute(\"UPDATE jobs SET stage='not_selected' WHERE id=?\")")
+    assert _NOT_SELECTED_JOBS_UPDATE.search("UPDATE jobs\n   SET stage = 'not_selected'")
+    assert not _NOT_SELECTED_JOBS_UPDATE.search("SELECT id FROM jobs WHERE stage IN ('not_selected', 'rejected')")
+    assert _NOT_SELECTED_AUDIT_CALL.search('write_audit(conn, job["id"], "stage", old, "not_selected", changed_by=x)')
+    assert _NOT_SELECTED_AUDIT_CALL.search(
+        "write_audit(\n    conn,\n    jid,\n    'stage',\n    'applied',\n    'not_selected',\n)"
+    )
+    assert not _NOT_SELECTED_AUDIT_CALL.search('write_audit(conn, jid, "stage", "applied", "rejected")')
+    assert not _NOT_SELECTED_AUDIT_CALL.search('log_event("x", stage="not_selected")')
+
+
 def test_rejection_detector_never_writes_not_selected_to_jobs():
-    pattern = re.compile(r"UPDATE\s+jobs\b[^;]*not_selected", re.IGNORECASE | re.DOTALL)
-    for path in (_REPO / "src" / "findajob" / "rejection_detector").rglob("*.py"):
+    paths = [
+        *(_REPO / "src" / "findajob" / "rejection_detector").rglob("*.py"),
+        _REPO / "scripts" / "detect_rejections.py",
+    ]
+    assert len(paths) > 1
+    for path in paths:
         text = path.read_text(encoding="utf-8")
-        assert not pattern.search(text), path.name
+        assert not _NOT_SELECTED_JOBS_UPDATE.search(text), path.name
+
+
+def test_only_actions_writes_a_not_selected_audit_row():
+    """``write_audit(... 'not_selected' ...)`` lives in ``findajob.actions`` only, so a new
+    writer of an employer rejection cannot bypass the routes' judgement."""
+    offenders = []
+    for root in ("src", "scripts"):
+        for path in (_REPO / root).rglob("*.py"):
+            rel = path.relative_to(_REPO).as_posix()
+            if rel == "src/findajob/actions.py":
+                continue
+            if _NOT_SELECTED_AUDIT_CALL.search(path.read_text(encoding="utf-8")):
+                offenders.append(rel)
+    assert offenders == []
 
 
 # --- the acceptance test: an outcome changes a result through the real routes (Task 6) ----------
