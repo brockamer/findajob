@@ -6,7 +6,7 @@ Everything in this folder is made up: the candidate, the companies, the cities a
 - `jobs.jsonl` holds the 1,520 scored jobs (190 families of 8) with their labels, split and drawn outcomes. The titles vary within a family (over 500 distinct strings), while the history is stated against each family's base title. Generated.
 - `history.json` holds the separate scripted history of rejections, advances and outcomes, with a fixed `now`. Generated.
 - `base/` is the fixture profile and config the harness copies into a scratch base. It has no spend ceiling and no secrets.
-- `hint_block.txt`, once it exists, is the rendered feedback hint the harness gives the AI in one of its passes.
+- `hint_block.txt` is the rendered feedback hint the harness gives the AI in one of its passes, built from the scripted history. Generated; `--check` covers it.
 
 To regenerate, run `python -m findajob.evals.made_up_data` from a checkout, then `python -m findajob.evals.made_up_data --check`. The check exits 0 only when the tracked files match `templates.yaml`.
 

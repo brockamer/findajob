@@ -22,6 +22,7 @@ import hashlib
 import json
 import random
 import re
+import sqlite3
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -35,6 +36,8 @@ import yaml
 from findajob import profile
 from findajob.cleaning import clean_title
 from findajob.config_loader import _DEFAULT_SCORER_SCOPE
+from findajob.db import migrate
+from findajob.evals import learning_loop
 from findajob.outcomes import OutcomeRecord
 from findajob.paths import IMAGE_ROOT
 from findajob.scoring_loop import AdvanceRecord, FeedbackHistory, RejectRecord, shadow_adjustment
@@ -578,6 +581,17 @@ def _parse_dt(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value is not None else None
 
 
+def hint_text(history: ScriptedHistory) -> str:
+    """Today's feedback hint for the scripted history, built on an in-memory database."""
+    conn = sqlite3.connect(":memory:")
+    try:
+        migrate.apply_pending(conn)
+        learning_loop.seed_feedback_log(conn, history)
+        return learning_loop.hint_block(conn)
+    finally:
+        conn.close()
+
+
 def load_data(src_dir: Path | None = None) -> MadeUpData:
     """Load the tracked jobs, history and fixture profile."""
     src = src_dir if src_dir is not None else data_dir()
@@ -697,13 +711,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     jobs, history = generate(yaml.safe_load(templates_path.read_text(encoding="utf-8")))
     if not args.check:
         write_data(jobs, history, src)
-        print(f"wrote {len(jobs)} jobs and {len(history.titles)} history jobs to {src}")
+        (src / _HINT_FILE).write_text(hint_text(history), encoding="utf-8")
+        print(f"wrote {len(jobs)} jobs, {len(history.titles)} history jobs and the hint block to {src}")
         return 0
     with tempfile.TemporaryDirectory() as tmp:
         write_data(jobs, history, Path(tmp))
+        (Path(tmp) / _HINT_FILE).write_text(hint_text(history), encoding="utf-8")
         stale = [
             name
-            for name in (_JOBS_FILE, _HISTORY_FILE)
+            for name in (_JOBS_FILE, _HISTORY_FILE, _HINT_FILE)
             if not (src / name).is_file() or (src / name).read_bytes() != (Path(tmp) / name).read_bytes()
         ]
     if stale:

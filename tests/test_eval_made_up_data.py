@@ -97,6 +97,17 @@ def test_check_flags_a_stale_file(templates: dict, tmp_path: Path, monkeypatch: 
     assert m.main(["--check"]) == 1
 
 
+def test_check_covers_the_hint_block(templates: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs, history = m.generate(templates)
+    m.write_data(jobs, history, tmp_path)
+    (tmp_path / "templates.yaml").write_text(TEMPLATES.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "hint_block.txt").write_text(m.hint_text(history), encoding="utf-8")
+    monkeypatch.setattr(m, "data_dir", lambda: tmp_path)
+    assert m.main(["--check"]) == 0
+    (tmp_path / "hint_block.txt").write_text("\nstale", encoding="utf-8")
+    assert m.main(["--check"]) == 1
+
+
 def test_split_sizes(data: m.MadeUpData) -> None:
     families: dict[str, list[m.EvalJob]] = collections.defaultdict(list)
     for job in data.jobs:
@@ -500,6 +511,7 @@ def test_tracked_files_are_not_ignored() -> None:
         "evals/learning_loop/README.md",
         "evals/learning_loop/templates.yaml",
         "evals/learning_loop/jobs.jsonl",
+        "evals/learning_loop/hint_block.txt",
         "evals/learning_loop/history.json",
         "evals/learning_loop/base/candidate_context/profile.md",
         "evals/learning_loop/base/config/prefilter_rules.yaml",
