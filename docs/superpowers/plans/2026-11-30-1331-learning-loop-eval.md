@@ -383,7 +383,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
     - z exactly 1.96 is `better` (build values whose z is 1.96 by scaling);
     - −1.96 is `worse`;
     - fewer than 10 families is `not_enough`.
-  - [ ] `test_pool_scores_defaults`: `LoopParams()` gives `{7, 8}`; `LoopParams(max_total_drop=3)` gives `{7, 8, 9}` minus the high-base guard, which is `{7, 8}`; `LoopParams(high_floor=6)` gives `{7, 8, 9, 10}`.
+  - [ ] `test_pool_scores_defaults`: `LoopParams()` gives `{7, 8}`; `LoopParams(max_total_drop=3)` gives `{7, 8, 9}` minus the high-base guard, which is `{7, 8}`; `LoopParams(max_total_drop=3, high_floor=6)` gives `{7, 8, 9}`, and `LoopParams(max_total_drop=4, high_floor=6)` gives `{7, 8, 9, 10}` (with the default drop of 2, a base of 9 can only fall to 7, so `high_floor=6` alone adds nothing; `scoring_loop.py:537-540`).
   - [ ] `test_lowering_verdict_needs_the_control`:
     - diffs `[2] * 12` (paired `better`) with excess `[0.1, -0.1] * 6` gives `not_beyond_random`;
     - with excess `[1.0] * 12` it gives `better`;
