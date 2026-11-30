@@ -524,3 +524,8 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 - (a) `write_score(conn, job_id, scored, *, now=None) -> str` returns the stage it wrote.
 - (b) The reject-reason helper is `change_reject_reason(conn, job, new_reason, *, changed_by="user") -> bool`, imported into the route as `change_reject_reason_action`.
+- (c) The evidence JSON gains `key_digest`, which the write-on-change test compares.
+- (d) The job-page sentence appears only on rows with frozen evidence, because eligible rows have no prep folder. Live results reach the user only through the weekly sentence.
+- (e) All user-visible copy is one task, the last in PR 2.
+- (f) "New jobs this week" in the weekly sentence means eligible `would_lower` rows created in the last 7 days.
+- (g) The two sentences keep the job counts that §3.8 gives. The no-numbers rule is enforced as: no signed numbers, no scores, no decimals, and none of the words shadow, would-score, loop, evidence or scope.
