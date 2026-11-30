@@ -150,12 +150,61 @@ def test_pin_is_dropped_for_an_id_that_does_not_parse(cfg: Path, events) -> None
     assert captured["body"]["provider"] == _DENY
 
 
-def test_no_pin_means_no_provider_block(cfg: Path) -> None:
-    _override(cfg, "r", "vendor-c/chosen")
+def test_default_model_call_payload_is_unchanged(cfg: Path) -> None:
+    """No override: no provider block unpinned, only the pin when pinned. No new deny."""
     captured: dict = {}
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
         complete(role="r", prompt="hi", roles_dir=cfg / "roles")
     assert "provider" not in captured["body"]
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles")
+    assert captured["body"]["provider"] == {"only": ["anthropic"]}
+
+
+def test_unpinned_override_sends_deny(cfg: Path) -> None:
+    _override(cfg, "r", "vendor-c/chosen")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert captured["body"]["provider"] == _DENY
+
+
+def test_unpinned_free_override_sends_no_provider_block(cfg: Path, events) -> None:
+    _override(cfg, "r", "vendor-c/chosen:free")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert captured["body"]["model"] == "vendor-c/chosen:free"
+    assert "provider" not in captured["body"]
+    assert not [n for n, _ in events if n == "openrouter_pin_dropped"]
+
+
+def test_pinned_role_overridden_to_same_vendor_keeps_only_and_gains_deny(cfg: Path, events) -> None:
+    _override(cfg, "r", "anthropic/claude-other")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles")
+    assert captured["body"]["provider"] == {"only": ["anthropic"], "data_collection": "deny"}
+    assert not [n for n, _ in events if n == "openrouter_pin_dropped"]
+
+
+def test_pinned_role_overridden_to_a_free_id_of_another_vendor_drops_pin_and_sends_nothing(cfg: Path, events) -> None:
+    _override(cfg, "r", "vendor-c/chosen:free")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles")
+    assert "provider" not in captured["body"]
+    assert ("openrouter_pin_dropped", {"role": "r", "model": "vendor-c/chosen:free", "pin": "anthropic"}) in events
+
+
+def test_model_kwarg_is_not_an_override_so_gets_no_new_deny(cfg: Path) -> None:
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", roles_dir=cfg / "roles", model="zzz/qq")
+    assert "provider" not in captured["body"]
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", roles_dir=cfg / "roles", model="anthropic/x", pin_provider="anthropic")
+    assert captured["body"]["provider"] == {"only": ["anthropic"]}
 
 
 def test_stream_pin_dropped_and_kept(cfg: Path, events) -> None:
@@ -171,6 +220,10 @@ def test_stream_pin_dropped_and_kept(cfg: Path, events) -> None:
         list(complete_stream(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles"))
     assert bodies[0]["provider"] == {"only": ["anthropic"]}
     assert bodies[1]["provider"] == _DENY
+    # An unpinned stream on the override also carries the deny.
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_fake):
+        list(complete_stream(role="r", prompt="hi", roles_dir=cfg / "roles"))
+    assert bodies[2]["provider"] == _DENY
     assert [n for n, _ in events].count("openrouter_pin_dropped") == 1
 
 

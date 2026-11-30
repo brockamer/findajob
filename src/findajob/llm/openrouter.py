@@ -212,7 +212,9 @@ def complete(
             ``cached_prefix`` for Anthropic cache hits. When the vendor does
             not match (an override to another vendor's model), the pin is
             dropped, ``openrouter_pin_dropped`` is emitted, and the payload
-            carries ``provider: {"data_collection": "deny"}`` instead.
+            carries ``provider: {"data_collection": "deny"}`` instead. Every
+            call on an operator override also carries the deny, pinned or not,
+            except an explicit ``:free`` id (see :func:`_provider_block`).
         history: Prior ``[{"role":..., "content":...}, ...]`` turns.
         roles_dir: Override for tests; production callers omit. Overrides are
             read from its parent, and only when it is named ``roles``.
@@ -278,7 +280,7 @@ def complete(
     # stage + notifies) rather than stranding the job. #956.
     _check_call_gate()
 
-    front, system_prompt, resolved = _load_role(role, roles_dir, overrides.get("model"))
+    front, system_prompt, resolved, operator_override = _load_role(role, roles_dir, overrides.get("model"))
     model = resolved.api_id
     model_log_id = resolved.log_id
     raw_max = overrides.get("max_tokens", front.get("max_tokens", DEFAULT_MAX_TOKENS))
@@ -325,7 +327,7 @@ def complete(
     }
     if temperature is not None:
         payload["temperature"] = float(temperature)  # type: ignore[arg-type]
-    provider = _provider_block(role, model, pin_provider)
+    provider = _provider_block(role, model, pin_provider, operator_override=operator_override)
     if provider is not None:
         payload["provider"] = provider
 
@@ -545,7 +547,7 @@ def complete_stream(
     # this BEFORE opening the SSE response (route returns 402).
     _check_call_gate()
 
-    front, system_prompt, resolved = _load_role(role, roles_dir, None)
+    front, system_prompt, resolved, operator_override = _load_role(role, roles_dir, None)
     model = resolved.api_id
     model_log_id = resolved.log_id
     raw_max = max_tokens if max_tokens is not None else front.get("max_tokens", DEFAULT_MAX_TOKENS)
@@ -594,7 +596,7 @@ def complete_stream(
     }
     if temperature is not None:
         payload["temperature"] = float(temperature)
-    provider = _provider_block(role, model, pin_provider)
+    provider = _provider_block(role, model, pin_provider, operator_override=operator_override)
     if provider is not None:
         payload["provider"] = provider
 
@@ -850,12 +852,15 @@ def _log_read_timeout(*, call: str, role: str, job_id: str | None, attempt: int,
         pass
 
 
-def _load_role(role: str, roles_dir: Path | None, model_kwarg: object) -> tuple[dict, str, ResolvedModel]:
+def _load_role(role: str, roles_dir: Path | None, model_kwarg: object) -> tuple[dict, str, ResolvedModel, bool]:
     """Read the role file and decide the model, both from one call-time config dir.
 
     ``roles_dir`` (tests) names the roles directory. Without it the directory is
     ``$BASE/config/roles``, looked up now, and the override file beside it is
     read from the same ``config/``. An explicit ``model=`` keyword wins over both.
+
+    The last item is True when the model comes from the operator's override
+    file. A ``model=`` keyword is not an override.
     """
     front, system_prompt = _read_role_file(roles_dir_for(roles_dir=roles_dir) / f"{role}.md")
     if model_kwarg is not None:
@@ -863,30 +868,45 @@ def _load_role(role: str, roles_dir: Path | None, model_kwarg: object) -> tuple[
         if api_id.startswith("openrouter:"):
             api_id = api_id[len("openrouter:") :]
         if api_id:
-            return front, system_prompt, ResolvedModel(role=role, api_id=api_id, source="override")
+            return front, system_prompt, ResolvedModel(role=role, api_id=api_id, source="override"), False
     try:
-        return front, system_prompt, resolve(role, roles_dir=roles_dir)
+        resolved = resolve(role, roles_dir=roles_dir)
+        return front, system_prompt, resolved, resolved.source == "override"
     except ModelConfigError as exc:
         raise OpenRouterError(str(exc), kind="config") from exc
 
 
-def _provider_block(role: str, api_id: str, pin_provider: str | None) -> dict[str, object] | None:
-    """The request's ``provider`` block for a role's optional vendor pin.
+def _provider_block(
+    role: str, api_id: str, pin_provider: str | None, *, operator_override: bool = False
+) -> dict[str, object] | None:
+    """The request's ``provider`` block: a role's vendor pin, and the data-collection deny.
 
-    No pin: no block. A pin that matches the model's vendor: ``only`` that
-    vendor, as before. A pin that does not match (the operator chose another
-    vendor's model): drop ``only``, send ``data_collection: deny`` instead so a
-    role carrying a resume or job text cannot route to a provider that trains
-    on inputs, and emit ``openrouter_pin_dropped``. If no deny-compatible
-    provider serves the model, the call fails (``model_unavailable``).
+    Deny (``data_collection: deny``) goes on every call whose model is the
+    operator's override, so a role carrying a resume or job text cannot route
+    to a provider that trains on inputs. The one exception is an explicit
+    ``vendor/model:free`` override: those hosts may log inputs by design, and
+    the page tells the operator so. Calls on the shipped default get no new deny.
+
+    The pin: when the model's vendor matches, ``only`` that vendor, as before.
+    When it does not (the model came from another vendor), ``only`` is dropped
+    and ``openrouter_pin_dropped`` is emitted; the block is then deny, or none
+    for a ``:free`` override. If no deny-compatible provider serves the model,
+    the call fails (``model_unavailable``). A ``model=`` keyword is not an
+    override (``operator_override`` False): a non-matching pin there still
+    sends deny, nothing else changes.
     """
-    if not pin_provider:
-        return None
     parsed = parse_model_id(api_id)
-    if parsed is not None and parsed.vendor == pin_provider.lower():
-        return {"only": [pin_provider]}
-    log_event("openrouter_pin_dropped", role=role, model=api_id, pin=pin_provider)
-    return {"data_collection": "deny"}
+    free_override = operator_override and parsed is not None and parsed.free
+    deny_wanted = operator_override and not free_override
+    if pin_provider:
+        if parsed is not None and parsed.vendor == pin_provider.lower():
+            block: dict[str, object] = {"only": [pin_provider]}
+            if deny_wanted:
+                block["data_collection"] = "deny"
+            return block
+        log_event("openrouter_pin_dropped", role=role, model=api_id, pin=pin_provider)
+        return None if free_override else {"data_collection": "deny"}
+    return {"data_collection": "deny"} if deny_wanted else None
 
 
 _UNAVAILABLE_PHRASES = (
