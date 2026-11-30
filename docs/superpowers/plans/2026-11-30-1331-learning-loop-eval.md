@@ -869,7 +869,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   _Last run: {run_date}._
   [replay only] _The AI scores are from {llm_run_date}; the learning trial was recomputed on {run_date} without new AI calls._
 
-  findajob learns from the jobs you turn down and from what happened with the ones you applied to. This page checks whether that makes its scores better. It uses only made-up jobs, a made-up candidate and a made-up history: no real person's search, and no data from any findajob instance.
+  findajob learns from the jobs you turn down and from what happened with the ones you applied to. This page checks whether that makes its scores better. It uses only made-up jobs, a made-up candidate and a made-up history: no real person's search, and no data from any findajob instance. There is one made-up candidate, a nurse moving into nurse leadership or clinical education. So this page shows whether the learning can help when a pattern is there, not that it helps every user.
 
   ## The short answer
 
@@ -933,6 +933,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - {n_jobs:,} made-up job postings in {n_families} groups, across 6 fields. About two thirds are in the made-up candidate's own field, as in a real search. {n_test:,} jobs ({test_families} groups) are counted on this page; {n_tune:,} jobs ({tune_families} groups) are kept aside for any future tuning of the trial's settings and are not counted here.
   - A separate made-up history of {n_rejects} turned-down jobs with reasons, {n_advances} jobs the candidate moved forward, {n_interviews} interviews, {n_offers} offers and {n_employer_rejections} rejections from employers. None of these jobs is among the scored ones.
   - Some poor fits look right on paper and are only shown up by the history, for example a kind of job the candidate keeps turning down. How large any difference is depends on how many such jobs the set holds, so the numbers say whether each way can use a pattern that is there, not how often real searches have one.
+  - Some good fits sit next to jobs the history turned down once or twice. If a way pushes one of them below 7, this page counts it as a good fit hidden.
   - The history was written so that the learning trial's rules pick up most of those patterns. The run measures what that is worth next to what the AI does with the same history.
   - Today's hint shows the AI up to six turned-down titles for each reason, sorted alphabetically, so the AI saw only part of the history. The exact text is in `evals/learning_loop/hint_block.txt`.
   - All names, employers, places and postings are invented. The files are in `evals/learning_loop/`.
@@ -1043,7 +1044,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 - **Expected:** every command exits 0.
 - **Commit:** none, unless a formatter fix is needed: `style: ruff format (#1331)`.
 
-### Gated step G1: the cost probe (foreman only; needs a foreman ask, about $1 or less)
+### Gated step G1: the cost probe (the worker runs it after a foreman `spend.sh ask` approval; about $1 or less)
 
 - **Precondition:** Reviews A–D are approved, and Task 7 is green.
 - **Steps:**
@@ -1060,10 +1061,10 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - [ ] Apply the G2 stop rule. If it fires, tell the foreman which line fired. A high flip share means a real gain is more likely to be missed at the built size; the options are to accept that or to add families, which means regenerating the data and re-running Task 2.
 - **Commit:** `docs(evals): record the learning-loop eval cost probe (#1331)`. The probe's results file stays in the scratch folder and is not committed.
 
-### Gated step G2: the full run (foreman only; needs a foreman `[spend?]` with the estimate)
+### Gated step G2: the full run (the worker runs it after the foreman approves a `[spend?]`)
 
 - **Steps:**
-  - [ ] The foreman posts `[spend?]` with the command's estimate and the probe-scaled figure, for 2 or 3 passes over 1,520 jobs (3,040 or 4,560 calls).
+  - [ ] The worker sends the foreman a `[spend?]` with two lines, so the operator can take or drop the third pass: (1) the two-pass cost (3,040 calls), with the command's estimate and the probe-scaled figure; (2) the third pass (`--repeat-arm1`, +1,520 calls) as its own extra cost.
   - [ ] On approval: load `OPENROUTER_API_KEY` as in G1, without printing it, then `uv run python scripts/eval_learning_loop.py --run --max-usd <approved> --repeat-arm1` (drop `--repeat-arm1` if the foreman chose 2 passes, per D9).
   - [ ] On exit 0: `evals/learning_loop/results/<date>.json` and `docs/evals.md` exist. Run `PYTHONPATH=<worktree>/src uv run pytest tests/test_eval_report.py -q`; `test_tracked_page_matches_latest_results` now compares the page with that file.
   - [ ] On exit 4 or 3: commit nothing and report to the foreman with the printed scratch path.
@@ -1076,6 +1077,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 - **`docs/evals.md` (new, written in G2):** the dated results page, exactly as rendered by `report.render_page` from the latest results file.
 - **`docs/superpowers/experiments/2026-11-30-1331-eval-power.md` (new, Task 1; Probe section in G1):** the sample-size check and the probe.
 - **`evals/learning_loop/README.md` (new, Task 2):** what the made-up files are and how to regenerate them.
+- **`AGENTS.md` § Cost Tracking Is Native (already done in commit `docs(agents): callers write cost_log, not complete()`):** the first sentence now says callers write `cost_log` through `findajob.cost_tracking.log_call`, with the cost from `CompletionResult.cost_usd` (Drift 1, approved by the foreman).
 - **`docs/architecture/scripts.md`:** a new `## Measurement scripts` section after the core scripts, with `### eval_learning_loop.py`. It covers:
   - run by hand from a checkout, not in the container;
   - the flags and exit codes;
