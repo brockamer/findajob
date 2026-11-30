@@ -278,6 +278,13 @@ def _placeholders(operations: Sequence[str]) -> str:
     return ",".join("?" for _ in operations)
 
 
+# A row for a use that made no call (a prefilter reject is logged as a zero "score" row)
+# has zero input tokens; it says nothing about what a call costs. Rows with no token
+# count at all (older rows) stay in the cost history. A call that failed but was billed
+# carries tokens and stays too: that money was spent.
+_MADE_A_CALL = "(input_tokens IS NULL OR input_tokens > 0)"
+
+
 def role_use_estimate(
     conn: sqlite3.Connection,
     *,
@@ -302,6 +309,9 @@ def role_use_estimate(
        price.
     3. **none**: otherwise.
 
+    Rows for a use that made no call (zero input tokens, such as a prefilter
+    reject) are left out of both medians.
+
     The unit is one CALL, the unit the prep projection sums. A role usually runs
     once per prep, so the figure is close to the cost per prep. Not included: the
     per-search charge of web-search models and any long-context surcharge, so a
@@ -317,6 +327,7 @@ def role_use_estimate(
             WHERE operation IN ({marks})
               AND model = ?
               AND cost_usd IS NOT NULL
+              AND {_MADE_A_CALL}
               AND logged_at IS NOT NULL
               AND logged_at >= datetime('now', '-30 days')""",
         (*operations, log_model),
@@ -335,6 +346,7 @@ def role_use_estimate(
             WHERE operation IN ({marks})
               AND input_tokens IS NOT NULL
               AND output_tokens IS NOT NULL
+              AND {_MADE_A_CALL}
               AND logged_at IS NOT NULL
               AND logged_at >= datetime('now', '-30 days')""",
         tuple(operations),
@@ -369,6 +381,7 @@ def role_use_estimates(
             FROM cost_log
             WHERE operation IN ({marks})
               AND cost_usd IS NOT NULL
+              AND {_MADE_A_CALL}
               AND logged_at IS NOT NULL
               AND logged_at >= datetime('now', '-30 days')""",
         tuple(operations),
@@ -380,6 +393,7 @@ def role_use_estimates(
             WHERE operation IN ({marks})
               AND input_tokens IS NOT NULL
               AND output_tokens IS NOT NULL
+              AND {_MADE_A_CALL}
               AND logged_at IS NOT NULL
               AND logged_at >= datetime('now', '-30 days')""",
         tuple(operations),

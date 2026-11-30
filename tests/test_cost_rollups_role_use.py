@@ -188,3 +188,49 @@ def test_batch_with_no_rows_or_no_operations_is_none_for_every_model(db: sqlite3
     models = _models()
     assert role_use_estimates(db, operations=("alpha",), models=models) == {_API: UseEstimate(usd=None, basis="none")}
     assert role_use_estimates(db, operations=(), models=models) == {_API: UseEstimate(usd=None, basis="none")}
+
+
+# ── rows that made no call (a prefilter reject is written as a zero "score" row) ──
+
+
+def test_no_call_rows_are_left_out_of_history_and_rates_and_batch(db: sqlite3.Connection) -> None:
+    from findajob.cost_rollups import role_use_estimates
+
+    for _ in range(6):
+        _row(db, model=_LOG, cost=0.0, tin=0, tout=0)  # no call: zero tokens, zero cost
+        _row(db, model="openrouter:vendor-b/old-model", cost=0.0, tin=0, tout=0)
+    for _ in range(4):
+        _row(db, model=_LOG, cost=0.002, tin=4000, tout=300)
+        _row(db, model="openrouter:vendor-b/old-model", cost=0.003, tin=4000, tout=300)
+    models = {**_models(), **_models(1.0, 4.0, model_id="vendor-b/old-model"), **_models(2.0, 10.0, model_id="v/c")}
+    hist = _estimate(db, models)
+    assert (hist.basis, hist.n_samples) == ("history", 4)
+    assert hist.usd == pytest.approx(0.002)
+    # A model nobody ran is priced from the medians of real calls: 4000 in and 300 out.
+    unseen = role_use_estimate(db, operations=("alpha",), log_model="openrouter:v/c", api_id="v/c", models=models)
+    assert unseen.basis == "rates"
+    assert unseen.usd == pytest.approx(4000 * 2.0 / 1e6 + 300 * 10.0 / 1e6)
+    batch = role_use_estimates(db, operations=("alpha",), models=models)
+    assert batch[_API] == hist
+    assert batch["v/c"] == unseen
+
+
+def test_a_role_with_only_no_call_rows_has_no_estimate(db: sqlite3.Connection) -> None:
+    from findajob.cost_rollups import role_use_estimates
+
+    for _ in range(3):
+        _row(db, model=_LOG, cost=0.0, tin=0, tout=0)
+    assert _estimate(db, _models()).basis == "none"
+    assert role_use_estimates(db, operations=("alpha",), models=_models())[_API].basis == "none"
+
+
+def test_a_billed_failed_call_still_counts(db: sqlite3.Connection) -> None:
+    """A failed call that carries tokens and a cost was paid for; only a call that never happened is left out."""
+    db.execute(
+        """INSERT INTO cost_log (job_id, operation, model, input_tokens, output_tokens, cost_usd, success, logged_at)
+           VALUES (NULL, 'alpha', ?, 1000, 0, 0.05, 0, datetime('now', '-1 days'))""",
+        (_LOG,),
+    )
+    db.commit()
+    est = _estimate(db, None)
+    assert (est.basis, est.usd) == ("history", pytest.approx(0.05))

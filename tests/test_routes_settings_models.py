@@ -474,6 +474,21 @@ def test_page_total_leaves_out_a_role_with_no_estimate(env: Env) -> None:
     assert "per job scored" not in page
 
 
+def test_no_call_score_rows_do_not_zero_the_scorer_figure_anywhere(env: Env) -> None:
+    """Prefilter rejects are zero "score" rows: 6 of them beside 4 real calls leave the real figure."""
+    for _ in range(6):
+        env.add_cost("score", f"openrouter:{DEEPSEEK}", 0.0, tin=0, tout=0)
+    for _ in range(4):
+        env.add_cost("score", f"openrouter:{DEEPSEEK}", 0.002, tin=4000, tout=300)
+    page = env.page()
+    assert "about 0.2¢ per job" in _text(_row_html(page, "job_scorer"))
+    assert "Your models cost about 0.2¢ per job scored." in _flat(page)
+    # The Change panel prices another model from the real calls (4000 in, 300 out), not from zeros.
+    options = _options(env.client.get("/settings/models/job_scorer/panel").text)
+    assert options["Claude Haiku 5.5"] == "Claude Haiku 5.5 · Low cost · about 0.1¢ per job"
+    assert "about 0.0¢" not in options["Claude Haiku 5.5"]
+
+
 def test_list_unavailable_without_history(env: Env) -> None:
     env.set_list(None)
     page = env.page()
