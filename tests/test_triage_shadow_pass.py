@@ -72,7 +72,9 @@ def harness(tmp_path: Path, monkeypatch):
     log = tmp_path / "events.jsonl"
 
     monkeypatch.setattr(audit, "LOG_PATH", str(log))
-    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "missing_reject_reasons.yaml")
+    reasons = tmp_path / "reject_reasons.yaml"
+    reasons.write_text('reasons:\n  - Skills Mismatch\nscorer_scope:\n  "Skills Mismatch": role\n')
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", reasons)
     monkeypatch.setattr(orchestrator, "BASE", str(tmp_path))
     monkeypatch.setattr(orchestrator, "DB_PATH", str(db))
     monkeypatch.setattr(orchestrator, "PROFILE_PATH", str(profile))
@@ -123,6 +125,20 @@ def test_shadow_failure_never_crashes_triage(harness, monkeypatch) -> None:
         raise RuntimeError("shadow exploded")
 
     monkeypatch.setattr(orchestrator, "run_shadow_pass", boom)
+    orchestrator.main()
+    seen = events()
+    assert "shadow_pass_failed" in seen
+    assert "pipeline_complete" in seen
+    assert row() == (0, None, 8)
+
+
+def test_history_read_error_never_crashes_triage(harness, monkeypatch) -> None:
+    orchestrator, events, row = harness
+
+    def unavailable(conn, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(orchestrator, "load_history", unavailable)
     orchestrator.main()
     seen = events()
     assert "shadow_pass_failed" in seen

@@ -651,6 +651,7 @@ def run_shadow_pass(
             pending.append((result.delta, json.dumps(evidence), job_id, base))
 
     written = 0
+    committed_at = 0
     for delta, evidence_json, job_id, base in pending:
         cur = conn.execute(
             "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
@@ -658,8 +659,9 @@ def run_shadow_pass(
             (delta, evidence_json, job_id, base),
         )
         written += cur.rowcount
-        if written and written % _PASS_COMMIT_EVERY == 0:
+        if written - committed_at >= _PASS_COMMIT_EVERY:
             conn.commit()
+            committed_at = written
     conn.commit()
 
     summary = ShadowPassSummary(

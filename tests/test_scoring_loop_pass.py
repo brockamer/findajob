@@ -309,3 +309,14 @@ def test_weekly_summary_none_when_nothing_qualifies(conn):
     _job(conn, "n1")
     _stamp(conn, "n1", _evidence("below_threshold", 2), _fmt(NOW - timedelta(days=1)))
     assert weekly_summary(conn, now=NOW) is None
+
+
+def test_weekly_summary_tie_within_a_row_picks_alphabetically_first(conn):
+    recent = _fmt(NOW - timedelta(days=1))
+    _job(conn, "u1")
+    both = [
+        ("Grant Writer", "Riverbend Clinic", "Skills Mismatch", "reject"),
+        ("Grant Writer", "Copperline Utilities", "Not relevant", "reject"),
+    ]
+    _stamp(conn, "u1", _evidence("would_lower", 3, 0, both), recent)
+    assert weekly_summary(conn, now=NOW) == WeeklySummary(count=1, top_reason="Not relevant")
