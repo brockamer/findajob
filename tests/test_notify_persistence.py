@@ -168,6 +168,7 @@ def test_taxonomy_constant_includes_known_kinds(notify):
         "podcast_failed",
         "spend_ceiling_warning",
         "spend_ceiling_reached",
+        "model_unavailable",
     }
     assert set(notify.NOTIFICATION_KINDS) == expected
 

@@ -25,19 +25,22 @@ silently ignore it.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import random
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from findajob.audit import log_event
-from findajob.paths import BASE
+from findajob.llm.model_resolver import ModelConfigError, ResolvedModel, parse_model_id, resolve, roles_dir_for
 
 
 # Deferred import to break the import cycle:
@@ -60,7 +63,6 @@ DEFAULT_MAX_ATTEMPTS = 3
 RETRY_KINDS = frozenset({"rate_limit", "upstream", "network"})
 RETRY_BASE_DELAY_S = 0.5
 RETRY_MAX_DELAY_S = 8.0
-_DEFAULT_ROLES_DIR = Path(BASE) / "config" / "roles"
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,11 @@ class OpenRouterError(Exception):
     every error raised after the model is resolved, so a billed failure can
     log the model it actually called. It is ``None`` for the config errors
     raised before resolution (missing key, role without a model). #1169.
+
+    ``model_unavailable`` is True when OpenRouter refused the call because the
+    model (or any endpoint that satisfies the request's data policy) is not
+    available. The transport emits ``model_unavailable`` and sends a once-a-day
+    ntfy when the final attempt fails this way. ``kind`` stays ``upstream``.
     """
 
     def __init__(
@@ -137,6 +144,7 @@ class OpenRouterError(Exception):
         prompt_tokens: int | None = None,
         cost_usd: float | None = None,
         model: str | None = None,
+        model_unavailable: bool = False,
     ) -> None:
         super().__init__(message)
         self.kind = kind
@@ -146,6 +154,7 @@ class OpenRouterError(Exception):
         self.prompt_tokens = prompt_tokens
         self.cost_usd = cost_usd
         self.model = model
+        self.model_unavailable = model_unavailable
 
 
 class LLMSpendCeilingExceeded(Exception):
@@ -180,9 +189,11 @@ def complete(
 
     Args:
         role: Name of the role file in ``config/roles/<role>.md``. Frontmatter
-            ``model:`` (required), ``temperature:``, ``max_tokens:`` are read.
-            An ``openrouter:`` prefix on ``model:`` is stripped before the
-            OpenRouter API call.
+            ``temperature:`` and ``max_tokens:`` are read from it. The model is
+            :func:`findajob.llm.model_resolver.resolve`'s: the operator's
+            override in ``config/model_overrides.yaml``, else the file's
+            ``model:`` (required). Both are read from one config directory,
+            looked up at call time.
         prompt: Role-specific user-message tail. Comes AFTER ``cached_prefix``
             in the assembled user message when caching is on.
         cached_prefix: Stable shared content placed as a cache_control-marked
@@ -195,11 +206,16 @@ def complete(
             edge with cold cache, hit rate falls to 0%).
         cache_system: When True, wrap the system message in a cache_control-
             marked block.
-        pin_provider: When set (e.g. ``"anthropic"`` — lowercase slug),
-            payload includes ``provider: {"only": [pin_provider]}``. Required
-            companion to ``cached_prefix`` for Anthropic cache hits.
+        pin_provider: When set (e.g. ``"anthropic"`` — lowercase slug) and the
+            model's vendor matches, payload includes
+            ``provider: {"only": [pin_provider]}``. Required companion to
+            ``cached_prefix`` for Anthropic cache hits. When the vendor does
+            not match (an override to another vendor's model), the pin is
+            dropped, ``openrouter_pin_dropped`` is emitted, and the payload
+            carries ``provider: {"data_collection": "deny"}`` instead.
         history: Prior ``[{"role":..., "content":...}, ...]`` turns.
-        roles_dir: Override for tests; production callers omit.
+        roles_dir: Override for tests; production callers omit. Overrides are
+            read from its parent, and only when it is named ``roles``.
         api_key: Override; default reads ``OPENROUTER_API_KEY`` env.
         timeout_s: Per-attempt HTTP timeout. Default 120s.
         job_id: Optional job-scoped context for the ``openrouter_truncated``
@@ -262,17 +278,9 @@ def complete(
     # stage + notifies) rather than stranding the job. #956.
     _check_call_gate()
 
-    base_dir = roles_dir if roles_dir is not None else _DEFAULT_ROLES_DIR
-    front, system_prompt = _read_role_file(base_dir / f"{role}.md")
-    model = str(overrides.get("model", front.get("model", "")))
-    if model.startswith("openrouter:"):
-        model = model[len("openrouter:") :]
-    if not model:
-        raise OpenRouterError(
-            f"Role '{role}' has no model: in frontmatter.",
-            kind="config",
-        )
-    model_log_id = f"openrouter:{model}"
+    front, system_prompt, resolved = _load_role(role, roles_dir, overrides.get("model"))
+    model = resolved.api_id
+    model_log_id = resolved.log_id
     raw_max = overrides.get("max_tokens", front.get("max_tokens", DEFAULT_MAX_TOKENS))
     max_tokens = int(raw_max)  # type: ignore[call-overload]
     temperature = overrides.get("temperature", front.get("temperature"))
@@ -317,8 +325,9 @@ def complete(
     }
     if temperature is not None:
         payload["temperature"] = float(temperature)  # type: ignore[arg-type]
-    if pin_provider:
-        payload["provider"] = {"only": [pin_provider]}
+    provider = _provider_block(role, model, pin_provider)
+    if provider is not None:
+        payload["provider"] = provider
 
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(  # noqa: S310 — fixed https URL
@@ -398,11 +407,13 @@ def complete(
 
         assert last_err is not None  # set in every except branch above
         if last_err.kind not in RETRY_KINDS:
+            _note_model_unavailable(role, last_err)
             raise last_err
         if attempt < DEFAULT_MAX_ATTEMPTS - 1:
             delay = _compute_backoff_delay(attempt)
             time.sleep(delay)
     assert last_err is not None
+    _note_model_unavailable(role, last_err)
     raise last_err
 
 
@@ -534,17 +545,9 @@ def complete_stream(
     # this BEFORE opening the SSE response (route returns 402).
     _check_call_gate()
 
-    base_dir = roles_dir if roles_dir is not None else _DEFAULT_ROLES_DIR
-    front, system_prompt = _read_role_file(base_dir / f"{role}.md")
-    model = str(front.get("model", ""))
-    if model.startswith("openrouter:"):
-        model = model[len("openrouter:") :]
-    if not model:
-        raise OpenRouterError(
-            f"Role '{role}' has no model: in frontmatter.",
-            kind="config",
-        )
-    model_log_id = f"openrouter:{model}"
+    front, system_prompt, resolved = _load_role(role, roles_dir, None)
+    model = resolved.api_id
+    model_log_id = resolved.log_id
     raw_max = max_tokens if max_tokens is not None else front.get("max_tokens", DEFAULT_MAX_TOKENS)
     effective_max_tokens = int(raw_max)
     temperature = front.get("temperature")
@@ -591,8 +594,9 @@ def complete_stream(
     }
     if temperature is not None:
         payload["temperature"] = float(temperature)
-    if pin_provider:
-        payload["provider"] = {"only": [pin_provider]}
+    provider = _provider_block(role, model, pin_provider)
+    if provider is not None:
+        payload["provider"] = provider
 
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(  # noqa: S310 — fixed https URL
@@ -644,6 +648,7 @@ def complete_stream(
 
         assert last_err is not None
         if last_err.kind not in RETRY_KINDS:
+            _note_model_unavailable(role, last_err)
             yield StreamError(type="error", kind=last_err.kind, message=str(last_err))
             return
         if attempt < DEFAULT_MAX_ATTEMPTS - 1:
@@ -659,6 +664,7 @@ def complete_stream(
         else:
             # Final attempt failed
             assert last_err is not None
+            _note_model_unavailable(role, last_err)
             yield StreamError(type="error", kind=last_err.kind, message=str(last_err))
             return
 
@@ -844,6 +850,121 @@ def _log_read_timeout(*, call: str, role: str, job_id: str | None, attempt: int,
         pass
 
 
+def _load_role(role: str, roles_dir: Path | None, model_kwarg: object) -> tuple[dict, str, ResolvedModel]:
+    """Read the role file and decide the model, both from one call-time config dir.
+
+    ``roles_dir`` (tests) names the roles directory. Without it the directory is
+    ``$BASE/config/roles``, looked up now, and the override file beside it is
+    read from the same ``config/``. An explicit ``model=`` keyword wins over both.
+    """
+    front, system_prompt = _read_role_file(roles_dir_for(roles_dir=roles_dir) / f"{role}.md")
+    if model_kwarg is not None:
+        api_id = str(model_kwarg)
+        if api_id.startswith("openrouter:"):
+            api_id = api_id[len("openrouter:") :]
+        if api_id:
+            return front, system_prompt, ResolvedModel(role=role, api_id=api_id, source="override")
+    try:
+        return front, system_prompt, resolve(role, roles_dir=roles_dir)
+    except ModelConfigError as exc:
+        raise OpenRouterError(str(exc), kind="config") from exc
+
+
+def _provider_block(role: str, api_id: str, pin_provider: str | None) -> dict[str, object] | None:
+    """The request's ``provider`` block for a role's optional vendor pin.
+
+    No pin: no block. A pin that matches the model's vendor: ``only`` that
+    vendor, as before. A pin that does not match (the operator chose another
+    vendor's model): drop ``only``, send ``data_collection: deny`` instead so a
+    role carrying a resume or job text cannot route to a provider that trains
+    on inputs, and emit ``openrouter_pin_dropped``. If no deny-compatible
+    provider serves the model, the call fails (``model_unavailable``).
+    """
+    if not pin_provider:
+        return None
+    parsed = parse_model_id(api_id)
+    if parsed is not None and parsed.vendor == pin_provider.lower():
+        return {"only": [pin_provider]}
+    log_event("openrouter_pin_dropped", role=role, model=api_id, pin=pin_provider)
+    return {"data_collection": "deny"}
+
+
+_UNAVAILABLE_PHRASES = (
+    "no endpoints found",
+    "no allowed providers",
+    "not a valid model",
+    "model not found",
+    "no such model",
+)
+
+
+def _body_says_model_unavailable(body: str) -> bool:
+    low = body.lower()
+    if any(p in low for p in _UNAVAILABLE_PHRASES):
+        return True
+    return "not available" in low and ("model" in low or "endpoint" in low)
+
+
+# Roles already notified today in this process, keyed "<role>:<UTC date>". The
+# notifications table is the cross-process memory (the same two-layer dedup as
+# spend_ceiling._maybe_fire_threshold_alerts).
+_unavailable_notified: set[str] = set()
+_unavailable_lock = threading.Lock()
+
+
+def _reset_unavailable_memory() -> None:
+    """For tests: forget which roles this process has notified about."""
+    with _unavailable_lock:
+        _unavailable_notified.clear()
+
+
+def _note_model_unavailable(role: str, err: OpenRouterError) -> None:
+    """After a call's final failure: when the model was unavailable, say so once.
+
+    Emits ``model_unavailable`` (role, model) and sends at most one ntfy per
+    role per UTC day. Observability, never safety: a failure here is logged and
+    swallowed so it cannot mask the API error the caller is about to see.
+    """
+    if not err.model_unavailable:
+        return
+    model = err.model or "unknown"
+    log_event("model_unavailable", role=role, model=model)
+    try:
+        today = datetime.now(UTC).strftime("%Y-%m-%d")
+        key = f"{role}:{today}"
+        with _unavailable_lock:
+            if key in _unavailable_notified:
+                return
+            _unavailable_notified.add(key)
+        from findajob.notifications.ntfy import db_connect, send  # noqa: PLC0415
+
+        words = role.replace("_", " ")
+        title = f"Model unavailable: {words}"
+        conn = db_connect()
+        try:
+            already = conn.execute(
+                "SELECT 1 FROM notifications WHERE kind = 'model_unavailable' AND title = ? AND sent_at >= ? LIMIT 1",
+                (title, f"{today} 00:00:00"),
+            ).fetchone()
+        finally:
+            conn.close()
+        if already is not None:
+            return
+        send(
+            title=title,
+            body=(
+                f"The model chosen for the {words} role is unavailable ({model.removeprefix('openrouter:')}). "
+                "Pick another in Settings › Models."
+            ),
+            priority="high",
+            tags="warning",
+            kind="model_unavailable",
+            cta_url=None,
+        )
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("model_unavailable notification failed (non-fatal)")
+
+
 def _read_role_file(path: Path) -> tuple[dict, str]:
     """Return ``(frontmatter_dict, system_prompt_body)``.
 
@@ -921,6 +1042,7 @@ def _raise_for_http_error(e: urllib.error.HTTPError, *, model: str | None = None
         kind="upstream",
         status_code=e.code,
         model=model,
+        model_unavailable=e.code in (400, 404) and _body_says_model_unavailable(body),
     ) from e
 
 

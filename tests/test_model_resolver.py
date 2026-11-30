@@ -1,0 +1,288 @@
+"""The model resolver: operator override, else the role file's default (#1169).
+
+Roles and ids here are synthetic. The autouse fixture in ``conftest.py`` points
+the override file name at one that never exists, so each test opts in through
+``real_override_file``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from findajob.llm import model_resolver as mr
+from findajob.llm.model_resolver import (
+    ModelConfigError,
+    ParsedModelId,
+    choosable_roles,
+    default_model,
+    load_overrides,
+    parse_model_id,
+    reject_reason,
+    resolve,
+    set_override,
+    write_overrides,
+)
+
+_REPO = Path(__file__).parent.parent
+
+
+@pytest.fixture
+def cfg(tmp_path: Path, real_override_file) -> Path:
+    """A tmp ``config/`` dir with two openrouter roles and one direct-provider role."""
+    roles = tmp_path / "config" / "roles"
+    roles.mkdir(parents=True)
+    (roles / "alpha.md").write_text("---\nmodel: openrouter:vendor-a/model-one\nmax_tokens: 100\n---\nBODY\n")
+    (roles / "beta.md").write_text("---\nmodel: openrouter:vendor-b/model-two\n---\nBODY\n")
+    (roles / "direct.md").write_text("---\nmodel: gemini:some-model\n---\nBODY\n")
+    return tmp_path / "config"
+
+
+@pytest.fixture
+def events(monkeypatch) -> list[tuple[str, dict]]:
+    got: list[tuple[str, dict]] = []
+    monkeypatch.setattr(mr, "log_event", lambda name, **kw: got.append((name, kw)))
+    return got
+
+
+def _write(cfg: Path, text: str) -> Path:
+    p = cfg / "model_overrides.yaml"
+    p.write_text(text)
+    return p
+
+
+# ── resolve ──────────────────────────────────────────────────────────────
+
+
+def test_resolve_default_when_no_file(cfg: Path) -> None:
+    r = resolve("alpha", config_dir=cfg)
+    assert (r.role, r.api_id, r.source) == ("alpha", "vendor-a/model-one", "default")
+    assert r.log_id == "openrouter:vendor-a/model-one"
+
+
+def test_resolve_override_then_default_after_clear(cfg: Path) -> None:
+    _write(cfg, "overrides:\n  alpha: vendor-c/other\n")
+    r = resolve("alpha", config_dir=cfg)
+    assert (r.api_id, r.source) == ("vendor-c/other", "override")
+    assert r.log_id == "openrouter:vendor-c/other"
+    assert resolve("beta", config_dir=cfg).source == "default"
+
+    _write(cfg, "overrides: {}\n")
+    assert resolve("alpha", config_dir=cfg).api_id == "vendor-a/model-one"
+
+
+def test_resolve_missing_role_raises(cfg: Path) -> None:
+    with pytest.raises(ModelConfigError):
+        resolve("nope", config_dir=cfg)
+
+
+def test_resolve_role_without_model_line_raises(cfg: Path) -> None:
+    (cfg / "roles" / "bare.md").write_text("# no frontmatter\n")
+    with pytest.raises(ModelConfigError):
+        resolve("bare", config_dir=cfg)
+
+
+def test_default_config_dir_is_looked_up_at_call_time(tmp_path: Path, monkeypatch, real_override_file) -> None:
+    base = tmp_path / "b1"
+    (base / "config" / "roles").mkdir(parents=True)
+    (base / "config" / "roles" / "r.md").write_text("---\nmodel: openrouter:v/one\n---\n")
+    monkeypatch.setattr("findajob.paths.BASE", str(base))
+    assert resolve("r").api_id == "v/one"
+    base2 = tmp_path / "b2"
+    (base2 / "config" / "roles").mkdir(parents=True)
+    (base2 / "config" / "roles" / "r.md").write_text("---\nmodel: openrouter:v/two\n---\n")
+    monkeypatch.setattr("findajob.paths.BASE", str(base2))
+    assert resolve("r").api_id == "v/two"
+
+
+def test_default_model_is_bare_id(cfg: Path) -> None:
+    assert default_model("alpha", config_dir=cfg) == "vendor-a/model-one"
+    assert default_model("nope", config_dir=cfg) is None
+
+
+def test_choosable_roles_only_openrouter_defaults(cfg: Path) -> None:
+    assert choosable_roles(config_dir=cfg) == ["alpha", "beta"]
+
+
+# ── roles_dir ────────────────────────────────────────────────────────────
+
+
+def test_roles_dir_reads_overrides_from_its_parent(cfg: Path) -> None:
+    _write(cfg, "overrides:\n  alpha: vendor-c/other\n")
+    r = resolve("alpha", roles_dir=cfg / "roles")
+    assert (r.api_id, r.source) == ("vendor-c/other", "override")
+
+
+def test_roles_dir_not_named_roles_reads_no_overrides(tmp_path: Path, real_override_file) -> None:
+    d = tmp_path / "somewhere"
+    d.mkdir()
+    (d / "alpha.md").write_text("---\nmodel: openrouter:vendor-a/model-one\n---\n")
+    (tmp_path / "model_overrides.yaml").write_text("overrides:\n  alpha: vendor-c/other\n")
+    r = resolve("alpha", roles_dir=d)
+    assert (r.api_id, r.source) == ("vendor-a/model-one", "default")
+
+
+# ── bad overrides ────────────────────────────────────────────────────────
+
+
+def test_unknown_role_and_non_openrouter_default_are_ignored_with_event(cfg: Path, events) -> None:
+    _write(cfg, "overrides:\n  ghost: vendor-c/other\n  direct: vendor-c/other\n  alpha: vendor-c/ok\n")
+    assert load_overrides(config_dir=cfg) == {"alpha": "vendor-c/ok"}
+    ignored = {kw["role"]: kw["reason"] for name, kw in events if name == "model_override_ignored"}
+    assert ignored == {"ghost": "not_choosable", "direct": "not_choosable"}
+
+
+@pytest.mark.parametrize("value", ["~vendor/latest", "openrouter/free", "vendor/m:batch", "NoSlash", 5, None, ""])
+def test_bad_shape_value_is_ignored(cfg: Path, events, value: object) -> None:
+    _write(cfg, json.dumps({"overrides": {"alpha": value}}))
+    assert load_overrides(config_dir=cfg) == {}
+    assert resolve("alpha", config_dir=cfg).source == "default"
+    assert any(name == "model_override_ignored" and kw["role"] == "alpha" for name, kw in events)
+
+
+def test_free_suffix_is_accepted(cfg: Path) -> None:
+    _write(cfg, "overrides:\n  alpha: vendor-c/other:free\n")
+    assert resolve("alpha", config_dir=cfg).api_id == "vendor-c/other:free"
+
+
+def test_ignored_events_fire_once_per_file_version(cfg: Path, events) -> None:
+    p = _write(cfg, "overrides:\n  ghost: vendor-c/other\n")
+    for _ in range(3):
+        load_overrides(config_dir=cfg)
+    assert [n for n, _ in events].count("model_override_ignored") == 1
+    # A new file version (new mtime) reports again.
+    p.write_text("overrides:\n  ghost: vendor-c/other\n")
+    os.utime(p, ns=(1, p.stat().st_mtime_ns + 5_000_000_000))
+    load_overrides(config_dir=cfg)
+    assert [n for n, _ in events].count("model_override_ignored") == 2
+
+
+@pytest.mark.parametrize("text", ["overrides: [unclosed\n", "just a string\n", "overrides: [a, b]\n", "- a\n- b\n"])
+def test_unparseable_file_falls_back_to_defaults_with_event_once(cfg: Path, events, text: str) -> None:
+    _write(cfg, text)
+    for _ in range(3):
+        assert resolve("alpha", config_dir=cfg).api_id == "vendor-a/model-one"
+    assert [n for n, _ in events].count("model_overrides_unreadable") == 1
+
+
+def test_empty_file_and_null_overrides_are_fine(cfg: Path, events) -> None:
+    _write(cfg, "")
+    assert load_overrides(config_dir=cfg) == {}
+    _write(cfg, "overrides:\n")
+    assert load_overrides(config_dir=cfg) == {}
+    assert events == []
+
+
+# ── parse_model_id ───────────────────────────────────────────────────────
+
+
+def test_parse_model_id_accepts_concrete_ids() -> None:
+    assert parse_model_id("vendor-a/model-1.5_x") == ParsedModelId("vendor-a", "model-1.5_x", False)
+    assert parse_model_id("vendor-a/model:free") == ParsedModelId("vendor-a", "model", True)
+
+
+@pytest.mark.parametrize(
+    "api_id,reason",
+    [
+        ("~vendor/latest", "alias"),
+        ("openrouter/free", "router"),
+        ("openrouter/auto", "router"),
+        ("vendor/model:batch", "variant"),
+        ("vendor/model:free:extra", "variant"),
+        ("vendor/model:thinking", "variant"),
+        ("Vendor/Model", "shape"),
+        ("nodash", "shape"),
+        ("a/b/c", "shape"),
+        ("", "shape"),
+        ("vendor/", "shape"),
+    ],
+)
+def test_reject_reason_codes(api_id: str, reason: str) -> None:
+    assert parse_model_id(api_id) is None
+    assert reject_reason(api_id) == reason
+
+
+def test_reject_reason_none_for_accepted() -> None:
+    assert reject_reason("vendor/model") is None
+    assert reject_reason("vendor/model:free") is None
+
+
+# ── write_overrides ──────────────────────────────────────────────────────
+
+
+def test_write_overrides_round_trip_and_clear_keeps_file(cfg: Path) -> None:
+    write_overrides({"beta": "vendor-c/two", "alpha": "vendor-c/one"}, config_dir=cfg)
+    assert load_overrides(config_dir=cfg) == {"alpha": "vendor-c/one", "beta": "vendor-c/two"}
+    write_overrides({}, config_dir=cfg)
+    p = cfg / "model_overrides.yaml"
+    assert p.exists()
+    assert "overrides: {}" in p.read_text()
+    assert load_overrides(config_dir=cfg) == {}
+
+
+def test_write_overrides_failure_leaves_old_file_and_no_temp(cfg: Path) -> None:
+    write_overrides({"alpha": "vendor-c/one"}, config_dir=cfg)
+    before = (cfg / "model_overrides.yaml").read_text()
+    with patch.object(mr.os, "replace", side_effect=OSError("boom")), pytest.raises(OSError):
+        write_overrides({"alpha": "vendor-c/two"}, config_dir=cfg)
+    assert (cfg / "model_overrides.yaml").read_text() == before
+    assert list(cfg.glob("*.tmp")) == []
+
+
+def test_concurrent_set_override_loses_neither_change(cfg: Path) -> None:
+    barrier = threading.Barrier(2)
+
+    def _go(role: str, api_id: str) -> None:
+        barrier.wait()
+        for _ in range(25):
+            set_override(role, api_id, config_dir=cfg)
+
+    t1 = threading.Thread(target=_go, args=("alpha", "vendor-c/one"))
+    t2 = threading.Thread(target=_go, args=("beta", "vendor-c/two"))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert load_overrides(config_dir=cfg) == {"alpha": "vendor-c/one", "beta": "vendor-c/two"}
+
+
+def test_set_override_none_clears_that_role_only(cfg: Path) -> None:
+    write_overrides({"alpha": "vendor-c/one", "beta": "vendor-c/two"}, config_dir=cfg)
+    set_override("alpha", None, config_dir=cfg)
+    assert load_overrides(config_dir=cfg) == {"beta": "vendor-c/two"}
+    set_override("beta", None, config_dir=cfg)
+    assert (cfg / "model_overrides.yaml").exists()
+    assert load_overrides(config_dir=cfg) == {}
+
+
+# ── repo hygiene (text checks, no git) ───────────────────────────────────
+
+
+def test_gitignore_lists_the_override_file() -> None:
+    lines = [ln.strip() for ln in (_REPO / ".gitignore").read_text().splitlines()]
+    assert "config/model_overrides.yaml" in lines
+
+
+def test_dockerignore_re_includes_do_not_name_the_override_file() -> None:
+    lines = [ln.strip() for ln in (_REPO / ".dockerignore").read_text().splitlines()]
+    reincludes = [ln for ln in lines if ln.startswith("!config/")]
+    assert reincludes, "expected the deny-by-default re-include block"
+    assert not any("model_overrides" in ln for ln in reincludes)
+    assert "config/*" in lines
+
+
+# ── the shipped roles still resolve ──────────────────────────────────────
+
+
+def test_every_shipped_role_resolves_to_its_default() -> None:
+    roles = sorted((_REPO / "config" / "roles").glob("*.md"))
+    assert roles
+    for p in roles:
+        r = resolve(p.stem, roles_dir=_REPO / "config" / "roles")
+        assert r.source == "default", p.stem
+        assert r.log_id.startswith("openrouter:")

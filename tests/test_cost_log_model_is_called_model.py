@@ -52,11 +52,10 @@ def _body(content: str | None, *, cost: float = 0.01) -> dict:
 @pytest.fixture
 def roles(tmp_path: Path, monkeypatch) -> Path:
     """A tmp roles dir wired into the transport and into ``role_model``."""
-    d = tmp_path / "roles"
-    d.mkdir()
+    d = tmp_path / "config" / "roles"
+    d.mkdir(parents=True)
     (d / "r1.md").write_text("---\nmodel: openrouter:vendor/called-model\n---\nSYS\n")
-    monkeypatch.setattr("findajob.llm.openrouter._DEFAULT_ROLES_DIR", d)
-    monkeypatch.setattr("findajob.cost_tracking._ROLES_DIR", d)
+    monkeypatch.setattr("findajob.paths.BASE", str(tmp_path))
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
     return d
 

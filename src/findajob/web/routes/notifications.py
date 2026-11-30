@@ -48,6 +48,7 @@ _KIND_LABELS: dict[str, str] = {
     "interview_prep_failed": "Interview prep failed",
     "spend_ceiling_warning": "Spend warning",
     "spend_ceiling_reached": "Spend ceiling hit",
+    "model_unavailable": "Model unavailable",
 }
 
 

@@ -104,6 +104,32 @@ def _location_gate_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _model_overrides_absent(monkeypatch):
+    """Start every test with no operator model overrides (#1169).
+
+    The resolver reads ``config/<OVERRIDES_FILENAME>`` on every call. Point the
+    file name at one that never exists, so a developer's own
+    ``config/model_overrides.yaml`` can never change which model a test calls,
+    and clear the resolver's once-per-file event memory. A test that exercises
+    overrides asks for ``real_override_file``.
+    """
+    from findajob.llm import model_resolver
+
+    monkeypatch.setattr(model_resolver, "OVERRIDES_FILENAME", "model_overrides.absent.yaml")
+    model_resolver._reset_event_memory()
+    yield
+    model_resolver._reset_event_memory()
+
+
+@pytest.fixture
+def real_override_file(monkeypatch):
+    """Opt a test back in to the real override file name (see ``_model_overrides_absent``)."""
+    from findajob.llm import model_resolver
+
+    monkeypatch.setattr(model_resolver, "OVERRIDES_FILENAME", "model_overrides.yaml")
+
+
+@pytest.fixture(autouse=True)
 def _no_live_update_check():
     """Stop the #1016 update-availability check from firing a live GitHub call
     when tests hit ``/board/dashboard``. That route schedules a ``BackgroundTasks``

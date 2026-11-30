@@ -1,0 +1,338 @@
+"""The transport sends the model the resolver picks (#1169).
+
+Covers: an operator override reaches the wire and the result, the one call-time
+config dir, the provider-pin rule with the data-collection deny block, and the
+``model_unavailable`` event and once-a-day ntfy. Roles and ids are synthetic.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import pytest
+
+from findajob.llm import openrouter
+from findajob.llm.openrouter import OpenRouterError, complete, complete_stream
+from tests.conftest import init_test_db
+from tests.test_llm_openrouter import _ok_resp, _success_body
+from tests.test_openrouter_stream import _FIXTURE_PATH, _FakeStreamResp
+
+_DENY = {"data_collection": "deny"}
+
+
+@pytest.fixture
+def cfg(tmp_path: Path, monkeypatch, real_override_file) -> Path:
+    roles = tmp_path / "config" / "roles"
+    roles.mkdir(parents=True)
+    (roles / "r.md").write_text("---\nmodel: openrouter:anthropic/claude-test-one\nmax_tokens: 77\n---\nSYS\n")
+    (roles / "other.md").write_text("---\nmodel: openrouter:vendor-b/model-two\n---\nSYS\n")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    monkeypatch.setattr("findajob.llm.openrouter.time.sleep", lambda _: None)
+    return tmp_path / "config"
+
+
+@pytest.fixture
+def events(monkeypatch) -> list[tuple[str, dict]]:
+    got: list[tuple[str, dict]] = []
+    monkeypatch.setattr(openrouter, "log_event", lambda name, **kw: got.append((name, kw)))
+    return got
+
+
+def _override(cfg: Path, role: str, api_id: str) -> None:
+    (cfg / "model_overrides.yaml").write_text(f"overrides:\n  {role}: {api_id}\n")
+
+
+def _capture(captured: dict):
+    def _fake(req, timeout=None):
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _ok_resp(_success_body())
+
+    return _fake
+
+
+# ── override reaches the wire ────────────────────────────────────────────
+
+
+def test_complete_sends_override_model(cfg: Path) -> None:
+    _override(cfg, "r", "vendor-c/chosen")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        result = complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert captured["body"]["model"] == "vendor-c/chosen"
+    assert result.model == "openrouter:vendor-c/chosen"
+    # The role file still supplies everything else.
+    assert captured["body"]["max_tokens"] == 77
+    assert captured["body"]["messages"][0] == {"role": "system", "content": "SYS"}
+
+
+def test_complete_without_override_sends_the_default(cfg: Path) -> None:
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        result = complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert captured["body"]["model"] == "anthropic/claude-test-one"
+    assert result.model == "openrouter:anthropic/claude-test-one"
+
+
+def test_model_kwarg_still_wins_over_the_override(cfg: Path) -> None:
+    _override(cfg, "r", "vendor-c/chosen")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        result = complete(role="r", prompt="hi", roles_dir=cfg / "roles", model="zzz/qq")
+    assert captured["body"]["model"] == "zzz/qq"
+    assert result.model == "openrouter:zzz/qq"
+
+
+def test_complete_reads_role_and_overrides_from_the_default_config_dir(cfg: Path, monkeypatch) -> None:
+    """No ``roles_dir``: one call-time dir (``$BASE/config``) serves the role file and the overrides."""
+    monkeypatch.setattr("findajob.paths.BASE", str(cfg.parent))
+    _override(cfg, "r", "vendor-c/chosen")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi")
+    assert captured["body"]["model"] == "vendor-c/chosen"
+    assert captured["body"]["max_tokens"] == 77
+
+
+def test_a_role_without_a_model_is_a_config_error(cfg: Path) -> None:
+    (cfg / "roles" / "bare.md").write_text("---\nmax_tokens: 5\n---\n")
+    with pytest.raises(OpenRouterError) as ei:
+        complete(role="bare", prompt="hi", roles_dir=cfg / "roles")
+    assert ei.value.kind == "config"
+    assert ei.value.model is None
+
+
+def test_complete_stream_sends_override_and_finish_reports_it(cfg: Path) -> None:
+    _override(cfg, "r", "vendor-c/chosen")
+    captured: dict = {}
+
+    def _fake(req, timeout=None):
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _FakeStreamResp(_FIXTURE_PATH.read_bytes())
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_fake):
+        chunks = list(complete_stream(role="r", prompt="hi", roles_dir=cfg / "roles"))
+    assert captured["body"]["model"] == "vendor-c/chosen"
+    finish = [c for c in chunks if c["type"] == "finish"][0]
+    assert finish["model"] == "openrouter:vendor-c/chosen"
+
+
+# ── provider pin ─────────────────────────────────────────────────────────
+
+
+def test_pin_dropped_for_non_matching_vendor(cfg: Path, events) -> None:
+    _override(cfg, "r", "vendor-c/chosen")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles")
+    assert captured["body"]["provider"] == _DENY
+    assert ("openrouter_pin_dropped", {"role": "r", "model": "vendor-c/chosen", "pin": "anthropic"}) in events
+
+
+def test_pin_kept_for_matching_vendor(cfg: Path, events) -> None:
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles")
+    assert captured["body"]["provider"] == {"only": ["anthropic"]}
+    assert not [n for n, _ in events if n == "openrouter_pin_dropped"]
+
+
+def test_pin_is_dropped_for_an_id_that_does_not_parse(cfg: Path, events) -> None:
+    """An id the parser rejects has no vendor to match, so the pin cannot hold."""
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles", model="anthropic/x:batch")
+    assert captured["body"]["provider"] == _DENY
+
+
+def test_no_pin_means_no_provider_block(cfg: Path) -> None:
+    _override(cfg, "r", "vendor-c/chosen")
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert "provider" not in captured["body"]
+
+
+def test_stream_pin_dropped_and_kept(cfg: Path, events) -> None:
+    bodies: list[dict] = []
+
+    def _fake(req, timeout=None):
+        bodies.append(json.loads(req.data.decode("utf-8")))
+        return _FakeStreamResp(_FIXTURE_PATH.read_bytes())
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_fake):
+        list(complete_stream(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles"))
+        _override(cfg, "r", "vendor-c/chosen")
+        list(complete_stream(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles"))
+    assert bodies[0]["provider"] == {"only": ["anthropic"]}
+    assert bodies[1]["provider"] == _DENY
+    assert [n for n, _ in events].count("openrouter_pin_dropped") == 1
+
+
+# ── model_unavailable ────────────────────────────────────────────────────
+
+
+def _http_error(code: int, body: str) -> HTTPError:
+    return HTTPError(
+        url="https://openrouter.ai/api/v1/chat/completions",
+        code=code,
+        msg="error",
+        hdrs=None,  # type: ignore[arg-type]
+        fp=io.BytesIO(body.encode("utf-8")),
+    )
+
+
+@pytest.fixture
+def notify_db(tmp_path: Path, monkeypatch) -> Path:
+    """A real notifications table, with no ntfy topic so nothing is posted."""
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    monkeypatch.setattr("findajob.notifications.ntfy.DB_PATH", str(db))
+    monkeypatch.setenv("NTFY_TOPIC", "")
+    openrouter._reset_unavailable_memory()
+    yield db
+    openrouter._reset_unavailable_memory()
+
+
+def _notifications(db: Path) -> list[sqlite3.Row]:
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        return conn.execute("SELECT kind, title, body FROM notifications ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
+_NO_ENDPOINTS = '{"error":{"message":"No endpoints found matching your data policy","code":404}}'
+
+
+def test_model_unavailable_event_fires_once_per_call_not_per_attempt(cfg: Path, events, notify_db: Path) -> None:
+    attempts = []
+
+    def _boom(req, timeout=None):
+        attempts.append(1)
+        raise _http_error(404, _NO_ENDPOINTS)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        with pytest.raises(OpenRouterError) as ei:
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert len(attempts) == openrouter.DEFAULT_MAX_ATTEMPTS
+    assert ei.value.model == "openrouter:anthropic/claude-test-one"
+    assert [kw for n, kw in events if n == "model_unavailable"] == [
+        {"role": "r", "model": "openrouter:anthropic/claude-test-one"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "code,body",
+    [
+        (404, _NO_ENDPOINTS),
+        (404, '{"error":{"message":"No endpoints found for vendor/model"}}'),
+        (400, '{"error":{"message":"vendor/model is not a valid model ID"}}'),
+        (400, '{"error":{"message":"The requested model is not available"}}'),
+    ],
+)
+def test_unavailable_bodies_are_recognised(cfg: Path, events, notify_db: Path, code: int, body: str) -> None:
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen", side_effect=lambda r, timeout=None: _raise(code, body)
+    ):
+        with pytest.raises(OpenRouterError):
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert [n for n, _ in events].count("model_unavailable") == 1
+
+
+def _raise(code: int, body: str):
+    raise _http_error(code, body)
+
+
+@pytest.mark.parametrize(
+    "code,body",
+    [(404, '{"error":{"message":"Not found"}}'), (400, '{"error":{"message":"bad json"}}')],
+)
+def test_other_http_errors_are_not_model_unavailable(cfg: Path, events, notify_db: Path, code: int, body: str) -> None:
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen", side_effect=lambda r, timeout=None: _raise(code, body)
+    ):
+        with pytest.raises(OpenRouterError):
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert not [n for n, _ in events if n == "model_unavailable"]
+    assert _notifications(notify_db) == []
+
+
+def test_ntfy_once_per_role_per_day(cfg: Path, notify_db: Path) -> None:
+    def _boom(req, timeout=None):
+        raise _http_error(404, _NO_ENDPOINTS)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        for _ in range(3):
+            with pytest.raises(OpenRouterError):
+                complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+        rows = _notifications(notify_db)
+        assert len(rows) == 1
+        assert rows[0]["kind"] == "model_unavailable"
+        # Another role gets its own notification.
+        with pytest.raises(OpenRouterError):
+            complete(role="other", prompt="hi", roles_dir=cfg / "roles")
+    assert len(_notifications(notify_db)) == 2
+
+
+def test_ntfy_survives_a_new_process(cfg: Path, notify_db: Path) -> None:
+    """The once-a-day memory is the notifications table, not only this process."""
+
+    def _boom(req, timeout=None):
+        raise _http_error(404, _NO_ENDPOINTS)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        with pytest.raises(OpenRouterError):
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+        openrouter._reset_unavailable_memory()  # a fresh process
+        with pytest.raises(OpenRouterError):
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert len(_notifications(notify_db)) == 1
+
+
+def test_ntfy_text_names_the_role_and_points_to_settings(cfg: Path, notify_db: Path) -> None:
+    def _boom(req, timeout=None):
+        raise _http_error(404, _NO_ENDPOINTS)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        with pytest.raises(OpenRouterError):
+            complete(role="r", prompt="a job title and employer", roles_dir=cfg / "roles")
+    row = _notifications(notify_db)[0]
+    text = f"{row['title']} {row['body']}"
+    assert "r" in row["title"]
+    assert "unavailable" in text.lower()
+    assert "Settings" in text and "Models" in text
+    assert "a job title" not in text
+
+
+def test_a_notification_failure_never_masks_the_api_error(cfg: Path, events, monkeypatch) -> None:
+    monkeypatch.setattr("findajob.notifications.ntfy.DB_PATH", "/nonexistent-dir/x.db")
+    openrouter._reset_unavailable_memory()
+
+    def _boom(req, timeout=None):
+        raise _http_error(404, _NO_ENDPOINTS)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        with pytest.raises(OpenRouterError) as ei:
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert ei.value.status_code == 404
+
+
+def test_stream_emits_model_unavailable_after_the_last_attempt(cfg: Path, events, notify_db: Path) -> None:
+    attempts = []
+
+    def _boom(req, timeout=None):
+        attempts.append(1)
+        raise _http_error(404, _NO_ENDPOINTS)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        chunks = list(complete_stream(role="r", prompt="hi", roles_dir=cfg / "roles"))
+    assert len(attempts) == openrouter.DEFAULT_MAX_ATTEMPTS
+    assert chunks[-1]["type"] == "error"
+    assert [n for n, _ in events].count("model_unavailable") == 1
+    assert len(_notifications(notify_db)) == 1
