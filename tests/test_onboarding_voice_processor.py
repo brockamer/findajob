@@ -424,3 +424,24 @@ class TestProcessVoiceSamples:
         assert "# Header" not in text
         assert "Real prose here." in text
         assert ok is False
+
+
+# ── a free-mode pause is not a redaction failure (#1355) ─────────────────────
+
+
+def test_a_free_mode_pause_propagates_instead_of_dropping_the_samples() -> None:
+    """Pin: FreeModelsPaused is not an OpenRouterError, so it must not take the
+    ``(cleaned, False)`` path that tells the user the redaction failed. The caller
+    (inject, via the finalize route) sees the pause itself."""
+    import pytest
+
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    exc = FreeModelsPaused(reason="daily_cap", role="voice_processor")
+    with patch("findajob.onboarding.voice_processor.complete", side_effect=exc):
+        with patch("findajob.onboarding.voice_processor.log_event") as log_event:
+            with pytest.raises(FreeModelsPaused):
+                redact_voice_samples("Some prose here.")
+            with pytest.raises(FreeModelsPaused):
+                process_voice_samples("# Header\n\nSome prose here.", redact=True)
+    log_event.assert_not_called()

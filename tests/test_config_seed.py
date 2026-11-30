@@ -88,7 +88,7 @@ def test_feed_config_route_works_against_entrypoint_seeded_fixture(tmp_path: Pat
         tmp_path / "config" / "rapidapi_feeds.yaml.example",
     )
     # Onboarding has emitted active_sources.txt (the prior step).
-    (tmp_path / "config" / "active_sources.txt").write_text("jsearch\n")
+    (tmp_path / "config" / "active_sources.txt").write_text("jobs-api14\n")
 
     # Schema for the app factory.
     from findajob.db.migrate import apply_pending
@@ -111,4 +111,11 @@ def test_feed_config_route_works_against_entrypoint_seeded_fixture(tmp_path: Pat
     resp = client.get("/onboarding/feed-config/test-session-id")
     assert resp.status_code == 200, resp.text
     # Sanity: the rendered form picked up the operator's chosen adapter.
-    assert "JSearch" in resp.text
+    assert "Jobs API" in resp.text
+
+
+def test_search_settings_is_never_seeded() -> None:
+    """#1168: absence of config/search_settings.yaml is the intended default."""
+    from findajob import config_seed
+
+    assert "search_settings" not in repr(config_seed._SEED_PAIRS)

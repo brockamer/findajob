@@ -36,6 +36,8 @@ _LEVERS: dict[str, str] = {
     "in_domain_patterns": "config/in_domain_patterns.yaml",
     "target_companies": "config/target_companies.md",
     "model_overrides": "config/model_overrides.yaml",
+    "free_mode": "config/free_mode.yaml",
+    "search_settings": "config/search_settings.yaml",
 }
 
 

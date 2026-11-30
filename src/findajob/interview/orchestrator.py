@@ -27,9 +27,11 @@ from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.interview.flashcards import build_all as build_flashcards
 from findajob.interview.podcast_formats import PodcastFormatUnavailable, load_format_instructions
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
-from findajob.paths import BASE, PANDOC, load_env
+from findajob.paths import BASE, PANDOC, load_env, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
 from findajob.prep_naming import safe_filename_part
 from findajob.profile import read_file_prefix
@@ -94,7 +96,7 @@ def _run_interview_prep() -> None:
         return
 
     try:
-        prep_folder = row["prep_folder_path"]
+        prep_folder = resolve_prep_folder(row["prep_folder_path"], os.path.join(BASE, "companies"))
         if not prep_folder or not os.path.isdir(prep_folder):
             log_event(
                 "interview_prep_error",
@@ -116,7 +118,22 @@ def _run_interview_prep() -> None:
         # are no-ops in the action layer if a `running` row already
         # exists for this (job_id, kind='interview_prep'); see
         # findajob.web.routes.board_actions._launch_interview_prep_subprocess.
-        _generate(prep_folder, company, title, job_id, row["raw_jd_text"] or "", conn=conn)
+        try:
+            _generate(prep_folder, company, title, job_id, row["raw_jd_text"] or "", conn=conn)
+        except FreeModelsPaused as exc:
+            # #1355: the free-model limit stopped the run. Not a failure: one
+            # "paused" notice, then the pause goes on to ``writeback_subprocess``,
+            # which records the task ``paused``, and to the entry script, which
+            # exits with the paused code. Whatever was written stays.
+            log_event(
+                "interview_prep_paused", job_id=job_id, company=company, title=title, role=exc.role, reason=exc.reason
+            )
+            ntfy_send(
+                f"Interview prep paused: {company} — {title}",
+                free_mode.message_for(exc),
+                kind="interview_prep_paused",
+            )
+            raise
     finally:
         conn.close()
 
@@ -346,6 +363,8 @@ def _generate_study_materials(
             cached_prefix=cached_prefix,
             conn=conn,
         )
+    except FreeModelsPaused:
+        raise  # #1355: a pause is not a generator failure; the run stops and is recorded paused
     except Exception:  # noqa: BLE001 — already logged + notified inside the generator
         pass
 
@@ -362,6 +381,8 @@ def _generate_study_materials(
             cached_prefix=cached_prefix,
             conn=conn,
         )
+    except FreeModelsPaused:
+        raise  # #1355: a pause is not a generator failure; the run stops and is recorded paused
     except Exception:  # noqa: BLE001 — already logged + notified inside the generator
         pass
 
@@ -512,6 +533,8 @@ def generate_flashcards_for_job(
             output_dir=prep_folder,
             base_name=fc_base,
         )
+    except FreeModelsPaused:
+        raise  # #1355: nothing here calls a model today; a pause is never a build failure
     except Exception as exc:
         log_event(
             "flashcard_error",
@@ -581,6 +604,8 @@ def _generate_podcast_if_configured(
             podcast_format="deep_dive",
             conn=conn,
         )
+    except FreeModelsPaused:
+        raise  # #1355: not a podcast failure; no podcast_failed notice
     except Exception as exc:  # noqa: BLE001
         from findajob.llm.model_resolver import DirectModelUnavailable  # noqa: PLC0415
         from findajob.llm.tts import PODCASTS_UNAVAILABLE_MESSAGE  # noqa: PLC0415

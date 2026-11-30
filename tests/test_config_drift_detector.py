@@ -185,3 +185,13 @@ def test_the_model_overrides_lever_is_tracked_by_the_scan(fresh_db):
     assert _LEVERS["model_overrides"] == "config/model_overrides.yaml"
     (base / "config" / "model_overrides.yaml").write_text("overrides: {}\n")
     assert "model_overrides" in detect_and_record(conn, changed_by="scan")
+
+
+def test_the_search_settings_lever_is_tracked_by_the_scan(fresh_db):
+    from findajob.metrics.config_changes import _LEVERS, detect_and_record
+
+    conn, base = fresh_db
+    assert _LEVERS["search_settings"] == "config/search_settings.yaml"
+    assert "search_settings" not in detect_and_record(conn, changed_by="scan")
+    (base / "config" / "search_settings.yaml").write_text("search:\n  country: ca\n")
+    assert "search_settings" in detect_and_record(conn, changed_by="scan")

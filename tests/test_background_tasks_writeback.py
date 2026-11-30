@@ -32,13 +32,21 @@ from pathlib import Path
 import pytest
 
 from findajob.background_tasks import (
+    PAUSED_EXIT_CODE,
     TASK_ID_ENV_VAR,
     fetch_by_id,
+    is_pause,
+    pause_message,
     record_failed,
+    record_paused,
     record_start,
+    record_succeeded,
     writeback_subprocess,
+    writeback_sync,
 )
 from findajob.db.migrate import apply_pending
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused
 
 
 @pytest.fixture
@@ -178,3 +186,158 @@ def test_writeback_propagates_systemexit(db_path: Path, monkeypatch: pytest.Monk
     conn.close()
     assert row is not None
     assert row["status"] == "failed"
+
+
+# --- #1355: a run stopped by the free daily limit is "paused", not "failed" ---
+
+
+def _busy() -> FreeModelsPaused:
+    return FreeModelsPaused(reason="busy", role="prep_writer")
+
+
+def test_paused_exit_code_is_four() -> None:
+    assert PAUSED_EXIT_CODE == 4
+
+
+def test_writeback_subprocess_free_models_paused_records_paused(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = _open(db_path)
+    task_id = record_start(conn, job_id="job-paused", kind="prep")
+    conn.close()
+    monkeypatch.setenv(TASK_ID_ENV_VAR, str(task_id))
+
+    with pytest.raises(FreeModelsPaused):
+        with writeback_subprocess(str(db_path)):
+            raise _busy()
+
+    conn = _open(db_path)
+    row = fetch_by_id(conn, task_id)
+    conn.close()
+    assert row is not None
+    assert row["status"] == "paused"
+    assert row["finished_at"] is not None
+    assert row["error_message"] == free_mode.BUSY_SENTENCE
+
+
+def test_writeback_subprocess_systemexit_from_pause_records_paused(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = _open(db_path)
+    task_id = record_start(conn, job_id="job-paused-exit", kind="prep")
+    conn.close()
+    monkeypatch.setenv(TASK_ID_ENV_VAR, str(task_id))
+
+    with pytest.raises(SystemExit) as exc_info:
+        with writeback_subprocess(str(db_path)):
+            raise SystemExit(PAUSED_EXIT_CODE) from _busy()
+    assert exc_info.value.code == PAUSED_EXIT_CODE
+
+    conn = _open(db_path)
+    row = fetch_by_id(conn, task_id)
+    conn.close()
+    assert row is not None
+    assert row["status"] == "paused"
+    assert row["error_message"] == free_mode.BUSY_SENTENCE
+
+
+def test_writeback_sync_free_models_paused_records_paused(db_path: Path) -> None:
+    conn = _open(db_path)
+    task_id = record_start(conn, job_id="job-sync-paused", kind="podcast")
+
+    with pytest.raises(FreeModelsPaused):
+        with writeback_sync(conn, task_id):
+            raise FreeModelsPaused(reason="model_unavailable", role="podcast")
+
+    row = fetch_by_id(conn, task_id)
+    conn.close()
+    assert row is not None
+    assert row["status"] == "paused"
+    assert row["error_message"] == free_mode.MODEL_UNAVAILABLE_SENTENCE
+
+
+def test_writeback_sync_other_exception_still_failed(db_path: Path) -> None:
+    conn = _open(db_path)
+    task_id = record_start(conn, job_id="job-sync-fail", kind="podcast")
+
+    with pytest.raises(ValueError):
+        with writeback_sync(conn, task_id):
+            raise ValueError("nope")
+
+    row = fetch_by_id(conn, task_id)
+    conn.close()
+    assert row is not None
+    assert row["status"] == "failed"
+    assert "ValueError: nope" in row["error_message"]
+
+
+def test_writeback_subprocess_other_systemexit_code_still_failed(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = _open(db_path)
+    task_id = record_start(conn, job_id="job-exit1", kind="prep")
+    conn.close()
+    monkeypatch.setenv(TASK_ID_ENV_VAR, str(task_id))
+
+    with pytest.raises(SystemExit):
+        with writeback_subprocess(str(db_path)):
+            raise SystemExit(1)
+
+    conn = _open(db_path)
+    row = fetch_by_id(conn, task_id)
+    conn.close()
+    assert row is not None
+    assert row["status"] == "failed"
+
+
+def test_record_paused_only_updates_running_rows(db_path: Path) -> None:
+    conn = _open(db_path)
+    done = record_start(conn, job_id="job-done", kind="prep")
+    record_succeeded(conn, done)
+    failed = record_start(conn, job_id="job-failed", kind="prep")
+    record_failed(conn, failed, "boom")
+    running = record_start(conn, job_id="job-running", kind="prep")
+
+    record_paused(conn, done, "x")
+    record_paused(conn, failed, "x")
+    record_paused(conn, running, "wait")
+
+    rows = {t: fetch_by_id(conn, t) for t in (done, failed, running)}
+    conn.close()
+    assert rows[done]["status"] == "succeeded"
+    assert rows[failed]["status"] == "failed"
+    assert rows[failed]["error_message"] == "boom"
+    assert rows[running]["status"] == "paused"
+    assert rows[running]["error_message"] == "wait"
+    assert rows[running]["finished_at"] is not None
+
+
+def test_is_pause_walks_cause_chain() -> None:
+    assert is_pause(_busy())
+    assert is_pause(SystemExit(4))
+    wrapped = RuntimeError("wrapper")
+    wrapped.__cause__ = _busy()
+    assert is_pause(wrapped)
+    assert not is_pause(SystemExit(1))
+    assert not is_pause(RuntimeError("x"))
+    assert not is_pause(SystemExit(None))
+
+
+def test_pause_message_uses_the_exception_reason() -> None:
+    assert pause_message(FreeModelsPaused(reason="no_credit", role="r")) == free_mode.D6_SENTENCE
+    exit_exc = SystemExit(4)
+    exit_exc.__cause__ = FreeModelsPaused(reason="model_unavailable", role="r")
+    assert pause_message(exit_exc) == free_mode.MODEL_UNAVAILABLE_SENTENCE
+
+
+def test_pause_message_bare_exit_four_uses_active_pause(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setattr(free_mode.paths, "BASE", tmp_path, raising=False)
+    # No pause file: the busy sentence.
+    assert pause_message(SystemExit(4)) == free_mode.BUSY_SENTENCE
+
+    resume = datetime.now(UTC) + timedelta(hours=3)
+    monkeypatch.setattr(
+        free_mode, "active_pause", lambda *a, **k: free_mode.Pause(resume_at=resume, role="prep_writer")
+    )
+    text = pause_message(SystemExit(4))
+    assert text.startswith("findajob has used today's free requests and will continue ")

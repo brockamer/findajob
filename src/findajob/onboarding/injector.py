@@ -26,8 +26,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
+from findajob import openrouter_credits
 from findajob.audit import log_event
 from findajob.env_file import check_value
+from findajob.llm.model_resolver import free_mode_enabled
 
 # Imported lazily inside inject() to avoid a circular import on the
 # discoverer side, and to keep this module importable even when the
@@ -482,7 +484,13 @@ def inject(
         # commonly 402 PaymentRequired when the user runs out of credit
         # mid-onboarding — the except handler tears down every tempfile + the
         # backup dir so a fresh re-click writes from a clean state.
-        if not skip_smoke_check and openrouter_api_key.strip():
+        if not skip_smoke_check and openrouter_api_key.strip() and free_mode_enabled(base_root / "config"):
+            # #1355: in free mode the key is checked with GET /api/v1/key, which
+            # costs nothing, so an account with no credit can finish setup. Only
+            # a key OpenRouter refuses stops it; a check with no answer does not.
+            if openrouter_credits.check_key(openrouter_api_key).status == "rejected":
+                raise OnboardingSmokeCheckFailed("OpenRouter verification failed.", status_code=400)
+        elif not skip_smoke_check and openrouter_api_key.strip():
             ok, err = verify_openrouter_key(openrouter_api_key)
             if not ok:
                 # Detect 402 PaymentRequired from the verify message so the

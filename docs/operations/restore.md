@@ -120,7 +120,7 @@ copies. Treat such a file like a password export.
 
 ## What a backup tarball must contain
 
-The tarball's top-level directory is `state/`. Contents:
+The tarball's top-level directory is `state/`. It holds five directories, `data/`, `config/`, `candidate_context/`, `companies/` and `logs/`. Each is archived whole, minus the exclusions below, so the listing names the main files and is not complete. Nothing else under `state/` is in a backup. That includes `state/.backups/`, where onboarding re-runs and company discovery put copies of the files they overwrite; a restored instance starts with none. Contents:
 
     state/
       data/
@@ -135,8 +135,9 @@ The tarball's top-level directory is `state/`. Contents:
 
 Exclusions: the credential files listed above, `companies/.stale/`,
 `pipeline.db-shm`, `pipeline.db-wal`, `*.bak`, `*.tmp`, the restore work
-directories under `data/` (`.restore-staging-*`, `.restore-rollback-*`) and
-`data/.restore-lock`. The SQLite database must be
+directories under `data/` (`.restore-staging-*`, `.restore-rollback-*`),
+`data/.restore-lock` and `data/openrouter_connect.json` (the short-lived
+Connect OpenRouter sign-in record). The SQLite database must be
 dumped via `sqlite3 .backup` (online backup API) — a raw file copy of
 `pipeline.db` while the stack is running risks WAL inconsistency.
 

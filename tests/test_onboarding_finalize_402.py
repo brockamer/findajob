@@ -280,3 +280,62 @@ def test_finalize_session_resumable_after_402_recovery(
     assert (base_root / "candidate_context" / "profile.md").exists()
     assert _read_session_completed_at(base_root, sid) is not None
     assert calls == ["first", "retry"]
+
+
+# ── #1355: a free-mode pause during voice redaction ─────────────────────────
+
+
+@pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy", "no_credit"])
+def test_finalize_shows_the_pause_sentence_when_voice_redaction_is_paused(
+    client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """A FreeModelsPaused from the voice LLM call is the reason's sentence, not a 500.
+
+    Nothing is written, the session stays open, no failure is recorded, and the
+    sentence is shown without a "Something went wrong" heading.
+    """
+    import html as htmllib
+    import re
+    from datetime import UTC, datetime, timedelta
+
+    import findajob.onboarding.injector as inj_mod
+    import findajob.onboarding.voice_processor as voice_mod
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+    from findajob.onboarding.session_store import update_captured_blocks
+    from findajob.web.routes import onboarding_interview as route_mod
+
+    exc = FreeModelsPaused(reason=reason, role="voice_processor", resume_at=datetime.now(UTC) + timedelta(hours=2))
+
+    def _paused(**_kw):
+        raise exc
+
+    monkeypatch.setattr(voice_mod, "complete", _paused)
+    monkeypatch.setattr(inj_mod, "verify_openrouter_key", lambda _k: pytest.fail("smoke check must not run"))
+    events: list[str] = []
+    for mod in (route_mod, inj_mod, voice_mod):
+        monkeypatch.setattr(mod, "log_event", lambda name, **_kw: events.append(name))
+
+    sid = _prepare_finalize_ready_session(base_root)
+    conn = sqlite3.connect(base_root / "data" / "pipeline.db")
+    try:
+        from findajob.onboarding.parser import parse_emission
+
+        captured = dict(parse_emission(_build_emission_blob()).found)
+        captured["voice-samples.md"] = "A paragraph in my own voice about my work.\n"
+        update_captured_blocks(conn, sid, captured)
+    finally:
+        conn.close()
+
+    resp = client.post(f"/onboarding/interview/{sid}/finalize")
+
+    assert resp.status_code != 500
+    assert 400 <= resp.status_code < 500
+    text = " ".join(htmllib.unescape(re.sub(r"<[^>]+>", " ", resp.text)).split())
+    assert free_mode.message_for(exc) in text
+    assert "Something went wrong" not in text
+    assert not (base_root / "candidate_context" / "profile.md").exists()
+    assert not (base_root / "data" / ".env").exists()
+    assert not (base_root / "candidate_context" / "voice-samples.md").exists()
+    assert _read_session_completed_at(base_root, sid) is None
+    assert not [name for name in events if "fail" in name]

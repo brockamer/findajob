@@ -571,3 +571,25 @@ def test_recorded_get_response_is_real_envelope_shape() -> None:
     # And confirm the fixture is JSON-serializable (catches accidental
     # MagicMock or non-JSON values that would diverge from the real wire).
     json.dumps(_REAL_GET_RESPONSE_2026_05_23)
+
+
+def test_params_default_exact() -> None:
+    """Pins the request parameters sent with no config/search_settings.yaml (#1168)."""
+    assert JobsApi14BingAdapter()._params("q", "Anytown, ST") == {
+        "query": "q",
+        "location": "Anytown, ST",
+        "countryCode": "us",
+        "sortType": "date",
+    }
+
+
+def test_params_country_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob import search_settings
+
+    path = tmp_path / "search_settings.yaml"
+    path.write_text("search:\n  country: CA\n")
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
+    search_settings._reset_cache()
+    params = JobsApi14BingAdapter()._params("q", "Anytown, ST")
+    assert params["countryCode"] == "ca"
+    assert params["sortType"] == "date"

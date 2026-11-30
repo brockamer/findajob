@@ -1,6 +1,29 @@
 # Configuration
 
-How to configure the pipeline for your profile and job search.
+Reference for the files that configure one instance: the candidate's profile and resume, the job-search config, and the secrets. The candidate is whoever the instance searches for, the operator or a person the operator runs it for; "your" in the sections below means that candidate. Edit the files in the app (next section) or on disk under the stack's `state/` directory ([Path differences under Docker](#path-differences-under-docker)).
+
+---
+
+## Editing in the app
+
+Two kinds of editor, both on the instance's web port. A changed file under `config/` is read on the next run, with no restart; the table below notes the exceptions.
+
+- **`/config/`** is a raw text editor for an allowlist of files, grouped as Candidate context, Search config, Role prompts and Tool prompts. A save writes the file whole. A save also records a `config_changes` row for each file the change history tracks (the profile, the resume, the scorer and prep role prompts, and the main search-config files) whose content differs from its last recorded version. Role and tool prompts are re-seeded from the image on every container start, so an edit to them lasts until the next start. Gmail has its own page, `/config/gmail/`.
+- **`/settings/*`** are structured pages for settings where a raw edit is easy to get wrong; each checks its input before it saves.
+
+| Page | Edits |
+|---|---|
+| `/settings/models/` | the model each role calls |
+| `/settings/free-mode/` | free mode on or off |
+| `/settings/active-sources/` | which job sources run |
+| `/settings/feed-urls/` | verifies `feed_urls.txt` (editing stays in `/config/`) |
+| `/settings/excluded-employers/` | `excluded_employers.yaml` |
+| `/settings/reject-reasons/` | `reject_reasons.yaml` |
+| `/settings/spend-ceiling/` | `spend_ceiling.txt` |
+| `/settings/timezone/` | `data/timezone` (applies after a restart) |
+| `/settings/connections/` | `data/connections.csv` upload and removal |
+| `/settings/gemini/` | `GEMINI_API_KEY` in `data/.env` |
+| `/settings/backup/` | the backup download |
 
 ---
 
@@ -19,7 +42,7 @@ Your candidate profile. Injected directly into scoring, resume tailoring, cover 
 - What to emphasize
 - Things to avoid mentioning
 
-**Tier 1 company list:** Put your target companies in a section starting with "Tier 1 companies:" or "Target companies:". The job_scorer role reads this section to apply score boosts. Make the list explicit and unambiguous.
+**Target company list:** Put the target companies in a section headed `## Target Companies` or `## Target Companies / Organizations`. The `job_scorer` role reads the whole profile and finds the section by its meaning, not an exact heading, and scores an in-domain role at a listed company at least 6 (a profile exclusion or the location cap still wins). The company discoverer looks for a `##` heading named (in any case) `Target Companies / Organizations`, `Target Companies/Organizations`, `Target Companies` or `Target Organizations`, and treats its list as companies to exclude from new finds. Make the list explicit and unambiguous.
 
 **Internally-branded team names:** If you have employer-specific programs or teams with ambiguous abbreviations, spell them out completely in the profile. Add an explanation line like:
 ```
@@ -62,14 +85,16 @@ The section runs to the next heading of the same or higher level, so its sub-sec
 > onboarding overwrites them, but backs up the prior content under
 > `.backups/{UTC-stamp}/`.
 
-> **Activating JSearch.** This file's queries only run if `jsearch` is
-> among the active sources. The onboarding picker writes
-> `config/active_sources.txt` for new stacks; to flip JSearch on or off
-> later, tick the checkbox at `/settings/active-sources/`. When
-> `active_sources.txt` is absent before onboarding finishes, or has no
-> names, the default list applies: `jobs-api14`, `jobs-api14-indeed`,
-> `jsearch`, `greenhouse`, `ashby`, `lever` and `gmail`. After onboarding
-> finishes, a missing `active_sources.txt` means no adapters run.
+> **Which sources use this file.** The queries in this file are read by the
+> three RapidAPI search adapters: `jobs-api14`, `jobs-api14-indeed` and
+> `jobs-api14-bing`. They only run if their name is among the active
+> sources. The onboarding picker writes `config/active_sources.txt` for new
+> stacks; to turn a source on or off later, tick the checkbox at
+> `/settings/active-sources/`. When `active_sources.txt` is absent before
+> onboarding finishes, or has no names, the default list applies:
+> `jobs-api14`, `jobs-api14-indeed`, `greenhouse`, `ashby`, `lever` and
+> `gmail`. After onboarding finishes, a missing `active_sources.txt` means
+> no adapters run.
 
 LinkedIn and Indeed search queries. One per line. Blank lines and `#` comments ignored.
 
@@ -81,16 +106,16 @@ LinkedIn and Indeed search queries. One per line. Blank lines and `#` comments i
 
 **Good examples:**
 ```
-hardware infrastructure engineer
-data center operations
-AI hardware program manager
-NPI technical lead
+backend software engineer
+clinical social worker
+high school math teacher
+hospital nurse manager
 ```
 
 **Bad examples (too long, keyword-stuffed):**
 ```
-senior hardware infrastructure program manager NPI
-data center AI GPU infrastructure engineer lead
+senior backend software engineer Python cloud platform
+licensed clinical social worker LCSW behavioral health outpatient
 ```
 
 ---
@@ -140,7 +165,8 @@ Accepted forms: `Remote`, `City, ST`, `City, Country` (country name in full),
 The file has two uses:
 
 1. **Fetching.** The RapidAPI feeds search these places. With no file, they search
-   the whole United States.
+   the whole United States. The Indeed and Bing searches also send a country code;
+   see [`search_settings.yaml`](#configsearch_settingsyaml).
 2. **Scoring (#1217).** The prefilter's location gate (`findajob.location_gate`)
    scores a posting 2, without an LLM call, when its location names a US state, a
    country or a non-US region (`EMEA`, `APAC`, …) that the file does not cover.
@@ -177,9 +203,66 @@ the next triage run.
 
 ---
 
+## config/search_settings.yaml
+
+Optional. Edit it at `/config/`; template `config/search_settings.yaml.example`. With no file, findajob searches and compares jobs exactly as it always has: copying the template unchanged gives the same behaviour, because every value in it is the default. The file is not created for you.
+
+```yaml
+search:
+  country: us
+  experience_levels: [midSenior, director]
+  employment_types: [fulltime]
+duplicate_matching:
+  extra_abbreviations: {}
+  extra_country_level_places: []
+extra_staffing_firms: []
+```
+
+| Key | Effect | Default |
+|---|---|---|
+| `search.country` | Two-letter country code (`us`, `ca`, `gb`) that the Indeed and Bing searches send. Put the code in quotes when it could read as yes/no: write `country: "no"` for Norway, because a bare `no` is read as false and skipped. | `us` |
+| `search.experience_levels` | Seniority levels the LinkedIn search asks for, spelled as the job service spells them. `[]` sends no seniority filter, so every level comes back. | `midSenior`, `director` |
+| `search.employment_types` | Job types the LinkedIn search asks for. `[]` sends no job-type filter. | `fulltime` |
+| `duplicate_matching.extra_abbreviations` | Short form to words, for example `coord: coordinator`. The short form is one word of letters and digits. findajob spells it out before comparing titles, companies and places. | none |
+| `duplicate_matching.extra_country_level_places` | Places as broad as a country, for example `germany`. A posting at such a place is matched with the same job anywhere else, as `United States` already is. A line such as `Berlin, Germany` stays a city and is not a country-level place. | none |
+| `extra_staffing_firms` | Company names that start with one of these are skipped at triage, because the real employer is hidden. The entry is matched as the start of the name, so write the firm's full name: a short entry such as `the` would skip every company whose name starts with it. | none |
+
+Rules:
+
+- **The lists add, never remove.** The built-in short forms, country-level places and staffing firms stay in code. An entry that repeats a built-in short form is skipped, because changing a built-in would change how every stored job is compared. An entry whose short form is a word the built-ins spell out (for example `engineer`) is accepted, but it changes the comparison for every title that contains that word.
+- **A change applies from the next run.** `findajob` reads the file again when it changes, with no restart. Jobs already on your board keep the comparison they were stored with, so a job you already have may be ingested once more if it is posted again under a different link. Added entries change the comparison only for titles, companies or places that contain them.
+- **A list with entries, none of them valid, keeps the default.** `experience_levels: [Senior-Level]` does not widen the search to every level; only an empty list `[]` does.
+- **An unreadable file turns the file off.** If the YAML cannot be parsed, or the top level is not a mapping, findajob uses the built-in defaults and logs `search_settings_unreadable` once. Jobs ingested while the file is broken are compared with the built-in lists only. A single bad entry is skipped on its own and logs `search_settings_entry_skipped`, as does a key the file does not know. See [troubleshooting](../troubleshooting.md).
+- **Scope.** The Indeed and Bing searches take their country from `search.country`; the places they search still come from `target_locations.txt`. The location gate (`findajob.location_gate`) does not read this file. Changes to the file appear in the change history on `/config/`.
+
+---
+
 ## config/target_companies.md
 
-A human-readable target company list.
+A tiered list of target employers; template `config/target_companies.md.example`. Only a `## Tier 1` section is read (the heading match ignores case, and text after `Tier 1` is allowed, as in `## Tier 1 — Active Focus`). Its bullets, or the first cell of each table row, become the names that the health check compares with job companies, by case-insensitive substring, to flag target-company jobs scored 3–6 in the last 7 days. Other sections are for the reader. The scorer does not read this file; it reads the target company list in `profile.md`. With no file or no `## Tier 1` section, the health check prints a warning and skips that check.
+
+---
+
+## Other config files
+
+Other config files that no other section of this page covers. All are optional, and most have a `config/<name>.example` template in the repo. A missing file means the feature is off or its default applies.
+
+| File | Read by | Edit in the app |
+|---|---|---|
+| `prefilter_rules.yaml` | Stage 1 title hard rejects, and the health check's overlap warning | `/config/` |
+| `in_domain_patterns.yaml` | Stage 2 of the prefilter: in-domain and poison title patterns for a job with no usable JD | `/config/` |
+| `excluded_employers.yaml` | the prefilter's company rejection | `/settings/excluded-employers/`, `/config/` |
+| `reject_reasons.yaml` | the reject-reason list, and which reasons the feedback analysis treats as title misses | `/settings/reject-reasons/` only |
+| `spend_ceiling.txt` | the monthly LLM spend ceiling, in USD; `off` or no file means none | `/settings/spend-ceiling/`, `/config/` |
+| `company_aliases.yaml` | the matcher that ties a rejection email to a job | `/config/` |
+| `ranking_boost_terms.yaml` | the outreach contact ranker's domain boost | `/config/` |
+| `title_signal_keywords.yaml` | the title keywords the feedback analysis tracks | `/config/` |
+| `critique_theme_stopwords.yaml` | words the critique review leaves out of its recurring themes | `/config/` |
+| `search_settings.yaml` | the country and seniority the job searches ask for, and extra entries for the duplicate-matching and staffing-firm lists; see [config/search_settings.yaml](#configsearch_settingsyaml) | `/config/` |
+| `business_sector_employers_reference.md` | nothing at run time; onboarding writes it as a reference of employer categories | `/config/` |
+| `companies_of_interest.txt` | the scorer's `company_tier` stamp (`findajob.tiers.resolve_tier`), one company name per line: an exact line match ignoring case gives `'tier1'`, else `'other'`, and `'unknown'` with no file. Nothing reads `company_tier` today | none; edit on disk |
+| `algora_orgs.txt` | the `algora-bounties` source, one org slug per line; it runs only when ticked at `/settings/active-sources/` | none; edit on disk |
+| `data/timezone` | the container's timezone, read at start | `/settings/timezone/` |
 
 ---
 
@@ -200,6 +283,41 @@ A role not listed uses the `model:` line in its role file. `overrides: {}` means
 - **Rolling back the image.** An image from before this file existed does not read it and runs every role on its default. The file stays on disk and applies again after you upgrade.
 - **Unreadable file.** If the file cannot be read or parsed, every role uses its default, the page shows a banner, and `pipeline.jsonl` gets `model_overrides_unreadable`. The next save on the page replaces the file.
 - **Provenance.** Each save or clear adds a `config_changes` row for the lever `model_overrides`.
+
+---
+
+## config/free_models.yaml
+
+Shipped config: the vetted free models that free mode uses, one id per role. The image carries the file, and the entrypoint re-seeds it on every start and an in-app restore re-seeds it after the restore, so a local edit does not last and a new release brings an updated list. It is not in the raw `/config/` editor and not a place for your own choices; use `/settings/models/` for those.
+
+```yaml
+free_models:      # role -> the free model that role calls while free mode is on
+  some_role: vendor/model-id:free
+paid_only: [some_role]      # required roles with no usable free model
+fallbacks:        # role -> a second free model, tried when the first is unavailable
+  some_role: vendor/other-model-id:free
+reasoning_off: [some_role]  # roles whose free call is sent with reasoning turned off
+```
+
+Every id must be a concrete `vendor/model:free` id. A router or alias id (`openrouter/free`, a `~` alias), a variant other than `:free` and a non-free id are refused when the file is read: that entry is skipped and `pipeline.jsonl` gets `free_model_refused`. A missing or unreadable file reads as an empty list, so no role resolves to a free id (`free_models_unreadable`). The file is read only while free mode is on. Which roles a launch needs, what happens to those with no free model and the rest of the rules: [`docs/architecture/models-and-paths.md`](../architecture/models-and-paths.md#free-mode).
+
+---
+
+## config/free_mode.yaml
+
+The free-mode switch. `/settings/free-mode/` writes it; do not edit it by hand, and it is not in the raw `/config/` editor. The file does not exist until the first switch.
+
+```yaml
+enabled: false
+```
+
+`enabled: true` is on and anything else, including a missing, unreadable or malformed file, is off. While it is on, each role in `free_models.yaml` calls its free model ahead of your own choices in `config/model_overrides.yaml`, which free mode never changes. **Switch back to paid models** writes `enabled: false` and clears the daily-limit pause (`data/free_mode_pause.json`); the file is never deleted. Every call reads the file fresh, so a switch applies to the next call without a restart.
+
+- **Written by the page.** Each switch writes a temporary file in the same directory and renames it over the real file, so a failed write leaves the old file whole. The file is mode `0600`, and the directory must be writable by the user the container runs as.
+- **Gitignored and not in the image.** The image carries no copy and the entrypoint seeds none, so a container start or an image upgrade never resets your setting.
+- **Travels in backups.** `/settings/backup/` includes it with the rest of `config/`. A restore replaces `config/` with the backup's, so restoring a backup that holds no such file turns free mode off.
+- **Rolling back the image.** An image from before free mode does not read the file and runs every role on its paid model. The file stays on disk and applies again after you upgrade.
+- **Provenance.** Each switch adds a `config_changes` row for the lever `free_mode`.
 
 ---
 
@@ -235,13 +353,13 @@ Linux defaults are already built into `src/findajob/paths.py`. If everything is 
 
 ## Choosing your job-search service
 
-During onboarding, **Section 3h** of the interview reads `config/rapidapi_feeds.yaml`
-(the operator-curated feed table) and recommends the best RapidAPI feed for the
-candidate's field. The recommendation is based on the field classification established
-in Section 3g.
+During onboarding, **Section 3h** of the interview recommends jobs-api14 (LinkedIn) as
+the RapidAPI feed. Other feeds are added or switched later at `/settings/active-sources/`.
+`config/rapidapi_feeds.yaml` supplies the sign-up copy that the feed-config form shows
+for each feed; its `classes:` table is validated on load but nothing acts on it.
 
 At the end of the interview, the injector writes `config/active_sources.txt` with the
-chosen adapter slug (e.g. `jobs-api14` or `jsearch`). The feed-config form at
+chosen adapter slug (e.g. `jobs-api14` or `jobs-api14-indeed`). The feed-config form at
 `/onboarding/feed-config/{session_id}` then collects the per-feed API key and runs a
 live connection test against every query in `config/jsearch_queries.txt`.
 
@@ -260,7 +378,6 @@ API keys and secrets. `data/.env.example` is the template. The block below also 
 OPENROUTER_API_KEY=sk-or-...
 RAPIDAPI_KEY=...        # canonical key for all RapidAPI feeds (optional; set by onboarding picker)
 # JOBS_API14_KEY=...   # legacy per-adapter fallback — still works; RAPIDAPI_KEY preferred (#414)
-# JSEARCH_API_KEY=...  # legacy per-adapter fallback — still works; RAPIDAPI_KEY preferred (#414)
 NTFY_TOPIC=your-topic-name
 # GEMINI_API_KEY=...   # Google AI API key for podcast generation (optional; enables interview-prep podcasts #870)
 # OPENROUTER_CREDIT_AMBER_USD=5   # nav credit chip turns amber below this (default $5)  #665
@@ -288,7 +405,7 @@ podcast text-to-speech (`findajob.llm.tts`) calls Gemini directly with
 ## Path differences under Docker
 
 When running from the `ghcr.io/brockamer/findajob` image, user-editable files
-live under your Dockge stack's `state/` directory rather than the repo root.
+live under your stack's `state/` directory rather than the repo root.
 The pipeline itself sees them at `/app/…` inside the container via bind mounts:
 
 | What | Native host path | Docker host path | In-container path |

@@ -3,7 +3,10 @@
 Reads the candidate profile, builds the prompt, calls the OpenRouter wrapper,
 strips think-block residue, parses, validates, and atomically writes
 the output pair. On any failure: logs to pipeline.jsonl, optionally
-ntfys, and returns a failure RunResult without raising. No
+ntfys, and returns a failure RunResult without raising. A free-model pause
+(#1355) returns ``RunResult(success=False, paused=True, error=<sentence>)``
+instead: no failure event, no failure ntfy, no model call when the pause is
+already known. No
 ``cached_prefix`` / ``pin_provider`` are passed because Perplexity does
 not honor ``cache_control``.
 """
@@ -25,7 +28,8 @@ from findajob.db import connect
 from findajob.discoverer.parser import DiscoveryParseError, parse_markdown
 from findajob.discoverer.prompt import PromptTemplateError, build_prompt
 from findajob.discoverer.writer import commit_atomically
-from findajob.llm.openrouter import OpenRouterError, complete
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused, OpenRouterError, complete
 from findajob.paths import IMAGE_ROOT
 
 _DEFAULT_TIMEOUT_S = 540  # under cron's 600s timeout, room for IO
@@ -38,6 +42,9 @@ class RunResult(NamedTuple):
     count: int  # type: ignore[assignment]  # NamedTuple field shadows tuple.count method
     error: str | None
     cost_usd: float | None
+    # True when the free-model limit stopped the run (#1355): not a failure, so
+    # callers must not report one. ``error`` then holds the user's sentence.
+    paused: bool = False
 
 
 def _send_ntfy(title: str, body: str, kind: str = "discovery_run") -> None:
@@ -138,6 +145,12 @@ def run(
 
     Returns a :class:`RunResult` describing success/failure and metadata.
     """
+    # #1355: a launch the free-mode gate refuses (a daily-cap pause, or a paid-only
+    # role without credit) starts nothing and calls no model.
+    refusal = free_mode.launch_refusal("discover")
+    if refusal is not None:
+        log_event("discovery_paused", reason="launch_refused", message=refusal)
+        return RunResult(success=False, count=0, error=refusal, cost_usd=None, paused=True)
     profile = profile_path or (base_root / "candidate_context" / "profile.md")
     resolved_db = db_path or (base_root / "data" / "pipeline.db")
     if not profile.is_file():
@@ -218,6 +231,12 @@ def run(
             )
         return RunResult(success=True, count=len(parsed.companies), error=None, cost_usd=cost)
 
+    except FreeModelsPaused as e:
+        # #1355: the free-model limit stopped the run. Not a failure: no
+        # discovery_failed event and no ntfy; the weekly run tries again.
+        msg = free_mode.message_for(e)
+        log_event("discovery_paused", reason=e.reason, role=e.role, message=msg)
+        return RunResult(success=False, count=0, error=msg, cost_usd=None, paused=True)
     except OpenRouterError as e:
         # #737: openrouter_truncated emission moved into the openrouter.complete()
         # wrapper. When the null-content+length OpenRouterError is raised, the

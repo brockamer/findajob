@@ -147,6 +147,25 @@ def test_key_never_appears_in_logged_events(side_effect):
     assert KEY not in repr(log.call_args_list)
 
 
+def test_credits_403_is_expected_and_not_logged():
+    """A normal key always gets 403 from /credits (needs a management key): no failure event."""
+    with patch(URLOPEN, side_effect=_http_error(403)), patch(LOG_EVENT) as log:
+        assert fetch_credit_balance(KEY) is None
+    assert not [c for c in log.call_args_list if c.args[0] == "openrouter_credits_fetch_failed"]
+
+
+def test_credits_500_is_still_logged():
+    with patch(URLOPEN, side_effect=_http_error(500)), patch(LOG_EVENT) as log:
+        assert fetch_credit_balance(KEY) is None
+    assert [c for c in log.call_args_list if c.args[0] == "openrouter_credits_fetch_failed"]
+
+
+def test_key_check_403_is_still_logged():
+    with patch(URLOPEN, side_effect=_http_error(403)), patch(LOG_EVENT) as log:
+        assert check_key(KEY) == KeyCheck(status="unknown", info=None)
+    assert [c for c in log.call_args_list if c.args[0] == "openrouter_key_check_failed"]
+
+
 def test_bad_body_logged_without_key():
     with patch(URLOPEN, return_value=_FakeResp(b"not json")), patch(LOG_EVENT) as log:
         check_key(KEY)

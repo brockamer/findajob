@@ -22,6 +22,8 @@ import os
 import sqlite3
 from unittest.mock import patch
 
+import pytest
+
 from findajob.llm.openrouter import CompletionResult, OpenRouterError
 from findajob.speculative.runner import run_research
 
@@ -458,3 +460,75 @@ def test_speculative_runner_http_boundary(tmp_path):
     assert rows[0]["output_tokens"] == 200
     assert rows[1]["operation"] == "speculative_roles_synth"
     assert rows[1]["cost_usd"] == 0.03
+
+
+# ---------------------------------------------------------------------------
+# A free-mode pause is not a failure (#1355)
+# ---------------------------------------------------------------------------
+
+
+def _paused_run(tmp_path, *, pause_at: str, reason: str = "busy"):
+    """Run ``run_research`` with ``pause_at`` raising ``FreeModelsPaused``. Returns (conn, req_id, exc, events)."""
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    req_id = _seed(conn)
+    profile = tmp_path / "profile.md"
+    profile.write_text("p")
+    resume = tmp_path / "master_resume.md"
+    resume.write_text("r")
+    exc = FreeModelsPaused(reason=reason, role=pause_at)
+
+    def _fake_complete(role, prompt, **kwargs):
+        if role == pause_at:
+            raise exc
+        return _make_completion_result(_ok_briefing() if role == "candidate_led_briefing" else _ok_role_cards())
+
+    events: list[tuple[str, dict]] = []
+    with (
+        patch("findajob.speculative.runner.complete", _fake_complete),
+        patch("findajob.speculative.runner.log_event", side_effect=lambda name, **kw: events.append((name, kw))),
+    ):
+        try:
+            run_research(
+                conn=conn,
+                request_id=req_id,
+                profile_path=profile,
+                master_resume_path=resume,
+                companies_dir=tmp_path / "companies",
+            )
+        except FreeModelsPaused as raised:
+            assert raised is exc
+            return conn, req_id, exc, events
+    raise AssertionError("run_research swallowed the pause")
+
+
+@pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy"])
+@pytest.mark.parametrize("stage", ["candidate_led_briefing", "speculative_roles_synth"])
+def test_a_pause_marks_the_request_paused_not_failed_and_reraises(tmp_path, stage, reason):
+    from findajob.llm import free_mode
+
+    conn, req_id, exc, events = _paused_run(tmp_path, pause_at=stage, reason=reason)
+
+    row = conn.execute("SELECT * FROM speculative_requests WHERE id=?", (req_id,)).fetchone()
+    assert row["status"] == "paused"
+    assert row["error_message"] == free_mode.message_for(exc)
+    names = [name for name, _kw in events]
+    assert "speculative_research_paused" in names
+    assert not [n for n in names if "fail" in n]
+    assert row["role_cards_json"] is None
+    assert row["briefing_folder"] is None
+
+
+def test_a_pause_in_the_synth_stage_keeps_the_briefing_for_the_retry(tmp_path):
+    conn, req_id, _exc, _events = _paused_run(tmp_path, pause_at="speculative_roles_synth")
+    row = conn.execute("SELECT briefing_md FROM speculative_requests WHERE id=?", (req_id,)).fetchone()
+    assert row["briefing_md"] == _ok_briefing()
+
+
+def test_a_pause_in_the_briefing_stage_leaves_no_briefing(tmp_path):
+    conn, req_id, _exc, _events = _paused_run(tmp_path, pause_at="candidate_led_briefing")
+    row = conn.execute("SELECT briefing_md FROM speculative_requests WHERE id=?", (req_id,)).fetchone()
+    assert row["briefing_md"] is None

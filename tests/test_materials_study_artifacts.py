@@ -213,3 +213,44 @@ def test_study_missing_artifacts_banner_renders(folder_client):
     assert resp.status_code == 200
     assert "aren't ready yet" in resp.text
     assert "Request failed" not in resp.text
+
+
+# ── a free-mode pause is not a failed generation (#1355) ─────────────────
+
+
+@pytest.mark.parametrize(
+    ("route", "kind", "target"),
+    [
+        ("study-guide", "study_guide", "generate_study_guide_for_job"),
+        ("flashcards", "flashcards", "generate_flashcards_for_job"),
+    ],
+)
+@pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy", "no_credit"])
+def test_a_study_material_pause_records_paused_and_says_why_not_failed(
+    route, kind, target, reason, folder_client, tmp_path
+):
+    import json
+
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    exc = FreeModelsPaused(reason=reason, role="study_guide_generator")
+    client = folder_client(stage="interview")
+    with patch(f"findajob.interview.orchestrator.{target}", side_effect=exc):
+        resp = client.post(f"/materials/fp/{route}", follow_redirects=False)
+
+    assert resp.status_code == 303
+    assert "generation_failed" not in resp.headers["location"]
+    db = sqlite3.connect(tmp_path / "pipeline.db")
+    try:
+        rows = db.execute("SELECT kind, status, error_message FROM background_tasks").fetchall()
+    finally:
+        db.close()
+    assert rows == [(kind, "paused", free_mode.message_for(exc))]
+    log = tmp_path / "events.jsonl"
+    events = [json.loads(line)["event"] for line in log.read_text().splitlines()] if log.exists() else []
+    assert not [e for e in events if "error" in e or "fail" in e]
+    page = client.get(resp.headers["location"])
+    assert page.status_code == 200
+    assert free_mode.message_for(exc).replace("'", "&#39;") in page.text or free_mode.message_for(exc) in page.text
+    assert "Generation failed" not in page.text

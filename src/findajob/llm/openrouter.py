@@ -39,12 +39,16 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict
+from typing import Any, Literal, NoReturn, NotRequired, TypedDict
 
 from findajob.audit import log_event
 from findajob.llm.model_resolver import (
     ModelConfigError,
     ResolvedModel,
+    default_config_dir,
+    free_mode_enabled,
+    load_free_fallbacks,
+    load_reasoning_off,
     parse_model_id,
     resolve,
     role_label,
@@ -63,6 +67,15 @@ def _check_call_gate() -> None:
     from findajob.spend_ceiling import check_call_gate  # noqa: PLC0415
 
     check_call_gate()
+
+
+# Free mode (#1355) is imported inside functions too: ``free_mode`` imports this
+# module at load time for ``FreeModelsPaused``.
+def _check_free_pause_gate(role: str, api_id: str) -> None:
+    """Raise ``FreeModelsPaused("daily_cap")`` before any request when a ``:free`` call meets a pause."""
+    from findajob.llm.free_mode import check_call_gate  # noqa: PLC0415
+
+    check_call_gate(role, api_id)
 
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -143,6 +156,11 @@ class OpenRouterError(Exception):
     ``data_policy`` is True when that refusal is the data-policy filter (no
     provider that keeps requests private serves the model); it is read from the
     response body where the error is built, so the notifier never re-parses.
+
+    ``rate_limit_remaining`` and ``rate_limit_reset`` are a 429's
+    ``X-RateLimit-Remaining`` and ``X-RateLimit-Reset`` headers as sent (the
+    reset is epoch milliseconds), or ``None``. The free-mode cap check reads
+    them (#1355).
     """
 
     def __init__(
@@ -158,6 +176,8 @@ class OpenRouterError(Exception):
         model: str | None = None,
         model_unavailable: bool = False,
         data_policy: bool = False,
+        rate_limit_remaining: str | None = None,
+        rate_limit_reset: str | None = None,
     ) -> None:
         super().__init__(message)
         self.kind = kind
@@ -169,6 +189,8 @@ class OpenRouterError(Exception):
         self.model = model
         self.model_unavailable = model_unavailable
         self.data_policy = data_policy
+        self.rate_limit_remaining = rate_limit_remaining
+        self.rate_limit_reset = rate_limit_reset
 
 
 class LLMSpendCeilingExceeded(Exception):
@@ -183,6 +205,24 @@ class LLMSpendCeilingExceeded(Exception):
         super().__init__(f"Monthly LLM spend ceiling exceeded: ${current_sum_usd:.2f} / ${ceiling_usd:.2f}")
         self.ceiling_usd = ceiling_usd
         self.current_sum_usd = current_sum_usd
+
+
+class FreeModelsPaused(Exception):
+    """Raised when free-mode work must stop without failing (#1355).
+
+    NOT a subclass of :class:`OpenRouterError` (same reasoning as
+    :class:`LLMSpendCeilingExceeded`): a caller that swallows normal LLM errors
+    must not swallow this. ``reason`` is one of ``"daily_cap"``,
+    ``"model_unavailable"``, ``"busy"`` or ``"no_credit"``. ``resume_at`` is an
+    aware datetime, set for ``"daily_cap"``. The user-facing sentence for each
+    reason is :func:`findajob.llm.free_mode.message_for`.
+    """
+
+    def __init__(self, *, reason: str, role: str, resume_at: datetime | None = None) -> None:
+        super().__init__(f"Free models paused ({reason}) for role {role}")
+        self.reason = reason
+        self.role = role
+        self.resume_at = resume_at
 
 
 def complete(
@@ -227,8 +267,8 @@ def complete(
             not match (an override to another vendor's model), the pin is
             dropped and ``openrouter_pin_dropped`` is emitted. Every call,
             pinned or not, also carries ``data_collection: "deny"``, except
-            an operator override to an explicit ``:free`` id (see
-            :func:`_provider_block`).
+            an explicit ``:free`` id from an operator override or from free
+            mode (see :func:`_provider_block`).
         history: Prior ``[{"role":..., "content":...}, ...]`` turns.
         roles_dir: Override for tests; production callers omit. Overrides are
             read from its parent, and only when it is named ``roles``.
@@ -274,10 +314,25 @@ def complete(
         future) inherits the diagnostic uniformly. #639 #666 #678 had
         identical fix shapes pre-centralization.
 
+    Free mode (#1355):
+        A ``:free`` call raises ``FreeModelsPaused("daily_cap")`` before any
+        request while a daily-cap pause is on. A ``:free`` call still
+        rate-limited after the retries raises ``FreeModelsPaused`` with
+        ``daily_cap`` (the pause is recorded) or ``busy``
+        (:func:`findajob.llm.free_mode.classify_free_429`). A 402 while free
+        mode is on raises ``no_credit``. A free-mode id refused as unavailable
+        (or by the data-policy filter) tries the role's one fallback id, then
+        raises ``model_unavailable``. A free-mode role listed in
+        ``reasoning_off`` sends ``reasoning: {enabled: false}``.
+
     Raises:
-        OpenRouterError: every non-success path. ``.kind`` classifies, and
-            ``.model`` names the model the request was sent to (``None`` for
-            the config errors raised before a model is resolved).
+        OpenRouterError: every non-success path not listed under free mode.
+            ``.kind`` classifies, and ``.model`` names the model the request
+            was sent to (``None`` for the config errors raised before a model
+            is resolved).
+        FreeModelsPaused: free-mode work must stop without failing (above).
+            Not an OpenRouterError, so a caller that swallows those cannot
+            swallow it.
     """
     key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
     if not key or not key.strip():
@@ -294,9 +349,10 @@ def complete(
     # stage + notifies) rather than stranding the job. #956.
     _check_call_gate()
 
-    front, system_prompt, resolved, operator_override = _load_role(role, roles_dir, overrides.get("model"))
-    model = resolved.api_id
-    model_log_id = resolved.log_id
+    front, system_prompt, resolved, source = _load_role(role, roles_dir, overrides.get("model"))
+    # Free mode (#1355): a :free call stops here, before any request, while a
+    # daily-cap pause is on. A paid id reads no pause file.
+    _check_free_pause_gate(role, resolved.api_id)
     raw_max = overrides.get("max_tokens", front.get("max_tokens", DEFAULT_MAX_TOKENS))
     max_tokens = int(raw_max)  # type: ignore[call-overload]
     temperature = overrides.get("temperature", front.get("temperature"))
@@ -334,21 +390,59 @@ def complete(
     else:
         messages.append({"role": "user", "content": prompt})
 
-    payload: dict[str, object] = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_tokens,
-    }
-    if temperature is not None:
-        payload["temperature"] = float(temperature)  # type: ignore[arg-type]
-    provider = _provider_block(role, model, pin_provider, operator_override=operator_override)
-    if provider is not None:
-        payload["provider"] = provider
+    cfg = _config_dir_for(roles_dir)
+    reasoning_off = _reasoning_off(role, source, cfg)
 
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(  # noqa: S310 — fixed https URL
+    def _request(api_id: str) -> urllib.request.Request:
+        payload: dict[str, object] = {
+            "model": api_id,
+            "messages": messages,
+            "max_tokens": max_tokens,
+        }
+        if temperature is not None:
+            payload["temperature"] = float(temperature)  # type: ignore[arg-type]
+        provider = _provider_block(role, api_id, pin_provider, deny_optional=source in ("override", "free_mode"))
+        if provider is not None:
+            payload["provider"] = provider
+        if reasoning_off:
+            payload["reasoning"] = {"enabled": False}
+        return _build_request(payload, key)
+
+    # One free->free fallback at most (#1355): only a free-mode id whose final
+    # failure is "unavailable" moves on to the role's fallback id.
+    current = resolved
+    allow_fallback = True
+    while True:
+        try:
+            return _complete_attempts(
+                _request(current.api_id),
+                role=role,
+                model_log_id=current.log_id,
+                job_id=job_id,
+                roles_dir=roles_dir,
+                timeout_s=timeout_s,
+            )
+        except OpenRouterError as err:
+            fallback = _after_final_failure(
+                err,
+                role=role,
+                api_id=current.api_id,
+                source=source,
+                api_key=key.strip(),
+                cfg=cfg,
+                allow_fallback=allow_fallback,
+            )
+            if fallback is None:
+                raise
+            current = ResolvedModel(role=role, api_id=fallback, source="free_mode")
+            allow_fallback = False
+
+
+def _build_request(payload: dict[str, object], key: str) -> urllib.request.Request:
+    """The chat-completions POST for ``payload``, shared by :func:`complete` and :func:`complete_stream`."""
+    return urllib.request.Request(  # noqa: S310 — fixed https URL
         OPENROUTER_API_URL,
-        data=body,
+        data=json.dumps(payload).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {key.strip()}",
             "Content-Type": "application/json",
@@ -358,6 +452,17 @@ def complete(
         method="POST",
     )
 
+
+def _complete_attempts(
+    req: urllib.request.Request,
+    *,
+    role: str,
+    model_log_id: str,
+    job_id: str | None,
+    roles_dir: Path | None,
+    timeout_s: int,
+) -> CompletionResult:
+    """Send ``req`` with :func:`complete`'s retries; return the result or raise the final OpenRouterError."""
     last_err: OpenRouterError | None = None
     for attempt in range(DEFAULT_MAX_ATTEMPTS):
         try:
@@ -523,6 +628,10 @@ def complete_stream(
         :class:`LLMSpendCeilingExceeded` is raised it propagates immediately
         (not yielded as an error chunk). The route layer returns 402 before
         opening the SSE response — same contract as :func:`complete`.
+        :class:`FreeModelsPaused` is raised the same way, never yielded:
+        before any request while a pause is on, and after the
+        pre-first-yield retries for every free-mode case :func:`complete`
+        raises it for (the fallback included).
 
     Retry boundary:
         Before the first yield: up to ``DEFAULT_MAX_ATTEMPTS`` retries on
@@ -561,9 +670,10 @@ def complete_stream(
     # this BEFORE opening the SSE response (route returns 402).
     _check_call_gate()
 
-    front, system_prompt, resolved, operator_override = _load_role(role, roles_dir, None)
-    model = resolved.api_id
-    model_log_id = resolved.log_id
+    front, system_prompt, resolved, source = _load_role(role, roles_dir, None)
+    # Free mode (#1355): a :free call stops before any request while a pause is
+    # on. Raised, not yielded, like LLMSpendCeilingExceeded.
+    _check_free_pause_gate(role, resolved.api_id)
     raw_max = max_tokens if max_tokens is not None else front.get("max_tokens", DEFAULT_MAX_TOKENS)
     effective_max_tokens = int(raw_max)
     temperature = front.get("temperature")
@@ -601,91 +711,59 @@ def complete_stream(
     else:
         messages.append({"role": "user", "content": prompt})
 
-    payload: dict[str, object] = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": effective_max_tokens,
-        "stream": True,
-        "stream_options": {"include_usage": True},
-    }
-    if temperature is not None:
-        payload["temperature"] = float(temperature)
-    provider = _provider_block(role, model, pin_provider, operator_override=operator_override)
-    if provider is not None:
-        payload["provider"] = provider
+    cfg = _config_dir_for(roles_dir)
+    reasoning_off = _reasoning_off(role, source, cfg)
 
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(  # noqa: S310 — fixed https URL
-        OPENROUTER_API_URL,
-        data=body,
-        headers={
-            "Authorization": f"Bearer {key.strip()}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/brockamer/findajob",
-            "X-Title": "findajob LLM wrapper",
-        },
-        method="POST",
-    )
+    def _request(api_id: str) -> urllib.request.Request:
+        payload: dict[str, object] = {
+            "model": api_id,
+            "messages": messages,
+            "max_tokens": effective_max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if temperature is not None:
+            payload["temperature"] = float(temperature)
+        provider = _provider_block(role, api_id, pin_provider, deny_optional=source in ("override", "free_mode"))
+        if provider is not None:
+            payload["provider"] = provider
+        if reasoning_off:
+            payload["reasoning"] = {"enabled": False}
+        return _build_request(payload, key)
 
-    # --- Pre-first-yield retry loop (mirrors complete()) ---
-    last_err: OpenRouterError | None = None
-    resp = None
-    for attempt in range(DEFAULT_MAX_ATTEMPTS):
-        last_err = None
-        try:
-            resp = urllib.request.urlopen(req, timeout=timeout_s)  # noqa: S310
-            break  # success — exit retry loop, proceed to streaming read
-        except urllib.error.HTTPError as e:
-            try:
-                _raise_for_http_error(e, model=model_log_id)
-            except OpenRouterError as oe:
-                last_err = oe
-        except urllib.error.URLError as e:
-            last_err = OpenRouterError(
-                f"Could not reach OpenRouter ({e.reason}).",
-                kind="network",
-                model=model_log_id,
-            )
-        except TimeoutError:
-            # #1143: same read-timeout gap as complete(); covers urlopen() only
-            # (until the headers arrive). A body stall takes the streaming-read path.
-            _log_read_timeout(call="complete_stream", role=role, job_id=None, attempt=attempt, timeout_s=timeout_s)
-            last_err = OpenRouterError(
-                f"OpenRouter did not finish responding within {timeout_s}s (read timed out).",
-                kind="network",
-                model=model_log_id,
-            )
-        except Exception as e:  # noqa: BLE001
-            last_err = OpenRouterError(
-                f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
-                kind="unknown",
-                model=model_log_id,
-            )
-
-        assert last_err is not None
-        if last_err.kind not in RETRY_KINDS:
-            _note_model_unavailable(role, last_err, roles_dir=roles_dir)
-            yield StreamError(type="error", kind=last_err.kind, message=str(last_err))
+    # Open the connection with complete()'s retries. A free-mode pause is
+    # raised from the generator (never yielded as a StreamError), and a
+    # free-mode id that is unavailable gets one fallback, as in complete().
+    current = resolved
+    allow_fallback = True
+    while True:
+        resp, open_err = _open_stream_attempts(
+            _request(current.api_id),
+            role=role,
+            model_log_id=current.log_id,
+            roles_dir=roles_dir,
+            timeout_s=timeout_s,
+        )
+        if open_err is None:
+            break
+        fallback = _after_final_failure(
+            open_err,
+            role=role,
+            api_id=current.api_id,
+            source=source,
+            api_key=key.strip(),
+            cfg=cfg,
+            allow_fallback=allow_fallback,
+        )
+        if fallback is None:
+            yield StreamError(type="error", kind=open_err.kind, message=str(open_err))
             return
-        if attempt < DEFAULT_MAX_ATTEMPTS - 1:
-            import logging  # noqa: PLC0415
-
-            logging.getLogger(__name__).warning(
-                "complete_stream: transient error (attempt %d/%d): %s",
-                attempt + 1,
-                DEFAULT_MAX_ATTEMPTS,
-                last_err,
-            )
-            time.sleep(_compute_backoff_delay(attempt))
-        else:
-            # Final attempt failed
-            assert last_err is not None
-            _note_model_unavailable(role, last_err, roles_dir=roles_dir)
-            yield StreamError(type="error", kind=last_err.kind, message=str(last_err))
-            return
+        current = ResolvedModel(role=role, api_id=fallback, source="free_mode")
+        allow_fallback = False
+    model_log_id = current.log_id
 
     if resp is None:
-        # Defensive: should not be reachable — loop above either breaks or returns.
+        # Defensive: not reachable, _open_stream_attempts returns a response or an error.
         yield StreamError(type="error", kind="unknown", message="Failed to open connection.")
         return
 
@@ -830,6 +908,77 @@ def complete_stream(
     )
 
 
+def _open_stream_attempts(
+    req: urllib.request.Request,
+    *,
+    role: str,
+    model_log_id: str,
+    roles_dir: Path | None,
+    timeout_s: int,
+) -> tuple[Any, OpenRouterError | None]:
+    """Open :func:`complete_stream`'s connection with the pre-first-yield retries.
+
+    Returns ``(response, None)``, or ``(None, final error)`` after
+    ``_note_model_unavailable`` has run for it.
+    """
+    last_err: OpenRouterError | None = None
+    resp = None
+    for attempt in range(DEFAULT_MAX_ATTEMPTS):
+        last_err = None
+        try:
+            resp = urllib.request.urlopen(req, timeout=timeout_s)  # noqa: S310
+            return resp, None  # success: the caller proceeds to the streaming read
+        except urllib.error.HTTPError as e:
+            try:
+                _raise_for_http_error(e, model=model_log_id)
+            except OpenRouterError as oe:
+                last_err = oe
+        except urllib.error.URLError as e:
+            last_err = OpenRouterError(
+                f"Could not reach OpenRouter ({e.reason}).",
+                kind="network",
+                model=model_log_id,
+            )
+        except TimeoutError:
+            # #1143: same read-timeout gap as complete(); covers urlopen() only
+            # (until the headers arrive). A body stall takes the streaming-read path.
+            _log_read_timeout(call="complete_stream", role=role, job_id=None, attempt=attempt, timeout_s=timeout_s)
+            last_err = OpenRouterError(
+                f"OpenRouter did not finish responding within {timeout_s}s (read timed out).",
+                kind="network",
+                model=model_log_id,
+            )
+        except Exception as e:  # noqa: BLE001
+            last_err = OpenRouterError(
+                f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
+                kind="unknown",
+                model=model_log_id,
+            )
+
+        assert last_err is not None
+        if last_err.kind not in RETRY_KINDS:
+            _note_model_unavailable(role, last_err, roles_dir=roles_dir)
+            return None, last_err
+        if attempt < DEFAULT_MAX_ATTEMPTS - 1:
+            import logging  # noqa: PLC0415
+
+            logging.getLogger(__name__).warning(
+                "complete_stream: transient error (attempt %d/%d): %s",
+                attempt + 1,
+                DEFAULT_MAX_ATTEMPTS,
+                last_err,
+            )
+            time.sleep(_compute_backoff_delay(attempt))
+        else:
+            # Final attempt failed
+            assert last_err is not None
+            _note_model_unavailable(role, last_err, roles_dir=roles_dir)
+            return None, last_err
+
+    # Defensive: not reachable, the loop above returns on every path.
+    return None, OpenRouterError("Failed to open connection.", kind="unknown", model=model_log_id)
+
+
 def _compute_backoff_delay(attempt: int) -> float:
     """Exponential backoff delay for retry attempt (0-indexed).
 
@@ -866,15 +1015,20 @@ def _log_read_timeout(*, call: str, role: str, job_id: str | None, attempt: int,
         pass
 
 
-def _load_role(role: str, roles_dir: Path | None, model_kwarg: object) -> tuple[dict, str, ResolvedModel, bool]:
+ModelSource = Literal["free_mode", "override", "default", "keyword"]
+
+
+def _load_role(role: str, roles_dir: Path | None, model_kwarg: object) -> tuple[dict, str, ResolvedModel, ModelSource]:
     """Read the role file and decide the model, both from one call-time config dir.
 
     ``roles_dir`` (tests) names the roles directory. Without it the directory is
     ``$BASE/config/roles``, looked up now, and the override file beside it is
     read from the same ``config/``. An explicit ``model=`` keyword wins over both.
 
-    The last item is True when the model comes from the operator's override
-    file. A ``model=`` keyword is not an override.
+    The last item says where the model came from: the resolver's
+    ``free_mode``, ``override`` or ``default``, or ``keyword`` for a ``model=``
+    keyword. A ``model=`` keyword is neither an override nor free mode, so a
+    ``:free`` id there keeps the deny and gets no free-mode handling.
     """
     front, system_prompt = _read_role_file(roles_dir_for(roles_dir=roles_dir) / f"{role}.md")
     if model_kwarg is not None:
@@ -882,26 +1036,27 @@ def _load_role(role: str, roles_dir: Path | None, model_kwarg: object) -> tuple[
         if api_id.startswith("openrouter:"):
             api_id = api_id[len("openrouter:") :]
         if api_id:
-            return front, system_prompt, ResolvedModel(role=role, api_id=api_id, source="override"), False
+            return front, system_prompt, ResolvedModel(role=role, api_id=api_id, source="override"), "keyword"
     try:
         resolved = resolve(role, roles_dir=roles_dir)
-        return front, system_prompt, resolved, resolved.source == "override"
+        return front, system_prompt, resolved, resolved.source
     except ModelConfigError as exc:
         raise OpenRouterError(str(exc), kind="config") from exc
 
 
 def _provider_block(
-    role: str, api_id: str, pin_provider: str | None, *, operator_override: bool = False
+    role: str, api_id: str, pin_provider: str | None, *, deny_optional: bool = False
 ) -> dict[str, object] | None:
     """The request's ``provider`` block: a role's vendor pin, and the data-collection deny.
 
     Deny (``data_collection: deny``) goes on every call, so a role carrying a
     resume or job text cannot route to a provider that trains on inputs. The
-    one exception is an operator override to an explicit ``vendor/model:free``
-    id: those hosts may log inputs by design, and the Models page tells the
-    operator so. A ``model=`` keyword is not an override (``operator_override``
-    False), so a ``:free`` id there still sends the deny. Every shipped default
-    was checked to route under the deny on 2026-11-29 (#1354).
+    exceptions are an explicit ``vendor/model:free`` id that the operator chose:
+    an override, or a vetted id while free mode is on (``deny_optional`` True
+    for both). Those hosts may log inputs by design, and the Models page and the
+    free-mode label tell the operator so. A ``model=`` keyword is neither
+    (``deny_optional`` False), so a ``:free`` id there still sends the deny.
+    Every shipped default was checked to route under the deny on 2026-11-29 (#1354).
 
     The pin: when the model's vendor matches, ``only`` that vendor plus the
     deny. When it does not (the model came from another vendor), ``only`` is
@@ -909,8 +1064,8 @@ def _provider_block(
     provider serves the model, the call fails (``model_unavailable``).
     """
     parsed = parse_model_id(api_id)
-    free_override = operator_override and parsed is not None and parsed.free
-    deny_wanted = not free_override
+    free_chosen = deny_optional and parsed is not None and parsed.free
+    deny_wanted = not free_chosen
     if pin_provider:
         if parsed is not None and parsed.vendor == pin_provider.lower():
             block: dict[str, object] = {"only": [pin_provider]}
@@ -918,8 +1073,82 @@ def _provider_block(
                 block["data_collection"] = "deny"
             return block
         log_event("openrouter_pin_dropped", role=role, model=api_id, pin=pin_provider)
-        return None if free_override else {"data_collection": "deny"}
+        return None if free_chosen else {"data_collection": "deny"}
     return {"data_collection": "deny"} if deny_wanted else None
+
+
+def _config_dir_for(roles_dir: Path | None) -> Path | None:
+    """The config dir the resolver reads free mode from, or None when it reads none (see ``resolve``)."""
+    if roles_dir is None:
+        return default_config_dir()
+    return roles_dir.parent if roles_dir.name == "roles" else None
+
+
+def _reasoning_off(role: str, source: ModelSource, cfg: Path | None) -> bool:
+    """True when a free-mode call for ``role`` must send ``reasoning: {enabled: false}``.
+
+    The free list is read only for a free-mode id.
+    """
+    return source == "free_mode" and cfg is not None and role in load_reasoning_off(config_dir=cfg)
+
+
+def _raise_paused(exc: FreeModelsPaused) -> NoReturn:
+    """Log ``free_mode_busy`` or ``free_mode_paused``, then raise ``exc``. A log failure never masks it."""
+    try:
+        if exc.reason == "busy":
+            log_event("free_mode_busy", role=exc.role)
+        else:
+            log_event(
+                "free_mode_paused",
+                reason=exc.reason,
+                role=exc.role,
+                resume_at=exc.resume_at.isoformat() if exc.resume_at is not None else None,
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    raise exc
+
+
+def _after_final_failure(
+    err: OpenRouterError,
+    *,
+    role: str,
+    api_id: str,
+    source: ModelSource,
+    api_key: str,
+    cfg: Path | None,
+    allow_fallback: bool,
+) -> str | None:
+    """Free-mode handling of a call's final error (#1355): raise a pause, name a fallback, or return None.
+
+    None means "raise ``err`` as today". In order:
+
+    - a 402 while free mode is on: ``FreeModelsPaused("no_credit")`` (R1), for any id;
+    - a 429 on any ``:free`` id: the daily cap (pause recorded) or busy, by
+      :func:`findajob.llm.free_mode.classify_free_429`;
+    - a refusal of a free-mode id as unavailable, or by the data-policy filter
+      (D7): the role's fallback id when ``allow_fallback`` and it has one, else
+      ``FreeModelsPaused("model_unavailable")``. ``_note_model_unavailable`` has
+      already run for this id.
+
+    A paid call reads no free-mode file here unless it got a 402.
+    """
+    if err.status_code == 402 and cfg is not None and free_mode_enabled(cfg):
+        _raise_paused(FreeModelsPaused(reason="no_credit", role=role))
+    parsed = parse_model_id(api_id)
+    if parsed is None or not parsed.free:
+        return None
+    if err.kind == "rate_limit":
+        from findajob.llm.free_mode import classify_free_429  # noqa: PLC0415
+
+        _raise_paused(classify_free_429(err, api_key, role))
+    if source == "free_mode" and (err.model_unavailable or err.data_policy):
+        if allow_fallback and cfg is not None:
+            fallback = load_free_fallbacks(config_dir=cfg).get(role)
+            if fallback is not None and fallback != api_id:
+                return fallback
+        _raise_paused(FreeModelsPaused(reason="model_unavailable", role=role))
+    return None
 
 
 _ACCOUNT_PAIR_RE = re.compile(
@@ -1104,6 +1333,16 @@ def _read_role_file(path: Path) -> tuple[dict, str]:
     return front, "\n".join(body_lines).lstrip("\n")
 
 
+def _header(e: urllib.error.HTTPError, name: str) -> str | None:
+    """One response header as text, or None. A hand-built HTTPError may carry no headers at all."""
+    try:
+        headers = e.headers
+        value = headers.get(name) if headers is not None else None
+    except Exception:  # noqa: BLE001 - a header read must never mask the HTTP error
+        return None
+    return str(value) if value is not None else None
+
+
 def _raise_for_http_error(e: urllib.error.HTTPError, *, model: str | None = None) -> None:
     """Map HTTPError to typed OpenRouterError.kind; ``model`` is the id the request was sent to."""
     try:
@@ -1130,6 +1369,8 @@ def _raise_for_http_error(e: urllib.error.HTTPError, *, model: str | None = None
             kind="rate_limit",
             status_code=429,
             model=model,
+            rate_limit_remaining=_header(e, "X-RateLimit-Remaining"),
+            rate_limit_reset=_header(e, "X-RateLimit-Reset"),
         ) from e
     if 500 <= e.code < 600:
         raise OpenRouterError(

@@ -10,6 +10,11 @@ Lifecycle:
 
 On any failure: status='failed' + error_message, partial state
 (briefing_md if briefing call succeeded) preserved for retry.
+
+When the free-model limit stops a stage (#1355): status='paused' + the user's
+sentence in error_message, the same partial state kept, and the pause is
+re-raised so the script's writeback records the background task ``paused``.
+Not a failure: nothing is marked failed or logged as failed.
 """
 
 from __future__ import annotations
@@ -22,7 +27,8 @@ from pathlib import Path
 
 from findajob.audit import log_event
 from findajob.cost_tracking import log_call
-from findajob.llm.openrouter import OpenRouterError, complete
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused, OpenRouterError, complete
 from findajob.speculative.parser import parse_role_cards
 from findajob.speculative.storage import write_briefing
 
@@ -50,8 +56,8 @@ def run_research(
     """Run briefing + role-synth for the given speculative_requests row.
 
     Idempotency: caller is responsible for ensuring the row exists with
-    status='researching'. This function updates it to 'ready_for_review'
-    or 'failed'.
+    status='researching'. This function updates it to 'ready_for_review',
+    'failed', or (a free-model pause, re-raised) 'paused'.
     """
     row = conn.execute(
         "SELECT id, company, hint, personal_notes, briefing_md FROM speculative_requests WHERE id=?",
@@ -91,6 +97,9 @@ def run_research(
                 # cache_control — do NOT pass cached_prefix or pin_provider here.
                 timeout=_BRIEFING_TIMEOUT_S,
             )
+        except FreeModelsPaused as e:
+            _mark_paused(conn, request_id, e, stage="briefing")
+            raise
         except Exception as e:
             _mark_failed(conn, request_id, f"briefing failed: {e}")
             log_event("speculative_research_failed", request_id=request_id, stage="briefing", error=str(e))
@@ -127,6 +136,9 @@ def run_research(
         )
         # Validate parses cleanly so the review page never sees garbage.
         _ = parse_role_cards(synth_raw)
+    except FreeModelsPaused as e:
+        _mark_paused(conn, request_id, e, stage="synth")
+        raise
     except Exception as e:
         _mark_failed(conn, request_id, f"synth failed: {e}")
         log_event("speculative_research_failed", request_id=request_id, stage="synth", error=str(e))
@@ -155,6 +167,16 @@ def _mark_failed(conn: sqlite3.Connection, request_id: int, msg: str) -> None:
         (msg, request_id),
     )
     conn.commit()
+
+
+def _mark_paused(conn: sqlite3.Connection, request_id: int, exc: FreeModelsPaused, *, stage: str) -> None:
+    """Record that the free-model limit stopped the request (#1355). Not a failure."""
+    conn.execute(
+        "UPDATE speculative_requests SET status='paused', error_message=? WHERE id=?",
+        (free_mode.message_for(exc), request_id),
+    )
+    conn.commit()
+    log_event("speculative_research_paused", request_id=request_id, stage=stage, role=exc.role, reason=exc.reason)
 
 
 def _invoke_role(

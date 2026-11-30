@@ -497,3 +497,41 @@ def test_live_test_does_not_paginate(monkeypatch: pytest.MonkeyPatch) -> None:
     # 2 queries × 1 page each = 2 calls (NOT 2 × 5 = 10)
     assert mock_get.call_count == 2
     assert result.ok is True
+
+
+def test_params_default_exact() -> None:
+    """Pins the request parameters sent with no config/search_settings.yaml (#1168)."""
+    assert JobsApi14Adapter()._params("q", "week", "Anytown, ST") == {
+        "query": "q",
+        "location": "Anytown, ST",
+        "datePosted": "week",
+        "employmentTypes": "fulltime",
+        "experienceLevels": "midSenior;director",
+    }
+
+
+def _settings_file(tmp_path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    from findajob import search_settings
+
+    path = tmp_path / "search_settings.yaml"
+    path.write_text(text)
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
+    search_settings._reset_cache()
+
+
+def test_params_experience_levels_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings_file(tmp_path, monkeypatch, "search:\n  experience_levels: [director]\n")
+    params = JobsApi14Adapter()._params("q", "week", "Anytown, ST")
+    assert params["experienceLevels"] == "director"
+    assert params["employmentTypes"] == "fulltime"
+
+
+def test_params_employment_types_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings_file(tmp_path, monkeypatch, "search:\n  employment_types: [fulltime, contract]\n")
+    assert JobsApi14Adapter()._params("q", "week")["employmentTypes"] == "fulltime;contract"
+
+
+def test_params_empty_lists_omit_the_filters(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings_file(tmp_path, monkeypatch, "search:\n  experience_levels: []\n  employment_types: []\n")
+    params = JobsApi14Adapter()._params("q", "week", "Anytown, ST")
+    assert params == {"query": "q", "location": "Anytown, ST", "datePosted": "week"}

@@ -105,6 +105,22 @@ def _location_gate_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _search_settings_absent(monkeypatch):
+    """Start every test with no ``config/search_settings.yaml`` (#1168).
+
+    Tests that exercise it point ``_SETTINGS_PATH`` at a tmp file. Without this,
+    a developer's own file would change matching keys and adapter parameters
+    across the suite.
+    """
+    from findajob import search_settings
+
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", FIXTURES / "search_settings.absent.yaml")
+    search_settings._reset_cache()
+    yield
+    search_settings._reset_cache()
+
+
+@pytest.fixture(autouse=True)
 def _model_overrides_absent(monkeypatch):
     """Start every test with no operator model overrides (#1169).
 
@@ -120,6 +136,55 @@ def _model_overrides_absent(monkeypatch):
     model_resolver._reset_event_memory()
     yield
     model_resolver._reset_event_memory()
+
+
+@pytest.fixture(autouse=True)
+def _free_mode_absent(monkeypatch, tmp_path):
+    """Start every test with free mode off and no free-mode pause (#1355).
+
+    Point the flag file name at one that never exists, so a developer's own
+    ``config/free_mode.yaml`` can never switch a test onto free models. Point the
+    pause file at ``tmp_path`` too: a call that reads the pause with no explicit
+    ``base`` must not see (or leave) a pause under the real ``BASE``. A test that
+    sets ``findajob.paths.BASE`` itself keeps its own pause location. A test that
+    needs free mode on asks for ``free_mode_on``.
+    """
+    import findajob.paths
+    from findajob.llm import free_mode, model_resolver
+
+    monkeypatch.setattr(model_resolver, "FREE_MODE_FILENAME", "free_mode.absent.yaml")
+    real_base = findajob.paths.BASE
+    real_pause_path = free_mode._pause_path
+
+    def _pause_path(base):
+        if base is None and findajob.paths.BASE == real_base:
+            base = tmp_path
+        return real_pause_path(base)
+
+    monkeypatch.setattr(free_mode, "_pause_path", _pause_path)
+
+
+@pytest.fixture
+def free_mode_on(tmp_path, monkeypatch):
+    """A tmp ``config/`` dir with free mode on: roles, a free list and the flag file.
+
+    Returns the config dir. Roles ``alpha`` and ``beta`` default to a paid model;
+    ``alpha`` has a free id in ``free_models.yaml`` and ``beta`` is ``paid_only``.
+    Ids are fake (``vendorx/...``).
+    """
+    from findajob.llm import model_resolver
+
+    cfg = tmp_path / "free-mode-config"
+    roles = cfg / "roles"
+    roles.mkdir(parents=True)
+    for role in ("alpha", "beta"):
+        (roles / f"{role}.md").write_text("---\nmodel: openrouter:vendorx/paid-model\n---\nBODY\n")
+    (cfg / model_resolver.FREE_MODELS_FILENAME).write_text(
+        "free_models:\n  alpha: vendorx/model-a:free\npaid_only: [beta]\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(model_resolver, "FREE_MODE_FILENAME", "free_mode.yaml")
+    (cfg / "free_mode.yaml").write_text("enabled: true\n", encoding="utf-8")
+    return cfg
 
 
 @pytest.fixture

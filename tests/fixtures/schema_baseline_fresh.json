@@ -297,7 +297,7 @@
       ],
       "foreign_keys": [],
       "name": "background_tasks",
-      "sql": "CREATE TABLE \"background_tasks\"(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('prep','prep_phase_b','interview_prep','speculative_research','podcast','study_guide','flashcards')),started_at TEXT NOT NULL DEFAULT(datetime('now')),finished_at TEXT,status TEXT NOT NULL DEFAULT 'running' CHECK(status IN('running','succeeded','failed')),error_message TEXT,pid INTEGER)",
+      "sql": "CREATE TABLE \"background_tasks\"(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('prep','prep_phase_b','interview_prep','speculative_research','podcast','study_guide','flashcards')),started_at TEXT NOT NULL DEFAULT(datetime('now')),finished_at TEXT,status TEXT NOT NULL DEFAULT 'running' CHECK(status IN('running','succeeded','failed','paused')),error_message TEXT,pid INTEGER)",
       "tbl_name": "background_tasks",
       "type": "table"
     },
@@ -1527,7 +1527,7 @@
       ],
       "foreign_keys": [],
       "name": "speculative_requests",
-      "sql": "CREATE TABLE speculative_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,company TEXT NOT NULL,hint TEXT,personal_notes TEXT,status TEXT NOT NULL DEFAULT 'researching' CHECK(status IN('researching','ready_for_review','approved','trashed','failed')),error_message TEXT,briefing_md TEXT,role_cards_json TEXT,briefing_folder TEXT,submitted_at TEXT NOT NULL DEFAULT(datetime('now')),research_completed_at TEXT,approved_at TEXT,approved_role_count INTEGER,briefing_prompt_version TEXT,synth_prompt_version TEXT)",
+      "sql": "CREATE TABLE \"speculative_requests\"(id INTEGER PRIMARY KEY AUTOINCREMENT,company TEXT NOT NULL,hint TEXT,personal_notes TEXT,status TEXT NOT NULL DEFAULT 'researching' CHECK(status IN('researching','ready_for_review','approved','trashed','failed','paused')),error_message TEXT,briefing_md TEXT,role_cards_json TEXT,briefing_folder TEXT,submitted_at TEXT NOT NULL DEFAULT(datetime('now')),research_completed_at TEXT,approved_at TEXT,approved_role_count INTEGER,briefing_prompt_version TEXT,synth_prompt_version TEXT)",
       "tbl_name": "speculative_requests",
       "type": "table"
     },

@@ -1,4 +1,13 @@
-"""JSearchAdapter — multi-board aggregator via JSearch (RapidAPI). Closes #310 (#408)."""
+"""JSearchAdapter — multi-board aggregator via JSearch (RapidAPI). Closes #310 (#408).
+
+RETIRED in #1095: RapidAPI no longer takes new JSearch subscriptions. The module
+and its unit tests stay, but the adapter is out of ``REGISTERED_ADAPTERS`` and is
+listed in ``RETIRED_ADAPTERS`` (``registry.py``), so no stack runs it.
+
+To bring it back, move it into ``REGISTERED_ADAPTERS``. Its ``_params`` must then
+read ``search_settings.load().country`` (as the jobs-api14 Indeed and Bing adapters
+do) instead of the hard-coded ``"us"``.
+"""
 
 from __future__ import annotations
 

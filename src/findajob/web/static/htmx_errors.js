@@ -7,7 +7,20 @@ document.body.addEventListener('htmx:responseError', function (evt) {
   var path = evt.detail.requestConfig && evt.detail.requestConfig.path;
   var toast = document.getElementById('htmx-error-toast');
   if (toast) {
-    toast.textContent = 'Request failed (' + status + '): ' + (path || 'unknown');
+    // A refused launch carries a sentence for the user in the JSON `detail`: a 402 (spend
+    // ceiling) always, a 409 only when the server marks it (free-mode refusals). Every other
+    // 409 detail is internal wording and keeps the generic toast.
+    var detail = null;
+    var xhr = evt.detail.xhr;
+    var showDetail = status === 402 ||
+      (status === 409 && xhr.getResponseHeader('X-Findajob-Toast-Detail') === '1');
+    if (showDetail) {
+      try {
+        var body = JSON.parse(xhr.responseText);
+        if (body && typeof body.detail === 'string' && body.detail) detail = body.detail;
+      } catch (e) { /* not JSON: use the generic text */ }
+    }
+    toast.textContent = detail || 'Request failed (' + status + '): ' + (path || 'unknown');
     toast.classList.remove('hidden');
     setTimeout(function () {
       toast.classList.add('hidden');

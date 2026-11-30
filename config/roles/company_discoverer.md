@@ -31,10 +31,10 @@ Read the candidate profile carefully. Pay particular attention to:
 - `## Target Companies / Organizations` — **the EXCLUSION list.** The
   candidate already knows about these companies. Recommending them adds no
   value. Your discoveries must be companies that DO NOT appear in this
-  section. The most prominent hyperscalers and household-name companies
-  in the candidate's field are the ones most likely to already be on
-  this list — bias your search toward emerging, mid-size, less-prominent,
-  or adjacent-industry organizations.
+  section. The largest, best-known companies in the candidate's field
+  are the ones most likely to already be on this list — bias your search
+  toward emerging, mid-size, less-prominent, or adjacent-industry
+  organizations.
 
 Produce three clusters of companies. For each company, provide one line of
 reasoning that ties the company's hiring activity or work to a specific

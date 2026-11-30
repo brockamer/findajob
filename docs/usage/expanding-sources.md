@@ -35,34 +35,8 @@ LinkedIn caps you at ~20 saved searches; in practice 8–12 is the right working
 
 ## Tuning for signal vs noise
 
-### Frequency
-- **Daily** — for any search where you expect 0–10 matches per day. Most field-targeted searches.
-- **Weekly** — for very broad fallback searches (e.g. "remote engineering" without seniority filter) you keep around as a safety net.
-
-### Keyword breadth
-LinkedIn's keyword field is OR-permissive when you use multiple terms but AND-strict when you put them in quotes. A few patterns:
-- **Single canonical title:** `"data center operations manager"` — narrow, high precision.
-- **Multi-title alternation:** `(operations manager OR ops lead OR site lead) data center` — broader but still on-domain.
-- **Skill anchor:** `npi hardware` — pulls roles where these terms appear anywhere, not just title.
-
-The pipeline's scorer + prefilter will reject obviously-off-domain hits, so it's safer to over-recall (broader query, more raw input) than to under-recall (narrow query, you miss real matches).
-
-### Geo splits
-A single search across "United States" tends to flatten regional signal. A common pattern is to run **the same keywords in 3–4 separate searches** with different location filters:
-- Your primary metro (e.g. *Seattle, WA*)
-- A second metro you'd accept (*San Francisco Bay Area*, *New York City*, etc.)
-- *Remote — United States*
-- *Hybrid* in your primary metro
-
-This costs you saved-search slots but gives you a much cleaner per-region read.
-
-### Seniority bands
-LinkedIn's *Experience level* filter is coarse. A useful split for senior candidates:
-- One alert filtered to **Director / VP / Executive** roles
-- One alert filtered to **Senior level** (sometimes labeled "Mid-Senior")
-- *Skip* Entry / Associate filters unless you're early-career
-
-Under-targeting on seniority is the single biggest source of "looks relevant but actually wrong level" noise — worth the extra alert.
+- **Frequency.** *Daily* for a search that returns 0–10 matches a day; *Weekly* for a very broad fallback search you keep as a safety net.
+- **Breadth.** The scorer and prefilter reject off-domain hits, so a broad query costs little and a narrow one can miss real matches. To split one search by location or seniority, create it as separate alerts; each one uses a saved-search slot.
 
 ---
 
@@ -128,6 +102,6 @@ If a search runs for several days without producing any jobs in the Dashboard:
 ## Out of scope
 
 - **Programmatic alert creation.** LinkedIn's UI is the only sane path today; no API surface for managing saved searches.
-- **Other email-alert sources** (Indeed, Glassdoor, Otta). They work technically — the same Gmail-ingest path will pick them up — but parsing reliability varies and is tracked separately.
+- **Other email-alert sources** (Indeed, Glassdoor, Otta). They work technically — the same Gmail-ingest path will pick them up — but parsing reliability varies.
 
 See also: [`getting-started/gmail.md`](../getting-started/gmail.md) for IMAP / Gmail configuration; [`usage.md`](../usage.md#gmail-ingest-alerts) for the source-strategy overview.

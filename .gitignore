@@ -14,6 +14,9 @@ config/feed_urls.txt
 config/target_locations.txt
 # Operator model choices written by /settings/models/ (#1169)
 config/model_overrides.yaml
+# Free-mode flag written by the Connect step / Models page (#1355); the vetted list
+# config/free_models.yaml is tracked and ships in the image.
+config/free_mode.yaml
 candidate_context/profile.md
 candidate_context/master_resume.md
 candidate_context/discovered_companies.md
@@ -63,6 +66,7 @@ config/reject_reasons.yaml
 config/ranking_boost_terms.yaml
 config/title_signal_keywords.yaml
 config/critique_theme_stopwords.yaml
+config/search_settings.yaml
 config/company_aliases.yaml
 .worktrees/
 
@@ -73,6 +77,7 @@ config/gmail_state.json
 # Per-stack pipeline config — gitignored, .example tracked
 config/rapidapi_feeds.yaml
 config/active_sources.txt
+config/algora_orgs.txt
 
 # ── Leak prevention (#430) — categorical safety nets ───────────────────────
 # Specific named files appear above; these patterns catch broader categories

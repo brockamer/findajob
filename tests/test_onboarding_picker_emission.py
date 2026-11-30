@@ -102,18 +102,19 @@ def test_inject_skips_sentinel_when_active_adapter_unconfigured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If active adapter's env var is blank, sentinel is NOT written; gate to feed-config."""
-    monkeypatch.delenv("JSEARCH_API_KEY", raising=False)
+    monkeypatch.delenv("JOBS_API14_KEY", raising=False)
+    monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
     (tmp_path / "config").mkdir()
     (tmp_path / "data").mkdir()
     (tmp_path / "candidate_context").mkdir()
 
-    parsed = parse_emission(_emission_with_picker("jsearch"))
+    parsed = parse_emission(_emission_with_picker("jobs-api14"))
     result = inject(tmp_path, parsed.found, skip_smoke_check=True)
 
     sentinel = tmp_path / "data" / ".onboarding-complete"
     assert not sentinel.exists()
     assert result.decision.gate_to_feed_config is True
-    assert result.decision.pending_adapter == "jsearch"
+    assert result.decision.pending_adapter == "jobs-api14"
 
 
 def test_inject_deletes_sentinel_when_gating(
@@ -122,7 +123,8 @@ def test_inject_deletes_sentinel_when_gating(
 ) -> None:
     """When gate fires (re-run with new adapter, key blank), existing sentinel is deleted
     so the gate is enforcing, not advisory."""
-    monkeypatch.delenv("JSEARCH_API_KEY", raising=False)
+    monkeypatch.delenv("JOBS_API14_KEY", raising=False)
+    monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
     (tmp_path / "config").mkdir()
     (tmp_path / "data").mkdir()
     (tmp_path / "candidate_context").mkdir()
@@ -132,11 +134,11 @@ def test_inject_deletes_sentinel_when_gating(
     sentinel.touch()
     assert sentinel.exists()
 
-    parsed = parse_emission(_emission_with_picker("jsearch"))
+    parsed = parse_emission(_emission_with_picker("jobs-api14"))
     result = inject(tmp_path, parsed.found, skip_smoke_check=True)
 
     assert result.decision.gate_to_feed_config is True
-    assert result.decision.pending_adapter == "jsearch"
+    assert result.decision.pending_adapter == "jobs-api14"
     assert not sentinel.exists(), "sentinel must be deleted when gate fires so /board/ redirect is enforcing"
 
 
@@ -160,3 +162,18 @@ def test_inject_does_not_gate_to_feed_config_when_active_adapter_configured(
     sentinel = tmp_path / "data" / ".onboarding-complete"
     assert not sentinel.exists()
     assert result.decision.gate_to_feed_config is False
+
+
+def test_inject_does_not_gate_when_emission_names_retired_adapter(tmp_path: Path) -> None:
+    """#1095: JSearch is retired, so a stale emission naming it is an unknown name.
+    It must not crash and must not send the candidate to a key form for a source
+    that no longer runs."""
+    (tmp_path / "config").mkdir()
+    (tmp_path / "data").mkdir()
+    (tmp_path / "candidate_context").mkdir()
+
+    parsed = parse_emission(_emission_with_picker("jsearch"))
+    result = inject(tmp_path, parsed.found, skip_smoke_check=True)
+
+    assert result.decision.gate_to_feed_config is False
+    assert result.decision.pending_adapter is None

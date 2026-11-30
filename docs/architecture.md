@@ -57,8 +57,7 @@ Everything between them is mediated by SQLite.
           ┌────────────▼─────────────────────────────────┐
           │  Source adapters — JobSourceAdapter registry  │
           │  (src/findajob/fetchers/adapters/)            │
-          │    RapidAPI: jobs-api14 · -indeed · -bing ·   │
-          │              jsearch                          │
+          │    RapidAPI: jobs-api14 · -indeed · -bing     │
           │    ATS:      greenhouse · ashby · lever ·     │
           │              workday-cxs · gem                │
           │    Boards:   remote-ok · remotive ·           │

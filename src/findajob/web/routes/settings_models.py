@@ -24,6 +24,10 @@ Rules the handlers keep:
   naming it is refused like any other step that does not exist.
 - Raw ids, per-million prices and context sizes appear only under "Details" and
   "Advanced"; the rest of the page speaks in names and cost per use.
+- Free mode (#1355) never writes ``model_overrides.yaml``. A row free mode covers
+  shows the free model and "free mode is on" in place of the Default or Your
+  choice tag. A save of that row's own free id (the model the row shows) writes
+  nothing, so the operator's override, if any, applies again when free mode is off.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from findajob.llm.model_resolver import (
     choosable_roles,
     default_model,
     direct_model,
+    free_mode_enabled,
     overrides_unreadable,
     parse_model_id,
     reject_reason,
@@ -261,6 +266,7 @@ class Row:
     fixed_tag: str = ""
     fixed_note: str = ""
     model_unavailable: str = ""  # replaces the Model line when a fixed model's entry is unusable
+    free_mode: bool = False  # free mode covers this role: the model shown is its vetted free id (#1355)
 
 
 def _config_dir(request: Request) -> Path:
@@ -286,8 +292,9 @@ def _build_row(
     default_id = default_model(role, config_dir=config_dir)
     estimate = _estimate(conn, info, resolved.log_id, resolved.api_id, models)
     is_override = resolved.source == "override"
+    free_mode = resolved.source == "free_mode"
     max_tokens = role_max_tokens(role, config_dir=config_dir) or DEFAULT_MAX_TOKENS
-    warnings = _warnings(info, resolved.api_id, default_id, models, max_tokens) if is_override else []
+    warnings = _warnings(info, resolved.api_id, default_id, models, max_tokens) if is_override or free_mode else []
     return Row(
         role=role,
         group=info.group,
@@ -296,6 +303,7 @@ def _build_row(
         summary=info.summary,
         model_name=friendly_name(resolved.api_id, models),
         is_override=is_override,
+        free_mode=free_mode,
         cost_text=_cost_text(estimate, models, _unit(info.group)),
         warnings=warnings,
         message=message,
@@ -416,6 +424,7 @@ def get_models(request: Request) -> HTMLResponse:
             "unavailable_message": MSG_LIST_UNAVAILABLE,
             "unreadable": overrides_unreadable(config_dir=config_dir),
             "unreadable_message": MSG_UNREADABLE,
+            "free_mode_on": free_mode_enabled(config_dir),
         },
     )
 
@@ -490,7 +499,7 @@ def post_models(
         return _render(request, "settings/_models_error.html", {"message": MSG_NO_SUCH_ROLE}, 400)
 
     def show(
-        models: ModelList | None, message: tuple[str, str], *, open_panel: bool, clear_banner: bool = False
+        models: ModelList | None, message: tuple[str, str] | None, *, open_panel: bool, clear_banner: bool = False
     ) -> HTMLResponse:
         with _open_db(request) as conn:
             row = _build_row(request, conn, role, models, message=message, open_panel=open_panel)
@@ -518,6 +527,12 @@ def post_models(
             # Neither a listed id nor exactly a shown name. Text that is not id-shaped was no id at all.
             problem = MSG_NOT_AN_ID if reason == "shape" else MSG_NOT_OFFERED
             return show(models, ("error", problem), open_panel=True)
+        resolved = resolve(role, config_dir=config_dir)
+        if resolved.source == "free_mode" and chosen == resolved.api_id:
+            # #1355: the row shows free mode's own id. Saving it back is no change, and
+            # writing it would turn a free-mode id into a lasting override.
+            log_event("model_override_free_mode_id_skipped", role=role)
+            return show(models, None, open_panel=False)
         new_id = None if chosen == default_id else chosen
 
     try:

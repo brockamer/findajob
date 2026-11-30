@@ -1,0 +1,62 @@
+name: Retag latest
+
+# Points `:latest` at an existing release image without rebuilding it (#1378).
+# Use it to roll back after a bad release, or to move `:latest` by hand.
+# `docker buildx imagetools create` copies the multi-arch manifest by digest,
+# so both amd64 and arm64 follow.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to make :latest, for example v0.39.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+# Two retags queue rather than overlap. A release build moves `:latest` in its
+# own run, so wait for any running tag build before a retag (release-process.md).
+concurrency:
+  group: retag-latest
+  cancel-in-progress: false
+
+jobs:
+  retag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The tag arrives through `env:` and is checked before any command uses
+      # it. Never write the input expression inside a `run:` script.
+      - name: Check the tag
+        env:
+          IMAGE_OWNER: ${{ github.repository_owner }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eo pipefail
+          git ls-remote --tags --refs origin 'v*' \
+            | sed 's|.*refs/tags/||' \
+            | bash .github/scripts/image_tags.sh validate-retag "${TAG}"
+
+      - name: Point latest at the tag
+        env:
+          IMAGE_OWNER: ${{ github.repository_owner }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eo pipefail
+          IMAGE="ghcr.io/${IMAGE_OWNER}/findajob"
+          docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${TAG}"
+          echo "## :latest now points at ${TAG}" >> "$GITHUB_STEP_SUMMARY"
+          docker buildx imagetools inspect "${IMAGE}:latest" | tee -a "$GITHUB_STEP_SUMMARY"

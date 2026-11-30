@@ -646,3 +646,76 @@ def test_run_with_an_empty_template_file_never_calls_the_model(tmp_path: Path) -
     complete_mock.assert_not_called()
     assert ("discovery_failed", "prompt_template_unavailable") in [(n, kw.get("reason")) for n, kw in events]
     assert not (tmp_path / "candidate_context" / "discovered_companies.md").exists()
+
+
+# ---------------------------------------------------------------------------
+# A free-mode pause is not a failure (#1355)
+# ---------------------------------------------------------------------------
+
+
+def _pause_events(events: list[tuple[str, dict]]) -> list[str]:
+    return [name for name, _kw in events]
+
+
+def test_a_pause_returns_a_paused_result_with_no_failure_ntfy_or_event(tmp_path: Path) -> None:
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    _setup_profile(tmp_path)
+    exc = FreeModelsPaused(reason="daily_cap", role="company_discoverer")
+    notify_mock = MagicMock()
+    events: list[tuple[str, dict]] = []
+    with (
+        patch("findajob.discoverer.runner.complete", side_effect=exc),
+        patch("findajob.discoverer.runner._send_ntfy", notify_mock),
+        patch("findajob.discoverer.runner.log_event", side_effect=lambda name, **kw: events.append((name, kw))),
+    ):
+        result = run(tmp_path, ntfy_enabled=True)
+
+    assert result.success is False
+    assert result.paused is True
+    assert result.error == free_mode.message_for(exc)
+    assert result.count == 0
+    notify_mock.assert_not_called()
+    names = _pause_events(events)
+    assert "discovery_paused" in names
+    assert "discovery_failed" not in names
+    assert not (tmp_path / "candidate_context" / "discovered_companies.md").exists()
+
+
+def test_a_pause_leaves_the_last_good_files_in_place(tmp_path: Path) -> None:
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    _setup_profile(tmp_path)
+    with patch("findajob.discoverer.runner.complete", _stub_complete()):
+        run(tmp_path, ntfy_enabled=False)
+    good = (tmp_path / "candidate_context" / "discovered_companies.md").read_text()
+    with patch("findajob.discoverer.runner.complete", side_effect=FreeModelsPaused(reason="busy", role="x")):
+        result = run(tmp_path, ntfy_enabled=False)
+    assert result.paused is True
+    assert (tmp_path / "candidate_context" / "discovered_companies.md").read_text() == good
+
+
+def test_a_launch_refusal_returns_paused_without_calling_the_model(tmp_path: Path) -> None:
+    _setup_profile(tmp_path)
+    sentence = "findajob has used today's free requests and will continue at 9:00 PM, or you can switch back."
+    notify_mock = MagicMock()
+    complete_mock = MagicMock()
+    with (
+        patch("findajob.llm.free_mode.launch_refusal", return_value=sentence) as refusal,
+        patch("findajob.discoverer.runner.complete", complete_mock),
+        patch("findajob.discoverer.runner._send_ntfy", notify_mock),
+    ):
+        result = run(tmp_path, ntfy_enabled=True)
+    refusal.assert_called_once_with("discover")
+    complete_mock.assert_not_called()
+    notify_mock.assert_not_called()
+    assert (result.success, result.paused, result.error) == (False, True, sentence)
+
+
+def test_a_normal_failure_is_not_paused(tmp_path: Path) -> None:
+    _setup_profile(tmp_path)
+    with patch("findajob.discoverer.runner.complete", side_effect=OpenRouterError("x", kind="upstream")):
+        result = run(tmp_path, ntfy_enabled=False)
+    assert result.success is False
+    assert result.paused is False

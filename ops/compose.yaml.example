@@ -1,6 +1,5 @@
 # ops/compose.yaml.example
-# Copy to your Dockge stack directory (e.g., /opt/stacks/findajob-<user>/compose.yaml)
-# and edit the adjacent .env to match your instance.
+# Copy to your stack directory as <stack-dir>/compose.yaml and edit the adjacent .env.
 #
 # See docs/getting-started/install-docker.md and ops/stack.env.example for setup.
 
@@ -18,7 +17,7 @@ services:
       - "${FINDAJOB_MATERIALS_PORT:-8090}:8090"
     env_file: ./state/data/.env
     environment:
-      TZ: ${FINDAJOB_TZ:-America/New_York}
+      TZ: ${FINDAJOB_TZ:-UTC}
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       JSP_BASE: /app

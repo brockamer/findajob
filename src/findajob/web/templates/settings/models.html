@@ -24,6 +24,21 @@
 
   <p class="rounded border border-slate-200 bg-slate-50 px-4 py-3 mb-6 text-sm text-slate-800">{{ total }}</p>
 
+  {# Free mode (#1355). "Use free models" goes to the switch page, which shows the
+     privacy label before anything is written; switching back needs no label. #}
+  <div id="models-free-mode" class="mb-6">
+    {% if free_mode_on %}
+    <form method="post" action="/settings/free-mode/off">
+      <input type="hidden" name="next" value="models" />
+      <button type="submit"
+              class="rounded border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-50">Switch back to paid models</button>
+    </form>
+    {% else %}
+    <a href="/settings/free-mode/?next=models"
+       class="inline-block rounded border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-50">Use free models</a>
+    {% endif %}
+  </div>
+
   {% for group in groups %}
   <section class="mb-8">
     <h2 class="text-lg font-semibold mb-2">{{ group.heading }}</h2>

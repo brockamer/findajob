@@ -23,7 +23,7 @@ If you want to run findajob on a Mac or Windows machine, host it inside a **Linu
 - Docker Engine 24+ and Docker Compose v2
 - (Optional) A Gmail account, if you want to ingest LinkedIn and other job-alert emails. See [gmail.md](../getting-started/gmail.md) for the post-deploy walkthrough.
 
-## Prerequisites for your Claude Code helper (for the admin)
+## Configuration and secrets
 
 See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env` (mode 0600).
 
@@ -53,9 +53,13 @@ curl -fsSL -o compose.yaml https://raw.githubusercontent.com/brockamer/findajob/
 curl -fsSL -o .env https://raw.githubusercontent.com/brockamer/findajob/main/ops/stack.env.example
 ```
 
-Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PORT`. `FINDAJOB_IMAGE_TAG` defaults to `latest`, which is what every stack runs.
+Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PORT`. `FINDAJOB_IMAGE_TAG` defaults to `latest`, the newest release. The template also carries:
 
-The `TZ` in `compose.yaml` is the default until you finish onboarding; the
+- `FINDAJOB_WEB_URL` and `FINDAJOB_MATERIALS_BASE_URL`: the URL you type into a browser to reach this stack. Notification links use `FINDAJOB_WEB_URL`; with it unset they point at `http://localhost:8090`. The template ships `https://findajob-handle.example.com`, so replace that value. Set both to the same URL.
+- `FINDAJOB_TRIAGE_TIMEOUT`: seconds before a triage run is stopped (default `7200`).
+- `FINDAJOB_TRIAGE_SCHEDULE`, commented out: replaces the triage cron expression. See [Multi-tenant hosts](#multi-tenant-hosts-staggering-scheduled-jobs).
+
+The `TZ` in `compose.yaml` (`UTC` unless you set `FINDAJOB_TZ`) is the default until you finish onboarding; the
 timezone you pick there is saved to `state/data/timezone` and applied on the
 next `docker compose restart` (or automatically on your next `docker compose pull
 && docker compose up -d`).
@@ -208,7 +212,7 @@ path enables. You'll need:
 | Key | Required? | What it funds | Free tier? |
 |---|---|---|---|
 | **OpenRouter** | Yes | All pipeline LLM calls + the in-app interview itself | Pay-as-you-go from $0; ~$1–2 per fully-prepped job |
-| **RapidAPI feed** (jobs-api14 or JSearch — onboarding picker chooses) | Optional | LinkedIn + Indeed search ingestion | 150–200 requests/month BASIC (no credit card) |
+| **RapidAPI feed** (jobs-api14 — onboarding picker chooses the LinkedIn, Indeed or Bing endpoint) | Optional | LinkedIn + Indeed search ingestion | 150 requests/month BASIC (no credit card) |
 
 Skipping RapidAPI means LinkedIn + Indeed search is inactive, but
 Greenhouse / Ashby / Lever feeds and Gmail alert ingestion still work.
@@ -288,18 +292,21 @@ letter, critique, outreach). When prep completes, switch the status to
 tabs handle triage and deferred jobs respectively. Every click writes to
 the DB in the same request — no polling delay.
 
-`scripts/watchdog.py` runs every 10 min and resets any job stuck in
-`prep_in_progress` for more than 60 min. A stuck Phase A prep returns to
-`scored` so you can re-flag it; a stuck Phase B prep returns to
-`briefing_ready` and keeps its briefing.
+`scripts/watchdog.py` runs every 10 min and cleans up work that died or was never decided:
+
+- A job stuck in `prep_in_progress` for more than 60 min is reset. A stuck Phase A prep returns to `scored` so you can re-flag it; a stuck Phase B prep returns to `briefing_ready` and keeps its briefing.
+- A `briefing_ready` job left undecided for 14 days returns to `scored`, with its briefing kept (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS` changes the window; `0` turns the reset off).
+- Interview prep, speculative research, podcast and study-guide or flashcard runs that are stuck past their time limit are marked failed. The limits are `KIND_TIMEOUT_MINUTES` in `src/findajob/background_tasks.py`.
+- A folder in `companies/` that no job points to, and that is over 2 hours old, moves to `companies/.stale/`.
 
 ## Tag pinning strategy
 
-`FINDAJOB_IMAGE_TAG` in your `.env` controls which image Docker Compose pulls. The default is `latest`, which is what every stack runs.
+`FINDAJOB_IMAGE_TAG` in your `.env` controls which image Docker Compose pulls. The default is `latest`, the newest release.
 
 | Value | Mutability | Use when |
 |---|---|---|
-| `latest` | moving (advances on every `main` push) | **Default.** Every stack tracks this; releases roll to all stacks together. |
+| `latest` | moving (advances when a release is published) | **Default.** The newest release. |
+| `edge` | moving (advances after every merge to `main`) | The newest commit on `main`, published after every merge. It has not been through a release and can break. Use it only to try changes before they ship. Most installs should stay on `latest` or pin a version such as `v0.39.1`. |
 | `vX.Y.Z` (immutable) | immutable | You specifically want to freeze a stack on a known image (e.g., during an active job-hunt push where you can't afford surprises). |
 | `main-<sha>` | immutable (one per `main` commit) | Precise pinning or bisecting when diagnosing a regression. |
 
@@ -355,7 +362,7 @@ Two lines with the same key name and the same digest mean those two instances sh
 
 ### Rotating an API key
 
-To replace the OpenRouter or RapidAPI feed key (`RAPIDAPI_KEY` — canonical; or legacy per-adapter vars `JOBS_API14_KEY` / `JSEARCH_API_KEY`, #414) on an already-onboarded stack, you have two options:
+To replace the OpenRouter or RapidAPI feed key (`RAPIDAPI_KEY` — canonical; or legacy per-adapter var `JOBS_API14_KEY`, #414) on an already-onboarded stack, you have two options:
 
 **Option A — Web UI (recommended):**
 
@@ -384,14 +391,14 @@ sudo docker compose up -d --force-recreate
 ```
 
 Never `cat` or echo the `.env` to your terminal — copy + edit server-side only.
-Repeat for `RAPIDAPI_KEY` as needed. Stacks with legacy
-per-adapter vars (`JOBS_API14_KEY` / `JSEARCH_API_KEY`) can rotate those
-the same way — both still work as fallback (#414).
+Repeat for `RAPIDAPI_KEY` as needed. Stacks with the legacy
+per-adapter var `JOBS_API14_KEY` can rotate it
+the same way — it still works as fallback (#414).
 
 ### API-key env vars
 
-`RAPIDAPI_KEY` is the canonical RapidAPI key var. Legacy per-adapter names
-(`JOBS_API14_KEY`, `JSEARCH_API_KEY`) are still accepted as fallback (#414);
+`RAPIDAPI_KEY` is the canonical RapidAPI key var. The legacy per-adapter name
+`JOBS_API14_KEY` is still accepted as fallback (#414);
 renaming to `RAPIDAPI_KEY` is optional.
 
 ### Active sources
@@ -423,7 +430,7 @@ You do not need to update on every release: a stable stack can skip versions and
 
 ### Automatic updates with Watchtower
 
-If your compose stack runs Watchtower and it watches the `findajob` service, a new release is pulled and the container recreated within an hour of each release, with no action from you. Watchtower is watching the service when the scheduler service does **not** carry this label:
+If your compose stack runs Watchtower and it watches the `scheduler` service, a new release is pulled and the container recreated at Watchtower's next poll after the release, with no action from you. Watchtower polls every 24 hours unless you set `--interval` (or `WATCHTOWER_POLL_INTERVAL`), in seconds. Watchtower is watching the service when the scheduler service does **not** carry this label:
 
     com.centurylinklabs.watchtower.enable: "false"
 
@@ -440,7 +447,7 @@ Automatic updates skip the "Action required" check above, so a stack that pins a
 Operators on PRO tier can raise per-query page counts via env vars in `data/.env`:
 
 - `JOBS_API14_MAX_PAGES=3` (or up to 5) — `JobsApi14Adapter` multi-page LinkedIn fetch (#414 PR2)
-- `JSEARCH_NUM_PAGES=3` — `JSearchAdapter` server-side pagination width (#414 PR3)
+- `JSEARCH_NUM_PAGES` no longer does anything: JSearch is not a job source any more.
 
 Each additional page is one billed RapidAPI request; both default to 1 (pre-#414 behavior). See [`api-keys.md` → Pagination tuning](../getting-started/api-keys.md) for the cost math.
 
@@ -458,7 +465,7 @@ If a pull broke your stack and you need to get back to a working state immediate
    docker compose pull
    docker compose up -d
    ```
-3. Report the regression via a GitHub issue so the shared `:latest` tag can be rolled back globally (the upstream maintainer's call — see [release-process.md Rollback section](../maintainers/release-process.md#rollback)).
+3. Report the regression via a GitHub issue so the shared `:latest` tag can be pointed back at a good release (the upstream maintainer's call — see [release-process.md Rollback section](../maintainers/release-process.md#rollback)).
 
 A local rollback via `.env` pin doesn't affect other users on `:latest`.
 

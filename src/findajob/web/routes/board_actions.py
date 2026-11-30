@@ -46,7 +46,8 @@ from findajob.actions import (
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import TASK_ID_ENV_VAR, record_failed, record_start, record_start_if_idle
 from findajob.classification import is_synthetic_job
-from findajob.paths import BASE, IMAGE_ROOT
+from findajob.llm.free_mode import launch_refusal
+from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 from findajob.spend_ceiling import check_launch_gate
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
@@ -55,6 +56,7 @@ from findajob.web.cron_dispatch import dispatch_cron
 from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
+from findajob.web.launch_refusal import free_mode_refusal
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -420,7 +422,7 @@ def _move_folder_to_applied(db: sqlite3.Connection, job: sqlite3.Row) -> bool:
     Returns True if a folder was actually moved.
     """
     jd = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    folder = jd["prep_folder_path"] if jd else None
+    folder = resolve_prep_folder(jd["prep_folder_path"] if jd else None, os.path.join(BASE, "companies"))
     if not folder or not os.path.isdir(folder):
         return False
     applied_dir = os.path.join(BASE, "companies", "_applied")
@@ -481,6 +483,10 @@ def prep(
             ),
         )
 
+    free_refusal = launch_refusal("prep")
+    if free_refusal is not None:
+        raise free_mode_refusal(free_refusal)
+
     # Atomic claim: a single conditional UPDATE flips stage to prep_in_progress
     # only if the job is still claimable and the cap has room, so a double-click /
     # HTMX retry can win at most one slot (#957). Replaces the old non-atomic
@@ -537,6 +543,10 @@ def regenerate(
             ),
         )
 
+    free_refusal = launch_refusal("prep")
+    if free_refusal is not None:
+        raise free_mode_refusal(free_refusal)
+
     row = _fetch_dashboard_row(db, fingerprint)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -585,7 +595,7 @@ def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_even
         return claim
 
     # Stage change + its audit row were committed atomically inside the claim (#958).
-    folder = job["prep_folder_path"]
+    folder = resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))
     if folder and os.path.isdir(folder):
         shutil.rmtree(folder)
         log_event("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
@@ -716,6 +726,10 @@ def continue_prep(
                 f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
             ),
         )
+
+    free_refusal = launch_refusal("prep_phase_b")
+    if free_refusal is not None:
+        raise free_mode_refusal(free_refusal)
 
     row = _fetch_dashboard_row(db, fingerprint)
     if row is None:
@@ -857,12 +871,16 @@ def interview(
     stage_changed = job["stage"] != "interview"
     if stage_changed:
         _transition_stage(db, job, "interview", event_name="web_interview")
+    # A free-mode refusal (a daily-limit pause, or a step with no free model) stops only the
+    # interview-prep launch: the stage change above is a record, not LLM work. The toast says why.
     # Re-clicking "Interviewing" regenerates the interview-prep artifact,
     # unless a run is already in flight (#1171); the toast then says so.
-    launched = _launch_interview_prep_subprocess(db, job) is not None
+    refused = launch_refusal("interview_prep")
+    if refused is None:
+        launched = _launch_interview_prep_subprocess(db, job) is not None
+        refused = None if launched else "Interview prep is already running; no new run started."
     message = None
-    if not launched:
-        refused = "Interview prep is already running; no new run started."
+    if refused is not None:
         message = f"Stage changed to Interviewing. {refused}" if stage_changed else refused
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
@@ -1006,6 +1024,10 @@ def reactivate_and_prep(
             ),
         )
 
+    free_refusal = launch_refusal("prep")
+    if free_refusal is not None:
+        raise free_mode_refusal(free_refusal)
+
     # Atomic claim from waitlisted (#957) — the first mutation, so a concurrent
     # double-click can't double-move the folder or double-launch; the cap is
     # enforced in the same statement. Claiming straight from waitlisted (rather than
@@ -1023,7 +1045,10 @@ def reactivate_and_prep(
     # Minimal duplication of handle_reactivate's folder move, which stays canonical
     # for the plain /reactivate route (that route still transitions out of
     # waitlisted and must keep its own audit/log semantics).
-    folder = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()[0]
+    folder = resolve_prep_folder(
+        db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()[0],
+        os.path.join(BASE, "companies"),
+    )
     if folder and os.path.isdir(folder):
         dest = os.path.join(BASE, "companies", os.path.basename(folder))
         shutil.move(folder, dest)

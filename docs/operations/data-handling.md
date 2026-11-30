@@ -31,10 +31,10 @@ image or the repository.
 | Path under `state/` | Holds |
 |---|---|
 | `data/pipeline.db` | Jobs, scores, notes, notifications, the audit log, the onboarding interview |
-| `data/.env` | API keys, the notification topic, the sign-in pair. Mode 0600. This is the only place API keys are stored. |
+| `data/.env` | API keys, the notification topic, the sign-in pair. Mode 0600. This is the only place API keys are stored. A key made with **Connect OpenRouter** is stored here, like a pasted key. |
 | `candidate_context/` | Profile, master resume, writing samples |
 | `companies/` | Briefings, tailored resumes, cover letters and other prep output |
-| `config/` | Personal settings. `gmail.json` holds the Gmail app password if Gmail is connected. |
+| `config/` | Personal settings. `gmail.json` holds the Gmail app password if Gmail is connected. `free_mode.yaml` records whether free mode is on. |
 | `logs/`, `.backups/` | Run logs and local backup files |
 
 ## What leaves the host
@@ -53,8 +53,13 @@ Only the services you configure are called. Each row is a separate recipient.
 
 Every OpenRouter completion request asks OpenRouter to route it only to providers that do
 not collect or train on request data (`data_collection: deny`). The one
-exception is a free (`:free`) model chosen on the Models page, which the page
-warns about. How long OpenRouter, the model vendors and Google keep a request is set by
+exception is a free (`:free`) model: one chosen on the Models page, or one of
+the free models that free mode uses. The Models page warns about the first.
+Free mode shows this label before it turns on: "Free models may keep or learn
+from what you send them, and they stop after a daily limit." While free mode
+is on, the steps in the shipped list (`config/free_models.yaml`) send their
+text to free models without the setting. The other steps still use paid
+models with the setting. **Switch back to paid models** turns free mode off. How long OpenRouter, the model vendors and Google keep a request is set by
 their own terms and by the account settings of the key. Review those settings
 for each key before you use it for a client.
 

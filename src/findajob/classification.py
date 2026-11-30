@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from findajob import search_settings
 from findajob.audit import log_event
 
 # ── JD quality check ────────────────────────────────────────────────
@@ -52,7 +53,9 @@ def jd_is_usable(jd_text: str | None) -> bool:
 # or the recruiter, not the actual employer. Jobs from these sources are
 # effectively useless without knowing the real hiring company — the candidate
 # cannot research culture, target specific contacts, or tailor outreach.
-# Filtered at both ingest time (triage.py) and prep-trigger time (board_actions.py).
+# Filtered at ingest time only (the caller is triage/orchestrator.py). The built-in
+# list below is frozen; an instance adds its own names in config/search_settings.yaml
+# (``extra_staffing_firms``), matched as a prefix the same way.
 AGGREGATOR_PREFIXES: tuple[str, ...] = (
     "jobs via ",
     "job via ",
@@ -73,7 +76,7 @@ def is_aggregator_company(company: str | None) -> bool:
     if not company:
         return False
     c = company.strip().lower()
-    return any(c.startswith(prefix) for prefix in AGGREGATOR_PREFIXES)
+    return any(c.startswith(prefix) for prefix in AGGREGATOR_PREFIXES + search_settings.load().extra_staffing_firms)
 
 
 def is_valid_company(company: str | None) -> bool:
