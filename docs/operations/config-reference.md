@@ -1,6 +1,29 @@
 # Configuration
 
-How to configure the pipeline for your profile and job search.
+Reference for the files that configure one instance: the candidate's profile and resume, the job-search config, and the secrets. The candidate is whoever the instance searches for, the operator or a person the operator runs it for; "your" in the sections below means that candidate. Edit the files in the app (next section) or on disk under the stack's `state/` directory ([Path differences under Docker](#path-differences-under-docker)).
+
+---
+
+## Editing in the app
+
+Two kinds of editor, both on the instance's web port. A changed file under `config/` is read on the next run, with no restart; the table below notes the exceptions.
+
+- **`/config/`** is a raw text editor for an allowlist of files, grouped as Candidate context, Search config, Role prompts and Tool prompts. A save writes the file whole and records a `config_changes` row. Role and tool prompts are re-seeded from the image on every container start, so an edit to them lasts until the next start. Gmail has its own page, `/config/gmail/`.
+- **`/settings/*`** are structured pages for settings where a raw edit is easy to get wrong; each validates before it saves.
+
+| Page | Edits |
+|---|---|
+| `/settings/models/` | the model each role calls |
+| `/settings/free-mode/` | free mode on or off |
+| `/settings/active-sources/` | which job sources run |
+| `/settings/feed-urls/` | verifies `feed_urls.txt` (editing stays in `/config/`) |
+| `/settings/excluded-employers/` | `excluded_employers.yaml` |
+| `/settings/reject-reasons/` | `reject_reasons.yaml` |
+| `/settings/spend-ceiling/` | `spend_ceiling.txt` |
+| `/settings/timezone/` | `data/timezone` (applies after a restart) |
+| `/settings/connections/` | `data/connections.csv` upload and removal |
+| `/settings/gemini/` | `GEMINI_API_KEY` in `data/.env` |
+| `/settings/backup/` | the backup download |
 
 ---
 
@@ -19,7 +42,7 @@ Your candidate profile. Injected directly into scoring, resume tailoring, cover 
 - What to emphasize
 - Things to avoid mentioning
 
-**Tier 1 company list:** Put your target companies in a section starting with "Tier 1 companies:" or "Target companies:". The job_scorer role reads this section to apply score boosts. Make the list explicit and unambiguous.
+**Target company list:** Put the target companies in a section headed `## Target Companies` or `## Target Companies / Organizations`. The `job_scorer` role reads the whole profile and finds the section by its meaning, not an exact heading, and scores an in-domain role at a listed company at least 6 (a profile exclusion or the location cap still wins). The company discoverer looks for a heading of exactly `Target Companies / Organizations`, `Target Companies/Organizations`, `Target Companies` or `Target Organizations`, and treats its list as companies to exclude from new finds. Make the list explicit and unambiguous.
 
 **Internally-branded team names:** If you have employer-specific programs or teams with ambiguous abbreviations, spell them out completely in the profile. Add an explanation line like:
 ```
@@ -179,7 +202,28 @@ the next triage run.
 
 ## config/target_companies.md
 
-A human-readable target company list.
+A tiered list of target employers; template `config/target_companies.md.example`. Only a `## Tier 1` section is read (the heading match ignores case, and text after `Tier 1` is allowed, as in `## Tier 1 — Active Focus`). Its bullets, or the first cell of each table row, become the names that the health check compares with job companies, by case-insensitive substring, to flag target-company jobs scored 3–6 in the last 7 days. Other sections are for the reader. The scorer does not read this file; it reads the target company list in `profile.md`. With no `## Tier 1` section the file is not used and the pipeline logs a warning.
+
+---
+
+## Other config files
+
+Files under `config/` that the sections above do not cover. All are optional and gitignored, and most have a `config/<name>.example` template in the repo. A missing file means the feature is off or its default applies.
+
+| File | Read by | Edit in the app |
+|---|---|---|
+| `prefilter_rules.yaml` | Stage 1 title hard rejects, and the health check's overlap warning | `/config/` |
+| `in_domain_patterns.yaml` | Stage 2 of the prefilter: in-domain and poison title patterns for a job with no usable JD | `/config/` |
+| `excluded_employers.yaml` | the prefilter's company rejection | `/settings/excluded-employers/`, `/config/` |
+| `reject_reasons.yaml` | the reject-reason list, and which reasons the feedback analysis treats as title misses | `/settings/reject-reasons/` only |
+| `spend_ceiling.txt` | the monthly LLM spend ceiling, in USD; `off` or no file means none | `/settings/spend-ceiling/`, `/config/` |
+| `company_aliases.yaml` | the matcher that ties a rejection email to a job | `/config/` |
+| `ranking_boost_terms.yaml` | the outreach contact ranker's domain boost | `/config/` |
+| `title_signal_keywords.yaml` | the title keywords the feedback analysis tracks | `/config/` |
+| `critique_theme_stopwords.yaml` | words the critique review leaves out of its recurring themes | `/config/` |
+| `business_sector_employers_reference.md` | nothing at run time; onboarding writes it as a reference of employer categories | `/config/` |
+| `algora_orgs.txt` | the `algora-bounties` source, one org slug per line; it runs only when ticked at `/settings/active-sources/` | none; edit on disk |
+| `data/timezone` | the container's timezone, read at start | `/settings/timezone/` |
 
 ---
 

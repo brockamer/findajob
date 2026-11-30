@@ -120,7 +120,7 @@ copies. Treat such a file like a password export.
 
 ## What a backup tarball must contain
 
-The tarball's top-level directory is `state/`. Contents:
+The tarball's top-level directory is `state/`. It holds five directories, `data/`, `config/`, `candidate_context/`, `companies/` and `logs/`. Each is archived whole, minus the exclusions below, so the listing names the main files and is not complete. Nothing else under `state/` is in a backup. That includes `state/.backups/`, where onboarding re-runs and company discovery put copies of the files they overwrite; a restored instance starts with none. Contents:
 
     state/
       data/
