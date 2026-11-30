@@ -227,5 +227,10 @@ def _strip_html(text: str) -> str:
 def _looks_like_job(text: str) -> bool:
     """Heuristic: does this comment look like a job posting?"""
     lower = text.lower()
+    # These words decide whether a top-level comment in an HN hiring thread is a job
+    # post at all; two hits are needed. "engineer" is one signal on a tech-heavy
+    # board, not a title filter: findajob never filters titles by field words, and
+    # every match still goes through the normal prefilter and scorer. Changing the
+    # list changes which posts this source ingests.
     signals = ["hiring", "looking for", "remote", "onsite", "salary", "apply", "role", "position", "engineer"]
     return sum(1 for s in signals if s in lower) >= 2
