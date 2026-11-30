@@ -337,3 +337,58 @@ def test_build_prompt_handles_missing_target_companies_section() -> None:
     prompt = build_prompt(no_targets)
     assert "(none specified)" in prompt
     assert "EXCLUSION LIST" in prompt
+
+
+# ── #1169: the template is a config file, read on every call ──────────────
+
+
+def _config_with_template(tmp_path, text: str):
+    d = tmp_path / "config" / "roles" / "user_prompts"
+    d.mkdir(parents=True)
+    (d / "company_discoverer.md").write_text(text, encoding="utf-8")
+    return tmp_path / "config"
+
+
+def test_build_prompt_reads_the_template_file_at_call_time(tmp_path) -> None:
+    cfg = _config_with_template(tmp_path, "FIRST {role_headline}|{profile}")
+    assert build_prompt("## Target Roles\n- **Role One**\n", config_dir=cfg).startswith("FIRST Role One|")
+    (cfg / "roles" / "user_prompts" / "company_discoverer.md").write_text("SECOND {profile}", encoding="utf-8")
+    assert build_prompt("## Target Roles\n- **Role One**\n", config_dir=cfg).startswith("SECOND ")
+
+
+def test_missing_template_raises_a_clear_error(tmp_path) -> None:
+    import pytest
+
+    from findajob.discoverer.prompt import PromptTemplateError
+
+    with pytest.raises(PromptTemplateError, match=r"company_discoverer\.md"):
+        build_prompt(_profile_a(), config_dir=tmp_path / "config")
+
+
+def test_template_with_an_unknown_placeholder_raises_a_clear_error(tmp_path) -> None:
+    import pytest
+
+    from findajob.discoverer.prompt import PromptTemplateError
+
+    cfg = _config_with_template(tmp_path, "oops {no_such_field}")
+    with pytest.raises(PromptTemplateError, match="placeholders"):
+        build_prompt(_profile_a(), config_dir=cfg)
+
+
+def test_shipped_template_uses_exactly_the_known_placeholders() -> None:
+    import string
+    from pathlib import Path
+
+    import findajob.paths
+    from findajob.discoverer.prompt import TEMPLATE_RELPATH
+
+    text = (Path(findajob.paths.BASE) / "config" / TEMPLATE_RELPATH).read_text(encoding="utf-8")
+    fields = {f for _, f, _, _ in string.Formatter().parse(text) if f}
+    assert fields == {
+        "role_headline",
+        "role_descriptor_clause",
+        "exclusion_list",
+        "target_roles",
+        "core_competencies",
+        "profile",
+    }
