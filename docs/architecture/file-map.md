@@ -95,6 +95,13 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/routes/materials.py  # GET /materials/ — candidate materials viewer; POST /materials/{fp}/files/{name} — in-browser .md editor w/ .docx auto-regen (#210); uses folder_resolver
 <repo>/src/findajob/web/folder_resolver.py   # stage→filesystem resolver with path-traversal guards
 <repo>/src/findajob/web/templates/           # Jinja2 templates — base.html + one subdir per route group + shared _*.html partials
+<repo>/src/findajob/web/static/ui.css        # visual system for the redesigned pages (#1395, #1399): colour/radius/shadow/font tokens (dark values under `:root[data-theme="dark"]` only, not applied yet), buttons, pills, chips, cards, match mark, step cards, sheet, toasts, top bar; loaded only by `templates/ui/base.html`
+<repo>/src/findajob/web/templates/ui/base.html # page layout for redesigned pages (#1399): loads `ui.css`, htmx, Alpine and `htmx_errors.js` from `static/` (no Tailwind); top bar (Next steps, All jobs, Learned, bell, Setup menu) from one nav list, free-mode banner, error toast, footer version
+<repo>/src/findajob/web/templates/ui/_components.html # Jinja macros for redesigned pages (#1399): `button`, `pill`, `chip`, `match_mark` (word, never the number), `step`, `sheet` + `sheet_trigger`, `toast`
+<repo>/src/findajob/web/templates/ui/sample.html # the `/ui/` sample page: every macro in every state, fictional content (#1399)
+<repo>/src/findajob/web/routes/ui.py         # GET /ui/ — unlinked sample page for the redesign components, behind the onboarding guard (#1399)
+<repo>/tests/test_web_ui_shell.py            # redesign shell tests (#1399): `/ui/` classes, no Tailwind or external origin, match-mark boundaries, nav links resolve to GET routes, plain copy
+<repo>/tests/plain_copy.py                   # `assert_plain(html)` / `visible_text(html)` — rejects jargon, model ids, signed numbers and marks out of ten in a page's visible text; reused by the redesign page tests (#1399)
 <repo>/src/findajob/prep/orchestrator.py     # prep_application implementation (called by scripts/prep_application.py shim)
 <repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
