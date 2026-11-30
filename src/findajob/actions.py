@@ -115,11 +115,13 @@ def handle_rejection(
         "UPDATE jobs SET stage=?, reject_reason=?, updated_at=? WHERE id=?", ("rejected", reason, now, job["id"])
     )
     # jd_excerpt: first 500 chars of raw_jd_text for post-hoc analysis
-    jd = conn.execute("SELECT raw_jd_text, prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    jd = conn.execute("SELECT raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE id=?", (job["id"],)).fetchone()
     jd_excerpt = (jd["raw_jd_text"] or "")[:500] if jd and jd["raw_jd_text"] else ""
     from findajob.classification import is_synthetic_job  # local import to avoid circular at module load
 
-    if not is_synthetic_job(job):
+    # Read the flag from this helper's own row: the web callers' SELECTs omit `synthetic`,
+    # and is_synthetic_job reads a missing key as False (#1337).
+    if not (jd is not None and is_synthetic_job(jd)):
         conn.execute(
             """INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason, jd_excerpt)
                VALUES (?, ?, ?, ?, ?, ?)""",
@@ -357,6 +359,29 @@ def handle_reactivate(
     return folder_moved
 
 
+def change_reject_reason(conn: sqlite3.Connection, job: Any, new_reason: str, *, changed_by: str = "user") -> bool:
+    """Change a rejected job's reason, keeping ``feedback_log`` in step (#1337).
+
+    ``jobs.reject_reason``, the job's ``feedback_log`` rows and the audit row commit
+    as one transaction. A job with no ``feedback_log`` row (a synthetic job, or one
+    rejected before the table existed) simply has nothing to update there.
+
+    Returns ``True`` when the reason changed, ``False`` (and writes nothing) when
+    ``new_reason`` equals the current one.
+    """
+    old = job["reject_reason"] or ""
+    if new_reason == old:
+        return False
+    conn.execute(
+        "UPDATE jobs SET reject_reason=?, updated_at=datetime('now') WHERE id=?",
+        (new_reason, job["id"]),
+    )
+    conn.execute("UPDATE feedback_log SET reject_reason=? WHERE job_id=?", (new_reason, job["id"]))
+    write_audit(conn, job["id"], "reject_reason", old, new_reason, changed_by=changed_by, commit=False)
+    conn.commit()
+    return True
+
+
 def notify_waitlist_resurface(conn: sqlite3.Connection, company: str) -> None:
     """If there are waitlisted jobs at this company, send a notification."""
     rows = conn.execute("SELECT title FROM jobs WHERE company = ? AND stage = 'waitlisted'", (company,)).fetchall()
@@ -558,13 +583,16 @@ def promote_to_scored(
     Bumps the score so it lands on the Dashboard's score>=7 filter for a
     Flag for Prep decision. The caller (web handler) is responsible for
     verifying the source stage is in the promotable set.
+
+    The operator's act makes the score operator-set (``scored_by='operator'``),
+    so ``rescore_all`` and the shadow loop leave the row alone.
     """
     now = datetime.now(UTC).isoformat()
     old_stage = job["stage"]
     conn.execute(
         """UPDATE jobs SET relevance_score=7, stage='scored',
                 score_status='scored', score_flag_reason=?,
-                stage_updated=?, updated_at=?
+                stage_updated=?, updated_at=?, scored_by='operator'
            WHERE id=?""",
         (reason, now, now, job["id"]),
     )
@@ -603,6 +631,8 @@ def un_reject_job(
     Clears reject_reason, sets relevance_score=8, overwrites non-blank
     submitted fields, moves prep folder from _rejected/ back to companies/.
     Deletes feedback_log rows so the scorer's feedback loop stays clean.
+    The operator's act makes the score operator-set (``scored_by='operator'``),
+    so ``rescore_all`` and the shadow loop leave the row alone.
 
     Args:
         deferred_fs: See module docstring.
@@ -612,7 +642,7 @@ def un_reject_job(
 
     now = datetime.now(UTC).isoformat()
 
-    set_parts = ["stage='scored'", "reject_reason=''", "relevance_score=8", "updated_at=?"]
+    set_parts = ["stage='scored'", "reject_reason=''", "relevance_score=8", "updated_at=?", "scored_by='operator'"]
     params: list = [now]
     _apply_overwrite_fields(set_parts, params, overwrite_fields)
     params.append(job["id"])
@@ -1044,6 +1074,8 @@ def reactivate_from_ingest(
 
     Sets stage=scored, relevance_score=8, overwrites non-blank submitted
     fields, moves prep folder from _waitlisted/ back to companies/.
+    The operator's act makes the score operator-set (``scored_by='operator'``),
+    so ``rescore_all`` and the shadow loop leave the row alone.
 
     Args:
         deferred_fs: See module docstring.
@@ -1053,7 +1085,7 @@ def reactivate_from_ingest(
 
     now = datetime.now(UTC).isoformat()
 
-    set_parts = ["stage='scored'", "relevance_score=8", "updated_at=?"]
+    set_parts = ["stage='scored'", "relevance_score=8", "updated_at=?", "scored_by='operator'"]
     params: list = [now]
     _apply_overwrite_fields(set_parts, params, overwrite_fields)
     params.append(job["id"])
@@ -1096,12 +1128,16 @@ def refresh_active_job(conn: sqlite3.Connection, job: Any, overwrite_fields: dic
 
     Bumps relevance_score to 8 if below 8. Promotes manual_review → scored.
     Overwrites non-blank submitted fields. No folder moves.
+
+    Every call sets ``scored_by='operator'``, even when the score does not
+    change: the operator's act makes the score operator-set, so ``rescore_all``
+    and the shadow loop leave the row alone.
     """
     now = datetime.now(UTC).isoformat()
     old_stage = job["stage"]
     new_stage = "scored" if old_stage == "manual_review" else old_stage
 
-    set_parts = ["updated_at=?"]
+    set_parts = ["updated_at=?", "scored_by='operator'"]
     params: list = [now]
 
     if (job["relevance_score"] or 0) < 8:

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from findajob.audit import log_event, write_audit
 from findajob.cost_tracking import log_call, role_model
-from findajob.scoring import score_job
+from findajob.scoring import score_job, write_score
 
 NULL_SCORE_RETRY_LIMIT = 50  # max null-score rows retried per triage run
 NULL_SCORE_RETRY_DAYS = 7  # rows older than this are skipped (genuinely broken JD)
@@ -80,33 +80,7 @@ def score_null_manual_review_rows(
         except Exception as e:  # noqa: BLE001 — cost tracking is best-effort
             log_event("cost_log_failed", operation="score", job_id=job_id, error=f"{type(e).__name__}: {e}")
 
-        now = datetime.now(UTC).isoformat()
-        stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"
-        conn.execute(
-            """
-            UPDATE jobs SET
-                relevance_score=?, interview_likelihood=?, strengths_alignment=?,
-                industry_sector=?, comp_estimate=?, ai_notes=?,
-                score_status=?, score_flag_reason=?, remote_status=?,
-                stage=?, stage_updated=?, updated_at=?
-            WHERE id=?
-            """,
-            (
-                scored.get("relevance_score"),
-                scored.get("interview_likelihood"),
-                scored.get("strengths_alignment"),
-                scored.get("industry_sector", ""),
-                scored.get("comp_estimate", ""),
-                scored.get("ai_notes", ""),
-                scored.get("score_status", "manual_review"),
-                scored.get("score_flag_reason", ""),
-                scored.get("remote_status", "Unknown"),
-                stage,
-                now,
-                now,
-                job_id,
-            ),
-        )
+        stage = write_score(conn, job_id, scored)
         conn.commit()
         write_audit(conn, job_id, "stage", "manual_review", stage)
         rescored += 1

@@ -276,7 +276,7 @@ ai_notes TEXT                    -- LLM rationale
 score_status TEXT                -- scored | manual_review
 score_flag_reason TEXT
 company_tier TEXT                -- target-company signal (tuning loop)
-scored_by TEXT                   -- scorer model/version provenance
+scored_by TEXT                   -- scorer provenance: llm | prefilter_* | operator (score set by an operator act)
 stage TEXT                       -- lifecycle; full enum in `0017_rebuild_jobs.sql`'s CHECK:
                                  --   discovered → enriched → scored / manual_review →
                                  --   prep_in_progress → briefing_ready → materials_drafted →

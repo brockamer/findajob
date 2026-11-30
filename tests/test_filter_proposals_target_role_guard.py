@@ -57,6 +57,11 @@ def conn(tmp_path, monkeypatch):
 
 def _seed_rejection(c, title, reason="Skills Mismatch", score=9):
     c.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) "
+        "VALUES (?, ?, 'https://example.test/x', ?, 'Acme', 'test', 'rejected', ?)",
+        (f"id-{title}", f"fp-{title}", title, score),
+    )
+    c.execute(
         "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) VALUES (?, ?, ?, ?, ?)",
         (f"id-{title}", title, "Acme", score, reason),
     )

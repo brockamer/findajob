@@ -89,10 +89,18 @@ Full JD text below this line
 Inserts the job into DB and runs `scripts/prep_application.py` at once, with a `kind='prep'` `background_tasks` row. The run starts in its own process group and its PID is recorded, so it is under the same 60-minute ceiling as a board run: the watchdog stops it with SIGTERM and resets the job. Ctrl-C stops the run the same way and exits non-zero. The script exits with prep's own exit code.
 
 ### `rescore_all.py`
-**Run by:** manually (after model or prompt changes). Optional flags: `--stage {scored,manual_review,enriched}`, `--min-score N`, `--limit N`, `--dry-run`.
+**Run by:** manually (after model or prompt changes). Optional flags: `--stage {scored,manual_review,enriched}`, `--min-score N`, `--limit N`, `--dry-run`, `--include-operator`.
 **Manual run:** `docker compose exec scheduler python3 scripts/rescore_all.py`
 
 Re-runs the scorer on jobs that have JD text and sit in `scored`, `manual_review` or `enriched` (`--stage` narrows it to one). Jobs further along (applied, interviewing, …) are not touched. `--dry-run` lists what would be rescored without calling a model.
+
+By default it skips rows whose score the operator set (`scored_by='operator'`: promote, un-reject, reactivate-from-ingest, refresh). `--include-operator` rescores them too. A score set by an operator act that predates the tag carries `llm` and is not protected. Rows with an empty `scored_by` are not protected either; manual ingest and the speculative approver write no `scored_by`. `scripts/backfill_jd.py --rescore` calls `rescore_all.py` with no flags, so it also skips operator rows.
+
+### `backfill_scored_by.py`
+**Run by:** manually. No arguments.
+**Manual run:** `docker compose exec scheduler python3 scripts/backfill_scored_by.py`
+
+Sets `jobs.scored_by` for existing rows, classifying heuristically from `score_flag_reason` and `ai_notes`; ambiguous rows become `llm`. Idempotent. Rows with `scored_by='operator'` are left alone.
 
 ### `rename_folders.py`
 **Run by:** manually. No arguments.

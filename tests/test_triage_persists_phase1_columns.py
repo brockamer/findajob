@@ -1,26 +1,21 @@
-"""Verify triage UPDATE includes scored_by + company_tier columns."""
+"""Verify the triage scoring path persists scored_by + company_tier (via write_score)."""
 
+import inspect
 from pathlib import Path
 
+from findajob import scoring
 
-def _scoring_update_block() -> str:
-    """Return the scoring UPDATE block from the orchestrator source."""
+
+def test_orchestrator_scores_through_write_score():
     src = Path(__file__).resolve().parents[1] / "src" / "findajob" / "triage" / "orchestrator.py"
     text = src.read_text()
-    # The scoring UPDATE is the one that sets relevance_score — unique to this block.
-    idx = text.find("relevance_score=?")
-    assert idx > 0, "could not find scoring UPDATE block (relevance_score=? not found)"
-    # Walk back to the UPDATE keyword
-    start = text.rfind("UPDATE jobs SET", 0, idx)
-    assert start > 0, "could not find UPDATE jobs SET before relevance_score=?"
-    return text[start : start + 600]
+    assert "write_score(" in text, "orchestrator no longer calls write_score"
+    assert "relevance_score=?" not in text, "orchestrator writes a score inline, bypassing write_score"
 
 
-def test_triage_update_includes_scored_by():
-    block = _scoring_update_block()
-    assert "scored_by=?" in block, "scored_by not in triage scoring UPDATE"
+def test_write_score_update_includes_scored_by():
+    assert "scored_by=?" in inspect.getsource(scoring.write_score), "scored_by not in write_score UPDATE"
 
 
-def test_triage_update_includes_company_tier():
-    block = _scoring_update_block()
-    assert "company_tier=?" in block, "company_tier not in triage scoring UPDATE"
+def test_write_score_update_includes_company_tier():
+    assert "company_tier=?" in inspect.getsource(scoring.write_score), "company_tier not in write_score UPDATE"

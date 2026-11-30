@@ -6,6 +6,8 @@ import json
 import re
 import sqlite3
 import time
+from collections.abc import Mapping
+from datetime import UTC, datetime
 
 from findajob.audit import log_event
 from findajob.classification import jd_is_usable
@@ -102,17 +104,11 @@ def _feedback_clusters(conn: sqlite3.Connection) -> dict[str, list[str]]:
     return clusters
 
 
-def _build_feedback_block() -> str:
-    """Query feedback_log and return a compact rejection-history block for the scorer prompt.
-    Returns empty string if no feedback exists."""
-    try:
-        conn = connect(DB_PATH, timeout=30)
-        conn.row_factory = sqlite3.Row
-        clusters = _feedback_clusters(conn)
-        conn.close()
-    except Exception:
-        return ""
+def format_feedback_block(clusters: dict[str, list[str]]) -> str:
+    """Format raw ``{reject_reason: [titles]}`` clusters as the scorer-prompt hint.
 
+    Pure: no database access. An empty dict returns an empty string.
+    """
     if not clusters:
         return ""
 
@@ -129,6 +125,22 @@ def _build_feedback_block() -> str:
         "The user has explicitly rejected similar jobs. Minimum score is always 1."
     )
     return "\n".join(lines)
+
+
+def _build_feedback_block() -> str:
+    """Query feedback_log and return a compact rejection-history block for the scorer prompt.
+    Returns empty string if no feedback exists or the read fails (logged as
+    ``feedback_block_unavailable``)."""
+    try:
+        conn = connect(DB_PATH, timeout=30)
+        conn.row_factory = sqlite3.Row
+        clusters = _feedback_clusters(conn)
+        conn.close()
+    except Exception as e:
+        log_event("feedback_block_unavailable", error=f"{type(e).__name__}: {e}")
+        return ""
+
+    return format_feedback_block(clusters)
 
 
 def _manual_review(reason: str, ai_notes: str) -> dict[str, object]:
@@ -162,7 +174,8 @@ def score_job(
         location: Location string.
         jd_text: Job description text.
         candidate_profile: Contents of profile.md for the LLM prompt.
-        feedback_block: Pre-built feedback history string (from _build_feedback_block).
+        feedback_block: Pre-built feedback history string (from _build_feedback_block,
+            which wraps format_feedback_block).
 
     Returns:
         Tuple of ``(score_dict, latency_ms, completion_result)``.
@@ -304,3 +317,51 @@ def score_job(
     parsed["scored_by"] = "llm"
     parsed["company_tier"] = resolve_tier(company)
     return parsed, latency_ms, result
+
+
+def write_score(
+    conn: sqlite3.Connection,
+    job_id: str,
+    scored: Mapping[str, object],
+    *,
+    now: str | None = None,
+) -> str:
+    """Write one scorer result onto its job row and return the new stage (#1337).
+
+    The single UPDATE behind every scorer result (triage Phase 2, ``rescore_all``, the null-score retry).
+    It owns only the UPDATE: it never commits, never writes ``audit_log`` and
+    never calls ``log_call``; the caller keeps those, in its own order.
+    """
+    stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"
+    status = "manual_review" if stage == "manual_review" else "active"
+    now = now or datetime.now(UTC).isoformat()
+    conn.execute(
+        """
+        UPDATE jobs SET
+            relevance_score=?, interview_likelihood=?, strengths_alignment=?,
+            industry_sector=?, comp_estimate=?, ai_notes=?,
+            score_status=?, score_flag_reason=?, remote_status=?,
+            scored_by=?, company_tier=?,
+            stage=?, stage_updated=?, status=?, updated_at=?
+        WHERE id=?
+    """,
+        (
+            scored.get("relevance_score"),
+            scored.get("interview_likelihood"),
+            scored.get("strengths_alignment"),
+            scored.get("industry_sector", ""),
+            scored.get("comp_estimate", ""),
+            scored.get("ai_notes", ""),
+            scored.get("score_status", "manual_review"),
+            scored.get("score_flag_reason", ""),
+            scored.get("remote_status", "Unknown"),
+            scored.get("scored_by", ""),
+            scored.get("company_tier", "unknown"),
+            stage,
+            now,
+            status,
+            now,
+            job_id,
+        ),
+    )
+    return stage
