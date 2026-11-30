@@ -177,7 +177,7 @@ def test_no_credit_says_so_and_links_to_add_credit(client: TestClient, saved_key
     link = re.search(rf'<a[^>]*href="{re.escape(CREDITS_URL)}"[^>]*>', html)
     assert link is not None
     assert 'target="_blank"' in link.group(0)
-    assert 'rel="noopener"' in link.group(0)
+    assert 'rel="noopener noreferrer"' in link.group(0)
 
 
 @pytest.mark.parametrize("connect", ["", "bogus", "OK", "ok%20", "<script>alert(1)</script>", "refused%0a"])

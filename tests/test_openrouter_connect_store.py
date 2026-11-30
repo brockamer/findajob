@@ -161,6 +161,25 @@ def test_claim_marks_record_used_on_disk(tmp_path, clock):
     assert _records(tmp_path)[key]["used_at"] == clock.t
 
 
+def test_claim_blanks_the_verifier_on_disk_and_the_tombstone_never_returns_it(tmp_path, clock):
+    p = _begin(tmp_path, clock)
+    assert oc.claim(tmp_path, p.state, mode="callback", callback_url=CALLBACK, now=clock) == p.verifier
+    assert p.verifier not in _store(tmp_path).read_text()
+    key = hashlib.sha256(p.state.encode("utf-8")).hexdigest()
+    assert _records(tmp_path)[key]["verifier"] == ""
+    # the blanked tombstone is still a valid record: a replay says so, never returns a verifier
+    for _ in range(2):
+        assert oc.claim(tmp_path, p.state, mode="callback", callback_url=CALLBACK, now=clock) == oc.ClaimRefused(
+            "replayed"
+        )
+
+
+def test_mismatched_claim_also_blanks_the_verifier(tmp_path, clock):
+    p = _begin(tmp_path, clock)
+    assert oc.claim(tmp_path, p.state, mode="paste", now=clock) == oc.ClaimRefused("mismatched")
+    assert p.verifier not in _store(tmp_path).read_text()
+
+
 def test_at_most_max_pending_live_records_oldest_dropped(tmp_path, clock):
     pendings = []
     for _ in range(oc.MAX_PENDING + 1):

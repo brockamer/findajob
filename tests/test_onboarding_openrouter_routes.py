@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -262,8 +263,6 @@ def test_control_character_key_is_failed_and_env_unchanged(client: TestClient, b
 
 
 def _paste_state(html: str) -> str:
-    import re
-
     m = re.search(r'name="state"\s+value="([^"]+)"', html) or re.search(r'value="([^"]+)"\s+name="state"', html)
     assert m, html
     return m.group(1)
@@ -274,7 +273,11 @@ def test_paste_page_has_link_hidden_state_and_a_plain_form(client: TestClient, b
     assert resp.status_code == 200
     html = resp.text
     assert "https://openrouter.ai/auth?" in html
-    assert 'target="_blank"' in html and 'rel="noopener"' in html
+    link = re.search(r'<a[^>]*href="https://openrouter.ai/auth\?[^>]*>', html)
+    assert link is not None
+    assert 'target="_blank"' in link.group(0) and 'rel="noopener noreferrer"' in link.group(0)
+    # keep htmx from snapshotting the live state into sessionStorage
+    assert 'hx-history="false"' in html
     assert 'action="/onboarding/openrouter/paste"' in html and 'hx-boost="false"' in html
     assert 'name="code"' in html
     assert "callback_url" not in html  # paste mode: OpenRouter shows the code
@@ -313,6 +316,60 @@ def test_paste_post_exchange_failure_is_failed(client: TestClient, base: Path) -
         resp = client.post("/onboarding/openrouter/paste", data={"state": state, "code": CODE})
     assert _loc(resp) == "/onboarding/?connect=failed"
     assert _env_text(base) == ""
+
+
+# --- write errors answer "failed", never a 500 ---------------------------------------
+
+
+def test_claim_oserror_is_failed_not_a_500(client: TestClient, base: Path, ok_network) -> None:
+    state = _start(client)
+    with patch.object(openrouter_connect, "claim", side_effect=OSError("disk full")):
+        resp = client.get("/onboarding/openrouter/callback", params={"code": CODE, "state": state})
+    assert resp.status_code == 303
+    assert _loc(resp) == "/onboarding/?connect=failed"
+    ok_network[0].assert_not_called()
+    assert _env_text(base) == ""
+
+
+def test_save_oserror_is_failed_not_a_500(client: TestClient, base: Path, ok_network) -> None:
+    from findajob.web.routes import onboarding_openrouter as routes
+
+    state = _start(client)
+    with patch.object(routes, "save_keys", side_effect=OSError("read-only")):
+        resp = client.get("/onboarding/openrouter/callback", params={"code": CODE, "state": state})
+    assert resp.status_code == 303
+    assert _loc(resp) == "/onboarding/?connect=failed"
+    assert _env_text(base) == ""
+
+
+def test_start_oserror_is_failed_not_a_500(client: TestClient, base: Path) -> None:
+    with patch.object(openrouter_connect, "begin", side_effect=OSError("disk full")):
+        resp = client.post("/onboarding/openrouter/start")
+    assert resp.status_code == 303
+    assert _loc(resp) == "/onboarding/?connect=failed"
+
+
+def test_paste_page_oserror_is_failed_not_a_500(client: TestClient, base: Path) -> None:
+    with patch.object(openrouter_connect, "begin", side_effect=OSError("disk full")):
+        resp = client.get("/onboarding/openrouter/paste")
+    assert resp.status_code == 303
+    assert _loc(resp) == "/onboarding/?connect=failed"
+
+
+def test_io_failures_log_only_stage_and_kind(client: TestClient, base: Path, ok_network) -> None:
+    from findajob.web.routes import onboarding_openrouter as routes
+
+    state = _start(client)
+    logged = MagicMock()
+    with (
+        patch.object(routes, "log_event", logged),
+        patch.object(routes, "save_keys", side_effect=OSError("secret-path-" + KEY)),
+    ):
+        client.get("/onboarding/openrouter/callback", params={"code": CODE, "state": state})
+    assert logged.call_args_list
+    blob = repr(logged.call_args_list)
+    assert KEY not in blob and "secret-path" not in blob
+    assert "io" in blob
 
 
 # --- no secrets in logs, redirects or bodies -----------------------------------

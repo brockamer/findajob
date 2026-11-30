@@ -42,7 +42,8 @@ def _redirect(outcome: str) -> RedirectResponse:
 
 
 def _callback_url(request: Request) -> str:
-    # Uvicorn runs with --proxy-headers, so the scheme and host follow the proxy.
+    # The scheme follows X-Forwarded-Proto (uvicorn runs with --proxy-headers);
+    # the host is the request's Host header, as the proxy passes it on.
     return f"{request.url.scheme}://{request.url.netloc}{_CALLBACK_PATH}"
 
 
@@ -55,7 +56,13 @@ def _finish(
     callback_url: str | None,
 ) -> RedirectResponse:
     """Claim the state, trade the code for a key, check it, save it; always redirect."""
-    claimed = openrouter_connect.claim(base_root, state, mode=mode, callback_url=callback_url)
+    try:
+        claimed = openrouter_connect.claim(base_root, state, mode=mode, callback_url=callback_url)
+    except OSError:
+        # The store could not be written (disk full, read-only data/). Nothing was
+        # exchanged. Neither the error text nor a traceback is logged.
+        log_event("openrouter_connect_failed", stage="claim", kind="io", mode=mode)
+        return _redirect("failed")
     if isinstance(claimed, openrouter_connect.ClaimRefused):
         log_event("openrouter_connect_refused", reason=claimed.reason, mode=mode)
         return _redirect("refused")
@@ -78,6 +85,10 @@ def _finish(
         # not logged: it is not needed and must never be able to carry the key.
         log_event("openrouter_connect_failed", stage="save", kind="unstorable", mode=mode)
         return _redirect("failed")
+    except OSError:
+        # data/.env could not be written. As above, no error text is logged.
+        log_event("openrouter_connect_failed", stage="save", kind="io", mode=mode)
+        return _redirect("failed")
 
     no_credit = openrouter_credits.has_no_credit(key, check.info) is True
     log_event("openrouter_connect_saved", no_credit=no_credit, mode=mode)
@@ -88,7 +99,11 @@ def _finish(
 def openrouter_start(request: Request) -> RedirectResponse:
     """Begin the sign-in and send the browser to OpenRouter."""
     callback_url = _callback_url(request)
-    pending = openrouter_connect.begin(request.app.state.base_root, mode="callback", callback_url=callback_url)
+    try:
+        pending = openrouter_connect.begin(request.app.state.base_root, mode="callback", callback_url=callback_url)
+    except OSError:
+        log_event("openrouter_connect_failed", stage="begin", kind="io", mode="callback")
+        return _redirect("failed")
     log_event("openrouter_connect_started", mode="callback")
     return RedirectResponse(url=openrouter_connect.auth_url(pending, callback_url), status_code=303)
 
@@ -106,9 +121,13 @@ def openrouter_callback(request: Request, code: str = "", state: str = "") -> Re
 
 
 @router.get("/onboarding/openrouter/paste", response_model=None)
-def openrouter_paste_page(request: Request) -> HTMLResponse:
+def openrouter_paste_page(request: Request) -> HTMLResponse | RedirectResponse:
     """The paste-the-code page: a link to OpenRouter's sign-in and a field for its code."""
-    pending = openrouter_connect.begin(request.app.state.base_root, mode="paste")
+    try:
+        pending = openrouter_connect.begin(request.app.state.base_root, mode="paste")
+    except OSError:
+        log_event("openrouter_connect_failed", stage="begin", kind="io", mode="paste")
+        return _redirect("failed")
     log_event("openrouter_connect_started", mode="paste")
     response = request.app.state.templates.TemplateResponse(
         request=request,

@@ -136,6 +136,16 @@ def test_returned_key_is_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert oc.exchange(CODE, VERIFIER) == KEY
 
 
+@pytest.mark.parametrize(
+    "bad", [KEY + " tail", KEY[:12] + "\t" + KEY[12:], KEY + "\u00e9", KEY[:12] + "\x00" + KEY[12:]]
+)
+def test_returned_key_with_whitespace_or_non_ascii_is_malformed(monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
+    monkeypatch.setattr(URLOPEN, lambda req, timeout=None: _Resp(json.dumps({"key": bad}).encode()))
+    with pytest.raises(oc.ExchangeFailed) as ei:
+        oc.exchange(CODE, VERIFIER)
+    assert ei.value.kind == "malformed"
+
+
 # --- exchange: failures ------------------------------------------------------
 
 

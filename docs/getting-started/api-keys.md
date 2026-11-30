@@ -41,7 +41,7 @@ OpenRouter's own page while you approve the connection. You can change it
 later at <https://openrouter.ai/settings/keys>.
 
 A new account has no credit yet. findajob says so after it connects. Add
-credit at <https://openrouter.ai/credits> before you use the AI features;
+credit at <https://openrouter.ai/settings/credits> before you use the AI features;
 [`cost.md`](cost.md) has monthly estimates.
 
 **If OpenRouter does not send you back to findajob** (some addresses, such
@@ -57,7 +57,7 @@ minutes; if it has run out, findajob says so and nothing is saved. Click
 1. Go to <https://openrouter.ai>.
 2. Sign up using Google, GitHub, or email (sign-in / sign-up controls are
    top right).
-3. Add credit at <https://openrouter.ai/credits>.
+3. Add credit at <https://openrouter.ai/settings/credits>.
    **$10 minimum** covers the onboarding interview ($3–6);
    **$20–$30** is a comfortable starter for a typical first month after
    that. See [`cost.md`](cost.md) for monthly estimates by usage profile.

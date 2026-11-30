@@ -52,8 +52,12 @@ STORE_RELPATH = "data/openrouter_connect.json"
 TTL_S = 600
 MAX_PENDING = 16
 
-AUTH_URL = "https://openrouter.ai/auth"
-EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys"
+# The origin the sign-in sends the browser to. The app's Content-Security-Policy
+# ``form-action`` names it too (``findajob.web.middleware.security_headers``), so
+# the Connect button's redirect is not blocked.
+OPENROUTER_ORIGIN = "https://openrouter.ai"
+AUTH_URL = f"{OPENROUTER_ORIGIN}/auth"
+EXCHANGE_URL = f"{OPENROUTER_ORIGIN}/api/v1/auth/keys"
 KEY_LABEL = "findajob"
 EXCHANGE_TIMEOUT_S = 15
 MAX_CODE_LEN = 512
@@ -197,11 +201,15 @@ def claim(
         if rec["used_at"] is not None:
             return ClaimRefused("replayed")
         # Single use: mark the record used before anything else can happen to it.
+        # The tombstone needs only ``used_at`` (to say "replayed"), so the verifier
+        # is blanked: a used record never holds a secret on disk.
+        verifier = str(rec["verifier"])
         rec["used_at"] = t
+        rec["verifier"] = ""
         _save(path, records, t)
         if rec["mode"] != mode or (mode == "callback" and rec["callback_url"] != callback_url):
             return ClaimRefused("mismatched")
-        return str(rec["verifier"])
+        return verifier
 
 
 def auth_url(pending: Pending, callback_url: str | None) -> str:
@@ -285,6 +293,12 @@ def exchange(code: str, verifier: str) -> str:
     key = data.get("key") if isinstance(data, dict) else None
     if not isinstance(key, str):
         raise ExchangeFailed("malformed")
+    key = key.strip()
     if not validate_openrouter_format(key)[0]:
         raise ExchangeFailed("malformed")
-    return key.strip()
+    # A key is one token of printable ASCII. Anything else (an inner space or
+    # tab, a control character, a non-ASCII character) is not one, and could not
+    # be stored as one env line.
+    if any(not ("!" <= ch <= "~") for ch in key):
+        raise ExchangeFailed("malformed")
+    return key

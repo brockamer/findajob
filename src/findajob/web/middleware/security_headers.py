@@ -17,9 +17,10 @@ What the policy does enforce today:
   another origin is refused.
 - ``connect-src`` falls back to ``'self'``: ``fetch``/XHR/EventSource cannot
   send page data to another origin.
-- ``object-src 'none'``, ``base-uri 'self'``, ``form-action 'self'``: no
-  plugins, no ``<base>`` hijack of relative URLs, no form that posts the
-  operator's input to another site.
+- ``object-src 'none'``, ``base-uri 'self'``, ``form-action 'self'`` plus
+  OpenRouter's origin: no plugins, no ``<base>`` hijack of relative URLs, no
+  form that posts the operator's input to another site. OpenRouter is the one
+  exception, for the Connect OpenRouter sign-in redirect (see below).
 - ``frame-ancestors 'none'``: no other site can frame the UI (clickjacking).
 
 Images may load from any http or https origin because scraped job
@@ -41,6 +42,15 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from findajob.onboarding.openrouter_connect import OPENROUTER_ORIGIN
+
+# ``form-action`` also names OpenRouter's origin. Chrome enforces ``form-action``
+# on the redirect that follows a form submit, so without it the 303 from
+# ``POST /onboarding/openrouter/start`` to OpenRouter's sign-in page is blocked
+# and the Connect button does nothing (#1355). It is global, not per route,
+# because the body uses ``hx-boost`` and a boosted navigation keeps the first
+# document's policy. It lets a form submit or redirect reach that one origin; it
+# does not widen ``connect-src`` or ``script-src``.
 CONTENT_SECURITY_POLICY = "; ".join(
     (
         "default-src 'self'",
@@ -49,7 +59,7 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "img-src 'self' https: http:",
         "object-src 'none'",
         "base-uri 'self'",
-        "form-action 'self'",
+        f"form-action 'self' {OPENROUTER_ORIGIN}",
         "frame-ancestors 'none'",
     )
 )
