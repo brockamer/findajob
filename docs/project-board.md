@@ -88,7 +88,7 @@ Three values. This is the canonical priority signal — no label carries priorit
 
 | Value | Meaning |
 |---|---|
-| **High** | Directly advances the project's current goal: a working, maintained tool for operators who run instances for themselves or for other people. Should be addressed before Medium work. Stakes are high, timeline is now. |
+| **High** | Directly advances the project's current goal: a working, actively developed tool for the people who use an instance through its web UI and for the operators who run instances for themselves or for other people. Should be addressed before Medium work. Stakes are high, timeline is now. |
 | **Medium** | Quality, efficiency, or reliability improvement. Important but not blocking the strategic goal. |
 | **Low** | Nice-to-have, future-facing, or optional. Safe to defer indefinitely. |
 
