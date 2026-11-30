@@ -154,6 +154,20 @@ def test_refusal_in_the_summary_branch_offers_the_connect_button_it_names(
 
 
 @pytest.mark.parametrize("connect", ["refused", "failed"])
+def test_the_alert_holds_the_refusal_sentence_and_not_the_connect_form(
+    client: TestClient, saved_key: None, connect: str
+) -> None:
+    html = _get(client, connect)
+    alerts = re.findall(r'<(\w+)[^>]*role="alert"[^>]*>(.*?)</\1>', html, flags=re.S)
+    assert len(alerts) == 1
+    tag, inner = alerts[0]
+    assert tag == "p"
+    assert "<form" not in inner
+    assert (REFUSED if connect == "refused" else FAILED) in _visible(inner)
+    assert len(_connect_forms(html)) == 1
+
+
+@pytest.mark.parametrize("connect", ["refused", "failed"])
 def test_refusal_in_the_form_branch_has_exactly_one_connect_form(client: TestClient, connect: str) -> None:
     assert len(_connect_forms(_get(client, connect))) == 1
 

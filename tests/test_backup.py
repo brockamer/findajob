@@ -113,6 +113,19 @@ class TestStreamBackupTarball:
             assert not any(".stale" in n for n in names)
             assert not any(".bak" in n for n in names)
 
+    def test_leaves_out_the_connect_sign_in_record(self, state_tree: tuple[Path, Path]) -> None:
+        """The short-lived Connect OpenRouter record holds a PKCE verifier."""
+        base, db_path = state_tree
+        (base / "data" / "openrouter_connect.json").write_text('{"s": {"verifier": "pkce-verifier-secret"}}')
+        raw = b"".join(stream_backup_tarball(base, db_path))
+
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+            names = tar.getnames()
+            contents = b"".join(f.read() for m in tar.getmembers() if m.isfile() and (f := tar.extractfile(m)))
+        assert not any("openrouter_connect" in n for n in names)
+        assert b"pkce-verifier-secret" not in contents
+        assert "data/openrouter_connect.json" not in SECRET_STATE_FILES
+
     def test_leaves_out_secret_files(self, state_tree: tuple[Path, Path]) -> None:
         """Anyone who can sign in can download a backup, so it must carry no credentials."""
         base, db_path = state_tree

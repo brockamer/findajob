@@ -29,6 +29,8 @@ _TARBALL_PREFIX = "state"
 _EXCLUDED_NAMES = frozenset(
     {
         ".stale",
+        # Short-lived Connect OpenRouter sign-in record (holds a PKCE verifier).
+        "openrouter_connect.json",
         "pipeline.db-shm",
         "pipeline.db-wal",
     }

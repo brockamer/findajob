@@ -84,6 +84,18 @@ def test_claim_after_ttl_is_expired(tmp_path, clock):
     assert oc.claim(tmp_path, p.state, mode="callback", callback_url=CALLBACK, now=clock) == oc.ClaimRefused("expired")
 
 
+def test_claim_after_the_clock_stepped_back_is_expired(tmp_path, clock):
+    p = _begin(tmp_path, clock)
+    clock.t -= 60
+    assert oc.claim(tmp_path, p.state, mode="callback", callback_url=CALLBACK, now=clock) == oc.ClaimRefused("expired")
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_record_with_a_non_finite_created_at_is_expired(bad):
+    rec = {"verifier": "v", "mode": "callback", "callback_url": None, "created_at": bad, "used_at": None}
+    assert oc._expired(rec, 1_000_000.0) is True
+
+
 def test_claim_just_inside_ttl_succeeds(tmp_path, clock):
     p = _begin(tmp_path, clock)
     clock.t += oc.TTL_S - 1
