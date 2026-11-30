@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.39.0] — 2026-11-30
+
 ### Migration required
 
 - **Migrations `0014` to `0017` rebuild four tables, and start-up no longer repairs the schema** (#1176). On the first start after the upgrade, `init_db` rebuilds `background_tasks` (0014), `view_prefs` (0015), `notes_history` (0016) and `jobs` (0017) from table definitions written out in those migrations. It copies every row, keeps each table's id counter and recreates the indexes. Each migration runs in its own transaction, so a failure leaves that table as it was and stops start-up. Under the compose restart policy the container then restarts in a loop, and `docker compose logs` shows the error, until it is fixed. After this, every database has the same definition of these tables whether it was created fresh, upgraded or restored from an older backup. `notes_history.job_id` becomes `TEXT` like `jobs.id`, and its reference points at `jobs` again: earlier start-up repairs could leave it naming a table that no longer exists. Columns that are not part of the current `jobs` table are dropped: `gdrive_folder_url` and `network_depth` if an earlier repair brought them back, and the unused `company_signal` and `feedback_version` if present. The upgrade, and a restore of an older backup, stops with an error if any job still has `score_status='needs_info'`. Before you upgrade, make a backup at `/settings/backup/` and have free disk space of at least twice the size of `pipeline.db`. Rolling back to the previous image after the upgrade works: it skips migrations above its own and its start-up repairs find nothing to do.
@@ -1859,7 +1861,9 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.38.2...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/brockamer/findajob/releases/tag/v0.39.0
+[0.38.3]: https://github.com/brockamer/findajob/releases/tag/v0.38.3
 [0.38.2]: https://github.com/brockamer/findajob/releases/tag/v0.38.2
 [0.38.1]: https://github.com/brockamer/findajob/releases/tag/v0.38.1
 [0.38.0]: https://github.com/brockamer/findajob/releases/tag/v0.38.0
