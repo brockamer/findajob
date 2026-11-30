@@ -8,6 +8,7 @@ from typing import ClassVar
 
 import requests
 
+from findajob import search_settings
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 from findajob.fetchers.retry_after import retry_after_seconds
@@ -201,13 +202,15 @@ class JobsApi14Adapter:
         }
 
     def _params(self, query: str, date_posted: str, location: str = "United States") -> dict[str, str]:
-        return {
-            "query": query,
-            "location": location,
-            "datePosted": date_posted,
-            "employmentTypes": "fulltime",
-            "experienceLevels": "midSenior;director",
-        }
+        # employmentTypes / experienceLevels come from config/search_settings.yaml
+        # (built-in defaults: full-time, mid-senior and director); an empty list omits the filter.
+        settings = search_settings.load()
+        params = {"query": query, "location": location, "datePosted": date_posted}
+        if settings.employment_types:
+            params["employmentTypes"] = ";".join(settings.employment_types)
+        if settings.experience_levels:
+            params["experienceLevels"] = ";".join(settings.experience_levels)
+        return params
 
     def _call_with_retry(
         self,

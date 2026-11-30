@@ -581,3 +581,15 @@ def test_params_default_exact() -> None:
         "countryCode": "us",
         "sortType": "date",
     }
+
+
+def test_params_country_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob import search_settings
+
+    path = tmp_path / "search_settings.yaml"
+    path.write_text("search:\n  country: CA\n")
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
+    search_settings._reset_cache()
+    params = JobsApi14BingAdapter()._params("q", "Anytown, ST")
+    assert params["countryCode"] == "ca"
+    assert params["sortType"] == "date"
