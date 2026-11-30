@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -353,3 +354,150 @@ def test_same_time_advances_report_the_highest_level():
 def test_evidence_with_outcomes_is_json_serialisable():
     rejects, advances, outcomes, _ = case_e()
     json.dumps(run(rejects, advances, outcomes).evidence(NOW))
+
+
+# ---- rejects keep their neighbour slots (review of #1338) -----------------------------------------
+
+
+def _slot_case():
+    """J at Acme, two company rejects there, three role rejects elsewhere, and an old advance with a fresh interview."""
+    rejects = [
+        rej("c1", "Gadget Analyst", "Acme", reason="Company Not a Fit", age=10),
+        rej("c2", "Sprocket Technician", "Acme", reason="Company Not a Fit", age=20),
+        rej("r0", "Widget Program Lead", "Initech", age=30),
+        rej("r1", "Widget Program Lead", "Hooli", age=40),
+        rej("r2", "Widget Program Lead", "Wonka", age=50),
+    ]
+    advances = [adv("a1", 200, company="Stark")]
+    outcomes = [O("a1", "interview", 1, company="Stark")]
+    return rejects, advances, outcomes
+
+
+def _reject_slots(result):
+    return [(nb.title, nb.company, nb.reason, nb.age_days) for nb in result.neighbors if nb.kind == "reject"]
+
+
+def test_a_redated_advance_does_not_push_a_reject_out_of_the_neighbours():
+    new, old = both(*_slot_case(), job=("Widget Program Lead", "Acme", 8))
+    assert _reject_slots(new) == _reject_slots(old)
+    assert len(_reject_slots(new)) == 5
+    reasons = [r[2] for r in _reject_slots(new)]
+    assert sl._most_common(reasons) == "Skills Mismatch"
+    assert sl._most_common(reasons) == sl._most_common(r[2] for r in _reject_slots(old))
+    # the advance still counts in the numbers and the digest, only the display list drops it
+    assert new.role_a > old.role_a
+
+
+def test_rejects_come_first_in_the_neighbours_then_advances_youngest_first():
+    rejects = [rej("r0", "Widget Program Lead", "Initech", age=300), rej("r1", "Widget Program Lead", "Hooli", age=310)]
+    advances = [adv("a1", 5, company="Stark"), adv("a2", 2, title="Senior Widget Program Lead", company="Wayne")]
+    result = run(rejects, advances, [], job=("Widget Program Lead", "Acme", 8))
+    assert [nb.kind for nb in result.neighbors] == ["reject", "reject", "advance", "advance"]
+    assert [nb.age_days for nb in result.neighbors] == [300, 310, 2, 5]
+
+
+def test_the_cap_cuts_advances_before_rejects():
+    rejects = [rej(f"r{i}", "Widget Program Lead", f"Co{i}", age=100 + i) for i in range(5)]
+    result = run(rejects, [adv("a1", 1, company="Stark")], [], job=("Widget Program Lead", "Acme", 8))
+    assert [nb.kind for nb in result.neighbors] == ["reject"] * 5
+
+
+def test_the_digest_still_covers_every_contributing_act():
+    rejects, advances, outcomes = _slot_case()
+    with_adv = run(rejects, advances, outcomes, job=("Widget Program Lead", "Acme", 8))
+    without = run(rejects, [], [], job=("Widget Program Lead", "Acme", 8))
+    assert with_adv.key_digest != without.key_digest
+
+
+# ---- _outcome_levels is independent of record order ----------------------------------------------
+
+
+def _levels(outcomes):
+    return sl._outcome_levels(outcomes, sl.LoopParams())
+
+
+def test_repeated_kind_keeps_the_earliest_dated_record_in_either_order():
+    old, new = O("a1", "interview", 5), O("a1", "interview", 1)
+    assert _levels([old, new]) == _levels([new, old])
+    assert _levels([new, old])["a1"][2] == days_ago(5)
+
+
+def test_a_dated_record_beats_an_undated_one_in_either_order():
+    undated = OutcomeRecord("a1", "t", "c", "interview", None)
+    dated = O("a1", "interview", 3)
+    assert _levels([undated, dated]) == _levels([dated, undated])
+    assert _levels([undated, dated])["a1"][2] == days_ago(3)
+
+
+def test_a_tie_on_time_resolves_the_same_in_either_order():
+    a = OutcomeRecord("a1", "t", "c", "employer_rejection", days_ago(2), False)
+    b = OutcomeRecord("a1", "t", "c", "employer_rejection", days_ago(2), True)
+    interview = O("a1", "interview", 9)
+    assert _levels([a, b, interview]) == _levels([b, a, interview]) == _levels([interview, b, a])
+    assert _levels([a, b, interview])["a1"][0] == "interview_rejected"
+
+
+# ---- seeded property test: never lower than V1, and independent of record order ----------------
+
+PROP_TITLES = ["Widget Program Lead", "Senior Widget Program Lead", "Widget Lead", "Gadget Analyst", "Data Analyst"]
+PROP_COMPANIES = ["Acme", "Globex", "Initech", "Hooli", "Wonka", "Stark", "Wayne", "Oscorp", "Soylent", "Umbrella"]
+PROP_SCOPES = {"S": "role", "C": "company", "N": "none"}
+PROP_REASONS = "SSSCN"  # mostly role scope, so some histories are heavy enough to lower a score
+PROP_AGES = [0, 5, 10, 20, 30, 60, 200, 400, 540]
+PROP_ADVANCE_AGES = [100, 200, 300, 400, 540]
+
+
+def _random_history(rng):
+    rejects = [
+        sl.RejectRecord(
+            f"r{i}",
+            rng.choice(PROP_TITLES),
+            rng.choice(PROP_COMPANIES),
+            rng.choice(PROP_REASONS),
+            days_ago(rng.choice(PROP_AGES)),
+        )
+        for i in range(rng.randint(0, 14) + rng.choice([0, 0, 6]))
+    ]
+    advances = [
+        sl.AdvanceRecord(
+            f"a{i}", rng.choice(PROP_TITLES), rng.choice(PROP_COMPANIES), days_ago(rng.choice(PROP_ADVANCE_AGES))
+        )
+        for i in range(rng.randint(0, 4))
+    ]
+    outcomes: dict[tuple[str, str], OutcomeRecord] = {}
+    for _ in range(rng.randint(0, 6)):
+        job_id = f"a{rng.randint(0, 5)}"
+        kind = rng.choice(["interview", "offer", "employer_rejection"])
+        at = None if rng.random() < 0.2 else days_ago(rng.choice([0, 3, 10, 30, 100, 300, 600]))
+        outcomes.setdefault((job_id, kind), OutcomeRecord(job_id, "x", "y", kind, at, rng.random() < 0.5))
+    return rejects, advances, list(outcomes.values())
+
+
+def _prop_history(rejects, advances, outcomes, target):
+    return sl.FeedbackHistory.from_records(rejects, advances, PROP_TITLES, PROP_SCOPES, target, NOW, outcomes=outcomes)
+
+
+def _comparable(r):
+    return (r.delta, r.status, r.key_digest, round(r.role_a, 9), round(r.company_c, 9), r.neighbors)
+
+
+def test_property_never_lower_than_v1_and_independent_of_record_order():
+    rng = random.Random(1338)
+    for _ in range(200):
+        rejects, advances, outcomes = _random_history(rng)
+        target = rng.choice(["", "Widget Lead\n"])
+        job = (rng.choice(PROP_TITLES), rng.choice(PROP_COMPANIES), rng.choice([6, 7, 8, 9, 10]))
+        exclude = rng.choice([None, "a0", "r0"])
+        ctx = (job, target, exclude, rejects, advances, outcomes)
+
+        hist = _prop_history(rejects, advances, outcomes, target)
+        default = sl.shadow_adjustment(*job, hist, exclude_job_id=exclude)
+        v1 = sl.shadow_adjustment(*job, hist, exclude_job_id=exclude, params=V1)
+        assert default.delta >= v1.delta, ctx
+
+        shuffled = [list(x) for x in (rejects, advances, outcomes)]
+        for lst in shuffled:
+            rng.shuffle(lst)
+        again = sl.shadow_adjustment(*job, _prop_history(*shuffled, target), exclude_job_id=exclude)
+        assert _comparable(again) == _comparable(default), ctx
+        assert (again.role_a, again.company_c) == pytest.approx((default.role_a, default.company_c)), ctx

@@ -373,6 +373,16 @@ def _act_order(act: _Act) -> tuple[datetime, bool, float, str, str]:
     return (act.at, act.kind == "advance", act.weight, act.level, act.reason or "")
 
 
+def _outcome_rank(o: OutcomeRecord) -> tuple[bool, float, bool, str, str]:
+    """Which of two records of one (job, kind) stands: the earliest dated one.
+
+    An undated record loses to a dated one. A tie goes to a rejection after an
+    interview, then to the lower title and company, so the choice never depends
+    on the order the records arrive in.
+    """
+    return (o.at is None, o.at.timestamp() if o.at is not None else 0.0, not o.after_interview, o.title, o.company)
+
+
 def _outcome_levels(outcomes: Iterable[OutcomeRecord], p: LoopParams) -> dict[str, tuple[str, float, datetime | None]]:
     """``{job_id: (level, weight, date)}`` for every job whose outcomes lift its advance.
 
@@ -383,7 +393,10 @@ def _outcome_levels(outcomes: Iterable[OutcomeRecord], p: LoopParams) -> dict[st
     """
     by_job: dict[str, dict[str, OutcomeRecord]] = {}
     for o in outcomes:
-        by_job.setdefault(o.job_id, {})[o.kind] = o
+        kinds_of_job = by_job.setdefault(o.job_id, {})
+        held = kinds_of_job.get(o.kind)
+        if held is None or _outcome_rank(o) < _outcome_rank(held):
+            kinds_of_job[o.kind] = o
     levels: dict[str, tuple[str, float, datetime | None]] = {}
     for job_id, kinds in by_job.items():
         rejected = kinds.get("employer_rejection")
@@ -550,7 +563,13 @@ def shadow_adjustment(
             )
         ).encode()
     ).hexdigest()[:16]
-    ordered = sorted(contributing.values(), key=lambda a: (a.age_days, a.kind, a.title_key, a.company_key))
+    # Rejects first, then advances, each youngest first: an advance, which an outcome
+    # may re-date to a young age, never pushes a reject out of the stored list that
+    # the job page and the weekly push quote (spec 11.5 decision 6).
+    ordered = sorted(
+        contributing.values(),
+        key=lambda a: (a.kind != "reject", a.age_days, a.title_key, a.company_key),
+    )
     neighbors = tuple(
         Neighbor(a.title, a.company, a.reason, a.kind, int(a.age_days), a.level or None)
         for a in ordered[: p.max_neighbors]
