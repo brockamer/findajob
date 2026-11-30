@@ -30,6 +30,16 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **The onboarding exclusion questions suggest only what comes from your own résumé and answers, and ask what to hide** (#1128, #1129). The interviewer's exclusion step could suggest categories and example titles from a field that was not yours. Each suggestion and each example title now comes from your résumé or something you said earlier, and the interviewer can say which. The step also asks "Which of these should I hide from you?", so the letters you send mean hide, and each category's choices read **Hide all of these**, **Show me some of these** or **Don't hide this category**. When you name a title you want to see, the interviewer says "I will not filter that one" before moving on. The example wording in the interviewer's instructions and in `config/prefilter_rules.yaml.example` is now field-neutral. No operator step is required. No migration is required: no schema, config, crontab, mount or compose change.
 - **The daily health check no longer blames a systemd unit when triage is stopped for running too long, and it drops an alert that could never fire** (#1109). When triage runs past its time limit, the alert now says "likely the triage timeout. Raise FINDAJOB_TRIAGE_TIMEOUT (seconds, default 7200) in the stack .env." The `pipeline_terminated` log note names the same timeout. The `INFO: N jobs scored None` line is gone: it watched for an event findajob never logs. Jobs that score null are still reported by `WARN: N null-score jobs in manual_review`. The troubleshooting, usage and install guides were corrected against the current app (#1109, #1108), and an onboarding page nothing displayed was removed. No operator step is required. No migration is required: no schema, config, crontab, mount or compose change.
 
+### Security
+
+- Bump locked dependencies flagged by Dependabot: anyio and soupsieve, plus the certifi, urllib3, starlette and python-multipart updates from 0.39.1 (#1375).
+
+## [0.39.1] — 2026-11-30
+
+### Security
+
+- Bump locked dependencies flagged by Dependabot: certifi, urllib3, starlette and python-multipart (#1375). No migration; pull the new image and restart.
+
 ## [0.39.0] — 2026-11-30
 
 ### Migration required
@@ -1881,7 +1891,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.39.1...HEAD
+[0.39.1]: https://github.com/brockamer/findajob/releases/tag/v0.39.1
 [0.39.0]: https://github.com/brockamer/findajob/releases/tag/v0.39.0
 [0.38.3]: https://github.com/brockamer/findajob/releases/tag/v0.38.3
 [0.38.2]: https://github.com/brockamer/findajob/releases/tag/v0.38.2

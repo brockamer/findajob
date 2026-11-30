@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
 
 # Least-privilege default token: this workflow only reads the repo (checkout,
 # lint, test, and a no-push image smoke build). No job needs write scope. #962
