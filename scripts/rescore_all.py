@@ -22,6 +22,8 @@ import time
 from findajob.audit import log_event, write_audit
 from findajob.cost_tracking import log_call, role_model
 from findajob.db import connect
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused
 from findajob.paths import BASE, load_env
 from findajob.scoring import _build_feedback_block, score_job, write_score
 from findajob.scoring_loop import no_operator_stage_clause
@@ -125,6 +127,7 @@ def main():
     manual_count = 0
     error_count = 0
     prefilter_count = 0
+    paused = False
 
     for i, row in enumerate(rows, 1):
         job_id = row["id"]
@@ -140,6 +143,16 @@ def main():
             scored, latency_ms, completion = score_job(
                 title, company, location, jd_text, candidate_profile, _FEEDBACK_BLOCK
             )
+        except FreeModelsPaused as e:
+            # Not a failure (#1355): the job keeps its stage and score. A busy
+            # model skips this job; any other pause ends the run with exit code 0.
+            print(f"  {free_mode.message_for(e)}", flush=True)
+            if e.reason == "busy":
+                log_event("score_skipped_busy", job_id=job_id, reason=e.reason)
+                continue
+            log_event("scoring_paused", reason=e.reason, job_id=job_id, operation="rescore")
+            paused = True
+            break
         except Exception as e:
             print(f"  ERROR: {e}")
             log_event("rescore_error", job_id=job_id, error=str(e))
@@ -191,6 +204,8 @@ def main():
 
     conn.close()
 
+    if paused:
+        print("Stopped early: the remaining jobs were not rescored. Run this again later.")
     print(
         f"\nDone. scored={scored_count} manual_review={manual_count} errors={error_count} prefiltered={prefilter_count}"
     )

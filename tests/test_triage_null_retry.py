@@ -183,3 +183,62 @@ def test_retry_writes_tier_scored_by_and_status(db):
     assert count == 1
     row = db.execute("SELECT scored_by, company_tier, status FROM jobs WHERE id='fp1'").fetchone()
     assert (row["scored_by"], row["company_tier"], row["status"]) == ("llm", "tier_1", "active")
+
+
+# ── free-mode pauses (#1355) ────────────────────────────────────────────
+
+
+def _paused(reason):
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    return FreeModelsPaused(reason=reason, role="job_scorer")
+
+
+def test_null_retry_stops_on_first_pause_and_leaves_the_rest(db):
+    """A daily-cap pause ends the retry: later rows are not tried and stay manual_review."""
+    for i in range(1, 5):
+        _insert_job(db, f"fp{i}", "manual_review", relevance_score=None)
+    calls = []
+
+    def fake_score(title, company, location, jd, profile, feedback_block=""):
+        calls.append(1)
+        if len(calls) == 2:
+            raise _paused("daily_cap")
+        return ({**GOOD_SCORE}, 100, None)
+
+    with patch("findajob.triage.null_score_retry.score_job", side_effect=fake_score):
+        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+
+    assert count == 1
+    assert len(calls) == 2
+    stages = sorted(r["stage"] for r in db.execute("SELECT stage FROM jobs"))
+    assert stages == ["manual_review"] * 3 + ["scored"]
+    assert db.execute("SELECT COUNT(*) FROM cost_log").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("reason", ["model_unavailable", "no_credit"])
+def test_null_retry_stops_on_every_stopping_reason(db, reason):
+    for i in range(1, 4):
+        _insert_job(db, f"fp{i}", "manual_review", relevance_score=None)
+    with patch("findajob.triage.null_score_retry.score_job", side_effect=_paused(reason)) as mock_score:
+        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+    assert count == 0
+    assert mock_score.call_count == 1
+
+
+def test_null_retry_busy_skips_one_row_only(db):
+    for i in range(1, 4):
+        _insert_job(db, f"fp{i}", "manual_review", relevance_score=None)
+    calls = []
+
+    def fake_score(title, company, location, jd, profile, feedback_block=""):
+        calls.append(1)
+        if len(calls) == 1:
+            raise _paused("busy")
+        return ({**GOOD_SCORE}, 100, None)
+
+    with patch("findajob.triage.null_score_retry.score_job", side_effect=fake_score):
+        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+
+    assert count == 2
+    assert len(calls) == 3

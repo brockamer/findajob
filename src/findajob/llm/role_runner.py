@@ -19,7 +19,7 @@ import time
 
 from findajob.audit import log_event
 from findajob.cost_tracking import billed_error_model, log_call
-from findajob.llm.openrouter import LLMSpendCeilingExceeded, OpenRouterError, complete
+from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded, OpenRouterError, complete
 
 
 def run_role(
@@ -50,7 +50,7 @@ def run_role(
             timeout_s=timeout,
             job_id=job_id,
         )
-    except LLMSpendCeilingExceeded:
+    except (LLMSpendCeilingExceeded, FreeModelsPaused):
         raise
     except OpenRouterError as e:
         log_event("openrouter_failure", role=role, kind=e.kind, status_code=e.status_code, message=str(e)[:300])

@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 
 from findajob.audit import log_event, write_audit
 from findajob.cost_tracking import log_call, role_model
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused
 from findajob.scoring import score_job, write_score
 
 NULL_SCORE_RETRY_LIMIT = 50  # max null-score rows retried per triage run
@@ -55,6 +57,13 @@ def score_null_manual_review_rows(
                 candidate_profile,
                 feedback_block=feedback_block,
             )
+        except FreeModelsPaused as e:
+            # Not a failure: the row stays manual_review for the next run (#1355).
+            if e.reason == "busy":
+                log_event("score_skipped_busy", job_id=job_id, reason=e.reason)
+                continue
+            log_event("scoring_paused", reason=e.reason, job_id=job_id, message=free_mode.message_for(e))
+            break
         except Exception as e:
             log_event("null_score_retry_error", job_id=job_id, error=str(e))
             continue

@@ -41,6 +41,8 @@ from findajob.fetchers import (
 )
 from findajob.fetchers.adapters import iter_configured_adapters
 from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused
 from findajob.metrics.config_changes import detect_and_record
 from findajob.onboarding import is_complete as _onboarding_is_complete
 from findajob.paths import BASE, load_env
@@ -534,7 +536,22 @@ def main(gmail_since_days: int | None = None):
           AND (dupe_of = '' OR dupe_of IS NULL)
     """).fetchall()
 
-    if to_score:
+    # A free-mode pause already in force (or a free-only account with no credit for a
+    # paid-only role) leaves every enriched job as it is. The cron and web triggers
+    # gate the launch too; this gate covers the scheduler-driven daily run. Ingest
+    # has already run. Nothing is marked failed (#1355).
+    refusal = free_mode.launch_refusal("triage")
+    paused = refusal is not None
+    if refusal is not None:
+        log_event(
+            "scoring_paused",
+            reason="no_credit" if refusal == free_mode.D6_SENTENCE else "daily_cap",
+            remaining=len(to_score),
+            message=refusal,
+        )
+        print(f"  Scoring skipped: {refusal}", flush=True)
+
+    if to_score and not paused:
         score_total = len(to_score)
         log_event("scoring_started", total=score_total, workers=SCORE_WORKERS)
         score_errors = 0
@@ -558,8 +575,24 @@ def main(gmail_since_days: int | None = None):
 
             for i, future in enumerate(as_completed(futures), 1):
                 row = futures[future]
+                if future.cancelled():
+                    continue
                 try:
                     job_id, scored, latency_ms, completion = future.result()
+                except FreeModelsPaused as e:
+                    # Not a failure and not a scorer error: the job keeps stage
+                    # 'enriched' and the next run picks it up (#1355).
+                    if e.reason == "busy":
+                        log_event("score_skipped_busy", job_id=row["id"], reason=e.reason)
+                        print(f"  [{i}/{score_total}] BUSY {row['title'][:40]} @ {row['company'] or '?'}", flush=True)
+                        continue
+                    if not paused:
+                        paused = True
+                        for pending in futures:
+                            pending.cancel()
+                        log_event("scoring_paused", reason=e.reason, job_id=row["id"], message=free_mode.message_for(e))
+                        print(f"  [{i}/{score_total}] PAUSED: {free_mode.message_for(e)}", flush=True)
+                    continue
                 except Exception as e:
                     log_event("score_error", job_id=row["id"], error=str(e))
                     score_errors += 1
@@ -604,9 +637,10 @@ def main(gmail_since_days: int | None = None):
 
         log_event("scoring_complete", total=score_total, scored=scored_count, errors=score_errors)
 
-    rescored = score_null_manual_review_rows(conn, candidate_profile, feedback_block)
-    if rescored:
-        log_event("null_score_retry_complete", rescored=rescored)
+    if not paused:
+        rescored = score_null_manual_review_rows(conn, candidate_profile, feedback_block)
+        if rescored:
+            log_event("null_score_retry_complete", rescored=rescored)
 
     _run_shadow_pass(conn, candidate_profile)
 
