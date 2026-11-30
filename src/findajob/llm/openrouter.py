@@ -1002,7 +1002,7 @@ def _read_role_file(path: Path) -> tuple[dict, str]:
     """
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # an unreadable role file reads like a missing one
         return {}, ""
 
     front: dict[str, str] = {}

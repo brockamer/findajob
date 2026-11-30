@@ -174,7 +174,7 @@ def _frontmatter_fields(roles: Path, role: str) -> dict[str, str]:
     """
     try:
         text = (roles / f"{role}.md").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # an unreadable role file reads like a missing one
         return {}
     fields: dict[str, str] = {}
     in_front = False

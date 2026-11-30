@@ -927,6 +927,15 @@ def test_a_file_the_yaml_loader_chokes_on_shows_the_banner_and_a_save_repairs_it
     assert UNREADABLE_BANNER not in _flat(env.page())
 
 
+def test_a_non_utf8_role_file_does_not_break_the_page_or_a_save(env: Env) -> None:
+    (env.config / "roles" / "stray.md").write_bytes(b"---\nmodel: openrouter:v/m\n---\n\xff\xfe\x00")
+    assert env.post(action="save", role="cover_letter_writer", model=SONNET).status_code == 200
+    resp = env.client.get("/settings/models/")
+    assert resp.status_code == 200
+    assert 'id="row-cover_letter_writer"' in resp.text
+    assert 'id="row-stray"' not in resp.text
+
+
 def test_a_write_failure_is_reported_and_leaves_no_provenance_row(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[tuple[str, dict[str, object]]] = []
     monkeypatch.setattr(settings_models, "log_event", lambda name, **kw: events.append((name, kw)))

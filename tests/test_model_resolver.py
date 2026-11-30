@@ -211,6 +211,19 @@ def test_invalid_yaml_and_non_mapping_top_level_are_reported(cfg: Path, events) 
     assert _unreadable_events(events) == ["yaml", "not_a_mapping"]
 
 
+def test_a_non_utf8_role_file_breaks_only_that_role(cfg: Path, events) -> None:
+    """The stray file reads like a missing role; every other role, with an override section present, works."""
+    (cfg / "roles" / "stray.md").write_bytes(b"---\nmodel: openrouter:v/m\n---\n\xff\xfe\x00")
+    _write(cfg, "overrides:\n  alpha: vendor-c/one\n")
+    assert resolve("alpha", config_dir=cfg).api_id == "vendor-c/one"
+    assert resolve("beta", config_dir=cfg).api_id == "vendor-b/model-two"
+    assert mr.choosable_roles(config_dir=cfg) == ["alpha", "beta"]
+    assert mr.default_model("stray", config_dir=cfg) is None
+    assert mr.role_info("stray", config_dir=cfg).label == "Stray"
+    with pytest.raises(ModelConfigError):
+        resolve("stray", config_dir=cfg)
+
+
 # Inputs that make PyYAML itself raise something other than YAMLError.
 _HOSTILE_YAML = {
     "bad_date": "overrides:\n  alpha: 2026-13-45\n",

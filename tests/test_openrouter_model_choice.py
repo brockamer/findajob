@@ -117,6 +117,18 @@ def test_an_override_file_the_yaml_loader_chokes_on_still_sends_the_default(cfg:
     assert result.model == "openrouter:anthropic/claude-test-one"
 
 
+def test_a_non_utf8_role_file_is_a_config_error_for_that_role_only(cfg: Path) -> None:
+    (cfg / "roles" / "stray.md").write_bytes(b"---\nmodel: openrouter:v/m\n---\n\xff\xfe\x00")
+    _override(cfg, "r", "vendor-c/chosen")
+    with pytest.raises(OpenRouterError) as ei:
+        complete(role="stray", prompt="hi", roles_dir=cfg / "roles")
+    assert ei.value.kind == "config"
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert captured["body"]["model"] == "vendor-c/chosen"
+
+
 def test_a_role_without_a_model_is_a_config_error(cfg: Path) -> None:
     (cfg / "roles" / "bare.md").write_text("---\nmax_tokens: 5\n---\n")
     with pytest.raises(OpenRouterError) as ei:
