@@ -130,21 +130,19 @@ def display_names(models: ModelList) -> dict[str, str]:
     """``{id: the name the picker shows and a save accepts}`` for every model a save could pick.
 
     The friendly name; when two offered models share one, each gets its vendor
-    added ("Claude Opus 5.5 (Anthropic)"); a pair still equal after that is
-    numbered in list order. Models a save would refuse (routers, aliases,
-    variants) are left out, so a name can never resolve to one of them.
+    added ("Claude Opus 5.5 (Anthropic)"). Models whose name is still shared
+    after that are left out entirely: no name is offered or accepted for them,
+    and they are chosen by pasting their id under Advanced. (A suffix such as
+    "(2)" would follow the list's order, which can change between the panel's
+    cached list and the save's fresh one.) Models a save would refuse (routers,
+    aliases, variants) are left out too, so a name can never resolve to one of them.
     """
     offered = [mid for mid in models if reject_reason(mid) is None]
     base = {mid: friendly_name(mid, models) for mid in offered}
     counts = Counter(base.values())
     names = {mid: f"{n} ({_vendor_label(mid, models)})" if counts[n] > 1 else n for mid, n in base.items()}
     again = Counter(names.values())
-    seen: Counter[str] = Counter()
-    for mid in offered:
-        if again[names[mid]] > 1:
-            seen[names[mid]] += 1
-            names[mid] = f"{names[mid]} ({seen[names[mid]]})"
-    return names
+    return {mid: name for mid, name in names.items() if again[name] == 1}
 
 
 def resolve_pick(text: str, models: ModelList) -> str | None:

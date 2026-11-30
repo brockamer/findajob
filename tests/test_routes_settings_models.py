@@ -996,15 +996,51 @@ def test_the_ambiguous_bare_name_is_refused_not_guessed(env: Env) -> None:
     assert not env.overrides_file.exists()
 
 
-def test_a_same_name_and_same_vendor_pair_is_numbered_in_list_order(env: Env) -> None:
+def _same_name_same_vendor_list() -> ModelList:
     lst = _fixture_models()
     lst["acme/twin-a"] = _named("acme/twin-a", "Acme: Twin")
     lst["acme/twin-b"] = _named("acme/twin-b", "Acme: Twin")
+    return lst
+
+
+def test_a_pair_that_shares_name_and_vendor_is_left_out_of_the_picker(env: Env) -> None:
+    env.set_list(_same_name_same_vendor_list())
+    html = env.client.get("/settings/models/cover_letter_writer/panel").text
+    options = _options(html)
+    assert not any("Twin" in value for value in options)
+    assert not any("Twin" in label for label in options.values())
+    assert not re.search(r"\(\d\)", " ".join(options))  # no numbered fallback
+    assert "Claude Sonnet 5.5" in options  # the rest of the list is still offered
+
+
+@pytest.mark.parametrize("typed", ["Twin", "Twin (Acme)", "Acme: Twin", "Twin (Acme) (1)", "Twin (Acme) (2)"])
+def test_typing_a_still_ambiguous_name_is_refused_and_changes_nothing(env: Env, typed: str) -> None:
+    env.set_list(_same_name_same_vendor_list())
+    env.post(action="save", role="interview_prep", model=HAIKU)
+    before = env.overrides_file.read_bytes()
+    resp = env.post(action="save", role="cover_letter_writer", model=typed)
+    assert resp.status_code == 200
+    assert NOT_AN_ID in _flat(resp.text)
+    assert env.overrides_file.read_bytes() == before
+    assert len(env.lever_rows()) == 1
+
+
+def test_either_ambiguous_model_is_chosen_by_pasting_its_id(env: Env) -> None:
+    env.set_list(_same_name_same_vendor_list())
+    env.post(action="save", role="cover_letter_writer", model="", model_advanced="acme/twin-a")
+    env.post(action="save", role="interview_prep", model="acme/twin-b")
+    assert env.overrides() == {"cover_letter_writer": "acme/twin-a", "interview_prep": "acme/twin-b"}
+
+
+def test_a_third_same_name_model_from_another_vendor_keeps_its_vendor_name(env: Env) -> None:
+    lst = _same_name_same_vendor_list()
+    lst["globex/twin-c"] = _named("globex/twin-c", "Globex: Twin")
     env.set_list(lst)
     options = _options(env.client.get("/settings/models/cover_letter_writer/panel").text)
-    assert "Twin (Acme) (1)" in options and "Twin (Acme) (2)" in options
-    env.post(action="save", role="cover_letter_writer", model="Twin (Acme) (2)")
-    assert env.overrides() == {"cover_letter_writer": "acme/twin-b"}
+    assert "Twin (Globex)" in options  # its vendor-added name is still unique
+    assert not any("Acme" in v for v in options)
+    env.post(action="save", role="cover_letter_writer", model="Twin (Globex)")
+    assert env.overrides() == {"cover_letter_writer": "globex/twin-c"}
 
 
 def test_a_pasted_id_still_saves_from_the_search_box_and_from_advanced(env: Env) -> None:
