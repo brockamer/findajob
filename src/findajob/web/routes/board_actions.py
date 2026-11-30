@@ -23,6 +23,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.actions import (
+    change_reject_reason as change_reject_reason_action,
+)
+from findajob.actions import (
     handle_not_selected,
     handle_reactivate,
     handle_rejection,
@@ -1187,8 +1190,8 @@ def change_reject_reason(
     reason: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    """Update jobs.reject_reason in place. No folder move, no feedback_log touch.
-    Writes audit_log so the change is durable in history.
+    """Update jobs.reject_reason in place and keep feedback_log in step (#1337).
+    No folder move. Writes audit_log so the change is durable in history.
 
     Matches /reject's no-validation convention — any non-empty string is
     accepted; blank defaults to 'Other'. Returns the re-rendered cell.
@@ -1203,15 +1206,7 @@ def change_reject_reason(
         raise HTTPException(status_code=409, detail="Only user-rejected jobs can have their reason changed")
 
     new_reason = (reason or "").strip() or "Other"
-    old_reason = row["reject_reason"] or ""
-
-    if new_reason != old_reason:
-        db.execute(
-            "UPDATE jobs SET reject_reason=?, updated_at=datetime('now') WHERE id=?",
-            (new_reason, row["id"]),
-        )
-        write_audit(db, row["id"], "reject_reason", old_reason, new_reason, changed_by="user")
-        db.commit()
+    change_reject_reason_action(db, row, new_reason)
 
     updated = db.execute(
         "SELECT fingerprint, stage, reject_reason FROM jobs WHERE fingerprint=?",

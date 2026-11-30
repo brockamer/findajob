@@ -359,6 +359,29 @@ def handle_reactivate(
     return folder_moved
 
 
+def change_reject_reason(conn: sqlite3.Connection, job: Any, new_reason: str, *, changed_by: str = "user") -> bool:
+    """Change a rejected job's reason, keeping ``feedback_log`` in step (#1337).
+
+    ``jobs.reject_reason``, the job's ``feedback_log`` rows and the audit row commit
+    as one transaction. A job with no ``feedback_log`` row (a synthetic job, or one
+    rejected before the table existed) simply has nothing to update there.
+
+    Returns ``True`` when the reason changed, ``False`` (and writes nothing) when
+    ``new_reason`` equals the current one.
+    """
+    old = job["reject_reason"] or ""
+    if new_reason == old:
+        return False
+    conn.execute(
+        "UPDATE jobs SET reject_reason=?, updated_at=datetime('now') WHERE id=?",
+        (new_reason, job["id"]),
+    )
+    conn.execute("UPDATE feedback_log SET reject_reason=? WHERE job_id=?", (new_reason, job["id"]))
+    write_audit(conn, job["id"], "reject_reason", old, new_reason, changed_by=changed_by, commit=False)
+    conn.commit()
+    return True
+
+
 def notify_waitlist_resurface(conn: sqlite3.Connection, company: str) -> None:
     """If there are waitlisted jobs at this company, send a notification."""
     rows = conn.execute("SELECT title FROM jobs WHERE company = ? AND stage = 'waitlisted'", (company,)).fetchall()

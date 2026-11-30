@@ -976,6 +976,54 @@ def test_handle_rejection_reads_synthetic_from_db_row(db):
     assert db.execute("SELECT stage FROM jobs WHERE id=?", (inserted["id"],)).fetchone()["stage"] == "rejected"
 
 
+# ── change_reject_reason ────────────────────────────────────────────────────
+
+
+class TestChangeRejectReasonHelper:
+    def _rejected_job_with_feedback(self, db):
+        inserted = insert_job(db, stage="rejected", title="Grant Writer", company="Maple Grove Schools", score=4)
+        db.execute("UPDATE jobs SET reject_reason='Wrong domain' WHERE id=?", (inserted["id"],))
+        db.execute(
+            "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason, jd_excerpt) "
+            "VALUES (?, 'Grant Writer', 'Maple Grove Schools', 4, 'Wrong domain', '')",
+            (inserted["id"],),
+        )
+        db.commit()
+        return db.execute("SELECT * FROM jobs WHERE id=?", (inserted["id"],)).fetchone()
+
+    def test_one_commit_writes_jobs_feedback_and_audit(self, db):
+        job = self._rejected_job_with_feedback(db)
+
+        assert actions.change_reject_reason(db, job, "Skills Mismatch") is True
+
+        # Read through a second connection: only committed rows are visible there.
+        other = sqlite3.connect(db.execute("PRAGMA database_list").fetchone()[2])
+        try:
+            assert other.execute("SELECT reject_reason FROM jobs WHERE id=?", (job["id"],)).fetchone()[0] == (
+                "Skills Mismatch"
+            )
+            assert other.execute("SELECT reject_reason FROM feedback_log WHERE job_id=?", (job["id"],)).fetchall() == [
+                ("Skills Mismatch",)
+            ]
+            assert other.execute(
+                "SELECT old_value, new_value, changed_by FROM audit_log "
+                "WHERE job_id=? AND field_changed='reject_reason'",
+                (job["id"],),
+            ).fetchall() == [("Wrong domain", "Skills Mismatch", "user")]
+        finally:
+            other.close()
+
+    def test_unchanged_reason_returns_false_and_writes_nothing(self, db):
+        job = self._rejected_job_with_feedback(db)
+
+        assert actions.change_reject_reason(db, job, "Wrong domain") is False
+
+        assert db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=?", (job["id"],)).fetchone()[0] == 0
+        assert db.execute("SELECT reject_reason FROM feedback_log WHERE job_id=?", (job["id"],)).fetchone()[0] == (
+            "Wrong domain"
+        )
+
+
 # ── deferred_fs atomic-composition kwarg (#709, supersedes #707 commit=False) ──
 
 
