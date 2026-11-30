@@ -1,0 +1,17 @@
+{# Step 1 — "Connect OpenRouter" (#1355).
+The form leaves hx-boost off: base.html boosts every form, and HTMX cannot follow the
+303 to openrouter.ai, so the browser has to do a full navigation. #}
+<div class="space-y-2">
+  <form method="post" action="/onboarding/openrouter/start" hx-boost="false">
+    <button type="submit"
+            class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+      Connect OpenRouter
+    </button>
+  </form>
+  <p class="text-sm text-slate-700">
+    Sign in to OpenRouter or create a free account, and findajob does the rest.
+  </p>
+  <p class="text-xs text-slate-600">
+    <a class="underline" href="/onboarding/openrouter/paste">Didn't come back here? Paste the code OpenRouter shows you.</a>
+  </p>
+</div>

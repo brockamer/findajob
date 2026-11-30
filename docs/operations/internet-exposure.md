@@ -135,10 +135,10 @@ Job descriptions, emails, generated materials, research briefings and interview 
 Every response also carries a `Content-Security-Policy` header (`findajob.web.middleware.SecurityHeadersMiddleware`), including the auth gate's `401`:
 
 ```
-default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http:; object-src 'none'; base-uri 'self'; form-action 'self' https://openrouter.ai; frame-ancestors 'none'
 ```
 
-It stops the UI from being framed by another site, stops forms and `fetch` calls from sending data to another origin, and allows scripts only from this instance. The UI's third-party code (htmx, Alpine.js, Tailwind) is served from the image itself (`src/findajob/web/static/vendor/`, versions and hashes in its `VERSIONS.md`), so pages make no request to a CDN and work on a LAN with no internet access. It is a second line, not the main one: the templates still use inline scripts and handlers, so `script-src` keeps `'unsafe-inline'` and `'unsafe-eval'` for now. Images may load from any `http` or `https` origin, because job descriptions and these docs carry remote images.
+It stops the UI from being framed by another site, stops forms and `fetch` calls from sending data to another origin (the one exception is `https://openrouter.ai` in `form-action`, so the Connect OpenRouter sign-in redirect is not blocked), and allows scripts only from this instance. The UI's third-party code (htmx, Alpine.js, Tailwind) is served from the image itself (`src/findajob/web/static/vendor/`, versions and hashes in its `VERSIONS.md`), so pages make no request to a CDN and work on a LAN with no internet access. It is a second line, not the main one: the templates still use inline scripts and handlers, so `script-src` keeps `'unsafe-inline'` and `'unsafe-eval'` for now. Images may load from any `http` or `https` origin, because job descriptions and these docs carry remote images.
 
 **The UI cannot be embedded in an iframe** on another site, such as a homelab dashboard tile (`frame-ancestors 'none'`). Open it in its own tab instead.
 

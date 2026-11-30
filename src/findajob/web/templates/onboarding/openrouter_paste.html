@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Connect OpenRouter — findajob onboarding{% endblock %}
+{% block content %}
+{# hx-history="false": htmx must not snapshot this page (it holds a live single-use state) into sessionStorage. #}
+<section class="max-w-2xl mx-auto py-10 px-6 space-y-6" hx-history="false">
+
+  <div class="space-y-2">
+    <p class="text-xs uppercase tracking-wide text-slate-500">Onboarding</p>
+    <h1 class="text-2xl font-semibold">Paste the code from OpenRouter</h1>
+    <p class="text-slate-700">
+      Open the sign-in link, approve the connection, then copy the code
+      OpenRouter shows you and paste it below.
+    </p>
+  </div>
+
+  <div class="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+    <p>
+      <a href="{{ auth_url }}" target="_blank" rel="noopener noreferrer"
+         class="text-sm font-medium text-slate-800 underline">Open OpenRouter sign-in</a>
+    </p>
+
+    <form method="post" action="/onboarding/openrouter/paste" hx-boost="false" class="space-y-4">
+      <input type="hidden" name="state" value="{{ state }}">
+      <div class="space-y-1">
+        <label class="block text-sm font-medium text-slate-700" for="code">Code</label>
+        <input
+          id="code"
+          name="code"
+          type="text"
+          required
+          autocomplete="off"
+          spellcheck="false"
+          class="w-full rounded border-slate-300 shadow-sm focus:border-slate-500 focus:ring-slate-500 text-sm font-mono"
+        >
+      </div>
+      <div class="flex items-center gap-3">
+        <button
+          type="submit"
+          class="bg-slate-800 text-white text-sm font-medium rounded px-4 py-1.5 hover:bg-slate-700"
+        >
+          Connect
+        </button>
+      </div>
+    </form>
+  </div>
+
+</section>
+{% endblock %}

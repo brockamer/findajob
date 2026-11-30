@@ -15,6 +15,7 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 | `data/.onboarding-complete` | Pipeline-generated sentinel | No | **Yes** — re-emit on next interview |
 | `data/.restore-lock` | Pipeline-generated lock file (`findajob.restore_lock`) | No | **Yes** — recreated by the next job run or restore |
 | `data/timezone` | Operator-picked at onboarding; read at container boot to set `TZ` (#981) | No | **Yes** — re-interview re-emits; effective only after restart |
+| `data/openrouter_connect.json` | Pipeline-generated (Connect OpenRouter sign-ins in progress: a one-time `state` hash, its code verifier and mode, mode 0600; each record is dead after 10 minutes or its first use and pruned by the next write) | No | **Yes** — a lost record only means the person clicks Connect OpenRouter again. It is not in `SECRET_STATE_FILES`, so a backup taken mid-sign-in carries it; its records are single-use and expire in 10 minutes |
 | `data/connections.csv` | Operator-uploaded (LinkedIn export) | No | **Yes** — re-export from LinkedIn (minutes) |
 | `companies/` (active + `_applied/` + `_waitlisted/` + `_rejected/` + `.stale/`) | Pipeline-generated | Selective (skip `.stale/`) | **Partially** — re-runnable per-job, but stale JD URLs no longer reachable |
 | `logs/pipeline.jsonl` | Pipeline-generated | No (observability, not state) | **No** — historical observability lost if dropped |
