@@ -987,7 +987,7 @@ Phase 5 and go back to Phase 2.
 injector's Tier 1 derivation splits each bullet on the first ` - ` (or
 ` — ` or ` (`) to strip trailing commentary. So `- QXT - Quillan
 Textiles` derives to `QXT`. This is intentional — it
-distinguishes "Blue-Line Freight" (no surrounding spaces, survives intact) from
+distinguishes "Quillan-Textiles Group" (no surrounding spaces, survives intact) from
 trailing commentary. But if a Tier 1 company's legal name actually
 contains ` - ` (space-hyphen-space) — e.g., `Harper - Vance` — the
 injector will truncate it to `Harper`.

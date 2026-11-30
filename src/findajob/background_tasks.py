@@ -67,6 +67,29 @@ TASK_ID_ENV_VAR: str = "FINDAJOB_BG_TASK_ID"
 # Exit code of a subprocess that stopped because free models paused (#1355).
 PAUSED_EXIT_CODE: int = 4
 
+# A child that exits with ``PAUSED_EXIT_CODE`` prints this prefix and its pause
+# reason on the last line of stderr, so a parent that captured stderr keeps the
+# reason (a pause file exists only for ``daily_cap``) (#1409).
+PAUSE_REASON_PREFIX: str = "findajob-pause-reason: "
+_PAUSE_REASONS = frozenset({"daily_cap", "model_unavailable", "busy", "no_credit"})
+
+
+def pause_reason_line(reason: str) -> str:
+    """The stderr line a paused child prints before it exits with ``PAUSED_EXIT_CODE``."""
+    return f"{PAUSE_REASON_PREFIX}{reason}"
+
+
+def pause_reason_from_stderr(stderr: bytes | str | None) -> str | None:
+    """The pause reason a child reported on stderr, or ``None`` when it named none or an unknown one."""
+    if not stderr:
+        return None
+    text = stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else stderr
+    for line in reversed(text.splitlines()):
+        if line.startswith(PAUSE_REASON_PREFIX):
+            reason = line[len(PAUSE_REASON_PREFIX) :].strip()
+            return reason if reason in _PAUSE_REASONS else None
+    return None
+
 
 def task_id_from_env() -> int | None:
     """Read the task id the launcher set via :data:`TASK_ID_ENV_VAR`.

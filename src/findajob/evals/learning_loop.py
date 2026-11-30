@@ -673,6 +673,8 @@ def main(
             return _refuse("--jobs-per-family needs --sample-families", EXIT_REFUSED)
         if (args.sample_families or 1) < 1 or (args.jobs_per_family or 1) < 1 or args.workers < 1:
             return _refuse("--sample-families, --jobs-per-family and --workers must be at least 1", EXIT_REFUSED)
+        if args.rates is not None and not all(math.isfinite(r) for r in args.rates):
+            return _refuse("--rates must be finite numbers", EXIT_REFUSED)
         if args.rates is not None and min(args.rates) < 0:
             return _refuse("--rates must not be negative", EXIT_REFUSED)
         if args.max_usd is not None and not args.max_usd > 0:

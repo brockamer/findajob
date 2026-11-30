@@ -409,3 +409,37 @@ def test_no_secret_reaches_a_log_event_a_redirect_or_a_body(client: TestClient, 
         "openrouter_connect_refused",
         "openrouter_connect_saved",
     } <= events
+
+
+# --- #1409: forwarded host and best-effort logging ------------------------------------
+
+
+def test_start_builds_the_callback_from_the_first_forwarded_host(client: TestClient) -> None:
+    resp = client.post(
+        "/onboarding/openrouter/start",
+        headers={"X-Forwarded-Host": "jobs.example.test, internal:8000", "X-Forwarded-Proto": "https"},
+    )
+    q = parse_qs(urlparse(_loc(resp)).query)
+    assert q["callback_url"][0].endswith("//jobs.example.test/onboarding/openrouter/callback")
+
+
+def test_start_ignores_a_forwarded_host_that_is_not_a_plain_host(client: TestClient) -> None:
+    resp = client.post("/onboarding/openrouter/start", headers={"X-Forwarded-Host": "evil.test/x?y=1"})
+    q = parse_qs(urlparse(_loc(resp)).query)
+    assert q["callback_url"] == [CALLBACK]
+
+
+def test_a_failing_log_write_does_not_change_the_callback_result(
+    client: TestClient, base: Path, ok_network, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import onboarding_openrouter as route
+
+    state = _start(client)
+
+    def boom(*a: object, **k: object) -> None:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(route, "log_event", boom)
+    resp = client.get("/onboarding/openrouter/callback", params={"code": CODE, "state": state})
+    assert resp.status_code == 303
+    assert "connect=ok" in _loc(resp)
