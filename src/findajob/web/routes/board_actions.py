@@ -46,6 +46,7 @@ from findajob.actions import (
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import TASK_ID_ENV_VAR, record_failed, record_start, record_start_if_idle
 from findajob.classification import is_synthetic_job
+from findajob.llm.free_mode import launch_refusal
 from findajob.paths import BASE, IMAGE_ROOT
 from findajob.spend_ceiling import check_launch_gate
 from findajob.timeutil import local_zoneinfo
@@ -481,6 +482,10 @@ def prep(
             ),
         )
 
+    free_refusal = launch_refusal("prep")
+    if free_refusal is not None:
+        raise HTTPException(status_code=409, detail=free_refusal)
+
     # Atomic claim: a single conditional UPDATE flips stage to prep_in_progress
     # only if the job is still claimable and the cap has room, so a double-click /
     # HTMX retry can win at most one slot (#957). Replaces the old non-atomic
@@ -536,6 +541,10 @@ def regenerate(
                 f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
             ),
         )
+
+    free_refusal = launch_refusal("prep")
+    if free_refusal is not None:
+        raise HTTPException(status_code=409, detail=free_refusal)
 
     row = _fetch_dashboard_row(db, fingerprint)
     if row is None:
@@ -717,6 +726,10 @@ def continue_prep(
             ),
         )
 
+    free_refusal = launch_refusal("prep_phase_b")
+    if free_refusal is not None:
+        raise HTTPException(status_code=409, detail=free_refusal)
+
     row = _fetch_dashboard_row(db, fingerprint)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -850,6 +863,10 @@ def interview(
                 f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
             ),
         )
+
+    free_refusal = launch_refusal("interview_prep")
+    if free_refusal is not None:
+        raise HTTPException(status_code=409, detail=free_refusal)
 
     job = _fetch_job(db, fingerprint)
     if job is None:
@@ -1005,6 +1022,10 @@ def reactivate_and_prep(
                 f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
             ),
         )
+
+    free_refusal = launch_refusal("prep")
+    if free_refusal is not None:
+        raise HTTPException(status_code=409, detail=free_refusal)
 
     # Atomic claim from waitlisted (#957) — the first mutation, so a concurrent
     # double-click can't double-move the folder or double-launch; the cap is

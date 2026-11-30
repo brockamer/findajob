@@ -29,6 +29,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
+from findajob.llm.free_mode import launch_refusal
 from findajob.prep.briefing import find_briefing, read_briefing
 from findajob.prep.docx_postprocess import _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
@@ -407,6 +408,40 @@ def _fetch_briefing_ready_rows(db: sqlite3.Connection) -> list[sqlite3.Row]:
     return merged
 
 
+# The ``?<name>_error=`` value a launch redirect carries when the free-mode gate (#1355)
+# refused it. The page looks the sentence up when it renders, so a link cannot make
+# the page say anything else.
+_FREE_REFUSED = "free_mode_refused"
+
+# Which launch kinds each error parameter on the folder page can come from.
+_FOLDER_ERROR_KINDS: dict[str, tuple[str, ...]] = {
+    "interview_rerun_error": ("interview_prep",),
+    "podcast_error": ("podcast",),
+    "study_materials_error": ("study_guide", "flashcards"),
+    "continue_prep_error": ("prep_phase_b",),
+}
+
+
+def _free_mode_notice(error: str, kinds: tuple[str, ...]) -> str:
+    """The sentence for a refused launch of one of ``kinds``, or "" when ``error`` is not the free-mode code
+    or the refusal has lifted since the redirect."""
+    if error != _FREE_REFUSED:
+        return ""
+    for kind in kinds:
+        sentence = launch_refusal(kind)
+        if sentence is not None:
+            return sentence
+    return ""
+
+
+def _folder_free_mode_notice(request: Request) -> str:
+    for param, kinds in _FOLDER_ERROR_KINDS.items():
+        notice = _free_mode_notice(request.query_params.get(param, ""), kinds)
+        if notice:
+            return notice
+    return ""
+
+
 @router.get("/materials/", response_class=HTMLResponse)
 def materials_index(
     request: Request,
@@ -422,7 +457,12 @@ def materials_index(
     return templates.TemplateResponse(
         request=request,
         name="materials/index.html",
-        context={"sections": sections, "rejected": rejected, "regen_error": regen_error},
+        context={
+            "sections": sections,
+            "rejected": rejected,
+            "regen_error": regen_error,
+            "free_mode_notice": _free_mode_notice(regen_error, ("prep",)) if regen_error == _FREE_REFUSED else "",
+        },
     )
 
 
@@ -588,7 +628,9 @@ def folder_view(
             "reject_reasons": reject_reasons,
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,
+            "free_mode_notice": _folder_free_mode_notice(request),
             "interview_rerun_error": request.query_params.get("interview_rerun_error", ""),
+            "continue_prep_error": request.query_params.get("continue_prep_error", ""),
             "flashcards_data": flashcards_data,
             "gemini_configured": gemini_configured,
             "podcast_formats": podcast_formats,
@@ -701,6 +743,8 @@ def generate_podcast_from_materials(
             url=f"/materials/{fingerprint}?podcast_error=spend_ceiling",
             status_code=303,
         )
+    if launch_refusal("podcast") is not None:
+        return RedirectResponse(url=f"/materials/{fingerprint}?podcast_error={_FREE_REFUSED}", status_code=303)
 
     def _read_latest(pattern: str) -> str:
         folder_path = Path(prep_folder)
@@ -865,6 +909,8 @@ def _launch_study_artifact(
             url=f"/materials/{fingerprint}?study_materials_error=spend_ceiling",
             status_code=303,
         )
+    if launch_refusal(kind) is not None:
+        return RedirectResponse(url=f"/materials/{fingerprint}?study_materials_error={_FREE_REFUSED}", status_code=303)
 
     def _read_latest(pattern: str) -> str:
         folder_path = Path(prep_folder)
@@ -995,6 +1041,10 @@ def regenerate_from_materials(
     if job["stage"] == "prep_in_progress":
         return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
 
+    # The free-mode gate runs before the claim, so a refusal changes nothing.
+    if launch_refusal("prep") is not None:
+        return RedirectResponse(url=f"/materials/?regen_error={_FREE_REFUSED}", status_code=303)
+
     # Atomic claim + cap enforcement live inside _execute_regenerate (#957).
     outcome = _execute_regenerate(db, job, source_event="web_regen_dispatched_from_materials")
     if outcome == "queue_full":
@@ -1048,6 +1098,8 @@ def rerun_interview_prep_from_materials(
             url=f"/materials/{fingerprint}?interview_rerun_error=spend_ceiling",
             status_code=303,
         )
+    if launch_refusal("interview_prep") is not None:
+        return RedirectResponse(url=f"/materials/{fingerprint}?interview_rerun_error={_FREE_REFUSED}", status_code=303)
 
     if _launch_interview_prep_subprocess(db, job) is None:
         # A concurrent click won the launcher's atomic gate after the check above.
@@ -1097,6 +1149,11 @@ def continue_prep_from_materials(
     # safely on /materials/{fp}/ which renders the in-flight state.
     if job["stage"] in ("prep_in_progress", "materials_drafted"):
         return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
+
+    # The free-mode gate runs before the #1222 resurface below, which writes a stage change,
+    # so a refused click changes nothing.
+    if launch_refusal("prep_phase_b") is not None:
+        return RedirectResponse(url=f"/materials/{fingerprint}?continue_prep_error={_FREE_REFUSED}", status_code=303)
 
     # #1222: a scored row whose folder still holds a briefing goes back to
     # briefing_ready first (its own audit row), then is claimed like any other.

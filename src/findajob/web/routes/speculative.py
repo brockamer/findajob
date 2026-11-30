@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.background_tasks import TASK_ID_ENV_VAR, record_failed, record_start
 from findajob.db import connect
+from findajob.llm.free_mode import launch_refusal
 from findajob.paths import BASE, IMAGE_ROOT
 from findajob.speculative.approver import approve_request
 from findajob.speculative.parser import parse_role_cards
@@ -120,6 +121,9 @@ def post_speculative(
                     f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
                 ),
             )
+        free_refusal = launch_refusal("speculative_research")
+        if free_refusal is not None:
+            raise HTTPException(status_code=409, detail=free_refusal)
         cur = conn.execute(
             """INSERT INTO speculative_requests (company, hint, personal_notes, status)
                VALUES (?, ?, ?, 'researching')""",
@@ -222,6 +226,9 @@ def post_regenerate(request_id: int) -> RedirectResponse:
                     f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
                 ),
             )
+        free_refusal = launch_refusal("speculative_research")
+        if free_refusal is not None:
+            raise HTTPException(status_code=409, detail=free_refusal)
 
         row = conn.execute("SELECT status FROM speculative_requests WHERE id=?", (request_id,)).fetchone()
         if row is None:
