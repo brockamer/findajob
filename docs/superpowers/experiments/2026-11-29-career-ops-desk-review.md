@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-29
 - **Reviewed:** `career-ops-hq/career-ops`, MIT, commit `7c30a033beb25cfa63bcebc44991c6af21148cc0` (main, 2026-11-29).
-- **Method:** desk read of code and docs only, from a shallow clone at that commit. Nothing was installed, run or built. findajob was read at `b26c7c1`.
+- **Method:** desk read of code and docs only, from a shallow clone at that commit. Nothing was installed, run or built. findajob was read at `b26c7c1`. The findajob paragraph in section 1 and the Learning row in section 2 were refreshed on 2026-11-30 against `04c6b9a`, which includes #1391 (the reject-reason hint dropped from live scoring).
 
 ## 1. Verdict on the rejection loop
 
@@ -12,7 +12,7 @@
 - **Analysis, advisory only.** `analyze-patterns.mjs` reads the tracker and its reports. It counts recorded discard reasons (`:1242-1248`) and builds recommendations such as "Review location ... filters in portals.yml" (`:1724-1736`). `calibrate.mjs`, `interview-jd-terms.mjs` and `discard-analytics.mjs` are read-only reports. `modes/calibrate.md:27` says: "There is no auto-tuning anywhere in career-ops". `modes/outcome.md:15` puts "Scoring model changes" out of scope.
 - **The human-gated path back.** `modes/patterns.md:241-256` (Step 4) offers to edit `portals.yml` filters, `modes/_profile.md` targeting, or a score threshold in `config/profile.yml`. The agent makes the edit only if the user agrees. Every evaluation reads `_profile.md` (`modes/_shared.md:22,30`; `batch/batch-prompt.md:50,67`), and the scanner reads `portals.yml`. Separately, `modes/retro.md` + `learn.mjs` turn the user's corrections into at most five proposed rules. Only the ids the user accepts are written to `_profile.md` / `_custom.md`, and headless runs refuse (`learn.mjs:1-15`).
 - **Read back without scoring.** `modes/oferta.md:555-562` puts the user's own history with a company into each report, but says it "must NOT alter the 1-5 score".
-- **findajob, for contrast.** An operator rejection writes `feedback_log` (`src/findajob/actions.py:89,121-126`). `_build_feedback_block()` (`src/findajob/scoring.py:104-129`) clusters those rows by reason and puts them in every scorer prompt, telling the model to lower the score of similar jobs. It is built once per triage run (`src/findajob/triage/orchestrator.py:160,534`; `scoring.py:196`) and needs no approval. Filter proposals mined from rejections (`analyze_feedback.py:220`, `filter_proposals.py:74,135`) are human-gated, like career-ops. Employer rejections found in email (`scripts/detect_rejections.py:292` → `rejections_review.py:187` → `handle_not_selected`) deliberately do **not** write `feedback_log` (`actions.py:188`). findajob's automatic loop therefore learns from the user's own rejections only, not from employers'.
+- **findajob, for contrast.** An operator rejection writes `feedback_log` (`src/findajob/actions.py:129-137`), except for synthetic (speculative) jobs; `_feedback_clusters()` (`src/findajob/scoring.py:83`) also leaves out the housekeeping reasons Stale/Closed, Already Applied and Other. Since #1391 no live scorer call sends the reject-reason hint that `format_feedback_block()` builds from those rows; only the learning-loop eval and the filter-proposal page read it. The nightly learning trial reads the rejections and advances but is watch-only, so a rejection changes no score without your approval. Filter proposals mined from rejections (`analyze_feedback.py:220`, `filter_proposals.py:74,135`) are human-gated, like career-ops. Employer rejections found in email (`scripts/detect_rejections.py:292` → `rejections_review.py:187` → `handle_not_selected`, `actions.py:190`) deliberately do **not** write `feedback_log`. They reach the watch-only trial only through `findajob.outcomes`, and only when the rejection came after an interview or offer.
 
 ## 2. What each does
 
@@ -24,7 +24,7 @@
 | Scoring | LLM A–H evaluation blocks → 1–5 score (`modes/oferta.md`); optional regex pre-score gate (`prescore.mjs`); optional LLM re-rank (`rank-pipeline.mjs`). | Deterministic Stage-1/location prefilter, then a 1–10 LLM score via OpenRouter. |
 | Materials | Tailored CV (HTML/LaTeX → PDF), cover letters, emails, application-form answers (never submitted). | Prep phases: briefing, resume, cover letter, interview prep. |
 | Tracking | `data/applications.md` tracker, `status-log.tsv` ledger, outcome journals. | `jobs` stages, `audit_log`, board lifecycle. |
-| Learning from outcomes | Advisory analytics; changes go through user-approved agent edits (section 1). | Automatic scorer feedback block from user rejections; human-gated prefilter proposals. |
+| Learning from outcomes | Advisory analytics; changes go through user-approved agent edits (section 1). | A watch-only learning trial that records what rejections, interviews and offers would change and alters no score; human-gated prefilter proposals. |
 | Deployment | Local workspace; Docker image for the scripts only, with no AI CLI inside (`DOCKER.md`). Scheduling is left to the user's OS cron (`docs/AUTOMATION.md`). | Self-hosted Docker image with its own scheduler. |
 | Licence | MIT | MIT |
 
@@ -42,7 +42,7 @@ Both tools score postings with an LLM against a candidate profile and put a chea
 
 ## 5. Worth a closer, hands-on look?
 
-**Yes, a narrow one.** The two projects have reached the same human-gated design from opposite ends, and career-ops' calibration report is the piece findajob lacks. A hands-on look should check one thing: whether `calibrate.mjs`'s band verdicts (separating / flat / inverted) are stable and meaningful at the sample sizes one search produces, with a synthetic tracker as input. That decides whether to port it to `cost_rollups`-style SQL over findajob's `jobs` table.
+**Yes, a narrow one.** The two projects have reached the same human-gated design from opposite ends, and career-ops' calibration report is the piece findajob lacks. A hands-on look should check one thing: whether `calibrate.mjs`'s band verdicts (separating / flat / inverted) are stable and meaningful at the sample sizes one search produces, with a synthetic tracker as input. That decides whether to port it to `cost_rollups`-style SQL over findajob's `jobs` table. That query must join `audit_log`, not read `jobs` alone: `handle_not_selected()` overwrites `jobs.stage` with `not_selected`, so an earlier interview or offer survives only as an `audit_log` stage row.
 
 ## 6. Not verified by a desk read
 

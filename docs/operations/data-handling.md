@@ -51,8 +51,10 @@ Only the services you configure are called. Each row is a separate recipient.
 | ntfy.sh | Push notifications | The notification text, sent to a topic name that works as a shared secret |
 | GitHub | Update check | A request for the latest release. No instance data. |
 
-Every OpenRouter completion request asks OpenRouter to route it only to providers that do
-not collect or train on request data (`data_collection: deny`). The one
+Every OpenRouter completion request asks OpenRouter to route it only to providers that
+OpenRouter lists as not collecting user data (`data_collection: deny`). This is
+OpenRouter's routing filter, not a retention guarantee; findajob does not request
+zero-data-retention routing. The one
 exception is a free (`:free`) model: one chosen on the Models page, or one of
 the free models that free mode uses. The Models page warns about the first.
 Free mode shows this label before it turns on: "Free models may keep or learn
