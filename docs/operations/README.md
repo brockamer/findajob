@@ -223,7 +223,7 @@ Rotating motivational quip + a reminder to submit one application today.
 
 Fires only when there are at least 10 rejects of real jobs (synthetic jobs and rejects whose job is gone are not counted). Prompts you to review rejection patterns and adjust scoring or profile.
 
-When at least one new job from the last 7 days looks like jobs you passed on, the message adds one sentence: `findajob is learning from the jobs you turn down. This week it would have ranked N new jobs lower because they look like ones you passed on for "<reason>". It isn't acting on this yet.` The reason is the one named most often among the jobs you turned down that those new jobs resemble. The sentence goes out only when the message itself does (10 or more rejects), and `FINDAJOB_LEARNED_ADJUSTMENT=off` removes it. A database that cannot answer leaves the sentence out and logs `learning_summary_unavailable`.
+When at least one new job from the last 7 days looks like jobs you passed on, the message adds one sentence: `findajob is learning from the jobs you turn down. This week it would have ranked N new jobs lower because they look like ones you passed on for "<reason>". It isn't acting on this yet.` The reason is the one named most often among the jobs you turned down that those new jobs resemble. The sentence goes out only when the message itself does (10 or more rejects) and a reason can be named, and `FINDAJOB_LEARNED_ADJUSTMENT=off` removes it. A database that cannot answer leaves the sentence out and logs `learning_summary_unavailable`.
 
 To review manually:
 ```bash

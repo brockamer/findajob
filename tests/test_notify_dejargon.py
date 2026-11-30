@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from findajob.scoring_loop import WeeklySummary
+
 REPO = Path(__file__).resolve().parents[1]
 NOTIFY_PKG = REPO / "src" / "findajob" / "notifications"
 
@@ -229,24 +231,58 @@ def _seed_would_lower(db, *, job_id="wl0", n=1, reasons=("Skills Mismatch",), st
     conn.close()
 
 
+_ANALYSIS_JSON = json.dumps(
+    {
+        "total_feedback": 15,
+        "false_positives": 4,
+        "fp_pct": 26.7,
+        "by_reason": [["Skills Mismatch", 9], ["Geography", 4]],
+        "company_fp_counts": [["Riverbend Clinic", 3]],
+        "keyword_signals": [{"keyword": "grant", "ratio": 0.2, "rejected_n": 5}],
+    }
+)
+_REAL_BODY_LINE = "Most common reason for passing: Skills Mismatch (9 times)"
+
+
+def _stub_analysis(monkeypatch, feedback_review, stdout=_ANALYSIS_JSON):
+    """Make analyze_feedback --json answer with canned output.
+
+    Without this, cmd_feedback_review reads the checkout's own data/pipeline.db
+    and the fixture never reaches the real message body.
+    """
+
+    class _Done:
+        returncode = 0
+
+    done = _Done()
+    done.stdout = stdout  # type: ignore[attr-defined]
+    monkeypatch.setattr(feedback_review.subprocess, "run", lambda *a, **kw: done)
+
+
+def _learning_sentence(body: str) -> str:
+    return body[body.index(_LEARNING_OPENING) :].splitlines()[0]
+
+
 def test_feedback_review_adds_learning_sentence(fixtured_db, monkeypatch):
-    """One lowered job this week adds the plain-language learning sentence (#1337)."""
+    """One lowered job this week adds the plain-language learning sentence after the real body (#1337)."""
     db, sent, fake_send = fixtured_db
     from findajob.notifications import feedback_review
 
     monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
     monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
     _seed_rejects(db, real=15)
     _seed_would_lower(db)
 
     feedback_review.cmd_feedback_review()
     body = sent[0]["body"]
-    assert _LEARNING_OPENING in body
+    assert _REAL_BODY_LINE in body
+    assert body.index(_REAL_BODY_LINE) < body.index(_LEARNING_OPENING)
     assert '"Skills Mismatch"' in body
     assert "It isn't acting on this yet." in body
     assert "ranked 1 new job lower because it looks like ones you passed on" in body
     _assert_no_jargon(body, "feedback-review")
-    sentence = body[body.index(_LEARNING_OPENING) :].splitlines()[0]
+    sentence = _learning_sentence(body)
     print("WEEKLY SENTENCE:", sentence)
     _assert_copy_rules(sentence)
 
@@ -257,15 +293,38 @@ def test_feedback_review_learning_sentence_plural(fixtured_db, monkeypatch):
 
     monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
     monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
     _seed_rejects(db, real=15)
     _seed_would_lower(db, job_id="wl0")
     _seed_would_lower(db, job_id="wl1")
 
     feedback_review.cmd_feedback_review()
-    sentence = sent[0]["body"][sent[0]["body"].index(_LEARNING_OPENING) :].splitlines()[0]
+    body = sent[0]["body"]
+    assert _REAL_BODY_LINE in body
+    _assert_no_jargon(body, "feedback-review")
+    sentence = _learning_sentence(body)
     print("WEEKLY SENTENCE (plural):", sentence)
     assert "ranked 2 new jobs lower because they look like ones you passed on" in sentence
     _assert_copy_rules(sentence)
+
+
+def test_feedback_review_learning_sentence_on_the_fallback_body(fixtured_db, monkeypatch):
+    """When the analysis gives nothing, the short fallback body still carries the sentence (#1337)."""
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review, stdout="")
+    _seed_rejects(db, real=15)
+    _seed_would_lower(db)
+
+    feedback_review.cmd_feedback_review()
+    body = sent[0]["body"]
+    assert "Most common reason" not in body
+    assert body.index("You've passed on 15 jobs so far.") < body.index(_LEARNING_OPENING)
+    _assert_no_jargon(body, "feedback-review")
+    _assert_copy_rules(_learning_sentence(body))
 
 
 def test_feedback_review_no_learning_sentence_without_would_lower(fixtured_db, monkeypatch):
@@ -274,11 +333,12 @@ def test_feedback_review_no_learning_sentence_without_would_lower(fixtured_db, m
 
     monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
     monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
     _seed_rejects(db, real=15)
     _seed_would_lower(db, status="below_threshold")
 
     feedback_review.cmd_feedback_review()
-    assert sent
+    assert _REAL_BODY_LINE in sent[0]["body"]
     assert _LEARNING_OPENING not in sent[0]["body"]
 
 
@@ -288,11 +348,30 @@ def test_feedback_review_no_learning_sentence_when_off(fixtured_db, monkeypatch)
 
     monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
     monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
     _seed_rejects(db, real=15)
     _seed_would_lower(db)
 
     feedback_review.cmd_feedback_review()
-    assert sent
+    assert _REAL_BODY_LINE in sent[0]["body"]
+    assert _LEARNING_OPENING not in sent[0]["body"]
+
+
+def test_feedback_review_no_learning_sentence_without_a_nameable_reason(fixtured_db, monkeypatch):
+    """A summary with no reason to name leaves the sentence out (#1337)."""
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
+    monkeypatch.setattr(
+        feedback_review, "weekly_summary", lambda conn, *, now, days=7: WeeklySummary(count=2, top_reason=None)
+    )
+    _seed_rejects(db, real=15)
+
+    feedback_review.cmd_feedback_review()
+    assert _REAL_BODY_LINE in sent[0]["body"]
     assert _LEARNING_OPENING not in sent[0]["body"]
 
 
@@ -302,6 +381,7 @@ def test_feedback_review_learning_sentence_not_sent_below_threshold(fixtured_db,
 
     monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
     monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
     _seed_rejects(db, real=5)
     _seed_would_lower(db)
 
@@ -310,7 +390,7 @@ def test_feedback_review_learning_sentence_not_sent_below_threshold(fixtured_db,
 
 
 def test_feedback_review_survives_a_database_without_the_learning_columns(tmp_path, monkeypatch):
-    """A database that lacks the shadow columns must not stop the push (#1337)."""
+    """A database that lacks the shadow columns must not stop the push, and the miss is logged (#1337)."""
     db = tmp_path / "old.db"
     conn = sqlite3.connect(db)
     conn.executescript(
@@ -325,17 +405,24 @@ def test_feedback_review_survives_a_database_without_the_learning_columns(tmp_pa
     conn.commit()
     conn.close()
 
+    from findajob import audit
     from findajob.notifications import feedback_review, ntfy
 
+    log_path = tmp_path / "events.jsonl"
+    monkeypatch.setattr(audit, "LOG_PATH", str(log_path))
     monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
     monkeypatch.setattr(ntfy, "DB_PATH", str(db))
     monkeypatch.setattr(feedback_review, "DB_PATH", str(db))
+    _stub_analysis(monkeypatch, feedback_review)
     sent: list[dict] = []
     monkeypatch.setattr(feedback_review, "send", lambda title, body, **kw: sent.append({"body": body}))
 
     feedback_review.cmd_feedback_review()
     assert sent, "the push must still go out"
+    assert _REAL_BODY_LINE in sent[0]["body"]
     assert _LEARNING_OPENING not in sent[0]["body"]
+    events = [json.loads(line)["event"] for line in log_path.read_text().splitlines()]
+    assert "learning_summary_unavailable" in events
 
 
 def test_feedback_review_count_skips_synthetic_and_orphan_rows(fixtured_db, monkeypatch):

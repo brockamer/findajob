@@ -120,6 +120,31 @@ def test_note_singular_for_one_job(folder_client):
     _assert_copy_rules(block)
 
 
+def test_note_without_examples_has_no_why_list(folder_client):
+    evidence = _evidence()
+    evidence["neighbors"] = []
+    block = _slice(folder_client(json.dumps(evidence)).get("/materials/fp").text, "learned-note")
+    assert "Similar to 3 jobs you turned down." in block
+    assert "<details>" not in block and "Why?" not in block
+
+
+def test_example_with_a_blank_company_shows_only_the_title(folder_client):
+    evidence = _evidence()
+    evidence["neighbors"] = [{"title": "Charge Nurse", "company": "", "reason": "Geography", "kind": "reject"}]
+    block = _slice(folder_client(json.dumps(evidence)).get("/materials/fp").text, "learned-note")
+    assert "<li>Charge Nurse</li>" in block
+    assert " at " not in block
+
+
+def test_example_text_is_escaped(folder_client):
+    evidence = _evidence()
+    evidence["neighbors"][0]["title"] = "<b>Grant Writer</b>"
+    html = folder_client(json.dumps(evidence)).get("/materials/fp").text
+    block = _slice(html, "learned-note")
+    assert "&lt;b&gt;Grant Writer&lt;/b&gt; at Riverbend Clinic" in block
+    assert "<b>Grant Writer</b>" not in block
+
+
 @pytest.mark.parametrize(
     "stored",
     [None, "not json", json.dumps(_evidence("below_threshold"))],

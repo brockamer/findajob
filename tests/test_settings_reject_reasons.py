@@ -263,24 +263,38 @@ def test_get_survives_a_malformed_scorer_scope(client: TestClient, yaml_path: Pa
     assert rows["Wrong Domain"]["answer"] == ""
 
 
-def test_post_writes_the_answers(client: TestClient, yaml_path: Path) -> None:
+def test_post_writes_only_answers_that_differ_from_the_default(client: TestClient, yaml_path: Path) -> None:
     resp = client.post(
         "/settings/reject-reasons/",
         data={
-            "row_count": "3",
+            "row_count": "5",
             "reason_0": "Skills Mismatch",
-            "answer_0": "company",
+            "answer_0": "company",  # differs from the default (role): written
             "reason_1": "Geography",
-            "answer_1": "none",
+            "answer_1": "none",  # equals the default: not written
             "reason_2": "Wrong Domain",
-            # no answer_2: the reason stays out of the answers
+            "answer_2": "role",  # custom label, no default: written
+            "reason_3": "Odd One",
+            # no answer_3: the reason stays out
+            "reason_4": "Company Not a Fit",
+            "answer_4": "company",  # equals the default: not written
         },
     )
     assert resp.status_code == 200
     assert "Saved" in resp.text
     saved = yaml.safe_load(yaml_path.read_text())
-    assert saved["scorer_scope"] == {"Skills Mismatch": "company", "Geography": "none"}
-    assert "Wrong Domain" not in saved["scorer_scope"]
+    assert saved["scorer_scope"] == {"Skills Mismatch": "company", "Wrong Domain": "role"}
+
+
+def test_post_back_to_the_default_drops_an_earlier_answer(client: TestClient, yaml_path: Path) -> None:
+    yaml_path.write_text("reasons:\n  - Skills Mismatch\nscorer_scope:\n  Skills Mismatch: company\n")
+    resp = client.post(
+        "/settings/reject-reasons/", data={"row_count": "1", "reason_0": "Skills Mismatch", "answer_0": "role"}
+    )
+    assert "Saved" in resp.text
+    assert "scorer_scope" not in yaml.safe_load(yaml_path.read_text())
+    rows = {r["text"]: r for r in _initial_rows(client.get("/settings/reject-reasons/").text)}
+    assert rows["Skills Mismatch"]["answer"] == "role"  # GET still shows the default as checked
 
 
 def test_post_ignores_unknown_answer_values(client: TestClient, yaml_path: Path) -> None:
@@ -291,7 +305,7 @@ def test_post_ignores_unknown_answer_values(client: TestClient, yaml_path: Path)
             "reason_0": "Skills Mismatch",
             "answer_0": "everything",
             "reason_1": "Geography",
-            "answer_1": "role",
+            "answer_1": "role",  # differs from the default (none)
         },
     )
     assert resp.status_code == 200

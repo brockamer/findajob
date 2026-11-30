@@ -80,7 +80,9 @@ async def post_reject_reasons_editor(request: Request) -> HTMLResponse:
         if form.get(f"title_signal_{i}"):
             title_signal.add(text)
         answer = form.get(f"answer_{i}", "")
-        if isinstance(answer, str) and answer in SCORER_SCOPES:
+        # Only answers that differ from the shipped default are written, so a later
+        # release can still change a default for an install that saved this page.
+        if isinstance(answer, str) and answer in SCORER_SCOPES and answer != _DEFAULT_SCORER_SCOPE.get(text):
             answers[text] = answer
 
     try:
