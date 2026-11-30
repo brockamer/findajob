@@ -92,7 +92,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/routes/tools_critique.py # GET /tools/critique-review/ — live recruiter-critique aggregate view (#933)
 <repo>/src/findajob/web/routes/score_check.py # GET /board/score-check/ — read-only "Do higher scores lead to interviews?" page over `findajob.calibration.score_check`; relevance score only, nothing of the learning trial (#1339); linked from `/board/dashboard`
 <repo>/src/findajob/web/templates/board/score_check.html # the score-check page — title, one headline, scope line, collapsed Details with one row per score band (#1339)
-<repo>/src/findajob/web/routes/materials.py  # GET /materials/ — candidate materials viewer; POST /materials/{fp}/files/{name} — in-browser .md editor w/ .docx auto-regen (#210); uses folder_resolver
+<repo>/src/findajob/web/routes/materials.py  # GET /materials/ — candidate materials viewer; POST /materials/{fp}/files/{name} — in-browser .md editor w/ .docx auto-regen (#210); uses folder_resolver; with `next=job` (#1400) the podcast, study-guide and flashcards POSTs redirect to `/jobs/{fp}/#listen` or `#interview`, `GET /materials/{fp}/{name}` renders the job page's read view for `.md`/`.txt`, and the save returns one plain sentence
 <repo>/src/findajob/web/folder_resolver.py   # stage→filesystem resolver with path-traversal guards
 <repo>/src/findajob/web/templates/           # Jinja2 templates — base.html + one subdir per route group + shared _*.html partials
 <repo>/src/findajob/web/static/ui.css        # visual system for the redesigned pages (#1395, #1399): colour/radius/shadow/font tokens (dark values under `:root[data-theme="dark"]` only, not applied yet), buttons, pills, chips, cards, match mark, step cards, sheet, toasts, top bar; loaded only by `templates/ui/base.html`
@@ -100,8 +100,18 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/templates/ui/_components.html # Jinja macros for redesigned pages (#1399): `button`, `card`, `pill`, `chip`, `match_mark` (word, never the number), `step`, `sheet` + `sheet_trigger`, `toast`
 <repo>/src/findajob/web/templates/ui/sample.html # the `/ui/` sample page: every macro in every state, fictional content (#1399)
 <repo>/src/findajob/web/routes/ui.py         # GET /ui/ — unlinked sample page for the redesign components, behind the onboarding guard (#1399)
+<repo>/src/findajob/web/routes/jobs.py       # GET /jobs/{fp}/ — the job page: the job's story as steps with its documents, posting, details and notes; unlinked until #1406 (#1400)
+<repo>/src/findajob/web/return_to.py         # `next=job` contract for the generate routes: `wants_job_page(name)` (exact name only) and `job_page_url(fp)` (#1400)
+<repo>/src/findajob/web/job_story.py         # the job page's words: stage→pill label, stage-history replay into dated steps, closing step, header and detail wording; plain Python (#1400)
+<repo>/src/findajob/web/job_documents.py     # the job page's documents: folder files grouped per step with the user's names, earlier versions, flashcard cards; plain Python (#1400)
+<repo>/src/findajob/web/templates/jobs/      # job page templates (#1400): `job.html`, `_doc.html` (one document row), `_pack.html` (interview prep pack), `_listen.html`, `_learned.html` ("passed on" note), `read.html` (document read view), `_save_result.html` (save sentence)
+<repo>/src/findajob/web/static/job_page.js   # job page helpers (#1400): Copy and Download (Blob) promises that resolve to null or the error sentence, and the flashcard viewer
 <repo>/tests/test_web_ui_shell.py            # redesign shell tests (#1399): `/ui/` classes, no Tailwind or external origin, match-mark boundaries, nav links resolve to GET routes, plain copy
 <repo>/tests/plain_copy.py                   # `assert_plain(html)` / `visible_text(html)` — rejects jargon, model ids, signed numbers and marks out of ten in a page's visible text; reused by the redesign page tests (#1399)
+<repo>/tests/job_page_seed.py                # seeding helpers for the job page tests (#1400): app on a temp base, fictional jobs, stage history, prep folders, cost rows
+<repo>/tests/test_job_story.py, test_job_documents.py # the job page's pure modules (#1400): history replay, labels, steps, document grouping
+<repo>/tests/test_web_job_page.py, test_web_job_page_copy.py # the job page route (#1400): sections, no-folder jobs, documents, the interview pack and Listen; plain copy and no money across every job state
+<repo>/tests/test_materials_return_to_job.py # `next=job` (#1400): redirects and anchors, ignored values, the read view, the save sentence
 <repo>/src/findajob/prep/orchestrator.py     # prep_application implementation (called by scripts/prep_application.py shim)
 <repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
