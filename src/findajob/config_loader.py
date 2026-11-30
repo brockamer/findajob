@@ -729,25 +729,25 @@ def save_reject_reasons(
         raise ConfigError(f"reject_reasons: title_signal entries not in reasons: {sorted(extra)}")
 
     if scorer_scope is None:
-        # Keep what the file already says. A file too broken to read must stay
-        # fixable from the settings page, so unreadable entries are dropped.
-        kept: Mapping[str, str] = {}
-        if _REJECT_REASONS_PATH.exists():
-            try:
-                kept = _explicit_scorer_scope()
-            except ConfigError:
-                kept = {}
+        # Keep what the file already says. A malformed scorer_scope block raises
+        # ConfigError rather than being dropped: rewriting without it would
+        # revert the operator's answers to the shipped defaults. The settings
+        # route shows the message, and a save that passes scorer_scope= fixes it.
+        kept: Mapping[str, str] = _explicit_scorer_scope() if _REJECT_REASONS_PATH.exists() else {}
         cleaned_scope = {r: kept[r] for r in cleaned_reasons if r in kept}
     else:
-        stray = sorted(set(scorer_scope) - set(cleaned_reasons))
+        stripped_scope = {k.strip(): v for k, v in scorer_scope.items()}
+        if len(stripped_scope) != len(scorer_scope):
+            raise ConfigError("reject_reasons: duplicate entries in 'scorer_scope' (after stripping whitespace)")
+        stray = sorted(set(stripped_scope) - set(cleaned_reasons))
         if stray:
             raise ConfigError(f"reject_reasons: scorer_scope entries not in reasons: {stray}")
-        for label, scope in scorer_scope.items():
+        for label, scope in stripped_scope.items():
             if scope not in SCORER_SCOPES:
                 raise ConfigError(
                     f"reject_reasons: scorer_scope[{label!r}] must be one of {list(SCORER_SCOPES)}, got {scope!r}"
                 )
-        cleaned_scope = {r: scorer_scope[r] for r in cleaned_reasons if r in scorer_scope}
+        cleaned_scope = {r: stripped_scope[r] for r in cleaned_reasons if r in stripped_scope}
 
     lines = ["reasons:"]
     for r in cleaned_reasons:

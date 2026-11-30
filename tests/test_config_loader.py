@@ -690,12 +690,24 @@ class TestScorerScope:
             config_loader.save_reject_reasons(("Alpha",), frozenset(), scorer_scope={"Alpha": "sideways"})
         assert f.read_text() == original
 
-    def test_save_over_malformed_existing_scope_still_writes(self, monkeypatch, tmp_path):
-        """A hand-broken file must stay fixable from the settings page."""
+    def test_save_without_scope_over_malformed_scope_raises_and_leaves_file(self, monkeypatch, tmp_path):
+        """Dropping a broken block would revert the operator's answers to defaults."""
+        original = "reasons:\n  - Alpha\nscorer_scope:\n  Alpha: sideways\n"
+        f = self._point(monkeypatch, tmp_path, original)
+        with pytest.raises(ConfigError, match="scorer_scope"):
+            config_loader.save_reject_reasons(("Alpha",), frozenset())
+        assert f.read_bytes() == original.encode()
+
+    def test_explicit_scope_save_over_malformed_file_fixes_it(self, monkeypatch, tmp_path):
         f = self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\nscorer_scope:\n  Alpha: sideways\n")
-        config_loader.save_reject_reasons(("Alpha",), frozenset())
+        config_loader.save_reject_reasons(("Alpha",), frozenset(), scorer_scope={"Alpha": "role"})
         assert "sideways" not in f.read_text()
-        assert config_loader.load_reject_reasons()[0] == ("Alpha",)
+        assert config_loader.load_scorer_scopes() == {"Alpha": "role"}
+
+    def test_save_strips_scorer_scope_keys(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        config_loader.save_reject_reasons(("Alpha",), frozenset(), scorer_scope={" Alpha ": "company"})
+        assert config_loader.load_scorer_scopes() == {"Alpha": "company"}
 
 
 class TestAddPrefilterTitlePattern:
