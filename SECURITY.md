@@ -6,7 +6,8 @@ findajob ships as a Docker image (`ghcr.io/brockamer/findajob`). Fixes land on `
 
 | Tag | What it is | Receives security fixes? |
 |-----|------------|--------------------------|
-| `:latest` | Moving; rebuilt on every push to `main` | Yes, as soon as the fix merges |
+| `:latest` | Moving; the newest release | Yes, when the release that carries the fix is published |
+| `:edge` | Moving; rebuilt on every push to `main` | Yes, as soon as the fix merges |
 | `:vX.Y` | Moving alias for the newest patch release in a minor series | Yes, when a patch release in that series is cut |
 | `:vX.Y.Z` | Immutable; one release | No. Move to a newer release to pick up a fix |
 | `:main-<sha>` | Immutable; one `main` commit | No |
