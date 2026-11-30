@@ -3,9 +3,11 @@
 It builds a scratch base from the made-up data, renders today's feedback hint from the scripted
 history, replays the learning-loop code arm, and runs one budgeted scoring pass.
 
-Nothing here reads or writes an instance: the scratch database holds a ``feedback_log`` and no
-``jobs`` rows, and no function opens ``cost_log`` for writing. Every scorer is injected, so a test
-can pass a fake and never reach the network.
+Nothing here reads or writes an instance: the only database is the scratch one, which holds a
+``feedback_log`` and no ``jobs`` rows (``open_scratch_db``, ``seed_feedback_log`` and ``hint_block``
+touch it), and no function opens ``cost_log`` for writing. The instance spend ceiling does not apply
+here; the ``--max-usd`` cap is the only limit. The estimate, the budget, ``code_arm`` and the results
+builders are pure. Every scorer is injected, so a test can pass a fake and never reach the network.
 
 ``main`` is the command behind ``scripts/eval_learning_loop.py``. That script sets ``JSP_BASE`` to a
 scratch folder before it imports anything from findajob, and ``main`` refuses to start unless findajob

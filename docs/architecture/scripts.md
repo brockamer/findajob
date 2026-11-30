@@ -4,7 +4,7 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 
 All scripts live in `scripts/`. Diag scripts live in `scripts/diag/` and are run manually only. All scripts import `BASE` and `PANDOC` from `findajob.paths` (`src/findajob/paths.py`). Never hardcode binary paths in scripts — add overrides to `config/paths.env` instead.
 
-Every script the scheduler or the web app launches (`triage.py`, `watchdog.py`, `notify.py`, `discover_companies.py`, `detect_rejections.py`, `prep_application.py`, `interview_prep.py`, `run_speculative_research.py`) runs its `__main__` block inside `findajob.restore_lock.state_job(...)`. While an in-app restore holds the lock, the script prints `<name>: skipped, a restore from backup is in progress` and exits 0; a restore will not start while one of them runs. Entrypoint steps, children of a wrapped script, and manual maintenance commands are not wrapped, so do not run a manual command during an in-app restore. `tests/test_restore_gate.py` keeps an inventory of `scripts/*.py`: a new script fails it until it is wrapped or listed as exempt with a reason.
+Every script the scheduler or the web app launches (`triage.py`, `watchdog.py`, `notify.py`, `discover_companies.py`, `detect_rejections.py`, `prep_application.py`, `interview_prep.py`, `run_speculative_research.py`) runs its `__main__` block inside `findajob.restore_lock.state_job(...)`. While an in-app restore holds the lock, the script prints `<name>: skipped, a restore from backup is in progress` and exits 0; a restore will not start while one of them runs. Entrypoint steps, children of a wrapped script, and manual maintenance commands are not wrapped, so do not run a manual command during an in-app restore. `tests/test_restore_gate.py` keeps an inventory of `scripts/*.py`: a new script fails it until it is wrapped or listed as exempt with a reason. `eval_learning_loop.py` is listed there as not wrapped: it is a manual command that works only in its own scratch folder.
 
 **Running a script by hand:** `docker compose exec scheduler <cmd>` from the stack directory.
 
@@ -113,6 +113,31 @@ Renames `companies/` folders from old format (`{Company}_{date}_{time}`) to new 
 **Manual run:** `docker compose exec scheduler python3 scripts/init_db.py`
 
 Creates `data/pipeline.db` with all tables and applies any pending migrations. Safe to re-run — a no-op once the database is at the newest migration.
+
+## Measurement scripts
+
+### `eval_learning_loop.py` (entry-point shim)
+**Run by:** manually, from a checkout. It is not part of the container: `evals/learning_loop/` is not copied into the image, so in a container it exits 3 with "no made-up data … run this from a findajob checkout".
+**Manual run:** `uv run python scripts/eval_learning_loop.py [flags]` (no flags prints the cost estimate and calls nothing).
+
+Scores a made-up job set four ways (no history, today's feedback hint, the learning trial, hint plus trial) and writes a dated results page. The shim sets `JSP_BASE` to a new scratch folder before it imports anything from findajob, so it is the one script that does not take `BASE` from the environment. It also drops `NTFY_TOPIC` and `FINDAJOB_LOCATION_GATE`, and refuses with exit 2 if findajob was already imported. The harness is `findajob.evals.learning_loop.main`.
+
+| Flag | Meaning |
+|---|---|
+| (none) | Print the estimate (two passes, and three with `--repeat-arm1`), call nothing. |
+| `--rates IN OUT` | USD per million tokens, so the estimate runs offline. |
+| `--run --max-usd N` | The paid run. `--run` needs `--max-usd`, which needs `--run`. Refused when `N` is below the run's worst case. |
+| `--repeat-arm1` | A third pass: way 1 scored again, to measure how far scores move between two runs. |
+| `--sample-families K` `--jobs-per-family J` | A probe on K test families (and the first J jobs of each). Needs `--run`; does not publish. |
+| `--replay RESULTS.json` | Recompute the learning trial from a saved published full run, with no AI calls and no key. Writes `<date>-replay.json` and the page again. |
+| `--workers N` | Concurrent calls (default 4). |
+| `--keep-scratch` | Keep the scratch folder. |
+
+**Exit codes:** `0` done (or estimate printed); `2` refused (a bad flag combination, the cap below the worst case, today's results file already exists, findajob not pointed at the scratch folder); `3` a precondition failed (no made-up data, no `OPENROUTER_API_KEY`, no price for the model, a replay file that is not a published full run, or was scored on other made-up data than the tracked data); `4` stopped at the `--max-usd` cap, aborted after repeated failed calls, or finished with too many unscored jobs to publish.
+
+It reads no instance data and writes no `cost_log` row. The instance spend ceiling does not apply, because the scratch folder has no `config/spend_ceiling.txt`; `--max-usd` is the cap, and a call starts only while spent plus the worst case of the calls in flight and of the new call stays within it. The spend shows on the OpenRouter account only. The API key is read from the process environment only. The scratch folder is removed after an estimate and after a full run that is published; a probe, a stopped or unpublished run and an error keep it, and its path is printed.
+
+**Output:** `evals/learning_loop/results/<date>.json` for a published full run, `<date>-replay.json` for `--replay` (neither is ever overwritten), and the page `docs/evals.md`, rewritten by both. Method and sample size: [`docs/superpowers/experiments/2026-11-30-1331-eval-power.md`](../superpowers/experiments/2026-11-30-1331-eval-power.md).
 
 ## Diag scripts (`scripts/diag/`)
 

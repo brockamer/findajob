@@ -3,6 +3,9 @@
 ``summarize`` turns a results file (see ``learning_loop``) into counts and verdicts. ``render_page``
 turns those into the Markdown page ``docs/evals.md``. Both are pure: they read only the results
 dictionary, so the same file always gives the same page. The verdict rules live in ``stats``.
+
+Nothing here opens a database, reads an instance's data or writes a ``cost_log`` row. Only
+``latest_results`` reads a folder, and only to find the newest results file.
 """
 
 from __future__ import annotations

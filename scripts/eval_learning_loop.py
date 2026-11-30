@@ -2,7 +2,12 @@
 # scripts/eval_learning_loop.py
 """
 Score a made-up job set without the learning loop, with today's hint and with the replayed code arm (#1331).
-Run manually. Prints a cost estimate and calls nothing unless --run --max-usd <dollars> is given.
+Run manually from a checkout; the pipeline never launches it. Prints a cost estimate and calls nothing
+unless --run --max-usd <dollars> is given.
+
+This shim sets JSP_BASE to a new scratch folder before it imports anything from findajob, because
+findajob.paths reads JSP_BASE once, at import. The harness then never sees an instance's database,
+config or notifications, and refuses to start if findajob points anywhere else.
 
 Usage:
     eval_learning_loop.py                              # estimate only

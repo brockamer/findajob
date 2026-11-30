@@ -25,7 +25,12 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/scoring.py              # score_job(), _build_feedback_block() — calls findajob.llm.openrouter (#470)
 <repo>/src/findajob/scoring_loop.py         # shadow learning loop (#1337) — run_shadow_pass writes shadow_adjustment/shadow_evidence for eligible jobs and never changes relevance_score; shadow_adjustment (pure would-score), load_history, ELIGIBLE_SQL, learned_adjustment_mode (FINDAJOB_LEARNED_ADJUSTMENT), LOOP_VERSION (`outcome-v1`)
 <repo>/src/findajob/outcomes.py             # job_outcomes(conn): interview/offer/employer-rejection records from jobs.stage + audit_log, reversals cancelled, synthetic and dupes excluded (#1338); read by `scoring_loop.load_history` and `findajob.calibration`
-<repo>/src/findajob/calibration.py          # do higher scores lead to interviews? (#1339) — pure `calibration_bands(rows, params)` over (score, outcome) pairs + `CalibrationParams`/`DEFAULT_PARAMS` (shared with #1331; trend-test verdict, no DB or config read); reader `decided_jobs`/`score_check(conn)` bands decided applications by `relevance_score`, `llm_relevance_score` and the frozen would-score; read-only; imports only `outcomes` and `timeutil`
+<repo>/src/findajob/calibration.py          # do higher scores lead to interviews? (#1339) — pure `calibration_bands(rows, params)` over (score, outcome) pairs + `CalibrationParams`/`DEFAULT_PARAMS` (used by `findajob.evals.report` on made-up data; trend-test verdict, no DB or config read); reader `decided_jobs`/`score_check(conn)` bands decided applications by `relevance_score`, `llm_relevance_score` and the frozen would-score; read-only; imports only `outcomes` and `timeutil`
+<repo>/src/findajob/evals/                  # offline evals on made-up data (#1331), never an instance's data and no cost_log rows
+<repo>/src/findajob/evals/stats.py          # pure verdict maths: family-level paired test, random-lowering control, MIN_FAMILIES
+<repo>/src/findajob/evals/made_up_data.py   # generator and loader for the tracked made-up jobs, labels and scripted history (`python -m findajob.evals.made_up_data [--check]`)
+<repo>/src/findajob/evals/learning_loop.py  # the harness: scratch base, today's hint, replayed code arm, budgeted scoring passes, estimate, `main` (the command behind scripts/eval_learning_loop.py)
+<repo>/src/findajob/evals/report.py         # `summarize` and `render_page`: results file to counts, verdicts and the docs/evals.md page; pure
 <repo>/src/findajob/scorer_prefilter.py     # deterministic pre-filter (Stage 1, location gate, Stage 2)
 <repo>/src/findajob/location_gate.py        # location gate (#1217) — load_targets/location_mismatch over config/target_locations.txt; compares US states + countries only, unplaceable locations pass
 <repo>/src/findajob/llm/openrouter.py       # canonical OpenRouter HTTP wrapper (#470) — complete(), CompletionResult, OpenRouterError; cache_control on cached_prefix + cache_system axes
@@ -93,6 +98,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/scripts/prep_application.py          # entry-point shim → findajob.prep.orchestrator
 <repo>/scripts/find_contacts.py             # entry-point shim → findajob.find_contacts
 <repo>/scripts/notify.py                    # ntfy push notifications — subcommands: daily-stats, health-check, apply-reminder, feedback-review, send-raw
+<repo>/scripts/eval_learning_loop.py        # entry-point shim → findajob.evals.learning_loop.main (#1331); manual, sets JSP_BASE to a scratch folder before importing findajob
 <repo>/scripts/rename_folders.py            # rename company folders to new format (idempotent)
 <repo>/scripts/discover_companies.py            # weekly company discovery cron entry
 <repo>/scripts/critique_review.py            # entry-point shim → findajob.critique_aggregator.pipeline (#265); manual, writes gitignored report
@@ -137,6 +143,10 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/docs/operations/restore.md                      # restore from backup: the state/ contract and verification
 <repo>/docs/operations/internet-exposure.md            # exposing an instance to the internet: auth, threat model
 <repo>/docs/operations/data-handling.md                # who controls what, and what leaves the host
+
+# ── Evals (#1331) ───────────────────────────────────────────────────────────
+<repo>/evals/learning_loop/                 # tracked made-up data (templates.yaml, jobs.jsonl, history.json), the fixture base (base/), the golden hint text (hint_block.txt) and dated results (results/<date>.json); not in the image
+<repo>/docs/evals.md                        # the dated results page, rendered from the latest results file; absent until a published run
 
 # ── Agent / maintainer reference (linked from AGENTS.md § Key File Locations) ─
 <repo>/docs/status.md                         # one page: audience, posture, what is next, standing rulings (#1157); roadmap.md stays the decision log

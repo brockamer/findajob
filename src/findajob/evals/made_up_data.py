@@ -11,7 +11,9 @@ The history's jobs are never scored. They exist only as evidence for the
 learning loop, so their ids, companies and (title, company) pairs never overlap
 the scored jobs.
 
-No LLM call is made here.
+No LLM call is made here, no instance data is read and no ``cost_log`` row is written. The generator
+is pure; the only database is an in-memory one that renders the tracked hint text (``hint_text``), and
+the only files touched are the tracked data under ``evals/learning_loop/``.
 """
 
 from __future__ import annotations

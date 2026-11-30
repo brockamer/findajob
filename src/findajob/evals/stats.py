@@ -1,7 +1,7 @@
 """Verdict maths for the learning-loop eval (#1331).
 
-Pure: no database, config or LLM access. It reads the loop's constants from
-``scoring_loop.LoopParams`` and nothing else.
+Pure: no database, config or LLM access, no instance data and no ``cost_log`` row. It reads the
+loop's constants from ``scoring_loop.LoopParams`` and nothing else.
 
 The family is the unit. Jobs from one company and title family are scored
 alike, so counting each job as independent would make every difference look
