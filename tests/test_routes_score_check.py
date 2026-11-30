@@ -264,3 +264,21 @@ def test_route_is_get_only():
     assert found
     for route in found:
         assert route.methods == {"GET"}
+
+
+def test_details_is_a_closed_disclosure_holding_rows_and_waiting_line(env):
+    conn, client = env
+    _seed_population(conn)
+    _job(conn, "wait1", "applied", 8, 8)
+    _stage(conn, "wait1", "materials_drafted", "applied", 3)
+    conn.commit()
+    page = client.get("/board/score-check/").text
+    fragment = re.search(r"<!-- score-check -->(.*?)<!-- /score-check -->", page, re.DOTALL).group(1)
+    details = re.search(
+        r"<details(?![^>]*\bopen\b)[^>]*>\s*<summary[^>]*>\s*Details\s*</summary>(.*?)</details>", fragment, re.DOTALL
+    )
+    assert details, "Details must be a closed <details> with a 'Details' summary"
+    inside = html.unescape(details.group(1))
+    assert "Scored 9–10:" in inside
+    assert "Still waiting to hear on 1 application." in inside
+    assert "Scored" not in fragment[: details.start()]

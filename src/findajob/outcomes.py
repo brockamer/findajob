@@ -1,8 +1,8 @@
 """Interview, offer and employer-rejection outcomes, read from ``audit_log`` (#1338).
 
-The one reader of these outcomes. The shadow scoring loop (``scoring_loop``)
+The one source of these outcomes. The shadow scoring loop (``scoring_loop``)
 uses them to weight the advance a job already has; the calibration report
-(#1339) joins them by ``job_id``. Nothing here writes to the database, and
+(``findajob.calibration``) joins them by ``job_id``. Nothing here writes to the database, and
 nothing here adds a reject: a company's answer is never an operator's reject,
 so it never reaches ``feedback_log``.
 
