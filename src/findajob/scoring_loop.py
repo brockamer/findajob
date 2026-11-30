@@ -7,6 +7,11 @@ database, config or LLM access: a domain-neutral title tokenizer, IDF-weighted
 cosine similarity, the neighbour test, target-role containment, key
 normalisation and timestamp parsing. It adds no field or seniority vocabulary:
 the only word list is the generic ``_STOPWORDS`` from ``analyze_feedback``.
+
+Interviews, offers and employer rejections (``findajob.outcomes``, #1338) never
+add a record: each only scales the weight, and may freshen the date, of the
+advance its job already has. The weights are at least 1, so outcomes never
+lower a would-score more than the same history without them.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
 from findajob.audit import log_event
-from findajob.outcomes import OutcomeRecord
+from findajob.outcomes import REAL_JOB_SQL, OutcomeRecord, job_outcomes
 from findajob.timeutil import parse_utc
 
 __all__ = [
@@ -598,7 +603,7 @@ ELIGIBLE_SQL = (
     "AND j.llm_relevance_score IS NOT NULL AND " + no_operator_stage_clause("j")
 )
 
-_REAL_JOB = "j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL)"
+_REAL_JOB = REAL_JOB_SQL
 
 _REJECTS_SQL = f"""
     SELECT f.job_id, f.title, f.company,
@@ -632,10 +637,11 @@ def load_history(
     scopes: Mapping[str, str],
     profile_text: str,
 ) -> FeedbackHistory:
-    """Read the reject, advance and corpus sets the shadow loop learns from.
+    """Read the reject, advance, outcome and corpus sets the shadow loop learns from.
 
     Every set is joined to ``jobs`` with ``synthetic = 0`` and no dupe, so a
-    synthetic or orphaned row is never read. Columns are read by position.
+    synthetic or orphaned row is never read. Outcomes (interviews, offers and
+    employer rejections) come from ``findajob.outcomes.job_outcomes``. Columns are read by position.
     A read error is logged as ``shadow_history_unavailable`` and re-raised:
     the caller decides what a missing history means.
     """
@@ -643,6 +649,7 @@ def load_history(
         reject_rows = conn.execute(_REJECTS_SQL).fetchall()
         advance_rows = conn.execute(_ADVANCES_SQL).fetchall()
         corpus_rows = conn.execute(_CORPUS_SQL).fetchall()
+        outcome_records = job_outcomes(conn)
     except sqlite3.Error as exc:
         log_event("shadow_history_unavailable", error=str(exc))
         raise
@@ -655,6 +662,7 @@ def load_history(
         scopes,
         target_role_text=profile_text,
         now=now,
+        outcomes=outcome_records,
     )
 
 
@@ -763,6 +771,7 @@ def run_shadow_pass(
         written=summary.written,
         loop_version=LOOP_VERSION,
         corpus_size=history.corpus_size,
+        outcome_records=len(history.outcomes),
         duration_ms=int((time.monotonic() - started) * 1000),
     )
     return summary

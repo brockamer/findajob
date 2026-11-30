@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from datetime import UTC, datetime
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from findajob import audit
 from findajob.onboarding import mark_complete
 from findajob.outcomes import OutcomeRecord, job_outcomes
-from findajob.scoring_loop import load_history
+from findajob.scoring_loop import LoopParams, load_history, run_shadow_pass
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
 
@@ -371,3 +372,65 @@ def test_rejection_detector_never_writes_not_selected_to_jobs():
     for path in (_REPO / "src" / "findajob" / "rejection_detector").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         assert not pattern.search(text), path.name
+
+
+# --- the acceptance test: an outcome changes a result through the real routes (Task 6) ----------
+
+
+def test_an_interview_through_the_routes_changes_the_shadow_result(client):
+    v1 = LoopParams(w_interview=1, w_offer=1, w_interview_rejected=1, date_by_outcome=False)
+    scopes = {"Skills Mismatch": "role"}
+    now = datetime.now(UTC)
+    fresh = now.strftime("%Y-%m-%d %H:%M:%S")
+    c = sqlite3.connect(client._db_path)
+    try:
+        for i, company in enumerate(("Initech", "Vandelay", "Hooli", "Wonka")):
+            c.execute(
+                "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, reject_reason, synthetic) "
+                "VALUES (?, ?, ?, 'Widget Program Lead', ?, 'test', 'rejected', 'Skills Mismatch', 0)",
+                (f"id_r{i}", f"fp_r{i}", f"https://example.com/r{i}", company),
+            )
+            c.execute(
+                "INSERT INTO feedback_log (job_id, title, company, reject_reason, created_at) "
+                "VALUES (?, 'Widget Program Lead', ?, 'Skills Mismatch', ?)",
+                (f"id_r{i}", company, fresh),
+            )
+        c.execute(
+            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, score_status, scored_by, "
+            "relevance_score, llm_relevance_score, synthetic) "
+            "VALUES ('id_j', 'fp_j', 'https://example.com/j', 'Widget Program Lead', 'Globex', 'test', 'scored', "
+            "'scored', 'llm', 8, 8, 0)"
+        )
+        c.commit()
+    finally:
+        c.close()
+
+    _post(client, "/board/jobs/fp_w/interview")
+
+    c = sqlite3.connect(client._db_path)
+    try:
+        # The click wrote a fresh audit row; age it a year so the dating matters.
+        c.execute("UPDATE audit_log SET changed_at = datetime(changed_at, '-360 days') WHERE job_id = 'id_w'")
+        c.commit()
+        history = load_history(c, now=now, scopes=scopes, profile_text="")
+        assert [(o.job_id, o.kind) for o in history.outcomes] == [("id_w", "interview")]
+
+        def shadow():
+            row = c.execute("SELECT shadow_adjustment, shadow_evidence FROM jobs WHERE id = 'id_j'").fetchone()
+            return row[0], json.loads(row[1])
+
+        before = run_shadow_pass(c, history, params=v1)
+        assert before.written == 1
+        delta, ev = shadow()
+        assert (delta, ev["status"]) == (-1, "would_lower")
+
+        after = run_shadow_pass(c, history)
+        assert after.written == 1
+        delta, ev = shadow()
+        assert (delta, ev["status"]) == (0, "below_threshold")
+        assert [nb["outcome"] for nb in ev["neighbors"] if nb["kind"] == "advance"] == ["interview"]
+        events = [json.loads(line) for line in (Path(audit.LOG_PATH)).read_text().splitlines() if line.strip()]
+        done = [e for e in events if e["event"] == "shadow_pass_complete"]
+        assert [e["outcome_records"] for e in done] == [1, 1]
+    finally:
+        c.close()
