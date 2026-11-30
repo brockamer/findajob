@@ -84,3 +84,35 @@ def test_default_root_follows_paths_base(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(paths, "BASE", str(tmp_path))
     got = resolve_prep_folder("/app/state/companies/Acme")
     assert got == os.path.join(str(tmp_path), "companies", "Acme")
+
+
+# Destructive callers (regenerate's rmtree, stage moves) act on what this
+# returns, so a remap must never name the root, a stage directory, or a place
+# outside the root (#1388 review).
+
+
+@pytest.mark.parametrize("tail", [".", "./", "./."])
+def test_dot_tail_never_remaps_to_root(root: Path, tail: str) -> None:
+    stored = f"/app/state/companies/{tail}"
+    assert resolve_prep_folder(stored, root) == stored
+
+
+@pytest.mark.parametrize("name", ["_applied", "_rejected", "_waitlisted", ".hidden"])
+def test_top_level_stage_or_hidden_dir_never_remaps(root: Path, name: str) -> None:
+    (root / name).mkdir(exist_ok=True)
+    stored = f"/app/state/companies/{name}"
+    assert resolve_prep_folder(stored, root) == stored
+
+
+def test_symlink_out_of_root_not_followed(tmp_path: Path, root: Path) -> None:
+    outside = tmp_path / "outside"
+    (outside / "victim").mkdir(parents=True)
+    (root / "lnk").symlink_to(outside, target_is_directory=True)
+    stored = "/app/state/companies/lnk/victim"
+    assert resolve_prep_folder(stored, root) == stored
+
+
+def test_job_folder_under_stage_dir_still_resolves(root: Path) -> None:
+    (root / "_applied" / "Acme_Job_2026-01-01_120000").mkdir(parents=True)
+    stored = "/app/state/companies/_applied/Acme_Job_2026-01-01_120000"
+    assert resolve_prep_folder(stored, root) == str(root / "_applied" / "Acme_Job_2026-01-01_120000")

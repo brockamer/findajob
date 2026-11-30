@@ -117,6 +117,8 @@ def resolve_prep_folder(
     A stored path that exists, one with no ``companies`` component, and one
     whose remapped folder is missing all come back unchanged, so a folder that
     is really gone still reads as missing. Pure: no database access, no writes.
+    Callers pass ``BASE/companies`` or the app's ``companies_root``; the two
+    agree unless ``COMPANIES_ROOT`` is overridden away from ``BASE/companies``.
     """
     if not stored or os.path.isdir(stored):
         return stored
@@ -124,9 +126,19 @@ def resolve_prep_folder(
     idx = max((i for i, p in enumerate(parts) if p == "companies"), default=-1)
     if idx < 0:
         return stored
-    rest = [p for p in parts[idx + 1 :] if p]
+    rest = [p for p in parts[idx + 1 :] if p and p != "."]
     if not rest or ".." in rest:
+        return stored
+    # Callers move and delete the folder this returns, so a remap must name one
+    # job's folder: never the root itself, never a top-level stage or hidden
+    # directory (``_applied``, ``_rejected``, ...), and never a path that a
+    # symlink carries outside the root.
+    if len(rest) == 1 and rest[0].startswith(("_", ".")):
         return stored
     root = os.fspath(companies_root) if companies_root is not None else os.path.join(BASE, "companies")
     candidate = os.path.join(root, *rest)
+    real_root = os.path.realpath(root)
+    real_candidate = os.path.realpath(candidate)
+    if os.path.commonpath([real_root, real_candidate]) != real_root or real_candidate == real_root:
+        return stored
     return candidate if os.path.isdir(candidate) else stored

@@ -210,3 +210,34 @@ def test_find_briefing_resolves_a_stale_path(tmp_path: Path, monkeypatch: pytest
     stale = _stale(tmp_path, "X")
     assert find_briefing(stale) == folder / "briefing.md"
     assert briefing_age_days(stale) == 0
+
+
+def test_interview_prep_runs_in_the_resolved_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Interview prep for a stale-prefix row generates into the real folder, never the stale path."""
+    from findajob.interview import orchestrator as interview
+
+    real = tmp_path / "companies" / FOLDER_NAME
+    real.mkdir(parents=True)
+    db_path = tmp_path / "pipeline.db"
+    _build_db(db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, raw_jd_text) "
+        "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'interview', ?, 'jd')",
+        (_stale(tmp_path, FOLDER_NAME),),
+    )
+    conn.commit()
+    conn.close()
+
+    seen: list[str] = []
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    monkeypatch.setattr(interview, "DB_PATH", str(db_path))
+    monkeypatch.setattr(interview, "BASE", str(tmp_path))
+    monkeypatch.setattr(interview, "positional_argv", lambda: ["Acme", "Sr Ops", "jid"])
+    monkeypatch.setattr(interview, "ntfy_send", lambda *a, **k: None)
+    monkeypatch.setattr(interview, "_generate", lambda folder, *a, **k: seen.append(folder))
+
+    interview._run_interview_prep()
+
+    assert seen == [str(real)]
+    assert not (tmp_path / "oldlayout").exists()
