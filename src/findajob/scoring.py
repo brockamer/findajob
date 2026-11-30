@@ -328,7 +328,7 @@ def write_score(
 ) -> str:
     """Write one scorer result onto its job row and return the new stage (#1337).
 
-    The single UPDATE behind every scorer result (triage Phase 2, ``rescore_all``).
+    The single UPDATE behind every scorer result (triage Phase 2, ``rescore_all``, the null-score retry).
     It owns only the UPDATE: it never commits, never writes ``audit_log`` and
     never calls ``log_call``; the caller keeps those, in its own order.
     """

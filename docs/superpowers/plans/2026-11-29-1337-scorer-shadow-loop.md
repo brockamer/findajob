@@ -944,13 +944,13 @@ Everything the user sees lives in this one task, so it can be replaced without t
 ## Verification gate
 
 **PR 1:**
-- [ ] `uv run pytest tests/ -q -n 2` — **needs slot**. Expect all to pass.
+- [ ] `uv run pytest tests/ -q -n 2` — **the full suite; run it only when a full run is allowed**. Expect all to pass.
 - [ ] The three gates are clean.
 - [ ] `git diff origin/main -- src/findajob/triage/null_score_retry.py`: only the UPDATE block and the import change.
 - [ ] `git diff origin/main --stat -- src/findajob/migrations/` is empty, so PR 1 carries no label.
 
 **PR 2:**
-- [ ] `uv run pytest tests/ -q -n 2` — **needs slot**. Expect all to pass.
+- [ ] `uv run pytest tests/ -q -n 2` — **the full suite; run it only when a full run is allowed**. Expect all to pass.
 - [ ] The three gates are clean.
 - [ ] The snapshot diff is limited to `jobs`, and the 0018 hash is pinned.
 - [ ] `scoring_loop.py` writes no `relevance_score`, makes no `complete(` call, makes no `log_call` and inserts no `audit_log` row (check with `grep`).

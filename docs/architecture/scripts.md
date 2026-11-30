@@ -94,7 +94,7 @@ Inserts the job into DB and runs `scripts/prep_application.py` at once, with a `
 
 Re-runs the scorer on jobs that have JD text and sit in `scored`, `manual_review` or `enriched` (`--stage` narrows it to one). Jobs further along (applied, interviewing, …) are not touched. `--dry-run` lists what would be rescored without calling a model.
 
-By default it skips rows whose score the operator set (`scored_by='operator'`: promote, un-reject, reactivate, refresh). `--include-operator` rescores them too. Scores the operator set before this release still carry `llm` and are not protected. Rows with an empty `scored_by` are not protected either; manual ingest and the speculative approver write no `scored_by`. `scripts/backfill_jd.py --rescore` calls `rescore_all.py` with no flags, so it also skips operator rows.
+By default it skips rows whose score the operator set (`scored_by='operator'`: promote, un-reject, reactivate-from-ingest, refresh). `--include-operator` rescores them too. A score set by an operator act that predates the tag carries `llm` and is not protected. Rows with an empty `scored_by` are not protected either; manual ingest and the speculative approver write no `scored_by`. `scripts/backfill_jd.py --rescore` calls `rescore_all.py` with no flags, so it also skips operator rows.
 
 ### `backfill_scored_by.py`
 **Run by:** manually. No arguments.

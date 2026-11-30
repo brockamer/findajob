@@ -220,7 +220,7 @@ Rotating motivational quip + a reminder to submit one application today.
 ### `feedback-review` — Rejection-pattern alert
 **Schedule:** Sunday 08:00.
 
-Fires only when `feedback_log` has ≥ 10 entries. Prompts you to review rejection patterns and adjust scoring or profile.
+Fires only when there are at least 10 rejects of real jobs (synthetic jobs and rejects whose job is gone are not counted). Prompts you to review rejection patterns and adjust scoring or profile.
 
 To review manually:
 ```bash

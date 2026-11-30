@@ -474,7 +474,7 @@ Banding the would-score next to the live score is in-instance evidence for the s
 ## 10. Decision log
 
 - **Risk-class review, 2026-11-29.** Verdict: approve with changes. Two current-code claims were corrected in place (§1.4 on `migrate.py:386`; §3.4's worked figures, now computed on a shown corpus).
-- **Operator ruling, 2026-11-29 23:26:59Z, option A:** "keep today's AI reading of your reasons, and run the new code alongside in "shadow" mode". Switch-on is a later issue (§7.3).
+- **Maintainer ruling, option A:** "keep today's AI reading of your reasons, and run the new code alongside in "shadow" mode". Switch-on is a later issue (§7.3).
 - **Operator, 2026-11-29, in the F2 pane, on the UI.** Asked whether the design could show its effect in a more understandable way, or show less: "All this sounds good, but it sounds a little bit too techy and not very understandable when you're looking at it. Can you not think of a better way in the user interface to represent the impact of these rankings or even reconsider how much of it does need to be exposed to the user?" To the plain-language proposal (one weekly sentence, one job-page sentence, the settings question, and the one-tap correction moved into switch-on): "Yes all". Resolved in §3.8 and §7.3.
 
 | Finding | Resolved in |
