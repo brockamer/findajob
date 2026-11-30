@@ -220,3 +220,16 @@ def test_module_does_not_import_cleaning() -> None:
             imported.add(node.module or "")
             imported.update(f"{node.module}.{a.name}" for a in node.names)
     assert not {m for m in imported if "cleaning" in m}
+
+
+def test_example_file_loads_as_the_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Copying config/search_settings.yaml.example unchanged gives today's behaviour."""
+    example = Path(__file__).resolve().parent.parent / "config" / "search_settings.yaml.example"
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", example)
+    search_settings._reset_cache()
+    loaded = search_settings.load()
+    assert loaded.version != (0, 0)
+    assert loaded == SearchSettings(version=loaded.version)
+    assert loaded.country == DEFAULT.country
+    assert loaded.experience_levels == DEFAULT.experience_levels
+    assert loaded.employment_types == DEFAULT.employment_types
