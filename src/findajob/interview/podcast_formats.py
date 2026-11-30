@@ -19,11 +19,15 @@ from findajob.llm.tts import PODCAST_FORMATS
 FORMATS_SUBDIR = Path("roles") / "podcast_formats"
 
 
+class PodcastFormatUnavailable(ValueError):
+    """A known format's file is missing, unreadable or empty."""
+
+
 def load_format_instructions(fmt: str, *, config_dir: Path | None = None) -> str:
     """Return the format instructions for ``fmt``.
 
-    Raises ``ValueError`` for a name not in ``PODCAST_FORMATS``, and for a missing,
-    unreadable or empty file. The message names the file.
+    Raises ``ValueError`` for a name not in ``PODCAST_FORMATS``, and
+    ``PodcastFormatUnavailable`` (a ``ValueError``) for a missing, unreadable or empty file. The message names the file.
     """
     if fmt not in PODCAST_FORMATS:
         raise ValueError(f"Unknown podcast format: {fmt}")
@@ -32,8 +36,8 @@ def load_format_instructions(fmt: str, *, config_dir: Path | None = None) -> str
     try:
         text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        raise ValueError(f"Podcast format file for {fmt!r} is unreadable at {path}: {e}") from e
+        raise PodcastFormatUnavailable(f"Podcast format file for {fmt!r} is unreadable at {path}: {e}") from e
     text = text.removesuffix("\n")
     if not text.strip():
-        raise ValueError(f"Podcast format file for {fmt!r} is empty: {path}")
+        raise PodcastFormatUnavailable(f"Podcast format file for {fmt!r} is empty: {path}")
     return text

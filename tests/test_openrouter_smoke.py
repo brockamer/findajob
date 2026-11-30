@@ -281,15 +281,39 @@ def test_a_default_model_that_raises_returns_false_without_raising(monkeypatch) 
     urlopen.assert_not_called()
 
 
-def test_with_no_model_at_all_it_returns_false_and_makes_no_request(tmp_path, monkeypatch) -> None:
+OUR_SIDE = "findajob couldn't check your key because of a problem on our side. Please try again later."
+
+
+def test_with_no_model_at_all_it_says_the_problem_is_ours_and_makes_no_request(tmp_path, monkeypatch, logged) -> None:
     _scorer_base(tmp_path, monkeypatch, role_text=None)  # no job_scorer.md
     with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen") as urlopen:
         ok, err = verify_openrouter_key("sk-or-v1-good")
-    assert ok is False
-    assert err is not None
-    assert err.startswith("Unexpected error verifying OpenRouter key:")
-    assert "https://openrouter.ai/settings/keys" in err
+    assert (ok, err) == (False, OUR_SIDE)
     urlopen.assert_not_called()
+    ((name, fields),) = logged
+    assert name == "onboarding_smoke_no_model"
+    assert fields["error"].startswith("ModelConfigError: ")
+
+
+def test_a_default_model_that_raises_model_config_error_says_the_problem_is_ours(monkeypatch, logged) -> None:
+    from findajob.llm.model_resolver import ModelConfigError
+
+    def boom(*_a, **_k):
+        raise ModelConfigError("role file is not UTF-8")
+
+    monkeypatch.setattr("findajob.onboarding.openrouter_smoke.default_model", boom)
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen") as urlopen:
+        assert verify_openrouter_key("sk-or-v1-good") == (False, OUR_SIDE)
+    urlopen.assert_not_called()
+    ((_, fields),) = logged
+    assert fields["error"] == "ModelConfigError: role file is not UTF-8"
+    assert "ModelConfigError" not in OUR_SIDE
+
+
+def test_an_unwritable_event_log_still_says_the_problem_is_ours(tmp_path, monkeypatch) -> None:
+    _scorer_base(tmp_path, monkeypatch, role_text=None)
+    with patch("findajob.onboarding.openrouter_smoke.log_event", side_effect=OSError("disk full")):
+        assert verify_openrouter_key("sk-or-v1-good") == (False, OUR_SIDE)
 
 
 def test_a_400_invalid_model_body_says_the_model_is_not_available(logged) -> None:

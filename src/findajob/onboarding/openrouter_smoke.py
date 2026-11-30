@@ -32,6 +32,7 @@ SMOKE_TIMEOUT_S = 30
 SMOKE_ROLE = "job_scorer"
 
 # When OpenRouter accepts the key but refuses the model, one sentence per cause.
+MSG_OUR_SIDE = "findajob couldn't check your key because of a problem on our side. Please try again later."
 MSG_PRIVACY_BLOCKS_MODEL = (
     "Your OpenRouter key works, but your OpenRouter privacy settings block the model findajob uses to score "
     "jobs. Allow it at openrouter.ai/settings/privacy, then try again."
@@ -59,7 +60,13 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
     except Exception as exc:  # noqa: BLE001 - this function never raises
         model, problem = None, exc
     if not model:
-        # No model to try: report it like any other unexpected failure.
+        if isinstance(problem, ModelConfigError):
+            # Our config is at fault, not the key: say so plainly; the log keeps the detail.
+            try:
+                log_event("onboarding_smoke_no_model", error=f"{type(problem).__name__}: {str(problem)[:200]}")
+            except Exception:  # noqa: BLE001, S110 - this function never raises
+                pass
+            return False, MSG_OUR_SIDE
         return False, (
             f"Unexpected error verifying OpenRouter key: {type(problem).__name__}: {str(problem)[:200]}. "
             "Verify the key at https://openrouter.ai/settings/keys."

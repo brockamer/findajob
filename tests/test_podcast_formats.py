@@ -132,3 +132,23 @@ def test_generate_podcast_for_job_sends_the_requested_formats_text(fmt: str, mon
     assert f"FORMAT INSTRUCTIONS:\n{wanted}\n" in seen["prompt"]
     for other in set(PODCAST_FORMATS) - {fmt}:
         assert load_format_instructions(other, config_dir=_REPO / "config") not in seen["prompt"]
+
+
+def test_a_missing_or_empty_file_raises_podcast_format_unavailable(tmp_path: Path) -> None:
+    from findajob.interview.podcast_formats import PodcastFormatUnavailable
+
+    with pytest.raises(PodcastFormatUnavailable):
+        load_format_instructions("deep_dive", config_dir=tmp_path)
+    d = tmp_path / FORMATS_SUBDIR
+    d.mkdir(parents=True)
+    (d / "brief.md").write_text("\n", encoding="utf-8")
+    with pytest.raises(PodcastFormatUnavailable):
+        load_format_instructions("brief", config_dir=tmp_path)
+
+
+def test_an_unknown_name_is_not_podcast_format_unavailable() -> None:
+    from findajob.interview.podcast_formats import PodcastFormatUnavailable
+
+    with pytest.raises(ValueError) as info:
+        load_format_instructions("nope")
+    assert not isinstance(info.value, PodcastFormatUnavailable)

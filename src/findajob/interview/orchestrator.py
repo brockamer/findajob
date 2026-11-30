@@ -26,7 +26,7 @@ from findajob.background_tasks import writeback_subprocess
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.interview.flashcards import build_all as build_flashcards
-from findajob.interview.podcast_formats import load_format_instructions
+from findajob.interview.podcast_formats import PodcastFormatUnavailable, load_format_instructions
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.paths import BASE, PANDOC, load_env
@@ -587,9 +587,10 @@ def _generate_podcast_if_configured(
 
         reason = f"{type(exc).__name__}: {exc}"
         log_event("podcast_error", job_id=job_id, company=company, title=title, reason=reason)
-        # An unusable pricing entry is a config fault the operator cannot read in a
-        # notification: say so in one plain sentence; the log keeps the detail.
-        body = PODCASTS_UNAVAILABLE_MESSAGE if isinstance(exc, DirectModelUnavailable) else reason
+        # An unusable pricing entry or format file is a config fault the operator cannot
+        # read in a notification: say so in one plain sentence; the log keeps the detail.
+        unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable))
+        body = PODCASTS_UNAVAILABLE_MESSAGE if unavailable else reason
         ntfy_send(f"Podcast failed: {company} — {title}", body, kind="podcast_failed")
 
 

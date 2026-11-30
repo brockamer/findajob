@@ -239,3 +239,26 @@ def test_auto_path_ntfy_for_any_other_failure_keeps_todays_text():
     assert title == "Podcast failed: Acme — Sr Ops"
     assert body == "RuntimeError: boom"
     assert kw == {"kind": "podcast_failed"}
+
+
+def test_auto_path_ntfy_for_a_missing_format_file_is_the_approved_sentence_only():
+    from findajob.interview.podcast_formats import PodcastFormatUnavailable
+
+    internal = "Podcast format file for 'deep_dive' is unreadable at /some/config/roles/podcast_formats/deep_dive.md"
+    events, sent = _run_auto_path(PodcastFormatUnavailable(internal))
+    ((title, body), _kw) = sent[0]
+    assert body == PODCASTS_UNAVAILABLE
+    assert "/some/config" not in title + body
+    logged = [kw for name, kw in events if name == "podcast_error"]
+    assert internal in logged[0]["reason"]
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_with_a_missing_format_file_redirects_with_podcasts_unavailable(mock_gen, folder_client):
+    from findajob.interview.podcast_formats import PodcastFormatUnavailable
+
+    mock_gen.side_effect = PodcastFormatUnavailable("Podcast format file for 'brief' is empty: /x/brief.md")
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "podcast_error=podcasts_unavailable" in resp.headers["location"]
