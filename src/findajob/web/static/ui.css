@@ -539,6 +539,16 @@ button.chip:hover {
 .menu {
   position: relative;
 }
+.menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+.menu:not([open]) > .menu-list {
+  display: none;
+}
 .menu-list {
   position: absolute;
   right: 0;

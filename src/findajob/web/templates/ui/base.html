@@ -1,0 +1,89 @@
+{#
+  Page layout for the redesigned pages (#1395, #1399). New pages extend this,
+  not templates/base.html, and do not load Tailwind.
+
+  Blocks: title, content. The top bar marks the item whose prefix is the
+  longest match for the request path.
+
+  The nav targets live in the two lists below and nowhere else. Until each
+  replacement page lands they point at today's pages, so no link is dead.
+#}
+{% set nav_items = [
+  ("/", "Next steps", "/"),
+  ("/board/dashboard", "All jobs", "/board/"),
+  ("/board/score-check/", "Learned", "/board/score-check/"),
+] %}
+{% set setup_items = [
+  ("/ingest/", "Add a job"),
+  ("/config/", "Your profile and search files"),
+  ("/settings/reject-reasons/", "Settings"),
+  ("/tools/", "Tools"),
+  ("/docs/", "Help"),
+] %}
+{% set path = request.url.path if request is defined else "" %}
+{% set best = namespace(prefix="") %}
+{% for href, label, prefix in nav_items %}
+  {% if (prefix == "/" and path == "/") or (prefix != "/" and path.startswith(prefix)) %}
+    {% if prefix | length > best.prefix | length %}{% set best.prefix = prefix %}{% endif %}
+  {% endif %}
+{% endfor %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}findajob{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  {# Third-party code is vendored at exact versions (static/vendor/VERSIONS.md). No Tailwind here. #}
+  <script src="/static/vendor/htmx-2.0.11.min.js" defer></script>
+  <script src="/static/vendor/alpinejs-3.17.5.min.js" defer></script>
+  <script src="/static/htmx_errors.js" defer></script>
+  <link rel="stylesheet" href="/static/ui.css">
+</head>
+<body hx-boost="true">
+  <div id="htmx-error-toast" class="toast hidden" role="alert"></div>
+  <div id="undo-toast"></div>
+  <header class="ui-top">
+    <a class="brand" href="/">find<i>a</i>job</a>
+    <nav class="seg" aria-label="Main">
+      {% for href, label, prefix in nav_items %}
+      <a href="{{ href }}"{% if prefix == best.prefix %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <div class="ui-tools">
+      {# The badge endpoint is behind the onboarding guard; polling it earlier would swap the onboarding page into the badge (see _nav.html). #}
+      {% if onboarding_complete(request) %}
+      <a class="ui-bell" href="/notifications/" aria-label="Notifications" title="Notifications">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <span hx-get="/notifications/badge" hx-trigger="load, every 60s" hx-swap="outerHTML" id="nav-notif-badge"></span>
+      </a>
+      {% endif %}
+      <details class="menu" x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
+        <summary class="btn ghost sm">Setup <span aria-hidden="true">▾</span></summary>
+        <div class="menu-list">
+          {% for href, label in setup_items %}
+          <a href="{{ href }}">{{ label }}</a>
+          {% endfor %}
+        </div>
+      </details>
+    </div>
+  </header>
+  <main class="ui-main">
+    {# The free daily limit has paused work: shown on every page, as in base.html. #}
+    {% set free_mode_pause_sentence = free_mode_banner() if free_mode_banner is defined else none %}
+    {% if free_mode_pause_sentence %}
+    <div id="free-mode-banner" class="banner" role="status">
+      <p>{{ free_mode_pause_sentence }}</p>
+      <form class="inline-form" method="post" action="/settings/free-mode/off">
+        <input type="hidden" name="next" value="{{ 'onboarding' if request is defined and request.url.path.startswith('/onboarding/') else 'models' }}" />
+        <button type="submit" class="btn sm">Switch back to paid models</button>
+      </form>
+    </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="ui-foot" data-testid="app-version">
+    {% if app_version and app_version != "unknown" %}findajob v{{ app_version }}{% else %}findajob version unknown{% endif %}
+  </footer>
+</body>
+</html>
