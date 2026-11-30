@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Do higher scores lead to interviews? — findajob{% endblock %}
+{% block content %}
+<!-- score-check -->
+<div class="max-w-3xl mx-auto p-4">
+  <h1 class="text-lg font-semibold mb-3">{{ title }}</h1>
+  <p id="score-check-headline" class="text-base text-slate-900 mb-3">{{ headline }}</p>
+  <p class="text-sm text-slate-600 mb-4">{{ scope_line }}</p>
+  <details class="text-sm text-slate-700">
+    <summary class="cursor-pointer text-sky-800 hover:underline">Details</summary>
+    <ul class="mt-2 list-disc pl-5 space-y-1">
+      {% for line in band_lines %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+    {% if waiting_line %}<p class="mt-2">{{ waiting_line }}</p>{% endif %}
+  </details>
+</div>
+<!-- /score-check -->
+{% endblock %}

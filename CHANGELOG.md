@@ -12,6 +12,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Added
 
+- **A new page answers "Do higher scores lead to interviews?"** (#1339). It is at `/board/score-check/`, linked from the board's dashboard. It counts the applications that have an answer: an interview, an offer, a rejection, or no reply after 30 days. Once there are enough answers it says yes, no clear difference, or not so far; before that it says "Not enough answers yet". Under "Details" it shows each score range with its interviews and offers, and how many applications are still waiting to hear. It uses only findajob's own records and sends nothing anywhere. No operator step is required. No migration is required: no schema, config, crontab, mount or compose change.
 - **findajob's learning from the jobs you turn down now also counts your interviews, offers and company rejections** (#1338). An interview or offer now counts in favour of similar jobs. A company's no after an interview still counts in a job's favour; a no before any interview changes nothing. This is still a trial and changes no score. A job's "Why?" list now puts the jobs you turned down first, and the weekly message may name a different reason. The first triage after the upgrade refreshes the trial's notes on each job once.
 
 ### Changed
