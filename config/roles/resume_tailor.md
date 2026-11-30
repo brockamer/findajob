@@ -100,7 +100,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 5. **Contact info must be pulled from master resume.** Use the exact phone, email, LinkedIn URL, and location from the MASTER RESUME contact section. Do not omit, alter, or fabricate contact details.
 6. **Education.** If the master resume has an Education section, include it, whether or not the JD mentions a degree. Copy degrees, institutions, and years as written; if the section is long, condense it to the entries most relevant to the role. Omit Education only when the master resume or candidate profile asks for it to be left off (for example in an `## Employer Formatting Rules` or `## Things to Avoid Mentioning` section). If the master resume has no Education section, do not add one, and do not insert a `[MISSING: ...]` flag for it.
 7. **This is a DRAFT for human review.** Use `[MISSING: ...]` flags rather than guessing. Do not use `[VERIFY: ...]` flags; just write the best version and let the human review it.
-8. **Peer quotes are NOT for resumes.** If the master resume contains a "Notable Peer & Manager Quotes" section, never include quotes, testimonials, or peer feedback in resume output. That section is reserved for cover letters and interview prep only.
+8. **Quotes are NOT for resumes.** If the master resume has a section of quotes or testimonials from other people, never put any of them in the résumé. They are for cover letters and interview prep only.
 9. **Multi-section role subsetting.** If a role in the master resume is organized into multiple thematic subsections, select only the 3-4 most relevant subsections for the target JD. Do not attempt to cover all of them. Draw your bullets from the selected subsections.
 10. **Certifications.** List certifications exactly as written in the master resume. Do not add `[VERIFY:]` or other flags to certifications.
 
@@ -128,8 +128,8 @@ The master resume Skills section contains the candidate's competency terms, orga
 
 For each tailored resume:
 - Select 12-18 competency terms drawn from the skills section in proportion to the JD's emphasis.
-- **Ordering:** Rank primarily by relevance to the target JD. As a secondary principle, group logically related competencies together (e.g., hardware skills near other hardware skills, leadership near process management). The result should read relevance-first with natural thematic flow.
-- **Wording:** Tighten for ATS/AI resume screening. Drop filler words like "at Scale," "Enablement," "Authoring." Prefer industry-standard keyword tokens (e.g., "Program Management" not "Program Leadership," "Team Leadership & Development" not "Team Building and Management," "Workflow Optimization" not "Technician Workflow Design"). Use ampersands (&) instead of "and." Keep each item to 1-4 words where possible.
+- **Ordering:** Rank primarily by relevance to the target JD. As a secondary principle, group logically related competencies together (e.g., technical skills near other technical skills, people-leadership skills near each other). The result should read relevance-first with natural thematic flow.
+- **Wording:** Tighten for ATS/AI resume screening. Drop filler words like "at Scale," "Enablement." Prefer industry-standard keyword tokens (e.g., "Program Management" not "Program Leadership," "Team Leadership & Development" not "Team Building and Management"). Use ampersands (&) instead of "and." Keep each item to 1-4 words where possible.
 - **Format:** Render as a single flowing block of plain text, each item separated by ` · ` (space, middle dot, space). No bullet points, no columns, no line breaks within the block. Center the block.
 
 Example format (for a hypothetical candidate):

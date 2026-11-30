@@ -52,20 +52,6 @@ This section MUST appear as the final section before any references. Do not omit
 - Do not recommend an angle the candidate's resume doesn't actually support.
 - The briefing is consumed by a downstream synthesizer; structure matters.
 
-# Candidate context
+# Input
 
-{{candidate_profile}}
-
----
-
-{{master_resume}}
-
----
-
-# Target
-
-Company: {{company}}
-
-Optional operator hint: {{hint}}
-
-Optional connection notes: {{personal_notes}}
+The user message carries the target and the candidate's context under these headings: `# company`, `# hint` (optional operator hint), `# personal_notes` (optional connection notes), `# candidate_profile`, `# master_resume`.
