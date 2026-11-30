@@ -1,8 +1,8 @@
 """JobSourceAdapter Protocol + result dataclasses (#408).
 
 Every job-source adapter implements this Protocol. The framework is
-source-agnostic by design — RapidAPI-flavored adapters (jobs-api14,
-jsearch) ship in #408; future direct adapters (Workday CXS #248,
+source-agnostic by design — RapidAPI-flavored adapters (jobs-api14, and
+jsearch until it was retired in #1095) shipped in #408; future direct adapters (Workday CXS #248,
 Gem GraphQL #249) implement the same contract.
 """
 
