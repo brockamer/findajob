@@ -707,9 +707,7 @@ def test_row_partial_for_cancel(env: Env) -> None:
 
 # ── the podcast voice row (a fixed model from config/model_pricing.yaml) ──────
 
-TTS_UNAVAILABLE = (
-    "Podcasts aren't available right after restoring a backup. They'll be back after findajob's next restart."
-)
+TTS_UNAVAILABLE = "Podcasts aren't available right now."
 
 
 def test_the_podcast_voice_row_is_read_only_and_in_the_interview_group(env: Env) -> None:
@@ -783,6 +781,11 @@ def _break_pricing(env: Env, how: str) -> None:
         path.write_text("default:\n  input_per_mtok: 1.0\nmodels: {}\n")
     elif how == "not-utf8":
         path.write_bytes(b"\xff\xfe\x00 not utf-8")
+    elif how == "huge-int-rate":
+        path.write_text(
+            "direct_models:\n  podcast_tts:\n    name: N\n    provider: p\n    model: m\n"
+            f"    input_per_mtok: {'9' * 400}\n    output_per_mtok: 2\n"
+        )
     elif how == "safe-load-raises":
         path.write_text("a: 1\n")
         env_patch = pytest.MonkeyPatch()
@@ -796,7 +799,7 @@ def _raise_value_error(_text: str) -> object:
     raise ValueError("boom")
 
 
-@pytest.mark.parametrize("how", ["missing", "old-shape", "not-utf8", "safe-load-raises"])
+@pytest.mark.parametrize("how", ["missing", "old-shape", "not-utf8", "huge-int-rate", "safe-load-raises"])
 def test_an_unusable_pricing_file_replaces_the_model_line_and_the_page_still_renders(env: Env, how: str) -> None:
     _break_pricing(env, how)
     try:
@@ -817,6 +820,24 @@ def test_an_unusable_pricing_file_replaces_the_model_line_and_the_page_still_ren
         undo = env.state.get("undo")
         if undo is not None:
             undo.undo()
+
+
+def test_no_error_from_direct_model_can_fail_the_page(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def boom(_key: str, *, config_dir: Path | None = None) -> object:
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(settings_models, "direct_model", boom)
+    monkeypatch.setattr(settings_models, "log_event", lambda name, **kw: events.append((name, kw)))
+    resp = env.client.get("/settings/models/")
+    assert resp.status_code == 200
+    for role in SYNTHETIC_ROLES:
+        assert f'id="row-{role}"' in resp.text
+    row = _row_html(resp.text, "podcast_tts")
+    assert TTS_UNAVAILABLE in _flat(row)
+    assert "secret internal detail" not in resp.text
+    assert any(name == "tts_row_failed" and "RuntimeError" in str(kw) for name, kw in events), events
 
 
 def test_the_podcast_voice_is_not_a_choosable_role(shipped_env: Env) -> None:

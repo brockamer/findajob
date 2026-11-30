@@ -582,18 +582,15 @@ def _generate_podcast_if_configured(
             conn=conn,
         )
     except Exception as exc:  # noqa: BLE001
-        log_event(
-            "podcast_error",
-            job_id=job_id,
-            company=company,
-            title=title,
-            reason=f"{type(exc).__name__}: {exc}",
-        )
-        ntfy_send(
-            f"Podcast failed: {company} — {title}",
-            f"{type(exc).__name__}: {exc}",
-            kind="podcast_failed",
-        )
+        from findajob.llm.model_resolver import DirectModelUnavailable  # noqa: PLC0415
+        from findajob.llm.tts import PODCASTS_UNAVAILABLE_MESSAGE  # noqa: PLC0415
+
+        reason = f"{type(exc).__name__}: {exc}"
+        log_event("podcast_error", job_id=job_id, company=company, title=title, reason=reason)
+        # An unusable pricing entry is a config fault the operator cannot read in a
+        # notification: say so in one plain sentence; the log keeps the detail.
+        body = PODCASTS_UNAVAILABLE_MESSAGE if isinstance(exc, DirectModelUnavailable) else reason
+        ntfy_send(f"Podcast failed: {company} — {title}", body, kind="podcast_failed")
 
 
 def generate_podcast_for_job(

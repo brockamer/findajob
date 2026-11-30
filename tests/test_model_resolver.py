@@ -493,7 +493,7 @@ class TestDirectModel:
             b"\xff\xfe\x00bad",  # not UTF-8
             "direct_models: [unclosed\n",  # not valid YAML
             "x: !!python/object/apply:os.getcwd []\n",  # safe_load refuses it (a YAMLError)
-            "a: &a [*a]\nb: 1\n",  # a recursive alias
+            "[" * 5000,  # nested deeper than the parser can go: safe_load raises RecursionError
             "",  # empty
             "- a\n- b\n",  # not a mapping
             "default:\n  input_per_mtok: 1.0\nmodels: {}\n",  # the old shape
@@ -506,6 +506,8 @@ class TestDirectModel:
             _entry_yaml(input_per_mtok="'1'"),
             _entry_yaml(input_per_mtok="true"),
             _entry_yaml(output_per_mtok=".nan"),
+            _entry_yaml(output_per_mtok=".inf"),
+            _entry_yaml(input_per_mtok="9" * 400),  # float() raises OverflowError
             _entry_yaml(input_per_mtok="-1"),
             _entry_yaml(output_per_mtok=None),
         ],
@@ -514,7 +516,7 @@ class TestDirectModel:
             "not-utf8",
             "bad-yaml",
             "python-tag",
-            "recursive-alias",
+            "too-deeply-nested",
             "empty",
             "list",
             "old-shape",
@@ -527,12 +529,38 @@ class TestDirectModel:
             "rate-is-a-string",
             "rate-is-a-bool",
             "rate-is-nan",
+            "rate-is-inf",
+            "rate-is-a-huge-int",
             "rate-is-negative",
             "missing-rate",
         ],
     )
     def test_an_unusable_file_raises_the_dedicated_error(self, tmp_path: Path, content) -> None:
         cfg_dir = _pricing(tmp_path, content)
+        with pytest.raises(mr.DirectModelUnavailable):
+            mr.direct_model("voice", config_dir=cfg_dir)
+
+    def test_a_too_deeply_nested_file_takes_the_recursion_error_path(self, tmp_path: Path) -> None:
+        cfg_dir = _pricing(tmp_path, "[" * 5000)
+        with pytest.raises(mr.DirectModelUnavailable) as caught:
+            mr.direct_model("voice", config_dir=cfg_dir)
+        assert isinstance(caught.value.__cause__, RecursionError)
+
+    def test_a_huge_integer_rate_takes_the_overflow_path_and_is_unusable(self, tmp_path: Path) -> None:
+        assert mr._rate(10**400) is None
+        cfg_dir = _pricing(tmp_path, _entry_yaml(output_per_mtok="9" * 400))
+        with pytest.raises(mr.DirectModelUnavailable):
+            mr.direct_model("voice", config_dir=cfg_dir)
+
+    def test_any_unexpected_error_while_reading_the_entry_is_the_dedicated_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg_dir = _pricing(tmp_path, _GOOD_PRICING)
+
+        def boom(_value: object) -> float:
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(mr, "_rate", boom)
         with pytest.raises(mr.DirectModelUnavailable):
             mr.direct_model("voice", config_dir=cfg_dir)
 

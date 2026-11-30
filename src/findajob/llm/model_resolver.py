@@ -402,10 +402,19 @@ class DirectModel:
 
 
 def _rate(value: object) -> float | None:
-    """``value`` as a finite, non-negative rate, or ``None`` when it is not one (a bool is not a number here)."""
+    """``value`` as a finite, non-negative rate, or ``None`` when it is not one.
+
+    A bool is not a number here. A value ``float()`` cannot take (an integer too
+    large for a float raises ``OverflowError``) is unusable, like NaN, infinity
+    and a negative number: a price that is not a plain finite amount of money
+    must never reach a cost sum, and zero stays valid (a free model).
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    rate = float(value)
+    try:
+        rate = float(value)
+    except (OverflowError, ValueError, TypeError):
+        return None
     return rate if math.isfinite(rate) and rate >= 0 else None
 
 
@@ -415,8 +424,17 @@ def direct_model(key: str, *, config_dir: Path | None = None) -> DirectModel:
     Raises :class:`DirectModelUnavailable` when the file is missing, unreadable,
     not UTF-8, not valid YAML, of the old shape (no ``direct_models`` mapping),
     lacks ``key``, or the entry has a missing or wrongly typed field. Never
-    raises anything else.
+    raises anything else: an unexpected error is turned into the same exception.
     """
+    try:
+        return _read_direct_model(key, config_dir)
+    except DirectModelUnavailable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - callers (the Models page, a podcast run) must not see any other type
+        raise DirectModelUnavailable(f"{PRICING_FILENAME} cannot be used ({type(exc).__name__})") from exc
+
+
+def _read_direct_model(key: str, config_dir: Path | None) -> DirectModel:
     path = (config_dir if config_dir is not None else default_config_dir()) / PRICING_FILENAME
     try:
         text = path.read_text(encoding="utf-8")

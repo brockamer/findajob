@@ -43,7 +43,6 @@ from findajob.cost_rollups import UseEstimate, role_use_estimate, role_use_estim
 from findajob.db import connect
 from findajob.llm.model_resolver import (
     GROUPS,
-    DirectModelUnavailable,
     RoleInfo,
     choosable_roles,
     default_model,
@@ -57,7 +56,7 @@ from findajob.llm.model_resolver import (
     set_override,
 )
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS
-from findajob.llm.tts import PODCAST_FORMATS
+from findajob.llm.tts import PODCAST_FORMATS, PODCASTS_UNAVAILABLE_MESSAGE
 from findajob.metrics.config_changes import record_lever
 from findajob.openrouter_models import ModelInfo, ModelList, fetch_models
 
@@ -106,9 +105,7 @@ TTS_TITLE = "Podcast voices"
 TTS_SUMMARY = "Turns a podcast script into spoken audio."
 TTS_FIXED_TAG = "Fixed"
 TTS_FIXED_NOTE = "This one can't be changed."
-MSG_TTS_UNAVAILABLE = (
-    "Podcasts aren't available right after restoring a backup. They'll be back after findajob's next restart."
-)
+MSG_TTS_UNAVAILABLE = PODCASTS_UNAVAILABLE_MESSAGE
 
 _VENDOR_PREFIX = re.compile(r"^[^:]+:\s+")
 
@@ -311,7 +308,8 @@ def _build_tts_row(conn: Any, config_dir: Path, models: ModelList | None) -> Row
     operations = tuple(f"podcast_tts_{fmt}" for fmt in PODCAST_FORMATS)
     try:
         entry = direct_model(TTS_KEY, config_dir=config_dir)
-    except DirectModelUnavailable:
+    except Exception as exc:  # the row must never fail the page, whatever the file holds
+        log_event("tts_row_failed", error=f"{type(exc).__name__}: {exc}"[:300])
         entry = None
     # cost_log.model holds the bare Gemini id for these rows. The model is not on
     # OpenRouter's list, so only the history basis can price it.

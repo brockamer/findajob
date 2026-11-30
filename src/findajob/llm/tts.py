@@ -55,6 +55,11 @@ PODCAST_FORMATS: dict[PodcastFormat, str] = {
 
 DEFAULT_VOICES = ("Kore", "Puck")
 
+# The one sentence every surface shows when the TTS entry in model_pricing.yaml is
+# unusable (the Models page row, the materials page banner, the ntfy body). The
+# error type and message go to the log, never to the user.
+PODCASTS_UNAVAILABLE_MESSAGE = "Podcasts aren't available right now."
+
 # The TTS model id and its rates (input text tokens and output audio tokens) are
 # the "podcast_tts" entry of config/model_pricing.yaml; see the module docstring.
 _TTS_KEY = "podcast_tts"

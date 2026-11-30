@@ -123,9 +123,7 @@ def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
 
 # ── An unusable TTS entry in config/model_pricing.yaml (#1169) ────────────
 
-PODCASTS_UNAVAILABLE = (
-    "Podcasts aren't available right after restoring a backup. They'll be back after findajob's next restart."
-)
+PODCASTS_UNAVAILABLE = "Podcasts aren't available right now."
 
 
 @patch("findajob.interview.orchestrator.generate_podcast_for_job")
@@ -184,3 +182,60 @@ def test_an_unusable_tts_entry_stops_before_the_scriptwriter_runs(tmp_path, monk
                 podcast_format="brief",
             )
     run_role.assert_not_called()
+
+
+# ── the auto-generate path: the ntfy body for an unusable TTS entry (#1169) ──
+
+
+def _run_auto_path(exc: Exception):
+    from findajob.interview import orchestrator
+
+    events: list[tuple[str, dict]] = []
+    sent: list[tuple[tuple, dict]] = []
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch.object(orchestrator, "generate_podcast_for_job", side_effect=exc),
+        patch.object(orchestrator, "log_event", side_effect=lambda name, **kw: events.append((name, kw))),
+        patch.object(orchestrator, "ntfy_send", side_effect=lambda *a, **kw: sent.append((a, kw))),
+    ):
+        orchestrator._generate_podcast_if_configured(
+            prep_folder="/x",
+            company="Acme",
+            title="Sr Ops",
+            job_id="jid",
+            jd_text="",
+            briefing="",
+            resume="",
+            cover="",
+            critique="",
+            interview_prep="",
+            cached_prefix="",
+            conn=None,
+        )
+    return events, sent
+
+
+def test_auto_path_ntfy_for_an_unusable_tts_entry_is_the_approved_sentence_only():
+    from findajob.llm.model_resolver import DirectModelUnavailable
+
+    internal = "model_pricing.yaml has no direct_models mapping"
+    events, sent = _run_auto_path(DirectModelUnavailable(internal))
+    assert len(sent) == 1
+    (title, body), kw = sent[0]
+    assert body == PODCASTS_UNAVAILABLE
+    assert title == "Podcast failed: Acme — Sr Ops"
+    assert kw == {"kind": "podcast_failed"}
+    assert internal not in title + body
+    assert "DirectModelUnavailable" not in title + body
+    # the type and message go to the log
+    logged = [kw for name, kw in events if name == "podcast_error"]
+    assert len(logged) == 1
+    assert "DirectModelUnavailable" in logged[0]["reason"] and internal in logged[0]["reason"]
+
+
+def test_auto_path_ntfy_for_any_other_failure_keeps_todays_text():
+    events, sent = _run_auto_path(RuntimeError("boom"))
+    (title, body), kw = sent[0]
+    assert title == "Podcast failed: Acme — Sr Ops"
+    assert body == "RuntimeError: boom"
+    assert kw == {"kind": "podcast_failed"}
