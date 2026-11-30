@@ -26,7 +26,7 @@
   <div
     x-data="{
       rows: JSON.parse(document.getElementById('initial-rows').textContent),
-      addRow() { this.rows.push({ text: '', title_signal: false }); },
+      addRow() { this.rows.push({ text: '', title_signal: false, answer: '' }); },
       removeRow(i) { this.rows.splice(i, 1); }
     }"
   >
@@ -41,6 +41,7 @@
 
       {# Editable rows #}
       <template x-for="(row, i) in rows" :key="i">
+        <div class="pb-2">
         <div class="flex items-center gap-3">
           <input
             type="text"
@@ -68,6 +69,34 @@
           >
             &times;
           </button>
+        </div>
+
+        {# What each reason means for what findajob learns (#1337). Copy rules:
+           tests/test_settings_reject_reasons.py. #}
+        <!-- answer-question -->
+        <div class="mt-1 ml-1">
+          <p class="text-sm text-slate-700"
+             x-text="'When you pick &quot;' + row.text + '&quot;, what are you saying no to?'"></p>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-sm text-slate-700">
+            <label class="flex items-center gap-1.5">
+              <input type="radio" :name="'answer_' + i" value="role" x-model="row.answer"
+                     class="border-slate-400 text-slate-700 focus:ring-slate-500" />
+              The kind of job
+            </label>
+            <label class="flex items-center gap-1.5">
+              <input type="radio" :name="'answer_' + i" value="company" x-model="row.answer"
+                     class="border-slate-400 text-slate-700 focus:ring-slate-500" />
+              The company
+            </label>
+            <label class="flex items-center gap-1.5">
+              <input type="radio" :name="'answer_' + i" value="none" x-model="row.answer"
+                     class="border-slate-400 text-slate-700 focus:ring-slate-500" />
+              Just this posting
+            </label>
+          </div>
+          <p x-show="!row.answer" class="text-xs text-amber-700 mt-1">Answer this so findajob knows what to learn from it.</p>
+        </div>
+        <!-- /answer-question -->
         </div>
       </template>
 

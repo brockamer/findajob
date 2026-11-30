@@ -14,7 +14,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from findajob.config_loader import ConfigError, load_reject_reasons, save_reject_reasons
+from findajob.config_loader import (
+    _DEFAULT_SCORER_SCOPE,
+    SCORER_SCOPES,
+    ConfigError,
+    _explicit_scorer_scope,
+    load_reject_reasons,
+    save_reject_reasons,
+)
 
 router = APIRouter(prefix="/settings/reject-reasons", tags=["settings"])
 
@@ -23,7 +30,20 @@ router = APIRouter(prefix="/settings/reject-reasons", tags=["settings"])
 def get_reject_reasons_editor(request: Request) -> HTMLResponse:
     """Render the reject-reasons editor with current values."""
     reasons, title_signal = load_reject_reasons()
-    rows = [{"text": r, "title_signal": r in title_signal} for r in reasons]
+    try:
+        explicit = _explicit_scorer_scope()
+    except ConfigError:
+        # A malformed answers block must not hide the page: show the shipped
+        # answers only. Saving writes the answers shown, which repairs the file.
+        explicit = {}
+    rows = [
+        {
+            "text": r,
+            "title_signal": r in title_signal,
+            "answer": explicit.get(r, _DEFAULT_SCORER_SCOPE.get(r, "")),
+        }
+        for r in reasons
+    ]
 
     templates = request.app.state.templates
     return templates.TemplateResponse(
@@ -48,6 +68,7 @@ async def post_reject_reasons_editor(request: Request) -> HTMLResponse:
 
     reasons: list[str] = []
     title_signal: set[str] = set()
+    answers: dict[str, str] = {}
     for i in range(row_count):
         raw = form.get(f"reason_{i}", "")
         if not isinstance(raw, str):
@@ -58,9 +79,14 @@ async def post_reject_reasons_editor(request: Request) -> HTMLResponse:
         reasons.append(text)
         if form.get(f"title_signal_{i}"):
             title_signal.add(text)
+        answer = form.get(f"answer_{i}", "")
+        if isinstance(answer, str) and answer in SCORER_SCOPES:
+            answers[text] = answer
 
     try:
-        save_reject_reasons(tuple(reasons), frozenset(title_signal))
+        # Always an explicit mapping, possibly empty: a save with one is the
+        # path that rewrites a malformed answers block (#1337).
+        save_reject_reasons(tuple(reasons), frozenset(title_signal), scorer_scope=answers)
     except ConfigError as e:
         return _render_save_result(request, "error", str(e))
 

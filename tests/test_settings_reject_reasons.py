@@ -6,10 +6,13 @@ presence checked via the stub/full template), and Task 8 (POST validate+save).
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from findajob import config_loader
@@ -167,3 +170,149 @@ def test_initial_rows_in_script_block_not_inline_x_data(client: TestClient) -> N
     assert match, "x-data attribute not found"
     x_data_value = match.group(1)
     assert "[{" not in x_data_value, f"x-data must not contain inline JSON array. Got: {x_data_value!r}"
+
+
+# ── What each reason means for what findajob learns (#1337) ──────────────────
+
+_LEARNING_BANNED = (
+    re.compile(r"(?<![\w])[+\-−]\d"),
+    re.compile(r"\d\.\d"),
+    re.compile(r"/10"),
+    re.compile(r"shadow|would-score|would score|loop|evidence|scope", re.IGNORECASE),
+)
+_UNANSWERED_LINE = "Answer this so findajob knows what to learn from it."
+
+
+def _question_block(html: str) -> str:
+    """The text between the markers with class attributes removed (shared CSS uses ``shadow-sm``)."""
+    match = re.search(r"<!-- answer-question -->(.*?)<!-- /answer-question -->", html, re.DOTALL)
+    assert match, "answer-question markers not found"
+    return re.sub(r'\sclass="[^"]*"', "", match.group(1))
+
+
+def _initial_rows(html: str) -> list[dict]:
+    match = re.search(r'<script id="initial-rows" type="application/json">(.*?)</script>', html, re.DOTALL)
+    assert match
+    return json.loads(match.group(1))
+
+
+@pytest.fixture
+def custom_reason_yaml(yaml_path: Path) -> Path:
+    yaml_path.write_text("reasons:\n  - Skills Mismatch\n  - Geography\n  - Wrong Domain\n")
+    return yaml_path
+
+
+def test_get_asks_what_you_are_saying_no_to(client: TestClient) -> None:
+    resp = client.get("/settings/reject-reasons/")
+    assert resp.status_code == 200
+    block = _question_block(resp.text)
+    print("SETTINGS QUESTION BLOCK:", re.sub(r"\s+", " ", block))
+    assert "what are you saying no to?" in block
+    for label in ("The kind of job", "The company", "Just this posting"):
+        assert label in block
+    for value in ("role", "company", "none"):
+        assert f'value="{value}"' in block
+    assert ":name=\"'answer_' + i\"" in block
+    for pattern in _LEARNING_BANNED:
+        assert not pattern.search(block), f"copy rule {pattern.pattern!r} broken in the question block"
+    assert "scope" not in resp.text.lower()
+    assert "ignores" not in resp.text.lower()
+
+
+def test_get_rows_carry_the_answer(client: TestClient, custom_reason_yaml: Path) -> None:
+    resp = client.get("/settings/reject-reasons/")
+    rows = {r["text"]: r for r in _initial_rows(resp.text)}
+    assert rows["Skills Mismatch"]["answer"] == "role"
+    assert rows["Geography"]["answer"] == "none"
+    assert rows["Wrong Domain"]["answer"] == ""
+    assert '"answer": "role"' in resp.text or '"answer":"role"' in resp.text
+
+
+def test_get_explicit_entry_wins_over_default(client: TestClient, yaml_path: Path) -> None:
+    yaml_path.write_text(
+        "reasons:\n  - Skills Mismatch\n  - Wrong Domain\n"
+        "scorer_scope:\n  Skills Mismatch: company\n  Wrong Domain: role\n"
+    )
+    rows = {r["text"]: r for r in _initial_rows(client.get("/settings/reject-reasons/").text)}
+    assert rows["Skills Mismatch"]["answer"] == "company"
+    assert rows["Wrong Domain"]["answer"] == "role"
+
+
+def test_unanswered_line_shows_only_for_unanswered_reasons(client: TestClient, custom_reason_yaml: Path) -> None:
+    """The line is one element bound to 'no answer yet', and only the custom reason has none."""
+    resp = client.get("/settings/reject-reasons/")
+    block = _question_block(resp.text)
+    assert block.count(_UNANSWERED_LINE) == 1
+    line_element = re.search(r"<p[^>]*>\s*" + re.escape(_UNANSWERED_LINE), block)
+    assert line_element and 'x-show="!row.answer"' in line_element.group(0)
+    unanswered = [r["text"] for r in _initial_rows(resp.text) if not r["answer"]]
+    assert unanswered == ["Wrong Domain"]
+    assert resp.text.count(_UNANSWERED_LINE) == 1  # only inside the markers
+
+
+def test_add_row_starts_unanswered(client: TestClient) -> None:
+    assert "answer: ''" in client.get("/settings/reject-reasons/").text
+
+
+def test_get_survives_a_malformed_scorer_scope(client: TestClient, yaml_path: Path) -> None:
+    yaml_path.write_text("reasons:\n  - Skills Mismatch\n  - Wrong Domain\nscorer_scope: nonsense\n")
+    resp = client.get("/settings/reject-reasons/")
+    assert resp.status_code == 200
+    rows = {r["text"]: r for r in _initial_rows(resp.text)}
+    assert rows["Skills Mismatch"]["answer"] == "role"
+    assert rows["Wrong Domain"]["answer"] == ""
+
+
+def test_post_writes_the_answers(client: TestClient, yaml_path: Path) -> None:
+    resp = client.post(
+        "/settings/reject-reasons/",
+        data={
+            "row_count": "3",
+            "reason_0": "Skills Mismatch",
+            "answer_0": "company",
+            "reason_1": "Geography",
+            "answer_1": "none",
+            "reason_2": "Wrong Domain",
+            # no answer_2: the reason stays out of the answers
+        },
+    )
+    assert resp.status_code == 200
+    assert "Saved" in resp.text
+    saved = yaml.safe_load(yaml_path.read_text())
+    assert saved["scorer_scope"] == {"Skills Mismatch": "company", "Geography": "none"}
+    assert "Wrong Domain" not in saved["scorer_scope"]
+
+
+def test_post_ignores_unknown_answer_values(client: TestClient, yaml_path: Path) -> None:
+    resp = client.post(
+        "/settings/reject-reasons/",
+        data={
+            "row_count": "2",
+            "reason_0": "Skills Mismatch",
+            "answer_0": "everything",
+            "reason_1": "Geography",
+            "answer_1": "role",
+        },
+    )
+    assert resp.status_code == 200
+    assert "Saved" in resp.text
+    assert yaml.safe_load(yaml_path.read_text())["scorer_scope"] == {"Geography": "role"}
+
+
+def test_post_with_no_answers_still_passes_an_explicit_mapping(
+    client: TestClient, yaml_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Always an explicit mapping (possibly empty), never None: that is what repairs a bad block."""
+    seen: dict = {}
+    real = config_loader.save_reject_reasons
+
+    def spy(reasons, title_signal, scorer_scope=None):
+        seen["scorer_scope"] = scorer_scope
+        return real(reasons, title_signal, scorer_scope)
+
+    monkeypatch.setattr("findajob.web.routes.settings_reject_reasons.save_reject_reasons", spy)
+    yaml_path.write_text("reasons:\n  - Wrong Domain\nscorer_scope: nonsense\n")
+    resp = client.post("/settings/reject-reasons/", data={"row_count": "1", "reason_0": "Wrong Domain"})
+    assert "Saved" in resp.text
+    assert seen["scorer_scope"] == {}
+    assert "scorer_scope" not in yaml.safe_load(yaml_path.read_text())

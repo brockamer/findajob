@@ -13,6 +13,7 @@ namespace (which is where the `from .ntfy import send` reference lives).
 from __future__ import annotations
 
 import inspect
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -63,7 +64,21 @@ def fixtured_db(tmp_path, monkeypatch):
             apply_flag INTEGER DEFAULT 0,
             dupe_of TEXT DEFAULT '',
             prep_folder_path TEXT,
-            synthetic INTEGER NOT NULL DEFAULT 0
+            synthetic INTEGER NOT NULL DEFAULT 0,
+            score_status TEXT,
+            scored_by TEXT,
+            llm_relevance_score INTEGER,
+            shadow_adjustment INTEGER NOT NULL DEFAULT 0,
+            shadow_evidence TEXT
+        );
+        CREATE TABLE audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL,
+            field_changed TEXT NOT NULL,
+            old_value TEXT,
+            new_value TEXT,
+            changed_at TEXT DEFAULT (datetime('now')),
+            changed_by TEXT DEFAULT 'system'
         );
         CREATE TABLE feedback_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -172,6 +187,155 @@ def _seed_rejects(db, *, real=0, synthetic=0, orphan=0):
         conn.execute("INSERT INTO feedback_log (job_id, reason) VALUES (?, 'too senior')", (f"gone{i}",))
     conn.commit()
     conn.close()
+
+
+_LEARNING_OPENING = "findajob is learning from the jobs you turn down."
+
+# The copy rules for text a user reads (#1337): no signed numbers, decimals,
+# "/10", or technical words. Plain job counts are allowed.
+_COPY_BANNED = (
+    re.compile(r"(?<![\w])[+\-\u2212]\d"),
+    re.compile(r"\d\.\d"),
+    re.compile(r"/10"),
+    re.compile(r"shadow|would-score|would score|loop|evidence|scope", re.IGNORECASE),
+)
+
+
+def _assert_copy_rules(text: str) -> None:
+    for pattern in _COPY_BANNED:
+        assert not pattern.search(text), f"copy rule {pattern.pattern!r} broken in {text!r}"
+
+
+def _seed_would_lower(db, *, job_id="wl0", n=1, reasons=("Skills Mismatch",), status="would_lower"):
+    """Seed one eligible scored job with stored evidence naming reject neighbours."""
+    evidence = {
+        "v": 1,
+        "mode": "shadow",
+        "status": status,
+        "role": {"n": n},
+        "company": {"n": 0},
+        "neighbors": [
+            {"title": "Grant Writer", "company": "Riverbend Clinic", "reason": r, "kind": "reject", "age_days": 3}
+            for r in reasons
+        ],
+    }
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO jobs (id, title, company, stage, score_status, scored_by, llm_relevance_score, shadow_evidence) "
+        "VALUES (?, 'Grant Writer', 'Northwind Analytics', 'scored', 'scored', 'llm', 8, ?)",
+        (job_id, json.dumps(evidence)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_feedback_review_adds_learning_sentence(fixtured_db, monkeypatch):
+    """One lowered job this week adds the plain-language learning sentence (#1337)."""
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, real=15)
+    _seed_would_lower(db)
+
+    feedback_review.cmd_feedback_review()
+    body = sent[0]["body"]
+    assert _LEARNING_OPENING in body
+    assert '"Skills Mismatch"' in body
+    assert "It isn't acting on this yet." in body
+    assert "ranked 1 new job lower because it looks like ones you passed on" in body
+    _assert_no_jargon(body, "feedback-review")
+    sentence = body[body.index(_LEARNING_OPENING) :].splitlines()[0]
+    print("WEEKLY SENTENCE:", sentence)
+    _assert_copy_rules(sentence)
+
+
+def test_feedback_review_learning_sentence_plural(fixtured_db, monkeypatch):
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, real=15)
+    _seed_would_lower(db, job_id="wl0")
+    _seed_would_lower(db, job_id="wl1")
+
+    feedback_review.cmd_feedback_review()
+    sentence = sent[0]["body"][sent[0]["body"].index(_LEARNING_OPENING) :].splitlines()[0]
+    print("WEEKLY SENTENCE (plural):", sentence)
+    assert "ranked 2 new jobs lower because they look like ones you passed on" in sentence
+    _assert_copy_rules(sentence)
+
+
+def test_feedback_review_no_learning_sentence_without_would_lower(fixtured_db, monkeypatch):
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, real=15)
+    _seed_would_lower(db, status="below_threshold")
+
+    feedback_review.cmd_feedback_review()
+    assert sent
+    assert _LEARNING_OPENING not in sent[0]["body"]
+
+
+def test_feedback_review_no_learning_sentence_when_off(fixtured_db, monkeypatch):
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, real=15)
+    _seed_would_lower(db)
+
+    feedback_review.cmd_feedback_review()
+    assert sent
+    assert _LEARNING_OPENING not in sent[0]["body"]
+
+
+def test_feedback_review_learning_sentence_not_sent_below_threshold(fixtured_db, monkeypatch):
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, real=5)
+    _seed_would_lower(db)
+
+    feedback_review.cmd_feedback_review()
+    assert not sent
+
+
+def test_feedback_review_survives_a_database_without_the_learning_columns(tmp_path, monkeypatch):
+    """A database that lacks the shadow columns must not stop the push (#1337)."""
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE jobs (id TEXT PRIMARY KEY, title TEXT, synthetic INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE feedback_log (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, reason TEXT);
+        """
+    )
+    for i in range(12):
+        conn.execute("INSERT INTO jobs (id, title) VALUES (?, 'Grant Writer')", (f"o{i}",))
+        conn.execute("INSERT INTO feedback_log (job_id, reason) VALUES (?, 'too senior')", (f"o{i}",))
+    conn.commit()
+    conn.close()
+
+    from findajob.notifications import feedback_review, ntfy
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(ntfy, "DB_PATH", str(db))
+    monkeypatch.setattr(feedback_review, "DB_PATH", str(db))
+    sent: list[dict] = []
+    monkeypatch.setattr(feedback_review, "send", lambda title, body, **kw: sent.append({"body": body}))
+
+    feedback_review.cmd_feedback_review()
+    assert sent, "the push must still go out"
+    assert _LEARNING_OPENING not in sent[0]["body"]
 
 
 def test_feedback_review_count_skips_synthetic_and_orphan_rows(fixtured_db, monkeypatch):
