@@ -122,7 +122,7 @@ def active_pause(now: datetime | None = None, *, base: Path | str | None = None)
     except FileNotFoundError:
         _reported_unreadable.discard(key)
         return None
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         _report_unreadable(key)
         return None
     try:
@@ -133,7 +133,7 @@ def active_pause(now: datetime | None = None, *, base: Path | str | None = None)
         role = data.get("role")
         if not isinstance(role, str):
             raise ValueError("pause file has no role")
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError):
         _report_unreadable(key)
         return None
     _reported_unreadable.discard(key)

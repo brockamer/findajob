@@ -99,11 +99,23 @@ def test_default_base_is_paths_base(tmp_path, monkeypatch):
     assert free_mode.active_pause() is None
 
 
-@pytest.mark.parametrize("content", ["not json{", "[]", '{"resume_at": "garbage"}', '{"role": "x"}', ""])
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"not json{",
+        b"[]",
+        b'{"resume_at": "garbage"}',
+        b'{"role": "x"}',
+        b"",
+        b"\xff\xfe\x80 not utf-8",
+        b'{"resume_at": "9999-12-31T23:59:59-01:00", "role": "x"}',
+    ],
+    ids=["not-json", "not-object", "bad-resume", "no-resume", "empty", "non-utf8", "overflow-resume"],
+)
 def test_corrupt_file_reads_as_no_pause(tmp_path, events, content):
     path = tmp_path / "data" / "free_mode_pause.json"
     path.parent.mkdir(parents=True)
-    path.write_text(content)
+    path.write_bytes(content)
     assert free_mode.active_pause(base=tmp_path) is None
     assert [e[0] for e in events] == ["free_mode_pause_unreadable"]
 
