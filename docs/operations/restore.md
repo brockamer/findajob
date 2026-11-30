@@ -35,8 +35,8 @@ A backup holds the shipped config of the version that made it (`config/roles/`,
 swaps the state in, it copies the running image's shipped config over
 `config/`, as the container does at every start, so the restored instance runs
 this version's role prompts and rates at once rather than after the next
-restart. Files the image does not ship (your choices, filters, `gmail.json`)
-are left as the backup had them. If that copy fails, the restore rolls back.
+restart. Files the image does not ship (your choices, filters) are left as the
+backup had them. If that copy fails, the restore rolls back.
 
 Restoring a backup from an older version brings its database up to the current
 schema. The restore fails and rolls back, leaving the instance as it was, if the
