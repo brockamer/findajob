@@ -45,6 +45,7 @@ word, never the key.
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
@@ -196,12 +197,22 @@ def _log_failure(event: str, **fields: object) -> None:
         pass
 
 
+def _is_sendable_key(api_key: str) -> bool:
+    """True for a non-empty key of printable ASCII only (no space, CR, LF, non-Latin-1)."""
+    return bool(api_key) and all("!" <= ch <= "~" for ch in api_key)
+
+
 def _get_data(url: str, api_key: str, event: str) -> tuple[dict[str, object] | None, int | None]:
     """GET ``url`` with the key; return ``(data dict, None)`` or ``(None, http_status_or_None)``.
 
     Every failure is logged under ``event`` with a ``reason`` (and ``status``
     for an HTTP error). The key is never logged.
     """
+    if not _is_sendable_key(api_key):
+        # Refuse, never strip: a pasted newline or smart quote would otherwise
+        # make http.client raise with the whole key in the message.
+        _log_failure(event, reason="invalid_key_chars")
+        return None, None
     req = urllib.request.Request(  # noqa: S310 — fixed https URL
         url,
         headers={"Authorization": f"Bearer {api_key}"},
@@ -212,7 +223,9 @@ def _get_data(url: str, api_key: str, event: str) -> tuple[dict[str, object] | N
     except urllib.error.HTTPError as exc:
         _log_failure(event, reason="http_error", status=exc.code)
         return None, exc.code
-    except (urllib.error.URLError, TimeoutError, OSError):
+    # Log the reason word only, never str(exc): ValueError / HTTPException
+    # messages can embed the Authorization header.
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError):
         _log_failure(event, reason="network")
         return None, None
     try:
@@ -235,8 +248,6 @@ def _as_int(value: object) -> int | None:
 
 def check_key(api_key: str) -> KeyCheck:
     """Ask ``GET /api/v1/key`` about ``api_key``. Never raises."""
-    if not api_key.strip():
-        return KeyCheck(status="unknown", info=None)
     data, http_status = _get_data(KEY_URL, api_key, "openrouter_key_check_failed")
     if http_status == 401:
         return KeyCheck(status="rejected", info=None)
@@ -259,8 +270,6 @@ def fetch_credit_balance(api_key: str) -> float | None:
     None for every failure, including the 403 an ordinary (non-management)
     key gets. Never raises.
     """
-    if not api_key.strip():
-        return None
     data, _ = _get_data(CREDITS_URL, api_key, "openrouter_credits_fetch_failed")
     if data is None:
         return None

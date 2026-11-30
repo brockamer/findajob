@@ -9,6 +9,7 @@ Mocks ``urllib.request.urlopen`` at the module under test — no real network.
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 from unittest.mock import patch
@@ -157,6 +158,48 @@ def test_a_failing_log_write_does_not_break_check_key():
     with patch(URLOPEN, side_effect=_http_error(500)), patch(LOG_EVENT, side_effect=OSError("disk full")):
         assert check_key(KEY) == KeyCheck(status="unknown", info=None)
         assert fetch_credit_balance(KEY) is None
+
+
+class _TruncatedResp(_FakeResp):
+    def read(self):
+        raise http.client.IncompleteRead(b"{", 100)
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    ["sk-or-v1-abc\n", "sk-or-v1-abc\r\nX-Evil: 1", "sk-or-v1-\u2019abc", "sk-or-v1-caf\u00e9", "sk or", "\tkey"],
+)
+def test_key_with_unsendable_characters_is_refused_before_any_request(bad_key):
+    with patch(URLOPEN) as urlopen, patch(LOG_EVENT) as log:
+        assert check_key(bad_key) == KeyCheck(status="unknown", info=None)
+        assert fetch_credit_balance(bad_key) is None
+        assert has_no_credit(bad_key, None) is None
+    urlopen.assert_not_called()
+    assert bad_key not in repr(log.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        ValueError(f"Invalid header value b'Bearer {KEY}\\n'"),
+        http.client.HTTPException(KEY),
+        UnicodeEncodeError("latin-1", KEY, 0, 1, KEY),
+    ],
+)
+def test_header_and_http_client_exceptions_do_not_escape(side_effect):
+    with patch(URLOPEN, side_effect=side_effect), patch(LOG_EVENT) as log:
+        assert check_key(KEY) == KeyCheck(status="unknown", info=None)
+        assert fetch_credit_balance(KEY) is None
+    assert log.called
+    assert KEY not in repr(log.call_args_list)
+
+
+def test_truncated_body_is_unknown_and_logged_without_key():
+    with patch(URLOPEN, return_value=_TruncatedResp(b"")), patch(LOG_EVENT) as log:
+        assert check_key(KEY) == KeyCheck(status="unknown", info=None)
+        assert fetch_credit_balance(KEY) is None
+    assert log.called
+    assert KEY not in repr(log.call_args_list)
 
 
 # --- fetch_credit_balance --------------------------------------------------
