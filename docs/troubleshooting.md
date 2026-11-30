@@ -72,7 +72,11 @@ docker compose exec scheduler python3 -c "from findajob.llm.openrouter import co
 
 **HTTP 401 / 402 / no balance?** Either the OpenRouter API key is missing/expired or the account has no balance. Check `data/.env` for `OPENROUTER_API_KEY=`.
 
-**Response works but jobs score null?** Health check will report `INFO: N jobs scored None`. Common cause: LLM timeout — the scoring loop falls back to `None` when the LLM errors. Retry by rerunning triage.
+**Response works but jobs score null?** The job lands in `manual_review` with no score, and the health check reports `WARN: N null-score jobs in manual_review`. Each failed scoring call logs one of two events in `pipeline.jsonl`: `score_error` (with `reason` `null_score` when the model returned no score, `empty_output` for an empty reply, or the OpenRouter error kind such as `network` or `rate_limit`; an unexpected error carries `error` instead), or `score_validation_failed` when the reply did not match the scoring schema. Triage retries recent null-score jobs at the end of each run, so rerunning triage is the fix once the cause is gone.
+
+```bash
+jq -c 'select(.event == "score_error" or .event == "score_validation_failed")' state/logs/pipeline.jsonl | tail -5
+```
 
 **Score 5 for jobs without a JD is normal** — Stage 2 of the prefilter deterministically scores 5 when no JD is present, because there's nothing for the LLM to score. Not a bug.
 
@@ -92,7 +96,7 @@ jq -c 'select(.event == "watchdog_run")' state/logs/pipeline.jsonl | tail -5
 jq -c 'select(.event | test("prep"))' state/logs/pipeline.jsonl | tail -10
 ```
 
-Common causes: Anthropic API rate limit, Perplexity rate limit, pandoc conversion failure on the `.docx` step. Pandoc / `find_contacts.py` subprocess failures roll the stage back to `scored` immediately and emit `prep_subprocess_failed` (#495); the prep folder is preserved with a `.failed_subprocess` sentinel containing the cmd, returncode, and stderr tail for inspection.
+Common causes: an OpenRouter error (rate limit, no balance, a model outage) or a pandoc conversion failure on the `.docx` step. Every prep model call goes through OpenRouter. A pandoc failure in Phase A rolls the stage back to `scored` immediately and emits `prep_subprocess_failed`; the prep folder is preserved with a `.failed_subprocess` sentinel containing the command, return code and stderr tail for inspection. A pandoc or `find_contacts.py` failure in Phase B emits `prep_phase_b_failed` and returns the job to `briefing_ready`.
 
 ### "A job shows 'Briefing ready (N days)' but is back in the scored list"
 
@@ -120,7 +124,7 @@ Gmail uses IMAP with a Google app password (configured at `/config/gmail/`). Ing
 jq -c 'select(.event | test("gmail"))' state/logs/pipeline.jsonl | tail -5
 ```
 
-Look for `gmail_fetched` dropping to zero or error events. Fix it by generating a new Google app password and re-saving it at `/config/gmail/` — see [`getting-started/gmail.md`](getting-started/gmail.md) for the 2FA + app-password procedure.
+Each fetch logs `gmail_messages_found` with a `count`; a count of zero over several days, or `gmail_auth_failed`, `gmail_connection_error` or `gmail_parse_error` events, point at the problem (`gmail_skipped` means Gmail is not configured). Fix a login failure by generating a new Google app password and re-saving it at `/config/gmail/` — see [`getting-started/gmail.md`](getting-started/gmail.md) for the 2FA + app-password procedure.
 
 ### "Onboarding finalize fails with 402 PaymentRequired"
 
@@ -157,20 +161,26 @@ Typical failures on first boot:
 
 | Alert | What triggered it | Typical fix |
 |---|---|---|
-| **ERROR: triage was terminated (SIGTERM)** | Nightly triage was killed mid-run, usually by supercronic timeout | Investigate the job taking too long; raise the container-level timeout |
+| **ERROR: triage was terminated (SIGTERM)** | A `pipeline_terminated` event: the nightly triage run was stopped, usually by the `timeout` wrapper in the schedule (`FINDAJOB_TRIAGE_TIMEOUT`, default 7200 seconds) | Find out what made the run slow; raise `FINDAJOB_TRIAGE_TIMEOUT` in the stack `.env` and run `docker compose up -d` |
 | **WARN: pipeline_complete not seen in last 25h** | Triage didn't complete overnight | Check scheduler logs; verify supercronic is running |
 | **WARN: watchdog_run not seen in last 25h** | The 10-min watchdog cron never fired | Same as above |
-| **ERRORS: N error events in log** | Any event with `error` / `exception` / `failed` fired | Read the alert for the first three; grep `pipeline.jsonl` for more |
-| **INFO: N jobs scored None (likely LLM timeout)** | Scoring LLM errored mid-batch | Usually transient; re-triage if it persists |
-| **WARN: N source(s) returned 0 jobs despite producing jobs in last 7d** | A feed silently broke | Check the named source — API key, quota, config file |
-| **WARN: N feed URL(s) 404'd last triage: `ats/slug`, …** | One or more ATS feed-URL slugs returned 404 — the company took down its careers board or the slug is stale. Unlike the row above, the source keeps producing jobs from its *other* slugs, so only that one company silently drops out of the funnel | Correct or remove the named slug(s) in `config/feed_urls.txt` (edit via `/config/`); re-confirm with **Verify feed URLs** at `/settings/feed-urls/` |
-| **WARN: low memory — N MB available** | Container is memory-starved | Increase host RAM, or reduce parallelism in config |
-| **WARN: high swap usage — N/M MB used** | Swap over 50% utilized | Same — investigate memory pressure |
-| **WARN: N null-score jobs in manual_review (scorer failure — check OpenRouter / pipeline.jsonl)** | Jobs were shunted to review because scoring returned null | Smoke-test the OpenRouter wrapper (above); inspect `pipeline.jsonl` for `score_failed` events |
-| **WARN: N real-flag jobs in manual_review backlog** | Queue growing past threshold | Triage the Review tab; tune profile if scorer is flagging too much |
-| **WARN: N target-company jobs scored 3–6 in last N days (potential mis-scores)** | Scorer rated Tier 1 company jobs low | Review each; if you disagree, add to profile's Tier 1 list and rescore |
-| **WARN: N prefilter rule(s) hard-reject a phrase your Target Role asks for: `category: pattern`, …** | A `hard_rejects` rule in `prefilter_rules.yaml` matches a phrase in the profile's Target Role(s) section, so a job with that phrase in its title scores 1 before the LLM ever runs — no `context_suppressors` pattern covers the match | Edit or remove the named rule at `/config/`, or reword the Target Role section if the rule should stay |
-| **WARN: prefilter_rules.yaml unreadable — target-role overlap check skipped** | `prefilter_rules.yaml` itself is malformed (bad YAML, wrong shape) — the same break that keeps the live prefilter from loading, so the target-role overlap check above can't run either | Fix `prefilter_rules.yaml` at `/config/` (bad YAML syntax or a `hard_rejects`/`context_suppressors` entry not shaped as expected) |
+| **ERRORS: N error events in log** | An event in the last 25 hours has `error` in its name or an `error`, `exception` or `failed` field | Read the first three in the alert; grep `pipeline.jsonl` for more |
+| **WARN: N source(s) returned 0 jobs across all runs in the last 25h despite producing jobs in the last 7d** | A feed silently broke | Check the named source: API key, quota, config file |
+| **WARN: N feed URL(s) 404'd last triage: `ats/slug`, …** | One or more ATS feed-URL slugs returned 404: the company took down its careers board or the slug is stale. Unlike the row above, the source keeps producing jobs from its *other* slugs, so only that one company silently drops out of the funnel | Correct or remove the named slug(s) in `config/feed_urls.txt` (edit via `/config/`); re-confirm with **Verify feed URLs** at `/settings/feed-urls/` |
+| **WARN: N prefilter rule(s) hard-reject a phrase your Target Role asks for: `category: pattern`, …** | A `hard_rejects` rule in `prefilter_rules.yaml` matches a phrase in the profile's Target Role(s) section, so a job with that phrase in its title scores 1 before the LLM ever runs, and no `context_suppressors` pattern covers the match | Edit or remove the named rule at `/config/`, or reword the Target Role section if the rule should stay |
+| **WARN: prefilter_rules.yaml unreadable — target-role overlap check skipped** | `prefilter_rules.yaml` itself is malformed (bad YAML, wrong shape). That is the same break that keeps the live prefilter from loading, so the overlap check above can't run either | Fix `prefilter_rules.yaml` at `/config/` |
+| **WARN: low memory — N MB available of M MB** | Container is memory-starved | Increase host RAM, or reduce parallelism in config |
+| **WARN: high swap usage — N/M MB used** | Swap over 50% utilized | Same: investigate memory pressure |
+| **WARN: N null-score jobs in manual_review (scorer failure — check OpenRouter / pipeline.jsonl)** | Jobs were shunted to review because scoring returned null | Smoke-test the OpenRouter wrapper (above); inspect `score_error` events in `pipeline.jsonl` |
+| **WARN: N real-flag jobs in manual_review backlog (threshold: 100)** | Queue growing past threshold | Triage the Review tab; tune profile if scorer is flagging too much |
+| **REVIEW: N target-company job(s) scored 3-6 in last 7d:** | Scorer rated jobs from a company in the Tier 1 section of `config/target_companies.md` low (still in `scored` or `manual_review`) | Review each; if you disagree with the score, rescore it |
+| **WARN: N duplicate company folder set(s):** | Several folders in `companies/` share the same company, title and date prefix | Keep the folder the job's `prep_folder_path` points to; the extra copies are leftovers |
+| **WARN: N folder(s) in companies/ with no matching DB record:** | A top-level folder in `companies/` that no job's `prep_folder_path` points to | Inspect the named folders. The watchdog moves old orphans to `companies/.stale/` |
+| **WARN: N job(s) stuck in prep_in_progress >1h:** | A prep run stopped without resetting its job | The watchdog rolls it back; see "Prep is stuck" above |
+| **WARN: N job(s) have prep_folder_path pointing to missing dir:** | A job's recorded prep folder no longer exists on disk | Restore the folder from a backup if you need its contents |
+| **WARN: N job(s) with stage/folder location mismatch** | A job in `applied`, `not_selected`, `waitlisted` or `rejected` whose folder is not in the matching `_applied/`, `_waitlisted/` or `_rejected/` directory | Move the folder to match the stage |
+
+The alert strings above are the ones `src/findajob/notifications/health_check.py` emits; that file is the authoritative list.
 
 ---
 

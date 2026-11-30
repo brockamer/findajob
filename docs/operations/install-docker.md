@@ -429,7 +429,7 @@ You do not need to update on every release: a stable stack can skip versions and
 
 ### Automatic updates with Watchtower
 
-If your compose stack runs Watchtower and it watches the `findajob` service, a new release is pulled and the container recreated within an hour of each release, with no action from you. Watchtower is watching the service when the scheduler service does **not** carry this label:
+If your compose stack runs Watchtower and it watches the `scheduler` service, a new release is pulled and the container recreated at Watchtower's next poll after the release, with no action from you. Watchtower polls every 24 hours unless you set `--interval` (or `WATCHTOWER_POLL_INTERVAL`), in seconds. Watchtower is watching the service when the scheduler service does **not** carry this label:
 
     com.centurylinklabs.watchtower.enable: "false"
 

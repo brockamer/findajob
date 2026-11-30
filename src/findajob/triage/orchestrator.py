@@ -96,14 +96,19 @@ def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, s
 
 
 # ── Signal handler: log a termination event before exiting ───────────────────
-# systemd sends SIGTERM when the service hits TimeoutStartSec (default: 30min).
+# The `timeout ${FINDAJOB_TRIAGE_TIMEOUT:-7200}` wrapper around triage in
+# ops/scheduled-jobs.yaml sends SIGTERM when the run exceeds the limit.
 # Without this handler the process dies silently and pipeline_complete never
 # fires, causing notify.py health-check to miss a real failure.
 #
 # The handler is installed by the script entry point (scripts/triage.py), not
 # at module import — keeps this module safely importable from tests.
 def _on_sigterm(signum, frame):
-    log_event("pipeline_terminated", signal="SIGTERM", note="Received SIGTERM — likely systemd timeout or manual stop.")
+    log_event(
+        "pipeline_terminated",
+        signal="SIGTERM",
+        note="Received SIGTERM — likely the triage timeout (FINDAJOB_TRIAGE_TIMEOUT) or a manual stop.",
+    )
     sys.exit(143)  # 128 + SIGTERM(15)
 
 
@@ -203,7 +208,7 @@ def main(gmail_since_days: int | None = None):
     # ── Fetch with retry ──────────────────────────────────────────────────
     # The triage runs once daily. If DNS or network is down at run time,
     # all sources return 0 jobs and the day is lost. Retry up to 3 times
-    # with 2-minute gaps (well within the 3600s systemd timeout).
+    # with 2-minute gaps (well within the default 7200s triage timeout).
     MAX_FETCH_ATTEMPTS = 3
     FETCH_RETRY_DELAY = 120  # seconds
 

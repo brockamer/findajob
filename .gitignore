@@ -76,6 +76,7 @@ config/gmail_state.json
 # Per-stack pipeline config — gitignored, .example tracked
 config/rapidapi_feeds.yaml
 config/active_sources.txt
+config/algora_orgs.txt
 
 # ── Leak prevention (#430) — categorical safety nets ───────────────────────
 # Specific named files appear above; these patterns catch broader categories
