@@ -184,24 +184,23 @@ def classify_free_429(
     When ``/key`` gives no remaining count, cap when the 429 says
     ``X-RateLimit-Remaining: 0`` and its reset is more than
     :data:`CAP_MIN_RESET_S` away. Anything else is busy. A cap records the
-    pause, to last until the reset (the header, when it is in the future) or
-    else the next 00:00 UTC. Busy records nothing. Never raises.
+    pause, to last until the header's reset when that is more than
+    :data:`CAP_MIN_RESET_S` away (a nearer one is the per-minute window), else
+    the next 00:00 UTC. Busy records nothing. Never raises.
     """
     moment = _aware_utc(now) if now is not None else datetime.now(UTC)
     reset = _reset_moment(err.rate_limit_reset)
+    # A reset this close is the per-minute window, not the daily one.
+    daily_reset = reset if reset is not None and (reset - moment).total_seconds() > CAP_MIN_RESET_S else None
     check = openrouter_credits.check_key(api_key)
     remaining = check.info.free_daily_remaining if check.status == "ok" and check.info is not None else None
     if remaining is not None:
         cap = remaining == 0
     else:
-        cap = (
-            (err.rate_limit_remaining or "").strip() == "0"
-            and reset is not None
-            and (reset - moment).total_seconds() > CAP_MIN_RESET_S
-        )
+        cap = (err.rate_limit_remaining or "").strip() == "0" and daily_reset is not None
     if not cap:
         return FreeModelsPaused(reason="busy", role=role)
-    resume_at = reset if reset is not None and reset > moment else next_utc_midnight(moment)
+    resume_at = daily_reset if daily_reset is not None else next_utc_midnight(moment)
     try:
         record_pause(resume_at, role)
     except OSError as exc:

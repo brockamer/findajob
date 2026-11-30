@@ -45,6 +45,8 @@ ALPHA_FREE = "vendorx/model-a:free"  # free-mode, reasoning_off, no fallback
 GAMMA_FREE = "vendorx/model-g:free"  # free-mode, has a fallback
 GAMMA_FALLBACK = "vendorx/model-h:free"
 BETA_OVERRIDE_FREE = "vendorx/model-b:free"  # an operator override, not free mode
+EPS_FREE = "vendorx/model-e:free"  # free-mode, reasoning_off AND a fallback
+EPS_FALLBACK = "vendorx/model-f:free"
 
 
 # ── fixtures and helpers ─────────────────────────────────────────────────
@@ -61,15 +63,17 @@ def cfg(tmp_path: Path, monkeypatch, real_override_file) -> Path:
     config = tmp_path / "config"
     roles = config / "roles"
     roles.mkdir(parents=True)
-    for role in ("alpha", "beta", "gamma", "delta"):
+    for role in ("alpha", "beta", "gamma", "delta", "epsilon"):
         (roles / f"{role}.md").write_text("---\nmodel: openrouter:vendorx/paid-model\n---\nSYS\n")
     (config / model_resolver.FREE_MODELS_FILENAME).write_text(
         "free_models:\n"
         f"  alpha: {ALPHA_FREE}\n"
         f"  gamma: {GAMMA_FREE}\n"
+        f"  epsilon: {EPS_FREE}\n"
         "fallbacks:\n"
         f"  gamma: {GAMMA_FALLBACK}\n"
-        "reasoning_off: [alpha]\n",
+        f"  epsilon: {EPS_FALLBACK}\n"
+        "reasoning_off: [alpha, epsilon]\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(model_resolver, "FREE_MODE_FILENAME", "free_mode.yaml")
@@ -188,7 +192,7 @@ def test_01_cap_by_key_endpoint_uses_reset_header_and_retries_first(cfg: Path, e
     wire = _Wire(_err(429, headers=_headers(X_RateLimit_Remaining="0", X_RateLimit_Reset=reset)))
     with patch(_URLOPEN, side_effect=wire), patch(_CHECK_KEY, return_value=_key(0)) as ck:
         with pytest.raises(FreeModelsPaused) as ei:
-            _call("complete", "alpha", cfg)
+            _call("complete", "alpha", cfg, api_key="  sk-or-v1-test\n")
     assert ei.value.reason == "daily_cap"
     assert ei.value.role == "alpha"
     assert ei.value.resume_at == datetime.fromtimestamp(int(reset) / 1000, UTC)
@@ -209,6 +213,18 @@ def test_02_cap_without_reset_header_resumes_at_next_utc_midnight(cfg: Path) -> 
     assert ei.value.reason == "daily_cap"
     assert ei.value.resume_at == free_mode.next_utc_midnight(datetime.now(UTC))
     assert free_mode.active_pause() is not None
+
+
+def test_02b_cap_by_key_with_a_reset_within_a_minute_resumes_at_midnight(cfg: Path) -> None:
+    """A reset that close is the per-minute window, not the daily one: resume at the next 00:00 UTC."""
+    wire = _Wire(_err(429, headers=_headers(X_RateLimit_Remaining="0", X_RateLimit_Reset=_ms_from_now(30))))
+    with patch(_URLOPEN, side_effect=wire), patch(_CHECK_KEY, return_value=_key(0)):
+        with pytest.raises(FreeModelsPaused) as ei:
+            _call("complete", "alpha", cfg)
+    assert ei.value.reason == "daily_cap"
+    assert ei.value.resume_at == free_mode.next_utc_midnight(datetime.now(UTC))
+    pause = free_mode.active_pause()
+    assert pause is not None and pause.resume_at == ei.value.resume_at
 
 
 def test_03_key_unknown_and_reset_within_a_minute_is_busy_with_no_pause(cfg: Path, events) -> None:
@@ -545,13 +561,39 @@ def test_19_fallback_also_unavailable_pauses(cfg: Path, events, notify_db, trans
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)
-def test_20_a_429_on_the_primary_never_falls_back(cfg: Path, transport) -> None:
+@pytest.mark.parametrize(("remaining", "reason"), [(7, "busy"), (0, "daily_cap")])
+def test_20_a_429_on_the_primary_never_falls_back(cfg: Path, transport, remaining, reason) -> None:
     wire = _Wire(_err(429))
-    with patch(_URLOPEN, side_effect=wire), patch(_CHECK_KEY, return_value=_key(7)):
+    with patch(_URLOPEN, side_effect=wire), patch(_CHECK_KEY, return_value=_key(remaining)):
         with pytest.raises(FreeModelsPaused) as ei:
             _call(transport, "gamma", cfg)
-    assert ei.value.reason == "busy"
+    assert ei.value.reason == reason
     assert wire.models == [GAMMA_FREE] * 3
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_20b_fallback_keeps_the_payload_rules(cfg: Path, notify_db, transport) -> None:
+    wire = _Wire(_err(404, _UNAVAILABLE_BODY), by_model={EPS_FALLBACK: _ok(transport)})
+    with patch(_URLOPEN, side_effect=wire):
+        _call(transport, "epsilon", cfg)
+    assert wire.models[-1] == EPS_FALLBACK
+    for body in wire.bodies:
+        assert body["reasoning"] == {"enabled": False}
+        assert "provider" not in body
+
+
+def test_20c_model_kwarg_on_a_free_mode_role_gets_no_free_mode_handling(cfg: Path, notify_db) -> None:
+    """``model=`` bypasses free mode: no reasoning off, no D7, no fallback (the role is flagged and has one)."""
+    wire = _Wire(_ok_complete())
+    with patch(_URLOPEN, side_effect=wire):
+        _call("complete", "epsilon", cfg, model=EPS_FREE)
+    assert "reasoning" not in wire.bodies[0]
+    assert wire.bodies[0]["provider"] == _DENY
+    wire = _Wire(_err(404, _UNAVAILABLE_BODY))
+    with patch(_URLOPEN, side_effect=wire), pytest.raises(OpenRouterError) as ei:
+        _call("complete", "epsilon", cfg, model=EPS_FREE)
+    assert ei.value.model_unavailable
+    assert set(wire.models) == {EPS_FREE}
 
 
 # ── invariants ──────────────────────────────────────────────────────────
