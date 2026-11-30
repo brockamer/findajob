@@ -77,7 +77,7 @@ FREE_MODE_CALLERS: dict[str, str] = {
         "tests/test_interview_prep_free_mode.py::test_a_pause_at_any_step_records_paused_and_sends_only_the_paused_notice"
     ),
     "src/findajob/interview/orchestrator.py::generate_podcast_for_job": (
-        "tests/test_interview_prep_free_mode.py::test_a_pause_at_any_step_records_paused_and_sends_only_the_paused_notice"
+        "tests/test_interview_prep_free_mode.py::test_generate_podcast_for_job_lets_a_pause_in_the_script_step_through"
     ),
     # Speculative research
     "src/findajob/speculative/runner.py::_invoke_role": (
@@ -116,16 +116,21 @@ FREE_MODE_CALLERS: dict[str, str] = {
     ),
 }
 
-# Broad handlers that wrap a model call but cannot swallow a pause, with the reason. The
-# AST cannot see either reason, so each is named here; a stale entry fails the test.
-BROAD_EXCEPT_ALLOWED: dict[str, str] = {
+# Broad handlers that wrap a model call but cannot swallow a pause. Each exemption names the
+# function, the one listed callee its try wraps, and why. The AST cannot see the reason, so it
+# is written down; a handler around any other listed call in the same function is still flagged,
+# and an entry that no longer matches exactly one handler fails.
+BROAD_EXCEPT_ALLOWED: dict[str, tuple[str, str]] = {
     "src/findajob/onboarding/injector.py::inject": (
-        "the try wraps the discoverer's run(), which turns a pause into a paused RunResult and "
-        "never raises it (see the discoverer entry in FREE_MODE_CALLERS)"
+        "run",
+        "the try wraps only the discoverer's run(), which turns a pause into a paused RunResult and "
+        "never raises it (see the discoverer entry in FREE_MODE_CALLERS)",
     ),
     "src/findajob/web/routes/onboarding_interview.py::_produce": (
-        "the handler queues the exception, pause included, and the consumer re-raises it "
-        "(see the _produce entry in FREE_MODE_CALLERS)"
+        "complete_stream",
+        "the handler queues the exception, pause included, and the consumer re-raises it into the "
+        "`except FreeModelsPaused` in the turn-stream generator (onboarding_interview.py, ~line 751); "
+        "removing that handler breaks this exemption (see the _produce entry in FREE_MODE_CALLERS)",
     ),
 }
 
@@ -226,7 +231,17 @@ def _handler_names(handler: ast.ExceptHandler) -> set[str]:
 
 
 def _reraises(handler: ast.ExceptHandler) -> bool:
-    return any(isinstance(node, ast.Raise) for stmt in handler.body for node in ast.walk(stmt))
+    """True for a bare ``raise`` or ``raise <the handler's bound name>`` only.
+
+    ``raise Other(...) from exc`` wraps the pause in a different exception, which is a failure.
+    """
+    for stmt in handler.body:
+        for node in ast.walk(stmt):
+            if not isinstance(node, ast.Raise):
+                continue
+            if node.exc is None or (isinstance(node.exc, ast.Name) and node.exc.id == handler.name):
+                return True
+    return False
 
 
 def _walk_without_nested_functions(nodes: list[ast.stmt]):
@@ -239,21 +254,23 @@ def _walk_without_nested_functions(nodes: list[ast.stmt]):
                 stack.append(child)
 
 
-def broad_excepts_that_could_swallow_a_pause(source: str, rel_path: str) -> list[tuple[str, int]]:
-    """``("path::function", line)`` for each broad handler on a ``try`` whose body calls a
-    listed entry point and that neither follows a ``FreeModelsPaused`` handler nor re-raises."""
+def broad_excepts_that_could_swallow_a_pause(source: str, rel_path: str) -> list[tuple[str, int, frozenset[str]]]:
+    """``("path::function", line, listed callees the try wraps)`` for each broad handler on a
+    ``try`` whose body calls a listed entry point and that neither follows a ``FreeModelsPaused``
+    handler nor re-raises."""
     tree = ast.parse(source)
     aliases = _import_aliases(tree)
     parents = _parents(tree)
-    offenders: list[tuple[str, int]] = []
+    offenders: list[tuple[str, int, frozenset[str]]] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Try):
             continue
-        wraps_call = any(
-            isinstance(inner, ast.Call) and _called_name(inner, aliases)
+        callees = frozenset(
+            name
             for inner in _walk_without_nested_functions(node.body)
+            if isinstance(inner, ast.Call) and (name := _called_name(inner, aliases))
         )
-        if not wraps_call:
+        if not callees:
             continue
         pause_handled = False
         for handler in node.handlers:
@@ -261,8 +278,13 @@ def broad_excepts_that_could_swallow_a_pause(source: str, rel_path: str) -> list
             if "FreeModelsPaused" in names:
                 pause_handled = True
             elif names & {"Exception", "BaseException"} and not pause_handled and not _reraises(handler):
-                offenders.append((f"{rel_path}::{_enclosing_function(node, parents)}", handler.lineno))
+                offenders.append((f"{rel_path}::{_enclosing_function(node, parents)}", handler.lineno, callees))
     return offenders
+
+
+def _is_exempt(where: str, callees: frozenset[str]) -> bool:
+    allowed = BROAD_EXCEPT_ALLOWED.get(where)
+    return allowed is not None and callees == {allowed[0]}
 
 
 # ── node-id check (AST, no pytest subprocess) ────────────────────────────────
@@ -306,26 +328,34 @@ def test_every_named_test_exists() -> None:
     assert not missing, f"named pause test does not exist: {missing}"
 
 
-def _broad_except_offenders() -> list[tuple[str, int]]:
+def _broad_except_offenders() -> list[tuple[str, int, frozenset[str]]]:
     modules = sorted({caller.split("::")[0] for caller in FREE_MODE_CALLERS})
-    offenders: list[tuple[str, int]] = []
+    offenders: list[tuple[str, int, frozenset[str]]] = []
     for rel in modules:
         offenders += broad_excepts_that_could_swallow_a_pause((REPO / rel).read_text(), rel)
     return offenders
 
 
 def test_no_broad_except_swallows_a_pause_in_a_listed_module() -> None:
-    offenders = [f"{where}:{line}" for where, line in _broad_except_offenders() if where not in BROAD_EXCEPT_ALLOWED]
+    offenders = [
+        f"{where}:{line} (wraps {sorted(callees)})"
+        for where, line, callees in _broad_except_offenders()
+        if not _is_exempt(where, callees)
+    ]
     assert not offenders, (
         "a broad except wraps a model call without an `except FreeModelsPaused` handler before it "
-        f"(or a re-raise), so a free-mode pause would be treated as a failure: {offenders}"
+        f"(or a bare re-raise), so a free-mode pause would be treated as a failure: {offenders}"
     )
 
 
-def test_every_broad_except_exemption_is_still_needed() -> None:
-    needed = {where for where, _line in _broad_except_offenders()}
-    stale = sorted(BROAD_EXCEPT_ALLOWED.keys() - needed)
-    assert not stale, f"remove from BROAD_EXCEPT_ALLOWED, the handler is gone or now handles the pause: {stale}"
+def test_every_broad_except_exemption_matches_exactly_one_handler() -> None:
+    offenders = _broad_except_offenders()
+    wrong = {
+        where: sum(1 for w, _line, callees in offenders if w == where and _is_exempt(w, callees))
+        for where in BROAD_EXCEPT_ALLOWED
+    }
+    wrong = {where: n for where, n in wrong.items() if n != 1}
+    assert not wrong, f"each BROAD_EXCEPT_ALLOWED entry must match exactly one handler (found: {wrong})"
 
 
 # ── the scanner and checks, on a known case (they must not be vacuous) ───────
@@ -376,6 +406,33 @@ def unrelated():
         print("no model here")
     except Exception:
         pass
+
+
+def wraps_the_pause():
+    try:
+        c()
+    except FreeModelsPaused:
+        raise
+    except Exception as exc:
+        raise exc
+
+
+def converts_the_pause():
+    try:
+        c()
+    except Exception as exc:
+        raise RuntimeError("failed") from exc
+
+
+def two_handlers():
+    try:
+        run_discovery(1)
+    except Exception:
+        pass
+    try:
+        c()
+    except Exception:
+        pass
 """
 
 
@@ -393,9 +450,29 @@ def test_scanner_finds_aliased_attribute_method_and_discoverer_calls() -> None:
 
 def test_broad_except_check_flags_only_the_unsafe_try() -> None:
     offenders = broad_excepts_that_could_swallow_a_pause(_SAMPLE, "m.py")
-    assert [where for where, _line in offenders] == ["m.py::unsafe"]
-    line = offenders[0][1]
+    flagged = {where for where, _line, _callees in offenders}
+    assert "m.py::unsafe" in flagged
+    assert not flagged & {"m.py::safe", "m.py::rethrows", "m.py::unrelated", "m.py::wraps_the_pause"}
+    line = next(line for where, line, _ in offenders if where == "m.py::unsafe")
     assert _SAMPLE.splitlines()[line - 1].strip() == "except Exception:"
+
+
+def test_a_wrapping_raise_is_not_a_re_raise() -> None:
+    """``raise Other(...) from exc`` turns the pause into a failure; ``raise`` / ``raise exc`` do not."""
+    flagged = {where for where, _l, _c in broad_excepts_that_could_swallow_a_pause(_SAMPLE, "m.py")}
+    assert "m.py::converts_the_pause" in flagged
+    assert "m.py::rethrows" not in flagged
+    assert "m.py::wraps_the_pause" not in flagged
+
+
+def test_a_second_broad_handler_in_an_exempted_function_is_flagged(monkeypatch) -> None:
+    """An exemption covers the one wrapped callee, not the whole function."""
+    monkeypatch.setitem(BROAD_EXCEPT_ALLOWED, "m.py::two_handlers", ("run", "sample"))
+    offenders = [o for o in broad_excepts_that_could_swallow_a_pause(_SAMPLE, "m.py") if o[0] == "m.py::two_handlers"]
+    assert len(offenders) == 2
+    unexempted = [o for o in offenders if not _is_exempt(o[0], o[2])]
+    assert [sorted(o[2]) for o in unexempted] == [["complete"]]
+    assert sum(1 for o in offenders if _is_exempt(o[0], o[2])) == 1
 
 
 def test_node_id_check_rejects_a_missing_test_and_accepts_a_class_method() -> None:

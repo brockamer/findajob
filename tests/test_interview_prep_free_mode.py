@@ -182,3 +182,37 @@ def test_the_entry_script_still_logs_a_real_failure(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError):
             runpy.run_path(str(script), run_name="__main__")
     assert "interview_prep_failed" in events
+
+
+@pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy"])
+def test_generate_podcast_for_job_lets_a_pause_in_the_script_step_through(tmp_path, monkeypatch, reason):
+    """The function's own scriptwriter call: a pause propagates, nothing is voiced, no failure notice."""
+    from findajob.llm import model_resolver, tts
+
+    exc = _paused(reason, role="podcast_scriptwriter")
+    sent: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(model_resolver, "direct_model", lambda key, *, config_dir=None: None)
+    with (
+        patch.object(orchestrator, "run_role", side_effect=exc),
+        patch.object(tts, "generate_podcast") as generate_podcast,
+        patch.object(orchestrator, "log_event"),
+        patch.object(orchestrator, "ntfy_send", side_effect=lambda *a, **kw: sent.append((a, kw))),
+    ):
+        with pytest.raises(FreeModelsPaused) as raised:
+            orchestrator.generate_podcast_for_job(
+                prep_folder=str(tmp_path),
+                company="Acme",
+                title="Sr Ops",
+                job_id="jid",
+                jd_text="JD",
+                briefing="B",
+                resume="R",
+                cover="",
+                critique="",
+                interview_prep="P",
+                cached_prefix="",
+                podcast_format="brief",
+            )
+    assert raised.value is exc
+    generate_podcast.assert_not_called()
+    assert sent == []
