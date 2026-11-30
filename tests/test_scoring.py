@@ -430,3 +430,92 @@ class TestFormatFeedbackBlock:
         matching = [e for e in events if e.get("event") == "feedback_block_unavailable"]
         assert len(matching) == 1
         assert "error" in matching[0]
+
+
+def _enriched_job_conn(tmp_path):
+    """A migrated database holding one enriched job (made-up data)."""
+    from tests.conftest import init_test_db
+
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage) "
+        "VALUES ('wj1', 'fp-wj1', 'https://example.com/wj1', 'Charge Nurse', 'Riverbend Clinic', 'test', 'enriched')"
+    )
+    conn.commit()
+    return conn
+
+
+_LLM_SCORED = {
+    "relevance_score": 7,
+    "interview_likelihood": 6,
+    "strengths_alignment": "Ward leadership",
+    "industry_sector": "Healthcare",
+    "comp_estimate": "$90k",
+    "ai_notes": "Good fit",
+    "score_status": "scored",
+    "score_flag_reason": "",
+    "remote_status": "Onsite",
+    "scored_by": "llm",
+    "company_tier": "tier_1",
+}
+
+
+class TestWriteScore:
+    def test_write_score_llm_row(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        assert scoring.write_score(conn, "wj1", _LLM_SCORED) == "scored"
+        row = conn.execute("SELECT * FROM jobs WHERE id='wj1'").fetchone()
+        assert row["stage"] == "scored"
+        assert row["status"] == "active"
+        assert row["relevance_score"] == 7
+        assert row["interview_likelihood"] == 6
+        assert row["strengths_alignment"] == "Ward leadership"
+        assert row["industry_sector"] == "Healthcare"
+        assert row["comp_estimate"] == "$90k"
+        assert row["ai_notes"] == "Good fit"
+        assert row["score_status"] == "scored"
+        assert row["remote_status"] == "Onsite"
+        assert row["scored_by"] == "llm"
+        assert row["company_tier"] == "tier_1"
+        assert row["stage_updated"]
+        assert row["updated_at"]
+        conn.close()
+
+    def test_write_score_manual_review_row(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        scored = {"relevance_score": None, "score_status": "manual_review", "score_flag_reason": "parse error"}
+        assert scoring.write_score(conn, "wj1", scored) == "manual_review"
+        row = conn.execute("SELECT * FROM jobs WHERE id='wj1'").fetchone()
+        assert row["stage"] == "manual_review"
+        assert row["status"] == "manual_review"
+        assert row["relevance_score"] is None
+        assert row["score_flag_reason"] == "parse error"
+        assert row["company_tier"] == "unknown"
+        assert row["remote_status"] == "Unknown"
+        conn.close()
+
+    def test_write_score_uses_the_given_now(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        scoring.write_score(conn, "wj1", _LLM_SCORED, now="2026-01-02T03:04:05+00:00")
+        row = conn.execute("SELECT stage_updated, updated_at FROM jobs WHERE id='wj1'").fetchone()
+        assert row["stage_updated"] == row["updated_at"] == "2026-01-02T03:04:05+00:00"
+        conn.close()
+
+    def test_write_score_does_not_commit(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        scoring.write_score(conn, "wj1", _LLM_SCORED)
+        conn.rollback()
+        row = conn.execute("SELECT stage, relevance_score FROM jobs WHERE id='wj1'").fetchone()
+        assert row["stage"] == "enriched"
+        assert row["relevance_score"] is None
+        conn.close()
+
+    def test_write_score_writes_no_audit(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        before = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+        scoring.write_score(conn, "wj1", _LLM_SCORED)
+        assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == before
+        conn.close()

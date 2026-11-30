@@ -17,13 +17,12 @@ import argparse
 import sqlite3
 import sys
 import time
-from datetime import UTC, datetime
 
 from findajob.audit import log_event, write_audit
 from findajob.cost_tracking import log_call, role_model
 from findajob.db import connect
 from findajob.paths import BASE, load_env
-from findajob.scoring import _build_feedback_block, score_job
+from findajob.scoring import _build_feedback_block, score_job, write_score
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
@@ -133,39 +132,7 @@ def main():
             error_count += 1
             continue
 
-        now = datetime.now(UTC).isoformat()
-        new_stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"
-        new_status = "manual_review" if new_stage == "manual_review" else "active"
-
-        conn.execute(
-            """
-            UPDATE jobs SET
-                relevance_score=?, interview_likelihood=?, strengths_alignment=?,
-                industry_sector=?, comp_estimate=?, ai_notes=?,
-                score_status=?, score_flag_reason=?, remote_status=?,
-                scored_by=?, company_tier=?,
-                stage=?, stage_updated=?, status=?, updated_at=?
-            WHERE id=?
-        """,
-            (
-                scored.get("relevance_score"),
-                scored.get("interview_likelihood"),
-                scored.get("strengths_alignment"),
-                scored.get("industry_sector", ""),
-                scored.get("comp_estimate", ""),
-                scored.get("ai_notes", ""),
-                scored.get("score_status", "manual_review"),
-                scored.get("score_flag_reason", ""),
-                scored.get("remote_status", "Unknown"),
-                scored.get("scored_by", ""),
-                scored.get("company_tier", "unknown"),
-                new_stage,
-                now,
-                new_status,
-                now,
-                job_id,
-            ),
-        )
+        new_stage = write_score(conn, job_id, scored)
         conn.commit()
 
         if old_stage != new_stage:

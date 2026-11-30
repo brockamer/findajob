@@ -43,7 +43,7 @@ from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
 from findajob.metrics.config_changes import detect_and_record
 from findajob.onboarding import is_complete as _onboarding_is_complete
 from findajob.paths import BASE, load_env
-from findajob.scoring import _build_feedback_block, score_job
+from findajob.scoring import _build_feedback_block, score_job, write_score
 from findajob.triage.contacts import find_contacts
 from findajob.triage.null_score_retry import score_null_manual_review_rows
 from findajob.urlcheck import is_http_url
@@ -547,39 +547,7 @@ def main(gmail_since_days: int | None = None):
                     print(f"  [{i}/{score_total}] ERROR {row['title'][:40]} @ {row['company'] or '?'}: {e}", flush=True)
                     continue
 
-                now = datetime.now(UTC).isoformat()
-                stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"
-                status = "manual_review" if stage == "manual_review" else "active"
-
-                conn.execute(
-                    """
-                    UPDATE jobs SET
-                        relevance_score=?, interview_likelihood=?, strengths_alignment=?,
-                        industry_sector=?, comp_estimate=?, ai_notes=?,
-                        score_status=?, score_flag_reason=?, remote_status=?,
-                        scored_by=?, company_tier=?,
-                        stage=?, stage_updated=?, status=?, updated_at=?
-                    WHERE id=?
-                """,
-                    (
-                        scored.get("relevance_score"),
-                        scored.get("interview_likelihood"),
-                        scored.get("strengths_alignment"),
-                        scored.get("industry_sector", ""),
-                        scored.get("comp_estimate", ""),
-                        scored.get("ai_notes", ""),
-                        scored.get("score_status", "manual_review"),
-                        scored.get("score_flag_reason", ""),
-                        scored.get("remote_status", "Unknown"),
-                        scored.get("scored_by", ""),
-                        scored.get("company_tier", "unknown"),
-                        stage,
-                        now,
-                        status,
-                        now,
-                        job_id,
-                    ),
-                )
+                stage = write_score(conn, job_id, scored)
                 conn.commit()
                 write_audit(conn, job_id, "stage", "enriched", stage)
                 scored_count += 1
