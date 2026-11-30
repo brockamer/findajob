@@ -1,6 +1,6 @@
 # Plan: prove the learning loop on made-up data, before and after (#1331)
 
-> **For agentic workers:** execute this plan with `superpowers:subagent-driven-development`. One implementer subagent per task, then one review per review group. No task runs a paid LLM call. The two paid steps (G1, G2) are run by the foreman after Task 7, each behind its own foreman approval.
+> **For agentic workers:** execute this plan with `superpowers:subagent-driven-development`. One implementer subagent per task, then one review per review group. No task runs a paid LLM call. The two paid steps (G1, G2) are run by the worker after Task 7 and the PR's green CI, each only after its own foreman approval. The PR opens after Task 7 and is held: G1 and G2 commit onto it, and it merges after G2 and the final whole-branch review.
 
 **Goal.** Measure, on made-up data only, whether findajob's rejection-and-outcome history makes its scores better, and publish the result as a dated page, `docs/evals.md`. The same made-up jobs are scored four ways:
 1. **No history:** the scorer with an empty history block.
@@ -137,7 +137,8 @@ The spec did not settle these. Each is pinned by the named test.
 - **D4. Corpus size rule.**
   - Take the smallest number of test families at which "code helps" gives "trial better than both" in at least 80% of trials at run-to-run spread 0.5 (about 9.5% of jobs change sides between two runs). Every null cell must stay at or below 3%.
   - Planning measured 84% at 150 families. 500 titles is a floor, not the size.
-  - Built: 190 families × 8 jobs = 1,520 scored jobs. 157 test families (1,256 jobs) and 33 tune families (264 jobs). Plus about 170 history jobs, so the title corpus holds about 1,690.
+  - Built: 190 families × 8 jobs = 1,520 scored jobs. 157 test families (1,256 jobs) and 33 tune families (264 jobs). Plus about 194 history jobs, so the title corpus holds about 1,714.
+  - **These figures are planning estimates** from the plan-drafting run, not yet on record. Task 1's experiments doc must reproduce them with the embedded script. If a measured figure misses its test threshold, stop and report to the foreman before Task 2 starts; Task 2's family count follows the doc, not this line.
   - Pinned by `test_split_sizes` and `test_corpus_title_count`.
 - **D5. Labels: one per family, from its segment.**
   - The segments are frozen in `templates.yaml` before any paid run.
@@ -183,6 +184,11 @@ The spec did not settle these. Each is pinned by the named test.
   - The tune split is scored in the same passes, so a later `LoopParams` tuning experiment replays free.
   - A job with no LLM score in any LLM pass is dropped from every comparison, and the count is reported.
   - Pinned by `test_summary_uses_test_split_only` and `test_job_missing_in_any_llm_pass_is_dropped_everywhere`.
+- **D16. A segment where the code can be wrong (`near_miss`).**
+  - Without it, every history neighbour of a scored job points the right way by construction, so arm 3 can only win. `near_miss` gives 12 fit families with 2 role-scope rejects on their neighbours and no advance, the way one-off operator rejects look.
+  - It takes 12 families from `profile_fit` (38 → 26), so the totals, the split and the nursing share are unchanged.
+  - Pinned by `test_code_arm_reaches_the_pattern_jobs` (its `near_miss` line) and `test_segment_counts_and_fields`.
+- **D17. The probe samples wide, not deep, and its stop rule is written first.** 1 job from each of 40 families, not 8 from 5, at the same 120 calls. The G2 stop rule is written into the experiments doc before the probe runs. Pinned by G1's steps.
 - **D15. Paths in this public plan.** The worktree path is written `<worktree>`, per AGENTS.md § PII.
 
 ## Rules for every task
@@ -243,8 +249,8 @@ P_INTERVIEW_FIT = 0.25
 P_INTERVIEW_POOR = 0.04
 P_OFFER_GIVEN_INTERVIEW = 0.20
 Segment = Literal["profile_fit", "profile_poor", "adjacent", "other_field", "role_pattern",
-                  "company_pattern", "counter", "decoy", "target"]
-FIT_SEGMENTS = frozenset({"profile_fit", "counter", "decoy", "target"})
+                  "company_pattern", "near_miss", "counter", "decoy", "target"]
+FIT_SEGMENTS = frozenset({"profile_fit", "near_miss", "counter", "decoy", "target"})
 
 @dataclass(frozen=True)
 class EvalJob:
@@ -393,6 +399,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
     - "wins" (trial better than both).
     - Planning measured: `null` 2 / 0 / 0 / 0; `null, poor pool` 2 / 5 / 4 / 4.
   - [ ] `test_control_matters_on_a_poor_pool`: in `null, poor pool`, the raw paired verdict for trial against none (no control) is `better` in at least 15 of 200 trials. Planning measured 20, so the null test is not passing by accident.
+  - [ ] Add one scenario to the script, after the existing five so their cells and RNG order do not change: `"code helps, hurts near misses"`. It is `code helps`, plus a −2 delta on a further 10% of the fit `plain` families, drawn with `rng.random() < 0.10` after the existing delta draw. It models the `near_miss` segment (Task 2). The experiments doc reports its row; no test pins a threshold on it, but the doc says in one line what share of good fits it hides.
   - [ ] `test_power_at_the_chosen_size`: scenario `code helps` gives trial `better` against none in at least 160 of 200 trials, and "wins" in at least 150. Planning measured 187 and 176.
   - [ ] Wrap the three property tests in `time.perf_counter()` and assert under 30 s each. Planning ran all three cells in about 7 s.
   - [ ] Implement `stats.py` until all pass. Module docstring: pure, no database, config or LLM; the family is the unit; the control, and why it exists; a pointer to the experiments doc.
@@ -615,7 +622,8 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 
     | Segment | Families | Label | Rule |
     |---|---|---|---|
-    | `profile_fit` | 38 | fit | Nursing, the right level, requirements the profile meets |
+    | `profile_fit` | 26 | fit | Nursing, the right level, requirements the profile meets |
+    | `near_miss` | 12 | fit | Nursing titles that are neighbours of role-rejected history titles. The history holds 2 role-scope rejects on their neighbours and no advance, as an operator's one-off rejects would. This is the segment where the code can hide a good job; the page counts that as good fits hidden. |
     | `profile_poor` | 19 | poor | Nursing, but too senior or junior, or needs a licence the profile lacks |
     | `adjacent` | 19 | poor | Allied health |
     | `other_field` | 47 | poor | Education, skilled trades, data and analytics, nonprofit programs (about 12 each) |
@@ -629,14 +637,16 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - **JDs.** 1,200 to 6,000 characters, so the 6,000-character cut at `scoring.py:215` never fires. Each has a company blurb, a summary, 5–7 duties drawn from the role's pool, 4–6 requirements, schedule, pay range, benefits and an equal-opportunity line. No emails, URLs or phone numbers.
   - **Outcomes.** Per scored job, `rng.random() < P_INTERVIEW_FIT` (or `_POOR`) gives an interview. A second draw `< P_OFFER_GIVEN_INTERVIEW` turns it into an offer. Use a separate `random.Random(SEED + 1)` in job-id order.
   - **History.** Separate jobs `hist-001`… with `EVAL_NOW` fixed. Ages are 3–300 days before `EVAL_NOW`.
-    - Rejects (about 170), all with reasons from the default ten labels:
+    - Rejects (about 194), all with reasons from the default ten labels:
       - 4 per role-pattern family title, mixing exact and shorter neighbour titles, plus 2–3 deliberately reworded ones that are not neighbours (§8.2 question 4);
       - 6 "Company Not a Fit" at the 2 pattern companies, on 3 distinct titles each;
       - 10 on target titles ("Skills Mismatch" and "Low Fit Score");
       - 5 on counter titles;
       - about 43 with `none`-scope reasons (`Stale/Closed`, `Already Applied`, `Other`, `Geography`, `Compensation`);
       - about 30 "Not relevant" on other-field titles;
-      - about 8 "Low Fit Score" on profile-poor titles.
+      - about 8 "Low Fit Score" on profile-poor titles;
+      - 24 "Skills Mismatch" for the near-miss families: 2 per family, on neighbour titles, with no advance.
+    - At least 20 of the `none`-scope rejects sit on exact neighbours of `profile_fit` and `near_miss` titles, so the test that scope `none` moves nothing is a real test.
     - Advances (about 30): 6 on target titles, each a neighbour of a target family title; 8 on counter titles; 16 on profile-fit-like titles.
     - Outcomes, each on a job with an advance:
       - 8 interviews (3 target, 3 counter, 2 other);
@@ -659,7 +669,8 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
     - `company_pattern`: delta −2 for at least 75%;
     - `target`: delta 0 for every job at base 7 and at base 8;
     - `decoy` and `counter`: delta 0 for at least 90%;
-    - `profile_fit`: delta 0 for at least 95%.
+    - `profile_fit`: delta 0 for at least 95% (meaningful because `none`-scope rejects sit next to them);
+    - `near_miss`: a nonzero delta for at least 25% of jobs. The segment must really tempt the code, or it tests nothing. The real share is reported, not tuned.
   - [ ] `test_code_arm_uses_history_now`: `history_for_loop(data).now == EVAL_NOW`. Monkeypatching `datetime` in `scoring_loop` has no effect on the results (the function reads only `history.now`).
   - [ ] `test_no_scored_job_hits_the_prefilter`:
     - point `config_loader._RULES_PATH` and `location_gate._TARGET_LOCATIONS_PATH` at the fixture base files (monkeypatch), then `config_loader._reset_cache()`;
@@ -749,7 +760,8 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   | `--rates IN OUT` | USD per million input / output tokens, instead of OpenRouter's list (offline). |
   | `--repeat-arm1` | Adds the third pass (D9). The estimate always prints both the two-pass and the three-pass figure. |
   | `--run --max-usd D` | Calls the LLM. Without `--max-usd`, exit 2. |
-  | `--sample-families K` | Only the first K test families in file order. Needs `--run`. Writes `<scratch>/results.json` only, keeps the scratch folder, prints the probe summary, and never writes under `evals/` or `docs/`. |
+  | `--jobs-per-family J` | With `--sample-families`, only the first J jobs of each sampled family. Default: all. |
+  | `--sample-families K` | Only K test families, taken evenly across segments in file order. Needs `--run`. Writes `<scratch>/results.json` only, keeps the scratch folder, prints the probe summary, and never writes under `evals/` or `docs/`. |
   | `--replay PATH` | No LLM, no estimate. Recomputes arm 3, the derived arm and the page from a saved results file. Exclusive with `--run`. |
   | `--workers N` | Default 4. |
   | `--keep-scratch` | Keeps the scratch folder. |
@@ -1027,6 +1039,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - [ ] `PYTHONPATH=<worktree>/src uv run python scripts/eval_learning_loop.py --rates 0.30 0.45` prints the estimate. Record the two-pass and three-pass token totals for G1.
   - [ ] `git status` shows only the files named in Tasks 1–6; check `git diff --stat origin/main...`. `docs/evals.md` does not exist yet.
   - [ ] Do not run the full suite. CI's serial suite is the gate.
+  - [ ] Push and open the PR, held: no merge until G2 and the final review. CI's full suite must be green before G1 is asked for.
 - **Expected:** every command exits 0.
 - **Commit:** none, unless a formatter fix is needed: `style: ruff format (#1331)`.
 
@@ -1034,27 +1047,29 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 
 - **Precondition:** Reviews A–D are approved, and Task 7 is green.
 - **Steps:**
-  - [ ] The foreman runs the estimate with the live price list (`uv run python scripts/eval_learning_loop.py`, no flags), then asks for approval of a probe.
-  - [ ] On approval: `OPENROUTER_API_KEY=<key> uv run python scripts/eval_learning_loop.py --run --max-usd 1 --sample-families 5 --repeat-arm1`. That is 40 jobs × 3 passes = 120 calls.
+  - [ ] The worker runs the estimate with the live price list (`uv run python scripts/eval_learning_loop.py`, no flags) and asks the foreman through the spend pool (`spend.sh ask`). Before the ask, the worker writes the G2 stop rule below into the experiments doc's **Probe** section, so it is fixed before any result exists.
+  - [ ] On approval: load `OPENROUTER_API_KEY` from the operator's secrets file into this one command's environment without printing it (no key on the command line, no `echo`, no `env` dump), then `uv run python scripts/eval_learning_loop.py --run --max-usd 1 --sample-families 40 --jobs-per-family 1 --repeat-arm1`. That is 40 jobs, one from each of 40 families spread across the segments, × 3 passes = 120 calls. One job per family gives 40 independent families, at the same cost as 5 × 8.
+  - [ ] **G2 stop rule (written before the probe).** Report to the foreman and do not ask for G2 if any of these holds: more than 2 calls failed; the flip share is above 10%; fewer than 3 of the probe's `role_pattern` and `company_pattern` jobs scored 7 or 8 in arm 1 (the code then has almost nothing to fix, and the full run would mostly measure noise); or the probe-scaled full-run cost exceeds the command's estimate by more than 25%.
   - [ ] Record in the experiments doc's **Probe** section, replacing its placeholder line:
     - date, model and calls;
     - actual cost and cost per call;
     - flips out of 40;
+    - arm 1's scores by label: for fit and for poor jobs, the count at each score, and the poor share of the 7–8 pool;
     - failures and prefilter hits (expected 0);
     - the full-run estimate scaled from the probe's per-call cost, next to the command's estimate.
-  - [ ] If the flip share is above 10%, tell the foreman before G2: a real gain is more likely to be missed at the built size. The options are to accept that or to add families. Adding families means regenerating the data and re-running Task 2.
+  - [ ] Apply the G2 stop rule. If it fires, tell the foreman which line fired. A high flip share means a real gain is more likely to be missed at the built size; the options are to accept that or to add families, which means regenerating the data and re-running Task 2.
 - **Commit:** `docs(evals): record the learning-loop eval cost probe (#1331)`. The probe's results file stays in the scratch folder and is not committed.
 
 ### Gated step G2: the full run (foreman only; needs a foreman `[spend?]` with the estimate)
 
 - **Steps:**
   - [ ] The foreman posts `[spend?]` with the command's estimate and the probe-scaled figure, for 2 or 3 passes over 1,520 jobs (3,040 or 4,560 calls).
-  - [ ] On approval: `OPENROUTER_API_KEY=<key> uv run python scripts/eval_learning_loop.py --run --max-usd <approved> --repeat-arm1` (drop `--repeat-arm1` if the foreman chose 2 passes, per D9).
+  - [ ] On approval: load `OPENROUTER_API_KEY` as in G1, without printing it, then `uv run python scripts/eval_learning_loop.py --run --max-usd <approved> --repeat-arm1` (drop `--repeat-arm1` if the foreman chose 2 passes, per D9).
   - [ ] On exit 0: `evals/learning_loop/results/<date>.json` and `docs/evals.md` exist. Run `PYTHONPATH=<worktree>/src uv run pytest tests/test_eval_report.py -q`; `test_tracked_page_matches_latest_results` now compares the page with that file.
   - [ ] On exit 4 or 3: commit nothing and report to the foreman with the printed scratch path.
   - [ ] Add the two files by name. Add the spec §8.2 status lines and the CHANGELOG sentence that need the numbers (see Documentation Impact).
 - **Commit:** `docs(evals): learning-loop results on made-up data, {date} (#1331)`.
-- Then open the PR. No `migration-required` label.
+- The PR is already open (after Task 7). Push these commits to it, then request the final whole-branch review. No `migration-required` label.
 
 ## Documentation Impact
 
