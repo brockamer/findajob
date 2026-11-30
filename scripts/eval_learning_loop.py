@@ -8,6 +8,9 @@ Usage:
     eval_learning_loop.py                              # estimate only
     eval_learning_loop.py --rates 0.30 0.45            # estimate at the given USD per million tokens, offline
     eval_learning_loop.py --run --max-usd 20           # the paid run, with a hard spending cap
+    eval_learning_loop.py --replay RESULTS.json        # recompute the learning trial from saved scores, no AI calls
+
+A published run (and a replay) also rewrites the results page, docs/evals.md.
 
 It works in its own scratch folder. The made-up data is copied there, so no instance's database, config
 or notifications are touched. The folder is removed after a full run whose results are published, and after

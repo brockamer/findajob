@@ -25,6 +25,7 @@ import findajob.scoring
 from findajob import config_loader, location_gate
 from findajob.evals import learning_loop as ll
 from findajob.evals import made_up_data as m
+from findajob.evals import report
 from findajob.llm.openrouter import CompletionResult
 from findajob.scoring_loop import LoopParams
 
@@ -459,11 +460,17 @@ def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(config_loader, "_SPEND_CEILING_PATH", config / "spend_ceiling.txt")
     monkeypatch.setattr(location_gate, "_TARGET_LOCATIONS_PATH", config / "target_locations.txt")
     config_loader._reset_cache()
-    # A test that forgets the results seam must never write into the tracked results folder.
+    # A test that forgets a seam must never write into the tracked results folder or docs/evals.md.
     real_main = ll.main
 
-    def main_in_tmp(argv, *, base_dir, results_dir=None, **kw):
-        return real_main(argv, base_dir=base_dir, results_dir=results_dir or tmp_path / "results", **kw)
+    def main_in_tmp(argv, *, base_dir, results_dir=None, page_path=None, **kw):
+        return real_main(
+            argv,
+            base_dir=base_dir,
+            results_dir=results_dir or tmp_path / "results",
+            page_path=page_path or tmp_path / "evals.md",
+            **kw,
+        )
 
     monkeypatch.setattr(ll, "main", main_in_tmp)
     return base
@@ -616,7 +623,9 @@ def test_guard_refuses_the_image_root_and_a_foreign_db(scratch: Path, monkeypatc
     assert _snapshot(image_root / "evals") == before
 
 
-def test_sample_run_never_writes_tracked_files(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_sample_run_never_writes_tracked_files(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
     _no_calls(monkeypatch)
     monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
@@ -629,6 +638,7 @@ def test_sample_run_never_writes_tracked_files(scratch: Path, monkeypatch: pytes
     )
     assert code == 0
     assert [_snapshot(w) for w in watched] == before
+    assert not (tmp_path / "evals.md").exists()  # a probe publishes no page
     results = json.loads((scratch / "results.json").read_text())
     assert len(results["jobs"]) == 16
     assert results["complete"] is False and results["repeat_arm1"] is True
@@ -662,13 +672,16 @@ def test_sample_takes_families_evenly_across_segments(scratch: Path, monkeypatch
     assert len({r["segment"] for r in rows}) == 10
 
 
-def test_full_fake_run_writes_results(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+def test_full_fake_run_writes_results_and_page(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
     _no_calls(monkeypatch)
     monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
     results_dir = tmp_path / "results"
+    page_path = tmp_path / "docs" / "evals.md"
     argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45"]
-    assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 0
+    assert ll.main(argv, base_dir=scratch, results_dir=results_dir, page_path=page_path) == 0
     today = datetime.now(UTC).date().isoformat()
     path = results_dir / f"{today}.json"
     results = json.loads(path.read_text())
@@ -686,9 +699,15 @@ def test_full_fake_run_writes_results(scratch: Path, tmp_path: Path, monkeypatch
     assert all(r["arm1"] == 7 and r["arm2"] == 7 and r["arm3"] is not None for r in results["jobs"])
     assert path.read_text() == json.dumps(results, sort_keys=True, indent=1) + "\n"
     assert not scratch.exists()
+    # the page is the rendering of the results file as it reads back, not of the in-memory dictionary
+    assert page_path.read_text(encoding="utf-8") == report.render_page(results, report.summarize(results))
+    assert f"_Last run: {today} (UTC)._" in page_path.read_text(encoding="utf-8")
+    assert results["data_counts"]["fields"] == 6 and results["data_counts"]["rejects"] > 0
     capsys.readouterr()
-    assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 2
+    page_before = page_path.read_text(encoding="utf-8")
+    assert ll.main(argv, base_dir=scratch, results_dir=results_dir, page_path=page_path) == 2
     assert path.read_text() == json.dumps(results, sort_keys=True, indent=1) + "\n"
+    assert page_path.read_text(encoding="utf-8") == page_before
 
 
 def test_cap_stop_exits_4(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -703,7 +722,7 @@ def test_cap_stop_exits_4(scratch: Path, tmp_path: Path, monkeypatch: pytest.Mon
         results_dir=results_dir,
     )
     assert code == 4
-    assert not results_dir.exists()
+    assert not results_dir.exists() and not (tmp_path / "evals.md").exists()
     assert scratch.exists()
     partial = json.loads((scratch / "results.json").read_text())
     assert partial["complete"] is False

@@ -24,6 +24,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 from findajob import db, openrouter_models, paths, scoring
 from findajob.classification import jd_is_usable
 from findajob.db import migrate
+from findajob.evals import report
 from findajob.llm import model_resolver
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS, CompletionResult, _read_role_file
 from findajob.location_gate import target_lines
@@ -50,6 +52,7 @@ Scorer = Callable[..., tuple[dict[str, object], int, CompletionResult | None]]  
 _BASE_SUBDIR = "base"
 _ROLE_REL = Path("roles") / "job_scorer.md"
 _SCHEMA_REL = Path("scoring_schema.json")
+_RESULTS_SCHEMA = 1
 _BUDGET_EPSILON = 1e-9  # float slack when a sum of cents is compared with the cap
 CHARS_PER_TOKEN = 4
 ASSUMED_OUTPUT_TOKENS = 400
@@ -568,6 +571,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-usd", type=float, help="hard spending cap in dollars")
     parser.add_argument("--jobs-per-family", type=int, help="with --sample-families: first J jobs of each family")
     parser.add_argument("--sample-families", type=int, help="probe: only K test families (needs --run)")
+    parser.add_argument(
+        "--replay",
+        type=Path,
+        metavar="RESULTS_JSON",
+        help="recompute the learning trial from a saved results file; no AI calls",
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--keep-scratch", action="store_true", help="keep the scratch folder")
     return parser
@@ -594,10 +603,12 @@ def main(
     base_dir: Path,
     data_dir: Path | None = None,
     results_dir: Path | None = None,
+    page_path: Path | None = None,
 ) -> int:
     """Run the eval command. ``base_dir`` is the scratch folder findajob was pointed at.
 
-    ``data_dir`` and ``results_dir`` are test seams; their defaults are the tracked folders.
+    ``data_dir``, ``results_dir`` and ``page_path`` are test seams; their defaults are the tracked folders and
+    ``docs/evals.md``. A published run and a replay write the page; a probe, a stopped or an unpublished run does not.
     Exit codes: 0 done; 2 refused (guard or flags); 3 a pre-run check failed; 4 the run did not finish
     or was not published (stopped at the spending cap, a pass aborted after repeated failures, or too many
     calls gave no score). The partial results stay in the scratch folder.
@@ -613,6 +624,10 @@ def main(
         args = _parser().parse_args(argv)
         keep = args.keep_scratch
         sampling = args.sample_families is not None
+        if args.replay is not None and (args.run or args.repeat_arm1 or args.rates is not None):
+            return _refuse(
+                "--replay makes no AI calls; it cannot be combined with --run, --repeat-arm1 or --rates", EXIT_REFUSED
+            )
         if args.run and args.max_usd is None:
             return _refuse("--run needs --max-usd <dollars>", EXIT_REFUSED)
         if args.max_usd is not None and not args.run:
@@ -635,6 +650,9 @@ def main(
             return _refuse(f"no made-up data at {src}; run this from a findajob checkout", EXIT_PRECHECK)
         today = datetime.now(UTC).date().isoformat()
         out_dir = results_dir if results_dir is not None else src / "results"
+        page = page_path if page_path is not None else Path(paths.IMAGE_ROOT) / "docs" / "evals.md"
+        if args.replay is not None:
+            return _replay(args.replay, src=src, out_dir=out_dir, page_path=page, today=today)
         results_path = out_dir / f"{today}.json"
         if args.run and not sampling and results_path.exists():
             return _refuse(f"{results_path} already exists; it is never overwritten", EXIT_REFUSED)
@@ -730,6 +748,7 @@ def main(
             role_text=role_text,
             base_dir=base_dir,
             results_path=results_path,
+            page_path=page,
             planned=planned,
             per_call_usd=per_call_usd,
             sampling=sampling,
@@ -779,6 +798,126 @@ def _write_pass(base_dir: Path, name: str, result: PassResult, *, aborted_by: st
     (base_dir / f"pass-{name}.json").write_text(json.dumps(raw, sort_keys=True, indent=1) + "\n", encoding="utf-8")
 
 
+def data_counts(data: Any) -> dict[str, int]:
+    """What the page says about the made-up data that the results rows do not carry."""
+    history = data.history
+    kinds = Counter(o.kind for o in history.outcomes)
+    return {
+        "fields": len({j.field for j in data.jobs}),
+        "rejects": len(history.rejects),
+        "advances": len(history.advances),
+        "interviews": kinds["interview"],
+        "offers": kinds["offer"],
+        "employer_rejections": kinds["employer_rejection"],
+    }
+
+
+def build_results(
+    header: Mapping[str, Any],
+    *,
+    jobs: Sequence[EvalJob],
+    data: Any,
+    history: FeedbackHistory,
+    arm1: Mapping[str, int | None],
+    arm2: Mapping[str, int | None],
+    repeat: Mapping[str, int | None],
+    params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+) -> dict[str, Any]:
+    """The results file's content: ``header`` plus the trial's record and one row per job, sorted by id.
+
+    Pure. The two code arms are computed here from ``arm1`` and ``arm2`` under ``params``, so a run and a
+    replay build their results the same way. A job missing from ``arm1`` (or ``arm2``) never ran: its
+    status is ``not_run``, which is not the same as a call that gave no score (a ``None`` entry).
+    """
+    not_run = CodeScore(None, 0, "not_run")
+    arm3 = {k: (v if k in arm1 else not_run) for k, v in code_arm(jobs, arm1, history, params=params).items()}
+    derived = {k: (v if k in arm2 else not_run) for k, v in code_arm(jobs, arm2, history, params=params).items()}
+    rows = []
+    for job in sorted(jobs, key=lambda j: j.id):
+        a3, dv = arm3[job.id], derived[job.id]
+        rows.append(
+            {
+                "id": job.id,
+                "family": job.family,
+                "split": job.split,
+                "segment": job.segment,
+                "good_fit": job.good_fit,
+                "outcome": job.outcome,
+                "target": job.target,
+                "arm1": arm1.get(job.id),
+                "arm2": arm2.get(job.id),
+                "arm1_repeat": repeat.get(job.id),
+                "arm3": a3.score,
+                "derived": dv.score,
+                "arm3_status": a3.status,
+                "derived_status": dv.status,
+            }
+        )
+    return {
+        **header,
+        "loop_version": LOOP_VERSION,
+        "loop_params": dataclasses.asdict(params),
+        "corpus_size": history.corpus_size,
+        "data_counts": data_counts(data),
+        "jobs": rows,
+    }
+
+
+def _write_page(results: Mapping[str, Any], page_path: Path) -> None:
+    page_path.parent.mkdir(parents=True, exist_ok=True)
+    page_path.write_text(report.render_page(results, report.summarize(results)), encoding="utf-8")
+
+
+_REPLAY_REBUILT = frozenset({"loop_version", "loop_params", "corpus_size", "data_counts", "jobs"})
+
+
+def _replay(path: Path, *, src: Path, out_dir: Path, page_path: Path, today: str) -> int:
+    """Recompute the code arms from a saved full run's scores, with today's settings and the tracked history.
+
+    Makes no AI call and reads no key. Keeps ``llm_run_date`` and the saved scores; writes
+    ``<today>-replay.json`` beside the other results and the page. Refuses a run that was not published,
+    and a run made on other made-up data than the tracked data, whose scores would not match the history.
+    """
+    from findajob.evals import made_up_data  # noqa: PLC0415 - made_up_data imports this module
+
+    if not path.is_file():
+        return _refuse(f"{path} is not a file", EXIT_PRECHECK)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if saved.get("schema") != _RESULTS_SCHEMA or not saved.get("complete"):
+        return _refuse(f"{path} is not a published full run; only one can be replayed", EXIT_PRECHECK)
+    data = made_up_data.load_data(src)
+    if saved.get("data_sha256") != made_up_data.data_sha256(src):
+        return _refuse(
+            f"{path} was scored on other made-up data than the tracked data; its scores do not fit this history",
+            EXIT_PRECHECK,
+        )
+    out_path = out_dir / f"{today}-replay.json"
+    if out_path.exists():
+        return _refuse(f"{out_path} already exists; it is never overwritten", EXIT_REFUSED)
+    rows = saved["jobs"]
+    wanted = {r["id"] for r in rows}
+    jobs = [j for j in data.jobs if j.id in wanted]
+    if len(jobs) != len(wanted):
+        return _refuse(f"{path} names jobs that are not in the tracked made-up data", EXIT_PRECHECK)
+    header = {k: v for k, v in saved.items() if k not in _REPLAY_REBUILT}
+    header.update(written_at=datetime.now(UTC).isoformat(), run_date=today, replayed=True)
+    results = build_results(
+        header,
+        jobs=jobs,
+        data=data,
+        history=made_up_data.history_for_loop(data),
+        arm1={r["id"]: r["arm1"] for r in rows},
+        arm2={r["id"]: r["arm2"] for r in rows},
+        repeat={r["id"]: r["arm1_repeat"] for r in rows},
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(results, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    _write_page(results, page_path)
+    print(f"Replayed {len(rows):,} jobs with no AI calls. Results: {out_path}")
+    print(f"Page: {page_path}")
+    return 0
+
+
 def _run(
     *,
     args: argparse.Namespace,
@@ -789,6 +928,7 @@ def _run(
     role_text: str,
     base_dir: Path,
     results_path: Path,
+    page_path: Path,
     planned: Estimate,
     per_call_usd: float,
     sampling: bool,
@@ -836,34 +976,9 @@ def _run(
 
     arm1, arm2 = scores_of("arm1"), scores_of("arm2")
     history = made_up_data.history_for_loop(data)
-    not_run = CodeScore(None, 0, "not_run")
-    # A job that never ran has nothing to adjust: "not_run", which is not the same as a call that gave no score.
-    arm3 = {k: (v if k in arm1 else not_run) for k, v in code_arm(jobs, arm1, history).items()}
-    derived = {k: (v if k in arm2 else not_run) for k, v in code_arm(jobs, arm2, history).items()}
     repeat = scores_of("arm1_repeat")
-    rows = []
-    for job in sorted(jobs, key=lambda j: j.id):
-        a3, dv = arm3[job.id], derived[job.id]
-        rows.append(
-            {
-                "id": job.id,
-                "family": job.family,
-                "split": job.split,
-                "segment": job.segment,
-                "good_fit": job.good_fit,
-                "outcome": job.outcome,
-                "target": job.target,
-                "arm1": arm1.get(job.id),
-                "arm2": arm2.get(job.id),
-                "arm1_repeat": repeat.get(job.id),
-                "arm3": a3.score,
-                "derived": dv.score,
-                "arm3_status": a3.status,
-                "derived_status": dv.status,
-            }
-        )
-    results = {
-        "schema": 1,
+    header = {
+        "schema": _RESULTS_SCHEMA,
         "written_at": datetime.now(UTC).isoformat(),
         "run_date": today,
         "llm_run_date": today,
@@ -874,17 +989,14 @@ def _run(
         "schema_sha256": _sha256(base_dir / "config" / "scoring_schema.json"),
         "data_sha256": made_up_data.data_sha256(src),
         "app_version": findajob_version(),
-        "loop_version": LOOP_VERSION,
-        "loop_params": dataclasses.asdict(LoopParams()),
-        "corpus_size": history.corpus_size,
         "estimate_usd": planned.usd,
         "actual_usd": actual,
         "calls": calls,
         "failures": failures,
         "repeat_arm1": bool(args.repeat_arm1),
         "passes": {name: _pass_summary(done.get(name), len(jobs)) for name, _ in plan},
-        "jobs": rows,
     }
+    results = build_results(header, jobs=jobs, data=data, history=history, arm1=arm1, arm2=arm2, repeat=repeat)
     text = json.dumps(results, sort_keys=True, indent=1) + "\n"
     scratch_results = base_dir / "results.json"
     if not publishable:
@@ -922,6 +1034,8 @@ def _run(
         return EXIT_CAP, True
     results_path.parent.mkdir(parents=True, exist_ok=True)
     results_path.write_text(text, encoding="utf-8")
+    _write_page(results, page_path)
     print(f"Done: {calls:,} calls, ${actual:.4f} reported by the provider, {failures} calls gave no score.")
     print(f"Results: {results_path}")
+    print(f"Page: {page_path}")
     return 0, False
