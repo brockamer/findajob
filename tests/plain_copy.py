@@ -53,7 +53,7 @@ _MODEL_ID_RE = re.compile(r"\b[a-z][a-z0-9-]*/[a-z][a-z0-9.-]*\d[a-z0-9.-]*\b|:f
 # A signed number ("+3", "-2", "−1") not glued to a word or a range ("9-5").
 _SIGNED_NUMBER_RE = re.compile(r"(?<![\w.])[+\-−]\d")
 # A mark out of ten ("7/10", "7 out of 10"), but not part of a full date ("10/10/2026").
-_OUT_OF_TEN_RE = re.compile(r"(?<![\d/])\d+(?:\.\d+)?\s*(?:/|out of)\s*10\b(?!/\d)", re.IGNORECASE)
+_OUT_OF_TEN_RE = re.compile(r"\b(?<![\d/])\d+(?:\.\d+)?\s*(?:/|out of)\s*10\b(?!/\d)", re.IGNORECASE)
 
 _READABLE_ATTRS = ("aria-label", "title", "alt", "placeholder")
 _SKIP_TAGS = {"script", "style"}

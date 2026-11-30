@@ -2,14 +2,14 @@
   Component macros for the redesigned pages (#1395, #1399). Import what a page
   needs:
 
-    {% from "ui/_components.html" import button, pill, chip, match_mark, step, sheet, sheet_trigger, toast %}
+    {% from "ui/_components.html" import button, card, pill, chip, match_mark, step, sheet, sheet_trigger, toast %}
 
   Styles are in static/ui.css. Visible words are plain: say what a thing means
   for the user. Never print a number that stands for a judgement (see
   match_mark).
 
   Every macro takes a label or message that is escaped like any other value.
-  Only `step` and `sheet` take HTML from a caller block.
+  Only `card`, `step` and `sheet` take HTML from a caller block.
 #}
 
 {# A button. `href` makes it a link, `form` makes it a one-button POST form to
@@ -115,7 +115,9 @@
    to `undo_url` and replaces the toast with the response. It hides itself after
    30 seconds. oob=true makes it an htmx out-of-band swap into the layout's
    #undo-toast slot; only an oob toast takes that id, so an inline toast never
-   duplicates the slot. Undo replaces the toast it sits in. preview=true draws it in place with no timer and an Undo
+   duplicates the slot. Undo replaces the toast it sits in, so an undo endpoint
+   answering an oob toast returns an empty <div id="undo-toast"></div>: an empty
+   body would remove the slot and lose the next toast on that page. preview=true draws it in place with no timer and an Undo
    that does nothing: for the sample page only. #}
 {% macro toast(message, undo_url=none, preview=false, oob=false, id=none) -%}
   {%- set tid = id or ("undo-toast" if oob else none) -%}

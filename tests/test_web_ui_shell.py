@@ -355,6 +355,7 @@ def test_assert_plain_rejects_jargon_and_numbers_that_judge(html: str) -> None:
         '<a class="mm3" href="/board/stage">Open</a>',
         "<p>Sent 10/10/2026, follow up 11/10/2026</p>",
         "<p>Applied Mar 10</p>",
+        "<p>Model x10/10 build</p>",
         '<input type="text" value="anything">',
     ],
 )
