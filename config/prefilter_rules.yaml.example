@@ -24,7 +24,7 @@ hard_rejects:
 # ── Suggested categories to customize ──────────────────────────────────────────
 # Uncomment the block that fits your field, edit the patterns, delete the rest.
 #
-# Tech / data center operations candidate:
+# Operations / logistics candidate:
 #   software_engineering:
 #     - '\bsoftware\s+engineer(ing)?\b'
 #     - '\b(swe|sde)\b'
@@ -47,12 +47,12 @@ hard_rejects:
 #     - '\bcase\s+manager\b.*\binsurance\b'
 
 # ── Context suppressors ──────────────────────────────────────────────────────
-# Title fragments that override a hard-reject match. Example: a candidate in DC
-# ops wants to see "Data Center Security Engineer" (a real job) even though
-# "security" is in their hard-reject list. Adding "data center" as a suppressor
-# lets that title through.
+# Title fragments that override a hard-reject match. Example: a candidate in
+# warehouse operations wants to see "Warehouse Security Supervisor" (a real job)
+# even though "security" is in their hard-reject list. Adding "warehouse" as a
+# suppressor lets that title through.
 #
 # context_suppressors:
-#   - '\bdata\s*center\b'
-#   - '\bdatacenter\b'
+#   - '\bwarehouse\b'
+#   - '\bfreight\b'
 
