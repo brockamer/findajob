@@ -30,6 +30,8 @@
     <div id="free-mode-banner" class="bg-amber-50 border border-amber-200 rounded p-3 mb-4 flex flex-wrap items-start gap-3" role="status">
       <p class="flex-1 text-sm text-amber-900">{{ free_mode_pause_sentence }}</p>
       <form method="post" action="/settings/free-mode/off">
+        {# Back where the user was: a NEXT_TARGETS name (routes/settings_free_mode.py), never a URL. #}
+        <input type="hidden" name="next" value="{{ 'onboarding' if request is defined and request.url.path.startswith('/onboarding/') else 'models' }}" />
         <button type="submit"
                 class="bg-slate-800 text-white text-sm font-medium rounded px-3 py-1 hover:bg-slate-700 whitespace-nowrap">Switch back to paid models</button>
       </form>

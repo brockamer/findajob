@@ -51,6 +51,8 @@
     <p role="alert" class="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">{{ row.message[1] }}</p>
     {% endif %}
   {% endif %}
+  {# #1355: free mode decides this row's model. To change it, switch back to paid models first. #}
+  {% if not row.free_mode %}
   <div>
     <button type="button"
             class="rounded border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-50"
@@ -58,6 +60,7 @@
             hx-target="#panel-{{ row.role }}"
             hx-swap="innerHTML">Change</button>
   </div>
+  {% endif %}
   <div id="panel-{{ row.role }}">
     {% if row.panel %}{% set panel = row.panel %}{% include "settings/_models_panel.html" %}{% endif %}
   </div>

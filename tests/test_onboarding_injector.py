@@ -1007,6 +1007,8 @@ def test_inject_in_free_mode_with_a_rejected_key_raises_and_rolls_back(tmp_path:
     with pytest.raises(OnboardingSmokeCheckFailed) as excinfo:
         inject(tmp_path, _MIN_FILES, openrouter_api_key="sk-or-v1-bad")
     assert excinfo.value.status_code == 400
+    # inject() stages each file as mkstemp(prefix="<dest name>.", suffix=".tmp") beside its destination.
+    assert list(tmp_path.rglob("*.tmp")) == []
     assert "sk-or-v1-bad" not in excinfo.value.user_message
     assert not (tmp_path / "candidate_context" / "profile.md").exists()
     assert not (tmp_path / "data" / ".env").exists()

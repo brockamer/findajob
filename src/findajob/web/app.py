@@ -124,14 +124,19 @@ def create_app(
     templates.env.globals["openrouter_credit_remaining"] = openrouter_credit_remaining_for_template
 
     # Banner — the free daily limit has paused work (#1355). Returns the cap
-    # sentence while a pause is in force, else None. Deferred import (as the
+    # sentence while free mode is on AND a pause is in force, else None. With free
+    # mode off the pause came from an operator's own :free override, which the
+    # banner's button cannot remove, so its promise would be false. Deferred import (as the
     # chips above) so tests can patch findajob.llm.free_mode at module level.
     # It reads the pause under app.state.base_root, the base /settings/free-mode/off
     # clears. message_for's tz=None reads the stack's TZ, so the resume time is local.
     def free_mode_banner_for_template() -> str | None:
         from findajob.llm import free_mode
+        from findajob.llm.model_resolver import free_mode_enabled
 
         try:
+            if not free_mode_enabled(Path(app.state.base_root) / "config"):
+                return None
             pause = free_mode.active_pause(base=app.state.base_root)
             return free_mode.message_for(pause) if pause is not None else None
         except Exception as exc:  # a banner must never fail the page

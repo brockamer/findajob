@@ -1446,3 +1446,15 @@ def test_models_page_offers_switch_back_when_free_mode_is_on(env: Env) -> None:
     assert 'name="next" value="models"' in form.group(0)
     assert "Switch back to paid models" in _text(form.group(0))
     assert "Use free models" not in _text(page)
+
+
+def test_a_free_mode_row_has_no_change_control_and_other_rows_keep_it(env: Env) -> None:
+    """To change a covered row's model the operator switches back to paid models first."""
+    _free_mode_on(env, {"cover_letter_writer": FREE_MODE_ID})
+    page = env.page()
+    covered = _row_html(page, "cover_letter_writer")
+    assert "/settings/models/cover_letter_writer/panel" not in covered
+    assert "Change" not in _text(covered)
+    other = _row_html(page, "interview_prep")
+    assert "/settings/models/interview_prep/panel" in other
+    assert "Change" in _text(other)
