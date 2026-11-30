@@ -42,7 +42,8 @@ later at <https://openrouter.ai/settings/keys>.
 
 A new account has no credit yet. findajob says so after it connects. Add
 credit at <https://openrouter.ai/settings/credits> before you use the AI features;
-[`cost.md`](cost.md) has monthly estimates.
+[`cost.md`](cost.md) has monthly estimates. Or click **Use free models** to
+try findajob first ([Free models](#free-models-optional), below).
 
 **If OpenRouter does not send you back to findajob** (some addresses, such
 as a private network name, may not be accepted), click **Didn't come back
@@ -79,6 +80,37 @@ model best suited to it:
 - **Network analysis, resume change review** → Gemini 3 Flash
 - **Company research, company discovery, fit analysis** → Perplexity Sonar Reasoning Pro
 - **Candidate-led speculative briefing** → Perplexity Sonar Deep Research
+
+### Free models (optional)
+
+An account with no credit can still run part of findajob on OpenRouter's free
+models. Click **Use free models** under the no-credit message on the
+onboarding page, or at the top of `/settings/models/` at any time. findajob
+shows this first: "Free models may keep or learn from what you send them,
+and they stop after a daily limit." Nothing changes until you click **Use
+free models** on that page.
+
+What to expect:
+
+- **Limits.** OpenRouter caps free requests per day. When the cap is used up,
+  findajob pauses the work and says when it continues, for example "findajob
+  has used today's free requests and will continue at 4:00 PM, or you can
+  switch back to paid models now." Nothing is marked failed and nothing is
+  lost: triage scores the rest at its next run, and a job in prep goes back
+  to where it was.
+- **Privacy.** The free models you reach this way may keep or learn from your
+  profile, resume and the job text sent to them. Paid models are asked not to.
+- **Some steps need credit.** Company research, outreach drafts, the cover
+  letter, interview prep and a few other steps have no free model. Without
+  credit they are refused: "This step needs paid models. Add credit on
+  OpenRouter to use it."
+- **Your own model choices are kept.** Free mode wins over the choices you made
+  on `/settings/models/` while it is on, and they apply again when you turn it
+  off.
+
+To go back, click **Switch back to paid models** on `/settings/models/`, on
+the page above, or in the banner that shows while the daily limit is used
+up. [`cost.md`](cost.md#free-mode) has the cost side.
 
 ### Cost expectations
 

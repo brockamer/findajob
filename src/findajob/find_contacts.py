@@ -22,10 +22,11 @@ from collections.abc import Collection
 from datetime import datetime
 
 from findajob.audit import log_event
+from findajob.background_tasks import PAUSED_EXIT_CODE
 from findajob.config_loader import load_ranking_boost_terms
 from findajob.cost_tracking import log_call
 from findajob.db import connect
-from findajob.llm.openrouter import OpenRouterError, complete
+from findajob.llm.openrouter import FreeModelsPaused, OpenRouterError, complete
 from findajob.paths import BASE, load_env
 from findajob.prep_naming import build_outreach_filename
 from findajob.profile import load_voice_samples, read_candidate_name, read_file_prefix
@@ -264,6 +265,11 @@ def main() -> None:
                 conn=conn,
                 job_id=job_id,
             )
+    except FreeModelsPaused as exc:
+        # The free-model limit stopped drafting (#1355). Not a failure: tell the
+        # prep orchestrator with the paused exit code so it resets the job.
+        log_event("find_contacts_paused", company=company, reason=exc.reason)
+        sys.exit(PAUSED_EXIT_CODE)
     finally:
         conn.close()
 

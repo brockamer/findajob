@@ -27,6 +27,11 @@
   Regenerate could not start — prep queue is full. Try again in a few minutes.
 </aside>
 {% endif %}
+{% if regen_error == 'free_mode_refused' %}
+<aside class="my-3 border border-amber-300 bg-amber-50 text-amber-900 rounded-md px-3 py-2 text-sm">
+  {{ free_mode_notice }}
+</aside>
+{% endif %}
 
 {% for section in sections %}
 <section class="mb-4 rounded-lg border border-slate-200 bg-white p-4">

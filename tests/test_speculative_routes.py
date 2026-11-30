@@ -411,3 +411,73 @@ def test_regenerate_409_when_research_already_in_flight(tmp_path):
         resp = client.post("/speculative/regenerate/1", follow_redirects=False)
     assert resp.status_code == 409
     assert mock_popen.call_count == 0
+
+
+# ── #1355: a request the free-model limit stopped ───────────────────────────
+
+
+def test_paused_fragment_shows_the_reason_and_the_retry_form_not_failure(tmp_path):
+    db = _make_db(tmp_path)
+    conn = sqlite3.connect(str(db))
+    sentence = "Free models are busy right now, so nothing was lost. Try again in a few minutes."
+    conn.execute(
+        "INSERT INTO speculative_requests (company, status, error_message) VALUES ('PSI', 'paused', ?)", (sentence,)
+    )
+    conn.commit()
+    conn.close()
+
+    client = TestClient(_make_app(db))
+    for url in ("/speculative/status/1/poll", "/speculative/status/1"):
+        resp = client.get(url)
+        assert resp.status_code == 200
+        assert sentence in resp.text
+        assert "Research failed" not in resp.text
+        assert "Research paused" in resp.text
+        assert 'action="/speculative/regenerate/1"' in resp.text
+        assert 'hx-boost="false"' in resp.text
+        assert 'id="status"' in resp.text
+        # A paused request is not polled: nothing is running.
+        assert "hx-trigger" not in resp.text.split('id="status"', 1)[1].split(">", 1)[0]
+
+
+def test_paused_fragment_falls_back_to_the_background_task_message(tmp_path):
+    db = _make_db(tmp_path)
+    conn = sqlite3.connect(str(db))
+    conn.execute("INSERT INTO speculative_requests (company, status) VALUES ('PSI', 'paused')")
+    conn.execute(
+        "INSERT INTO background_tasks (id, job_id, kind, started_at, finished_at, status, error_message) "
+        "VALUES (10, '1', 'speculative_research', '2026-05-09 01:00:00', '2026-05-09 01:00:02', "
+        "'paused', 'from the task row')"
+    )
+    conn.commit()
+    conn.close()
+    resp = TestClient(_make_app(db)).get("/speculative/status/1/poll")
+    assert "from the task row" in resp.text
+
+
+def test_regenerate_accepts_a_paused_request(tmp_path):
+    db = _make_db(tmp_path)
+    conn = sqlite3.connect(str(db))
+    conn.execute("INSERT INTO speculative_requests (company, status) VALUES ('PSI', 'paused')")
+    conn.commit()
+    conn.close()
+    client = TestClient(_make_app(db))
+    with patch("findajob.web.routes.speculative.subprocess.Popen") as mock_popen:
+        mock_popen.return_value.pid = 99999
+        resp = client.post("/speculative/regenerate/1", follow_redirects=False)
+    assert resp.status_code == 303
+    conn = sqlite3.connect(str(db))
+    assert conn.execute("SELECT status FROM speculative_requests WHERE id=1").fetchone()[0] == "researching"
+    conn.close()
+
+
+def test_paused_fragment_with_no_message_shows_no_invented_sentence(tmp_path):
+    db = _make_db(tmp_path)
+    conn = sqlite3.connect(str(db))
+    conn.execute("INSERT INTO speculative_requests (company, status) VALUES ('PSI', 'paused')")
+    conn.commit()
+    conn.close()
+    resp = TestClient(_make_app(db)).get("/speculative/status/1/poll")
+    assert "Research paused" in resp.text
+    assert "Free models paused this research" not in resp.text
+    assert "None" not in resp.text

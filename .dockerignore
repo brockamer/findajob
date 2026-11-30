@@ -51,6 +51,7 @@ config/*
 !config/roles/
 !config/tool_prompts/
 !config/model_pricing.yaml
+!config/free_models.yaml
 !config/scoring_schema.json
 !config/reference.docx
 !config/strip-bookmarks.lua

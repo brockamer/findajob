@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import logging
 
-from findajob.llm.openrouter import LLMSpendCeilingExceeded, OpenRouterError, complete
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded, OpenRouterError, complete
 
 
 class InterviewRunnerError(Exception):
@@ -39,8 +40,11 @@ class InterviewRunnerError(Exception):
         self.status_code = status_code
 
 
-def _translate(e: OpenRouterError | LLMSpendCeilingExceeded) -> InterviewRunnerError:
-    """Map OpenRouterError or LLMSpendCeilingExceeded to an InterviewRunnerError.
+def _translate(e: OpenRouterError | LLMSpendCeilingExceeded | FreeModelsPaused) -> InterviewRunnerError:
+    """Map OpenRouterError, LLMSpendCeilingExceeded or FreeModelsPaused to an InterviewRunnerError.
+
+    A free-mode pause (#1355) becomes ``kind="free_paused"`` with the user's
+    sentence (the cap time, the busy or unavailable text) as ``user_message``.
 
     Most user messages mirror the Phase 1 inline HTTP client's text, with
     dynamic data (status_code, reason) reconstructed from the wrapper's
@@ -48,6 +52,8 @@ def _translate(e: OpenRouterError | LLMSpendCeilingExceeded) -> InterviewRunnerE
     were humanized for non-technical onboarding users (#917) — the malformed
     upstream detail now goes to a log line rather than the chat UI banner.
     """
+    if isinstance(e, FreeModelsPaused):
+        return InterviewRunnerError(free_mode.message_for(e), kind="free_paused")
     if isinstance(e, LLMSpendCeilingExceeded):
         msg = (
             f"Monthly LLM spend ceiling reached (${e.current_sum_usd:.2f} / "
@@ -188,7 +194,7 @@ def run_turn(
             history=history,
             api_key=api_key,
         )
-    except LLMSpendCeilingExceeded as e:
+    except (LLMSpendCeilingExceeded, FreeModelsPaused) as e:
         raise _translate(e) from e
     except OpenRouterError as e:
         raise _translate(e) from e

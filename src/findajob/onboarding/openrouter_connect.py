@@ -34,6 +34,7 @@ import base64
 import hashlib
 import http.client
 import json
+import math
 import secrets
 import threading
 import time
@@ -122,7 +123,9 @@ def _load(path: Path) -> dict[str, dict[str, Any]]:
 
 
 def _expired(rec: dict[str, Any], now: float) -> bool:
-    return now - rec["created_at"] >= TTL_S
+    created = rec["created_at"]
+    # A clock that stepped back, or a time that is not a number, cannot be trusted.
+    return not math.isfinite(created) or now < created or now - created >= TTL_S
 
 
 def _save(path: Path, records: dict[str, dict[str, Any]], now: float) -> None:

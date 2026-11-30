@@ -202,11 +202,14 @@ def _is_sendable_key(api_key: str) -> bool:
     return bool(api_key) and all("!" <= ch <= "~" for ch in api_key)
 
 
-def _get_data(url: str, api_key: str, event: str) -> tuple[dict[str, object] | None, int | None]:
+def _get_data(
+    url: str, api_key: str, event: str, *, quiet_statuses: tuple[int, ...] = ()
+) -> tuple[dict[str, object] | None, int | None]:
     """GET ``url`` with the key; return ``(data dict, None)`` or ``(None, http_status_or_None)``.
 
     Every failure is logged under ``event`` with a ``reason`` (and ``status``
-    for an HTTP error). The key is never logged.
+    for an HTTP error), except an HTTP status in ``quiet_statuses``. The key is
+    never logged.
     """
     if not _is_sendable_key(api_key):
         # Refuse, never strip: a pasted newline or smart quote would otherwise
@@ -221,7 +224,8 @@ def _get_data(url: str, api_key: str, event: str) -> tuple[dict[str, object] | N
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:  # noqa: S310
             payload = resp.read()
     except urllib.error.HTTPError as exc:
-        _log_failure(event, reason="http_error", status=exc.code)
+        if exc.code not in quiet_statuses:
+            _log_failure(event, reason="http_error", status=exc.code)
         return None, exc.code
     # Log the reason word only, never str(exc): ValueError / HTTPException
     # messages can embed the Authorization header.
@@ -270,7 +274,8 @@ def fetch_credit_balance(api_key: str) -> float | None:
     None for every failure, including the 403 an ordinary (non-management)
     key gets. Never raises.
     """
-    data, _ = _get_data(CREDITS_URL, api_key, "openrouter_credits_fetch_failed")
+    # 403 is the normal answer to a non-management key: not worth a log line.
+    data, _ = _get_data(CREDITS_URL, api_key, "openrouter_credits_fetch_failed", quiet_statuses=(403,))
     if data is None:
         return None
     credits = data.get(_TOTAL_CREDITS_FIELD)

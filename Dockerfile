@@ -118,7 +118,7 @@ COPY src/ /app/src/
 
 # App code and bundled config.
 # /opt/findajob/bundled-config/ holds tracked config files (roles/,
-# scoring_schema.json, model_pricing.yaml, reference.docx, strip-bookmarks.lua).
+# scoring_schema.json, model_pricing.yaml, free_models.yaml, reference.docx, strip-bookmarks.lua).
 # The entrypoint seeds these into /app/config/ on container start, AFTER the
 # bind-mount attaches — preventing the bind-mount from shadowing tracked config.
 COPY scripts/ /app/scripts/

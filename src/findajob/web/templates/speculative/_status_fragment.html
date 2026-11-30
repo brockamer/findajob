@@ -50,6 +50,21 @@
       <button type="submit" class="btn btn-secondary">Trash</button>
     </form>
   </div>
+{% elif row.status == 'paused' %}
+  {# The free-model limit stopped the run (#1355). Not a failure and nothing is
+     running, so no poll trigger. The sentence is the user's reason; the Retry
+     form starts the research again (post_regenerate allows any status but
+     'researching'). #}
+  <div id="status" class="rounded border p-4 bg-amber-50">
+    <div class="font-semibold">Research paused</div>
+    <div class="mt-2 text-sm">{{ row.error_message or (bg_task and bg_task.error_message) or "" }}</div>
+    <form method="post" action="/speculative/regenerate/{{ row.id }}" class="mt-4" hx-boost="false">
+      <button type="submit" class="btn btn-primary">Retry</button>
+    </form>
+    <form method="post" action="/speculative/trash/{{ row.id }}" class="mt-2" hx-boost="false">
+      <button type="submit" class="btn btn-secondary">Trash</button>
+    </form>
+  </div>
 {% else %}
   <div id="status" class="rounded border p-4 bg-gray-50">Status: {{ row.status }}</div>
 {% endif %}

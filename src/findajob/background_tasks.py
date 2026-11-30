@@ -5,7 +5,10 @@ One row per detached subprocess run — `prep`, `interview_prep`, or
 inserts a row with ``status='running'`` *before* spawning the
 subprocess. The subprocess opens its own DB connection at the start
 and on exit (via :func:`writeback_subprocess` context manager) writes
-back ``status='succeeded'`` or ``'failed'``. SIGKILL paths leave the
+back ``status='succeeded'``, ``'failed'`` or ``'paused'``. A run stopped by the
+free-model daily limit (``FreeModelsPaused``, or ``SystemExit(PAUSED_EXIT_CODE)``
+raised from it) is ``paused`` with the user sentence in ``error_message``: it is
+not a failure. SIGKILL paths leave the
 row at ``running`` — the watchdog reaps via per-kind timeouts.
 
 The launcher passes the new row's ``id`` to the subprocess via the
@@ -60,6 +63,9 @@ PREP_TASK_KINDS: tuple[str, ...] = ("prep", "prep_phase_b")
 # Environment variable through which the launcher passes the task_id
 # to the spawned subprocess.
 TASK_ID_ENV_VAR: str = "FINDAJOB_BG_TASK_ID"
+
+# Exit code of a subprocess that stopped because free models paused (#1355).
+PAUSED_EXIT_CODE: int = 4
 
 
 def task_id_from_env() -> int | None:
@@ -201,6 +207,58 @@ def record_failed(conn: sqlite3.Connection, task_id: int, error_message: str) ->
     conn.commit()
 
 
+def record_paused(conn: sqlite3.Connection, task_id: int, message: str) -> None:
+    """Mark ``task_id`` as paused by the free-model limit, with the user sentence.
+
+    Only a ``running`` row changes, like :func:`record_failed`.
+    """
+    conn.execute(
+        "UPDATE background_tasks SET status='paused', finished_at=?, error_message=? WHERE id=? AND status='running'",
+        (_utcnow_iso(), (message or "")[:4000], task_id),
+    )
+    conn.commit()
+
+
+def _cause_chain(exc: BaseException) -> Iterator[BaseException]:
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        yield cur
+        cur = cur.__cause__
+
+
+def is_pause(exc: BaseException) -> bool:
+    """True when ``exc`` is a free-model pause: ``FreeModelsPaused`` or a
+    ``SystemExit(PAUSED_EXIT_CODE)``, found on ``exc`` or along its ``__cause__`` chain."""
+    # Deferred import: avoids an import cycle with findajob.llm.
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    return any(
+        isinstance(e, FreeModelsPaused) or (isinstance(e, SystemExit) and e.code == PAUSED_EXIT_CODE)
+        for e in _cause_chain(exc)
+    )
+
+
+def pause_message(exc: BaseException) -> str:
+    """The user sentence for a pause ``exc`` (see :func:`is_pause`).
+
+    A ``FreeModelsPaused`` on the chain gives its reason's sentence. A bare
+    ``SystemExit(PAUSED_EXIT_CODE)`` gives the daily-cap sentence when a pause
+    is in force, otherwise the busy sentence.
+    """
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    for e in _cause_chain(exc):
+        if isinstance(e, FreeModelsPaused):
+            return free_mode.message_for(e)
+    pause = free_mode.active_pause()
+    if pause is not None:
+        return free_mode.message_for(pause)
+    return free_mode.BUSY_SENTENCE
+
+
 def fetch_by_id(conn: sqlite3.Connection, task_id: int) -> sqlite3.Row | None:
     """Get a single row by id. Used by status-page polls."""
     conn.row_factory = sqlite3.Row
@@ -253,8 +311,9 @@ def writeback_sync(conn: sqlite3.Connection, task_id: int) -> Iterator[int]:
 
     Counterpart to :func:`writeback_subprocess` for code that runs in the
     same process as the launcher — no env-var relay, no fresh connection.
-    On clean exit → :func:`record_succeeded`. On exception →
-    :func:`record_failed` and re-raise.
+    On clean exit → :func:`record_succeeded`. On a free-model pause →
+    :func:`record_paused`. On any other exception → :func:`record_failed`.
+    The exception is re-raised.
 
     Usage in a web route::
 
@@ -265,7 +324,10 @@ def writeback_sync(conn: sqlite3.Connection, task_id: int) -> Iterator[int]:
     try:
         yield task_id
     except BaseException as exc:
-        record_failed(conn, task_id, error_message=f"{type(exc).__name__}: {exc}")
+        if is_pause(exc):
+            record_paused(conn, task_id, pause_message(exc))
+        else:
+            record_failed(conn, task_id, error_message=f"{type(exc).__name__}: {exc}")
         raise
     record_succeeded(conn, task_id)
 
@@ -280,8 +342,9 @@ def writeback_subprocess(db_path: str) -> Iterator[int | None]:
             with writeback_subprocess(DB_PATH):
                 ...do the work...
 
-    On clean exit → :func:`record_succeeded`. On exception →
-    :func:`record_failed` and re-raise. Both writebacks open a fresh
+    On clean exit → :func:`record_succeeded`. On a free-model pause →
+    :func:`record_paused`. On any other exception → :func:`record_failed`.
+    The exception is re-raised. Both writebacks open a fresh
     short-timeout DB connection so the contract is independent of any
     connection state the orchestrator may have left behind. The
     exception still propagates so the subprocess exit code is
@@ -307,7 +370,10 @@ def writeback_subprocess(db_path: str) -> Iterator[int | None]:
             try:
                 c = connect(db_path, timeout=5.0)
                 try:
-                    record_failed(c, task_id, error_message=f"{type(exc).__name__}: {exc}")
+                    if is_pause(exc):
+                        record_paused(c, task_id, pause_message(exc))
+                    else:
+                        record_failed(c, task_id, error_message=f"{type(exc).__name__}: {exc}")
                 finally:
                     c.close()
             except Exception:  # pragma: no cover — writeback is best-effort

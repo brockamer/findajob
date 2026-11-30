@@ -401,6 +401,8 @@ def test_spend_ceiling_returns_402(client: TestClient, base_root: Path, monkeypa
 
     resp = _post_stream(client, sid)
     assert resp.status_code == 402
+    # Only a free-mode refusal carries the no-heading marker; this 402 keeps its heading.
+    assert "X-Findajob-Toast-Detail" not in resp.headers
     # Must NOT be SSE
     assert "text/event-stream" not in resp.headers.get("content-type", "")
     body = resp.json()
@@ -632,3 +634,105 @@ def test_post_kickoff_error_keeps_original_kind_when_history_non_empty(
     assert "original_kind" not in error_ev["data"], (
         f"non-kickoff turn carries spurious original_kind: {error_ev['data']!r}"
     )
+
+
+# ── #1355: a free-mode pause ─────────────────────────────────────────────────
+
+
+def test_a_launch_refusal_returns_the_sentence_as_402_json_before_any_stream(
+    client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cap sentence rides the 402 branch onboarding-stream.js already shows (``detail``)."""
+    sid = _create_session(base_root)
+    sentence = "findajob has used today's free requests and will continue at 9:00 PM, or you can switch back."
+    asked: list[str] = []
+
+    def _refusal(kind, **_kw):
+        asked.append(kind)
+        return sentence
+
+    monkeypatch.setattr("findajob.llm.free_mode.launch_refusal", _refusal)
+
+    def _boom(**_kw):
+        raise AssertionError("complete_stream must not be called while the launch is refused")
+
+    monkeypatch.setattr("findajob.web.routes.onboarding_interview.complete_stream", _boom)
+
+    resp = _post_stream(client, sid)
+    assert resp.status_code == 402
+    assert "text/event-stream" not in resp.headers.get("content-type", "")
+    assert resp.json() == {"detail": sentence}
+    # The marker onboarding-stream.js reads to show the sentence with no failure heading.
+    assert resp.headers.get("X-Findajob-Toast-Detail") == "1"
+    assert asked == ["onboarding_interview"]
+    assert _read_session_row(base_root, sid)["history_json"] in (None, "[]", "")
+
+
+def test_no_refusal_leaves_the_stream_unchanged(
+    client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = _create_session(base_root)
+    monkeypatch.setattr("findajob.llm.free_mode.launch_refusal", lambda kind, **_kw: None)
+    _stub_complete_stream(
+        monkeypatch,
+        [
+            StreamFinish(
+                type="finish",
+                text="hi",
+                finish_reason="stop",
+                usage=_make_usage(),
+                generation_id=None,
+                model="openrouter:test/interviewer",
+            )
+        ],
+    )
+    assert _post_stream(client, sid).status_code == 200
+
+
+def _raise_pause_stream(monkeypatch: pytest.MonkeyPatch, exc: Exception) -> None:
+    def _fake(**_kwargs):
+        raise exc
+        yield  # pragma: no cover — makes this a generator, as complete_stream is
+
+    monkeypatch.setattr("findajob.web.routes.onboarding_interview.complete_stream", _fake)
+
+
+@pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy", "no_credit"])
+def test_a_pause_mid_stream_yields_an_sse_error_with_the_sentence(
+    client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    sid = _create_session(base_root)
+    _seed_history(base_root, sid, pairs=1)  # a later turn, not the kickoff
+    exc = FreeModelsPaused(reason=reason, role="onboarding_interviewer")
+    _raise_pause_stream(monkeypatch, exc)
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        "findajob.web.routes.onboarding_interview.log_event", lambda name, **kw: events.append((name, kw))
+    )
+
+    resp = _post_stream(client, sid)
+    assert resp.status_code == 200
+    error_ev = next(e for e in _parse_sse(resp.text) if e["event"] == "error")
+    assert error_ev["data"]["kind"] == "free_paused"
+    assert error_ev["data"]["message"] == free_mode.message_for(exc)
+    assert not [name for name, _kw in events if "fail" in name]
+
+
+def test_a_pause_on_the_kickoff_turn_promotes_to_kickoff_failed_with_the_cause(
+    client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    sid = _create_session(base_root)  # history intentionally empty: this IS the kickoff
+    exc = FreeModelsPaused(reason="daily_cap", role="onboarding_interviewer")
+    _raise_pause_stream(monkeypatch, exc)
+
+    resp = _post_stream(client, sid)
+    error_ev = next(e for e in _parse_sse(resp.text) if e["event"] == "error")
+    assert error_ev["data"]["kind"] == "kickoff_failed"
+    assert error_ev["data"]["original_kind"] == "free_paused"
+    assert error_ev["data"]["message"] == free_mode.message_for(exc)

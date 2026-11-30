@@ -67,7 +67,7 @@ CREATE TABLE background_tasks (
     kind TEXT NOT NULL,
     started_at TEXT NOT NULL DEFAULT (datetime('now')),
     finished_at TEXT,
-    status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'succeeded', 'failed')),
+    status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running', 'succeeded', 'failed', 'paused')),
     error_message TEXT,
     pid INTEGER
 );
@@ -1900,3 +1900,265 @@ def test_prep_not_applied_exits_three_and_names_the_event() -> None:
     assert isinstance(exc, SystemExit)
     assert exc.code == 3
     assert str(exc) == "prep_not_claimed: phase=a stage=scored"
+
+
+# ── free-mode pause (#1355) ────────────────────────────────────────────────
+#
+# A pause is not a failure: the job resets as it does after one (Phase A to
+# scored, Phase B to briefing_ready), but prep writes no .failed_prep sentinel,
+# sends no prep_failure notice, logs no failure event and exits 4 so the task
+# is recorded "paused".
+
+
+def _free_pause(reason: str = "daily_cap", role: str = "fit_analyst"):
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    return FreeModelsPaused(reason=reason, role=role)
+
+
+def _capture_ntfy_calls(monkeypatch) -> list[tuple[str, str, str]]:
+    import findajob.prep.orchestrator as orch
+
+    calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(orch, "ntfy_send", lambda title, body, **kw: calls.append((title, body, kw.get("kind", ""))))
+    return calls
+
+
+def _raise_pause_in_role(monkeypatch, role_name: str, exc) -> None:
+    import findajob.prep.orchestrator as orch
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == role_name:
+            raise exc
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+
+
+def _assert_no_failure_record(base: Path, ntfy_calls, events: list[dict]) -> None:
+    assert not list(base.rglob(".failed_prep")), "a pause must not write the failure sentinel"
+    assert not list(base.rglob(".failed_subprocess"))
+    kinds = [k for _t, _b, k in ntfy_calls]
+    assert "prep_failure" not in kinds, kinds
+    names = {e.get("event") for e in events}
+    assert not names & {"prep_failed", "prep_runtime_failed", "prep_phase_b_failed", "prep_subprocess_failed"}, names
+
+
+@pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy"])
+def test_phase_a_free_pause_resets_to_scored_without_failing(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, reason
+) -> None:
+    from findajob.background_tasks import PAUSED_EXIT_CODE
+    from findajob.llm import free_mode
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    exc = _free_pause(reason)
+    _raise_pause_in_role(monkeypatch, "fit_analyst", exc)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+
+    assert excinfo.value.code == PAUSED_EXIT_CODE == 4
+    assert excinfo.value.__cause__ is exc
+    assert _read_job(db_path)["stage"] == "scored"
+    events = _events(isolate_event_log)
+    _assert_no_failure_record(isolated_base, ntfy_calls, events)
+    assert [(k, b) for _t, b, k in ntfy_calls] == [("prep_paused", free_mode.message_for(exc))]
+    assert [e for e in events if e.get("event") == "prep_paused"][0]["reason"] == reason
+
+
+def test_phase_b_free_pause_resets_to_briefing_ready_without_failing(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    from findajob.background_tasks import PAUSED_EXIT_CODE
+    from findajob.llm import free_mode
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+    claim = sqlite3.connect(db_path)
+    claim.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
+    claim.commit()
+    claim.close()
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    exc = _free_pause("daily_cap", role="cover_letter_writer")
+    _raise_pause_in_role(monkeypatch, "cover_letter_writer", exc)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert excinfo.value.code == PAUSED_EXIT_CODE
+    row = _read_job(db_path)
+    assert row["stage"] == "briefing_ready"
+    assert row["prep_folder_path"] and Path(row["prep_folder_path"]).exists(), "the briefing folder is kept"
+    events = _events(isolate_event_log)
+    _assert_no_failure_record(isolated_base, ntfy_calls, events)
+    assert [(k, b) for _t, b, k in ntfy_calls] == [("prep_paused", free_mode.message_for(exc))]
+    assert any(e.get("event") == "prep_paused" for e in events)
+
+
+def _to_phase_b_entry(isolated_base, db_path: str) -> None:
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
+    _seed_job(db_path)
+    _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+    claim = sqlite3.connect(db_path)
+    claim.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
+    claim.commit()
+    claim.close()
+
+
+def _find_contacts_exits(monkeypatch, returncode: int) -> None:
+    """Make the find_contacts subprocess exit with ``returncode`` (check=True raises)."""
+    import findajob.prep.orchestrator as orch
+
+    real = orch.subprocess.run
+
+    def _run(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and len(cmd) > 1 and "find_contacts.py" in str(cmd[1]):
+            raise subprocess.CalledProcessError(returncode, cmd, output=b"", stderr=b"boom")
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(orch.subprocess, "run", _run)
+
+
+@pytest.mark.parametrize("pause_active", [True, False])
+def test_find_contacts_exit_4_pauses_phase_b_without_failing(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, pause_active
+) -> None:
+    """The contacts step reports a free-model pause with exit code 4. Prep reads it
+    as a pause (daily cap while a pause is recorded, otherwise busy), never as a
+    subprocess failure."""
+    from datetime import UTC, datetime, timedelta
+
+    from findajob.llm import free_mode
+    from findajob.prep.orchestrator import _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _to_phase_b_entry(isolated_base, db_path)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    if pause_active:
+        free_mode.record_pause(datetime.now(UTC) + timedelta(hours=3), "outreach_drafter", base=isolated_base)
+    monkeypatch.setattr("findajob.paths.BASE", str(isolated_base))
+    _find_contacts_exits(monkeypatch, 4)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert excinfo.value.code == 4
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+    events = _events(isolate_event_log)
+    _assert_no_failure_record(isolated_base, ntfy_calls, events)
+    [(_t, body, kind)] = ntfy_calls
+    assert kind == "prep_paused"
+    if pause_active:
+        assert body == free_mode.message_for(free_mode.active_pause(base=isolated_base))
+    else:
+        assert body == free_mode.BUSY_SENTENCE
+
+
+def test_find_contacts_other_exit_codes_still_fail_phase_b(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    from findajob.prep.orchestrator import _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _to_phase_b_entry(isolated_base, db_path)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    _find_contacts_exits(monkeypatch, 1)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert excinfo.value.code == 1
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+    assert [k for _t, _b, k in ntfy_calls] == ["prep_failure"]
+
+
+def test_phase_b_pause_leaves_a_row_that_moved_on_alone_and_stays_quiet(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The reset keeps its guards: a row an operator rejected mid-run is not revived, and
+    no pause notice is sent for a reset that did not happen."""
+    from findajob.prep.orchestrator import _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _to_phase_b_entry(isolated_base, db_path)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+
+    def _reject_then_pause(role: str, prompt: str, **kwargs) -> str:
+        if role == "resume_tailor":
+            c = sqlite3.connect(db_path)
+            c.execute("UPDATE jobs SET stage='rejected' WHERE id=?", (JOB_ID,))
+            c.commit()
+            c.close()
+            raise _free_pause("busy", role="resume_tailor")
+        return _fake_run_role(role, prompt, **kwargs)
+
+    import findajob.prep.orchestrator as orch
+
+    monkeypatch.setattr(orch, "run_role", _reject_then_pause)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert excinfo.value.code == 4
+    assert _read_job(db_path)["stage"] == "rejected"
+    assert ntfy_calls == []
+
+
+def _spy_recovery(monkeypatch) -> list[str]:
+    import findajob.prep.orchestrator as orch
+
+    called: list[str] = []
+    monkeypatch.setattr(orch, "_recover_from_unhandled_exception", lambda *a, **k: called.append("recover"))
+    return called
+
+
+@pytest.mark.parametrize(
+    ("flag", "role_name", "task_kind", "expected_stage"),
+    [
+        ("--phase=a", "company_researcher", "prep", "scored"),
+        ("--phase=b", "resume_tailor", "prep_phase_b", "briefing_ready"),
+        ("--phase=all", "briefing_writer", "prep", "scored"),
+        ("--phase=all", "recruiter_critic", "prep", "briefing_ready"),
+    ],
+)
+def test_main_records_a_free_pause_as_paused_not_failed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, flag, role_name, task_kind, expected_stage
+) -> None:
+    """main() lets the SystemExit(4) through: no unhandled-exception recovery, no
+    prep_failed event, and the task row reads paused with the user's sentence."""
+    import findajob.prep.orchestrator as orch
+    from findajob.llm import free_mode
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    if flag == "--phase=b":
+        _to_phase_b_entry(isolated_base, db_path)
+        # Phase B launched by /continue-prep: the row stays claimed at prep_in_progress.
+    else:
+        _seed_job(db_path)
+    task_id = _launch_task_env(db_path, monkeypatch, kind=task_kind)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+    recovered = _spy_recovery(monkeypatch)
+    exc = _free_pause("daily_cap", role=role_name)
+    _raise_pause_in_role(monkeypatch, role_name, exc)
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, flag])
+
+    with pytest.raises(SystemExit) as excinfo:
+        orch.main()
+
+    assert excinfo.value.code == 4
+    assert recovered == [], "a pause must not reach _recover_from_unhandled_exception"
+    assert _read_job(db_path)["stage"] == expected_stage
+    assert _task_status(db_path, task_id) == "paused"
+    conn = sqlite3.connect(db_path)
+    message = conn.execute("SELECT error_message FROM background_tasks WHERE id=?", (task_id,)).fetchone()[0]
+    conn.close()
+    assert message == free_mode.message_for(exc)
+    _assert_no_failure_record(isolated_base, ntfy_calls, _events(isolate_event_log))

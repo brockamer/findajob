@@ -6,6 +6,8 @@ All scripts live in `scripts/`. Diag scripts live in `scripts/diag/` and are run
 
 Every script the scheduler or the web app launches (`triage.py`, `watchdog.py`, `notify.py`, `discover_companies.py`, `detect_rejections.py`, `prep_application.py`, `interview_prep.py`, `run_speculative_research.py`) runs its `__main__` block inside `findajob.restore_lock.state_job(...)`. While an in-app restore holds the lock, the script prints `<name>: skipped, a restore from backup is in progress` and exits 0; a restore will not start while one of them runs. Entrypoint steps, children of a wrapped script, and manual maintenance commands are not wrapped, so do not run a manual command during an in-app restore. `tests/test_restore_gate.py` keeps an inventory of `scripts/*.py`: a new script fails it until it is wrapped or listed as exempt with a reason.
 
+A run the free-model limit stops (#1355) is not a failure. `discover_companies.py` prints `discovery: paused — <sentence>` and exits 0, as `triage.py` does; `interview_prep.py`, `run_speculative_research.py` and `find_contacts.py` exit 4 (`background_tasks.PAUSED_EXIT_CODE`), which `writeback_subprocess` records as a `paused` task; the prep orchestrator reads `find_contacts.py`'s 4 as a pause, not a failure. `run_speculative_research.py` leaves the request at `status='paused'` rather than `failed`. `rescore_all.py` stops at the first pause that is not a busy model, prints "Stopped early: the remaining jobs were not rescored. Run this again later." and exits 0. Rules and events: [`models-and-paths.md`](models-and-paths.md#free-mode).
+
 **Running a script by hand:** `docker compose exec scheduler <cmd>` from the stack directory.
 
 ## Core pipeline scripts
@@ -21,7 +23,7 @@ Fetches jobs from all sources, deduplicates, enriches with JD text, then scores 
 - Gmail IMAP (LinkedIn job alerts, Indeed digests, recruiter messages — config at `/config/gmail/`).
 - Greenhouse / Lever / Ashby JSON APIs (slugs / URLs in `config/feed_urls.txt`).
 
-**Key events logged:** `pipeline_started`, `jobs_fetched`, `adapter_failed`, `ingest_skipped`, `scoring_started`, `scoring_complete`, `pipeline_complete`.
+**Key events logged:** `pipeline_started`, `jobs_fetched`, `adapter_failed`, `ingest_skipped`, `scoring_started`, `scoring_complete`, `pipeline_complete`. Free mode (#1355) adds `scoring_paused` (a daily-limit pause, or no credit for a paid-only role: the remaining jobs stay `enriched` for the next run, and the null-score retry pass is skipped) and `score_skipped_busy` (one job skipped because a free model was busy); neither is a scoring error.
 
 ### `scripts/prep_application.py` (entry-point shim)
 *Entry-point shim; implementation in `src/findajob/prep/orchestrator.py`.*
@@ -67,7 +69,7 @@ Works from running `background_tasks` rows older than their kind's timeout, not 
 **Run by:** `scripts/prep_application.py` (step 5). Args: `company jd_text_excerpt outdir`.
 **Manual run:** `docker compose exec scheduler python3 scripts/find_contacts.py "Acme" "<jd-excerpt>" companies/<folder>`
 
-Reads `data/connections.csv`, finds LinkedIn connections at the target company, generates personalized outreach drafts via the OpenRouter wrapper.
+Reads `data/connections.csv`, finds LinkedIn connections at the target company, generates personalized outreach drafts via the OpenRouter wrapper. A free-model pause (#1355) logs `find_contacts_paused` and exits 4.
 
 **Output:** `{outdir}/{Prefix} Outreach to {Contact} - {Company} - {timestamp}.txt` for each match.
 

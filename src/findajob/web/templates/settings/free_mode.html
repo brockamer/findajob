@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Use free models — Settings{% endblock %}
+{% block content %}
+<div class="max-w-2xl">
+  <h1 class="text-2xl font-semibold mb-4">Use free models</h1>
+  <p class="text-sm text-slate-700 mb-6">Free models may keep or learn from what you send them, and they stop after a daily limit.</p>
+  {% if is_on %}
+  <form method="post" action="/settings/free-mode/off">
+    <input type="hidden" name="next" value="{{ next_name }}" />
+    <button
+      type="submit"
+      class="bg-slate-800 text-white text-sm font-medium rounded px-4 py-1.5 hover:bg-slate-700"
+    >
+      Switch back to paid models
+    </button>
+  </form>
+  {% else %}
+  <form method="post" action="/settings/free-mode/on">
+    <input type="hidden" name="confirm" value="1" />
+    <input type="hidden" name="next" value="{{ next_name }}" />
+    <button
+      type="submit"
+      class="bg-slate-800 text-white text-sm font-medium rounded px-4 py-1.5 hover:bg-slate-700"
+    >
+      Use free models
+    </button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

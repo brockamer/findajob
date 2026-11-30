@@ -34,6 +34,8 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         # <form method="post"> in templates
         ("POST", "/board/trigger-triage"),
+        ("POST", "/settings/free-mode/on"),
+        ("POST", "/settings/free-mode/off"),
         ("POST", "/board/{tab}/reset-view"),
         ("POST", "/board/{tab}/reset-filter/{name}"),
         ("POST", "/ingest/speculative"),
