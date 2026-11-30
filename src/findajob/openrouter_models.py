@@ -48,7 +48,10 @@ class ModelInfo:
     output_per_mtok: float  # USD per million completion tokens
     context_length: int | None
     max_completion_tokens: int | None  # top_provider.max_completion_tokens
-    has_web_search: bool  # pricing.web_search parses as a float > 0
+    # The model searches the web itself: "web_search_options" is in supported_parameters.
+    # pricing.web_search is NOT this signal: it is the per-search plugin price any model can use.
+    has_web_search: bool
+    web_search_price_per_request: float | None  # USD per search; None when absent or unusable
 
 
 ModelList = dict[str, ModelInfo]  # id -> info, in the list's order
@@ -97,6 +100,7 @@ def _parse_entry(raw: object) -> ModelInfo | None:
     top = raw.get("top_provider")
     max_completion = _int_or_none(top.get("max_completion_tokens")) if isinstance(top, dict) else None
     web = _price(pricing.get("web_search"))
+    params = raw.get("supported_parameters")
     name = raw.get("name")
     return ModelInfo(
         id=model_id,
@@ -105,7 +109,8 @@ def _parse_entry(raw: object) -> ModelInfo | None:
         output_per_mtok=completion * _PER_MTOK,
         context_length=_int_or_none(raw.get("context_length")),
         max_completion_tokens=max_completion,
-        has_web_search=web is not None and web > 0,
+        has_web_search=isinstance(params, list) and "web_search_options" in params,
+        web_search_price_per_request=web if web is not None and web >= 0 else None,
     )
 
 

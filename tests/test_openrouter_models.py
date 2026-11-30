@@ -226,28 +226,74 @@ def test_duplicate_id_keeps_the_first(monkeypatch: pytest.MonkeyPatch) -> None:
     assert models["deepseek/deepseek-v3.2"].input_per_mtok == pytest.approx(0.26)
 
 
-def test_has_web_search_follows_the_web_search_price(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_has_web_search_follows_supported_parameters(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, FIXTURE.read_bytes())
     models = fetch_models()
     assert models is not None
-    # The recorded rows carry pricing.web_search: sonar 0.005, gemini 0.014,
-    # anthropic 0.01; deepseek has none. The flag is the literal rule, "> 0".
+    # Only the sonar models list web_search_options. The price in
+    # pricing.web_search is a per-search plugin price any model can use
+    # (anthropic and google rows carry one), so it is not the signal.
     assert models["perplexity/sonar-deep-research"].has_web_search is True
     assert models["perplexity/sonar-reasoning-pro"].has_web_search is True
-    assert models["deepseek/deepseek-v3.2"].has_web_search is False
-    assert models["liquid/lfm-3-1.7b:free"].has_web_search is False
+    for other in (
+        "anthropic/claude-opus-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "deepseek/deepseek-v3.2",
+        "google/gemini-3-flash-preview",
+    ):
+        assert models[other].has_web_search is False, other
 
 
 @pytest.mark.parametrize(
-    "value, expected", [("0", False), ("0.01", True), ("junk", False), (None, False), ("-1", False)]
+    "params, expected",
+    [
+        (["tools", "web_search_options"], True),
+        (["tools"], False),
+        ([], False),
+        (None, False),
+        ("web_search_options", False),  # a string is not a list of parameters
+        ("DELETE", "missing"),
+    ],
 )
-def test_has_web_search_edge_values(monkeypatch: pytest.MonkeyPatch, value: Any, expected: bool) -> None:
+def test_has_web_search_edge_values(monkeypatch: pytest.MonkeyPatch, params: Any, expected: Any) -> None:
     e = _entry("deepseek/deepseek-v3.2")
-    e["pricing"]["web_search"] = value
+    if params == "DELETE":
+        del e["supported_parameters"]
+        expected = False
+    else:
+        e["supported_parameters"] = params
     _serve(monkeypatch, _body(e))
     models = fetch_models()
     assert models is not None
     assert models["deepseek/deepseek-v3.2"].has_web_search is expected
+
+
+def test_web_search_price_per_request_is_parsed_separately(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve(monkeypatch, FIXTURE.read_bytes())
+    models = fetch_models()
+    assert models is not None
+    assert models["perplexity/sonar-reasoning-pro"].web_search_price_per_request == 0.005
+    assert models["anthropic/claude-sonnet-5.5"].web_search_price_per_request == 0.01  # priced, yet no built-in search
+    assert models["deepseek/deepseek-v3.2"].web_search_price_per_request is None  # no such price key
+
+
+@pytest.mark.parametrize("value", ["junk", None, "-1", "nan", "inf", [], True])
+def test_unusable_web_search_price_is_none(monkeypatch: pytest.MonkeyPatch, value: Any) -> None:
+    e = _entry("deepseek/deepseek-v3.2")
+    e["pricing"]["web_search"] = value
+    _serve(monkeypatch, _body(e))
+    models = fetch_models()
+    assert models is not None  # a bad optional price never drops the model
+    assert models["deepseek/deepseek-v3.2"].web_search_price_per_request is None
+
+
+def test_zero_web_search_price_is_kept_as_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    e = _entry("deepseek/deepseek-v3.2")
+    e["pricing"]["web_search"] = "0"
+    _serve(monkeypatch, _body(e))
+    models = fetch_models()
+    assert models is not None
+    assert models["deepseek/deepseek-v3.2"].web_search_price_per_request == 0.0
 
 
 # --- failure: always None ------------------------------------------------
