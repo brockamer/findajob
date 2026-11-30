@@ -19,10 +19,15 @@ This is a lower layer: it imports only ``findajob.outcomes`` and
 from __future__ import annotations
 
 import math
+import sqlite3
 from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Literal
+
+from findajob.outcomes import PRE_INTERVIEW, REAL_JOB_SQL, job_outcomes
+from findajob.timeutil import parse_utc
 
 __all__ = [
     "OFFER",
@@ -37,6 +42,11 @@ __all__ = [
     "band_index",
     "trend_z",
     "calibration_bands",
+    "DecidedJob",
+    "DecidedSet",
+    "ScoreCheck",
+    "decided_jobs",
+    "score_check",
 ]
 
 OFFER = "offer"
@@ -188,4 +198,157 @@ def calibration_bands(
         offers=sum(offers),
         z=z,
         verdict=verdict,
+    )
+
+
+@dataclass(frozen=True)
+class DecidedJob:
+    """One job whose answer is known. ``would_score`` is ``llm + shadow_adjustment``."""
+
+    job_id: str
+    outcome: str
+    relevance_score: int | None
+    llm_relevance_score: int | None
+    would_score: int | None
+
+
+@dataclass(frozen=True)
+class DecidedSet:
+    """Decided jobs and the ids of applied jobs still waiting for an answer, both sorted."""
+
+    decided: tuple[DecidedJob, ...]
+    waiting: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ScoreCheck:
+    """The check by each score. The page uses ``relevance`` only.
+
+    ``llm_score`` and ``would_score`` are measurement data for #1331 and the
+    switch-on check; they are never shown on the board (spec section 3.8).
+    """
+
+    relevance: Bands
+    llm_score: Bands
+    would_score: Bands
+    waiting: int
+
+
+_OUTCOME_STAGES_SQL = "'interview', 'offer', 'not_selected'"
+
+# The same candidate predicate ``outcomes._OUTCOMES_SQL`` uses, plus applied jobs.
+_JOBS_SQL = f"""
+    SELECT j.id, j.stage, j.relevance_score, j.llm_relevance_score, j.shadow_adjustment,
+           j.stage_updated, j.updated_at
+    FROM jobs j
+    WHERE {REAL_JOB_SQL}
+      AND (j.stage = 'applied'
+           OR j.stage IN ({_OUTCOME_STAGES_SQL})
+           OR EXISTS (SELECT 1 FROM audit_log x
+                       WHERE x.job_id = j.id AND x.field_changed = 'stage'
+                         AND (x.new_value IN ({_OUTCOME_STAGES_SQL}) OR x.old_value IN ({_OUTCOME_STAGES_SQL}))))
+    ORDER BY j.id
+"""
+
+_APPLIED_STAGE_ROWS_SQL = f"""
+    SELECT a.job_id, a.old_value, a.new_value, a.changed_at
+    FROM audit_log a JOIN jobs j ON j.id = a.job_id
+    WHERE {REAL_JOB_SQL} AND j.stage = 'applied' AND a.field_changed = 'stage'
+    ORDER BY a.job_id, a.changed_at, a.id
+"""
+
+# A row leaving applied for one of these undoes the application (an un-apply or a Regenerate).
+_LEAVES_APPLIED = PRE_INTERVIEW - {"applied"}
+
+
+def _applied_dates(conn: sqlite3.Connection) -> dict[str, datetime | None]:
+    """The applied time of each applied-stage job, replayed from its stage rows.
+
+    The first row into ``applied`` sets it when none stands; a row from ``applied``
+    to a pre-interview stage clears it. A restore into ``applied`` never re-dates.
+    ``changed_by`` is not read. A job whose rows leave no date is absent or ``None``.
+    """
+    dates: dict[str, datetime | None] = {}
+    standing: set[str] = set()
+    for job_id, old, new, changed_at in conn.execute(_APPLIED_STAGE_ROWS_SQL):
+        if old == "applied" and new in _LEAVES_APPLIED:
+            standing.discard(job_id)
+            dates.pop(job_id, None)
+        if new == "applied" and job_id not in standing:
+            standing.add(job_id)
+            dates[job_id] = parse_utc(changed_at)
+    return dates
+
+
+def decided_jobs(
+    conn: sqlite3.Connection,
+    *,
+    now: datetime | None = None,
+    params: CalibrationParams = DEFAULT_PARAMS,
+) -> DecidedSet:
+    """The jobs whose answer is known, and the applied jobs still waiting. Reads only.
+
+    One outcome per job: an offer, else an interview (an employer's rejection after
+    an interview still counts as one), else ``no_interview`` (an employer rejection
+    alone, or no reply ``params.no_reply_days`` or more after applying). A job with
+    a standing outcome counts whatever its stage; any other job counts only while
+    its stage is ``applied``. Synthetic rows and duplicates never count. ``now`` is
+    an aware UTC test seam.
+    """
+    if now is None:
+        now = datetime.now(UTC)
+    elif now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    kinds: dict[str, set[str]] = {}
+    for rec in job_outcomes(conn):
+        kinds.setdefault(rec.job_id, set()).add(rec.kind)
+    rows = conn.execute(_JOBS_SQL).fetchall()
+    dates = _applied_dates(conn)
+    cutoff = timedelta(days=params.no_reply_days)
+    decided: list[DecidedJob] = []
+    waiting: list[str] = []
+    for job_id, stage, rel, llm, adj, stage_updated, updated_at in rows:
+        outcome: str | None = None
+        if job_id in kinds:
+            have = kinds[job_id]
+            outcome = OFFER if "offer" in have else INTERVIEW if "interview" in have else NO_INTERVIEW
+        elif stage == "applied":
+            applied_at = dates.get(job_id) or parse_utc(stage_updated) or parse_utc(updated_at)
+            if applied_at is not None and now - applied_at >= cutoff:
+                outcome = NO_INTERVIEW
+            else:
+                waiting.append(job_id)
+                continue
+        else:
+            continue
+        would = llm + (adj or 0) if llm is not None else None
+        decided.append(DecidedJob(job_id, outcome, rel, llm, would))
+    decided.sort(key=lambda d: d.job_id)
+    waiting.sort()
+    return DecidedSet(tuple(decided), tuple(waiting))
+
+
+def _banded(decided: Iterable[DecidedJob], field: str, params: CalibrationParams) -> Bands:
+    rows = [(score, d.outcome) for d in decided if (score := getattr(d, field)) is not None]
+    return calibration_bands(rows, params)
+
+
+def score_check(
+    conn: sqlite3.Connection,
+    *,
+    now: datetime | None = None,
+    params: CalibrationParams = DEFAULT_PARAMS,
+) -> ScoreCheck:
+    """Band the decided jobs by ``relevance_score``, ``llm_relevance_score`` and the would-score.
+
+    Reads only. The page uses ``relevance`` only; the other two are measurement data
+    for #1331 and the switch-on check, never shown. A decided job with a NULL score
+    is left out of that score's bands. ``waiting`` counts every waiting job.
+    """
+    found = decided_jobs(conn, now=now, params=params)
+    return ScoreCheck(
+        relevance=_banded(found.decided, "relevance_score", params),
+        llm_score=_banded(found.decided, "llm_relevance_score", params),
+        would_score=_banded(found.decided, "would_score", params),
+        waiting=len(found.waiting),
     )
