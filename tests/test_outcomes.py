@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from findajob import audit
+from findajob.onboarding import mark_complete
 from findajob.outcomes import OutcomeRecord, job_outcomes
+from findajob.scoring_loop import load_history
+from findajob.web.app import create_app
 from tests.conftest import init_test_db
 
 
@@ -209,3 +216,158 @@ def test_database_error_propagates(conn):
     conn.execute("DROP TABLE audit_log")
     with pytest.raises(sqlite3.Error):
         job_outcomes(conn)
+
+
+# --- the real write paths (Task 3) -------------------------------------------
+
+
+def _insert_route_job(conn, fingerprint, stage, *, synthetic=0):
+    jid = fingerprint.replace("fp", "id")
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, synthetic) "
+        "VALUES (?, ?, ?, 'Widget Program Lead', 'Acme', 'test', ?, 8, ?)",
+        (jid, fingerprint, f"https://example.com/{fingerprint}", stage, synthetic),
+    )
+    conn.commit()
+    return jid
+
+
+@pytest.fixture()
+def client(tmp_path: Path, monkeypatch) -> TestClient:
+    from findajob import actions
+    from findajob.db.migrate import apply_pending
+    from findajob.web.routes import board_actions
+
+    class _FakePopen:
+        pid = 99999
+
+        def __init__(self, args, **_kw):
+            pass
+
+    monkeypatch.setattr(board_actions.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr(actions.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
+    monkeypatch.setattr(actions, "BASE", str(tmp_path))
+
+    db_path = tmp_path / "pipeline.db"
+    c = sqlite3.connect(db_path)
+    try:
+        apply_pending(c)
+        _insert_route_job(c, "fp_w", "applied")
+        _insert_route_job(c, "fp_s", "applied", synthetic=1)
+    finally:
+        c.close()
+
+    companies = tmp_path / "companies"
+    companies.mkdir()
+    mark_complete(tmp_path)
+    app = create_app(companies_root=companies, db_path=db_path, base_root=tmp_path)
+    tc = TestClient(app, headers={"HX-Request": "true"})
+    tc._db_path = db_path  # type: ignore[attr-defined]
+    return tc
+
+
+def _outcomes(client):
+    c = sqlite3.connect(client._db_path)
+    try:
+        return [(r.job_id, r.kind, r.after_interview) for r in job_outcomes(c)]
+    finally:
+        c.close()
+
+
+def _post(client, path, **kw):
+    resp = client.post(path, **kw)
+    assert resp.status_code == 200, (path, resp.status_code, resp.text[:300])
+    return resp
+
+
+def test_route_interview_cycle_leaves_one_standing_interview(client):
+    _post(client, "/board/jobs/fp_w/interview")
+    _post(client, "/board/jobs/fp_w/un-interview")
+    assert _outcomes(client) == []
+    _post(client, "/board/jobs/fp_w/interview")
+    assert _outcomes(client) == [("id_w", "interview", False)]
+
+
+def test_route_not_selected_after_interview_then_undone(client):
+    _post(client, "/board/jobs/fp_w/interview")
+    _post(client, "/board/jobs/fp_w/not-selected")
+    assert _outcomes(client) == [("id_w", "employer_rejection", True), ("id_w", "interview", False)]
+    _post(client, "/board/jobs/fp_w/un-not-selected")
+    assert _outcomes(client) == [("id_w", "interview", False)]
+
+
+def test_route_offer_from_applied(client):
+    _post(client, "/board/jobs/fp_w/offer")
+    assert _outcomes(client) == [("id_w", "offer", False)]
+
+
+def test_route_not_selected_from_applied_is_a_rejection_before_interview(client):
+    _post(client, "/board/jobs/fp_w/not-selected")
+    assert _outcomes(client) == [("id_w", "employer_rejection", False)]
+
+
+def test_detector_confirm_route_reaches_job_outcomes(client):
+    c = sqlite3.connect(client._db_path)
+    try:
+        c.execute(
+            "INSERT INTO rejection_suggestions (gmail_message_id, received_at, sender, subject, body_excerpt, "
+            "matched_job_id, match_status, confidence, suggested_reason) "
+            "VALUES ('m1', '2026-11-20 10:00:00', 'jobs@acme.example', 'Your application', 'We will not proceed', "
+            "'id_w', 'matched', 'high', 'Company passed')"
+        )
+        c.commit()
+        sid = c.execute("SELECT id FROM rejection_suggestions").fetchone()[0]
+    finally:
+        c.close()
+    _post(client, f"/board/rejections-review/{sid}/confirm")
+    assert _outcomes(client) == [("id_w", "employer_rejection", False)]
+    c = sqlite3.connect(client._db_path)
+    try:
+        by = c.execute("SELECT changed_by FROM audit_log WHERE job_id='id_w' AND new_value='not_selected'").fetchone()[
+            0
+        ]
+    finally:
+        c.close()
+    assert by == "gmail_rejection_detector"
+
+
+def test_synthetic_job_outcomes_are_never_read(client):
+    _post(client, "/board/jobs/fp_s/interview")
+    c = sqlite3.connect(client._db_path)
+    try:
+        assert c.execute("SELECT stage FROM jobs WHERE id='id_s'").fetchone()[0] == "interview"
+        assert [r for r in job_outcomes(c) if r.job_id == "id_s"] == []
+        history = load_history(c, now=datetime.now(UTC), scopes={}, profile_text="")
+        assert [a for a in history.advances if a.job_id == "id_s"] == []
+    finally:
+        c.close()
+
+
+# --- the writer guard --------------------------------------------------------
+
+_REPO = Path(__file__).resolve().parent.parent
+
+
+def test_only_two_route_modules_call_handle_not_selected():
+    """Every employer rejection is an operator click. The outcome reader ignores
+    changed_by on that basis, so a new caller (an automatic one above all) must
+    be seen and judged here first."""
+    callers = set()
+    for root in ("src", "scripts"):
+        for path in (_REPO / root).rglob("*.py"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if "handle_not_selected(" in line and not line.lstrip().startswith("def handle_not_selected("):
+                    callers.add(path.relative_to(_REPO).as_posix())
+    assert callers == {
+        "src/findajob/web/routes/board_actions.py",
+        "src/findajob/web/routes/rejections_review.py",
+    }
+
+
+def test_rejection_detector_never_writes_not_selected_to_jobs():
+    pattern = re.compile(r"UPDATE\s+jobs\b[^;]*not_selected", re.IGNORECASE | re.DOTALL)
+    for path in (_REPO / "src" / "findajob" / "rejection_detector").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert not pattern.search(text), path.name
