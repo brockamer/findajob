@@ -58,8 +58,6 @@ jobs:
           REPO_OWNER: ${{ github.repository_owner }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          # A failed `git ls-remote` must stop the step: an empty tag list would
-          # make the pushed tag look like the highest release.
           set -eo pipefail
           IMAGE="ghcr.io/${REPO_OWNER}/findajob"
           TAGS=""
