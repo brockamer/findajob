@@ -17,7 +17,7 @@ The probe targets 127.0.0.1 on ``FINDAJOB_INTERNAL_PORT`` (default 8090),
 matching the port uvicorn is bound to by ``ops/entrypoint.sh``.
 
 Hard-rule contract: any non-zero exit must trigger
-`cd /opt/stacks/<stack> && docker compose down`. See CLAUDE.md
+`cd <stack-dir> && docker compose down`. See CLAUDE.md
 "Auth Gate Must Be Verified Post-Deploy".
 """
 

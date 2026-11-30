@@ -1,0 +1,34 @@
+# config/search_settings.yaml — optional. Edit it at /config/.
+# With no file, findajob searches and matches jobs exactly as it always has.
+#
+# search — what the LinkedIn, Indeed and Bing job searches ask for.
+#   country            two-letter country code the Indeed and Bing searches use (default: us)
+#   experience_levels  seniority levels for the LinkedIn search, spelled as the job
+#                      service spells them (default: midSenior, director).
+#                      [] asks for every level.
+#   employment_types   job types for the LinkedIn search (default: fulltime).
+#                      [] asks for every type.
+#
+# duplicate_matching — findajob spots the same job posted twice by comparing the
+# title, company and place after spelling out common short forms. These lists ADD
+# to the built-in ones; they cannot remove or change a built-in.
+#   Changing them changes how jobs are compared from the next run on. Jobs already
+#   on your board keep the old comparison, so a job you already have may show up
+#   once more if it is posted again under a different link.
+#   extra_abbreviations         short form -> words, e.g.  coord: coordinator
+#                                                         rn: registered nurse
+#                                                         acct: accountant
+#   extra_country_level_places  places as broad as a country, e.g. germany, australia.
+#                               A posting there is matched with the same job elsewhere.
+#
+# extra_staffing_firms — postings whose company name starts with one of these are
+# skipped, because the real employer is hidden.
+
+search:
+  country: us
+  experience_levels: [midSenior, director]
+  employment_types: [fulltime]
+duplicate_matching:
+  extra_abbreviations: {}
+  extra_country_level_places: []
+extra_staffing_firms: []

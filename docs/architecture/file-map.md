@@ -14,7 +14,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/migrations/README.md    # migration policy, the rebuild recipe for a CHECK / type / column-order change, and the comment-only-edit procedure
 <repo>/src/findajob/paths.py                # central path resolver — from findajob.paths import BASE, PANDOC; load_env() (.env reader)
 <repo>/src/findajob/audit.py                # log_event() → pipeline.jsonl, write_audit() → audit_log, cron_event_span()
-<repo>/src/findajob/cleaning.py             # normalize, fingerprint, clean_title, clean_company
+<repo>/src/findajob/cleaning.py             # normalize/fingerprint with frozen built-in lists plus optional additions from config/search_settings.yaml; clean_title, clean_company
+<repo>/src/findajob/search_settings.py       # optional config/search_settings.yaml loader (#1168) — search country, seniority and job types, plus extra duplicate-matching and staffing-firm entries; re-read when the file changes; absent or unreadable file = built-in defaults
 <repo>/src/findajob/timeutil.py             # central TZ helper — local_tz/local_zoneinfo + local-calendar bucketing of naïve-UTC DB timestamps (today_local, day_window_start_utc, utc_str_to_local_date); reads deployment TZ, UTC fallback (#967); read_timezone_file/pending_timezone read data/timezone for entrypoint export (#981)
 <repo>/src/findajob/config_seed.py          # seed_runtime_config() — entrypoint-invoked .example→live materialization for configs with hard 500-on-missing paths (#627)
 <repo>/src/findajob/ingest.py               # ingest_manual_job() — shared entry point for the /ingest/ web form
@@ -122,6 +123,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/config/free_models.yaml             # free mode's vetted ids (#1355): free_models (role -> vendor/model:free), paid_only (required roles with no free id), fallbacks (second free id), reasoning_off (roles whose free call turns reasoning off); loaded by model_resolver.load_free_models/load_paid_only/load_free_fallbacks/load_reasoning_off; shipped config, re-seeded on every start; the flag file config/free_mode.yaml is gitignored and never in the image
 <repo>/config/free_mode.yaml                # the free-mode switch (`enabled: true|false`), written by /settings/free-mode/ (gitignored, not in the image; absent until the first switch) (#1355)
 <repo>/config/model_overrides.yaml           # the operator's per-role model choices, written by /settings/models/ (gitignored, not in the image; absent until the first save)
+<repo>/config/search_settings.yaml        # optional per-instance search country, seniority and matching additions (gitignored, not seeded; absent = built-in defaults; template search_settings.yaml.example) (#1168)
 <repo>/config/scoring_schema.json           # JSON schema for LLM scorer output validation
 <repo>/config/rapidapi_feeds.yaml            # operator-curated feed table (gitignored; see rapidapi_feeds.yaml.example)
 <repo>/config/active_sources.txt           # per-stack active adapter list (gitignored; interview-emitted via 3h picker)

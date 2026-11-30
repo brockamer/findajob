@@ -48,6 +48,7 @@ from typing import ClassVar
 
 import requests
 
+from findajob import search_settings
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 from findajob.fetchers.retry_after import retry_after_seconds
@@ -212,7 +213,8 @@ class JobsApi14BingAdapter:
         }
 
     def _params(self, query: str, location: str = "United States") -> dict[str, str]:
-        # Conservative params: query + location + countryCode + sortType=date.
+        # Conservative params: query + location + countryCode (from
+        # config/search_settings.yaml, default us) + sortType=date.
         # Bing's per-call filter surface (datePosted, employmentTypes, etc.)
         # is unverified at PR time — start minimal, expand in a fast-follow
         # if operator's triage-day measurement shows we'd benefit from more
@@ -220,7 +222,7 @@ class JobsApi14BingAdapter:
         return {
             "query": query,
             "location": location,
-            "countryCode": "us",
+            "countryCode": search_settings.load().country,
             "sortType": "date",
         }
 

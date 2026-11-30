@@ -59,7 +59,7 @@ Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PO
 - `FINDAJOB_TRIAGE_TIMEOUT`: seconds before a triage run is stopped (default `7200`).
 - `FINDAJOB_TRIAGE_SCHEDULE`, commented out: replaces the triage cron expression. See [Multi-tenant hosts](#multi-tenant-hosts-staggering-scheduled-jobs).
 
-The `TZ` in `compose.yaml` is the default until you finish onboarding; the
+The `TZ` in `compose.yaml` (`UTC` unless you set `FINDAJOB_TZ`) is the default until you finish onboarding; the
 timezone you pick there is saved to `state/data/timezone` and applied on the
 next `docker compose restart` (or automatically on your next `docker compose pull
 && docker compose up -d`).

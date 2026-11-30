@@ -163,7 +163,8 @@ Accepted forms: `Remote`, `City, ST`, `City, Country` (country name in full),
 The file has two uses:
 
 1. **Fetching.** The RapidAPI feeds search these places. With no file, they search
-   the whole United States.
+   the whole United States. The Indeed and Bing searches also send a country code;
+   see [`search_settings.yaml`](#configsearch_settingsyaml).
 2. **Scoring (#1217).** The prefilter's location gate (`findajob.location_gate`)
    scores a posting 2, without an LLM call, when its location names a US state, a
    country or a non-US region (`EMEA`, `APAC`, …) that the file does not cover.
@@ -200,6 +201,40 @@ the next triage run.
 
 ---
 
+## config/search_settings.yaml
+
+Optional. Edit it at `/config/`; template `config/search_settings.yaml.example`. With no file, findajob searches and compares jobs exactly as it always has: copying the template unchanged gives the same behaviour, because every value in it is the default. The file is not created for you.
+
+```yaml
+search:
+  country: us
+  experience_levels: [midSenior, director]
+  employment_types: [fulltime]
+duplicate_matching:
+  extra_abbreviations: {}
+  extra_country_level_places: []
+extra_staffing_firms: []
+```
+
+| Key | Effect | Default |
+|---|---|---|
+| `search.country` | Two-letter country code (`us`, `ca`, `gb`) that the Indeed and Bing searches send. Put the code in quotes when it could read as yes/no: write `country: "no"` for Norway, because a bare `no` is read as false and skipped. | `us` |
+| `search.experience_levels` | Seniority levels the LinkedIn search asks for, spelled as the job service spells them. `[]` sends no seniority filter, so every level comes back. | `midSenior`, `director` |
+| `search.employment_types` | Job types the LinkedIn search asks for. `[]` sends no job-type filter. | `fulltime` |
+| `duplicate_matching.extra_abbreviations` | Short form to words, for example `coord: coordinator`. The short form is one word of letters and digits. findajob spells it out before comparing titles, companies and places. | none |
+| `duplicate_matching.extra_country_level_places` | Places as broad as a country, for example `germany`. A posting at such a place is matched with the same job anywhere else, as `United States` already is. A line such as `Berlin, Germany` stays a city and is not a country-level place. | none |
+| `extra_staffing_firms` | Company names that start with one of these are skipped at triage, because the real employer is hidden. The entry is matched as the start of the name, so write the firm's full name: a short entry such as `the` would skip every company whose name starts with it. | none |
+
+Rules:
+
+- **The lists add, never remove.** The built-in short forms, country-level places and staffing firms stay in code. An entry that repeats a built-in short form is skipped, because changing a built-in would change how every stored job is compared. An entry whose short form is a word the built-ins spell out (for example `engineer`) is accepted, but it changes the comparison for every title that contains that word.
+- **A change applies from the next run.** `findajob` reads the file again when it changes, with no restart. Jobs already on your board keep the comparison they were stored with, so a job you already have may be ingested once more if it is posted again under a different link. Added entries change the comparison only for titles, companies or places that contain them.
+- **A list with entries, none of them valid, keeps the default.** `experience_levels: [Senior-Level]` does not widen the search to every level; only an empty list `[]` does.
+- **An unreadable file turns the file off.** If the YAML cannot be parsed, or the top level is not a mapping, findajob uses the built-in defaults and logs `search_settings_unreadable` once. Jobs ingested while the file is broken are compared with the built-in lists only. A single bad entry is skipped on its own and logs `search_settings_entry_skipped`, as does a key the file does not know. See [troubleshooting](../troubleshooting.md).
+- **Scope.** The Indeed and Bing searches take their country from `search.country`; the places they search still come from `target_locations.txt`. The location gate (`findajob.location_gate`) does not read this file. Changes to the file appear in the change history on `/config/`.
+
+---
+
 ## config/target_companies.md
 
 A tiered list of target employers; template `config/target_companies.md.example`. Only a `## Tier 1` section is read (the heading match ignores case, and text after `Tier 1` is allowed, as in `## Tier 1 — Active Focus`). Its bullets, or the first cell of each table row, become the names that the health check compares with job companies, by case-insensitive substring, to flag target-company jobs scored 3–6 in the last 7 days. Other sections are for the reader. The scorer does not read this file; it reads the target company list in `profile.md`. With no file or no `## Tier 1` section, the health check prints a warning and skips that check.
@@ -221,6 +256,7 @@ Other config files that no other section of this page covers. All are optional, 
 | `ranking_boost_terms.yaml` | the outreach contact ranker's domain boost | `/config/` |
 | `title_signal_keywords.yaml` | the title keywords the feedback analysis tracks | `/config/` |
 | `critique_theme_stopwords.yaml` | words the critique review leaves out of its recurring themes | `/config/` |
+| `search_settings.yaml` | the country and seniority the job searches ask for, and extra entries for the duplicate-matching and staffing-firm lists; see [config/search_settings.yaml](#configsearch_settingsyaml) | `/config/` |
 | `business_sector_employers_reference.md` | nothing at run time; onboarding writes it as a reference of employer categories | `/config/` |
 | `companies_of_interest.txt` | the scorer's `company_tier` stamp (`findajob.tiers.resolve_tier`), one company name per line: an exact line match ignoring case gives `'tier1'`, else `'other'`, and `'unknown'` with no file. Nothing reads `company_tier` today | none; edit on disk |
 | `algora_orgs.txt` | the `algora-bounties` source, one org slug per line; it runs only when ticked at `/settings/active-sources/` | none; edit on disk |
@@ -368,7 +404,7 @@ podcast text-to-speech (`findajob.llm.tts`) calls Gemini directly with
 ## Path differences under Docker
 
 When running from the `ghcr.io/brockamer/findajob` image, user-editable files
-live under your Dockge stack's `state/` directory rather than the repo root.
+live under your stack's `state/` directory rather than the repo root.
 The pipeline itself sees them at `/app/…` inside the container via bind mounts:
 
 | What | Native host path | Docker host path | In-container path |

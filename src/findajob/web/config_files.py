@@ -55,6 +55,11 @@ EDITABLE_CATEGORIES: dict[str, list[str] | str] = {
         # surface. Gitignored; UNIONS onto a field-neutral default. Raw /config/
         # access is the only editor; hot-reloaded on the next critique-review run.
         "config/critique_theme_stopwords.yaml",
+        # #1168 — optional search country, seniority and job types, plus extra
+        # entries for the duplicate-matching and staffing-firm lists. Absent
+        # means today's behaviour; read on every use, so an edit applies on the
+        # next run.
+        "config/search_settings.yaml",
     ],
     "Role prompts": "config/roles/*.md",
     # #150 — operator-editable prompts powering /tools/ tiles. Same

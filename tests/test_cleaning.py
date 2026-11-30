@@ -10,7 +10,10 @@ Plus broader clean_title / clean_company / fingerprint coverage.
 
 from __future__ import annotations
 
+import pytest
+
 from findajob.cleaning import (
+    ABBREVIATIONS,
     clean_company,
     clean_title,
     fingerprint,
@@ -178,3 +181,125 @@ class TestNormalize:
     def test_expands_abbreviations(self):
         assert "senior" in normalize("Sr. Engineer")
         assert "director" in normalize("Dir. of Ops")
+
+
+# ── Per-instance additions from config/search_settings.yaml (#1168) ─────────
+
+
+@pytest.fixture
+def settings_file(tmp_path, monkeypatch):
+    """Point the settings loader at a tmp file; capture the events both modules log."""
+    from findajob import search_settings
+
+    events: list[tuple[str, dict]] = []
+
+    def record(name, **kw):
+        events.append((name, kw))
+
+    monkeypatch.setattr(search_settings, "log_event", record)
+    path = tmp_path / "search_settings.yaml"
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
+
+    def write(text: str) -> list[tuple[str, dict]]:
+        path.write_text(text)
+        search_settings._reset_cache()
+        return events
+
+    return write
+
+
+class TestExtraAbbreviations:
+    def test_added_short_form_makes_two_spellings_match(self, settings_file):
+        assert normalize("Program Coord") != normalize("Program Coordinator")
+        settings_file("duplicate_matching:\n  extra_abbreviations:\n    coord: coordinator\n")
+        assert normalize("Program Coord") == normalize("Program Coordinator") == "program coordinator"
+        assert normalize("Program Coord.") == "program coordinator"
+        assert fingerprint("Program Coord", "Acme", "") == fingerprint("Program Coordinator", "Acme", "")
+
+    def test_added_short_form_is_word_bounded(self, settings_file):
+        settings_file("duplicate_matching:\n  extra_abbreviations:\n    coord: coordinator\n")
+        assert normalize("Coordinator") == "coordinator"
+        assert normalize("Subcoord Lead") == "subcoord lead"
+
+    def test_added_short_form_applies_to_company_and_place(self, settings_file):
+        settings_file("duplicate_matching:\n  extra_abbreviations:\n    ctr: center\n")
+        assert normalize("Example Medical Ctr") == "example medical center"
+        assert normalize_location("Ctr City, TX") == "center city tx"
+
+    def test_builtin_token_is_skipped_with_event(self, settings_file):
+        before = normalize("Dir of Sales")
+        events = settings_file(
+            "duplicate_matching:\n  extra_abbreviations:\n    dir: directory\n    coord: coordinator\n"
+        )
+        assert normalize("Dir of Sales") == before == "director of sales"
+        assert normalize("Coord") == "coordinator"
+        skipped = [kw for name, kw in events if name == "search_settings_entry_skipped"]
+        assert len(skipped) == 1
+        assert skipped[0]["key"] == "duplicate_matching.extra_abbreviations"
+        assert "dir" in skipped[0]["reason"]
+
+    def test_builtin_token_list_matches_abbreviations(self):
+        import re as _re
+
+        from findajob.cleaning import _BUILTIN_ABBREVIATION_TOKENS
+
+        tokens = {_re.fullmatch(r"\\b([a-z]+)(?:\\\.\?)?\\b", p).group(1) for p in ABBREVIATIONS}
+        assert tokens == _BUILTIN_ABBREVIATION_TOKENS
+        assert len(_BUILTIN_ABBREVIATION_TOKENS) == 16
+
+    def test_edit_is_picked_up_without_restart(self, settings_file):
+        settings_file("duplicate_matching:\n  extra_abbreviations:\n    coord: coordinator\n")
+        assert normalize("Coord") == "coordinator"
+        settings_file("duplicate_matching:\n  extra_abbreviations:\n    acct: accountant\n")
+        assert normalize("Coord") == "coord"
+        assert normalize("Acct") == "accountant"
+
+    def test_unreadable_file_turns_extras_off(self, settings_file):
+        settings_file("duplicate_matching:\n  extra_abbreviations:\n    coord: coordinator\n")
+        assert normalize("Coord") == "coordinator"
+        events = settings_file("duplicate_matching: [unclosed\n")
+        assert normalize("Coord") == "coord"
+        assert [n for n, _ in events] == ["search_settings_unreadable"]
+
+
+class TestExtraCountryLevelPlaces:
+    def test_added_place_is_coarse(self, settings_file):
+        assert is_coarse_location("Germany") is False
+        settings_file("duplicate_matching:\n  extra_country_level_places: [Germany]\n")
+        assert is_coarse_location("Germany") is True
+        assert is_coarse_location("germany ") is True
+        assert is_coarse_location("Berlin, Germany") is False
+
+    def test_added_place_is_matched_after_normalization(self, settings_file):
+        settings_file("duplicate_matching:\n  extra_country_level_places: ['United  Arab Emirates (Remote)']\n")
+        assert is_coarse_location("United Arab Emirates") is True
+
+    def test_added_place_uses_added_short_forms(self, settings_file):
+        settings_file(
+            "duplicate_matching:\n"
+            "  extra_abbreviations:\n    rep: republic\n"
+            "  extra_country_level_places: [Czech Rep]\n"
+        )
+        assert is_coarse_location("Czech Republic") is True
+
+    def test_builtin_coarse_places_still_coarse(self, settings_file):
+        settings_file("duplicate_matching:\n  extra_country_level_places: [Germany]\n")
+        for place in ("", "US", "Canada", "UK", "EU", "Europe", "Remote"):
+            assert is_coarse_location(place) is True
+
+    def test_trailing_countries_key_is_ignored_with_event(self, settings_file):
+        events = settings_file("duplicate_matching:\n  extra_trailing_countries: [Germany]\n")
+        assert normalize_location("Berlin, Germany") == "berlin germany"
+        skipped = [kw for name, kw in events if name == "search_settings_entry_skipped"]
+        assert [kw["key"] for kw in skipped] == ["duplicate_matching.extra_trailing_countries"]
+
+
+def test_location_gate_does_not_read_search_settings():
+    """#1217: the gate keeps its own token sets; it must not see this file or the cleaning lists."""
+    import inspect
+
+    from findajob import location_gate
+
+    source = inspect.getsource(location_gate)
+    assert "search_settings" not in source
+    assert "cleaning" not in source
