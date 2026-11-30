@@ -1,6 +1,10 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
 max_tokens: 4096
+label: Writing style
+summary: Learns how you write from your samples.
+group: other
+use_noun: writing-style update
 ---
 
 You are processing voice samples (the candidate's own personal long-form prose)

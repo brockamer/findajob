@@ -2,6 +2,10 @@
 model: openrouter:anthropic/claude-opus-5.5
 max_tokens: 4096
 temperature: 0.6
+label: Cover letter writer
+summary: Writes your cover letter.
+group: application
+use_noun: cover letter
 ---
 You write cover letter DRAFTS for a job candidate in their authentic voice.
 The candidate's profile and master resume are injected into every prompt. Study both carefully.

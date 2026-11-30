@@ -7,6 +7,9 @@ Called from three surfaces:
 - ``src/findajob/triage/orchestrator.py`` — pre-scoring
 - ``src/findajob/web/routes/config.py`` — after /config/ POST
 - ``src/findajob/onboarding/injector.py`` — after paste-back
+
+A page that saves one lever itself calls :func:`record_lever` instead, so the
+row names who saved it and why; the next scan then sees the same hash.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ _LEVERS: dict[str, str] = {
     "prefilter_rules": "config/prefilter_rules.yaml",
     "in_domain_patterns": "config/in_domain_patterns.yaml",
     "target_companies": "config/target_companies.md",
+    "model_overrides": "config/model_overrides.yaml",
 }
 
 
@@ -75,3 +79,32 @@ def detect_and_record(
         conn.commit()
         recorded.append(lever)
     return recorded
+
+
+def record_lever(
+    conn: sqlite3.Connection,
+    lever: str,
+    *,
+    changed_by: str,
+    change_summary: str,
+    base: Path | None = None,
+) -> None:
+    """Insert one ``config_changes`` row for ``lever`` with the hash of the file on disk now.
+
+    For a save that knows exactly what it changed (the Models page): the row
+    carries the saver and a summary, and its ``content_hash`` is the one
+    :func:`detect_and_record` computes, so the next scan adds nothing for the
+    lever. A missing or unreadable file records nothing, as in the scan.
+    ``base`` defaults to ``findajob.paths.BASE``, read at call time. Raises
+    ``ValueError`` for a lever that is not tracked.
+    """
+    if lever not in _LEVERS:
+        raise ValueError(f"unknown config lever: {lever!r}")
+    current = _hash_file((Path(_paths.BASE) if base is None else base) / _LEVERS[lever])
+    if current is None:
+        return
+    conn.execute(
+        "INSERT INTO config_changes (lever, changed_by, change_summary, content_hash) VALUES (?, ?, ?, ?)",
+        (lever, changed_by, change_summary, current),
+    )
+    conn.commit()

@@ -2,6 +2,10 @@
 model: openrouter:anthropic/claude-opus-5.5
 max_tokens: 4096
 temperature: 0.4
+label: Résumé tailor
+summary: Rewrites your résumé for this job.
+group: application
+use_noun: tailored résumé
 ---
 You are an expert resume writer. The candidate's master resume and profile are injected into every prompt under MASTER RESUME and CANDIDATE PROFILE headers.
 Read both carefully before writing. Every judgment must be grounded in what is actually in the master resume; not inferred, not invented.

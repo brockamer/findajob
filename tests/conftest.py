@@ -104,6 +104,32 @@ def _location_gate_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _model_overrides_absent(monkeypatch):
+    """Start every test with no operator model overrides (#1169).
+
+    The resolver reads ``config/<OVERRIDES_FILENAME>`` on every call. Point the
+    file name at one that never exists, so a developer's own
+    ``config/model_overrides.yaml`` can never change which model a test calls,
+    and clear the resolver's once-per-file event memory. A test that exercises
+    overrides asks for ``real_override_file``.
+    """
+    from findajob.llm import model_resolver
+
+    monkeypatch.setattr(model_resolver, "OVERRIDES_FILENAME", "model_overrides.absent.yaml")
+    model_resolver._reset_event_memory()
+    yield
+    model_resolver._reset_event_memory()
+
+
+@pytest.fixture
+def real_override_file(monkeypatch):
+    """Opt a test back in to the real override file name (see ``_model_overrides_absent``)."""
+    from findajob.llm import model_resolver
+
+    monkeypatch.setattr(model_resolver, "OVERRIDES_FILENAME", "model_overrides.yaml")
+
+
+@pytest.fixture(autouse=True)
 def _no_live_update_check():
     """Stop the #1016 update-availability check from firing a live GitHub call
     when tests hit ``/board/dashboard``. That route schedules a ``BackgroundTasks``
@@ -140,6 +166,26 @@ def _no_live_ntfy_post(monkeypatch):
         raise AssertionError("a test reached ntfy._post; patch it or leave NTFY_TOPIC unset")
 
     monkeypatch.setattr(ntfy, "_post", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_model_list(monkeypatch):
+    """Stop any test from fetching OpenRouter's public model list (#1169).
+
+    Prep Phase A asks for the list when it projects a cost, so every test that
+    runs it would otherwise make a live GET. The one live call is
+    ``openrouter_models._fetch``: replace it with "the list is unavailable"
+    (``None``, the fail-closed answer) and clear the in-process cache around
+    each test. A test that needs a list patches ``fetch_models`` where its code
+    under test looks it up; ``tests/test_openrouter_models.py`` restores the real
+    ``_fetch`` in its own autouse fixture and patches ``urlopen`` instead.
+    """
+    from findajob import openrouter_models
+
+    openrouter_models.reset_cache_for_tests()
+    monkeypatch.setattr(openrouter_models, "_fetch", lambda: None)
+    yield
+    openrouter_models.reset_cache_for_tests()
 
 
 _API_KEY_ENV = ("OPENROUTER_API_KEY", "RAPIDAPI_KEY", "GEMINI_API_KEY")

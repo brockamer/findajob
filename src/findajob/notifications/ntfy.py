@@ -117,6 +117,7 @@ NOTIFICATION_KINDS: tuple[str, ...] = (
     "podcast_failed",
     "spend_ceiling_warning",
     "spend_ceiling_reached",
+    "model_unavailable",
 )
 
 

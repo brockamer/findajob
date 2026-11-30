@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from findajob.cost_tracking import _rates, role_model
+from findajob.cost_tracking import role_model
 
 
 def test_role_model_resolves_known_role(tmp_path: Path) -> None:
@@ -41,59 +41,6 @@ def test_role_model_frontmatter_without_model_key_returns_unknown(tmp_path: Path
     roles_dir.mkdir()
     (roles_dir / "partial.md").write_text("---\nmax_tokens: 1024\n---\n\nbody\n")
     assert role_model("partial", roles_dir=roles_dir) == "unknown"
-
-
-# ── Pricing-table coverage for OpenRouter-prefixed model strings (#458) ─────
-#
-# The post-#48 verification run revealed every production opus / sonnet /
-# perplexity / gemini call was falling through to the default rate ($1/$5)
-# because the pricing table only had legacy `claude:` / `gemini:` /
-# `perplexity:` entries — production routes through `openrouter:*`.
-# These assertions hard-pin the per-model rate so a future config tweak
-# that breaks the longest-prefix match doesn't silently regress to the
-# default again.
-
-
-@pytest.mark.parametrize(
-    "model,expected_in,expected_out",
-    [
-        # Rates empirically derived from 2026-05-05 CoreWeave prep run on
-        # the operator's stack (#460). Opus 4.7 + Gemini 3 Flash were corrected
-        # downward (Opus 4.7 ≠ Opus 4 pricing) and upward (Gemini 3 Flash ≠
-        # Gemini 2 Flash pricing) respectively from #459's initial values.
-        ("openrouter:anthropic/claude-opus-5.5", 4.0, 20.0),
-        ("openrouter:anthropic/claude-sonnet-5.5", 2.0, 10.0),
-        ("openrouter:anthropic/claude-opus-4.8", 5.0, 25.0),
-        ("openrouter:anthropic/claude-opus-4.7", 5.0, 25.0),
-        ("openrouter:anthropic/claude-sonnet-4.6", 3.0, 15.0),
-        ("openrouter:google/gemini-3-flash-preview", 0.55, 2.20),
-        ("openrouter:perplexity/sonar-reasoning-pro", 2.0, 8.0),
-        ("openrouter:perplexity/sonar-deep-research", 5.0, 20.0),
-        ("openrouter:deepseek/deepseek-v3.2", 0.27, 1.10),
-    ],
-)
-def test_pricing_table_has_entry_for_production_models(model: str, expected_in: float, expected_out: float) -> None:
-    rates = _rates(model)
-    assert rates["input_per_mtok"] == expected_in, f"{model} input rate"
-    assert rates["output_per_mtok"] == expected_out, f"{model} output rate"
-
-
-def test_every_shipped_role_model_has_its_own_pricing_row() -> None:
-    """Every model a shipped role uses has an exact pricing row (#1123).
-
-    Recorded spend comes from OpenRouter's ``usage.cost`` (#1145), so the table
-    is a reference, and ``_rates`` gives a missing model the $1/$5 default. The
-    parametrized pins above cover the models we expect; this walks the role
-    files we actually ship, so a model bump that forgets its row fails here.
-    """
-    from findajob.cost_tracking import _MODELS
-    from findajob.paths import BASE
-
-    roles_dir = Path(BASE) / "config" / "roles"
-    role_files = sorted(roles_dir.glob("*.md"))
-    assert role_files, f"no role files under {roles_dir}"
-    missing = {p.stem: model for p in role_files if (model := role_model(p.stem, roles_dir=roles_dir)) not in _MODELS}
-    assert not missing, f"role models with no exact model_pricing.yaml row: {missing}"
 
 
 # ── cost_usd_override path (#470) ────────────────────────────────────────

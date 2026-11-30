@@ -12,6 +12,8 @@ config/target_companies.md
 config/jsearch_queries.txt
 config/feed_urls.txt
 config/target_locations.txt
+# Operator model choices written by /settings/models/ (#1169)
+config/model_overrides.yaml
 candidate_context/profile.md
 candidate_context/master_resume.md
 candidate_context/discovered_companies.md

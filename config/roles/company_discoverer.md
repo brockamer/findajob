@@ -2,6 +2,10 @@
 model: openrouter:perplexity/sonar-reasoning-pro
 temperature: 0.2
 max_tokens: 16384
+label: Company discovery
+summary: Finds companies that match your skills, once a week.
+group: other
+use_noun: company discovery run
 ---
 <!--
 This prompt is intentionally field-agnostic. It reads the candidate's profile and

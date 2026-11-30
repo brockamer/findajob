@@ -148,5 +148,6 @@ def test_notification_kinds_taxonomy_intact():
         "podcast_failed",
         "spend_ceiling_warning",
         "spend_ceiling_reached",
+        "model_unavailable",
     }
     assert set(NOTIFICATION_KINDS) == expected

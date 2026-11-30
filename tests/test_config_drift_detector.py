@@ -99,3 +99,89 @@ def test_changed_by_propagates(fresh_db):
     detect_and_record(conn, changed_by="onboarding")
     row = conn.execute("SELECT changed_by FROM config_changes WHERE lever='profile'").fetchone()
     assert row[0] == "onboarding"
+
+
+# ── record_lever (#1169): a focused save stores the hash it wrote ────────
+
+
+def test_record_lever_inserts_one_row_with_the_content_hash(fresh_db):
+    import hashlib
+
+    from findajob.metrics.config_changes import detect_and_record, record_lever
+
+    conn, base = fresh_db
+    f = base / "config" / "model_overrides.yaml"
+    f.write_text("overrides:\n  alpha: vendor-a/model-one\n")
+
+    record_lever(conn, "model_overrides", changed_by="web:/settings/models/", change_summary="alpha: x -> y")
+
+    rows = conn.execute(
+        "SELECT lever, changed_by, change_summary, content_hash FROM config_changes WHERE lever='model_overrides'"
+    ).fetchall()
+    assert rows == [
+        (
+            "model_overrides",
+            "web:/settings/models/",
+            "alpha: x -> y",
+            hashlib.sha256(f.read_bytes()).hexdigest(),
+        )
+    ]
+
+    # The scan that follows sees the same hash, so it adds nothing for this lever.
+    assert "model_overrides" not in detect_and_record(conn, changed_by="scan")
+    n = conn.execute("SELECT COUNT(*) FROM config_changes WHERE lever='model_overrides'").fetchone()[0]
+    assert n == 1
+
+
+def test_record_lever_then_a_later_edit_is_still_detected(fresh_db):
+    from findajob.metrics.config_changes import detect_and_record, record_lever
+
+    conn, base = fresh_db
+    f = base / "config" / "model_overrides.yaml"
+    f.write_text("overrides: {}\n")
+    record_lever(conn, "model_overrides", changed_by="page", change_summary="s")
+    f.write_text("overrides:\n  alpha: vendor-a/model-one\n")
+
+    assert "model_overrides" in detect_and_record(conn, changed_by="scan")
+
+
+def test_record_lever_with_a_missing_file_records_nothing(fresh_db):
+    from findajob.metrics.config_changes import record_lever
+
+    conn, _ = fresh_db
+    record_lever(conn, "model_overrides", changed_by="page", change_summary="s")
+    assert conn.execute("SELECT COUNT(*) FROM config_changes").fetchone()[0] == 0
+
+
+def test_record_lever_honours_an_explicit_base(fresh_db, tmp_path):
+    from findajob.metrics.config_changes import record_lever
+
+    conn, base = fresh_db
+    other = tmp_path / "other"
+    (other / "config").mkdir(parents=True)
+    (other / "config" / "model_overrides.yaml").write_text("overrides: {}\n")
+    (base / "config" / "model_overrides.yaml").write_text("overrides:\n  alpha: v/m\n")
+
+    record_lever(conn, "model_overrides", changed_by="page", change_summary="s", base=other)
+
+    import hashlib
+
+    got = conn.execute("SELECT content_hash FROM config_changes").fetchone()[0]
+    assert got == hashlib.sha256(b"overrides: {}\n").hexdigest()
+
+
+def test_record_lever_rejects_an_unknown_lever(fresh_db):
+    from findajob.metrics.config_changes import record_lever
+
+    conn, _ = fresh_db
+    with pytest.raises(ValueError, match="nope"):
+        record_lever(conn, "nope", changed_by="page", change_summary="s")
+
+
+def test_the_model_overrides_lever_is_tracked_by_the_scan(fresh_db):
+    from findajob.metrics.config_changes import _LEVERS, detect_and_record
+
+    conn, base = fresh_db
+    assert _LEVERS["model_overrides"] == "config/model_overrides.yaml"
+    (base / "config" / "model_overrides.yaml").write_text("overrides: {}\n")
+    assert "model_overrides" in detect_and_record(conn, changed_by="scan")

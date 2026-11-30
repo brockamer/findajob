@@ -2,6 +2,10 @@
 model: openrouter:anthropic/claude-sonnet-5.5
 max_tokens: 8192
 temperature: 0.2
+label: Flashcards
+summary: Makes flashcards to practise with.
+group: interview
+use_noun: flashcard set
 ---
 You produce interview flashcard decks for spaced-repetition study.
 Output ONLY a JSON array. No markdown fences, no commentary, no explanation before or after.

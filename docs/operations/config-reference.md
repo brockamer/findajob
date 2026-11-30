@@ -183,6 +183,26 @@ A human-readable target company list.
 
 ---
 
+## config/model_overrides.yaml
+
+The model you chose for each role. `/settings/models/` writes it; do not edit it by hand, and it is not in the raw `/config/` editor. The file does not exist until your first save.
+
+```yaml
+overrides:
+  some_role: vendor/model-id
+```
+
+A role not listed uses the `model:` line in its role file. `overrides: {}` means no overrides, and **Undo** on the page removes the role's entry; the file is never deleted. Every call reads it fresh, so a change applies to the next call without a restart. Rules for what the page accepts, the data-policy setting sent on an overridden call (`provider.data_collection`, a request-body field), and the events are in [`docs/architecture/models-and-paths.md`](../architecture/models-and-paths.md#how-a-roles-model-is-resolved).
+
+- **Written by the page.** Each save writes a temporary file `config/model_overrides.yaml.<random>.tmp` in the same directory and renames it over the real file, so a failed write leaves the old file whole. The file is mode `0600`. The directory must be writable by the user the container runs as; if it is not, the page says nothing was changed.
+- **Gitignored and not in the image.** The image carries no copy and the entrypoint seeds none, so a container start or an image upgrade never overwrites or removes your choices.
+- **Travels in backups.** `/settings/backup/` includes it with the rest of `config/`; the leftover `.tmp` file of an interrupted save is left out. A restore replaces `config/` with the backup's, so restoring a backup made before you chose a model, or one that holds no such file, puts every role back on its default.
+- **Rolling back the image.** An image from before this file existed does not read it and runs every role on its default. The file stays on disk and applies again after you upgrade.
+- **Unreadable file.** If the file cannot be read or parsed, every role uses its default, the page shows a banner, and `pipeline.jsonl` gets `model_overrides_unreadable`. The next save on the page replaces the file.
+- **Provenance.** Each save or clear adds a `config_changes` row for the lever `model_overrides`.
+
+---
+
 ## config/paths.env
 
 Binary path overrides for your platform. Only needed if your binaries are in non-standard locations.

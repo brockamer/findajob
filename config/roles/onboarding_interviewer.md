@@ -1,6 +1,10 @@
 ---
 model: openrouter:anthropic/claude-sonnet-5.5
 max_tokens: 16384
+label: Setup interview
+summary: Asks you about your background when you set up findajob.
+group: other
+use_noun: setup answer
 ---
 # Onboarding Interviewer v3 — 2026-05-02 (in-app)
 <!-- Header rule: only the markdown and YAML files get the

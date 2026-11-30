@@ -24,7 +24,7 @@ After all of it, no model id remains in `src/` outside tests.
 - Picking models across providers by benchmark (#1089).
 - The interim same-family upgrade (#1123).
 - Choosing the TTS model from the page. Gemini TTS is not on OpenRouter's list (checked against the live list on 2026-11-29), so the page shows it read-only.
-- A per-call dollar estimate on the page. The page shows per-million-token prices only (Open decision 12).
+- ~~A per-call dollar estimate on the page. The page shows per-million-token prices only (Open decision 12).~~ **Reversed by the foreman, 2026-11-29:** the page's main figure is the cost per use (a per-call estimate); the per-million-token prices sit under Details.
 - Making roles candidate-neutral (#1153).
 - Re-measuring `docs/getting-started/cost.md`.
 - Reopening Decision 1 (override file, not role-file edits).
@@ -180,7 +180,7 @@ The module imports only `findajob.paths`, `findajob.audit` and `yaml`, so it cre
   - `CompletionResult.model: str` is a new required keyword field holding the `log_id`.
   - `OpenRouterError.model: str | None` is new. It is set on every error raised after the model is resolved, and is `None` for config errors raised before.
   - `StreamFinish.model: str` is new.
-- Pin rule: when `pin_provider` is set and `api_id` does not start with `f"{pin_provider}/"`, the payload carries no `provider` block and the transport emits `openrouter_pin_dropped` (role, model, pin) (Open decision 2). `cache_control` blocks stay, because non-Anthropic providers ignore them (`src/findajob/llm/openrouter.py:17-20`).
+- Pin rule: when `pin_provider` is set and `api_id` does not start with `f"{pin_provider}/"`, the payload carries no `provider` block and the transport emits `openrouter_pin_dropped` (role, model, pin) (Open decision 2). Superseded by D2, b34 and R11: the payload then carries the deny block alone (none for `:free`). `cache_control` blocks stay, because non-Anthropic providers ignore them (`src/findajob/llm/openrouter.py:17-20`).
 
 ### Model list: new module `src/findajob/openrouter_models.py`
 
@@ -340,7 +340,7 @@ See Documentation Impact, rows marked (a0). **Commit message:** `docs: cost rows
 - `roles_dir` given → overrides are read from `roles_dir.parent`.
 - `write_overrides` is atomic: a fake `os.replace` failure leaves the old file intact. It never deletes the file, and a concurrent write under the lock loses neither change.
 - Transport: `test_complete_sends_override_model`.
-- Pin rule: `test_pin_dropped_for_non_matching_vendor` (no `provider` key, event emitted) and `test_pin_kept_for_matching_vendor`.
+- Pin rule: `test_pin_dropped_for_non_matching_vendor` (no `provider` key, event emitted) and `test_pin_kept_for_matching_vendor`. (The "no `provider` key" assertion is superseded by D2, b34 and R11: the block is the deny alone, or absent for a `:free` id.)
 - `role_model` returns `"unknown"` for a missing role, as before.
 - A test that `.gitignore` lists `config/model_overrides.yaml` and that `.dockerignore`'s re-include lines do not name it (text checks, no git).
 
@@ -412,7 +412,7 @@ The test runs through real code paths: the real resolver, transport, `run_role`,
   - the settings page GET shows that override with the fixture's price for it, not the default's price.
 - **Logged:** the `cost_log` row has `model == "openrouter:" + override`.
 - **Save race:** a second case saves a new override from inside the fake chat `urlopen`, before the call returns. The row logs the id that was sent, and the next `role_model()` returns the new one.
-- **Pin:** a third case overrides a pinned role (`briefing_writer`, `src/findajob/prep/orchestrator.py:532`) to a non-Anthropic fixture id. The payload has no `provider` block.
+- **Pin:** a third case overrides a pinned role (`briefing_writer`, `src/findajob/prep/orchestrator.py:532`) to a non-Anthropic fixture id. The payload has no `provider` block. Superseded by R11: the payload is `provider: {"data_collection": "deny"}` only.
 
 **Commit message:** `test(models): pin called = reported = priced = logged for an overridden role (#1169)`.
 
@@ -685,7 +685,7 @@ Ship with amendments. The core mechanism holds up: the transport reports the id 
    - There are 96 `:batch` variants at half price. Whether they can be called through synchronous chat completions is unverified.
    - `openrouter/auto` and its siblings are priced `-1`, so the current rule already drops them.
    - The pin rule `api_id.startswith("anthropic/")` drops the pin for `~anthropic/…`, which silently loses cache hits.
-   - **Amendment:** at save, accept only concrete `^[a-z0-9-]+/[a-z0-9._-]+$` ids. Reject a leading `~`, the `openrouter/` vendor and any `:suffix`, or decide `:free`/`:batch` explicitly as an Open decision. Use the same parse for the pin's vendor test. Optionally record the response's `model` field in an event when it differs from the id sent.
+   - **Amendment:** at save, accept only concrete `^[a-z0-9-]+/[a-z0-9._-]+$` ids. Reject a leading `~`, the `openrouter/` vendor and any `:suffix`, or decide `:free`/`:batch` explicitly as an Open decision. Use the same parse for the pin's vendor test. (Decided as N1; one-click sign-in and an opt-in free mode are #1355.) Optionally record the response's `model` field in an event when it differs from the id sent.
 
 2. **Important. "The role" has two sources of truth after the change.**
    - The transport reads the role file (system prompt, `max_tokens`, `temperature`) from import-time `_DEFAULT_ROLES_DIR = Path(BASE)/…` (`src/findajob/llm/openrouter.py:61`, `:247`, `:508`). `cost_tracking._ROLES_DIR` is also import-time (`src/findajob/cost_tracking.py:38`).
@@ -793,7 +793,7 @@ Ship with amendments. The core mechanism holds up: the transport reports the id 
 13. Agree (a). Every role enumerator globs direct children only.
 
 ### PR split
-Agree with three PRs (a0 → a → b). (a0) is mechanical plumbing that makes called = logged true without any behaviour change, and it should also take Finding 5's test churn and the missing `null_score_retry` row.
+Agree with three PRs (a0 → a → b). (a0) is mechanical plumbing that makes called = logged true without any behaviour change, and it should also take Finding 5's test churn and the missing `null_score_retry` row. (The other calls that write no row on some paths are #1353.)
 
 ## Decisions taken (2026-11-29)
 
@@ -802,7 +802,7 @@ These answer the open decisions and the review's new questions. Where they diffe
 | # | Ruling | PR |
 |---|---|---|
 | D1 | An unreadable override file → use the shipped defaults, emit `model_overrides_unreadable` (once per process per file mtime), and show a page banner. | (a) |
-| D2 | A pinned role overridden to another vendor → drop `only` and emit `openrouter_pin_dropped`. The payload then carries `provider: {"data_collection": "deny"}`, never no provider block, so a role that carries résumé and job data cannot route to a provider that trains on inputs. If no deny-compatible provider serves the model, the call fails visibly (N4). The vendor test parses the id (N1). The four-way pin test asserts the deny block. Sending deny on **every** call was considered and deferred to #1354: OpenRouter's public listings do not say which endpoints accept it (checked 2026-11-29), so it could not be checked for the shipped defaults. | (a) |
+| D2 | A pinned role overridden to another vendor → drop `only` and emit `openrouter_pin_dropped`. The payload then carries `provider: {"data_collection": "deny"}`, never no provider block, so a role that carries résumé and job data cannot route to a provider that trains on inputs. If no deny-compatible provider serves the model, the call fails visibly (N4). The vendor test parses the id (N1). The four-way pin test asserts the deny block. Sending deny on **every** call was considered and deferred to #1354: OpenRouter's public listings do not say which endpoints accept it (checked 2026-11-29), so it could not be checked for the shipped defaults. **Narrowed by b34 and R11 below:** the deny now goes on every overridden call, and a pinned role overridden to another vendor sends deny only (no deny for `:free`). | (a) |
 | D3 | OpenRouter models are priced from the live list only. `config/model_pricing.yaml` keeps only direct (non-OpenRouter) models. | (a), (b) |
 | D4 | TTS is documented as the one sanctioned exception to the transport. Its rate moves to config. | (b) |
 | D5 | The TTS model and rate live in `config/model_pricing.yaml` under `direct_models:`. | (b) |
@@ -812,12 +812,15 @@ These answer the open decisions and the review's new questions. Where they diffe
 | D9 | A role `max_tokens` above the model's max completion is a page warning, not a refusal. | (a) |
 | D10 | Three PRs: (a0) → (a) → (b). | — |
 | D11 | The override file is not in the raw `/config/` editor. | (a) |
-| D12 | The page shows per-million-token prices only. A per-call estimate is a follow-up. | (a) |
+| D12 | ~~The page shows per-million-token prices only. A per-call estimate is a follow-up.~~ **Reversed by the foreman, 2026-11-29:** cost per use is the main figure on the page; per-million-token prices sit under Details. | (a) |
 | D13 | Podcast formats live in `config/roles/podcast_formats/<fmt>.md`. | (b) |
 | N1 | A save accepts only a concrete `vendor/model` id, optionally with a `:free` suffix. It rejects `~…` aliases, the `openrouter/` vendor (routers such as `openrouter/free`) and every other `:suffix` (such as `:batch`), and the page says why: these do not name one fixed model. A `:free` id is allowed with a page warning that its host may log or train on the data sent, and that free models have daily limits (20 a minute; 50 a day below $10 of lifetime credit, 1,000 a day at or above it). The pin's vendor test uses the same parse. One-click sign-in and an opt-in free mode are #1355. | (a) |
 | N2 | (a0) adds the missing `cost_log` row in `src/findajob/triage/null_score_retry.py:49`. The other calls that write no row on some paths go to #1353. | (a0) |
 | N3 | For a model with no history, the prep projection prices the role's historical token medians at the live list's rates. When the list is unavailable, it falls back to recording `n_roles_without_history_for_model` in the event. | (a) |
 | N4 | A call refused because the model is unavailable emits `model_unavailable` and sends at most one ntfy per role per day. | (a) |
+| b34 | Supersedes D2's trigger. Every call whose model comes from an override sends `provider: {"data_collection": "deny"}`, pinned role or not, except an explicit `vendor/model:free` override, which goes without deny and carries the page's free-model warning. A pinned role overridden to its own vendor keeps `only` and gains deny; to another vendor it drops `only` and emits `openrouter_pin_dropped`. Calls on the shipped default are unchanged (deny on default calls is #1354). Found by the Task 4 review: unpinned roles got no deny when overridden. | (a) |
+| R11 | D2 against b34, for the one case they cover differently (a pinned role overridden to a model of another vendor): b34 wins. The pin is dropped and `openrouter_pin_dropped` is emitted; the block is `provider: {"data_collection": "deny"}` and nothing else. An explicit `vendor/model:free` override sends no provider block at all. A pinned role overridden to its own vendor keeps `only` and gains the deny. Calls on the shipped default are unchanged: deny on defaults is #1354. Foreman ruling 2026-11-29. | (a) |
+| b38 | Page wording: "shipped default(s)" becomes "default(s)" in the list-unavailable message and the unreadable-file banner. The not-an-id message (N1 `shape`, also a typed name that matches no option) becomes "We don't have a model by that name. Pick one from the list." | (a) |
 | N5 | The page warns when a web-search research role is overridden to a model without built-in search. It notes that web-search and long-context surcharges are not in the shown price. | (a) |
 
 **Review amendments, all approved:** one call-time config directory shared by the transport's role-file read, the resolver and the page (review 2); `record_lever` stores `content_hash`, tested against a following `detect_and_record()` (3); tests always point the override path at a missing file, `roles_dir.parent` only when `roles_dir.name == "roles"`, and the fixture test uses `default_model()` (4); full stream plumbing and test-file lists (5); sync routes, with the list fetch outside the lock (8); deduped per-call events (10); billed errors log `e.model`, with an event when it is `None` (11); model names removed from prose and the onboarding template (12); CHANGELOG says "no operator step"; config-reference notes that rolling back to an older image ignores overrides; the atomic temp file is `config/*.tmp` (14).

@@ -2,7 +2,9 @@
 
 Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGENTS.md) § Key File Locations. Read it when working on a specific role, fetcher, or path question. The rules that apply to every change stay in `AGENTS.md`.
 
-## Models per role
+## Shipped default model per role
+
+The default each role file ships with. An operator's choice on `/settings/models/` replaces it for one role (next section); nothing below changes when it does.
 
 | Role | Model | Notes |
 |------|-------|-------|
@@ -21,7 +23,41 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 | `speculative_roles_synth` | `openrouter:anthropic/claude-sonnet-5.5` | `max_tokens: 4096`; synthesizes 1–5 candidate-tailored role cards |
 | `resume_change_reviewer` / `network_analyst` | `openrouter:google/gemini-3-flash-preview` | |
 
-> Every role file carries its own `model:` frontmatter; a role without one raises an `OpenRouterError`, so there is no default model. Auxiliary/meta roles (`onboarding_interviewer`, `voice_processor`) are intentionally not enumerated here.
+> Every role file carries its own `model:` frontmatter; a role without one raises an `OpenRouterError`, so there is no global default model. Auxiliary/meta roles (`onboarding_interviewer`, `voice_processor`) are intentionally not enumerated here.
+
+## How a role's model is resolved
+
+`findajob.llm.model_resolver.resolve(role)` decides the model for every OpenRouter call. Two inputs, both read fresh on every call, so a save on the page takes effect on the next call in every process and nothing needs a restart:
+
+1. `config/model_overrides.yaml`, the operator's choices (below).
+2. The role file's `model:` frontmatter, the default in the table above.
+
+An override applies only to a role whose default is an `openrouter:` model; `choosable_roles()` lists them. The transport (`complete`, `complete_stream`), `cost_tracking.role_model` and the page read the role files and the override file from one config directory, looked up at call time (`$BASE/config`; a test's `roles_dir` named `roles` reads its overrides from its parent). An explicit `model=` keyword on `complete()` wins over both and is not an override.
+
+**Id forms.** A role file holds `openrouter:<id>`. The override file and the request hold the bare `<id>`. `cost_log.model` holds `openrouter:<id>`. The transport reports the model it sent on every result, stream finish and error raised after the model is resolved, and every cost row logs that, never a re-read of the role file.
+
+**Role metadata.** A role file's frontmatter may also carry `label`, `summary`, `group` (`scoring`, `research`, `application`, `interview` or `other`), `use_noun` and `cost_operations`. They are data for the page's wording and its cost estimates; no prompt reads them. A role without them gets a label made from its name, group `other` and the role name as its cost operation.
+
+**What the page accepts.** A save takes only a concrete `vendor/model` id, optionally with a `:free` suffix (`model_resolver.parse_model_id`). It refuses `~` aliases, the `openrouter/` vendor (routers such as `openrouter/free`) and every other `:suffix` (such as `:batch`), because none of these names one fixed model. The id must also be in OpenRouter's live model list, fetched fresh at save time. A `:free` id is allowed with a page warning that its host may keep or learn from what is sent and that free models stop after a daily limit. A save equal to the role's default is stored as a clear. Each entry the resolver reads is checked again: an entry for a role that is not choosable, or one not shaped like a concrete id, is ignored.
+
+**Data policy (`provider.data_collection`).** On every call whose model comes from an override, the request carries `provider: {"data_collection": "deny"}`, so a role that carries a resume or job text cannot route to a provider that trains on inputs. The one exception is an explicit `vendor/model:free` id, which goes without it. If no provider that honours the deny serves the model, the call fails (`model_unavailable`, below). Calls on the shipped default carry no new deny.
+
+**Provider pin.** A role that passes `pin_provider` (the roles that use prompt caching pin `anthropic`) keeps `provider: {"only": [<vendor>]}` while the model's vendor matches the pin, plus the deny when the model is an override. When the vendor does not match (an override to another vendor's model), the pin is dropped, the transport emits `openrouter_pin_dropped`, and the block is the deny alone, or no block for a `:free` id. Prompt caching that depends on the pin does not apply to the other vendor's model.
+
+**Prices and the model list.** `findajob.openrouter_models.fetch_models()` reads OpenRouter's public model list (one keyless GET, cached in process for an hour, a failure for 60 seconds). Only the Models page and the prep cost projection read it. No LLM call and no spend gate reads it: the gates sum `cost_log`. A call's cost is the cost OpenRouter returns with the response, and an estimate for a model nobody has run is priced from this list. Nothing reads `config/model_pricing.yaml` any more; it still holds its OpenRouter rows until a later change reshapes the file. When the list is unavailable, the page refuses to set a new model, because it cannot check the id; Clear still works. Calls are not affected.
+
+**Events and notice.** Events go to `logs/pipeline.jsonl`; the first two repeat at most once per process per file version.
+
+| Event | When |
+|---|---|
+| `model_overrides_unreadable` | `config/model_overrides.yaml` exists but cannot be read or parsed. Every role uses its default, and the page shows a banner. The next save replaces the file (`model_overrides_replaced_unreadable`). |
+| `model_override_ignored` | One entry is skipped: `reason` is `not_choosable`, `alias`, `router`, `variant` or `shape`. |
+| `openrouter_pin_dropped` | A pinned role's override is another vendor's model: `role`, `model`, `pin`. |
+| `model_unavailable` | A call failed for good because OpenRouter reports the model, or any provider that satisfies the data policy, as not available: `role`, `model`. The first one per role per UTC day also sends an ntfy and adds a `model_unavailable` row ("Model unavailable: <role label>") to `/notifications/`; the notifications table, keyed by that title, is the cross-process memory for that once-a-day limit. The text names the role as the Models page does (its `label:`) and never the model id: "can't be used right now" in general, or "won't keep what you send private" when the refusal is the data-policy filter (`error.metadata.failed_routing_step` is `Filter by Data Policy`, else the phrase "matching your data policy"). |
+| `model_override_write_failed` | The page could not write the override file: `role`, `error`, `detail`. The page says nothing was changed. |
+| `config_change_record_failed` | The `config_changes` row for a save could not be written; the save stands. |
+
+**Provenance.** Every save or clear adds one `config_changes` row for the lever `model_overrides` (`changed_by='settings_models'`, a summary such as `<role>: <old or default> → <new or default>`) with the content hash of the file as written, so the next `detect_and_record()` scan adds nothing for the same change. The role files for the scorer, resume, cover letter, briefing, outreach and company-research prompts are also levers, so an upgrade that adds the metadata keys above makes the first triage after it record one row per file; they read like prompt edits but change no prompt.
 
 ## Pipeline plumbing
 
@@ -29,7 +65,7 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 |------|-------|
 | Job ingestion | Pluggable via `JobSourceAdapter` (`src/findajob/fetchers/adapters/`): jobs-api14, JSearch, and `JobsApi14IndeedAdapter` (Indeed via jobs-api14 with sortType=date + post-filter); per-stack active list in `config/active_sources.txt`. Greenhouse, Ashby, Lever and Gmail are adapters too (`REGISTERED_ADAPTERS` in `adapters/registry.py` lists them all). RapidAPI credentials use `RAPIDAPI_KEY` (legacy `JOBS_API14_KEY` / `JSEARCH_API_KEY` work as fallbacks) per #414. |
 | Cost tracking | Every LLM call writes `cost_log.cost_usd` from `response.usage.cost` (OpenRouter authoritative; no heuristic, no calibration). `findajob.cost_rollups` helpers (`per_job_cost`, `per_job_breakdown`, `weekly_spend`, `projected_monthly`, `spend_this_month`) sum directly from `cost_log` to back the nav spend chip, dashboard burn-rate widget, Applied cost cell, Materials breakdown, and notify-stats projection. |
-| Per-prep cost projection | `findajob.prep.cost_projection.compute_projection` runs at `_run_prep_phase_a` start and emits a `prep_cost_projection` event to `pipeline.jsonl` with `projected_cost_usd` (sum of trailing-30d per-`(role, model)` medians for the 8 prep roles), `expensive_role`, and `ceiling_usd` (1.5x trailing-30d median full-prep cost, scoring excluded). When projection > ceiling, an additional `prep_cost_projection_high` event fires — non-blocking: an early warning, not a gate. Cold start (no `cost_log` history) emits the event with `None` sentinels and `n_roles_with_history=0` (#713). |
+| Per-prep cost projection | `findajob.prep.cost_projection.compute_projection` runs at `_run_prep_phase_a` start and emits a `prep_cost_projection` event to `pipeline.jsonl` with `projected_cost_usd`, `expensive_role`, and `ceiling_usd` (1.5x trailing-30d median full-prep cost, scoring excluded). It prices the resolved model of each of the 8 prep roles (the operator's override, else the role default) with `cost_rollups.role_use_estimate`: the trailing-30d median `cost_log` cost of that model, or, for a model with no history, the role's median token counts at the model's live list rates (web-search and long-context surcharges are not included). When the list is unavailable and the model has no history, the role has no figure. `n_roles_without_history_for_model` counts every role whose figure is not a history median, priced from rates or not. When projection > ceiling, an additional `prep_cost_projection_high` event fires — non-blocking: an early warning, not a gate. Cold start (no history and no rates) emits the event with `None` sentinels and `n_roles_with_history=0` (#713). |
 | Package manager | `uv sync --extra dev` installs findajob (editable) + dev deps (a plain `uv sync` removes them: they are the optional `dev` extra); `uv run` prefix for pytest/ruff/mypy/uvicorn |
 | Path resolution | `src/findajob/paths.py` — reads `config/paths.env`; BASE derived from `__file__` |
 | Roles dir | `config/roles/` |
