@@ -1,7 +1,12 @@
-"""Pure prompt builder for the company_discoverer role.
+"""Prompt builder for the company_discoverer role.
 
 The role file's system prompt does the reasoning; this module produces the
-user-prompt string that wraps the candidate's profile. Field-agnostic: the
+user-prompt string that wraps the candidate's profile. The instruction prose
+lives in ``config/roles/user_prompts/company_discoverer.md`` (a ``str.format``
+template, read on every call); this module extracts the profile sections and
+fills the placeholders.
+
+Field-agnostic: the
 scaffolding contains no enumerated industries, named companies, or role
 titles. Profile content passes through verbatim — the LLM is responsible
 for reading and reasoning about it.
@@ -27,43 +32,50 @@ human-verification layer (the ``/config/`` editor allows hand-editing
 from __future__ import annotations
 
 import re
+import string
+from pathlib import Path
 
+from findajob.llm.model_resolver import default_config_dir
 from findajob.profile import extract_section
 
-_TEMPLATE = (
-    "Identify 6-10 emerging or less-prominent organizations actively"
-    " hiring {role_headline}{role_descriptor_clause}. Include a verifiable"
-    " URL when you can confirm one (job posting, careers page, or hiring"
-    " announcement); when you cannot confirm a URL, OMIT the citation"
-    " entirely and rely on the company name + reasoning — the operator"
-    " will hand-verify. Do NOT refuse to recommend a company just because"
-    " no URL is in your search results.\n"
-    "\n"
-    "DO NOT recommend any company in the EXCLUSION LIST below. The candidate"
-    " already knows these companies; recommending them adds no value. Your"
-    " job is to widen the funnel beyond this list.\n"
-    "\n"
-    "EXCLUSION LIST (already on the candidate's target list — DO NOT recommend):\n"
-    "{exclusion_list}\n"
-    "\n"
-    "The candidate's full target-role and competency context follows. After\n"
-    "listing 6-10 NEW companies (none on the exclusion list), group them\n"
-    "per your role's three-cluster taxonomy.\n"
-    "\n"
-    "Target roles the candidate is pursuing:\n"
-    "{target_roles}\n"
-    "\n"
-    "Core competencies to anchor on:\n"
-    "{core_competencies}\n"
-    "\n"
-    "=== BEGIN CANDIDATE PROFILE ===\n"
-    "{profile}\n"
-    "=== END CANDIDATE PROFILE ===\n"
-    "\n"
-    "Produce the markdown per your role's output format. If the candidate\n"
-    "profile is missing both target roles and core competencies sections,\n"
-    "respond with the literal text INSUFFICIENT_PROFILE and nothing else.\n"
-)
+TEMPLATE_RELPATH = Path("roles") / "user_prompts" / "company_discoverer.md"
+
+
+# Without these the prompt is useless: no profile, or a search opener with no anchor.
+_REQUIRED_PLACEHOLDERS = ("role_headline", "profile")
+
+
+class PromptTemplateError(RuntimeError):
+    """The user-prompt template file is missing, unreadable, empty or unusable."""
+
+
+def _check_template(text: str, path: Path) -> None:
+    """Refuse a template that would send an empty or profile-less prompt."""
+    if not text.strip():
+        raise PromptTemplateError(f"company_discoverer user-prompt template is empty: {path}")
+    try:
+        fields = {name.split(".", 1)[0].split("[", 1)[0] for _, name, _, _ in string.Formatter().parse(text) if name}
+    except ValueError as e:
+        raise PromptTemplateError(f"company_discoverer user-prompt template does not parse ({e}): {path}") from e
+    missing = [f for f in _REQUIRED_PLACEHOLDERS if f not in fields]
+    if missing:
+        raise PromptTemplateError(
+            f"company_discoverer user-prompt template lacks the required placeholder(s) "
+            f"{', '.join('{' + f + '}' for f in missing)}: {path}"
+        )
+
+
+def _load_template(config_dir: Path | None) -> str:
+    """Read the ``str.format`` template from ``<config>/roles/user_prompts/``, fresh on every call."""
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    path = cfg / TEMPLATE_RELPATH
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise PromptTemplateError(f"company_discoverer user-prompt template unreadable at {path}: {e}") from e
+    _check_template(text, path)
+    return text
+
 
 # Match the first bullet line that has a bold-marked headline. Captures the
 # bold text and (optionally) the post-em-dash / post-hyphen descriptor up to
@@ -120,10 +132,13 @@ def _placeholder_or(body: str, fallback: str) -> str:
     return body if body else fallback
 
 
-def build_prompt(profile_text: str) -> str:
+def build_prompt(profile_text: str, *, config_dir: Path | None = None) -> str:
     """Return the user-prompt string for the company_discoverer role.
 
-    Pure function: same input, same output. The opening sentence inlines
+    Not pure: it reads the template file on every call, so an edit to the file
+    shows up on the next run. For one template and one profile the output is
+    deterministic. Raises :class:`PromptTemplateError` when the template file
+    is missing or unreadable. The opening sentence inlines
     the candidate's first target-role headline + descriptor so
     Perplexity's search query is field-grounded; the candidate's static
     ``## Target Companies / Organizations`` section is passed as an
@@ -138,13 +153,21 @@ def build_prompt(profile_text: str) -> str:
         "Target Companies",
         "Target Organizations",
     )
+    template = _load_template(config_dir)
     headline, descriptor = _extract_role_anchor(target_roles)
     descriptor_clause = f" for {descriptor}" if descriptor else ""
-    return _TEMPLATE.format(
-        role_headline=headline,
-        role_descriptor_clause=descriptor_clause,
-        exclusion_list=_placeholder_or(exclusion_list, "(none specified)"),
-        target_roles=_placeholder_or(target_roles, "(not specified in profile)"),
-        core_competencies=_placeholder_or(core_competencies, "(not specified in profile)"),
-        profile=profile_text.strip(),
-    )
+    try:
+        return template.format(
+            role_headline=headline,
+            role_descriptor_clause=descriptor_clause,
+            exclusion_list=_placeholder_or(exclusion_list, "(none specified)"),
+            target_roles=_placeholder_or(target_roles, "(not specified in profile)"),
+            core_competencies=_placeholder_or(core_competencies, "(not specified in profile)"),
+            profile=profile_text.strip(),
+        )
+    except (KeyError, IndexError, ValueError, AttributeError, TypeError) as e:
+        raise PromptTemplateError(
+            f"company_discoverer user-prompt template does not format ({type(e).__name__}: {e}); "
+            "it may use only the placeholders role_headline, role_descriptor_clause, exclusion_list, "
+            "target_roles, core_competencies and profile"
+        ) from e

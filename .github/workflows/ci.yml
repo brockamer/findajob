@@ -103,6 +103,17 @@ jobs:
             findajob:ci-smoke \
             id findajob
 
+      - name: Smoke — entrypoint seeds the prompt subdirectories and the direct-model rates
+        run: |
+          docker run --rm -u 0 --entrypoint /bin/sh findajob:ci-smoke -c \
+            'test -d /opt/findajob/bundled-config/roles/podcast_formats'
+          docker run --rm findajob:ci-smoke sh -c '
+            set -e
+            python3 -c "from findajob.llm.tts import PODCAST_FORMATS; from findajob.interview.podcast_formats import load_format_instructions; [load_format_instructions(f) for f in PODCAST_FORMATS]"
+            test -s /app/config/roles/user_prompts/company_discoverer.md
+            python3 -c "from findajob.llm.model_resolver import direct_model; direct_model(\"podcast_tts\")"
+          '
+
       - name: Smoke — entrypoint reconciles root-owned file inside managed dir
         run: |
           mkdir -p /tmp/test-entrypoint-logs

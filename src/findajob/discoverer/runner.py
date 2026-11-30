@@ -23,7 +23,7 @@ from findajob.audit import log_event
 from findajob.cost_tracking import log_call
 from findajob.db import connect
 from findajob.discoverer.parser import DiscoveryParseError, parse_markdown
-from findajob.discoverer.prompt import build_prompt
+from findajob.discoverer.prompt import PromptTemplateError, build_prompt
 from findajob.discoverer.writer import commit_atomically
 from findajob.llm.openrouter import OpenRouterError, complete
 from findajob.paths import IMAGE_ROOT
@@ -235,6 +235,12 @@ def run(
         )
         if ntfy_enabled:
             _send_ntfy("discovery: openrouter error", msg[:200])
+        return RunResult(success=False, count=0, error=msg, cost_usd=None)
+    except PromptTemplateError as e:
+        msg = str(e)
+        log_event("discovery_failed", reason="prompt_template_unavailable", message=msg[:300])
+        if ntfy_enabled:
+            _send_ntfy("discovery: prompt template unavailable", msg[:200])
         return RunResult(success=False, count=0, error=msg, cost_usd=None)
     except DiscoveryParseError as e:
         msg = str(e)

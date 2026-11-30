@@ -602,3 +602,47 @@ def test_send_success_ntfy_zero_count_uses_sentinel_body() -> None:
     title, body = notify_mock.call_args.args[:2]
     assert title == "findajob: discovered 0 companies"
     assert body == "(no novel companies surfaced this run)"
+
+
+def test_run_reports_a_missing_prompt_template_as_a_logged_failure(tmp_path: Path) -> None:
+    """#1169: the user-prompt template is a config file. A missing one is a
+    named, logged failure, not a silent skip and not a bare 'unhandled'."""
+    _setup_profile(tmp_path)
+    events: list[tuple[str, dict]] = []
+
+    def _no_template(_profile_text: str):
+        from findajob.discoverer.prompt import PromptTemplateError
+
+        raise PromptTemplateError("company_discoverer user-prompt template unreadable at /x/company_discoverer.md")
+
+    with (
+        patch("findajob.discoverer.runner.build_prompt", side_effect=_no_template),
+        patch("findajob.discoverer.runner.complete") as complete_mock,
+        patch("findajob.discoverer.runner.log_event", side_effect=lambda name, **kw: events.append((name, kw))),
+    ):
+        result = run(tmp_path, ntfy_enabled=False)
+    assert result.success is False
+    assert result.error and "company_discoverer.md" in result.error
+    complete_mock.assert_not_called()
+    assert ("discovery_failed", "prompt_template_unavailable") in [(n, kw.get("reason")) for n, kw in events]
+    assert not (tmp_path / "candidate_context" / "discovered_companies.md").exists()
+
+
+def test_run_with_an_empty_template_file_never_calls_the_model(tmp_path: Path) -> None:
+    """#1169 review I1: an emptied template must not become a paid, empty prompt."""
+    _setup_profile(tmp_path)
+    cfg = tmp_path / "config" / "roles" / "user_prompts"
+    cfg.mkdir(parents=True)
+    (cfg / "company_discoverer.md").write_text("\n", encoding="utf-8")
+    events: list[tuple[str, dict]] = []
+    with (
+        patch("findajob.discoverer.prompt.default_config_dir", return_value=tmp_path / "config"),
+        patch("findajob.discoverer.runner.complete") as complete_mock,
+        patch("findajob.discoverer.runner.log_event", side_effect=lambda name, **kw: events.append((name, kw))),
+    ):
+        result = run(tmp_path, ntfy_enabled=False)
+    assert result.success is False
+    assert result.error and "empty" in result.error
+    complete_mock.assert_not_called()
+    assert ("discovery_failed", "prompt_template_unavailable") in [(n, kw.get("reason")) for n, kw in events]
+    assert not (tmp_path / "candidate_context" / "discovered_companies.md").exists()

@@ -97,6 +97,16 @@ def test_podcast_post_triggers_and_redirects(mock_gen, folder_client):
     mock_gen.assert_called_once()
 
 
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_unknown_format_is_refused(mock_gen, folder_client):
+    """#1169: the format is checked against PODCAST_FORMATS, not a prompt dict."""
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/not_a_format", follow_redirects=False)
+    assert resp.status_code == 400
+    assert "Unknown podcast format" in resp.text
+    mock_gen.assert_not_called()
+
+
 # ── Banner render ────────────────────────────────────────────────────────
 
 
@@ -109,3 +119,146 @@ def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
     assert resp.status_code == 200
     assert "aren't ready yet" in resp.text
     assert "Request failed" not in resp.text
+
+
+# ── An unusable TTS entry in config/model_pricing.yaml (#1169) ────────────
+
+PODCASTS_UNAVAILABLE = "Podcasts aren't available right now."
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_with_an_unusable_tts_entry_redirects_with_its_own_code(mock_gen, folder_client):
+    from findajob.llm.model_resolver import DirectModelUnavailable
+
+    mock_gen.side_effect = DirectModelUnavailable("model_pricing.yaml has no direct_models mapping")
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "podcast_error=podcasts_unavailable" in resp.headers["location"]
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_with_any_other_failure_keeps_generation_failed(mock_gen, folder_client):
+    mock_gen.side_effect = RuntimeError("boom")
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "podcast_error=generation_failed" in resp.headers["location"]
+
+
+def test_podcasts_unavailable_banner_says_the_approved_sentence(folder_client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    client = folder_client()
+    resp = client.get("/materials/fp?podcast_error=podcasts_unavailable")
+    assert resp.status_code == 200
+    assert PODCASTS_UNAVAILABLE.replace("'", "&#39;") in resp.text or PODCASTS_UNAVAILABLE in resp.text
+    assert "Podcast generation failed" not in resp.text
+
+
+def test_an_unusable_tts_entry_stops_before_the_scriptwriter_runs(tmp_path, monkeypatch):
+    """The scriptwriter costs money: a missing TTS entry must fail first."""
+    from findajob.interview import orchestrator
+    from findajob.llm import model_resolver
+    from findajob.llm.model_resolver import DirectModelUnavailable
+
+    def unusable(key, *, config_dir=None):
+        raise DirectModelUnavailable("model_pricing.yaml is missing")
+
+    monkeypatch.setattr(model_resolver, "direct_model", unusable)
+    with patch.object(orchestrator, "run_role") as run_role:
+        with pytest.raises(DirectModelUnavailable):
+            orchestrator.generate_podcast_for_job(
+                prep_folder=str(tmp_path),
+                company="Acme",
+                title="Sr Ops",
+                job_id="jid",
+                jd_text="JD",
+                briefing="B",
+                resume="R",
+                cover="",
+                critique="",
+                interview_prep="P",
+                cached_prefix="",
+                podcast_format="brief",
+            )
+    run_role.assert_not_called()
+
+
+# ── the auto-generate path: the ntfy body for an unusable TTS entry (#1169) ──
+
+
+def _run_auto_path(exc: Exception):
+    from findajob.interview import orchestrator
+
+    events: list[tuple[str, dict]] = []
+    sent: list[tuple[tuple, dict]] = []
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch.object(orchestrator, "generate_podcast_for_job", side_effect=exc),
+        patch.object(orchestrator, "log_event", side_effect=lambda name, **kw: events.append((name, kw))),
+        patch.object(orchestrator, "ntfy_send", side_effect=lambda *a, **kw: sent.append((a, kw))),
+    ):
+        orchestrator._generate_podcast_if_configured(
+            prep_folder="/x",
+            company="Acme",
+            title="Sr Ops",
+            job_id="jid",
+            jd_text="",
+            briefing="",
+            resume="",
+            cover="",
+            critique="",
+            interview_prep="",
+            cached_prefix="",
+            conn=None,
+        )
+    return events, sent
+
+
+def test_auto_path_ntfy_for_an_unusable_tts_entry_is_the_approved_sentence_only():
+    from findajob.llm.model_resolver import DirectModelUnavailable
+
+    internal = "model_pricing.yaml has no direct_models mapping"
+    events, sent = _run_auto_path(DirectModelUnavailable(internal))
+    assert len(sent) == 1
+    (title, body), kw = sent[0]
+    assert body == PODCASTS_UNAVAILABLE
+    assert title == "Podcast failed: Acme — Sr Ops"
+    assert kw == {"kind": "podcast_failed"}
+    assert internal not in title + body
+    assert "DirectModelUnavailable" not in title + body
+    # the type and message go to the log
+    logged = [kw for name, kw in events if name == "podcast_error"]
+    assert len(logged) == 1
+    assert "DirectModelUnavailable" in logged[0]["reason"] and internal in logged[0]["reason"]
+
+
+def test_auto_path_ntfy_for_any_other_failure_keeps_todays_text():
+    events, sent = _run_auto_path(RuntimeError("boom"))
+    (title, body), kw = sent[0]
+    assert title == "Podcast failed: Acme — Sr Ops"
+    assert body == "RuntimeError: boom"
+    assert kw == {"kind": "podcast_failed"}
+
+
+def test_auto_path_ntfy_for_a_missing_format_file_is_the_approved_sentence_only():
+    from findajob.interview.podcast_formats import PodcastFormatUnavailable
+
+    internal = "Podcast format file for 'deep_dive' is unreadable at /some/config/roles/podcast_formats/deep_dive.md"
+    events, sent = _run_auto_path(PodcastFormatUnavailable(internal))
+    ((title, body), _kw) = sent[0]
+    assert body == PODCASTS_UNAVAILABLE
+    assert "/some/config" not in title + body
+    logged = [kw for name, kw in events if name == "podcast_error"]
+    assert internal in logged[0]["reason"]
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_with_a_missing_format_file_redirects_with_podcasts_unavailable(mock_gen, folder_client):
+    from findajob.interview.podcast_formats import PodcastFormatUnavailable
+
+    mock_gen.side_effect = PodcastFormatUnavailable("Podcast format file for 'brief' is empty: /x/brief.md")
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "podcast_error=podcasts_unavailable" in resp.headers["location"]

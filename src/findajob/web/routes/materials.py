@@ -671,10 +671,11 @@ def generate_podcast_from_materials(
     per-call gate (two-point pattern).
     """
     from findajob.background_tasks import find_active_for_subject, record_start, writeback_sync
-    from findajob.interview.orchestrator import FORMAT_INSTRUCTIONS, generate_podcast_for_job
+    from findajob.interview.orchestrator import generate_podcast_for_job
+    from findajob.llm.tts import PODCAST_FORMATS
     from findajob.spend_ceiling import check_launch_gate
 
-    if podcast_format not in FORMAT_INSTRUCTIONS:
+    if podcast_format not in PODCAST_FORMATS:
         raise HTTPException(status_code=400, detail=f"Unknown podcast format: {podcast_format}")
 
     job = db.execute(
@@ -760,6 +761,8 @@ def generate_podcast_from_materials(
             )
     except Exception as exc:  # noqa: BLE001
         from findajob.audit import log_event
+        from findajob.interview.podcast_formats import PodcastFormatUnavailable
+        from findajob.llm.model_resolver import DirectModelUnavailable
 
         log_event(
             "podcast_on_demand_error",
@@ -767,8 +770,10 @@ def generate_podcast_from_materials(
             format=podcast_format,
             error=f"{type(exc).__name__}: {exc}",
         )
+        unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable))
+        code = "podcasts_unavailable" if unavailable else "generation_failed"
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?podcast_error=generation_failed",
+            url=f"/materials/{fingerprint}?podcast_error={code}",
             status_code=303,
         )
 

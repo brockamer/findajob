@@ -69,9 +69,9 @@ def test_critical_analysis_format_has_verification_guard() -> None:
     """The Critical Analysis format explicitly asks the model to identify
     gaps and objections. It must also require that those gaps be verifiable
     from the materials."""
-    from findajob.interview.orchestrator import FORMAT_INSTRUCTIONS
+    from findajob.interview.podcast_formats import load_format_instructions
 
-    ca = FORMAT_INSTRUCTIONS["critical_analysis"]
+    ca = load_format_instructions("critical_analysis")
     assert re.search(
         r"verifiable.*materials|verified.*materials|confirm.*materials",
         ca,
@@ -81,9 +81,9 @@ def test_critical_analysis_format_has_verification_guard() -> None:
 
 def test_deep_dive_format_has_verification_guard() -> None:
     """Deep Dive format surfaces gaps; must guard against fabrication."""
-    from findajob.interview.orchestrator import FORMAT_INSTRUCTIONS
+    from findajob.interview.podcast_formats import load_format_instructions
 
-    dd = FORMAT_INSTRUCTIONS["deep_dive"]
+    dd = load_format_instructions("deep_dive")
     assert re.search(
         r"never claim.*lacks|confirmed by the materials|never claim.*candidate",
         dd,
@@ -94,9 +94,9 @@ def test_deep_dive_format_has_verification_guard() -> None:
 def test_deep_dive_long_format_has_verification_guard() -> None:
     """Deep Dive Extended says 'be honest about gaps'; must also require
     those gaps be confirmed by materials."""
-    from findajob.interview.orchestrator import FORMAT_INSTRUCTIONS
+    from findajob.interview.podcast_formats import load_format_instructions
 
-    ddl = FORMAT_INSTRUCTIONS["deep_dive_long"]
+    ddl = load_format_instructions("deep_dive_long")
     assert re.search(
         r"confirmed by.*materials|verifiable.*materials|confirmed.*absence",
         ddl,
@@ -106,9 +106,9 @@ def test_deep_dive_long_format_has_verification_guard() -> None:
 
 def test_qa_drill_format_has_verification_guard() -> None:
     """Q&A Drill probes 'genuine gap or weakness'; must require verification."""
-    from findajob.interview.orchestrator import FORMAT_INSTRUCTIONS
+    from findajob.interview.podcast_formats import load_format_instructions
 
-    qa = FORMAT_INSTRUCTIONS["qa_drill"]
+    qa = load_format_instructions("qa_drill")
     assert re.search(
         r"verifiable.*materials|confirmed.*materials",
         qa,

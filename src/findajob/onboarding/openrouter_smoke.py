@@ -16,15 +16,31 @@ import logging
 import urllib.error
 import urllib.request
 
-from findajob.llm.openrouter import error_excerpt
+from findajob.audit import log_event
+from findajob.llm.model_resolver import ModelConfigError, default_model
+from findajob.llm.openrouter import _body_says_data_policy, _body_says_model_unavailable, error_excerpt
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-# The pipeline's default-model choice for cheap calls — the same model a
-# role's frontmatter selects, so a successful smoke call tells us the key
-# works for the routes the pipeline actually uses.
-SMOKE_MODEL = "google/gemini-3-flash-preview"
 SMOKE_TIMEOUT_S = 30
+
+# The check tests the key with the model findajob ships for the first step a
+# scheduled run calls: the job scorer's default, from its role file. It ignores
+# any choice made on the Models page, so the result does not depend on a model
+# the operator picked and the "findajob uses to score jobs" messages below are
+# true (#1169, D8).
+SMOKE_ROLE = "job_scorer"
+
+# When OpenRouter accepts the key but refuses the model, one sentence per cause.
+MSG_OUR_SIDE = "findajob couldn't check your key because of a problem on our side. Please try again later."
+MSG_PRIVACY_BLOCKS_MODEL = (
+    "Your OpenRouter key works, but your OpenRouter privacy settings block the model findajob uses to score "
+    "jobs. Allow it at openrouter.ai/settings/privacy, then try again."
+)
+MSG_MODEL_NOT_AVAILABLE = (
+    "Your OpenRouter key works, but the model findajob uses to score jobs isn't available on OpenRouter "
+    "right now. Try again later."
+)
 
 
 def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
@@ -37,9 +53,28 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
     if not api_key or not api_key.strip():
         return False, "OpenRouter API key is empty."
 
+    model: str | None
+    problem: Exception = ModelConfigError(f"Role '{SMOKE_ROLE}' has no model: in frontmatter.")
+    try:
+        model = default_model(SMOKE_ROLE)
+    except Exception as exc:  # noqa: BLE001 - this function never raises
+        model, problem = None, exc
+    if not model:
+        if isinstance(problem, ModelConfigError):
+            # Our config is at fault, not the key: say so plainly; the log keeps the detail.
+            try:
+                log_event("onboarding_smoke_no_model", error=f"{type(problem).__name__}: {str(problem)[:200]}")
+            except Exception:  # noqa: BLE001, S110 - this function never raises
+                pass
+            return False, MSG_OUR_SIDE
+        return False, (
+            f"Unexpected error verifying OpenRouter key: {type(problem).__name__}: {str(problem)[:200]}. "
+            "Verify the key at https://openrouter.ai/settings/keys."
+        )
+
     payload = json.dumps(
         {
-            "model": SMOKE_MODEL,
+            "model": model,
             "messages": [{"role": "user", "content": "ping"}],
             "max_tokens": 1,
         }
@@ -78,6 +113,29 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
             )
         if e.code == 429:
             return False, ("OpenRouter rate-limited the verification request. Wait a minute and re-paste.")
+        if e.code in (400, 404):
+            # The key reached OpenRouter and was accepted; the model it was asked for is the problem.
+            refused = (
+                MSG_PRIVACY_BLOCKS_MODEL
+                if _body_says_data_policy(error_body)
+                else MSG_MODEL_NOT_AVAILABLE
+                if _body_says_model_unavailable(error_body)
+                else None
+            )
+            if refused is not None:
+                # So a default model that has been dropped or blocked shows up in the logs.
+                # The check never raises, and the except Exception below does not cover this
+                # handler, so a failed log write is dropped here.
+                try:
+                    log_event(
+                        "onboarding_smoke_model_refused",
+                        http_code=e.code,
+                        model=model,
+                        excerpt=error_excerpt(error_body),
+                    )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                return False, refused
         return False, (
             f"OpenRouter returned HTTP {e.code}: {error_excerpt(error_body)}. "
             "Verify the key at https://openrouter.ai/settings/keys and check OpenRouter status at https://status.openrouter.ai/."

@@ -430,3 +430,158 @@ def test_set_override_returns_the_previous_value_and_the_unreadable_flag(cfg: Pa
     fourth = set_override("alpha", "vendor-a/model-z", config_dir=cfg)
     assert (fourth.previous, fourth.replaced_unreadable) == (None, True)
     assert set_override("beta", None, config_dir=cfg).replaced_unreadable is False
+
+
+# ── direct_model: models called outside OpenRouter (config/model_pricing.yaml) ─
+
+
+_GOOD_PRICING = """\
+direct_models:
+  voice:
+    name: Test Voice
+    provider: someprovider
+    model: voice-model-1
+    input_per_mtok: 1.0
+    output_per_mtok: 20
+"""
+
+
+def _pricing(tmp_path: Path, content: str | bytes | None) -> Path:
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(exist_ok=True)
+    if isinstance(content, bytes):
+        (cfg_dir / "model_pricing.yaml").write_bytes(content)
+    elif content is not None:
+        (cfg_dir / "model_pricing.yaml").write_text(content)
+    return cfg_dir
+
+
+def _entry_yaml(**fields: str | None) -> str:
+    """A ``voice`` entry with every field valid, except as ``fields`` say (``None`` drops the field)."""
+    base = {"name": "N", "provider": "p", "model": "m", "input_per_mtok": "1", "output_per_mtok": "2"}
+    base.update(fields)
+    lines = [f"    {k}: {v}" for k, v in base.items() if v is not None]
+    return "direct_models:\n  voice:\n" + "\n".join(lines) + "\n"
+
+
+class TestDirectModel:
+    def test_reads_the_entry(self, tmp_path: Path) -> None:
+        got = mr.direct_model("voice", config_dir=_pricing(tmp_path, _GOOD_PRICING))
+        assert got == mr.DirectModel(
+            name="Test Voice", provider="someprovider", model="voice-model-1", input_per_mtok=1.0, output_per_mtok=20.0
+        )
+
+    def test_the_shipped_file_has_the_tts_entry(self) -> None:
+        got = mr.direct_model("podcast_tts", config_dir=_REPO / "config")
+        assert got.name == "Gemini 3.1 Flash"
+        assert got.provider == "gemini"
+        assert got.input_per_mtok > 0 and got.output_per_mtok > 0
+
+    def test_is_a_model_config_error(self) -> None:
+        assert issubclass(mr.DirectModelUnavailable, ModelConfigError)
+
+    def test_reads_at_call_time_with_no_cache(self, tmp_path: Path) -> None:
+        cfg_dir = _pricing(tmp_path, _GOOD_PRICING)
+        assert mr.direct_model("voice", config_dir=cfg_dir).model == "voice-model-1"
+        (cfg_dir / "model_pricing.yaml").write_text(_GOOD_PRICING.replace("voice-model-1", "voice-model-2"))
+        assert mr.direct_model("voice", config_dir=cfg_dir).model == "voice-model-2"
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            None,  # missing file
+            b"\xff\xfe\x00bad",  # not UTF-8
+            "direct_models: [unclosed\n",  # not valid YAML
+            "x: !!python/object/apply:os.getcwd []\n",  # safe_load refuses it (a YAMLError)
+            "[" * 5000,  # nested deeper than the parser can go: safe_load raises RecursionError
+            "",  # empty
+            "- a\n- b\n",  # not a mapping
+            "default:\n  input_per_mtok: 1.0\nmodels: {}\n",  # the old shape
+            "direct_models: []\n",  # not a mapping
+            "direct_models: {}\n",  # entry missing
+            "direct_models:\n  voice: text\n",  # entry is not a mapping
+            _entry_yaml(name=None),
+            _entry_yaml(name="''"),
+            _entry_yaml(model="7"),
+            _entry_yaml(input_per_mtok="'1'"),
+            _entry_yaml(input_per_mtok="true"),
+            _entry_yaml(output_per_mtok=".nan"),
+            _entry_yaml(output_per_mtok=".inf"),
+            _entry_yaml(input_per_mtok="9" * 400),  # float() raises OverflowError
+            _entry_yaml(input_per_mtok="-1"),
+            _entry_yaml(output_per_mtok=None),
+        ],
+        ids=[
+            "missing-file",
+            "not-utf8",
+            "bad-yaml",
+            "python-tag",
+            "too-deeply-nested",
+            "empty",
+            "list",
+            "old-shape",
+            "section-not-a-mapping",
+            "missing-entry",
+            "entry-not-a-mapping",
+            "no-name",
+            "blank-name",
+            "model-not-a-string",
+            "rate-is-a-string",
+            "rate-is-a-bool",
+            "rate-is-nan",
+            "rate-is-inf",
+            "rate-is-a-huge-int",
+            "rate-is-negative",
+            "missing-rate",
+        ],
+    )
+    def test_an_unusable_file_raises_the_dedicated_error(self, tmp_path: Path, content) -> None:
+        cfg_dir = _pricing(tmp_path, content)
+        with pytest.raises(mr.DirectModelUnavailable):
+            mr.direct_model("voice", config_dir=cfg_dir)
+
+    def test_a_too_deeply_nested_file_takes_the_recursion_error_path(self, tmp_path: Path) -> None:
+        cfg_dir = _pricing(tmp_path, "[" * 5000)
+        with pytest.raises(mr.DirectModelUnavailable) as caught:
+            mr.direct_model("voice", config_dir=cfg_dir)
+        assert isinstance(caught.value.__cause__, RecursionError)
+
+    def test_a_huge_integer_rate_takes_the_overflow_path_and_is_unusable(self, tmp_path: Path) -> None:
+        assert mr._rate(10**400) is None
+        cfg_dir = _pricing(tmp_path, _entry_yaml(output_per_mtok="9" * 400))
+        with pytest.raises(mr.DirectModelUnavailable):
+            mr.direct_model("voice", config_dir=cfg_dir)
+
+    def test_any_unexpected_error_while_reading_the_entry_is_the_dedicated_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg_dir = _pricing(tmp_path, _GOOD_PRICING)
+
+        def boom(_value: object) -> float:
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(mr, "_rate", boom)
+        with pytest.raises(mr.DirectModelUnavailable):
+            mr.direct_model("voice", config_dir=cfg_dir)
+
+    def test_a_safe_load_that_raises_a_non_yaml_error_is_turned_into_the_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg_dir = _pricing(tmp_path, _GOOD_PRICING)
+
+        def boom(_text: str) -> object:
+            raise ValueError("bad timestamp")
+
+        monkeypatch.setattr(mr.yaml, "safe_load", boom)
+        with pytest.raises(mr.DirectModelUnavailable):
+            mr.direct_model("voice", config_dir=cfg_dir)
+
+    def test_an_unreadable_path_raises_the_error(self, tmp_path: Path) -> None:
+        cfg_dir = _pricing(tmp_path, None)
+        (cfg_dir / "model_pricing.yaml").mkdir()  # reading a directory raises OSError
+        with pytest.raises(mr.DirectModelUnavailable):
+            mr.direct_model("voice", config_dir=cfg_dir)
+
+    def test_a_direct_model_is_never_a_choosable_role(self) -> None:
+        roles = choosable_roles(config_dir=_REPO / "config")
+        assert "podcast_tts" not in roles

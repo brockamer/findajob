@@ -642,6 +642,7 @@ function flashcardViewer(cards) {
     {% if podcast_error == 'already_generating' %}A podcast is already being generated for this job. Please wait for it to finish.
     {% elif podcast_error == 'spend_ceiling' %}Podcast generation blocked — monthly spend ceiling reached.
     {% elif podcast_error == 'generation_failed' %}Podcast generation failed. Check logs for details.
+    {% elif podcast_error == 'podcasts_unavailable' %}Podcasts aren't available right now.
     {% elif podcast_error == 'missing_artifacts' %}The briefing and interview-prep materials aren't ready yet — if interview prep is still generating, try again in a minute.
     {% else %}{{ podcast_error }}{% endif %}
   </div>

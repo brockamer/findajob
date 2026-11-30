@@ -642,3 +642,272 @@ def test_corrupt_deflate_data_is_an_invalid_archive() -> None:
             validate_tarball(io.BytesIO(bytes(mutated)))
         except zlib.error:
             pytest.fail(f"zlib.error escaped validate_tarball at offset {offset}")
+
+
+class TestBundledConfigReseed:
+    """After the swap, the image's shipped config is copied over config/, as the entrypoint does (#1169).
+
+    A backup from an older version carries that version's role files and
+    ``model_pricing.yaml``; restoring them would leave the running image reading
+    a shape it no longer understands until the next container start.
+    """
+
+    OLD_PRICING = b"default:\n  input_per_mtok: 1.0\nmodels: {}\n"
+    NEW_PRICING = b"direct_models:\n  podcast_tts:\n    name: Test Voice\n"
+
+    @pytest.fixture
+    def bundled(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        import findajob.paths
+
+        bundle = tmp_path / "bundled-config"
+        (bundle / "roles").mkdir(parents=True)
+        (bundle / "model_pricing.yaml").write_bytes(self.NEW_PRICING)
+        (bundle / "roles" / "alpha.md").write_bytes(b"---\nmodel: openrouter:a/new\n---\nNEW\n")
+        monkeypatch.setattr(findajob.paths, "BUNDLED_CONFIG_DIR", str(bundle))
+        return bundle
+
+    def _tarball(self) -> bytes:
+        return _make_tarball(
+            **{
+                "state/config/model_pricing.yaml": self.OLD_PRICING,
+                "state/config/roles/alpha.md": b"---\nmodel: openrouter:a/old\n---\nOLD\n",
+                "state/config/model_overrides.yaml": b"overrides:\n  alpha: vendor/chosen\n",
+                "state/config/prefilter_rules.yaml": b"rules: [operator]\n",
+            }
+        )
+
+    def test_restored_old_files_become_the_bundled_versions(self, tmp_path: Path, bundled: Path) -> None:
+        base = tmp_path / "base"
+        base.mkdir()
+
+        result = restore_from_tarball(io.BytesIO(self._tarball()), base)
+
+        assert result.success is True
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == self.NEW_PRICING
+        assert (base / "config" / "roles" / "alpha.md").read_bytes() == (bundled / "roles" / "alpha.md").read_bytes()
+
+    def test_operator_files_not_in_the_bundle_are_untouched(self, tmp_path: Path, bundled: Path) -> None:
+        base = tmp_path / "base"
+        base.mkdir()
+
+        result = restore_from_tarball(io.BytesIO(self._tarball()), base)
+
+        assert result.success is True
+        assert (base / "config" / "model_overrides.yaml").read_bytes() == b"overrides:\n  alpha: vendor/chosen\n"
+        assert (base / "config" / "prefilter_rules.yaml").read_bytes() == b"rules: [operator]\n"
+        assert (base / "data" / ".env").exists()
+
+    def test_with_no_bundled_dir_the_restored_files_are_left_as_they_are(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import findajob.paths
+
+        monkeypatch.setattr(findajob.paths, "BUNDLED_CONFIG_DIR", str(tmp_path / "does-not-exist"))
+        base = tmp_path / "base"
+        base.mkdir()
+
+        result = restore_from_tarball(io.BytesIO(self._tarball()), base)
+
+        assert result.success is True
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == self.OLD_PRICING
+        assert b"OLD" in (base / "config" / "roles" / "alpha.md").read_bytes()
+
+    def test_a_tarball_without_config_still_gets_the_bundled_files(self, tmp_path: Path, bundled: Path) -> None:
+        base = tmp_path / "base"
+        (base / "config").mkdir(parents=True)
+        (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
+        raw = _make_tarball(**{"state/data/.env": None, "state/config/prefilter_rules.yaml": None})
+
+        result = restore_from_tarball(io.BytesIO(raw), base)
+
+        assert result.success is True
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == self.NEW_PRICING
+        assert (base / "config" / "gmail.json").read_bytes() == b'{"app_password": "live"}'
+
+    def test_a_copy_failure_rolls_the_whole_restore_back(
+        self, tmp_path: Path, bundled: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import shutil
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "config").mkdir()
+        (base / "data" / "pipeline.db").write_bytes(b"ORIGINAL-DB")
+        (base / "config" / "model_pricing.yaml").write_bytes(b"ORIGINAL-PRICING")
+        (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
+
+        real_copyfile = shutil.copyfile
+
+        def failing_copyfile(src, dst, *a, **kw):
+            if bundled in Path(src).parents:
+                # A partial copy, then a failure.
+                Path(dst).write_bytes(b"PARTIAL")
+                raise OSError("disk full")
+            return real_copyfile(src, dst, *a, **kw)
+
+        monkeypatch.setattr("findajob.web.restore.shutil.copyfile", failing_copyfile)
+
+        result = restore_from_tarball(io.BytesIO(self._tarball()), base)
+
+        assert result.success is False
+        assert "disk full" in (result.error or "")
+        assert (base / "data" / "pipeline.db").read_bytes() == b"ORIGINAL-DB"
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == b"ORIGINAL-PRICING"
+        assert (base / "config" / "gmail.json").read_bytes() == b'{"app_password": "live"}'
+        assert not (base / "config" / "model_overrides.yaml").exists()
+        leftovers = [
+            p.name for p in (base / "data").iterdir() if p.name.startswith((".restore-staging-", ".restore-rollback-"))
+        ]
+        assert leftovers == []
+
+    def test_a_copy_failure_with_no_config_in_the_tarball_still_rolls_back(
+        self, tmp_path: Path, bundled: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import shutil
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "config").mkdir()
+        (base / "data" / "pipeline.db").write_bytes(b"ORIGINAL-DB")
+        (base / "config" / "model_pricing.yaml").write_bytes(b"ORIGINAL-PRICING")
+        (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
+
+        real_copyfile = shutil.copyfile
+
+        def failing_copyfile(src, dst, *a, **kw):
+            if bundled in Path(src).parents:
+                # A partial copy, then a failure.
+                Path(dst).write_bytes(b"PARTIAL")
+                raise OSError("disk full")
+            return real_copyfile(src, dst, *a, **kw)
+
+        monkeypatch.setattr("findajob.web.restore.shutil.copyfile", failing_copyfile)
+        raw = _make_tarball(**{"state/config/prefilter_rules.yaml": None})
+
+        result = restore_from_tarball(io.BytesIO(raw), base)
+
+        assert result.success is False
+        assert (base / "data" / "pipeline.db").read_bytes() == b"ORIGINAL-DB"
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == b"ORIGINAL-PRICING"
+        assert (base / "config" / "gmail.json").read_bytes() == b'{"app_password": "live"}'
+
+    def test_a_failed_save_of_the_existing_config_leaves_it_untouched(
+        self, tmp_path: Path, bundled: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The pre-save copy (tarball without config/) fails partway: rollback must not wipe the live config."""
+        import shutil
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "config").mkdir()
+        (base / "data" / "pipeline.db").write_bytes(b"ORIGINAL-DB")
+        (base / "config" / "model_pricing.yaml").write_bytes(b"ORIGINAL-PRICING")
+        (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
+
+        real_copytree = shutil.copytree
+
+        def failing_copytree(src, dst, *a, **kw):
+            if Path(src) == base / "config":
+                Path(dst).mkdir(parents=True)
+                (Path(dst) / "model_pricing.yaml").write_bytes(b"PARTIAL")
+                raise OSError("disk full")
+            return real_copytree(src, dst, *a, **kw)
+
+        monkeypatch.setattr("findajob.web.restore.shutil.copytree", failing_copytree)
+        raw = _make_tarball(**{"state/config/prefilter_rules.yaml": None})
+
+        result = restore_from_tarball(io.BytesIO(raw), base)
+
+        assert result.success is False
+        assert "disk full" in (result.error or "")
+        assert (base / "data" / "pipeline.db").read_bytes() == b"ORIGINAL-DB"
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == b"ORIGINAL-PRICING"
+        assert (base / "config" / "gmail.json").read_bytes() == b'{"app_password": "live"}'
+        leftovers = [
+            p.name for p in (base / "data").iterdir() if p.name.startswith((".restore-staging-", ".restore-rollback-"))
+        ]
+        assert leftovers == []
+
+    def test_a_migration_failure_after_the_reseed_brings_the_original_config_back(
+        self, tmp_path: Path, bundled: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from findajob.web import restore as restore_mod
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "config").mkdir()
+        (base / "data" / "pipeline.db").write_bytes(b"ORIGINAL-DB")
+        (base / "config" / "model_pricing.yaml").write_bytes(b"ORIGINAL-PRICING")
+        (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
+        seen: dict[str, bytes] = {}
+
+        def failing_migration(_db: Path) -> str:
+            # The re-seed has already run by now.
+            seen["pricing"] = (base / "config" / "model_pricing.yaml").read_bytes()
+            return "schema migration failed"
+
+        monkeypatch.setattr(restore_mod, "_run_schema_migration", failing_migration)
+
+        for tarball in (self._tarball(), _make_tarball(**{"state/config/prefilter_rules.yaml": None})):
+            seen.clear()
+            result = restore_from_tarball(io.BytesIO(tarball), base)
+
+            assert result.success is False
+            assert seen["pricing"] == self.NEW_PRICING
+            assert (base / "config" / "model_pricing.yaml").read_bytes() == b"ORIGINAL-PRICING"
+            assert (base / "config" / "gmail.json").read_bytes() == b'{"app_password": "live"}'
+            assert (base / "data" / "pipeline.db").read_bytes() == b"ORIGINAL-DB"
+
+    def test_the_reseed_leaves_the_mode_of_existing_directories_alone(self, tmp_path: Path, bundled: Path) -> None:
+        """Like the entrypoint's `cp -R` (no -p): an existing config/ or config/roles/ keeps its mode."""
+        base = tmp_path / "base"
+        (base / "config" / "roles").mkdir(parents=True)
+        (base / "config").chmod(0o700)
+        (base / "config" / "roles").chmod(0o750)
+        bundled.chmod(0o755)
+        (bundled / "roles").chmod(0o755)
+        raw = _make_tarball(**{"state/data/.env": None, "state/config/prefilter_rules.yaml": None})
+
+        result = restore_from_tarball(io.BytesIO(raw), base)
+
+        assert result.success is True
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == self.NEW_PRICING
+        assert (base / "config" / "roles" / "alpha.md").exists()
+        assert stat.S_IMODE((base / "config").stat().st_mode) == 0o700
+        assert stat.S_IMODE((base / "config" / "roles").stat().st_mode) == 0o750
+
+    def test_a_new_bundled_subdirectory_is_created(self, tmp_path: Path, bundled: Path) -> None:
+        (bundled / "tool_prompts").mkdir()
+        (bundled / "tool_prompts" / "t.md").write_bytes(b"TOOL")
+        base = tmp_path / "base"
+        base.mkdir()
+
+        assert restore_from_tarball(io.BytesIO(self._tarball()), base).success is True
+        assert (base / "config" / "tool_prompts" / "t.md").read_bytes() == b"TOOL"
+
+
+def test_the_entrypoint_seeds_from_the_path_findajob_paths_names() -> None:
+    """ops/entrypoint.sh, the Dockerfile and BUNDLED_CONFIG_DIR's default name one directory."""
+    import os
+    import re
+    import subprocess
+    import sys
+
+    repo = Path(__file__).resolve().parent.parent
+    entry = (repo / "ops" / "entrypoint.sh").read_text(encoding="utf-8")
+    cp = re.search(r'if \[ -d (\S+) \]; then\n\s*cp -R (\S+?)/\. "\$JSP_BASE/config/"', entry)
+    assert cp is not None, "the entrypoint's seed block moved"
+    dockerfile = (repo / "Dockerfile").read_text(encoding="utf-8")
+    copy = re.search(r"^COPY config/ (\S+?)/?$", dockerfile, flags=re.M)
+    assert copy is not None, "the Dockerfile's COPY config/ line moved"
+
+    env = {k: v for k, v in os.environ.items() if k != "JSP_BUNDLED_CONFIG"}
+    env["PYTHONPATH"] = str(repo / "src")
+    default = subprocess.run(
+        [sys.executable, "-c", "import findajob.paths as p; print(p.BUNDLED_CONFIG_DIR)"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert default == cp.group(1) == cp.group(2) == copy.group(1)

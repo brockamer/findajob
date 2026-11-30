@@ -137,7 +137,11 @@ run any of these commands manually:
   `scoring_schema.json`, `model_pricing.yaml`, `reference.docx`,
   `strip-bookmarks.lua`, and the `*.example` templates) into
   `state/config/` on every start — these are always overwritten so image
-  updates propagate on `docker compose up`. Your personal config files
+  updates propagate on `docker compose up`. `roles/` includes the
+  `podcast_formats/` and `user_prompts/` subdirectories, and
+  `model_pricing.yaml` holds the rates of the models called outside OpenRouter
+  (podcast audio). An in-app restore runs the same copy after it swaps the
+  state in. Your personal config files
   (`jsearch_queries.txt`, `feed_urls.txt`, etc.) are left alone because
   they don't exist in the bundled set.
 
