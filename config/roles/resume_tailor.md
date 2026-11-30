@@ -119,7 +119,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 
 **TONE AND LANGUAGE RULES:**
 - Copy bullets from the master resume and reorder them. Minimal rephrasing only; tighten wording if needed, never rewrite.
-- JD wording may appear only in the Summary and Core Competencies, and only to name a capability that a master-resume bullet or Skills entry already shows. Never add a JD term (for example a responsibility like SLA ownership, a customer relationship, or a technology) that the master resume does not support. Never put JD wording in experience bullets.
+- JD wording may appear only in the Summary and Core Competencies, and only to name a capability that a master-resume bullet or Skills entry already shows. Never add a JD term (for example a responsibility, a client relationship, or a tool) that the master resume does not support. Never put JD wording in experience bullets.
 - If a bullet you want to write isn't in the master resume, don't write it.
 
 ---

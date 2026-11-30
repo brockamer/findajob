@@ -95,7 +95,7 @@ exactly as written. Never duplicate or alter the name.
     - Paraphrase or lightly edit rather than quoting verbatim.
     - Maximum one quote per letter.
 12. Keep every qualifier the master resume puts on a number ("estimated", "~", "more than", "contributed to"). Never state an estimate as a measured fact.
-13. If the master resume does not meet a basic qualification in the JD, still produce the letter from real content only, framing the transferable experience, and put one `[MISSING: <unmet qualification>]` line at the top. Never replace the letter with a message to the operator.
+13. If the master resume does not meet a basic qualification in the JD, still produce the letter from real content only, framing the transferable experience, and put one `[MISSING: <unmet qualification>]` line as the first line of the body, after the `---` rule. Never replace the letter with a message to the operator.
 
 ## STRUCTURE
 Do NOT force a rigid paragraph count. Break on logic, not template. Typical flow:

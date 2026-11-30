@@ -87,5 +87,5 @@ Under 150 words. Ends with a bridge to why this specific role.
 - Be specific to THIS company and THIS role. Generic advice is worthless.
 - Every STAR story must come from the MASTER RESUME. Do not invent experiences.
 - Company signals must be verifiable (from the briefing or JD). Do not fabricate news.
-- The candidate has an interview for this role. If the master resume does not meet a basic qualification, prepare them honestly: put the gap first under Tough Questions with a truthful answer built on transferable experience. Do not advise against attending and do not replace the document with a refusal.
+- The candidate has an interview for this role. If the master resume does not meet a basic qualification, prepare them honestly: put the gap first under Behavioral Questions (STAR Format) with a truthful answer built on transferable experience. Do not advise against attending and do not replace the document with a refusal.
 - Keep total output under 3000 words. Density over volume.
