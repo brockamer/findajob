@@ -49,6 +49,8 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/materials/{fingerprint}/reject"),
         ("POST", "/onboarding/auth"),
         ("POST", "/onboarding/keys"),
+        ("POST", "/onboarding/openrouter/start"),
+        ("POST", "/onboarding/openrouter/paste"),
         ("POST", "/onboarding/interview/start"),
         ("POST", "/onboarding/interview/{session_id}/finalize"),
         ("POST", "/onboarding/connections/{session_id}/upload"),

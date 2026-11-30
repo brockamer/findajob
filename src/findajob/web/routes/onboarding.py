@@ -109,6 +109,27 @@ def _active_session_for_index(request: Request) -> Session | None:
         conn.close()
 
 
+# The sentence for each ``?connect=`` outcome that the Connect OpenRouter routes redirect with.
+# (message, account has no credit, sign-in did not finish). The query value only selects a row;
+# it is never echoed. A success outcome is shown only when a key is saved, so a typed
+# ``?connect=ok`` on an instance with no key cannot claim a connection.
+_CONNECT_RESULTS: dict[str, tuple[str, bool, bool]] = {
+    "ok": ("OpenRouter is connected.", False, False),
+    "no_credit": ("OpenRouter is connected.", True, False),
+    "refused": (
+        "That sign-in link has expired or was already used, so nothing was saved. "
+        "Click Connect OpenRouter to try again.",
+        False,
+        True,
+    ),
+    "failed": (
+        "OpenRouter didn't finish the sign-in, so nothing was saved. Click Connect OpenRouter to try again.",
+        False,
+        True,
+    ),
+}
+
+
 def _last4(value: str | None) -> str:
     """Render the last 4 chars of a key for masked display, '' on None."""
     if not value:
@@ -123,6 +144,7 @@ def onboarding_index(
     manual: str = "",
     auth_error: str = "",
     auth_username_input: str = "",
+    connect: str = "",
 ) -> HTMLResponse:
     """Landing page. ``mode=rerun`` flips on the backup warning.
 
@@ -135,12 +157,26 @@ def onboarding_index(
     ``manual=1`` shows the empty form even when keys are saved. Used by the
     "Change keys" link. The choice is per-render only; the saved keys stay
     until new ones are saved.
+
+    ``connect`` is the outcome a Connect OpenRouter sign-in redirected back with.
+    It selects one fixed sentence; anything unknown shows nothing.
     """
     templates = request.app.state.templates
     active = _active_session_for_index(request)
     openrouter, rapidapi, gemini = current_keys()
     # ``manual=1`` (the "Change keys" link) shows the empty form even when keys are saved.
     keys_collected = bool(openrouter) and manual != "1"
+
+    connect_message: str | None = None
+    connect_no_credit = False
+    connect_failed = False
+    result = _CONNECT_RESULTS.get(connect)
+    if result is not None:
+        message, no_credit, failed = result
+        if failed or keys_collected:
+            connect_message = message
+            connect_no_credit = no_credit
+            connect_failed = failed
 
     base_root: Path = request.app.state.base_root
     is_already_onboarded = (base_root / "data" / ".onboarding-complete").is_file()
@@ -158,6 +194,9 @@ def onboarding_index(
             "rapidapi_last4": _last4(rapidapi) if keys_collected else "",
             "gemini_last4": _last4(gemini) if keys_collected else "",
             "keys_error": None,
+            "connect_message": connect_message,
+            "connect_no_credit": connect_no_credit,
+            "connect_failed": connect_failed,
             "rapidapi_input": "",
             "gemini_input": "",
             "show_already_onboarded_hint": show_already_onboarded_hint,
@@ -285,6 +324,9 @@ def _render_keys_error(
             "rapidapi_last4": "",
             "gemini_last4": "",
             "keys_error": error,
+            "connect_message": None,
+            "connect_no_credit": False,
+            "connect_failed": False,
             "rapidapi_input": rapidapi_input,
             "gemini_input": gemini_input,
             "show_already_onboarded_hint": False,

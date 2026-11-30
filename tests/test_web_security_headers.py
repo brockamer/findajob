@@ -55,7 +55,9 @@ def test_policy_closes_the_vectors_it_claims_to() -> None:
     assert d["default-src"] == {"'self'"}
     assert d["object-src"] == {"'none'"}
     assert d["base-uri"] == {"'self'"}
-    assert d["form-action"] == {"'self'"}
+    # openrouter.ai: Chrome enforces form-action on the redirect after a form
+    # submit, so the Connect OpenRouter sign-in redirect needs it (#1355).
+    assert d["form-action"] == {"'self'", "https://openrouter.ai"}
     assert d["frame-ancestors"] == {"'none'"}
     # connect-src falls back to default-src 'self'.
     assert "connect-src" not in d
@@ -65,6 +67,18 @@ def test_policy_closes_the_vectors_it_claims_to() -> None:
     # script and Alpine moves to its CSP build.
     assert d["script-src"] == {"'self'", "'unsafe-inline'", "'unsafe-eval'"}
     assert d["style-src"] == {"'self'", "'unsafe-inline'"}
+
+
+def test_form_action_allows_the_origin_of_the_openrouter_sign_in_url() -> None:
+    # The Connect button POSTs to us and is redirected to this URL; a CSP
+    # form-action that omits its origin leaves the button dead in Chrome.
+    from findajob.onboarding import openrouter_connect as oc
+
+    pending = oc.Pending(state="s", verifier="v", challenge="c")
+    parts = urlsplit(oc.auth_url(pending, "http://testserver/onboarding/openrouter/callback"))
+    origin = f"{parts.scheme}://{parts.netloc}"
+    assert origin in _directives(CONTENT_SECURITY_POLICY)["form-action"]
+    assert oc.OPENROUTER_ORIGIN == origin
 
 
 def test_every_external_script_in_templates_is_allowed_by_script_src() -> None:

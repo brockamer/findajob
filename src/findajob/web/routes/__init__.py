@@ -22,6 +22,7 @@ from findajob.web.routes import (
     onboarding_feed_check,
     onboarding_feed_config,
     onboarding_gmail_config,
+    onboarding_openrouter,
     onboarding_restore,
     onboarding_spend_ceiling,
     onboarding_timezone,
@@ -92,6 +93,7 @@ router.include_router(onboarding_feed_check.router)
 router.include_router(onboarding_feed_config.router)
 router.include_router(onboarding_gmail_config.router)
 router.include_router(onboarding_connections.router)
+router.include_router(onboarding_openrouter.router)
 router.include_router(onboarding_restore.router)
 router.include_router(onboarding_spend_ceiling.router)
 router.include_router(onboarding_timezone.router)
