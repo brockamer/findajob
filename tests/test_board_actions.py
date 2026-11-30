@@ -3500,6 +3500,53 @@ class TestInFlightPrepRefusesFolderMoves:
         assert _fetch_feedback(client, "fp_prep") == []
 
 
+class TestRunningPrepTaskRefusesFolderMoves:
+    """#1409: under --phase=all, Phase B runs while the row sits at briefing_ready.
+    The stage alone does not show a running prep, so the task row decides."""
+
+    @staticmethod
+    def _task(client: TestClient, job_id: str, kind: str, status: str) -> None:
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, ?, ?)", (job_id, kind, status))
+        conn.commit()
+        conn.close()
+
+    @pytest.mark.parametrize("action", ["waitlist", "reject", "apply"])
+    @pytest.mark.parametrize("kind", ["prep", "prep_phase_b"])
+    def test_409_at_briefing_ready_with_a_running_prep_task(self, client: TestClient, action: str, kind: str):
+        _seed_briefing_ready(client)
+        self._task(client, "id_briefing", kind, "running")
+
+        response = client.post(f"/board/jobs/fp_briefing/{action}", data={"reason": "Other"})
+
+        assert response.status_code == 409
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert _fetch_audit(client, "fp_briefing") == []
+
+    @pytest.mark.parametrize("status", ["succeeded", "failed", "paused"])
+    def test_a_finished_prep_task_does_not_block_apply(self, client: TestClient, status: str):
+        _seed_briefing_ready(client)
+        self._task(client, "id_briefing", "prep", status)
+
+        assert client.post("/board/jobs/fp_briefing/apply").status_code == 200
+        assert _fetch_stage(client, "fp_briefing") == "applied"
+
+    def test_a_running_task_of_another_kind_does_not_block_apply(self, client: TestClient):
+        _seed_briefing_ready(client)
+        self._task(client, "id_briefing", "interview_prep", "running")
+
+        assert client.post("/board/jobs/fp_briefing/apply").status_code == 200
+
+    def test_materials_reject_is_refused_too(self, client: TestClient):
+        _seed_briefing_ready(client)
+        self._task(client, "id_briefing", "prep_phase_b", "running")
+
+        response = client.post("/materials/fp_briefing/reject", data={"reason": "Other"}, follow_redirects=False)
+
+        assert response.status_code == 409
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+
+
 # ── #1319: the PID backfill must not fail a run that started ──
 
 

@@ -44,7 +44,13 @@ from findajob.actions import (
     un_withdraw_job,
 )
 from findajob.audit import log_event, write_audit
-from findajob.background_tasks import TASK_ID_ENV_VAR, record_failed, record_start, record_start_if_idle
+from findajob.background_tasks import (
+    PREP_TASK_KINDS,
+    TASK_ID_ENV_VAR,
+    record_failed,
+    record_start,
+    record_start_if_idle,
+)
 from findajob.classification import is_synthetic_job
 from findajob.llm.free_mode import launch_refusal
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
@@ -794,7 +800,7 @@ def apply(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "applied":
         return HTMLResponse("")
-    _refuse_while_prep_runs(job, "Apply")
+    _refuse_while_prep_runs(db, job, "Apply")
     changed_by = "outreach_button" if is_synthetic_job(job) else "user"
     _transition_stage(db, job, "applied", event_name="web_applied", changed_by=changed_by)
     _move_folder_to_applied(db, job)
@@ -941,15 +947,26 @@ def withdraw(
     return HTMLResponse(_stage_change_toast_html(request, "withdrawn"))
 
 
-def _refuse_while_prep_runs(job: sqlite3.Row, action: str) -> None:
-    """409 for a row whose prep subprocess is running (#1141).
+def _refuse_while_prep_runs(db: sqlite3.Connection, job: sqlite3.Row, action: str) -> None:
+    """409 for a row whose prep subprocess is running (#1141, #1409).
 
     Waitlist, reject and apply move the prep folder. The running prep would keep
     writing into the old path, and its own final write is guarded, so the
     move would leave a half-written folder behind. The status and reject
-    cells hide both options for this stage; this is the server-side gate.
+    cells hide both options for ``prep_in_progress``; this is the server-side gate.
+
+    The stage alone is not enough: under ``--phase=all`` Phase B runs while the row
+    sits at ``briefing_ready``. A running prep task for the job says the child is alive.
     """
-    if job["stage"] == "prep_in_progress":
+    running = job["stage"] == "prep_in_progress" or (
+        db.execute(
+            f"SELECT 1 FROM background_tasks WHERE job_id=? AND status='running' "
+            f"AND kind IN ({', '.join('?' * len(PREP_TASK_KINDS))}) LIMIT 1",
+            (job["id"], *PREP_TASK_KINDS),
+        ).fetchone()
+        is not None
+    )
+    if running:
         raise HTTPException(status_code=409, detail=f"{action} is not available while prep is running")
 
 
@@ -965,7 +982,7 @@ def waitlist(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "waitlisted":
         return HTMLResponse("")
-    _refuse_while_prep_runs(job, "Waitlist")
+    _refuse_while_prep_runs(db, job, "Waitlist")
     handle_waitlist(db, job)
     return _row_leaves("waitlisted")
 
@@ -1271,7 +1288,7 @@ def reject(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "rejected":
         return HTMLResponse("")
-    _refuse_while_prep_runs(job, "Reject")
+    _refuse_while_prep_runs(db, job, "Reject")
     handle_rejection(db, job, (reason or "").strip() or "Other")
     notify_waitlist_resurface(db, job["company"])
     return _row_leaves("rejected")
