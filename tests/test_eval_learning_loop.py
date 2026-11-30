@@ -710,6 +710,26 @@ def test_full_fake_run_writes_results_and_page(
     assert page_path.read_text(encoding="utf-8") == page_before
 
 
+def test_a_page_that_cannot_be_rendered_leaves_no_results_file(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+
+    def boom(*a, **k):
+        raise RuntimeError("cannot render")
+
+    monkeypatch.setattr(report, "render_page", boom)
+    results_dir, page_path = tmp_path / "results", tmp_path / "docs" / "evals.md"
+    argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45"]
+    with pytest.raises(RuntimeError, match="cannot render"):
+        ll.main(argv, base_dir=scratch, results_dir=results_dir, page_path=page_path)
+    assert not results_dir.exists() or not list(results_dir.glob("*.json"))
+    assert not page_path.exists()
+    assert scratch.is_dir()  # paid scores stay in the scratch folder
+
+
 def test_cap_stop_exits_4(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     _no_calls(monkeypatch)
     # Each call really costs $0.05, far above the $0.003 the cap reserves, so the run must stop early.
@@ -991,7 +1011,7 @@ def test_all_failing_run_publishes_nothing(
         results_dir=results_dir,
     )
     assert code == 4
-    assert not results_dir.exists()
+    assert not results_dir.exists() and not (tmp_path / "evals.md").exists()
     assert scratch.is_dir()
     raw = json.loads((scratch / "pass-arm1.json").read_text())
     assert raw["aborted"] is True and raw["failures"] == 10
@@ -1022,7 +1042,7 @@ def test_two_percent_failures_do_not_publish(
     results_dir = tmp_path / "results"
     argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45", "--workers", "1"]
     assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 4
-    assert not results_dir.exists()
+    assert not results_dir.exists() and not (tmp_path / "evals.md").exists()
     out = capsys.readouterr().out
     assert "not published" in out and str(scratch) in out
     assert json.loads((scratch / "results.json").read_text())["complete"] is False

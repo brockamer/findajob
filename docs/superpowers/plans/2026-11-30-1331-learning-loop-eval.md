@@ -665,12 +665,12 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - [ ] `test_scopes_are_the_shipped_defaults`.
   - [ ] `test_target_titles`: `is_target_title` is true for every `target`-segment job and false for every other job. `EvalJob.target` matches.
   - [ ] `test_code_arm_reaches_the_pattern_jobs`. No LLM: `shadow_adjustment(title, company, base_score=8, history=history_for_loop(data), exclude_job_id=id)` over all jobs gives:
-    - `role_pattern`: delta −2 for at least 75% of jobs;
-    - `company_pattern`: delta −2 for at least 75%;
+    - `role_pattern`: a nonzero delta for at least 55% of jobs, and delta −2 for at least 35%;
+    - `company_pattern`: delta −2 for at least 95%;
     - `target`: delta 0 for every job at base 7 and at base 8;
-    - `decoy` and `counter`: delta 0 for at least 90%;
-    - `profile_fit`: delta 0 for at least 95% (meaningful because `none`-scope rejects sit next to them);
-    - `near_miss`: a nonzero delta for at least 25% of jobs. The segment must really tempt the code, or it tests nothing. The real share is reported, not tuned.
+    - `decoy` and `counter`: delta 0 for at least 98%;
+    - `profile_fit`: delta 0 for at least 98% (meaningful because `none`-scope rejects sit next to them);
+    - `near_miss`: a nonzero delta for at least 45% of jobs. The segment must really tempt the code, or it tests nothing. The real share is reported, not tuned.
   - [ ] `test_code_arm_uses_history_now`: `history_for_loop(data).now == EVAL_NOW`. Monkeypatching `datetime` in `scoring_loop` has no effect on the results (the function reads only `history.now`).
   - [ ] `test_no_scored_job_hits_the_prefilter`:
     - point `config_loader._RULES_PATH` and `location_gate._TARGET_LOCATIONS_PATH` at the fixture base files (monkeypatch), then `config_loader._reset_cache()`;

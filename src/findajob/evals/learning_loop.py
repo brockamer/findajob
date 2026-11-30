@@ -195,7 +195,8 @@ class Budget:
     The cap counts booked cost only, and the ``workers`` bound above holds for booked cost. ``complete()``
     retries rate-limit, upstream and network errors (a read timeout counts as network) up to
     ``DEFAULT_MAX_ATTEMPTS`` times per call, and a timed-out or retried attempt may still be billed by the
-    provider without ever reaching ``cost_usd``; a call that fails on every attempt books $0. That
+    provider without ever reaching ``cost_usd``; a call that fails on every attempt books $0 unless its
+    error carries usage (``scoring.score_job`` books that, see its ``billed`` result). That
     spend is possible, is not counted here, and is not bounded by ``workers``. The abort after
     ``MAX_CONSECUTIVE_FAILURES`` failures in a row and the 1% publish gate limit a sustained run of such
     failures; they do not remove the possibility.
@@ -865,9 +866,13 @@ def build_results(
     }
 
 
-def _write_page(results: Mapping[str, Any], page_path: Path) -> None:
+def _render_page(results: Mapping[str, Any]) -> str:
+    return report.render_page(results, report.summarize(results))
+
+
+def _write_page(text: str, page_path: Path) -> None:
     page_path.parent.mkdir(parents=True, exist_ok=True)
-    page_path.write_text(report.render_page(results, report.summarize(results)), encoding="utf-8")
+    page_path.write_text(text, encoding="utf-8")
 
 
 _REPLAY_REBUILT = frozenset({"loop_version", "loop_params", "corpus_size", "data_counts", "jobs"})
@@ -912,9 +917,10 @@ def _replay(path: Path, *, src: Path, out_dir: Path, page_path: Path, today: str
         arm2={r["id"]: r["arm2"] for r in rows},
         repeat={r["id"]: r["arm1_repeat"] for r in rows},
     )
+    page_text = _render_page(results)  # render first, so a failure leaves neither file
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, sort_keys=True, indent=1) + "\n", encoding="utf-8")
-    _write_page(results, page_path)
+    _write_page(page_text, page_path)
     print(f"Replayed {len(rows):,} jobs with no AI calls. Results: {out_path}")
     print(f"Page: {page_path}")
     return 0
@@ -1034,9 +1040,11 @@ def _run(
             f"which is more than {_MAX_FAILURE_PERCENT}%. Results: {scratch_results}"
         )
         return EXIT_CAP, True
+    # Render first: a page that cannot be rendered must not leave a published results file without its page.
+    page_text = _render_page(results)
     results_path.parent.mkdir(parents=True, exist_ok=True)
     results_path.write_text(text, encoding="utf-8")
-    _write_page(results, page_path)
+    _write_page(page_text, page_path)
     print(f"Done: {calls:,} calls, ${actual:.4f} reported by the provider, {failures} calls gave no score.")
     print(f"Results: {results_path}")
     print(f"Page: {page_path}")

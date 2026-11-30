@@ -271,7 +271,7 @@ def _power_sentence(results: Mapping[str, Any], summary: Summary) -> str:
     if summary.noise is None:
         return POWER_NO_REPEAT
     flips, n = summary.noise.changed, summary.n
-    fields = {"flips": flips, "n": n, "pct": percent(flips, n), "groups": summary.groups}
+    fields = {"flips": f"{flips:,}", "n": f"{n:,}", "pct": percent(flips, n), "groups": f"{summary.groups:,}"}
     steady = flips * 100 <= _POWER_MAX_FLIP_PERCENT * n and summary.groups >= _POWER_MIN_GROUPS
     return (POWER_ENOUGH if steady else POWER_WEAK).format(**fields)
 

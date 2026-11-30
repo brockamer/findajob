@@ -348,6 +348,12 @@ def test_power_sentence_variants() -> None:
     assert _power_line(_page(_results(_many(150)))) == report.POWER_NO_REPEAT
 
 
+def test_power_sentence_counts_carry_thousands_separators() -> None:
+    page = _page(_results(_many(1200, flips=120), repeat_arm1=True))
+    assert _power_line(page) == report.POWER_ENOUGH.format(flips="120", n="1,200", pct=10, groups="1,200")
+    assert "120 of 1,200 jobs (10%)" in _power_line(page) and "with 1,200 groups" in _power_line(page)
+
+
 # ----------------------------------------------------------------- summary
 
 
@@ -667,3 +673,14 @@ def test_replay_flags_and_inputs_are_refused(
     assert ll.main(["--replay", str(other_data)], base_dir=scratch) == 3
     assert "other made-up data" in capsys.readouterr().err
     assert not (tmp_path / "results").exists() and not (tmp_path / "evals.md").exists()
+
+
+def test_replay_refuses_jobs_that_are_not_in_the_tracked_data(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved_run: dict, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    extra = {**saved_run["jobs"][0], "id": "not-in-the-tracked-data"}
+    path = _write(tmp_path / "extra.json", {**saved_run, "jobs": [*saved_run["jobs"], extra]})
+    assert ll.main(["--replay", str(path)], base_dir=scratch, page_path=tmp_path / "p.md") == 3
+    assert "names jobs that are not in the tracked made-up data" in capsys.readouterr().err
+    assert not (tmp_path / "results").exists() and not (tmp_path / "p.md").exists()
