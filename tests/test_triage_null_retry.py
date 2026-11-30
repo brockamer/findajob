@@ -5,8 +5,8 @@ manual_review with relevance_score=NULL (scorer timeout/failure).
 
 Lives in `findajob.triage.null_score_retry` after the M3 extraction
 (#537). Pre-extraction these tests loaded `scripts/triage.py` via
-`importlib.util` and had to patch `findajob.scoring` to dodge the
-module-load `_FEEDBACK_BLOCK = _build_feedback_block()` DB read; that
+`importlib.util` and had to patch `findajob.scoring` to dodge a
+module-load DB read; that
 hack is no longer needed because the orchestrator import is now
 side-effect-free.
 """

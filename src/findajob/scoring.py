@@ -19,6 +19,7 @@ from findajob.paths import BASE
 from findajob.scorer_prefilter import _hard_reject_match, prefilter_score
 from findajob.tiers import resolve_tier
 
+# Not read here since #1391; the eval's scratch-base guard (evals.learning_loop) checks it.
 DB_PATH: str = f"{BASE}/data/pipeline.db"
 SCHEMA_PATH: str = f"{BASE}/config/scoring_schema.json"
 

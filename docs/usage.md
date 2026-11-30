@@ -341,7 +341,7 @@ Jobs you withdrew from but might revisit if your other opportunities fall throug
 
 **Actions:**
 - **Promote** — restores the job to its prior stage (usually Applied or Interviewing). The row leaves the Fallback tab.
-- **Reject** — rejects the job normally (reasons feed the scorer).
+- **Reject** — rejects the job normally (the reason is recorded for filter proposals and the learning trial).
 
 **Fallback is not rejection.** Your fallback jobs never feed back into the scorer's training.
 
@@ -443,4 +443,4 @@ When you want to reach out to a company that isn't currently posting a matching 
 - If research fails (AI error, rate limit), the status page shows the error with **Retry** and **Trash** buttons. Retry skips the briefing call if it already succeeded; only the cheaper synthesis step re-runs.
 - If the process stops unexpectedly (server restart), the watchdog surfaces a retry option within 10 minutes instead of leaving the status page polling forever.
 
-**Speculative rejections don't affect your scorer:** rejecting a `[SPEC]` row never feeds the scorer's training history, so synthesizer guesses can't distort your future recommendations.
+**Speculative rejections don't affect your scorer:** rejecting a `[SPEC]` row never feeds filter proposals or the learning trial, so synthesizer guesses can't distort your future recommendations.

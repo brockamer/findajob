@@ -353,7 +353,7 @@ cost_usd REAL                    -- from OpenRouter's response.usage.cost — no
 logged_at TEXT DEFAULT (datetime('now'))
 ```
 
-**`feedback_log`** — rejection history that feeds scorer tuning
+**`feedback_log`** — rejection history that feeds filter proposals and the shadow loop
 ```
 id INTEGER PRIMARY KEY AUTOINCREMENT
 job_id TEXT
