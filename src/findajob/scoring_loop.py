@@ -21,11 +21,12 @@ import time
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
 from findajob.audit import log_event
+from findajob.timeutil import parse_utc
 
 __all__ = [
     "ELIGIBLE_SQL",
@@ -155,26 +156,6 @@ def company_matches(a: str, b: str) -> bool:
     if not na or not nb:
         return False
     return na == nb
-
-
-def parse_utc(value: str | None) -> datetime | None:
-    """Parse a stored timestamp to an aware UTC datetime, or None. Never raises.
-
-    Accepts ``YYYY-MM-DD HH:MM:SS`` (naive, read as UTC) and ISO 8601 with
-    ``T``, an offset or ``Z``.
-    """
-    if not value or not isinstance(value, str):
-        return None
-    text = value.strip()
-    if text.endswith(("Z", "z")):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-        if parsed.tzinfo is None:
-            return parsed.replace(tzinfo=UTC)
-        return parsed.astimezone(UTC)
-    except (ValueError, OverflowError):
-        return None
 
 
 # --------------------------------------------------------------------------
