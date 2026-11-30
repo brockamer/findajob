@@ -102,3 +102,58 @@ def test_background_tasks_in_schema_version_2(db: sqlite3.Connection) -> None:
     row = db.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()
     assert row is not None
     assert int(row[0]) >= 2
+
+
+def test_background_tasks_accepts_paused_status(db: sqlite3.Connection) -> None:
+    """#1355 migration 0019: work stopped by the free daily limit is recorded as 'paused'."""
+    db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('jp', 'prep', 'paused')")
+    row = db.execute("SELECT status FROM background_tasks WHERE job_id='jp'").fetchone()
+    assert row[0] == "paused"
+
+
+def test_background_tasks_still_rejects_unknown_status(db: sqlite3.Connection) -> None:
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('jx', 'prep', 'bogus')")
+
+
+def test_speculative_requests_accepts_paused_status(db: sqlite3.Connection) -> None:
+    """#1355 migration 0019: a speculative request stopped by the free daily limit is 'paused'."""
+    db.execute("INSERT INTO speculative_requests (company, status) VALUES ('Acme', 'paused')")
+    row = db.execute("SELECT status FROM speculative_requests WHERE company='Acme'").fetchone()
+    assert row[0] == "paused"
+
+
+def test_speculative_requests_still_rejects_unknown_status(db: sqlite3.Connection) -> None:
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO speculative_requests (company, status) VALUES ('Acme', 'bogus')")
+
+
+def test_speculative_requests_indexes(db: sqlite3.Connection) -> None:
+    indexes = _indexes(db, "speculative_requests")
+    assert {"idx_speculative_status", "idx_speculative_company_submitted"} <= indexes
+
+
+def test_0019_keeps_rows_and_autoincrement_counter(tmp_path: Path) -> None:
+    """Rows survive the 0019 rebuild, and ids deleted before it are not reused."""
+    from tests.fixtures._historical_schema_shapes import _apply_files_through
+
+    path = tmp_path / "pre0019.db"
+    conn = sqlite3.connect(str(path))
+    try:
+        _apply_files_through(conn, 18)
+        conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES ('a', 'prep')")
+        conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES ('b', 'prep')")
+        conn.execute("DELETE FROM background_tasks WHERE job_id='b'")
+        conn.execute("INSERT INTO speculative_requests (company, hint) VALUES ('Acme', 'h')")
+        conn.execute("INSERT INTO speculative_requests (company) VALUES ('Gone')")
+        conn.execute("DELETE FROM speculative_requests WHERE company='Gone'")
+        conn.commit()
+        apply_pending(conn)
+        assert conn.execute("SELECT job_id FROM background_tasks").fetchall() == [("a",)]
+        assert conn.execute("SELECT company, hint FROM speculative_requests").fetchall() == [("Acme", "h")]
+        conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES ('c', 'prep')")
+        conn.execute("INSERT INTO speculative_requests (company) VALUES ('New')")
+        assert conn.execute("SELECT id FROM background_tasks WHERE job_id='c'").fetchone()[0] == 3
+        assert conn.execute("SELECT id FROM speculative_requests WHERE company='New'").fetchone()[0] == 3
+    finally:
+        conn.close()

@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Migration required
+
+- **Migration 0019 lets background tasks and speculative requests be "paused"** (#1355). `background_tasks` and `speculative_requests` are rebuilt so their `status` accepts `paused` besides the existing values. Work stopped by the free daily limit is then recorded as paused, not failed. On the first start after the upgrade, `init_db` rebuilds both tables in one transaction each: it copies every row, keeps each table's id counter and recreates the four indexes, so a failure leaves the tables as they were and stops start-up. Make a backup at `/settings/backup/` first. Rollback is an image swap: the previous image skips migrations above its own, but a row already marked `paused` fails that image's CHECK when it rewrites the row. Nothing writes `paused` yet, and the free-models work is "live check pending" (the sign-in and the free-model path have not yet been tried against OpenRouter itself), so no release ships with this entry until that check is done.
+
 ### Added
 
 - **A new page answers "Do higher scores lead to interviews?"** (#1339). It is at `/board/score-check/`, linked from the board's dashboard. It counts the applications that have an answer: an interview, an offer, a rejection, or no reply after 30 days. Once there are enough answers it says yes, no clear difference, or not so far; before that it says "Not enough answers yet". Under "Details" it shows each score range with its interviews and offers, and how many applications are still waiting to hear. It uses only findajob's own records and sends nothing anywhere. No operator step is required. No migration is required: no schema, config, crontab, mount or compose change.
