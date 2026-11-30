@@ -63,6 +63,7 @@ from findajob.onboarding.session_store import (
 )
 from findajob.spend_ceiling import check_call_gate
 from findajob.web.htmx_guard import require_htmx
+from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
 from findajob.web.markdown import render_chat_assistant_html
 from findajob.web.middleware import SCOPE_KEY as _DISCONNECT_SCOPE_KEY
 
@@ -208,6 +209,7 @@ def _render_chat(
     openrouter_last4: str = "",
     cumulative_cost_usd: float = 0.0,
     error: str | None = None,
+    error_is_notice: bool = False,
     status_code: int = 200,
 ) -> HTMLResponse:
     templates = request.app.state.templates
@@ -224,6 +226,9 @@ def _render_chat(
             "openrouter_last4": openrouter_last4,
             "cumulative_cost_usd": cumulative_cost_usd,
             "error": error,
+            # #1355: a free-mode pause is shown as its sentence alone, with no
+            # "Something went wrong" heading: nothing failed and nothing was lost.
+            "error_is_notice": error_is_notice,
             # #755: the chat page's JS auto-fires this kickoff message
             # against /turn-stream when history is empty. Constant lives in
             # this module (server-authoritative) and is exposed via
@@ -853,9 +858,11 @@ def post_turn_stream(
         # Free-mode gate (#1355): a daily-limit pause, or a paid-only role with no
         # credit, refuses the turn before the stream opens. Same status and ``detail``
         # shape as the 402 above, which onboarding-stream.js already shows.
+        # The TOAST_DETAIL_HEADER marker tells onboarding-stream.js this ``detail`` is a
+        # free-mode sentence, shown without a "something failed" heading.
         refusal = free_mode.launch_refusal("onboarding_interview")
         if refusal is not None:
-            return JSONResponse(status_code=402, content={"detail": refusal})
+            return JSONResponse(status_code=402, content={"detail": refusal}, headers={TOAST_DETAIL_HEADER: "1"})
 
         # Snapshot session state — the generator runs AFTER this function
         # returns (StreamingResponse defers iteration) so we must pass in the
@@ -982,6 +989,23 @@ def finalize_interview(
                 rapidapi_key=rapidapi_key,
                 gemini_api_key=gemini_key,
                 conn=conn,
+            )
+        except FreeModelsPaused as e:
+            # #1355: voice redaction inside inject() was paused by free mode. inject()
+            # rolled back every staged file; the session stays open and nothing is
+            # recorded as failed. Same response path as the smoke-check failure below.
+            log_event("onboarding_finalize_paused", session_id=session_id, reason=e.reason, role=e.role)
+            return _render_chat(
+                request,
+                session_id=session_id,
+                history=sess.history,
+                captured=sess.captured_blocks,
+                keys_collected=keys_collected,
+                openrouter_last4=openrouter_last4,
+                cumulative_cost_usd=cumulative_cost,
+                error=free_mode.message_for(e),
+                error_is_notice=True,
+                status_code=402,
             )
         except OnboardingSmokeCheckFailed as e:
             # #631: 402 PaymentRequired gets its own status code + recovery

@@ -26,7 +26,9 @@
   </div>
   <div class="text-sm text-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1">
     <span>Model: <span class="font-medium">{{ row.model_name }}</span></span>
-    {% if row.is_override %}
+    {% if row.free_mode %}
+      <span class="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">free mode is on</span>
+    {% elif row.is_override %}
       <span class="rounded bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-900">Your choice</span>
       <button type="button"
               class="text-xs text-slate-600 underline hover:text-slate-900"

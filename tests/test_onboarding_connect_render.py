@@ -36,6 +36,7 @@ REFUSED = (
 FAILED = "OpenRouter didn't finish the sign-in, so nothing was saved. Click Connect OpenRouter to try again."
 
 CREDITS_URL = "https://openrouter.ai/settings/credits"
+FREE_SWITCH = "Use free models"
 BANNED = ("oauth", "pkce", "429", "rate limit", "api key")
 
 
@@ -192,6 +193,22 @@ def test_no_credit_says_so_and_links_to_add_credit(client: TestClient, saved_key
     assert link is not None
     assert 'target="_blank"' in link.group(0)
     assert 'rel="noopener noreferrer"' in link.group(0)
+
+
+def test_no_credit_offers_use_free_models_through_the_switch_page(client: TestClient, saved_key: None) -> None:
+    """#1355: the second way forward. The link opens the switch, which shows the label first."""
+    html = _get(client, "no_credit")
+    box = re.search(r'<div[^>]*role="status"[^>]*>.*?</div>', html, re.S)
+    assert box is not None
+    link = re.search(r'<a[^>]*href="/settings/free-mode/\?next=onboarding"[^>]*>(.*?)</a>', box.group(0), re.S)
+    assert link is not None
+    assert _visible(link.group(1)).strip() == FREE_SWITCH
+    assert 'action="/settings/free-mode/on"' not in html
+
+
+@pytest.mark.parametrize("connect", [None, "ok", "refused", "failed"])
+def test_only_the_no_credit_result_offers_free_models(client: TestClient, connect: str | None) -> None:
+    assert "/settings/free-mode/" not in _get(client, connect)
 
 
 @pytest.mark.parametrize("connect", ["", "bogus", "OK", "ok%20", "<script>alert(1)</script>", "refused%0a"])

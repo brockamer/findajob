@@ -122,6 +122,23 @@ def create_app(
         return credit_remaining()
 
     templates.env.globals["openrouter_credit_remaining"] = openrouter_credit_remaining_for_template
+
+    # Banner — the free daily limit has paused work (#1355). Returns the cap
+    # sentence while a pause is in force, else None. Deferred import (as the
+    # chips above) so tests can patch findajob.llm.free_mode at module level.
+    # It reads the pause under app.state.base_root, the base /settings/free-mode/off
+    # clears. message_for's tz=None reads the stack's TZ, so the resume time is local.
+    def free_mode_banner_for_template() -> str | None:
+        from findajob.llm import free_mode
+
+        try:
+            pause = free_mode.active_pause(base=app.state.base_root)
+            return free_mode.message_for(pause) if pause is not None else None
+        except Exception as exc:  # a banner must never fail the page
+            log_event("free_mode_banner_failed", error=type(exc).__name__)
+            return None
+
+    templates.env.globals["free_mode_banner"] = free_mode_banner_for_template
     templates.env.globals["onboarding_complete"] = onboarding_complete
 
     static_dir = Path(__file__).parent / "static"

@@ -1351,3 +1351,98 @@ def test_a_successful_save_asks_the_page_to_drop_the_unreadable_banner(env: Env)
 def test_a_refused_save_and_a_cancel_leave_the_banner_alone(env: Env) -> None:
     assert not _banner_is_empty(env.post(action="save", role="cover_letter_writer", model="nobody/x").text)
     assert "models-unreadable" not in env.client.get("/settings/models/cover_letter_writer/row").text
+
+
+# ── free mode (#1355) ────────────────────────────────────────────────────────
+
+FREE_MODE_ID = "vendorx/model-a:free"
+FREE_MODE_ON_TEXT = "free mode is on"
+
+
+def _free_mode_on(env: Env, roles: dict[str, str]) -> None:
+    """Turn free mode on with ``roles`` vetted, and offer their ids in the model list."""
+    (env.config / "free_models.yaml").write_text(yaml.safe_dump({"free_models": roles}), encoding="utf-8")
+    model_resolver.set_free_mode(True, config_dir=env.config)
+    models = dict(env.state["list"])
+    for mid in set(roles.values()):
+        models[mid] = _info(mid, "Vendorx: Model A (free)", 0.0, 0.0)
+    env.set_list(models)
+
+
+def test_free_mode_rows_say_free_mode_is_on_and_others_do_not(env: Env) -> None:
+    _free_mode_on(env, {"cover_letter_writer": FREE_MODE_ID})
+    covered = _text(env.row("cover_letter_writer"))
+    assert FREE_MODE_ON_TEXT in covered
+    assert "Model A (free)" in covered
+    assert not re.search(r"\bDefault\b", covered)
+    assert "Your choice" not in covered
+    assert "Undo" not in covered
+    assert FREE_WARNING in _flat(env.row("cover_letter_writer"))
+    other = _text(env.row("interview_prep"))
+    assert FREE_MODE_ON_TEXT not in other
+    assert re.search(r"\bDefault\b", other)
+    assert FREE_WARNING not in _flat(env.row("interview_prep"))
+
+
+def test_free_mode_row_over_an_override_hides_the_override_badge(env: Env) -> None:
+    env.post(action="save", role="cover_letter_writer", model=SONNET)
+    _free_mode_on(env, {"cover_letter_writer": FREE_MODE_ID})
+    row = _text(env.row("cover_letter_writer"))
+    assert FREE_MODE_ON_TEXT in row
+    assert "Your choice" not in row
+    assert "Claude Sonnet 5.5" not in row
+
+
+def test_build_row_marks_only_the_free_mode_source(env: Env) -> None:
+    _free_mode_on(env, {"cover_letter_writer": FREE_MODE_ID})
+    env.post(action="save", role="interview_prep", model=HAIKU)
+    page = env.page()
+    assert FREE_MODE_ON_TEXT in _text(_row_html(page, "cover_letter_writer"))
+    prep = _text(_row_html(page, "interview_prep"))
+    assert "Your choice" in prep
+    assert FREE_MODE_ON_TEXT not in prep
+
+
+@pytest.mark.parametrize("field", ["model", "model_advanced"])
+def test_saving_the_free_mode_model_never_writes_it_as_an_override(env: Env, field: str) -> None:
+    """The page shows the free id as current; saving it back must leave the override file alone."""
+    env.post(action="save", role="cover_letter_writer", model=SONNET)
+    _free_mode_on(env, {"cover_letter_writer": FREE_MODE_ID})
+    assert model_resolver.resolve("cover_letter_writer", config_dir=env.config).source == "free_mode"
+    before = env.overrides_file.read_bytes()
+    rows_before = env.lever_rows()
+    value = "Model A (free)" if field == "model" else FREE_MODE_ID
+    resp = env.post(action="save", role="cover_letter_writer", **{field: value})
+    assert resp.status_code == 200
+    assert env.overrides_file.read_bytes() == before
+    assert env.overrides() == {"cover_letter_writer": SONNET}
+    assert env.lever_rows() == rows_before
+    model_resolver.set_free_mode(False, config_dir=env.config)
+    assert model_resolver.resolve("cover_letter_writer", config_dir=env.config).api_id == SONNET
+
+
+def test_saving_the_free_mode_model_with_no_override_writes_nothing(env: Env) -> None:
+    _free_mode_on(env, {"cover_letter_writer": FREE_MODE_ID})
+    env.post(action="save", role="cover_letter_writer", model_advanced=FREE_MODE_ID)
+    assert env.overrides() == {}
+    model_resolver.set_free_mode(False, config_dir=env.config)
+    assert model_resolver.resolve("cover_letter_writer", config_dir=env.config).source == "default"
+
+
+def test_models_page_offers_use_free_models_when_free_mode_is_off(env: Env) -> None:
+    page = env.page()
+    assert re.search(r'<a [^>]*href="/settings/free-mode/\?next=models"[^>]*>\s*Use free models\s*</a>', page)
+    assert "Switch back to paid models" not in page
+    # No direct POST that would skip the privacy label.
+    assert 'action="/settings/free-mode/on"' not in page
+
+
+def test_models_page_offers_switch_back_when_free_mode_is_on(env: Env) -> None:
+    _free_mode_on(env, {"cover_letter_writer": FREE_MODE_ID})
+    page = env.page()
+    form = re.search(r'<form [^>]*action="/settings/free-mode/off".*?</form>', page, flags=re.S)
+    assert form is not None
+    assert 'method="post"' in form.group(0)
+    assert 'name="next" value="models"' in form.group(0)
+    assert "Switch back to paid models" in _text(form.group(0))
+    assert "Use free models" not in _text(page)

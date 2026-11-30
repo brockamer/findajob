@@ -21,6 +21,11 @@
 //   - kickoff_replay → silently reload (the kickoff already fired in
 //     another tab; the page's GET handler now renders the greeting from
 //     persisted history)
+//   - free_paused (#1355; on the kickoff turn it arrives as kickoff_failed
+//     with original_kind free_paused) → the server's sentence alone, with no
+//     "Something went wrong" / "Could not start" heading: nothing failed.
+//     A pre-stream 402 carries the same case as the X-Findajob-Toast-Detail
+//     response header, set only on a free-mode refusal.
 //
 // XSS posture: every string-interpolated value passes through escapeHtml(),
 // encodeURIComponent(), or Number()-coercion. The only raw HTML accepted is
@@ -118,16 +123,45 @@
       + '</div>';
   }
 
+  // #1355: a free-mode pause or refusal. The sentence says what happened and
+  // what to do, so it is shown alone, with no failure heading.
+  function renderFreeModeNotice(message) {
+    return ''
+      + '<div class="border border-amber-300 bg-amber-50 text-amber-900 px-4 py-3 rounded">'
+      +   '<p class="text-sm whitespace-pre-wrap">' + escapeHtml(message) + '</p>'
+      + '</div>';
+  }
+
+  // The marker a free-mode 402 carries (web/launch_refusal.py TOAST_DETAIL_HEADER).
+  var FREE_MODE_HEADER = 'X-Findajob-Toast-Detail';
+
+  // Pre-stream HTTP error → an Error carrying the server's `detail` and, for a
+  // free-mode refusal, freeMode = true.
+  function preStreamError(resp) {
+    var freeMode = resp.headers.get(FREE_MODE_HEADER) === '1';
+    function make(text) {
+      var err = new Error(text);
+      err.freeMode = freeMode;
+      return err;
+    }
+    return resp.json().then(function (j) {
+      throw make((j && j.detail) || ('HTTP ' + resp.status));
+    }, function () {
+      throw make('HTTP ' + resp.status);
+    });
+  }
+
   // #755: kickoff-specific failure UX. Distinct from renderErrorBanner so
   // the user has an explicit recovery action (button) rather than a hint
   // to "keep typing" (which doesn't apply when there's no greeting yet to
   // continue from). Amber styling instead of red — less alarming for what
   // is often a transient cold-model issue.
-  function renderKickoffRetry(message) {
+  // freeMode (#1355): leave out the heading; the Retry button stays.
+  function renderKickoffRetry(message, freeMode) {
     return ''
       + '<div class="border border-amber-300 bg-amber-50 text-amber-900 px-4 py-3 rounded">'
-      +   '<p class="font-medium">Could not start the interview</p>'
-      +   '<p class="text-sm mt-1 whitespace-pre-wrap">' + escapeHtml(message) + '</p>'
+      +   (freeMode ? '' : '<p class="font-medium">Could not start the interview</p>')
+      +   '<p class="text-sm ' + (freeMode ? '' : 'mt-1 ') + 'whitespace-pre-wrap">' + escapeHtml(message) + '</p>'
       +   '<button type="button" data-kickoff-retry'
       +     ' class="mt-2 px-3 py-1 bg-amber-600 text-white rounded hover:bg-amber-700 disabled:opacity-60 text-sm">'
       +     'Retry greeting'
@@ -213,11 +247,7 @@
         .then(function (resp) {
           if (!resp.ok) {
             // Pre-stream HTTP errors (402/404/503) — body is JSON with `detail`.
-            return resp.json().then(function (j) {
-              throw new Error((j && j.detail) || ('HTTP ' + resp.status));
-            }, function () {
-              throw new Error('HTTP ' + resp.status);
-            });
+            return preStreamError(resp);
           }
           return consumeStream(resp.body, {
             form: form,
@@ -235,7 +265,8 @@
         .catch(function (err) {
           if (thinkingEl) thinkingEl.style.display = 'none';
           clearEl(streamProgressEl);
-          replaceHtml(errorSlotEl, renderErrorBanner((err && err.message) || 'Request failed.'));
+          var text = (err && err.message) || 'Request failed.';
+          replaceHtml(errorSlotEl, err && err.freeMode ? renderFreeModeNotice(text) : renderErrorBanner(text));
           setFormDisabled(form, false);
         });
     });
@@ -316,10 +347,19 @@
       // #755: the kickoff LLM call errored. Show the retry-greeting
       // affordance instead of the generic "keep typing" banner —
       // there's no greeting yet to continue from.
-      replaceHtml(ctx.errorSlotEl, renderKickoffRetry(data.message || 'Greeting failed.'));
+      replaceHtml(ctx.errorSlotEl, renderKickoffRetry(data.message || 'Greeting failed.', data.original_kind === 'free_paused'));
       clearEl(ctx.streamProgressEl);
       if (ctx.thinkingEl) ctx.thinkingEl.style.display = 'none';
       if (ctx.form) setFormDisabled(ctx.form, false);
+      return;
+    }
+
+    if (kind === 'free_paused') {
+      // #1355: a free-mode pause mid-turn. The sentence alone; the textarea keeps its text.
+      replaceHtml(ctx.errorSlotEl, renderFreeModeNotice(data.message || ''));
+      clearEl(ctx.streamProgressEl);
+      if (ctx.thinkingEl) ctx.thinkingEl.style.display = 'none';
+      setFormDisabled(ctx.form, false);
       return;
     }
 
@@ -367,11 +407,7 @@
     fetch('/onboarding/interview/turn-stream', { method: 'POST', body: fd, credentials: 'same-origin' })
       .then(function (resp) {
         if (!resp.ok) {
-          return resp.json().then(function (j) {
-            throw new Error((j && j.detail) || ('HTTP ' + resp.status));
-          }, function () {
-            throw new Error('HTTP ' + resp.status);
-          });
+          return preStreamError(resp);
         }
         return consumeStream(resp.body, {
           form: form,
@@ -392,7 +428,7 @@
         // Pre-stream HTTP errors (502/503/network) — treat as kickoff_failed
         // since the user is still in the kickoff phase. The retry button
         // re-fires through this same function.
-        replaceHtml(errorSlotEl, renderKickoffRetry((err && err.message) || 'Kickoff failed.'));
+        replaceHtml(errorSlotEl, renderKickoffRetry((err && err.message) || 'Kickoff failed.', !!(err && err.freeMode)));
         if (form) setFormDisabled(form, false);
       });
   }

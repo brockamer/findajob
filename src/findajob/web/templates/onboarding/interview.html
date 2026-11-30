@@ -29,7 +29,12 @@
   {# #623: slot is always present so _turn.html can OOB-empty it on success.
      Empty slot renders nothing; populated slot renders the error banner. #}
   <div id="error-slot">
-    {% if error %}
+    {% if error and error_is_notice %}
+    {# #1355: a free-mode pause. The sentence says what happened and what to do; no failure heading. #}
+    <div class="border border-amber-300 bg-amber-50 text-amber-900 px-4 py-3 rounded">
+      <p class="text-sm whitespace-pre-wrap">{{ error }}</p>
+    </div>
+    {% elif error %}
     <div class="border border-red-300 bg-red-50 text-red-900 px-4 py-3 rounded">
       <p class="font-medium">Something went wrong</p>
       <p class="text-sm mt-1 whitespace-pre-wrap">{{ error }}</p>

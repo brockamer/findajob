@@ -401,6 +401,8 @@ def test_spend_ceiling_returns_402(client: TestClient, base_root: Path, monkeypa
 
     resp = _post_stream(client, sid)
     assert resp.status_code == 402
+    # Only a free-mode refusal carries the no-heading marker; this 402 keeps its heading.
+    assert "X-Findajob-Toast-Detail" not in resp.headers
     # Must NOT be SSE
     assert "text/event-stream" not in resp.headers.get("content-type", "")
     body = resp.json()
@@ -660,6 +662,8 @@ def test_a_launch_refusal_returns_the_sentence_as_402_json_before_any_stream(
     assert resp.status_code == 402
     assert "text/event-stream" not in resp.headers.get("content-type", "")
     assert resp.json() == {"detail": sentence}
+    # The marker onboarding-stream.js reads to show the sentence with no failure heading.
+    assert resp.headers.get("X-Findajob-Toast-Detail") == "1"
     assert asked == ["onboarding_interview"]
     assert _read_session_row(base_root, sid)["history_json"] in (None, "[]", "")
 

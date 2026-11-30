@@ -940,3 +940,90 @@ def test_inject_omits_active_sources_when_no_source_selection(tmp_path: Path) ->
     found = _minimal_found_dict()
     inject(tmp_path, found, skip_smoke_check=True)
     assert not (tmp_path / "config" / "active_sources.txt").exists()
+
+
+# ── #1355: finishing setup in free mode checks the key without a paid call ────
+
+
+def _turn_free_mode_on(base: Path) -> None:
+    from findajob.llm.model_resolver import set_free_mode
+
+    (base / "config").mkdir(parents=True, exist_ok=True)
+    set_free_mode(True, config_dir=base / "config")
+
+
+def test_inject_in_free_mode_with_a_zero_credit_key_checks_the_key_without_a_paid_call(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A connected key with $0 credit finishes setup in free mode: no paid smoke check."""
+    import findajob.onboarding.injector as inj_mod
+    from findajob import openrouter_credits
+
+    _turn_free_mode_on(tmp_path)
+
+    def paid_check(_key):
+        raise AssertionError("verify_openrouter_key makes a paid call; free mode must not use it")
+
+    checked: list[str] = []
+
+    def fake_check_key(key: str) -> openrouter_credits.KeyCheck:
+        checked.append(key)
+        info = openrouter_credits.KeyInfo(is_free_tier=True, free_daily_remaining=50, free_daily_limit=50)
+        return openrouter_credits.KeyCheck(status="ok", info=info)
+
+    monkeypatch.setattr(inj_mod, "verify_openrouter_key", paid_check)
+    monkeypatch.setattr(openrouter_credits, "check_key", fake_check_key)
+
+    inject(tmp_path, _MIN_FILES, openrouter_api_key="sk-or-v1-zero-credit")
+    assert checked == ["sk-or-v1-zero-credit"]
+    assert (tmp_path / "candidate_context" / "profile.md").exists()
+    assert "OPENROUTER_API_KEY=sk-or-v1-zero-credit" in (tmp_path / "data" / ".env").read_text()
+
+
+def test_inject_in_free_mode_with_an_unknown_key_check_still_finishes(tmp_path: Path, monkeypatch) -> None:
+    """Only a rejected key stops free-mode setup; a check that got no answer does not."""
+    import findajob.onboarding.injector as inj_mod
+    from findajob import openrouter_credits
+
+    _turn_free_mode_on(tmp_path)
+    monkeypatch.setattr(inj_mod, "verify_openrouter_key", lambda _k: pytest.fail("paid check called"))
+    monkeypatch.setattr(
+        openrouter_credits, "check_key", lambda _k: openrouter_credits.KeyCheck(status="unknown", info=None)
+    )
+    inject(tmp_path, _MIN_FILES, openrouter_api_key="sk-or-v1-x")
+    assert (tmp_path / "candidate_context" / "profile.md").exists()
+
+
+def test_inject_in_free_mode_with_a_rejected_key_raises_and_rolls_back(tmp_path: Path, monkeypatch) -> None:
+    import findajob.onboarding.injector as inj_mod
+    from findajob import openrouter_credits
+    from findajob.onboarding import OnboardingSmokeCheckFailed
+
+    _turn_free_mode_on(tmp_path)
+    monkeypatch.setattr(inj_mod, "verify_openrouter_key", lambda _k: pytest.fail("paid check called"))
+    monkeypatch.setattr(
+        openrouter_credits, "check_key", lambda _k: openrouter_credits.KeyCheck(status="rejected", info=None)
+    )
+    with pytest.raises(OnboardingSmokeCheckFailed) as excinfo:
+        inject(tmp_path, _MIN_FILES, openrouter_api_key="sk-or-v1-bad")
+    assert excinfo.value.status_code == 400
+    assert "sk-or-v1-bad" not in excinfo.value.user_message
+    assert not (tmp_path / "candidate_context" / "profile.md").exists()
+    assert not (tmp_path / "data" / ".env").exists()
+
+
+def test_inject_with_free_mode_off_keeps_the_paid_smoke_check(tmp_path: Path, monkeypatch) -> None:
+    """Free mode off: today's behaviour, the smoke check runs and check_key is not used."""
+    import findajob.onboarding.injector as inj_mod
+    from findajob import openrouter_credits
+
+    calls: list[str] = []
+
+    def fake_verify(key):
+        calls.append(key)
+        return True, None
+
+    monkeypatch.setattr(inj_mod, "verify_openrouter_key", fake_verify)
+    monkeypatch.setattr(openrouter_credits, "check_key", lambda _k: pytest.fail("check_key called with free mode off"))
+    inject(tmp_path, _MIN_FILES, openrouter_api_key="sk-or-v1-good")
+    assert calls == ["sk-or-v1-good"]
