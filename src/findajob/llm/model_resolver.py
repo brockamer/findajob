@@ -45,7 +45,7 @@ from findajob.audit import log_event
 OVERRIDES_FILENAME = "model_overrides.yaml"
 
 _OPENROUTER_PREFIX = "openrouter:"
-_ID_RE = re.compile(r"^([a-z0-9-]+)/([a-z0-9._-]+)$")
+_ID_RE = re.compile(r"([a-z0-9-]+)/([a-z0-9._-]+)")
 _VALUE_PREVIEW = 80
 
 _OVERRIDES_HEADER = (
@@ -103,7 +103,7 @@ def reject_reason(api_id: str) -> RejectReason | None:
     if api_id.startswith("~"):
         return "alias"
     base, _, suffix = api_id.partition(":")
-    m = _ID_RE.match(base)
+    m = _ID_RE.fullmatch(base)
     if m is None:
         return "shape"
     if m.group(1) == "openrouter":
@@ -118,7 +118,7 @@ def parse_model_id(api_id: str) -> ParsedModelId | None:
     if reject_reason(api_id) is not None:
         return None
     base, _, suffix = api_id.partition(":")
-    m = _ID_RE.match(base)
+    m = _ID_RE.fullmatch(base)
     assert m is not None  # reject_reason returned None
     return ParsedModelId(vendor=m.group(1), model=m.group(2), free=suffix == "free")
 
@@ -211,8 +211,13 @@ def _load(cfg: Path) -> dict[str, str]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    except OSError as exc:
-        _report_once("model_overrides_unreadable", path, 0, error=type(exc).__name__)
+    except (OSError, UnicodeDecodeError) as exc:
+        # Any read or decode failure is "unreadable": defaults, one event per file version.
+        try:
+            mtime_ns = path.stat().st_mtime_ns
+        except OSError:
+            mtime_ns = 0
+        _report_once("model_overrides_unreadable", path, mtime_ns, error=type(exc).__name__)
         return {}
     try:
         data = yaml.safe_load(text)

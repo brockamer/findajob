@@ -178,6 +178,46 @@ def test_empty_file_and_null_overrides_are_fine(cfg: Path, events) -> None:
     assert events == []
 
 
+# ── unreadable override files ────────────────────────────────────────────
+
+
+def _unreadable_events(events) -> list[str]:
+    return [kw["error"] for name, kw in events if name == "model_overrides_unreadable"]
+
+
+def test_non_utf8_file_means_defaults_and_one_event(cfg: Path, events) -> None:
+    (cfg / "model_overrides.yaml").write_bytes(b"overrides:\n  alpha: vendor-c/x\n\xff\xfe\n")
+    for _ in range(3):
+        assert resolve("alpha", config_dir=cfg).api_id == "vendor-a/model-one"
+    assert _unreadable_events(events) == ["UnicodeDecodeError"]
+    from findajob.cost_tracking import role_model
+
+    assert role_model("alpha", roles_dir=cfg / "roles") == "openrouter:vendor-a/model-one"
+
+
+def test_set_override_writes_a_fresh_file_over_a_non_utf8_one(cfg: Path, events) -> None:
+    (cfg / "model_overrides.yaml").write_bytes(b"\xff\xfe\x00garbage")
+    set_override("alpha", "vendor-c/one", config_dir=cfg)
+    assert load_overrides(config_dir=cfg) == {"alpha": "vendor-c/one"}
+    assert resolve("alpha", config_dir=cfg).source == "override"
+
+
+def test_invalid_yaml_and_non_mapping_top_level_are_reported(cfg: Path, events) -> None:
+    _write(cfg, "overrides: [unclosed\n")
+    assert resolve("alpha", config_dir=cfg).source == "default"
+    _write(cfg, "- just\n- a list\n")
+    os.utime(cfg / "model_overrides.yaml", ns=(1, 1))  # a distinct file version
+    assert resolve("alpha", config_dir=cfg).source == "default"
+    assert _unreadable_events(events) == ["yaml", "not_a_mapping"]
+
+
+def test_oserror_on_read_means_defaults_and_one_event(cfg: Path, events) -> None:
+    (cfg / "model_overrides.yaml").mkdir()  # a directory where the file should be: read_text raises OSError
+    for _ in range(2):
+        assert resolve("alpha", config_dir=cfg).api_id == "vendor-a/model-one"
+    assert _unreadable_events(events) == ["IsADirectoryError"]
+
+
 # ── parse_model_id ───────────────────────────────────────────────────────
 
 
@@ -200,6 +240,7 @@ def test_parse_model_id_accepts_concrete_ids() -> None:
         ("a/b/c", "shape"),
         ("", "shape"),
         ("vendor/", "shape"),
+        ("vendor/model\n", "shape"),
     ],
 )
 def test_reject_reason_codes(api_id: str, reason: str) -> None:
@@ -285,4 +326,4 @@ def test_every_shipped_role_resolves_to_its_default() -> None:
     for p in roles:
         r = resolve(p.stem, roles_dir=_REPO / "config" / "roles")
         assert r.source == "default", p.stem
-        assert r.log_id.startswith("openrouter:")
+        assert parse_model_id(r.api_id) is not None, f"{p.stem}: shipped default {r.api_id!r} fails the id parse"

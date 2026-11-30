@@ -935,7 +935,6 @@ def _note_model_unavailable(role: str, err: OpenRouterError) -> None:
         with _unavailable_lock:
             if key in _unavailable_notified:
                 return
-            _unavailable_notified.add(key)
         from findajob.notifications.ntfy import db_connect, send  # noqa: PLC0415
 
         words = role.replace("_", " ")
@@ -949,6 +948,8 @@ def _note_model_unavailable(role: str, err: OpenRouterError) -> None:
         finally:
             conn.close()
         if already is not None:
+            with _unavailable_lock:
+                _unavailable_notified.add(key)
             return
         send(
             title=title,
@@ -961,6 +962,9 @@ def _note_model_unavailable(role: str, err: OpenRouterError) -> None:
             kind="model_unavailable",
             cta_url=None,
         )
+        # Only after the send: a failed first attempt must not mute the rest of the day.
+        with _unavailable_lock:
+            _unavailable_notified.add(key)
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).exception("model_unavailable notification failed (non-fatal)")
 

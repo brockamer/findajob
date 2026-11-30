@@ -30,6 +30,7 @@ def cfg(tmp_path: Path, monkeypatch, real_override_file) -> Path:
     roles = tmp_path / "config" / "roles"
     roles.mkdir(parents=True)
     (roles / "r.md").write_text("---\nmodel: openrouter:anthropic/claude-test-one\nmax_tokens: 77\n---\nSYS\n")
+    (roles / "resume_tailor.md").write_text("---\nmodel: openrouter:vendor-b/model-three\n---\nSYS\n")
     (roles / "other.md").write_text("---\nmodel: openrouter:vendor-b/model-two\n---\nSYS\n")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
     monkeypatch.setattr("findajob.llm.openrouter.time.sleep", lambda _: None)
@@ -192,7 +193,8 @@ def notify_db(tmp_path: Path, monkeypatch) -> Path:
     db = tmp_path / "pipeline.db"
     init_test_db(db)
     monkeypatch.setattr("findajob.notifications.ntfy.DB_PATH", str(db))
-    monkeypatch.setenv("NTFY_TOPIC", "")
+    # No topic, whatever the developer's data/.env holds: ``_runtime`` is cached and reads that file.
+    monkeypatch.setattr("findajob.notifications.ntfy._runtime", lambda: {"ntfy_topic": "", "web_base_url": ""})
     openrouter._reset_unavailable_memory()
     yield db
     openrouter._reset_unavailable_memory()
@@ -301,10 +303,10 @@ def test_ntfy_text_names_the_role_and_points_to_settings(cfg: Path, notify_db: P
 
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
         with pytest.raises(OpenRouterError):
-            complete(role="r", prompt="a job title and employer", roles_dir=cfg / "roles")
+            complete(role="resume_tailor", prompt="a job title and employer", roles_dir=cfg / "roles")
     row = _notifications(notify_db)[0]
     text = f"{row['title']} {row['body']}"
-    assert "r" in row["title"]
+    assert "resume tailor" in row["title"]
     assert "unavailable" in text.lower()
     assert "Settings" in text and "Models" in text
     assert "a job title" not in text
@@ -335,4 +337,30 @@ def test_stream_emits_model_unavailable_after_the_last_attempt(cfg: Path, events
     assert len(attempts) == openrouter.DEFAULT_MAX_ATTEMPTS
     assert chunks[-1]["type"] == "error"
     assert [n for n, _ in events].count("model_unavailable") == 1
+    assert len(_notifications(notify_db)) == 1
+
+
+def test_a_failed_first_notification_does_not_mute_the_day(cfg: Path, notify_db: Path, monkeypatch) -> None:
+    """The once-a-day key is remembered only after ``send`` returns."""
+    import findajob.notifications.ntfy as ntfy
+
+    real_send = ntfy.send
+    calls: list[int] = []
+
+    def _flaky(**kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("db locked")
+        return real_send(**kw)
+
+    monkeypatch.setattr(ntfy, "send", _flaky)
+
+    def _boom(req, timeout=None):
+        raise _http_error(404, _NO_ENDPOINTS)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        for _ in range(2):
+            with pytest.raises(OpenRouterError):
+                complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert len(calls) == 2
     assert len(_notifications(notify_db)) == 1
