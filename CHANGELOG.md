@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Added
+
+- **findajob's learning from the jobs you turn down now also counts your interviews, offers and company rejections** (#1338). An interview or offer now counts in favour of similar jobs. A company's no after an interview still counts in a job's favour; a no before any interview changes nothing. This is still a trial and changes no score. A job's "Why?" list now puts the jobs you turned down first, and the weekly message may name a different reason. The first triage after the upgrade refreshes the trial's notes on each job once.
+
 ## [0.39.0] — 2026-11-30
 
 ### Migration required
