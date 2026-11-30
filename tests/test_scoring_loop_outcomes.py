@@ -309,6 +309,21 @@ def test_a_different_level_changes_the_digest():
     assert interview.key_digest != offer.key_digest
 
 
+def test_a_re_dated_outcome_of_the_same_level_changes_the_digest():
+    """#1409: an interview undone and entered again later keeps its level but not its date."""
+    rejects, advances, _, kw = case_g()
+    first = run(rejects, advances, [O("a1", "interview", 100)], **kw)
+    again = run(rejects, advances, [O("a1", "interview", 50)], **kw)
+    assert first.key_digest != again.key_digest
+
+
+def test_the_same_outcome_on_the_same_day_keeps_the_digest():
+    rejects, advances, _, kw = case_g()
+    a = run(rejects, advances, [O("a1", "interview", 100)], **kw)
+    b = run(rejects, advances, [O("a1", "interview", 100)], **kw)
+    assert a.key_digest == b.key_digest
+
+
 def test_a_plain_advance_digest_is_the_reject_v1_form():
     # An advance with no level contributes the same digest entry as before #1338.
     r = run(fresh_rejects(1), [adv("a1", 5)], [])
