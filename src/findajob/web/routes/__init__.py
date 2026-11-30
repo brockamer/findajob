@@ -26,6 +26,7 @@ from findajob.web.routes import (
     onboarding_spend_ceiling,
     onboarding_timezone,
     rejections_review,
+    score_check,
     settings_active_sources,
     settings_backup,
     settings_connections,
@@ -78,6 +79,7 @@ router.include_router(settings_spend_ceiling.router, dependencies=_guard + _htmx
 router.include_router(settings_timezone.router, dependencies=_guard + _htmx)
 router.include_router(rejections_review.router, dependencies=_guard)
 router.include_router(filter_proposals.router, dependencies=_guard)
+router.include_router(score_check.router, dependencies=_guard)
 router.include_router(speculative.router, dependencies=_guard)
 router.include_router(config.router, dependencies=_htmx)
 router.include_router(gmail_config.router, dependencies=_htmx)
