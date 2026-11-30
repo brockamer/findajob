@@ -1051,7 +1051,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 - **Steps:**
   - [ ] The worker runs the estimate with the live price list (`uv run python scripts/eval_learning_loop.py`, no flags) and asks the maintainer to approve the spend. Before the ask, the worker writes the G2 stop rule below into the experiments doc's **Probe** section, so it is fixed before any result exists.
   - [ ] On approval: load `OPENROUTER_API_KEY` from the maintainer's secrets store into this one command's environment without printing it (no key on the command line, no `echo`, no `env` dump), then `uv run python scripts/eval_learning_loop.py --run --max-usd 1 --sample-families 40 --jobs-per-family 1 --repeat-arm1`. That is 40 jobs, one from each of 40 families spread across the segments, × 3 passes = 120 calls. One job per family gives 40 independent families, at the same cost as 5 × 8.
-  - [ ] **G2 stop rule (written before the probe).** Report to the foreman and do not ask for G2 if any of these holds: more than 1 call failed; the flip share is above 10%; fewer than 3 of the probe's `role_pattern` and `company_pattern` jobs scored 7 or 8 in arm 1 (the code then has almost nothing to fix, and the full run would mostly measure noise); or the probe-scaled full-run cost exceeds the command's estimate by more than 25%.
+  - [ ] **G2 stop rule (written before the probe).** Report to the maintainer and do not ask for G2 if any of these holds: more than 1 call failed; the flip share is above 10%; fewer than 3 of the probe's `role_pattern` and `company_pattern` jobs scored 7 or 8 in arm 1 (the code then has almost nothing to fix, and the full run would mostly measure noise); or the probe-scaled full-run cost exceeds the command's estimate by more than 25%.
   - [ ] Record in the experiments doc's **Probe** section, replacing its placeholder line:
     - date, model and calls;
     - actual cost and cost per call;
@@ -1059,17 +1059,17 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
     - arm 1's scores by label: for fit and for poor jobs, the count at each score, and the poor share of the 7–8 pool;
     - failures and prefilter hits (expected 0);
     - the full-run estimate scaled from the probe's per-call cost, next to the command's estimate.
-  - [ ] Apply the G2 stop rule. If it fires, tell the foreman which line fired. A high flip share means a real gain is more likely to be missed at the built size; the options are to accept that or to add families, which means regenerating the data and re-running Task 2.
+  - [ ] Apply the G2 stop rule. If it fires, tell the maintainer which line fired. A high flip share means a real gain is more likely to be missed at the built size; the options are to accept that or to add families, which means regenerating the data and re-running Task 2.
 - **Commit:** `docs(evals): record the learning-loop eval cost probe (#1331)`. The probe's results file stays in the scratch folder and is not committed.
 
 ### Gated step G2: the full run (the worker runs it after the maintainer approves the spend)
 
 - **Steps:**
   - [ ] The worker asks the maintainer to approve the spend, in two lines, so the operator can take or drop the third pass: (1) the two-pass cost (3,040 calls), with the command's estimate and the probe-scaled figure; (2) the third pass (`--repeat-arm1`, +1,520 calls) as its own extra cost.
-  - [ ] On approval: load `OPENROUTER_API_KEY` as in G1, without printing it, then `uv run python scripts/eval_learning_loop.py --run --max-usd <approved> --repeat-arm1` (drop `--repeat-arm1` if the foreman chose 2 passes, per D9).
+  - [ ] On approval: load `OPENROUTER_API_KEY` as in G1, without printing it, then `uv run python scripts/eval_learning_loop.py --run --max-usd <approved> --repeat-arm1` (drop `--repeat-arm1` if the maintainer chose 2 passes, per D9).
+    To stop the run early, press Ctrl-C once, then wait: shutdown waits for in-flight calls and their retries, up to about four minutes.
   - [ ] On exit 0: `evals/learning_loop/results/<date>.json` and `docs/evals.md` exist. Run `PYTHONPATH=<worktree>/src uv run pytest tests/test_eval_report.py -q`; `test_tracked_page_matches_latest_results` now compares the page with that file.
-  - [ ] Press Ctrl-C once, then wait. Shutdown waits for in-flight calls and their retries, up to about four minutes.
-  - [ ] On exit 4 or 3: commit nothing and report to the foreman with the printed scratch path.
+  - [ ] On exit 4 or 3: commit nothing and report to the maintainer with the printed scratch path.
   - [ ] Add the two files by name. Add the spec §8.2 status lines and the CHANGELOG sentence that need the numbers (see Documentation Impact).
 - **Commit:** `docs(evals): learning-loop results on made-up data, {date} (#1331)`.
 - The PR is already open (after Task 7). Push these commits to it, then request the final whole-branch review. No `migration-required` label.
