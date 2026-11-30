@@ -1308,3 +1308,13 @@ def test_shim_refuses_if_findajob_already_imported(capsys) -> None:
     ns = runpy.run_path(str(REPO_ROOT / "scripts" / "eval_learning_loop.py"))
     assert ns["main"]() == 2
     assert "before JSP_BASE was set" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("rates", [["nan", "0.45"], ["0.30", "nan"], ["inf", "0.45"], ["0.30", "-inf"]])
+def test_rates_that_are_not_finite_are_refused_before_any_call(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch, rates: list[str]
+) -> None:
+    """#1409: min() and < <= 0 are all false for NaN, so the cap check used to fail open."""
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert ll.main(["--run", "--max-usd", "1", "--rates", *rates], base_dir=scratch) == 2
