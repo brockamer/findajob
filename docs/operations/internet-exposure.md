@@ -46,6 +46,8 @@ https://findajob-{handle}.example.com
 
 The middleware sits inside the findajob FastAPI app. There is no separate auth LXC — auth ships with the app, gated on env vars.
 
+One reverse proxy and one perimeter can front several instances. Give each instance its own hostname and its own `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair, so that a leaked credential opens one instance and no other.
+
 ## Setup
 
 1. **Generate a strong password** (≥24 chars):
@@ -60,11 +62,11 @@ The middleware sits inside the findajob FastAPI app. There is no separate auth L
              FINDAJOB_AUTH_USER: youruser
              FINDAJOB_AUTH_PASS: <long-random-string>
 
-3. **Apply**:
+3. **Apply**, then run the check in [Verify after every start](#verify-after-every-start):
 
        docker compose up -d
 
-4. **Verify the gate is on**:
+4. **Verify the gate is on from outside**:
 
        curl -I https://findajob.example.com/
 
@@ -84,9 +86,24 @@ The middleware sits inside the findajob FastAPI app. There is no separate auth L
 
 While no pair is set, `/onboarding/` shows a form for a username and a password. It also asks for a one-time setup token, which the container writes to its log at start-up (`docker logs <container-name> 2>&1 | grep FINDAJOB_SETUP_TOKEN`). The token stops anyone who finds the URL first from setting the password.
 
-On save, findajob writes both values to `state/data/.env` and turns the gate on at once. Then do steps 4–6 above. The form is not shown again once a pair is set. A username or password cannot start or end with a quote mark, because readers of `state/data/.env` strip surrounding quotes.
+On save, findajob writes both values to `state/data/.env` and turns the gate on at once. Then do steps 4–6 above, and run the check in [Verify after every start](#verify-after-every-start). The form is not shown again once a pair is set. A username or password cannot start or end with a quote mark, because readers of `state/data/.env` strip surrounding quotes.
 
 If `state/data/.env` exists but cannot be read, and the container environment holds no pair, every request except the [allowlisted paths](#allowlist) gets `503`. The container log names the file. Make it readable, then restart the container.
+
+## Verify after every start
+
+After every `docker compose up -d` (a first start, a rotation, an image upgrade, a rollback), wait a few seconds for the app to bind its port, then run the built-in check inside the container:
+
+    docker compose exec scheduler python -m findajob.web.verify_auth
+
+It reads the pair the way the web process does and probes the app on its internal port, once without a credential and once with it. Exit `0` means the gate is on and the credential works. Any other exit means the gate is not what it should be, so take the stack down (`docker compose down`) until it is fixed:
+
+- `2`: no complete `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair is set.
+- `3`: an anonymous request did not get `401` with `WWW-Authenticate: Basic`.
+- `4`: a request with the credential did not get `200`, or the username contains `:`, which Basic Auth cannot carry.
+- `5`: the probe could not reach the app. Right after a start this is usually the port race: wait and run it again before taking the stack down.
+
+An instance that intentionally has no app-level auth exits `2`: configure auth, or record that exception for the instance.
 
 ## Allowlist
 
@@ -103,7 +120,7 @@ Every other path requires the credential.
 To rotate the credential:
 
 1. Change `FINDAJOB_AUTH_PASS` where the pair lives: under `environment:` in `compose.yaml`, or in `state/data/.env` if it was set at `/onboarding/`. If it is in both, change both. The web process uses the pair in `state/data/.env` when that file holds both values, even if `environment:` sets a different pair.
-2. `docker compose up -d` — the container restarts with the new credential.
+2. `docker compose up -d` — the container restarts with the new credential. Then run the check in [Verify after every start](#verify-after-every-start).
 3. Share the new credential out-of-band with anyone who needs access.
 
 ## Disabling

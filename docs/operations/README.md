@@ -201,7 +201,15 @@ The scheduler inside the container is **supercronic**. Schedules are declared in
 
 ## Notifications
 
-ntfy push notifications sent by `scripts/notify.py`. The topic is read from `NTFY_TOPIC` in `data/.env`. For initial setup (registering a topic, installing the phone app), see [`../getting-started/notifications.md`](../getting-started/notifications.md).
+Every notification is stored in the `notifications` table and shown at `/notifications/`. With a topic set in `NTFY_TOPIC` in `data/.env`, it is also pushed to ntfy; with none, it stays in the app only. For initial setup (registering a topic, installing the phone app), see [`../getting-started/notifications.md`](../getting-started/notifications.md).
+
+Five kinds are `scripts/notify.py` commands, described below: four on a schedule and `send-raw` by hand. The rest are sent by the pipeline when something happens:
+
+- **Prep and study:** a briefing or the drafted materials are ready; prep failed or paused; interview prep ready, failed or paused; a study guide or flashcards failed; a podcast ready or failed.
+- **Intake and inbox:** a company-discovery run finished; Gmail sign-in failed; a rejection email was detected; waitlisted jobs at a company you just rejected, withdrew from, or were turned down by.
+- **Spend and models:** the spend ceiling is near or reached; a model is unavailable.
+
+`NOTIFICATION_KINDS` in `src/findajob/notifications/ntfy.py` is the authoritative list.
 
 ### `daily-stats` — Morning summary
 **Schedule:** 06:15 daily (15 min after triage's completion window).
@@ -211,7 +219,16 @@ One push, "findajob — good morning!", with counts: jobs ranked in the last 24h
 ### `health-check` — Pipeline health
 **Schedule:** 07:00 daily.
 
-Whether triage completed in the last 25h (looks for `pipeline_complete` event in logs), error events from `pipeline.jsonl` in the last 25h, count of `manual_review` jobs (potential scoring failures), last completion timestamp.
+Sends one message listing whatever it finds, and nothing when all is well. The checks, grouped:
+
+- **Recent runs (last 25h):** triage did not complete or was terminated; the watchdog did not run; error events in `pipeline.jsonl`; jobs scored with no score.
+- **Feeds:** a source that returned no jobs in any run but produced jobs earlier in the week; a feed URL whose board returned 404.
+- **Config:** a hard-reject rule that also matches a phrase in the profile's Target Role section; a malformed `prefilter_rules.yaml`.
+- **Host:** low free memory or heavy swap use.
+- **Queue:** jobs in `manual_review` with no score, or a large `manual_review` backlog; target-company jobs scored 3–6 in the last 7 days.
+- **Prep folders:** duplicate or orphan folders in `companies/`; a job stuck in `prep_in_progress` for over an hour; a `prep_folder_path` that points nowhere; a stage that does not match its folder.
+
+The checks are in `src/findajob/notifications/health_check.py`.
 
 ### `apply-reminder` — Daily nudge
 **Schedule:** 06:00 daily.

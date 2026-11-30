@@ -23,7 +23,7 @@ If you want to run findajob on a Mac or Windows machine, host it inside a **Linu
 - Docker Engine 24+ and Docker Compose v2
 - (Optional) A Gmail account, if you want to ingest LinkedIn and other job-alert emails. See [gmail.md](../getting-started/gmail.md) for the post-deploy walkthrough.
 
-## Prerequisites for your Claude Code helper (for the admin)
+## Configuration and secrets
 
 See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env` (mode 0600).
 
@@ -53,7 +53,11 @@ curl -fsSL -o compose.yaml https://raw.githubusercontent.com/brockamer/findajob/
 curl -fsSL -o .env https://raw.githubusercontent.com/brockamer/findajob/main/ops/stack.env.example
 ```
 
-Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PORT`. `FINDAJOB_IMAGE_TAG` defaults to `latest`, which is what every stack runs.
+Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PORT`. `FINDAJOB_IMAGE_TAG` defaults to `latest`, which is what every stack runs. The template also carries:
+
+- `FINDAJOB_WEB_URL` and `FINDAJOB_MATERIALS_BASE_URL`: the URL you type into a browser to reach this stack. Notification links use `FINDAJOB_WEB_URL`; with it unset they point at `http://localhost:8090`. The template ships `https://findajob-handle.example.com`, so replace that value. Set both to the same URL.
+- `FINDAJOB_TRIAGE_TIMEOUT`: seconds before a triage run is stopped (default `7200`).
+- `FINDAJOB_TRIAGE_SCHEDULE`, commented out: replaces the triage cron expression. See [Multi-tenant hosts](#multi-tenant-hosts-staggering-scheduled-jobs).
 
 The `TZ` in `compose.yaml` is the default until you finish onboarding; the
 timezone you pick there is saved to `state/data/timezone` and applied on the
@@ -288,10 +292,12 @@ letter, critique, outreach). When prep completes, switch the status to
 tabs handle triage and deferred jobs respectively. Every click writes to
 the DB in the same request — no polling delay.
 
-`scripts/watchdog.py` runs every 10 min and resets any job stuck in
-`prep_in_progress` for more than 60 min. A stuck Phase A prep returns to
-`scored` so you can re-flag it; a stuck Phase B prep returns to
-`briefing_ready` and keeps its briefing.
+`scripts/watchdog.py` runs every 10 min and cleans up work that died or was never decided:
+
+- A job stuck in `prep_in_progress` for more than 60 min is reset. A stuck Phase A prep returns to `scored` so you can re-flag it; a stuck Phase B prep returns to `briefing_ready` and keeps its briefing.
+- A `briefing_ready` job left undecided for 14 days returns to `scored`, with its briefing kept (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS` changes the window; `0` turns the reset off).
+- Interview prep, speculative research, podcast and study-guide or flashcard runs that are stuck past their time limit are marked failed. The limits are `KIND_TIMEOUT_MINUTES` in `src/findajob/background_tasks.py`.
+- A folder in `companies/` that no job points to, and that is over 2 hours old, moves to `companies/.stale/`.
 
 ## Tag pinning strategy
 

@@ -7,7 +7,8 @@
 
 ## Tier 1 — Active Focus
 # Employers you'd take a role at today if the right position opened up.
-# The scorer applies a "Tier 1 bonus" — in-domain roles at these get scored at least 6.
+# The health check reads this section and flags jobs here scored 3-6. The scorer's
+# Tier 1 floor comes from the target company list in profile.md, not this file.
 - [Employer One]
 - [Employer Two]
 - [Employer Three]
