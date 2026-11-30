@@ -189,7 +189,7 @@ class TestNormalize:
 @pytest.fixture
 def settings_file(tmp_path, monkeypatch):
     """Point the settings loader at a tmp file; capture the events both modules log."""
-    from findajob import cleaning, search_settings
+    from findajob import search_settings
 
     events: list[tuple[str, dict]] = []
 
@@ -197,7 +197,6 @@ def settings_file(tmp_path, monkeypatch):
         events.append((name, kw))
 
     monkeypatch.setattr(search_settings, "log_event", record)
-    monkeypatch.setattr(cleaning, "log_event", record)
     path = tmp_path / "search_settings.yaml"
     monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
 

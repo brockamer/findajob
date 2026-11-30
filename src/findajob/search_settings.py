@@ -84,13 +84,22 @@ def _reset_cache() -> None:
         _reported.clear()
 
 
+def _log(event: str, **fields: str) -> None:
+    """Log an event; a logging failure must never break job matching or a search."""
+    try:
+        log_event(event, **fields)
+    except Exception:
+        # normalize() never raised before this module existed; keep it that way.
+        pass
+
+
 def _skipped(version: tuple[int, int], key: str, reason: str) -> None:
     """Log one ``search_settings_entry_skipped`` per (file version, key, reason)."""
     marker = ("entry", version, f"{key}|{reason}")
     if marker in _reported:
         return
     _reported.add(marker)
-    log_event("search_settings_entry_skipped", key=key, reason=reason)
+    _log("search_settings_entry_skipped", key=key, reason=reason)
 
 
 def _unreadable(version: tuple[int, int], error: str) -> None:
@@ -98,7 +107,7 @@ def _unreadable(version: tuple[int, int], error: str) -> None:
     if marker in _reported:
         return
     _reported.add(marker)
-    log_event("search_settings_unreadable", error=error, message=_UNREADABLE_MESSAGE)
+    _log("search_settings_unreadable", error=error, message=_UNREADABLE_MESSAGE)
 
 
 def _section(data: dict[object, object], name: str, version: tuple[int, int]) -> dict[object, object]:

@@ -218,16 +218,16 @@ extra_staffing_firms: []
 
 | Key | Effect | Default |
 |---|---|---|
-| `search.country` | Two-letter country code (`us`, `ca`, `gb`) that the Indeed and Bing searches send. | `us` |
+| `search.country` | Two-letter country code (`us`, `ca`, `gb`) that the Indeed and Bing searches send. Put the code in quotes when it could read as yes/no: write `country: "no"` for Norway, because a bare `no` is read as false and skipped. | `us` |
 | `search.experience_levels` | Seniority levels the LinkedIn search asks for, spelled as the job service spells them. `[]` sends no seniority filter, so every level comes back. | `midSenior`, `director` |
 | `search.employment_types` | Job types the LinkedIn search asks for. `[]` sends no job-type filter. | `fulltime` |
 | `duplicate_matching.extra_abbreviations` | Short form to words, for example `coord: coordinator`. The short form is one word of letters and digits. findajob spells it out before comparing titles, companies and places. | none |
 | `duplicate_matching.extra_country_level_places` | Places as broad as a country, for example `germany`. A posting at such a place is matched with the same job anywhere else, as `United States` already is. A line such as `Berlin, Germany` stays a city and is not a country-level place. | none |
-| `extra_staffing_firms` | Company names that start with one of these are skipped at triage, because the real employer is hidden. | none |
+| `extra_staffing_firms` | Company names that start with one of these are skipped at triage, because the real employer is hidden. The entry is matched as the start of the name, so write the firm's full name: a short entry such as `the` would skip every company whose name starts with it. | none |
 
 Rules:
 
-- **The lists add, never remove.** The built-in short forms, country-level places and staffing firms stay in code. An entry that repeats a built-in short form is skipped, because changing a built-in would change how every stored job is compared.
+- **The lists add, never remove.** The built-in short forms, country-level places and staffing firms stay in code. An entry that repeats a built-in short form is skipped, because changing a built-in would change how every stored job is compared. An entry whose short form is a word the built-ins spell out (for example `engineer`) is accepted, but it changes the comparison for every title that contains that word.
 - **A change applies from the next run.** `findajob` reads the file again when it changes, with no restart. Jobs already on your board keep the comparison they were stored with, so a job you already have may be ingested once more if it is posted again under a different link. Added entries change the comparison only for titles, companies or places that contain them.
 - **A list with entries, none of them valid, keeps the default.** `experience_levels: [Senior-Level]` does not widen the search to every level; only an empty list `[]` does.
 - **An unreadable file turns the file off.** If the YAML cannot be parsed, or the top level is not a mapping, findajob uses the built-in defaults and logs `search_settings_unreadable` once. Jobs ingested while the file is broken are compared with the built-in lists only. A single bad entry is skipped on its own and logs `search_settings_entry_skipped`, as does a key the file does not know. See [troubleshooting](../troubleshooting.md).

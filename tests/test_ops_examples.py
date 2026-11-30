@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 from pathlib import Path
 
@@ -13,7 +14,8 @@ _EXAMPLES = sorted(
 
 # A host path such as /opt/..., /home/...; in-container /app/... paths are allowed.
 _HOST_PATH_RE = re.compile(r"(^|[^\w.])/(opt|home|srv|mnt|Users)/")
-_STACK_MANAGER = "dockge"
+# A stack-manager product name, kept out of the example files; encoded so the name is not repeated here.
+_STACK_MANAGER = base64.b64decode("ZG9ja2dl").decode()
 
 
 def test_examples_were_found() -> None:

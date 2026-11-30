@@ -12,7 +12,6 @@ import re
 from dataclasses import dataclass
 
 from findajob import search_settings
-from findajob.audit import log_event
 
 # ── Normalization & Dedup ──
 # FROZEN: changing, adding to or reordering this dict re-hashes every stored job
@@ -74,7 +73,7 @@ def _vocab() -> _Vocab:
     abbreviations: list[tuple[re.Pattern[str], str]] = []
     for token, words in settings.extra_abbreviations:
         if token in _BUILTIN_ABBREVIATION_TOKENS:
-            log_event(
+            search_settings._log(
                 "search_settings_entry_skipped",
                 key="duplicate_matching.extra_abbreviations",
                 reason=f"{token} is already a built-in short form and cannot be changed",

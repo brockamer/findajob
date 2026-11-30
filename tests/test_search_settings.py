@@ -233,3 +233,17 @@ def test_example_file_loads_as_the_defaults(monkeypatch: pytest.MonkeyPatch) -> 
     assert loaded.country == DEFAULT.country
     assert loaded.experience_levels == DEFAULT.experience_levels
     assert loaded.employment_types == DEFAULT.employment_types
+
+
+def test_a_failing_logger_never_breaks_matching(cfg: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A broken file plus an unwritable log must not make normalize() raise."""
+    from findajob import cleaning
+
+    def boom(name: str, **kw: Any) -> None:
+        raise OSError("log directory is read-only")
+
+    monkeypatch.setattr(search_settings, "log_event", boom)
+    cfg.write_text("- a\n")
+    assert search_settings.load() == SearchSettings(version=search_settings.load().version)
+    cfg.write_text("duplicate_matching:\n  extra_abbreviations: {sr: sister}\n")
+    assert cleaning.normalize("Sr Analyst") == "senior analyst"
