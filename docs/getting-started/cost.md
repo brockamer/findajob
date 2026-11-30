@@ -85,7 +85,7 @@ Free mode runs part of findajob on OpenRouter's free models, which bill $0. It i
 - **Not every step is free.** Only the steps in the shipped list (job scoring, the briefing, the fit analysis, the tailored resume, its change review, the recruiter critique, the onboarding interview and voice-sample redaction) use a free model. Company research, outreach drafts, the cover letter, interview prep, the study guide, flashcards, the podcast script, company discovery and speculative research stay on paid models. With no credit on the account, a step that needs one of those is refused with "This step needs paid models. Add credit on OpenRouter to use it." and nothing starts; with credit, it runs and bills as in the tables above. So a full prep still costs money while free mode is on.
 - **Quality.** A free model can be weaker than the default for the same step. Compare a few results before you rely on it.
 
-The monthly spend ceiling counts only what OpenRouter bills, so free calls do not move it. To go back, click **Switch back to paid models** on `/settings/models/` or in the pause banner. Your own model choices on that page are kept while free mode is on and apply again afterwards.
+The monthly spend ceiling counts only what OpenRouter bills, so free calls do not move it. While the ceiling is reached, free-mode calls are refused too, because the ceiling check runs before the free-mode check. To go back, click **Switch back to paid models** on `/settings/models/` or in the pause banner. Your own model choices on that page are kept while free mode is on and apply again afterwards.
 
 ---
 

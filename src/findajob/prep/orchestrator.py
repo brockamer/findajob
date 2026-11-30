@@ -269,8 +269,9 @@ def _handle_prep_pause(
 
     Phase A goes back to ``scored``, Phase B to ``briefing_ready`` with the
     briefing kept, through the same guarded resets a failure uses. Unlike a
-    failure it writes no ``.failed_prep`` sentinel, logs no failure event and
-    sends no ``prep_failure`` notice; it logs ``prep_paused`` and sends one
+    failure it writes no ``.failed_prep`` sentinel, logs no ``prep_failed`` event and
+    sends no ``prep_failure`` notice (the guarded reset logs ``prep_failed_reset`` with a
+    ``free_mode_`` reason); it logs ``prep_paused`` and sends one
     ``prep_paused`` notice with the user's sentence. If the guarded reset did
     nothing (the row moved on: an operator reject, a watchdog reset, a newer
     run), nothing is logged or sent. The caller then exits with

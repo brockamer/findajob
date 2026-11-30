@@ -42,6 +42,11 @@ REASONS = ("daily_cap", "model_unavailable", "busy", "no_credit")
 # is further away than this: the per-minute window resets within 60 s.
 CAP_MIN_RESET_S = 120
 
+# A daily-cap pause never lasts longer than a day (plus slack). A reset header or a
+# stored ``resume_at`` further out than this is not trusted: the header is remote
+# input and a stuck pause refuses all free work until the user switches back.
+MAX_PAUSE_S = 25 * 3600
+
 # User-facing sentences, verbatim from the spec. Callers import these constants
 # instead of repeating the text.
 DAILY_CAP_SENTENCE = (
@@ -60,6 +65,7 @@ __all__ = [
     "DAILY_CAP_SENTENCE",
     "FREE_MODE_REQUIRED_ROLES",
     "KIND_ROLES",
+    "MAX_PAUSE_S",
     "MODEL_UNAVAILABLE_SENTENCE",
     "PAUSE_RELPATH",
     "REASONS",
@@ -133,7 +139,8 @@ def active_pause(now: datetime | None = None, *, base: Path | str | None = None)
 
     A ``resume_at`` at or before ``now`` reads as no pause, so the pause clears
     itself. A missing, unreadable or malformed file also reads as no pause; an
-    unreadable one logs ``free_mode_pause_unreadable`` once per path.
+    unreadable one logs ``free_mode_pause_unreadable`` once per path. A
+    ``resume_at`` more than :data:`MAX_PAUSE_S` ahead is treated the same way.
     """
     path = _pause_path(base)
     key = str(path)
@@ -145,6 +152,7 @@ def active_pause(now: datetime | None = None, *, base: Path | str | None = None)
     except (OSError, UnicodeDecodeError):
         _report_unreadable(key)
         return None
+    moment = _aware_utc(now) if now is not None else datetime.now(UTC)
     try:
         data = json.loads(raw)
         if not isinstance(data, dict):
@@ -153,11 +161,12 @@ def active_pause(now: datetime | None = None, *, base: Path | str | None = None)
         role = data.get("role")
         if not isinstance(role, str):
             raise ValueError("pause file has no role")
-    except (ValueError, KeyError, TypeError, OverflowError):
+        if (resume_at - moment).total_seconds() > MAX_PAUSE_S:
+            raise ValueError("pause file resumes too far ahead")
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
         _report_unreadable(key)
         return None
     _reported_unreadable.discard(key)
-    moment = _aware_utc(now) if now is not None else datetime.now(UTC)
     if resume_at <= moment:
         return None
     return Pause(resume_at=resume_at, role=role)
@@ -196,13 +205,17 @@ def classify_free_429(
     ``X-RateLimit-Remaining: 0`` and its reset is more than
     :data:`CAP_MIN_RESET_S` away. Anything else is busy. A cap records the
     pause, to last until the header's reset when that is more than
-    :data:`CAP_MIN_RESET_S` away (a nearer one is the per-minute window), else
-    the next 00:00 UTC. Busy records nothing. Never raises.
+    :data:`CAP_MIN_RESET_S` away (a nearer one is the per-minute window) and no
+    more than :data:`MAX_PAUSE_S` away, else the next 00:00 UTC. Busy records
+    nothing. Never raises.
     """
     moment = _aware_utc(now) if now is not None else datetime.now(UTC)
     reset = _reset_moment(err.rate_limit_reset)
     # A reset this close is the per-minute window, not the daily one.
     daily_reset = reset if reset is not None and (reset - moment).total_seconds() > CAP_MIN_RESET_S else None
+    if daily_reset is not None and (daily_reset - moment).total_seconds() > MAX_PAUSE_S:
+        # Not a believable daily reset (a wrong unit, say): the cap still resets at 00:00 UTC.
+        daily_reset = next_utc_midnight(moment)
     check = openrouter_credits.check_key(api_key)
     remaining = check.info.free_daily_remaining if check.status == "ok" and check.info is not None else None
     if remaining is not None:
@@ -215,8 +228,13 @@ def classify_free_429(
     try:
         record_pause(resume_at, role)
     except OSError as exc:
-        # The work still pauses; the launch gate just cannot see it.
-        log_event("free_mode_pause_write_failed", role=role, error=type(exc).__name__)
+        # The work still pauses; the launch gate just cannot see it. A full or
+        # read-only volume fails the log append too, and that must not turn the
+        # pause into a failure.
+        try:
+            log_event("free_mode_pause_write_failed", role=role, error=type(exc).__name__)
+        except Exception:  # noqa: BLE001
+            pass
     return FreeModelsPaused(reason="daily_cap", role=role, resume_at=resume_at)
 
 
@@ -224,8 +242,11 @@ def _report_unreadable(key: str) -> None:
     if key not in _reported_unreadable:
         _reported_unreadable.add(key)
         # No file content in the event: the file holds only a time and a role,
-        # but a corrupt one can hold anything.
-        log_event("free_mode_pause_unreadable", path=os.path.basename(key))
+        # but a corrupt one can hold anything. A log failure never reaches the caller.
+        try:
+            log_event("free_mode_pause_unreadable", path=os.path.basename(key))
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _format_time(moment: datetime) -> str:

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from findajob import openrouter_credits
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded, OpenRouterError
 
@@ -242,3 +243,96 @@ def test_no_credit_text_is_the_d6_sentence():
 def test_unknown_reason_raises():
     with pytest.raises(ValueError):
         free_mode.message_for(FreeModelsPaused(reason="nonsense", role="r"))
+
+
+# ── final-review fixes: the pause file and its log paths never raise ─────────
+
+
+def _boom(*_a, **_kw):
+    raise OSError(28, "No space left on device")
+
+
+def _cap_429(reset_ms: int) -> OpenRouterError:
+    return OpenRouterError(
+        "rate limited",
+        kind="http",
+        status_code=429,
+        rate_limit_remaining="0",
+        rate_limit_reset=str(reset_ms),
+    )
+
+
+def _key_says_cap(monkeypatch):
+    info = openrouter_credits.KeyInfo(is_free_tier=False, free_daily_remaining=0, free_daily_limit=1000)
+    monkeypatch.setattr(
+        free_mode.openrouter_credits, "check_key", lambda _k: openrouter_credits.KeyCheck(status="ok", info=info)
+    )
+
+
+def test_classify_free_429_survives_a_full_disk(monkeypatch):
+    _key_says_cap(monkeypatch)
+    monkeypatch.setattr(free_mode, "record_pause", _boom)
+    monkeypatch.setattr(free_mode, "log_event", _boom)
+    now = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    out = free_mode.classify_free_429(
+        _cap_429(int(datetime(2026, 12, 1, tzinfo=UTC).timestamp() * 1000)), "k", "scorer", now=now
+    )
+    assert out.reason == "daily_cap"
+    assert out.role == "scorer"
+
+
+def test_check_call_gate_survives_a_failing_unreadable_log(tmp_path, monkeypatch):
+    path = tmp_path / "data" / "free_mode_pause.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("not json{")
+    monkeypatch.setattr(free_mode, "log_event", _boom)
+    monkeypatch.setattr("findajob.paths.BASE", str(tmp_path))
+    free_mode.check_call_gate("scorer", "vendorx/model-a:free")  # raises nothing
+
+
+def test_far_future_reset_header_resumes_at_next_utc_midnight(monkeypatch, tmp_path):
+    _key_says_cap(monkeypatch)
+    monkeypatch.setattr(free_mode, "log_event", lambda *a, **k: None)
+    saved = []
+    monkeypatch.setattr(free_mode, "record_pause", lambda resume_at, role, **kw: saved.append(resume_at))
+    now = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    far = int((now + timedelta(days=4000)).timestamp() * 1000)
+    out = free_mode.classify_free_429(_cap_429(far), "k", "scorer", now=now)
+    assert out.reason == "daily_cap"
+    assert out.resume_at == datetime(2026, 12, 1, tzinfo=UTC)
+    assert saved == [datetime(2026, 12, 1, tzinfo=UTC)]
+
+
+def test_normal_reset_header_is_kept(monkeypatch):
+    _key_says_cap(monkeypatch)
+    monkeypatch.setattr(free_mode, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(free_mode, "record_pause", lambda *a, **k: None)
+    now = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    reset = now + timedelta(hours=5)
+    out = free_mode.classify_free_429(_cap_429(int(reset.timestamp() * 1000)), "k", "scorer", now=now)
+    assert out.resume_at == reset
+
+
+def test_stored_far_future_resume_reads_as_no_pause(tmp_path, events):
+    path = tmp_path / "data" / "free_mode_pause.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"resume_at": "9999-12-31T00:00:00+00:00", "role": "scorer"}\n')
+    assert free_mode.active_pause(base=tmp_path) is None
+    assert [e[0] for e in events] == ["free_mode_pause_unreadable"]
+    assert free_mode.active_pause(base=tmp_path) is None
+    assert len(events) == 1
+
+
+def test_stored_resume_just_under_25_hours_is_kept(tmp_path):
+    now = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    free_mode.record_pause(now + timedelta(hours=24), "scorer", base=tmp_path)
+    pause = free_mode.active_pause(now, base=tmp_path)
+    assert pause is not None and pause.resume_at == now + timedelta(hours=24)
+
+
+def test_deeply_nested_file_reads_as_no_pause(tmp_path, events):
+    path = tmp_path / "data" / "free_mode_pause.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("[" * 200_000)
+    assert free_mode.active_pause(base=tmp_path) is None
+    assert [e[0] for e in events] == ["free_mode_pause_unreadable"]

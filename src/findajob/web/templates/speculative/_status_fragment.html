@@ -57,7 +57,7 @@
      'researching'). #}
   <div id="status" class="rounded border p-4 bg-amber-50">
     <div class="font-semibold">Research paused</div>
-    <div class="mt-2 text-sm">{{ row.error_message or (bg_task and bg_task.error_message) or "Free models paused this research." }}</div>
+    <div class="mt-2 text-sm">{{ row.error_message or (bg_task and bg_task.error_message) or "" }}</div>
     <form method="post" action="/speculative/regenerate/{{ row.id }}" class="mt-4" hx-boost="false">
       <button type="submit" class="btn btn-primary">Retry</button>
     </form>

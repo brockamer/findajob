@@ -469,3 +469,15 @@ def test_regenerate_accepts_a_paused_request(tmp_path):
     conn = sqlite3.connect(str(db))
     assert conn.execute("SELECT status FROM speculative_requests WHERE id=1").fetchone()[0] == "researching"
     conn.close()
+
+
+def test_paused_fragment_with_no_message_shows_no_invented_sentence(tmp_path):
+    db = _make_db(tmp_path)
+    conn = sqlite3.connect(str(db))
+    conn.execute("INSERT INTO speculative_requests (company, status) VALUES ('PSI', 'paused')")
+    conn.commit()
+    conn.close()
+    resp = TestClient(_make_app(db)).get("/speculative/status/1/poll")
+    assert "Research paused" in resp.text
+    assert "Free models paused this research" not in resp.text
+    assert "None" not in resp.text
