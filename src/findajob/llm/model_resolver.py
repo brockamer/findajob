@@ -458,28 +458,13 @@ def free_mode_enabled(config_dir: Path | None = None) -> bool:
 def set_free_mode(enabled: bool, *, config_dir: Path) -> None:
     """Write ``enabled: <bool>`` to ``config/free_mode.yaml`` (atomic, mode ``0600``).
 
-    Same write as :func:`_write_unlocked`, under the same lock: a ``.tmp`` file
-    in the same directory, ``os.replace``d over the flag, so a failure leaves
-    the old file intact. Off writes ``enabled: false``; the file is never
+    Written with :func:`_atomic_write` under the same lock as the overrides, so a
+    failure leaves the old file intact. Off writes ``enabled: false``; the file is never
     deleted. ``model_overrides.yaml`` is not touched.
     """
     body = _FREE_MODE_HEADER + yaml.safe_dump({"enabled": bool(enabled)}, default_flow_style=False)
-    path = free_mode_path(config_dir)
     with _write_lock:
-        fd, tmp = tempfile.mkstemp(dir=config_dir, prefix=f"{FREE_MODE_FILENAME}.", suffix=".tmp")
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(body)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        _atomic_write(free_mode_path(config_dir), body)
 
 
 # ── the shipped list of free models (#1355) ──────────────────────────────
@@ -711,10 +696,13 @@ def _read_direct_model(key: str, config_dir: Path | None) -> DirectModel:
     )
 
 
-def _write_unlocked(mapping: dict[str, str], cfg: Path) -> None:
-    path = overrides_path(cfg)
-    body = _OVERRIDES_HEADER + yaml.safe_dump({"overrides": dict(sorted(mapping.items()))}, default_flow_style=False)
-    fd, tmp = tempfile.mkstemp(dir=cfg, prefix=f"{OVERRIDES_FILENAME}.", suffix=".tmp")
+def _atomic_write(path: Path, body: str) -> None:
+    """Replace ``path`` with ``body``: a ``.tmp`` file in the same directory, fsynced, then ``os.replace``d.
+
+    A failure leaves the old file intact and removes the temp file. The result
+    has mode ``0600`` (``mkstemp``'s). The caller holds ``_write_lock``.
+    """
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(body)
@@ -727,6 +715,11 @@ def _write_unlocked(mapping: dict[str, str], cfg: Path) -> None:
         except OSError:
             pass
         raise
+
+
+def _write_unlocked(mapping: dict[str, str], cfg: Path) -> None:
+    body = _OVERRIDES_HEADER + yaml.safe_dump({"overrides": dict(sorted(mapping.items()))}, default_flow_style=False)
+    _atomic_write(overrides_path(cfg), body)
 
 
 def write_overrides(mapping: dict[str, str], *, config_dir: Path) -> None:

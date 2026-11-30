@@ -312,6 +312,11 @@ def test_write_overrides_round_trip_and_clear_keeps_file(cfg: Path) -> None:
     assert load_overrides(config_dir=cfg) == {}
 
 
+def test_write_overrides_file_mode_is_0600(cfg: Path) -> None:
+    write_overrides({"alpha": "vendor-c/one"}, config_dir=cfg)
+    assert ((cfg / "model_overrides.yaml").stat().st_mode & 0o777) == 0o600
+
+
 def test_write_overrides_failure_leaves_old_file_and_no_temp(cfg: Path) -> None:
     write_overrides({"alpha": "vendor-c/one"}, config_dir=cfg)
     before = (cfg / "model_overrides.yaml").read_text()
