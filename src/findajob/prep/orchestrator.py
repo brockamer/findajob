@@ -1009,7 +1009,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             raise FreeModelsPaused(
                 reason=reason,
                 role="outreach_drafter",
-                resume_at=pause.resume_at if pause else None,
+                resume_at=pause.resume_at if pause and reason == "daily_cap" else None,
             ) from contacts_exc
 
         # ── Step 6: Review checklist ──

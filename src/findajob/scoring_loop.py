@@ -553,8 +553,9 @@ def shadow_adjustment(
     contributing: dict[tuple[str, str, str], _Act] = {}
     for act in (*role_acts, *company_acts):
         contributing.setdefault((act.kind, act.title_key, act.company_key), act)
-    # An advance with an outcome level adds it and the date the outcome gave it, so a new
-    # interview, or one undone and entered again on a later day, rewrites the row.
+    # An advance with an outcome level adds it and the date the row is counted from (the outcome's
+    # date when it re-dated the advance), so a new interview, or one undone and entered again on a
+    # later day, rewrites the row.
     # A reject's reason is stored in the evidence and quoted in the weekly push,
     # so an edited reason must change the digest and get the row rewritten.
     key_digest = hashlib.sha256(

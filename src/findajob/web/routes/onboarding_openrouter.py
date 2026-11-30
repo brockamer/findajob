@@ -62,7 +62,7 @@ def _callback_url(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-host")
     if forwarded:
         first = forwarded.split(",", 1)[0].strip()
-        if _HOST_RE.match(first):
+        if _HOST_RE.fullmatch(first):
             host = first
     return f"{request.url.scheme}://{host}{_CALLBACK_PATH}"
 
