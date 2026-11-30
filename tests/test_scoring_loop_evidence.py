@@ -300,16 +300,23 @@ def test_none_scope_and_unknown_reasons_contribute_nothing():
 # ---------------------------------------------------------------- neighbours, digest, evidence
 
 
-def test_neighbors_mixed_sorted_and_capped():
+def test_neighbors_rejects_first_then_advances_and_capped():
     rejects = [rej(f"r{i}", "Grant Writer", f"Company {i}", age=i) for i in range(1, 8)]
     r = run(rejects, [adv("a1", "Grant Writer", "Riverbend Foundation", age=0.5)])
     assert len(r.neighbors) == 5
-    ages = [n.age_days for n in r.neighbors]
-    assert ages == sorted(ages)
-    assert r.neighbors[0].kind == "advance"
-    assert r.neighbors[0].reason is None
-    assert r.neighbors[1].kind == "reject"
-    assert r.neighbors[1].reason == "Skills Mismatch"
+    # an advance never displaces a reject, however young it is
+    assert [n.kind for n in r.neighbors] == ["reject"] * 5
+    assert [n.age_days for n in r.neighbors] == [1, 2, 3, 4, 5]
+    assert all(n.reason == "Skills Mismatch" for n in r.neighbors)
+
+
+def test_neighbors_advances_follow_the_rejects_youngest_first():
+    rejects = [rej(f"r{i}", "Grant Writer", f"Company {i}", age=10 * i) for i in range(1, 3)]
+    advances = [adv("a1", "Grant Writer", "Riverbend Foundation", age=9), adv("a2", "Grant Writer", "Eastgate", age=3)]
+    r = run(rejects, advances)
+    assert [n.kind for n in r.neighbors] == ["reject", "reject", "advance", "advance"]
+    assert [n.age_days for n in r.neighbors] == [10, 20, 3, 9]
+    assert all(n.reason is None for n in r.neighbors if n.kind == "advance")
 
 
 def test_advance_in_role_and_company_evidence_appears_once():
@@ -365,7 +372,7 @@ def test_evidence_shape_and_rounding():
         "key_digest",
         "computed_at",
     ]
-    assert ev["v"] == "reject-v1" == sl.LOOP_VERSION
+    assert ev["v"] == "outcome-v1" == sl.LOOP_VERSION
     assert ev["mode"] == "shadow"
     assert ev["status"] == "below_threshold"
     assert ev["role"] == {"R": 3.0, "A": 1.0, "share": 0.429, "n": 3, "target_role_cap": False}
@@ -373,7 +380,7 @@ def test_evidence_shape_and_rounding():
     assert ev["corpus_size"] == len(CORPUS)
     assert ev["computed_at"] == NOW.isoformat()
     assert len(ev["neighbors"]) == 4
-    assert set(ev["neighbors"][0]) == {"title", "company", "reason", "kind", "age_days"}
+    assert set(ev["neighbors"][0]) == {"title", "company", "reason", "kind", "age_days", "outcome"}
 
 
 def test_evidence_is_json_serialisable():

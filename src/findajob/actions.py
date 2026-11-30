@@ -188,7 +188,8 @@ def handle_not_selected(
 ) -> bool:
     """Company rejected the application. Sets stage=not_selected, drops a marker file.
 
-    Does NOT write to feedback_log — company rejections should not feed the scorer.
+    Never writes feedback_log; the shadow loop reads a company rejection only
+    through ``findajob.outcomes`` (#1338).
     Folder stays in _applied/ (no move). Returns False (no folder moved).
 
     Args:

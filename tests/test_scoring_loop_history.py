@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from findajob import scoring_loop
+from findajob.outcomes import OutcomeRecord
 from findajob.scoring_loop import (
     ELIGIBLE_SQL,
     load_history,
@@ -135,6 +137,51 @@ def test_non_advance_stage_rows_are_not_advances(conn):
     _job(conn, "n2", stage="scored")
     _audit(conn, "n2", "scored")
     assert _load(conn).advances == ()
+
+
+# --- load_history: outcomes (#1338) ------------------------------------------
+
+
+def test_outcomes_are_read_from_the_audit_log(conn):
+    _job(conn, "o1", stage="interview", title="Widget Program Lead", company="Acme")
+    _audit(conn, "o1", "applied", "2026-11-05 08:00:00")
+    _audit(conn, "o1", "interview", "2026-11-10 08:00:00")
+    hist = _load(conn)
+    assert hist.outcomes == (
+        OutcomeRecord("o1", "Widget Program Lead", "Acme", "interview", datetime(2026, 11, 10, 8, 0, tzinfo=UTC)),
+    )
+    [adv] = hist.advances
+    assert adv.job_id == "o1"
+    assert adv.at == datetime(2026, 11, 5, 8, 0, tzinfo=UTC)
+
+
+def test_a_synthetic_interview_job_is_neither_an_outcome_nor_an_advance(conn):
+    _job(conn, "s1", stage="interview", synthetic=1)
+    _audit(conn, "s1", "interview", "2026-11-10 08:00:00")
+    hist = _load(conn)
+    assert hist.outcomes == ()
+    assert hist.advances == ()
+
+
+def test_no_outcomes_when_no_job_has_one(conn):
+    _job(conn, "n1", stage="applied")
+    _audit(conn, "n1", "applied")
+    assert _load(conn).outcomes == ()
+
+
+def test_outcome_read_failure_logs_and_raises(conn, tmp_path, monkeypatch):
+    log_path = tmp_path / "events.jsonl"
+    monkeypatch.setattr("findajob.audit.LOG_PATH", str(log_path))
+
+    def boom(_conn):
+        raise sqlite3.OperationalError("audit_log is locked")
+
+    monkeypatch.setattr(scoring_loop, "job_outcomes", boom)
+    with pytest.raises(sqlite3.OperationalError):
+        _load(conn)
+    events = [json.loads(line) for line in log_path.read_text().splitlines()]
+    [ev] = [e for e in events if e["event"] == "shadow_history_unavailable"]
+    assert "audit_log is locked" in ev["error"]
 
 
 # --- load_history: corpus ----------------------------------------------------

@@ -169,11 +169,11 @@ Why each rule is there:
 For a job J with base score `b` (the stored LLM score):
 
 1. **Decay by age:** `decay = 0.5 ** (age_days / 180)`.
-   - A reject's age comes from `feedback_log.created_at`. An advance's age comes from its first `audit_log` row into an advanced stage, falling back to `jobs.created_at`.
+   - A reject's age comes from `feedback_log.created_at`. An advance's age comes from its first `audit_log` row into an advanced stage, falling back to `jobs.created_at`; an outcome may re-date it (§11.2).
    - All timestamps are parsed into timezone-aware UTC and compared as datetimes, never as strings. A row with no parseable date is skipped; this is not an error.
    - `now` is passed in.
 2. **Reject weight:** `R = Σ decay` over distinct keys of `role`-scope rejected neighbours of J. `n` is the number of those keys.
-3. **Advance weight:** `A = Σ decay` over distinct keys of advanced neighbours of J.
+3. **Advance weight:** `A = Σ w_key · decay` over distinct keys of advanced neighbours of J, weighted per §11.2.
 4. **Reject share:** `s = R / (R + k·A)`, with k = 4, and `s = 0` when `R + k·A = 0`. One advance outweighs four rejects of similar titles. A key that was both advanced and rejected (prep, then reject) counts by its latest act.
 5. **Role delta:**
 
@@ -184,12 +184,12 @@ For a job J with base score `b` (the stored LLM score):
    | 0 | otherwise |
 
 6. **Target-role cap:** J is a target title when every token of J's title appears in the tokens of one line of `findajob.profile.target_role_text(profile)`. This is containment only: no cosine and no single-token rule, so an exact title written with a qualifier ("Program Manager (hardware)") still counts. For a target title, `role_delta = max(role_delta, −1)`, and `role_delta = 0` when `A > 0`. The rule errs toward not lowering.
-7. **Company evidence:** `C = max(0, Σ decay over distinct titles with `company`-scope rejects at J's company − k · Σ decay over advances at J's company)`. The company delta is −1 when `C >= 0.75` and −2 when `C >= 1.5`. An advance at the same company contradicts a company reject, so it offsets it the way it offsets role evidence.
+7. **Company evidence:** `C = max(0, Σ decay over distinct titles with `company`-scope rejects at J's company − k · Σ w_key · decay over advances at J's company)`, weighted per §11.2. The company delta is −1 when `C >= 0.75` and −2 when `C >= 1.5`. An advance at the same company contradicts a company reject, so it offsets it the way it offsets role evidence.
 8. **Total:** `delta = max(−2, role delta + company delta)`.
 9. **Would-score:** `would_score = max(b + delta, min(b, 2))`. When `b >= 9`, `would_score >= 7`. This is already implied by the −2 cap; it is kept as an explicit guard so a later `LoopParams` with a wider cap cannot drop a 9 below the dashboard floor, and a test pins it with a wider cap.
 10. **Stored delta:** `shadow_adjustment = would_score − b`, the effective value. So `would_score = llm_relevance_score + shadow_adjustment` always holds.
 
-All constants live in one frozen `LoopParams` (θ, half-life, k, thresholds, caps, floors) with `LOOP_VERSION = "reject-v1"`. Changing any constant bumps the version.
+All constants live in one frozen `LoopParams` (θ, half-life, k, thresholds, caps, floors) with `LOOP_VERSION = "reject-v1"` (now `"outcome-v1"`, §11). Changing any constant bumps the version.
 
 **Precedence:**
 
@@ -298,12 +298,13 @@ Shadow columns freeze once a row stops being eligible, so they hold the would-sc
  "role": {"R": 1.6, "A": 0.0, "share": 1.0, "n": 2, "target_role_cap": true},
  "company": {"C": 0.0, "n": 0},
  "neighbors": [{"title": "...", "company": "...", "reason": "Skills Mismatch",
-                "kind": "reject", "age_days": 12}],
+                "kind": "reject", "age_days": 12, "outcome": null}],
  "corpus_size": 1400, "computed_at": "2026-11-29T00:05:00+00:00"}
 ```
 
 - `status` is one of `no_history`, `no_match`, `below_threshold` or `would_lower`.
 - At most five neighbours are kept, rejects and advances mixed.
+- `outcome` is `null`, `"interview"`, `"offer"` or `"interview_rejected"` (§11.5 decision 6). For a weighted advance, `age_days` is the age of its re-dated outcome date, not of the first advance row: measurement readers (#1339) must not read it as the application date.
 - Titles come from the instance's own `jobs` table and stay in its database.
 
 ### 4.4 The history reader
@@ -351,7 +352,7 @@ Cost:
 
 ### 5.3 What #1338 adds
 
-- **Outcome records in `FeedbackHistory`:** `(job_id, title, company, kind ∈ {interview, offer, employer_rejection}, at)`.
+- **Built; see §11.** **Outcome records in `FeedbackHistory`:** `(job_id, title, company, kind ∈ {interview, offer, employer_rejection}, at)`.
 - **One outcome helper.** #1338 builds `findajob.outcomes.job_outcomes(conn)`, the single place that derives outcomes from `jobs.stage` and `audit_log`. A reversal (`un_interview_job`, `un_not_selected_job`) cancels the row it reverses. An employer rejection is marked as before or after an interview.
 - **Outcome evidence.** Outcomes join the advance weight `A`, or form their own term, and #1338 bumps `LOOP_VERSION`. Positive deltas and any effect on `interview_likelihood` are decided there, still in shadow.
 
@@ -529,3 +530,139 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - (e) All user-visible copy is one task, the last in PR 2.
 - (f) "New jobs this week" in the weekly sentence means eligible `would_lower` rows created in the last 7 days.
 - (g) The two sentences keep the job counts that §3.8 gives. The no-numbers rule is enforced as: no signed numbers, no scores, no decimals, and none of the words shadow, would-score, loop, evidence or scope.
+- (h) Rule 9 reads the target stage, not `changed_by` (review finding I1). `un_interview_job` restores the previous stage of the latest `→interview` row, so after a restore it lands on `withdrawn`, `not_selected` or `offer` and reverses the restore, not the interview (restores via #1362).
+- (i) Regenerate (`→prep_in_progress`) cancels no outcome, from `interview` or `offer`.
+- (j) The neighbour cap keeps rejects first (youngest first), then advances (youngest first).
+- (k) Repeated `(job_id, kind)` outcome records keep the earliest dated one; an undated record loses to a dated one.
+- (l) `_latest_per_key` carries the max `(weight, level)` among a key's advance acts onto the winning advance.
+
+## 11. Outcomes (#1338)
+
+**Scope.** Interviews, offers and employer rejections reach the shadow loop. Shadow only: `relevance_score` and `interview_likelihood` never change. No schema change and no new config key. `LOOP_VERSION` becomes `"outcome-v1"`.
+
+### 11.1 Why an outcome cannot be a new record kind
+
+- **Every outcome job is already an advance.** `_ADVANCE_STAGES` includes `interview` and `offer`, and `_ADVANCES_SQL` counts any job with an audit row into an advance stage.
+- **That includes rejected applications.** A job that went `applied→not_selected` or `applied→interview→not_selected` is already a full advance at weight 1, dated by its first advance-stage row.
+- **So an outcome can only re-weight or re-date the advance the job already has.** It never adds a record and never removes one.
+
+### 11.2 Mechanism: a weight per outcome level on the job's advance
+
+1. **Outcome level of a job,** from its outcome records (§11.4), first match wins:
+
+   | Level | Condition | Weight `w` (new `LoopParams` field) |
+   |---|---|---|
+   | `interview_rejected` | an employer rejection that stands, marked after interview | `w_interview_rejected = 1.5` |
+   | `offer` | an offer that stands | `w_offer = 3.0` |
+   | `interview` | an interview that stands | `w_interview = 2.0` |
+   | plain | none of the above, including an employer rejection before any interview | 1.0 |
+
+2. **Date of a weighted advance:** `at = max(advance.at, d)`.
+   - `d` is the offer row's date for `offer`, the interview row's date for `interview`, and for `interview_rejected` the interview row's date, else the offer row's.
+   - If `d` is undated, the advance keeps its own date.
+   - New `LoopParams.date_by_outcome = True`. When it is `False`, the advance keeps `advance.at`.
+3. **Role advance weight:** `A = Σ w_key · decay(at_key)` over advance keys. `R`, `n`, the share `s = R / (R + k·A)`, the thresholds and the target cap are unchanged.
+4. **Company evidence:** `C = max(0, Σ reject decay − k · Σ w_key · decay(at_key))` over advances at J's company. An interview at the company offsets "company not a fit" more than a plain advance does.
+5. **Outcomes alone count for nothing.** An outcome whose `job_id` has no advance record is ignored. In a database this cannot happen for interview or offer, because both are advance stages. A pre-interview employer rejection on a job that never advanced adds nothing, which is the rule anyway. The harness must script an advance next to each outcome.
+6. **Weights are at least 1.** `LoopParams.__post_init__` raises `ValueError` if any of the three is below 1.
+7. **Never lowers more than reject-v1.** Weights are ≥ 1, and dates only move later. So `A` never shrinks, a key's winner can only flip from reject to advance, and `R` and `n` never grow. Hence `delta(outcome-v1) ≥ delta(reject-v1)` on the same records, always.
+8. **Parity with reject-v1.** `V1_EQUIVALENT = LoopParams(w_interview=1, w_offer=1, w_interview_rejected=1, date_by_outcome=False)` reproduces reject-v1 exactly. This is a test fixture, not a shipped mode.
+
+### 11.3 Options compared (decision 1, "is it inert?")
+
+**Setting.** Constant k = 4, and the corpus contains "Widget Program Lead". J is "Widget Program Lead" at Globex, with base score 8. The rejects are fresh `role`-scope rejects of "Widget Program Lead" at distinct companies. Neighbour status was confirmed on the real code.
+
+**When an outcome can change a delta at all.** With k = 4, a −1 needs `R ≥ 12·A`. On a target title any `A > 0` already forces 0. So an outcome changes a result only on a non-target title, and only when the advance is old or there are many rejects.
+
+| Case | Records | reject-v1 | (a) weight per level (chosen) | (b) interview half-life 365 | (c) separate term |
+|---|---|---|---|---|---|
+| A | 4 rejects; advance and interview at 360 d | s 0.800, −1 would_lower | A 0.50, s 0.667, **0 below_threshold** | s 0.665, 0 | same as (a) |
+| B | 13 rejects; fresh advance and interview | s 0.765, −1 | s 0.619, **0** (offer: s 0.52, 0) | **−1, unchanged** | same as (a) |
+| C | 4 rejects; applied at 540 d, interview at 180 d | s 0.889, −2 | weight only: s 0.80, −1; with re-dating: s 0.50, **0** | depends on date | same as (a) |
+| D (company) | J "Data Analyst" at Acme; 2 fresh "Company Not a Fit" rejects at Acme on other titles; advance "Field Service Technician" at Acme, 360 d | C 1.0, −1 | interview: C 0.0, **0**; interview_rejected: C 0.5, 0; pre-interview rejection: C 1.0, −1 | — | — |
+| E | Case A, then an employer rejection after the interview | −1 | A 0.375, s 0.727, **0** | — | — |
+| F | Case A without the interview, plus an employer rejection before interview | −1 | −1, unchanged | — | — |
+| F′ | Case F with no advance at all | −2 | — | — | — |
+| G | Case A, with J a target title | 0 (A > 0) | 0: inert | 0 | 0 |
+
+- **Case F against F′:** a pre-interview rejection keeps the operator's advance; with no advance at all the result would be −2.
+- **(b) is rejected.** It does nothing on fresh records (case B), and its effect only appears through age, which is hard to reason about.
+- **(c) is rejected.** `s = R / (R + k·A + k_o·O)`, with the job already inside `A`, is algebraically (a) with `w = 1 + k_o/k`. It adds a second accounting of the same job and new evidence fields.
+- **Gated variant (c′), also rejected.** "Any outcome neighbour with `O ≥ 0.5` forces role delta 0" leaves case A at −1, sets case B to 0 whatever the reject count, and switches on and off at the gate. Too blunt for outcome volumes of 0 to 30.
+- **Expected live effect is small.** It is mostly visible on the #1331 scripted history. The would-lower count can only fall.
+
+### 11.4 `findajob.outcomes.job_outcomes(conn)` (decisions 3, 7 and 9)
+
+**Return shape.** `job_outcomes(conn) -> tuple[OutcomeRecord, ...]`.
+
+- `OutcomeRecord(job_id, title, company, kind, at, after_interview=False)`, with `kind ∈ {"interview", "offer", "employer_rejection"}` and `at` an aware UTC datetime or `None`.
+- At most one record per `(job_id, kind)`, sorted by `(job_id, kind)`.
+- Only jobs with at least one standing outcome appear. #1339 takes its denominator from the jobs it bands and joins outcomes by `job_id`.
+- For #1339, a job's highest outcome is `offer > interview > employer_rejection`, from this one tuple. Nothing is built for #1339.
+
+**Which jobs are read.** `REAL_JOB_SQL` (synthetic = 0, not a dupe), restricted to jobs whose current stage, or any stage audit row, involves `interview`, `offer` or `not_selected`.
+
+**Replay.** Stage audit rows are replayed per job in `(changed_at, id)` order. `changed_at` is second-resolution, so `id` does the real ordering when two rows share a second. Define `PRE_INTERVIEW = {discovered, enriched, scored, manual_review, prep_in_progress, briefing_ready, materials_drafted, applied}`. For each row:
+
+9. **Un-interview** (`old='interview'` and `new ∈ UNDO_TARGETS`, where `UNDO_TARGETS = PRE_INTERVIEW − {prep_in_progress}`) cancels the interview. `changed_by` is not read. The row's `new` side still goes through rules 12 and 13.
+   - **Why not `changed_by='user'`.** `un_interview_job` restores the `old_value` of the latest `→interview` row (#1362). After a restore or an offer correction, that value is `withdrawn`, `withdrawn_fallback`, `not_selected` or `offer`. Undo Interview there reverses the restore and not the employer's interview, so the interview stands. In order: a `→not_selected` row records a rejection after interview (rule 13), a `→offer` row re-enters the offer (rule 12), and a `→withdrawn` row cancels nothing (rule 15). All three were reproduced on the real routes in review.
+   - **Why not `prep_in_progress`.** The Materials Regenerate action claims a job from any stage, so `interview→prep_in_progress` is a rebuild of the materials and not an undo.
+10. **Leaving `not_selected`** (`old='not_selected'`) cancels the standing employer rejection. `un_not_selected_job` is the only way out of that stage.
+11. **Offer correction** (`old='offer'` and `new ∈ UNDO_TARGETS ∪ {interview}`) cancels the offer. `offer→prep_in_progress` (Regenerate) cancels nothing. After a misclicked Interviewing on an offer row, Undo Interview writes `interview→offer`, which re-enters the offer, dated at the undo (rule 12).
+12. **Entries.** `new='interview'` sets the interview only if none stands. `new='offer'` does the same for the offer. A restore into interview or offer (from un-not-selected, un-withdraw or promote-from-fallback) therefore never re-dates. Repeated interview / un-interview cycles leave the latest uncancelled entry.
+13. **Employer rejection.** `new='not_selected'` sets the standing rejection, with `after_interview` = an interview or offer stands at that row.
+14. **No audit history.** After the replay, `stage='interview'` or `'offer'` with nothing standing adds that outcome with `at=None`. `stage='not_selected'` with nothing standing adds a rejection with `after_interview` from the replay. An unknown prior stage means before interview, which is no evidence.
+15. **Withdrawal** (`withdrawn`, `withdrawn_fallback`) cancels nothing: the employer's interview or offer still happened.
+
+**`changed_by` rule.** It is ignored for employer rejections. All three writers are operator clicks: the manual route (stored as `'system'`), the detector confirm or reattribute (`'gmail_rejection_detector'`), and the archive reattribute (`'archive_reattribute'`). The detector itself only writes `rejection_suggestions`, so it is the only automatic source and every hit is confirmed by the operator. A guard test pins the caller set.
+
+**Errors.** It never swallows them. `load_history` calls it inside its existing `try`, so a failure logs `shadow_history_unavailable` and the pass is skipped.
+
+**Module layering (decision 8).** `outcomes.py` is the lower layer and imports only `findajob.timeutil`.
+
+- `parse_utc` moves to `findajob.timeutil`. `scoring_loop` re-exports it, so `sl.parse_utc` keeps working.
+- `scoring_loop` imports `OutcomeRecord`, `REAL_JOB_SQL` and `job_outcomes` from `outcomes`, with `_REAL_JOB = REAL_JOB_SQL`. No import cycle.
+
+### 11.5 Decisions
+
+1. **Mechanism:** (a), per §11.2 and §11.3.
+2. **Dating:** the outcome row, never earlier than the first advance row.
+   - The weight describes the employer's act, which happened at that row.
+   - Re-dating only freshens `A`, so it is monotone safe.
+   - Case C shows it matters: weight alone gives −1, weight plus re-dating gives 0, against −2 in reject-v1.
+3. **Reversals:** the replay in §11.4, rules 9 to 15.
+4. **`_latest_per_key`:**
+   - The act order becomes `(at, is_advance, weight, level, reason)`, which is deterministic for same-time advances.
+   - When a key's winner is an advance, the key carries the highest weight, and its level, among that key's advance acts. A newer plain repost advance therefore does not hide an older interview.
+   - **Re-dating can flip precedence.** Take a plain advance at 30 d, an operator `role` reject of a repost on the same key at 20 d, and an interview at 10 d. Reject-v1: the reject wins. Outcome-v1: the advance wins.
+   - **The operator's later word still wins.** An operator reject at 5 d, after the 10 d interview, wins in both versions.
+   - **An employer rejection is never an act.** It only sets a weight of at least 1, is never dated by the `not_selected` row, and never enters `feedback_log`.
+5. **Digest, change test and version:**
+   - An advance's digest entry becomes `advance|title|company|level` when the level is set; the plain form is unchanged. An applied→interview change therefore rewrites stored evidence even when the delta stays the same.
+   - `LOOP_VERSION = "outcome-v1"`. `"v"` is already compared in `_evidence_changed`, so the first pass rewrites every eligible row once: at most the eligible count, batches of 100, shadow columns only. That is acceptable.
+   - Frozen (ineligible) rows keep `reject-v1` forever. Mixed versions are expected, and #1339 reads the would-score, not `v`.
+6. **Neighbour kind:** stays {"reject", "advance"}, with no new user text.
+   - Each neighbour in the evidence JSON gains `"outcome"`: `null`, `"interview"`, `"offer"` or `"interview_rejected"`. This is measurement data only (§3.8).
+   - The stored neighbour list puts rejects first (youngest first), then advances (youngest first), before the `max_neighbors` cap. An advance, which an outcome may re-date to a young age, never displaces a reject. This also applies with no outcomes, so against reject-v1 the "Why?" list can show more turned-down examples and the weekly sentence can name a different reason; the strings are unchanged. With five or more contributing rejects no advance is stored, so measurement reads `role.A`, not the neighbours. The digest still covers every contributing act.
+   - For a weighted advance, `Neighbor.age_days` is the age of its re-dated outcome date, not of the first advance row. Measurement readers (#1339) must not read it as the application date (§4.3).
+   - The job-page sentence and the weekly sentence read only reject neighbours; their strings are unchanged.
+   - Flagged, not designed: telling the user "jobs like this one got you interviews" would need new copy and maintainer approval first.
+7. **`job_outcomes`:** §11.4.
+8. **API:**
+   - `FeedbackHistory` gains `outcomes: tuple[OutcomeRecord, ...] = ()` as its last field.
+   - `from_records(rejects, advances, corpus_titles, scopes, target_role_text, now, *, outcomes=())`.
+   - `AdvanceRecord(job_id, title, company, at)` keeps working positionally.
+   - `_Act` and `Neighbor` gain trailing defaulted fields (`weight=1.0`, `level=""`; `outcome=None`).
+9. **Synthetic jobs:** an interview, offer or employer rejection on a synthetic or dupe job is never read (`REAL_JOB_SQL`). There is a test on the route path.
+10. **`interview_likelihood`:** no effect.
+11. **`scored_by`:** no change. #1338 widens history, not eligibility, so nothing is built. Manual ingest and speculative-approver rows stay ineligible.
+12. **Events:** `shadow_pass_complete` gains `outcome_records` (the number of outcome records read).
+
+**Spec edits that go with §11:**
+
+- §3.5 step 3 and §3.5 step 7: add "weighted per §11.2".
+- §3.5 closing line: `LOOP_VERSION` is now `"outcome-v1"`.
+- §4.3: the neighbour `outcome` field.
+- §5.3: "built; see §11".
+- Decisions made during implementation: items (h) to (l), added when #1338 was built.
+

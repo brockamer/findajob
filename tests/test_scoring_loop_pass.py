@@ -216,6 +216,69 @@ def test_no_history_row_gets_evidence_with_zero_delta(conn, events):
     assert json.loads(raw)["status"] == "no_history"
 
 
+# --- outcomes (#1338) --------------------------------------------------------
+
+
+def _widget_history(conn, profile_text=""):
+    return load_history(conn, now=NOW, scopes=SCOPES, profile_text=profile_text)
+
+
+def test_a_reject_v1_row_is_rewritten_once(conn, events):
+    _job(conn, "j1", title="Widget Program Lead", company="Globex")
+    run_shadow_pass(conn, _widget_history(conn))
+    _, raw = _shadow(conn, "j1")
+    stored = json.loads(raw)
+    assert stored["v"] == LOOP_VERSION == "outcome-v1"
+    stored["v"] = "reject-v1"
+    conn.execute("UPDATE jobs SET shadow_evidence = ? WHERE id = 'j1'", (json.dumps(stored),))
+    conn.commit()
+    assert run_shadow_pass(conn, _widget_history(conn)).written == 1
+    assert json.loads(_shadow(conn, "j1")[1])["v"] == "outcome-v1"
+    assert run_shadow_pass(conn, _widget_history(conn)).written == 0
+
+
+def test_a_new_interview_rewrites_the_row_though_the_delta_is_unchanged(conn, events):
+    target = "Widget Program Lead\n"
+    for i, company in enumerate(("Initech", "Vandelay", "Hooli", "Wonka")):
+        _reject(conn, f"r{i}", company, title="Widget Program Lead")
+    _job(conn, "a1", title="Widget Program Lead", company="Acme", stage="applied")
+    conn.execute(
+        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at, changed_by) "
+        "VALUES ('a1', 'stage', 'scored', 'applied', '2026-11-20 09:00:00', 'system')"
+    )
+    _job(conn, "j1", title="Widget Program Lead", company="Globex")
+    conn.commit()
+    first = run_shadow_pass(conn, _widget_history(conn, target))
+    assert first.written == 1
+    delta, raw = _shadow(conn, "j1")
+    assert delta == 0
+    assert [nb["outcome"] for nb in json.loads(raw)["neighbors"] if nb["kind"] == "advance"] == [None]
+    conn.execute(
+        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at, changed_by) "
+        "VALUES ('a1', 'stage', 'applied', 'interview', '2026-11-25 09:00:00', 'system')"
+    )
+    conn.execute("UPDATE jobs SET stage = 'interview' WHERE id = 'a1'")
+    conn.commit()
+    second = run_shadow_pass(conn, _widget_history(conn, target))
+    assert second.written == 1
+    delta, raw = _shadow(conn, "j1")
+    assert delta == 0
+    assert [nb["outcome"] for nb in json.loads(raw)["neighbors"] if nb["kind"] == "advance"] == ["interview"]
+    assert run_shadow_pass(conn, _widget_history(conn, target)).written == 0
+
+
+def test_the_pass_logs_how_many_outcome_records_it_read(conn, events):
+    _job(conn, "i1", title="Widget Program Lead", company="Acme", stage="interview", scored_by="manual")
+    conn.execute(
+        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at, changed_by) "
+        "VALUES ('i1', 'stage', 'applied', 'interview', '2026-11-25 09:00:00', 'system')"
+    )
+    conn.commit()
+    run_shadow_pass(conn, _widget_history(conn))
+    [done] = [e for e in events() if e["event"] == "shadow_pass_complete"]
+    assert done["outcome_records"] == 1
+
+
 # --- learned_adjustment_mode -------------------------------------------------
 
 

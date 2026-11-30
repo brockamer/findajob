@@ -65,6 +65,26 @@ def utc_str_to_local_date(ts: str, tz: str | None = None) -> date:
     return datetime.strptime(ts, _DB_TS_FMT).replace(tzinfo=UTC).astimezone(zi).date()
 
 
+def parse_utc(value: str | None) -> datetime | None:
+    """Parse a stored timestamp to an aware UTC datetime, or None. Never raises.
+
+    Accepts ``YYYY-MM-DD HH:MM:SS`` (naive, read as UTC) and ISO 8601 with
+    ``T``, an offset or ``Z``.
+    """
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
 def is_valid_timezone(zone: str) -> bool:
     """True iff ``zone`` (after stripping) names a resolvable IANA zone.
 

@@ -155,6 +155,13 @@ def test_parse_utc_forms():
     assert sl.parse_utc("2026-11-29T05:30:05-07:00").utcoffset().total_seconds() == 0
 
 
+def test_parse_utc_lives_in_timeutil():
+    from findajob.timeutil import parse_utc
+
+    assert sl.parse_utc is parse_utc
+    assert parse_utc("2026-11-29 12:30:05") == datetime(2026, 11, 29, 12, 30, 5, tzinfo=UTC)
+
+
 def test_parse_utc_out_of_range_values_return_none():
     assert sl.parse_utc("0001-01-01T00:00:00+05:00") is None
     assert sl.parse_utc("9999-12-31T23:59:59-05:00") is None
