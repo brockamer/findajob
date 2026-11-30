@@ -117,12 +117,17 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
             )
             if refused is not None:
                 # So a default model that has been dropped or blocked shows up in the logs.
-                log_event(
-                    "onboarding_smoke_model_refused",
-                    http_code=e.code,
-                    model=model,
-                    excerpt=error_excerpt(error_body),
-                )
+                # The check never raises, and the except Exception below does not cover this
+                # handler, so a failed log write is dropped here.
+                try:
+                    log_event(
+                        "onboarding_smoke_model_refused",
+                        http_code=e.code,
+                        model=model,
+                        excerpt=error_excerpt(error_body),
+                    )
+                except Exception:  # noqa: BLE001, S110
+                    pass
                 return False, refused
         return False, (
             f"OpenRouter returned HTTP {e.code}: {error_excerpt(error_body)}. "

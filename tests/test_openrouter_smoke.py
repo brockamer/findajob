@@ -422,3 +422,15 @@ def test_the_401_402_429_mapping_is_unchanged_even_when_the_body_names_a_model()
             ):
                 ok, err = verify_openrouter_key("sk-or-v1-key")
             assert (ok, err) == (False, text), (code, body)
+
+
+def test_an_unwritable_event_log_still_returns_the_refusal_sentence() -> None:
+    # The check never raises: a log write failure must not escape the HTTPError handler.
+    with (
+        patch("findajob.onboarding.openrouter_smoke.log_event", side_effect=OSError("disk full")),
+        patch(
+            "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+            side_effect=_http_error(404, BODY_NO_ENDPOINTS),
+        ),
+    ):
+        assert verify_openrouter_key("sk-or-v1-good") == (False, PRIVACY_BLOCKED)
