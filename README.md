@@ -81,6 +81,7 @@ Once it's live, a one-time onboarding interview — a roughly hour-long chat ins
 
 findajob runs in production on maintainer-run instances, and the codebase is a worked example of how a multi-stage LLM pipeline holds together in production.
 
+- **[Find → prep → learn](docs/architecture/find-prep-learn.md)** — the loop on one page: each step's code, which steps are code and which are LLM calls, what "learns from your rejections" means, and the dated eval results
 - **[Architecture](docs/architecture.md)** — system design, the prep pipeline's stage-by-stage data flow, and the per-stage model choices
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — dev setup, commit conventions, and the architectural invariants the code enforces
 - **[Project board](https://github.com/users/brockamer/projects/1)** — the single source of truth for active work

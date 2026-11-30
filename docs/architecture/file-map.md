@@ -164,6 +164,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 # ── Agent / maintainer reference (linked from AGENTS.md § Key File Locations) ─
 <repo>/docs/status.md                         # one page: audience, posture, what is next, standing rulings (#1157); roadmap.md stays the decision log
+<repo>/docs/architecture/find-prep-learn.md     # one-page find → prep → learn loop: code per step, code vs LLM, eval results
 <repo>/docs/architecture/models-and-paths.md   # per-role models, pipeline plumbing, container path shifts
 <repo>/docs/architecture/data-ownership.md     # backup-critical vs rebuildable state, per path
 <repo>/docs/architecture/web-frontend.md       # URL groups, /settings/ + /onboarding/ detail, per-column filter framework

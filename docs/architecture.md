@@ -24,6 +24,8 @@ The payoff is a system whose failures are diagnosable by reading — you can see
 exactly what each stage received and produced — rather than by re-running a
 black box.
 
+For the whole loop on one page (find, prep, learn), with the code behind each step and the eval results, see [`architecture/find-prep-learn.md`](architecture/find-prep-learn.md).
+
 ## Scheduler
 
 Schedules live in **`ops/scheduled-jobs.yaml`** (canonical, repo-tracked).
