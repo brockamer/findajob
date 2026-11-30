@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-29
 - **Reviewed:** `career-ops-hq/career-ops`, MIT, commit `7c30a033beb25cfa63bcebc44991c6af21148cc0` (main, 2026-11-29).
-- **Method:** desk read of code and docs only, from a shallow clone at that commit. Nothing was installed, run or built. findajob was read at `b26c7c1`.
+- **Method:** desk read of code and docs only, from a shallow clone at that commit. Nothing was installed, run or built. findajob was read at `b26c7c1`. The findajob paragraph in section 1 and the Learning row in section 2 were refreshed on 2026-11-30 against `04c6b9a`, which includes #1391 (the reject-reason hint dropped from live scoring).
 
 ## 1. Verdict on the rejection loop
 
@@ -24,7 +24,7 @@
 | Scoring | LLM A–H evaluation blocks → 1–5 score (`modes/oferta.md`); optional regex pre-score gate (`prescore.mjs`); optional LLM re-rank (`rank-pipeline.mjs`). | Deterministic Stage-1/location prefilter, then a 1–10 LLM score via OpenRouter. |
 | Materials | Tailored CV (HTML/LaTeX → PDF), cover letters, emails, application-form answers (never submitted). | Prep phases: briefing, resume, cover letter, interview prep. |
 | Tracking | `data/applications.md` tracker, `status-log.tsv` ledger, outcome journals. | `jobs` stages, `audit_log`, board lifecycle. |
-| Learning from outcomes | Advisory analytics; changes go through user-approved agent edits (section 1). | Automatic scorer feedback block from user rejections; human-gated prefilter proposals. |
+| Learning from outcomes | Advisory analytics; changes go through user-approved agent edits (section 1). | A watch-only learning trial that records what rejections, interviews and offers would change and alters no score; human-gated prefilter proposals. |
 | Deployment | Local workspace; Docker image for the scripts only, with no AI CLI inside (`DOCKER.md`). Scheduling is left to the user's OS cron (`docs/AUTOMATION.md`). | Self-hosted Docker image with its own scheduler. |
 | Licence | MIT | MIT |
 
