@@ -262,7 +262,7 @@ _APPLIED_STAGE_ROWS_SQL = f"""
 
 # A row into one of these ends the application in flight (an un-apply, or a Regenerate
 # from any stage); the next row into applied is a new application.
-_LEAVES_APPLIED = PRE_INTERVIEW - {"applied"}
+_LEAVES_APPLIED = PRE_INTERVIEW - {"applied", "response_received"}
 
 
 def _applied_dates(conn: sqlite3.Connection) -> dict[str, datetime | None]:
