@@ -38,7 +38,7 @@ Set by `build-image.yml`:
 | `:edge` | moving | every `main` push | unreleased work; trying changes before they ship |
 | `:main-<sha>` | immutable | every `main` push | bisecting, precise pinning |
 | `:vX.Y.Z` | immutable | `v*.*.*` tag push | audit trail for a specific release |
-| `:vX.Y` | moving | `v*.*.*` tag push | freeze on a specific minor series |
+| `:vX.Y` | moving | a plain `vX.Y.Z` tag push (not a `-rc` tag) | freeze on a specific minor series |
 
 ---
 
@@ -129,7 +129,7 @@ git push origin "v${VERSION}"
 That push triggers both workflows: `build-image.yml` pushes the image tags,
 `create-release.yml` generates the GitHub Release. `:latest` moves with the
 tag push only when this is the highest plain `vX.Y.Z` release; the job output
-of the "Compute tags" step states the decision and the reason.
+of the "Move :latest" step states the decision and the reason.
 
 ---
 
@@ -196,6 +196,9 @@ If a regression is found after a release ships:
    gh workflow run retag-latest.yml -R <owner>/findajob -f tag=v<GOOD>
    ```
    The Actions tab (**Retag latest** > **Run workflow**) does the same.
+   Wait for any running tag build first: a release build moves `:latest` at its
+   end and would undo the retag. Do not re-run an image build from before #1378
+   either; that version of `build-image.yml` moves `:latest` on every run.
 
 3. Redeploy your instance(s) against the restored `:latest`.
 
@@ -227,5 +230,4 @@ notes. Mislabeling is low-stakes — the label is editable post-merge.
 ## Install templates
 
 `ops/compose.yaml.example` defaults to `:latest`.
-Fresh users following the install docs land on the same image every existing
-deployment runs. No per-release template maintenance is required.
+Fresh users following the install docs land on the newest release. No per-release template maintenance is required.

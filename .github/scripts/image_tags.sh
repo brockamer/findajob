@@ -10,6 +10,8 @@
 #       `:latest` moves only when <pushed-tag> is a plain vX.Y.Z and no
 #       higher plain vX.Y.Z exists. The pushed tag counts as present even when
 #       stdin does not list it.
+#   image_tags.sh is-plain <tag>
+#       exit 0 when <tag> is a plain vX.Y.Z (no pre-release suffix), 1 otherwise.
 #   image_tags.sh validate-retag <tag>
 #       stdin: the repo's release tag names, one per line.
 #       exit 0 when <tag> is a plain vX.Y.Z, is in the list, and its image
@@ -62,7 +64,8 @@ validate_retag() {
 }
 
 case "${1:-}" in
+  is-plain) shift; is_plain_version "${1:-}" ;;
   latest-decision) shift; latest_decision "$@" ;;
   validate-retag) shift; validate_retag "$@" ;;
-  *) echo "usage: image_tags.sh latest-decision|validate-retag <tag>" >&2; exit 2 ;;
+  *) echo "usage: image_tags.sh is-plain|latest-decision|validate-retag <tag>" >&2; exit 2 ;;
 esac

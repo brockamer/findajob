@@ -16,7 +16,8 @@ permissions:
   contents: read
   packages: write
 
-# Two retags must not race on `:latest`; the later one waits.
+# Two retags queue rather than overlap. A release build moves `:latest` in its
+# own run, so wait for any running tag build before a retag (release-process.md).
 concurrency:
   group: retag-latest
   cancel-in-progress: false
@@ -54,6 +55,7 @@ jobs:
           IMAGE_OWNER: ${{ github.repository_owner }}
           TAG: ${{ inputs.tag }}
         run: |
+          set -eo pipefail
           IMAGE="ghcr.io/${IMAGE_OWNER}/findajob"
           docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${TAG}"
           echo "## :latest now points at ${TAG}" >> "$GITHUB_STEP_SUMMARY"

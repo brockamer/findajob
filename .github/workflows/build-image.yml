@@ -66,18 +66,15 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v*.*.* ]]; then
             VERSION="${GITHUB_REF#refs/tags/}"              # v0.1.3
             MINOR="${VERSION%.*}"                            # v0.1
-            TAGS="${IMAGE}:${VERSION},${IMAGE}:${MINOR}"
-            # `:latest` follows the newest release, never main (#1378). It moves
-            # only for a plain vX.Y.Z that is the highest release; a pre-release
-            # suffix or an older-series patch leaves it where it is. The tag
-            # list comes from the remote, so a shallow checkout does not matter.
-            DECISION="$(git ls-remote --tags --refs origin 'v*' \
-              | sed 's|.*refs/tags/||' \
-              | bash .github/scripts/image_tags.sh latest-decision "${VERSION}")"
-            echo ":latest decision: ${DECISION}"
-            if [[ "${DECISION}" == yes:* ]]; then
-              TAGS="${TAGS},${IMAGE}:latest"
+            TAGS="${IMAGE}:${VERSION}"
+            # The glob above also matches a pre-release such as v1.0.0-rc1.
+            # Only a plain vX.Y.Z moves the `:vX.Y` series alias.
+            if bash .github/scripts/image_tags.sh is-plain "${VERSION}"; then
+              TAGS="${TAGS},${IMAGE}:${MINOR}"
             fi
+            # `:latest` is not in this list: the "Move :latest" step decides it
+            # after the push, so the decision sees every tag pushed meanwhile.
+            echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           elif [[ "${GITHUB_REF}" == refs/heads/main ]]; then
             # `:edge` is every main commit, unreleased. `:latest` is not touched.
             SHA="${GITHUB_SHA::7}"
@@ -112,3 +109,27 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
+
+      # `:latest` follows the newest release, never main (#1378). It moves only
+      # for a plain vX.Y.Z that is the highest release; a pre-release or an
+      # older-series patch leaves it where it is. The decision runs after the
+      # long multi-arch build, so a higher tag pushed meanwhile wins, and the
+      # move copies the pushed image by digest. The tag list comes from the
+      # remote, so a shallow checkout does not matter.
+      - name: Move :latest
+        if: steps.tags.outputs.version != '' && env.IS_FORK_PR != 'true'
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          # A failed `git ls-remote` must stop the step: an empty tag list would
+          # make the pushed tag look like the highest release.
+          set -eo pipefail
+          IMAGE="ghcr.io/${REPO_OWNER}/findajob"
+          DECISION="$(git ls-remote --tags --refs origin 'v*' \
+            | sed 's|.*refs/tags/||' \
+            | bash .github/scripts/image_tags.sh latest-decision "${VERSION}")"
+          echo ":latest decision: ${DECISION}"
+          if [[ "${DECISION}" == yes:* ]]; then
+            docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${VERSION}"
+          fi

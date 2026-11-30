@@ -124,3 +124,55 @@ def test_retag_passes_the_full_image_reference_to_the_inspect_command(tmp_path):
     result = retag("v0.39.0", inspect=f"bash {fake}")
     assert result.returncode == 0, result.stderr
     assert out.read_text().strip() == "ghcr.io/someowner/findajob:v0.39.0"
+
+
+@pytest.mark.parametrize(
+    ("tag", "plain"),
+    [("v0.39.1", True), ("v10.0.0", True), ("v1.0.0-rc1", False), ("v1.2.3.4", False), ("vx.y.z", False)],
+)
+def test_is_plain_separates_releases_from_pre_releases(tag, plain):
+    assert (run(["is-plain", tag]).returncode == 0) is plain
+
+
+# The workflows are YAML around the script; these guards pin the parts of them
+# that the script tests cannot reach.
+WORKFLOWS = SCRIPT.parent.parent / "workflows"
+
+
+def _steps(name):
+    import yaml
+
+    doc = yaml.safe_load((WORKFLOWS / name).read_text())
+    return [step for job in doc["jobs"].values() for step in job["steps"]]
+
+
+LATEST_REF = "${IMAGE}:latest"  # the reference a step must write to publish :latest
+
+
+def test_main_pushes_publish_edge_and_never_latest():
+    compute = next(s for s in _steps("build-image.yml") if s.get("id") == "tags")["run"]
+    main_branch = compute.split("refs/heads/main ]]; then", 1)[1].split("elif", 1)[0]
+    assert "${IMAGE}:edge" in main_branch
+    assert LATEST_REF not in compute
+
+
+def test_only_the_move_step_publishes_latest_and_it_asks_the_script():
+    steps = _steps("build-image.yml")
+    writers = [s.get("name") for s in steps if LATEST_REF in s.get("run", "")]
+    assert writers == ["Move :latest"]
+    move = next(s for s in steps if s.get("name") == "Move :latest")["run"]
+    assert "set -eo pipefail" in move
+    assert "image_tags.sh latest-decision" in move
+
+
+def test_retag_workflow_validates_with_the_script():
+    runs = " ".join(s.get("run", "") for s in _steps("retag-latest.yml"))
+    assert "image_tags.sh validate-retag" in runs
+
+
+@pytest.mark.parametrize("name", ["build-image.yml", "retag-latest.yml"])
+def test_no_run_block_interpolates_workflow_inputs(name):
+    for step in _steps(name):
+        body = step.get("run", "")
+        assert "${{ inputs." not in body
+        assert "${{ github.event.inputs." not in body
