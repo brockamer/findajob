@@ -28,6 +28,7 @@ config/business_sector_employers_reference.md
 config/spend_ceiling.txt
 data/timezone
 data/.onboarding-complete
+data/openrouter_connect.json
 # Onboarding backups: copies of the profile, resume and config files
 .backups/
 CLAUDE.local.md

@@ -129,6 +129,19 @@ Cap-reached rule: when the resume time is on a later local day, the text says "t
 - **The free-mode flag survives a restart.** The flag file stays out of the tracked config that `ops/entrypoint.sh` copies again on every start. A restart must not reset it. `free_models.yaml` is in the copied set, so a new release brings an updated list.
 - **Deny on free ids.** `_provider_block` skips deny only for a `:free` id that comes from an operator override. It must skip deny for a free-mode id in the same way.
 
+## Decisions made during implementation (PR A)
+
+Interpretations the plan set out for sign-off, and calls made while building PR A. The code and tests follow them.
+
+1. **Start route method.** `POST /onboarding/openrouter/start` is a plain `<form>` route, listed in `PLAIN_FORM_ROUTES`, so the cross-site middleware covers it. The paste page is a GET that creates a paste-mode record. That is safe because the store is bounded (at most 16 live records) and a cross-site page cannot read the response.
+2. **"Mismatched" `state`.** The record exists and is unused, but it was issued for the other mode (callback vs paste), or for a different callback address than the request's (the stored callback address is not exactly the request's). A mismatched claim burns the state, as a replayed one does.
+3. **Key check failures.** `GET /api/v1/key` returns 401: refuse and save nothing. Any other failure of that check: the key came straight from OpenRouter's exchange, so save it and show "OpenRouter is connected." with no credit sentence.
+4. **Unsendable or unstorable keys.** The key check never sends a key containing whitespace or a control character; it answers "unknown". A key that cannot be stored as one `data/.env` line ends in "failed" with nothing saved.
+5. **A refusal with a key already saved.** The Connect button is offered again under the refusal sentence, because the saved-key summary has no such button.
+6. **The paste page is served `Cache-Control: no-store`.** It carries a live single-use `state`.
+7. **Events.** `openrouter_connect_started` (mode), `openrouter_connect_refused` (reason, mode), `openrouter_connect_saved` (no_credit, mode) and `openrouter_connect_failed` (stage, kind, mode). None carries the code, the verifier, the `state` or the key.
+8. **The `?connect=` outcome.** Every answer to a request that carries a code is a 303 to `/onboarding/?connect=<ok|no_credit|refused|failed>`. The value only selects a fixed sentence and is never echoed; a success value shows only when a key is saved.
+
 ## Left to the builder
 
 - The storage form for the PKCE state and for the pause state.

@@ -29,7 +29,30 @@ OpenRouter is the service that handles every AI call findajob makes. One
 account covers everything — you don't need separate accounts for each AI
 model findajob uses.
 
-### Steps
+### Connect OpenRouter (recommended)
+
+On findajob's onboarding page, Step 1, click **Connect OpenRouter**.
+OpenRouter opens: sign in, or create a free account, and approve the
+connection. findajob then creates the key and saves it for you, labelled
+"findajob". You copy nothing.
+
+The key has no spending limit and no expiry unless you set one on
+OpenRouter's own page while you approve the connection. You can change it
+later at <https://openrouter.ai/settings/keys>.
+
+A new account has no credit yet. findajob says so after it connects. Add
+credit at <https://openrouter.ai/credits> before you use the AI features;
+[`cost.md`](cost.md) has monthly estimates.
+
+**If OpenRouter does not send you back to findajob** (some addresses, such
+as a private network name, may not be accepted), click **Didn't come back
+here? Paste the code OpenRouter shows you.** Open the sign-in link on that
+page, approve the connection, copy the code OpenRouter shows you, paste it
+into the field and click **Connect**. A sign-in link works once and lasts 10
+minutes; if it has run out, findajob says so and nothing is saved. Click
+**Connect OpenRouter** again.
+
+### Paste a key you already have
 
 1. Go to <https://openrouter.ai>.
 2. Sign up using Google, GitHub, or email (sign-in / sign-up controls are
@@ -43,7 +66,7 @@ model findajob uses.
    with `sk-or-v1-` and is shown to you only once. (If you lose it, create
    a new one at the same URL — keys are free to mint.)
 5. Paste it into findajob's onboarding page in the **OpenRouter API key**
-   field.
+   field, under **Or paste a key you already have**.
 
 ### What findajob does with it
 
