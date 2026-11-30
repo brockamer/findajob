@@ -365,7 +365,7 @@ def test_evidence_shape_and_rounding():
         "key_digest",
         "computed_at",
     ]
-    assert ev["v"] == "reject-v1" == sl.LOOP_VERSION
+    assert ev["v"] == "outcome-v1" == sl.LOOP_VERSION
     assert ev["mode"] == "shadow"
     assert ev["status"] == "below_threshold"
     assert ev["role"] == {"R": 3.0, "A": 1.0, "share": 0.429, "n": 3, "target_role_cap": False}
@@ -373,7 +373,7 @@ def test_evidence_shape_and_rounding():
     assert ev["corpus_size"] == len(CORPUS)
     assert ev["computed_at"] == NOW.isoformat()
     assert len(ev["neighbors"]) == 4
-    assert set(ev["neighbors"][0]) == {"title", "company", "reason", "kind", "age_days"}
+    assert set(ev["neighbors"][0]) == {"title", "company", "reason", "kind", "age_days", "outcome"}
 
 
 def test_evidence_is_json_serialisable():

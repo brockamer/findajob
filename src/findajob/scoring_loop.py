@@ -59,7 +59,7 @@ __all__ = [
     "weekly_summary",
 ]
 
-LOOP_VERSION = "reject-v1"
+LOOP_VERSION = "outcome-v1"
 
 
 def tokenize_title(title: str) -> frozenset[str]:
@@ -308,6 +308,7 @@ class ShadowResult:
                     "reason": nb.reason,
                     "kind": nb.kind,
                     "age_days": nb.age_days,
+                    "outcome": nb.outcome,
                 }
                 for nb in self.neighbors
             ],
@@ -531,6 +532,7 @@ def shadow_adjustment(
     contributing: dict[tuple[str, str, str], _Act] = {}
     for act in (*role_acts, *company_acts):
         contributing.setdefault((act.kind, act.title_key, act.company_key), act)
+    # An advance with an outcome level adds it, so a new interview rewrites the row.
     # A reject's reason is stored in the evidence and quoted in the weekly push,
     # so an edited reason must change the digest and get the row rewritten.
     key_digest = hashlib.sha256(
@@ -538,14 +540,15 @@ def shadow_adjustment(
             sorted(
                 f"{a.kind}|{a.title_key}|{a.company_key}|{a.reason or ''}"
                 if a.kind == "reject"
-                else f"{a.kind}|{a.title_key}|{a.company_key}"
+                else f"{a.kind}|{a.title_key}|{a.company_key}" + (f"|{a.level}" if a.level else "")
                 for a in contributing.values()
             )
         ).encode()
     ).hexdigest()[:16]
     ordered = sorted(contributing.values(), key=lambda a: (a.age_days, a.kind, a.title_key, a.company_key))
     neighbors = tuple(
-        Neighbor(a.title, a.company, a.reason, a.kind, int(a.age_days)) for a in ordered[: p.max_neighbors]
+        Neighbor(a.title, a.company, a.reason, a.kind, int(a.age_days), a.level or None)
+        for a in ordered[: p.max_neighbors]
     )
 
     return ShadowResult(

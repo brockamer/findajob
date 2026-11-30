@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -274,3 +276,80 @@ def test_outcome_weights_never_lower_more_than_v1(case):
     rejects, advances, outcomes, kw = case()
     new, old = both(rejects, advances, outcomes, **kw)
     assert new.delta >= old.delta
+
+
+# ---- digest, evidence and version (Task 5) -------------------------------------------------------
+
+
+def test_loop_version_is_outcome_v1():
+    assert sl.LOOP_VERSION == "outcome-v1"
+    rejects, advances, outcomes, _ = case_a()
+    assert run(rejects, advances, outcomes).evidence(NOW)["v"] == "outcome-v1"
+
+
+def test_an_interview_changes_the_digest_even_when_the_delta_does_not():
+    rejects, advances, outcomes, kw = case_g()
+    with_interview = run(rejects, advances, outcomes, **kw)
+    without = run(rejects, advances, [], **kw)
+    assert with_interview.delta == without.delta == 0
+    assert with_interview.key_digest != without.key_digest
+
+
+def test_a_different_level_changes_the_digest():
+    rejects, advances, _, kw = case_g()
+    interview = run(rejects, advances, [O("a1", "interview", 360)], **kw)
+    offer = run(rejects, advances, [O("a1", "offer", 360)], **kw)
+    assert interview.key_digest != offer.key_digest
+
+
+def test_a_plain_advance_digest_is_the_reject_v1_form():
+    # An advance with no level contributes the same digest entry as before #1338.
+    r = run(fresh_rejects(1), [adv("a1", 5)], [])
+    expected = sorted(
+        [
+            "advance|widget program lead|acme",
+            *(f"reject|widget program lead|{c.casefold()}0|Skills Mismatch" for c in COMPANIES[:1]),
+        ]
+    )
+    assert r.key_digest == hashlib.sha256(json.dumps(expected).encode()).hexdigest()[:16]
+
+
+def test_neighbor_outcome_is_the_level_for_advances_and_none_for_rejects():
+    rejects, advances, outcomes, _ = case_a()
+    r = run(rejects, advances, outcomes)
+    by_kind = {(nb.kind, nb.outcome) for nb in r.neighbors}
+    assert ("advance", "interview") in by_kind
+    assert {nb.outcome for nb in r.neighbors if nb.kind == "reject"} == {None}
+    assert all(nb.kind in ("reject", "advance") for nb in r.neighbors)
+
+
+def test_evidence_emits_the_neighbor_outcome():
+    rejects, advances, outcomes, _ = case_a()
+    ev = run(rejects, advances, outcomes).evidence(NOW)
+    assert all(set(nb) == {"title", "company", "reason", "kind", "age_days", "outcome"} for nb in ev["neighbors"])
+    assert [nb["outcome"] for nb in ev["neighbors"] if nb["kind"] == "advance"] == ["interview"]
+    assert {nb["outcome"] for nb in ev["neighbors"] if nb["kind"] == "reject"} == {None}
+
+
+def test_a_plain_advance_has_no_outcome_in_the_evidence():
+    ev = run(fresh_rejects(2), [adv("a1", 5)], []).evidence(NOW)
+    assert [nb["outcome"] for nb in ev["neighbors"] if nb["kind"] == "advance"] == [None]
+
+
+def test_the_winning_key_reports_the_level_it_carries():
+    advances = [adv("a1", 5), adv("a2", 60)]
+    r = run(fresh_rejects(2), advances, [O("a2", "interview", 50)])
+    assert [nb.outcome for nb in r.neighbors if nb.kind == "advance"] == ["interview"]
+
+
+def test_same_time_advances_report_the_highest_level():
+    advances = [adv("a1", 30), adv("a2", 30)]
+    outcomes = [O("a1", "interview", 30), O("a2", "offer", 30)]
+    for adv_order, out_order in ((1, 1), (-1, -1)):
+        r = run(fresh_rejects(2), advances[::adv_order], outcomes[::out_order])
+        assert [nb.outcome for nb in r.neighbors if nb.kind == "advance"] == ["offer"]
+
+
+def test_evidence_with_outcomes_is_json_serialisable():
+    rejects, advances, outcomes, _ = case_e()
+    json.dumps(run(rejects, advances, outcomes).evidence(NOW))
