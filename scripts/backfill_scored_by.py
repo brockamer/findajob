@@ -2,7 +2,8 @@
 """Backfill jobs.scored_by for existing rows. Idempotent.
 
 Heuristic classification from score_flag_reason and ai_notes.
-Ambiguous rows default to 'llm'.
+Ambiguous rows default to 'llm'. Rows whose score the operator set
+(scored_by='operator') are left alone.
 """
 
 from __future__ import annotations
@@ -27,7 +28,9 @@ def classify(score_flag_reason: str | None, ai_notes: str | None) -> str:
 
 def main() -> None:
     conn = connect(DB_PATH, timeout=30)
-    rows = conn.execute("SELECT id, score_flag_reason, ai_notes FROM jobs").fetchall()
+    rows = conn.execute(
+        "SELECT id, score_flag_reason, ai_notes FROM jobs WHERE COALESCE(scored_by, '') != 'operator'"
+    ).fetchall()
     for job_id, sfr, notes in rows:
         conn.execute("UPDATE jobs SET scored_by=? WHERE id=?", (classify(sfr, notes), job_id))
     conn.commit()

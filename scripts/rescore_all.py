@@ -11,6 +11,7 @@ Usage:
     rescore_all.py --min-score 7      # only rescore jobs currently scored >=7
     rescore_all.py --min-score 7 --limit 40
     rescore_all.py --dry-run          # report what would be rescored, no LLM calls
+    rescore_all.py --include-operator # also rescore jobs whose score the operator set (skipped by default)
 """
 
 import argparse
@@ -45,6 +46,11 @@ def main():
         help="Only rescore jobs in this stage (scored, manual_review, enriched)",
     )
     parser.add_argument("--dry-run", action="store_true", help="Report what would be rescored without making LLM calls")
+    parser.add_argument(
+        "--include-operator",
+        action="store_true",
+        help="Also rescore jobs whose score the operator set (scored_by='operator')",
+    )
     args = parser.parse_args()
 
     conn = connect(DB_PATH, timeout=30)
@@ -74,6 +80,8 @@ def main():
     if args.min_score is not None:
         query += " AND relevance_score >= ?"
         params.append(args.min_score)
+    if not args.include_operator:
+        query += " AND COALESCE(scored_by, '') != 'operator'"
     query += " ORDER BY relevance_score DESC, created_at DESC"
     if args.limit is not None:
         query += " LIMIT ?"
