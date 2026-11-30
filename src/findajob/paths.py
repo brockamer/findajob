@@ -38,6 +38,7 @@ Containerized deploys:
 
 import os
 import pathlib
+import re
 
 # Image root: directory containing scripts/, src/, docs/. Computed from
 # this file's location BEFORE any env override — load-bearing. Walks
@@ -101,6 +102,11 @@ def load_env(path: str | None = None) -> dict[str, str]:
     return env
 
 
+# The ``_{YYYY-MM-DD}_{HHMMSS}`` suffix prep gives every job folder
+# (``findajob.prep.orchestrator``); stage and hidden directories never carry it.
+_JOB_FOLDER_SUFFIX = re.compile(r"_\d{4}-\d{2}-\d{2}_\d{6}$")
+
+
 def resolve_prep_folder(
     stored: str | None,
     companies_root: str | os.PathLike[str] | None = None,
@@ -132,8 +138,11 @@ def resolve_prep_folder(
     # Callers move and delete the folder this returns, so a remap must name one
     # job's folder: never the root itself, never a stage or hidden directory
     # (``_applied``, ``_rejected``, ... at any depth), and never a path that
-    # passes through a symlink below the root.
-    if rest[-1].startswith(("_", ".")):
+    # passes through a symlink below the root. A job folder always ends in its
+    # prep timestamp, so a company name that starts with a symbol ("_Home_...")
+    # still resolves while ``_applied`` or ``.stale`` does not.
+    last = rest[-1]
+    if last.startswith(("_", ".")) and not _JOB_FOLDER_SUFFIX.search(last):
         return stored
     root = os.fspath(companies_root) if companies_root is not None else os.path.join(BASE, "companies")
     candidate = os.path.join(root, *rest)

@@ -144,3 +144,11 @@ def test_symlinked_root_still_resolves(tmp_path: Path) -> None:
     link_root.symlink_to(real, target_is_directory=True)
     stored = "/app/state/companies/Acme_Job_2026-01-01_120000"
     assert resolve_prep_folder(stored, link_root) == str(link_root / "Acme_Job_2026-01-01_120000")
+
+
+@pytest.mark.parametrize("sub", ["", "_applied/"])
+def test_job_folder_named_with_leading_symbol_still_resolves(root: Path, sub: str) -> None:
+    """A company like "@Home" gives "_Home_..." — still one job's folder, so it remaps."""
+    (root / f"{sub}_Home_Job_2026-01-01_120000").mkdir(parents=True)
+    stored = f"/app/state/companies/{sub}_Home_Job_2026-01-01_120000"
+    assert resolve_prep_folder(stored, root) == str(root / f"{sub}_Home_Job_2026-01-01_120000")
