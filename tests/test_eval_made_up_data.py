@@ -317,17 +317,23 @@ def _share(values: list[int], pred) -> float:
 
 
 def test_code_arm_reaches_the_pattern_jobs(data: m.MadeUpData, loop_history: scoring_loop.FeedbackHistory) -> None:
-    d8 = _deltas(data, loop_history, 8)
-    d7 = _deltas(data, loop_history, 7)
-    # Target titles sit inside a profile target line, so the code never adjusts them. By construction.
-    assert set(d8["target"]) == {0} and set(d7["target"]) == {0}
-    # TODO(controller-pins): the share bars for every other segment were set on identical titles (before the
-    # distinct-titles redo) and are removed until the controller sets them from the measured values.
-    # `python -m findajob.evals.made_up_data --code-arm-report` prints those values.
-    for base, deltas in ((8, d8), (7, d7)):
-        for segment, values in sorted(deltas.items()):
-            counts = collections.Counter(values)
-            print(f"base {base} {segment}: {dict(sorted(counts.items()))}")
+    # The bars sit just under the values measured on the distinct-title corpus (2026-11-30).
+    for base in (8, 7):
+        d = _deltas(data, loop_history, base)
+        # Target titles sit inside a profile target line, so the code never adjusts them. By construction.
+        assert set(d["target"]) == {0}, base
+        role = d["role_pattern"]
+        share = _share(role, lambda v: v != 0)
+        assert share >= 0.55, f"role_pattern nonzero at base {base}: {share:.3f} (measured 88/152)"
+        share = _share(role, lambda v: v == -2)
+        assert share >= 0.35, f"role_pattern at -2 at base {base}: {share:.3f} (measured 60/152)"
+        share = _share(d["company_pattern"], lambda v: v == -2)
+        assert share >= 0.95, f"company_pattern at -2 at base {base}: {share:.3f} (measured 64/64)"
+        share = _share(d["near_miss"], lambda v: v != 0)
+        assert share >= 0.45, f"near_miss nonzero at base {base}: {share:.3f} (measured 47/96)"
+        for segment in ("profile_fit", "counter", "decoy"):
+            share = _share(d[segment], lambda v: v == 0)
+            assert share >= 0.98, f"{segment} at delta 0 at base {base}: {share:.3f} (measured 100%)"
 
 
 def test_code_arm_report_counts_every_job(data: m.MadeUpData) -> None:

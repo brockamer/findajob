@@ -196,8 +196,8 @@ fields:
       - "{company} serves families across a wide region with a full range of hospital and clinic services. We are proud of our safety record and of the long tenure of our nursing teams."
       - "{company} is a mission-driven care provider with a strong culture of learning. Our units are staffed by experienced nurses who mentor each other and welcome new ideas."
     summaries:
-      - "{company} is hiring a {title} to join our nursing team. In this role you will work closely with clinicians, patients and families, and you will help set the tone for safe, respectful care."
-      - "We are looking for a {title} who enjoys working in a busy clinical setting. You will bring sound judgment and steady communication, and you will be supported by an experienced team."
+      - "{company} is hiring for the {title} position on our nursing team. In this role you will work closely with clinicians, patients and families, and you will help set the tone for safe, respectful care."
+      - "We are filling the {title} position and want someone who enjoys working in a busy clinical setting. You will bring sound judgment and steady communication, and you will be supported by an experienced team."
       - "The {title} is a key member of our care team at {company}. You will take part in daily planning, share what you know with colleagues and help us keep improving the care we give."
       - "As our {title}, you will be a trusted voice for patients and staff. We value calm leadership, clear communication and a habit of learning."
     duties:
@@ -235,8 +235,8 @@ fields:
       - "{company} runs a network of clinics and hospital departments that support patients through recovery. We keep caseloads sensible and support continuing education."
       - "At {company} our clinicians work side by side with physicians and nurses to help patients regain independence. We are a stable employer with many long-serving staff."
     summaries:
-      - "{company} is seeking a {title} to join a collaborative clinical team. You will see patients, keep careful records and work with the wider care team."
-      - "We are hiring a {title} who enjoys hands-on patient work. You will have a defined caseload, support from senior colleagues and time for professional development."
+      - "{company} is seeking someone for the {title} position on a collaborative clinical team. You will see patients, keep careful records and work with the wider care team."
+      - "We are filling the {title} position and want someone who enjoys hands-on patient work. You will have a defined caseload, support from senior colleagues and time for professional development."
       - "The {title} at {company} delivers direct patient services and helps shape our standards of practice."
     duties:
       - "Evaluate patients and carry out the plan of care set by the treating provider."
@@ -266,8 +266,8 @@ fields:
       - "{company} is a small, close-knit school community with strong family involvement. We value curiosity, kindness and steady classroom routines."
       - "At {company} we put students first. Our staff work in teams, our class sizes are reasonable and we support new teachers with real mentoring."
     summaries:
-      - "{company} is hiring a {title} for the coming school year. You will plan engaging lessons, build good relationships with families and work closely with colleagues."
-      - "We are looking for a {title} who loves working with young people. You will be part of a supportive team and have room to try new ideas."
+      - "{company} is hiring for the {title} position for the coming school year. You will plan engaging lessons, build good relationships with families and work closely with colleagues."
+      - "We are filling the {title} position and want someone who loves working with young people. You will be part of a supportive team and have room to try new ideas."
       - "The {title} at {company} helps students grow in skills and confidence and keeps families informed about progress."
     duties:
       - "Plan, teach and assess lessons aligned to state standards."
@@ -297,8 +297,8 @@ fields:
       - "{company} builds and maintains homes, shops and schools across the region. Our crews are steady, our schedules are planned and our customers come back."
       - "At {company} we value good craft. We invest in tools, training and apprenticeships, and our foremen know the trade."
     summaries:
-      - "{company} has an opening for a {title}. You will work on a crew, follow plans and codes and take pride in the finished job."
-      - "We are hiring a {title} with a good eye for detail and a safe, reliable approach to the work."
+      - "{company} has an opening for the {title} position. You will work on a crew, follow plans and codes and take pride in the finished job."
+      - "We are filling the {title} position and want someone with a good eye for detail and a safe, reliable approach to the work."
       - "The {title} at {company} installs, repairs and maintains systems for our customers and helps train newer crew members."
     duties:
       - "Read drawings and plans and carry out the work to code."
@@ -328,8 +328,8 @@ fields:
       - "{company} builds data products for customers in several industries. We run on a flexible, remote-friendly schedule and prize careful, honest analysis."
       - "At {company} we turn raw data into answers people can act on. We hold regular reviews of our work and share what we learn."
     summaries:
-      - "{company} is hiring a {title}. You will work with stakeholders to understand questions, build reliable pipelines or analyses and explain the results plainly."
-      - "We are looking for a {title} who likes clean data and clear writing. You will join a collaborative team and own your work from question to answer."
+      - "{company} is hiring for the {title} position. You will work with stakeholders to understand questions, build reliable pipelines or analyses and explain the results plainly."
+      - "We are filling the {title} position and want someone who likes clean data and clear writing. You will join a collaborative team and own your work from question to answer."
       - "The {title} at {company} designs, builds and maintains the data work behind our products and internal decisions."
     duties:
       - "Gather requirements from stakeholders and turn them into well-defined data tasks."
@@ -359,8 +359,8 @@ fields:
       - "{company} works to build stronger communities through education, outreach and practical help. Our staff is small and close, and every role matters."
       - "At {company} our mission guides every decision. We are funded by individual donors, grants and local partners, and we report openly on our work."
     summaries:
-      - "{company} is hiring a {title}. You will support our mission through careful planning, warm relationships with partners and steady follow-through."
-      - "We are seeking a {title} who is energized by community work. You will have real responsibility and the backing of a committed team."
+      - "{company} is hiring for the {title} position. You will support our mission through careful planning, warm relationships with partners and steady follow-through."
+      - "We are filling the {title} position and want someone who is energized by community work. You will have real responsibility and the backing of a committed team."
       - "The {title} at {company} helps carry out our programs and keeps funders and partners informed."
     duties:
       - "Plan and carry out program activities and track the results."
