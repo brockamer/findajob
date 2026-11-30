@@ -1,0 +1,4 @@
+# Fixture rules for the learning-loop eval: one category whose pattern no title matches.
+hard_rejects:
+  never_matches:
+    - '\bzzqx-no-title-has-this-token\b'

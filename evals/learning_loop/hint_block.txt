@@ -1,0 +1,11 @@
+
+---
+
+USER REJECTION HISTORY (from manual feedback — consider when scoring similar jobs):
+- 54x "Skills Mismatch": Case Management Nurse Oncology, Charge Nurse Med/Surg, Clinical Documentation Nurse Cardiac, Clinical Nurse Educator ED, Clinical Nurse Educator Endoscopy, Clinical Nurse Educator Neonatal, ... (+48 more)
+- 53x "Not relevant": Business Intelligence Developer Retail, Contract Agency Nurse ED, Data Analyst Finance, Data Analyst Marketing, Data Engineer Logistics, Data Engineer Streaming, ... (+47 more)
+- 38x "Low Fit Score": Certified Nursing Assistant Rehabilitati, Charge Nurse ICU, Charge Nurse Med/Surg, Chief Nursing Officer Acute Care, Chief Nursing Officer Ambulatory, Clinical Documentation Nurse Surgical, ... (+32 more)
+- 9x "Compensation": Analytics Engineer Product, Carpenter Framing, Charge Nurse Telemetry, Clinical Nurse Educator Neonatal, Clinical Nurse Educator Telemetry, Clinical Nurse Leader Pediatrics, ... (+3 more)
+- 8x "Geography": Charge Nurse Cardiac, Clinical Nurse Educator Endoscopy, Clinical Nurse Leader Surgical, Machine Learning Engineer Vision, Nurse Manager Endoscopy, Nurse Manager Surgical, ... (+2 more)
+- 6x "Company Not a Fit": Charge Nurse Cardiac, Charge Nurse Pediatrics, Clinical Nurse Educator Surgical, Clinical Nurse Leader Neurology, Nurse Manager Orthopedics, Nurse Manager Telemetry
+If this job closely matches rejected patterns above, reduce your score by 2-3 points. The user has explicitly rejected similar jobs. Minimum score is always 1.
