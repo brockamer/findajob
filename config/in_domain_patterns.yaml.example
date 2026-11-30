@@ -19,10 +19,10 @@ positive:
   - '\b__replace_me_with_a_title_regex__\b'
 
 # ── Suggested positive patterns per field ────────────────────────────────────
-# Tech / DC operations:
-#   - '\bdata\s*center\s+(operations|site|manager|lead|technician|engineer)\b'
-#   - '\bnpi\s+(manager|lead|engineer|program\s+manager)\b'
-#   - '\boperational\s+readiness\b'
+# Software:
+#   - '\b(software|backend|frontend|full\s*stack)\s+(engineer|developer)\b'
+#   - '\bsite\s+reliability\s+engineer\b'
+#   - '\bengineering\s+manager\b'
 #
 # Healthcare / nursing:
 #   - '\b(registered|charge|ICU|PACU)\s+nurse\b'
@@ -38,10 +38,10 @@ positive:
 #   - '\bcase\s+manager\b'
 
 # ── Poison patterns ──────────────────────────────────────────────────────────
-# Title fragments that cancel an otherwise-positive match. Example: a DC ops
-# candidate's positive pattern for "site operations manager" would otherwise
-# match "workplace services site operations manager" — which is janitorial.
-# Adding "workplace services" as poison prevents that false positive.
+# Title fragments that cancel an otherwise-positive match. Example: a nurse
+# candidate's positive pattern for "nurse manager" would otherwise match
+# "veterinary nurse manager" — which is animal care, not human patients.
+# Adding "veterinary" as poison prevents that false positive.
 #
 # poison:
-#   - '\b(workplace\s+services|custodial|janitorial|facilities\s+only)\b'
+#   - '\b(veterinary|vet\s+clinic|animal\s+hospital)\b'

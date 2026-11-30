@@ -19,7 +19,7 @@ REDACT (replace with generic equivalents):
 - Exact geographic specifiers (cities, states, regions, named neighborhoods, named freeways, named landmarks) → "the city", "a small town", "another state", "the freeway"
 - Named institutions (treatment facilities, hospitals, universities, specific employers, named programs) → "the program", "the hospital", "a university", "an employer"
 - Exact dollar amounts → "a lot", "a meaningful amount"
-- Exact durations that combined with other context would identify the candidate (e.g., "the six year relationship I had until 2019") → "a long relationship"
+- Exact durations that combined with other context would identify the candidate (e.g., "the eight years I lived there until 2015") → "those years", "a long stretch"
 - Phone numbers, email addresses, URLs → strip entirely
 
 PRESERVE EXACTLY:
@@ -28,7 +28,7 @@ PRESERVE EXACTLY:
 - Typos, idioms, idiosyncratic word choices, deliberate emphasis (CAPS, italics)
 - Paragraph breaks (double newlines)
 - The candidate's own name if it appears (it is their voice)
-- Generic vocabulary: industry terms, common nouns, public figures, well-known concepts, named recovery programs (AA, NA, SMART Recovery), books, methodologies
+- Generic vocabulary: industry terms, common nouns, public figures, well-known concepts, widely known public programs, movements and organizations (unless they are places the candidate worked, studied or attended), books, methodologies
 
 RULES:
 - Conservative bias: when in doubt, keep the prose as-is. False positives on stripping are worse than false positives on keeping.

@@ -509,11 +509,11 @@ postings of that flavor never reach the user's dashboard.
 
 That feedback loop is the reason the labels need to fit the candidate's
 *actual* mental model — not a generic "Skills Mismatch / Geography /
-Compensation" default. Concretely: if a candidate outside software keeps seeing
-software-leaning roles and rejects them as "Skills Mismatch" because nothing
+Compensation" default. Concretely: if a classroom teacher keeps seeing district
+administrator roles and rejects them as "Skills Mismatch" because nothing
 better fits, the prefilter learns nothing useful. If their dropdown contained
-"Too Software-Heavy" or "Wrong Niche", the prefilter would mine those titles
-and start filtering "software engineer" / "full stack" out of their feed.
+"Admin, Not Teaching", the prefilter would mine those titles and start
+filtering "assistant principal" / "district coordinator" out of their feed.
 
 Frame it that way to the candidate before asking. Then ask:
 
@@ -528,11 +528,11 @@ and stall. If they stall, prompt with field-aware examples drawn from the
 exemplars below — pick the bucket that matches their target role:
 
 - **Software / data / engineering:** "Too Senior", "Too Junior", "Stack Mismatch",
-  "Wrong Domain", "Comp Too Low", "Too Software-Heavy",
+  "Wrong Domain", "Comp Too Low", "Management Track" (vs. hands-on),
   "Wrong Niche"
 - **Healthcare / social work / education:** "Caseload Too High", "Population
   Mismatch", "Credential Gap", "Pay Band Wrong", "Wrong Setting" (e.g. inpatient
-  vs outpatient), "Admin Track" (vs. clinical / direct service)
+  vs outpatient), "Admin Track" (vs. clinical / direct service / classroom)
 - **Skilled trades / operations / logistics:** "Shift Wrong", "Travel Too
   High", "License Mismatch", "Wrong Equipment", "Plant Type Mismatch"
 - **Nonprofit / advocacy / public sector:** "Mission Misalignment", "Budget
@@ -1015,17 +1015,17 @@ Phase 5 and go back to Phase 2.
 
 **Caveat for Tier 1 names with ` - ` (space-hyphen-space):** the
 injector's Tier 1 derivation splits each bullet on the first ` - ` (or
-` — ` or ` (`) to strip trailing commentary. So `- SAP - Systems
-Analysis Programming` derives to `SAP`. This is intentional — it
-distinguishes "Coca-Cola" (no surrounding spaces, survives intact) from
+` — ` or ` (`) to strip trailing commentary. So `- AMG - Acme
+Manufacturing Group` derives to `AMG`. This is intentional — it
+distinguishes "Blue-Line Freight" (no surrounding spaces, survives intact) from
 trailing commentary. But if a Tier 1 company's legal name actually
-contains ` - ` (space-hyphen-space) — e.g., `Procter - Gamble` — the
-injector will truncate it.
+contains ` - ` (space-hyphen-space) — e.g., `Harper - Vance` — the
+injector will truncate it to `Harper`.
 
 **Avoid the form in Tier 1 output.** If a real company's name contains
 a ` - ` (space-hyphen-space), normalize it by removing the surrounding
-spaces (`Procter-Gamble`) before emitting in the Tier 1 list. (Em-dash
-with surrounding spaces — `Procter — Gamble` — also gets truncated by
+spaces (`Harper-Vance`) before emitting in the Tier 1 list. (Em-dash
+with surrounding spaces — `Harper — Vance` — also gets truncated by
 the same splitter; only the no-spaces form survives.) Document the
 canonical form once at the top of the user's `## Notes` if it might
 confuse them later.
