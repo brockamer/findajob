@@ -1,5 +1,5 @@
 {% extends "ui/base.html" %}
-{% from "ui/_components.html" import button, pill, chip, match_mark, step, sheet, sheet_trigger, toast %}
+{% from "ui/_components.html" import button, card, pill, chip, match_mark, step, sheet, sheet_trigger, toast %}
 {% block title %}Component sample{% endblock %}
 {% block content %}
 <h1>Component sample</h1>
@@ -60,11 +60,11 @@
 </div>
 
 <div class="label">Card, keys and a field</div>
-<div class="card" style="padding:16px">
+{% call card("pad") %}
   <h3>Example Co</h3>
   <p class="ink2" style="margin:4px 0 12px">Operations Lead. Press <span class="kbd">J</span> for the next job and <span class="kbd">K</span> for the one before.</p>
   <input class="input" type="text" placeholder="A field" aria-label="A field">
-</div>
+{% endcall %}
 
 <div class="label">Sheet</div>
 <div class="sample-row">

@@ -12,7 +12,6 @@ import re
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -73,7 +72,7 @@ def _render(app, source: str, **ctx) -> str:
     env = app.state.templates.env
     return env.from_string(
         '{% from "ui/_components.html" import '
-        + "button, pill, chip, match_mark, step, sheet, sheet_trigger, toast"
+        + "button, card, pill, chip, match_mark, step, sheet, sheet_trigger, toast"
         + " %}"
         + source
     ).render(**ctx)
@@ -215,6 +214,13 @@ def test_the_nav_marks_the_longest_matching_item(app, path: str, active: str | N
         (9, "Strong match", 3),
         (10, "Strong match", 3),
         (None, "Weak match", 0),
+        (0, "Weak match", 0),
+        (11, "Strong match", 3),
+        (7.5, "Good match", 2),
+        (6.99, "Fair match", 1),
+        ("8", "Strong match", 3),
+        (" 7 ", "Good match", 2),
+        ("not a number", "Weak match", 0),
     ],
 )
 def test_match_mark_boundaries(app, score, word: str, level: int) -> None:
@@ -281,6 +287,30 @@ def test_toast_undo_posts_to_its_url_and_preview_does_not(app) -> None:
     assert "hx-post" not in preview and "x-data" not in preview and "Undo" in preview
 
 
+def test_an_inline_toast_does_not_take_the_layout_slot_id(app) -> None:
+    # Two elements with id="undo-toast" would send the Undo response into the
+    # empty layout slot and leave the visible toast in place.
+    inline = _render(app, '{{ toast("Done.", undo_url="/undo/1") }}')
+    assert 'id="undo-toast"' not in inline
+    assert 'hx-target="closest .toast"' in inline
+    named = _render(app, '{{ toast("Done.", undo_url="/undo/1", id="t2") }}')
+    assert 'id="t2"' in named
+
+
+def test_card_wraps_its_call_block(app) -> None:
+    html = _render(app, '{% call card("pad") %}<p>Inside</p>{% endcall %}')
+    assert '<div class="card pad"><p>Inside</p></div>' in html
+    assert '<div class="card">' in _render(app, "{% call card() %}x{% endcall %}")
+
+
+def test_the_new_layout_does_not_boost_links(client: TestClient) -> None:
+    # The old layout boosts; htmx drops <head> from a boosted response, so a
+    # boosted click between the layouts keeps the wrong CSS and scripts.
+    html = client.get("/ui/").text
+    assert "hx-boost" not in html.split("<body", 1)[1].split(">", 1)[0]
+    assert 'hx-boost="true"' not in html
+
+
 # --- the plain-copy helper (an instrument is checked on known cases) ----------
 
 
@@ -303,6 +333,9 @@ def test_toast_undo_posts_to_its_url_and_preview_does_not(app) -> None:
         "<p>Down -2 this week</p>",
         '<span aria-label="Match score 8">x</span>',
         '<input placeholder="Paste your token">',
+        '<input type="submit" value="Run triage">',
+        "<p>Using deepseek today</p>",
+        "<p>Rated 3/10</p>",
     ],
 )
 def test_assert_plain_rejects_jargon_and_numbers_that_judge(html: str) -> None:
@@ -320,6 +353,9 @@ def test_assert_plain_rejects_jargon_and_numbers_that_judge(html: str) -> None:
         "<p>Call 555-0100 on the 3rd. It costs $4.50.</p>",
         "<script>var score = 8; var token = 1;</script><style>.stage{}</style><p>Fine</p>",
         '<a class="mm3" href="/board/stage">Open</a>',
+        "<p>Sent 10/10/2026, follow up 11/10/2026</p>",
+        "<p>Applied Mar 10</p>",
+        '<input type="text" value="anything">',
     ],
 )
 def test_assert_plain_accepts_plain_copy(html: str) -> None:
@@ -329,4 +365,3 @@ def test_assert_plain_accepts_plain_copy(html: str) -> None:
 def test_the_helper_sees_text_through_attributes_but_not_through_scripts() -> None:
     assert "Strong match" in visible_text('<span aria-label="Strong match"></span>')
     assert "score" not in visible_text("<script>score</script>")
-    assert SimpleNamespace  # keep the import honest for type checkers

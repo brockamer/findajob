@@ -54,7 +54,9 @@
 
    With show_label=false the word moves to the mark's accessible name. #}
 {% macro match_mark(score=none, show_label=true) -%}
-  {%- set s = score if (score is number and score is not sameas true and score is not sameas false) else 0 -%}
+  {%- if score is string -%}{%- set s = score | trim | float(0) -%}
+  {%- elif score is number and score is not sameas true and score is not sameas false -%}{%- set s = score -%}
+  {%- else -%}{%- set s = 0 -%}{%- endif -%}
   {%- if s >= 8 -%}{%- set level = 3 -%}{%- set word = "Strong match" -%}
   {%- elif s >= 7 -%}{%- set level = 2 -%}{%- set word = "Good match" -%}
   {%- elif s >= 5 -%}{%- set level = 1 -%}{%- set word = "Fair match" -%}
@@ -64,6 +66,11 @@
     <i{% if level >= 1 %} class="on"{% endif %}></i><i{% if level >= 2 %} class="on"{% endif %}></i><i{% if level >= 3 %} class="on"{% endif %}></i>
   </span>
   {%- if show_label %}<span class="mm-l">{{ word }}</span>{% endif -%}
+{%- endmacro %}
+
+{# A white panel. The body is the call block; `cls` adds classes. #}
+{% macro card(cls="") -%}
+  <div class="{{ ['card', cls] | select | join(' ') }}">{{ caller() }}</div>
 {%- endmacro %}
 
 {# One thing that needs the user: an icon, a title, one sentence and its
@@ -107,20 +114,22 @@
 {# A short message after something happened, with an optional Undo that posts
    to `undo_url` and replaces the toast with the response. It hides itself after
    30 seconds. oob=true makes it an htmx out-of-band swap into the layout's
-   #undo-toast slot. preview=true draws it in place with no timer and an Undo
+   #undo-toast slot; only an oob toast takes that id, so an inline toast never
+   duplicates the slot. Undo replaces the toast it sits in. preview=true draws it in place with no timer and an Undo
    that does nothing: for the sample page only. #}
-{% macro toast(message, undo_url=none, preview=false, oob=false, id="undo-toast") -%}
+{% macro toast(message, undo_url=none, preview=false, oob=false, id=none) -%}
+  {%- set tid = id or ("undo-toast" if oob else none) -%}
   {%- if preview -%}
     <div class="toast static" role="status">
       <span>{{ message }}</span>
       {%- if undo_url %}<button class="btn sm" type="button">Undo</button>{% endif %}
     </div>
   {%- else -%}
-    <div id="{{ id }}" class="toast" role="status"{% if oob %} hx-swap-oob="true"{% endif %}
+    <div{% if tid %} id="{{ tid }}"{% endif %} class="toast" role="status"{% if oob %} hx-swap-oob="true"{% endif %}
          x-data="{ visible: true }" x-init="setTimeout(() => visible = false, 30000)" x-show="visible" x-transition.opacity.duration.300ms>
       <span>{{ message }}</span>
       {%- if undo_url %}
-      <button class="btn sm" type="button" hx-post="{{ undo_url }}" hx-target="#{{ id }}" hx-swap="outerHTML">Undo</button>
+      <button class="btn sm" type="button" hx-post="{{ undo_url }}" hx-target="closest .toast" hx-swap="outerHTML">Undo</button>
       {%- endif %}
       <button class="btn ghost sm" type="button" aria-label="Dismiss" @click="visible = false">Dismiss</button>
     </div>

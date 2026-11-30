@@ -40,7 +40,11 @@
   <script src="/static/htmx_errors.js" defer></script>
   <link rel="stylesheet" href="/static/ui.css">
 </head>
-<body hx-boost="true">
+{# No hx-boost: the old layout boosts its links, and htmx drops <head> from a
+   boosted response, so a boosted click between the two layouts would keep the
+   wrong stylesheet and scripts. Until the switch-over (#1406), links between
+   them are full page loads. #}
+<body>
   <div id="htmx-error-toast" class="toast hidden" role="alert"></div>
   <div id="undo-toast"></div>
   <header class="ui-top">

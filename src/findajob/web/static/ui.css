@@ -263,6 +263,7 @@ button.chip:hover {
   border-radius: var(--r-m);
   box-shadow: var(--sh-1);
 }
+.card.pad { padding: 16px; }
 .kbd {
   font: 12px var(--mono);
   border: 1px solid var(--line-strong);
