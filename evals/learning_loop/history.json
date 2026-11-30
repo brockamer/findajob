@@ -1,0 +1,2041 @@
+{
+ "advances": [
+  {
+   "at": "2026-03-08T04:00:00+00:00",
+   "company": "Arvandel Health",
+   "job_id": "hist-001",
+   "title": "Nurse Manager Oncology"
+  },
+  {
+   "at": "2026-09-03T19:00:00+00:00",
+   "company": "Belmorrin Health",
+   "job_id": "hist-002",
+   "title": "Nurse Manager Pediatrics"
+  },
+  {
+   "at": "2026-06-11T18:00:00+00:00",
+   "company": "Cestrathe Health",
+   "job_id": "hist-003",
+   "title": "Nurse Manager Cardiac"
+  },
+  {
+   "at": "2026-01-07T19:00:00+00:00",
+   "company": "Dorquine Health",
+   "job_id": "hist-004",
+   "title": "Nurse Manager Neurology"
+  },
+  {
+   "at": "2026-03-04T20:00:00+00:00",
+   "company": "Fostrelle Health",
+   "job_id": "hist-006",
+   "title": "Nurse Manager Telemetry"
+  },
+  {
+   "at": "2026-05-26T11:00:00+00:00",
+   "company": "Jessarune Health",
+   "job_id": "hist-010",
+   "title": "Clinical Nurse Educator Oncology"
+  },
+  {
+   "at": "2026-06-24T07:00:00+00:00",
+   "company": "Kordellen Health",
+   "job_id": "hist-011",
+   "title": "Clinical Nurse Educator Pediatrics"
+  },
+  {
+   "at": "2026-09-27T18:00:00+00:00",
+   "company": "Lavrenth Health",
+   "job_id": "hist-012",
+   "title": "Clinical Nurse Educator Cardiac"
+  },
+  {
+   "at": "2026-01-25T05:00:00+00:00",
+   "company": "Merovane Health",
+   "job_id": "hist-013",
+   "title": "Clinical Nurse Educator Neurology"
+  },
+  {
+   "at": "2026-06-11T10:00:00+00:00",
+   "company": "Nulvarre Health",
+   "job_id": "hist-014",
+   "title": "Clinical Nurse Educator Telemetry"
+  },
+  {
+   "at": "2026-06-06T14:00:00+00:00",
+   "company": "Rovanthe Health",
+   "job_id": "hist-018",
+   "title": "Charge Nurse Oncology"
+  },
+  {
+   "at": "2026-08-30T14:00:00+00:00",
+   "company": "Selvarin Health",
+   "job_id": "hist-019",
+   "title": "Charge Nurse Pediatrics"
+  },
+  {
+   "at": "2026-10-12T08:00:00+00:00",
+   "company": "Trevolin Health",
+   "job_id": "hist-020",
+   "title": "Charge Nurse Cardiac"
+  },
+  {
+   "at": "2026-10-15T15:00:00+00:00",
+   "company": "Yalvoren Health",
+   "job_id": "hist-025",
+   "title": "Clinical Nurse Leader Oncology"
+  },
+  {
+   "at": "2026-08-19T22:00:00+00:00",
+   "company": "Zephrane Health",
+   "job_id": "hist-026",
+   "title": "Clinical Nurse Leader Cardiac"
+  },
+  {
+   "at": "2026-02-04T01:00:00+00:00",
+   "company": "Alvorrin Health",
+   "job_id": "hist-027",
+   "title": "Clinical Nurse Leader Neurology"
+  },
+  {
+   "at": "2026-05-16T15:00:00+00:00",
+   "company": "Rovanthe Health System",
+   "job_id": "hist-198",
+   "title": "Case Management Nurse Oncology"
+  },
+  {
+   "at": "2026-07-02T12:00:00+00:00",
+   "company": "Trevolin Health System",
+   "job_id": "hist-200",
+   "title": "Case Management Nurse Cardiac"
+  },
+  {
+   "at": "2026-09-12T18:00:00+00:00",
+   "company": "Ulvarenne Health System",
+   "job_id": "hist-201",
+   "title": "Case Management Nurse Neurology"
+  },
+  {
+   "at": "2026-06-19T03:00:00+00:00",
+   "company": "Verlodane Health System",
+   "job_id": "hist-202",
+   "title": "Quality Improvement Nurse Surgical"
+  },
+  {
+   "at": "2026-06-26T20:00:00+00:00",
+   "company": "Xerinth Health System",
+   "job_id": "hist-204",
+   "title": "Quality Improvement Nurse Telemetry"
+  },
+  {
+   "at": "2026-08-09T23:00:00+00:00",
+   "company": "Yalvoren Health System",
+   "job_id": "hist-205",
+   "title": "Quality Improvement Nurse Pediatrics"
+  },
+  {
+   "at": "2026-06-01T19:00:00+00:00",
+   "company": "Alvorrin Health System",
+   "job_id": "hist-207",
+   "title": "Clinical Documentation Nurse Cardiac"
+  },
+  {
+   "at": "2026-07-30T21:00:00+00:00",
+   "company": "Dravenor Health System",
+   "job_id": "hist-210",
+   "title": "Utilization Review Nurse Inpatient"
+  },
+  {
+   "at": "2026-08-26T13:00:00+00:00",
+   "company": "Gavrenth Health System",
+   "job_id": "hist-213",
+   "title": "Nurse Manager ICU"
+  },
+  {
+   "at": "2026-08-16T06:00:00+00:00",
+   "company": "Hendarrow Health System",
+   "job_id": "hist-214",
+   "title": "Nurse Manager ED"
+  },
+  {
+   "at": "2026-01-19T13:00:00+00:00",
+   "company": "Jorquell Health System",
+   "job_id": "hist-216",
+   "title": "Educator ICU"
+  },
+  {
+   "at": "2026-08-24T23:00:00+00:00",
+   "company": "Mastrenne Health System",
+   "job_id": "hist-219",
+   "title": "Clinical Nurse Educator ED"
+  },
+  {
+   "at": "2026-05-28T01:00:00+00:00",
+   "company": "Qualdren Health System",
+   "job_id": "hist-223",
+   "title": "Charge Nurse Med/Surg"
+  },
+  {
+   "at": "2026-07-01T12:00:00+00:00",
+   "company": "Skorvane Health System",
+   "job_id": "hist-225",
+   "title": "Clinical Nurse Leader ICU"
+  }
+ ],
+ "now": "2026-11-01T00:00:00+00:00",
+ "outcomes": [
+  {
+   "after_interview": false,
+   "at": "2026-03-22T20:00:00+00:00",
+   "company": "Arvandel Health",
+   "job_id": "hist-001",
+   "kind": "employer_rejection",
+   "title": "Nurse Manager Oncology"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-09-11T04:00:00+00:00",
+   "company": "Belmorrin Health",
+   "job_id": "hist-002",
+   "kind": "employer_rejection",
+   "title": "Nurse Manager Pediatrics"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-06-19T18:00:00+00:00",
+   "company": "Cestrathe Health",
+   "job_id": "hist-003",
+   "kind": "employer_rejection",
+   "title": "Nurse Manager Cardiac"
+  },
+  {
+   "after_interview": true,
+   "at": "2026-06-18T00:00:00+00:00",
+   "company": "Jessarune Health",
+   "job_id": "hist-010",
+   "kind": "employer_rejection",
+   "title": "Clinical Nurse Educator Oncology"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-06-03T00:00:00+00:00",
+   "company": "Jessarune Health",
+   "job_id": "hist-010",
+   "kind": "interview",
+   "title": "Clinical Nurse Educator Oncology"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-06-28T21:00:00+00:00",
+   "company": "Kordellen Health",
+   "job_id": "hist-011",
+   "kind": "employer_rejection",
+   "title": "Clinical Nurse Educator Pediatrics"
+  },
+  {
+   "after_interview": true,
+   "at": "2026-07-11T17:00:00+00:00",
+   "company": "Rovanthe Health",
+   "job_id": "hist-018",
+   "kind": "employer_rejection",
+   "title": "Charge Nurse Oncology"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-06-26T11:00:00+00:00",
+   "company": "Rovanthe Health",
+   "job_id": "hist-018",
+   "kind": "interview",
+   "title": "Charge Nurse Oncology"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-09-11T20:00:00+00:00",
+   "company": "Selvarin Health",
+   "job_id": "hist-019",
+   "kind": "employer_rejection",
+   "title": "Charge Nurse Pediatrics"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-05-22T17:00:00+00:00",
+   "company": "Rovanthe Health System",
+   "job_id": "hist-198",
+   "kind": "interview",
+   "title": "Case Management Nurse Oncology"
+  },
+  {
+   "after_interview": true,
+   "at": "2026-08-02T07:00:00+00:00",
+   "company": "Trevolin Health System",
+   "job_id": "hist-200",
+   "kind": "employer_rejection",
+   "title": "Case Management Nurse Cardiac"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-07-21T13:00:00+00:00",
+   "company": "Trevolin Health System",
+   "job_id": "hist-200",
+   "kind": "interview",
+   "title": "Case Management Nurse Cardiac"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-09-16T17:00:00+00:00",
+   "company": "Ulvarenne Health System",
+   "job_id": "hist-201",
+   "kind": "employer_rejection",
+   "title": "Case Management Nurse Neurology"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-07-05T14:00:00+00:00",
+   "company": "Xerinth Health System",
+   "job_id": "hist-204",
+   "kind": "interview",
+   "title": "Quality Improvement Nurse Telemetry"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-08-07T10:00:00+00:00",
+   "company": "Dravenor Health System",
+   "job_id": "hist-210",
+   "kind": "employer_rejection",
+   "title": "Utilization Review Nurse Inpatient"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-09-14T01:00:00+00:00",
+   "company": "Gavrenth Health System",
+   "job_id": "hist-213",
+   "kind": "interview",
+   "title": "Nurse Manager ICU"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-08-26T15:00:00+00:00",
+   "company": "Hendarrow Health System",
+   "job_id": "hist-214",
+   "kind": "employer_rejection",
+   "title": "Nurse Manager ED"
+  },
+  {
+   "after_interview": true,
+   "at": "2026-09-16T21:00:00+00:00",
+   "company": "Mastrenne Health System",
+   "job_id": "hist-219",
+   "kind": "employer_rejection",
+   "title": "Clinical Nurse Educator ED"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-08-31T06:00:00+00:00",
+   "company": "Mastrenne Health System",
+   "job_id": "hist-219",
+   "kind": "interview",
+   "title": "Clinical Nurse Educator ED"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-07-18T03:00:00+00:00",
+   "company": "Skorvane Health System",
+   "job_id": "hist-225",
+   "kind": "interview",
+   "title": "Clinical Nurse Leader ICU"
+  },
+  {
+   "after_interview": false,
+   "at": "2026-08-02T08:00:00+00:00",
+   "company": "Skorvane Health System",
+   "job_id": "hist-225",
+   "kind": "offer",
+   "title": "Clinical Nurse Leader ICU"
+  }
+ ],
+ "rejects": [
+  {
+   "at": "2026-07-25T20:00:00+00:00",
+   "company": "Eldovar Health",
+   "job_id": "hist-005",
+   "reason": "Stale/Closed",
+   "title": "Nurse Manager Neurology"
+  },
+  {
+   "at": "2026-02-02T17:00:00+00:00",
+   "company": "Grenmoth Health",
+   "job_id": "hist-007",
+   "reason": "Already Applied",
+   "title": "Nurse Manager Telemetry"
+  },
+  {
+   "at": "2026-09-06T05:00:00+00:00",
+   "company": "Havrenel Health",
+   "job_id": "hist-008",
+   "reason": "Other",
+   "title": "Nurse Manager Orthopedics"
+  },
+  {
+   "at": "2026-06-05T03:00:00+00:00",
+   "company": "Ilvorrane Health",
+   "job_id": "hist-009",
+   "reason": "Geography",
+   "title": "Nurse Manager Surgical"
+  },
+  {
+   "at": "2026-05-07T19:00:00+00:00",
+   "company": "Orlenthe Health",
+   "job_id": "hist-015",
+   "reason": "Compensation",
+   "title": "Clinical Nurse Educator Telemetry"
+  },
+  {
+   "at": "2026-10-23T12:00:00+00:00",
+   "company": "Pravonel Health",
+   "job_id": "hist-016",
+   "reason": "Stale/Closed",
+   "title": "Clinical Nurse Educator Orthopedics"
+  },
+  {
+   "at": "2026-08-13T12:00:00+00:00",
+   "company": "Quistrel Health",
+   "job_id": "hist-017",
+   "reason": "Other",
+   "title": "Clinical Nurse Educator Surgical"
+  },
+  {
+   "at": "2026-07-10T11:00:00+00:00",
+   "company": "Ulvarenne Health",
+   "job_id": "hist-021",
+   "reason": "Geography",
+   "title": "Charge Nurse Cardiac"
+  },
+  {
+   "at": "2026-08-25T11:00:00+00:00",
+   "company": "Verlodane Health",
+   "job_id": "hist-022",
+   "reason": "Already Applied",
+   "title": "Charge Nurse Neurology"
+  },
+  {
+   "at": "2026-07-27T18:00:00+00:00",
+   "company": "Wolvenar Health",
+   "job_id": "hist-023",
+   "reason": "Compensation",
+   "title": "Charge Nurse Telemetry"
+  },
+  {
+   "at": "2026-01-18T04:00:00+00:00",
+   "company": "Xerinth Health",
+   "job_id": "hist-024",
+   "reason": "Stale/Closed",
+   "title": "Charge Nurse Orthopedics"
+  },
+  {
+   "at": "2026-06-01T05:00:00+00:00",
+   "company": "Baldrenne Health",
+   "job_id": "hist-028",
+   "reason": "Other",
+   "title": "Clinical Nurse Leader Telemetry"
+  },
+  {
+   "at": "2026-05-28T14:00:00+00:00",
+   "company": "Cormalith Health",
+   "job_id": "hist-029",
+   "reason": "Geography",
+   "title": "Clinical Nurse Leader Surgical"
+  },
+  {
+   "at": "2026-07-01T06:00:00+00:00",
+   "company": "Dravenor Health",
+   "job_id": "hist-030",
+   "reason": "Compensation",
+   "title": "Clinical Nurse Leader Pediatrics"
+  },
+  {
+   "at": "2026-07-20T20:00:00+00:00",
+   "company": "Eskorvane Health",
+   "job_id": "hist-031",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager Nephrology"
+  },
+  {
+   "at": "2026-09-02T13:00:00+00:00",
+   "company": "Fenwarrin Health",
+   "job_id": "hist-032",
+   "reason": "Skills Mismatch",
+   "title": "Manager Nephrology"
+  },
+  {
+   "at": "2026-07-06T04:00:00+00:00",
+   "company": "Gavrenth Health",
+   "job_id": "hist-033",
+   "reason": "Stale/Closed",
+   "title": "Nurse Manager Nephrology"
+  },
+  {
+   "at": "2026-08-18T21:00:00+00:00",
+   "company": "Hendarrow Health",
+   "job_id": "hist-034",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager Obstetrics"
+  },
+  {
+   "at": "2026-07-06T04:00:00+00:00",
+   "company": "Irvanelle Health",
+   "job_id": "hist-035",
+   "reason": "Skills Mismatch",
+   "title": "Manager Obstetrics"
+  },
+  {
+   "at": "2026-05-15T12:00:00+00:00",
+   "company": "Jorquell Health",
+   "job_id": "hist-036",
+   "reason": "Already Applied",
+   "title": "Nurse Manager Obstetrics"
+  },
+  {
+   "at": "2026-07-04T17:00:00+00:00",
+   "company": "Kelvarune Health",
+   "job_id": "hist-037",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager Neonatal"
+  },
+  {
+   "at": "2026-10-13T15:00:00+00:00",
+   "company": "Lomberyn Health",
+   "job_id": "hist-038",
+   "reason": "Skills Mismatch",
+   "title": "Manager Neonatal"
+  },
+  {
+   "at": "2026-05-26T18:00:00+00:00",
+   "company": "Mastrenne Health",
+   "job_id": "hist-039",
+   "reason": "Other",
+   "title": "Nurse Manager Neonatal"
+  },
+  {
+   "at": "2026-07-25T16:00:00+00:00",
+   "company": "Norvanel Health",
+   "job_id": "hist-040",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager Endoscopy"
+  },
+  {
+   "at": "2026-10-08T09:00:00+00:00",
+   "company": "Orvelith Health",
+   "job_id": "hist-041",
+   "reason": "Skills Mismatch",
+   "title": "Manager Endoscopy"
+  },
+  {
+   "at": "2026-10-03T15:00:00+00:00",
+   "company": "Pelmorrow Health",
+   "job_id": "hist-042",
+   "reason": "Geography",
+   "title": "Nurse Manager Endoscopy"
+  },
+  {
+   "at": "2026-07-16T10:00:00+00:00",
+   "company": "Qualdren Health",
+   "job_id": "hist-043",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager Perioperative"
+  },
+  {
+   "at": "2026-06-29T04:00:00+00:00",
+   "company": "Rendovar Health",
+   "job_id": "hist-044",
+   "reason": "Skills Mismatch",
+   "title": "Manager Perioperative"
+  },
+  {
+   "at": "2026-05-12T23:00:00+00:00",
+   "company": "Skorvane Health",
+   "job_id": "hist-045",
+   "reason": "Compensation",
+   "title": "Nurse Manager Perioperative"
+  },
+  {
+   "at": "2026-08-02T17:00:00+00:00",
+   "company": "Tolvarine Health",
+   "job_id": "hist-046",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager Urology"
+  },
+  {
+   "at": "2026-08-10T17:00:00+00:00",
+   "company": "Uldrenne Health",
+   "job_id": "hist-047",
+   "reason": "Skills Mismatch",
+   "title": "Manager Urology"
+  },
+  {
+   "at": "2026-05-29T23:00:00+00:00",
+   "company": "Vorlanthe Health",
+   "job_id": "hist-048",
+   "reason": "Stale/Closed",
+   "title": "Nurse Manager Urology"
+  },
+  {
+   "at": "2026-10-01T07:00:00+00:00",
+   "company": "Wexmoran Health",
+   "job_id": "hist-049",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Nurse Educator Nephrology"
+  },
+  {
+   "at": "2026-07-18T15:00:00+00:00",
+   "company": "Yestrovane Health",
+   "job_id": "hist-050",
+   "reason": "Skills Mismatch",
+   "title": "Educator Nephrology"
+  },
+  {
+   "at": "2026-07-23T11:00:00+00:00",
+   "company": "Zolmerrin Health",
+   "job_id": "hist-051",
+   "reason": "Other",
+   "title": "Clinical Nurse Educator Nephrology"
+  },
+  {
+   "at": "2026-08-23T14:00:00+00:00",
+   "company": "Anvorelle Health",
+   "job_id": "hist-052",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Nurse Educator Obstetrics"
+  },
+  {
+   "at": "2026-08-25T08:00:00+00:00",
+   "company": "Brennolith Health",
+   "job_id": "hist-053",
+   "reason": "Skills Mismatch",
+   "title": "Educator Obstetrics"
+  },
+  {
+   "at": "2026-05-17T11:00:00+00:00",
+   "company": "Caldorrane Health",
+   "job_id": "hist-054",
+   "reason": "Already Applied",
+   "title": "Clinical Nurse Educator Obstetrics"
+  },
+  {
+   "at": "2026-07-23T11:00:00+00:00",
+   "company": "Dessavane Health",
+   "job_id": "hist-055",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Nurse Educator Neonatal"
+  },
+  {
+   "at": "2026-09-23T14:00:00+00:00",
+   "company": "Elvarrone Health",
+   "job_id": "hist-056",
+   "reason": "Skills Mismatch",
+   "title": "Educator Neonatal"
+  },
+  {
+   "at": "2026-10-07T19:00:00+00:00",
+   "company": "Fornveld Health",
+   "job_id": "hist-057",
+   "reason": "Compensation",
+   "title": "Clinical Nurse Educator Neonatal"
+  },
+  {
+   "at": "2026-09-29T11:00:00+00:00",
+   "company": "Glavorrin Health",
+   "job_id": "hist-058",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Nurse Educator Endoscopy"
+  },
+  {
+   "at": "2026-09-23T03:00:00+00:00",
+   "company": "Hasterne Health",
+   "job_id": "hist-059",
+   "reason": "Skills Mismatch",
+   "title": "Educator Endoscopy"
+  },
+  {
+   "at": "2026-02-01T03:00:00+00:00",
+   "company": "Ivorrelle Health",
+   "job_id": "hist-060",
+   "reason": "Geography",
+   "title": "Clinical Nurse Educator Endoscopy"
+  },
+  {
+   "at": "2026-07-24T22:00:00+00:00",
+   "company": "Arvandel Medical Center",
+   "job_id": "hist-061",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Nurse Educator Perioperative"
+  },
+  {
+   "at": "2026-10-09T02:00:00+00:00",
+   "company": "Belmorrin Medical Center",
+   "job_id": "hist-062",
+   "reason": "Skills Mismatch",
+   "title": "Educator Perioperative"
+  },
+  {
+   "at": "2026-07-30T09:00:00+00:00",
+   "company": "Cestrathe Medical Center",
+   "job_id": "hist-063",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Nurse Educator Urology"
+  },
+  {
+   "at": "2026-08-23T20:00:00+00:00",
+   "company": "Dorquine Medical Center",
+   "job_id": "hist-064",
+   "reason": "Skills Mismatch",
+   "title": "Educator Urology"
+  },
+  {
+   "at": "2026-10-13T10:00:00+00:00",
+   "company": "Eldovar Medical Center",
+   "job_id": "hist-065",
+   "reason": "Low Fit Score",
+   "title": "Chief Nursing Officer Acute Care"
+  },
+  {
+   "at": "2026-07-26T03:00:00+00:00",
+   "company": "Fostrelle Medical Center",
+   "job_id": "hist-066",
+   "reason": "Low Fit Score",
+   "title": "Chief Nursing Officer Ambulatory"
+  },
+  {
+   "at": "2026-10-17T23:00:00+00:00",
+   "company": "Grenmoth Medical Center",
+   "job_id": "hist-067",
+   "reason": "Low Fit Score",
+   "title": "Director of Nursing Quality"
+  },
+  {
+   "at": "2026-05-31T11:00:00+00:00",
+   "company": "Havrenel Medical Center",
+   "job_id": "hist-068",
+   "reason": "Low Fit Score",
+   "title": "Nurse Practitioner Family Practice"
+  },
+  {
+   "at": "2026-10-21T05:00:00+00:00",
+   "company": "Ilvorrane Medical Center",
+   "job_id": "hist-069",
+   "reason": "Low Fit Score",
+   "title": "Nurse Practitioner Cardiology"
+  },
+  {
+   "at": "2026-06-26T14:00:00+00:00",
+   "company": "Jessarune Medical Center",
+   "job_id": "hist-070",
+   "reason": "Low Fit Score",
+   "title": "Licensed Practical Nurse Long Term Care"
+  },
+  {
+   "at": "2026-02-17T05:00:00+00:00",
+   "company": "Kordellen Medical Center",
+   "job_id": "hist-071",
+   "reason": "Low Fit Score",
+   "title": "Certified Nursing Assistant Rehabilitation"
+  },
+  {
+   "at": "2026-09-27T11:00:00+00:00",
+   "company": "Lavrenth Medical Center",
+   "job_id": "hist-072",
+   "reason": "Low Fit Score",
+   "title": "Graduate Nurse Residency ICU"
+  },
+  {
+   "at": "2026-07-25T19:00:00+00:00",
+   "company": "Merovane Rehabilitation",
+   "job_id": "hist-073",
+   "reason": "Not relevant",
+   "title": "Physical Therapist Outpatient"
+  },
+  {
+   "at": "2026-02-21T20:00:00+00:00",
+   "company": "Nulvarre Rehabilitation",
+   "job_id": "hist-074",
+   "reason": "Not relevant",
+   "title": "Physical Therapist Acute Care"
+  },
+  {
+   "at": "2026-04-12T02:00:00+00:00",
+   "company": "Orlenthe Rehabilitation",
+   "job_id": "hist-075",
+   "reason": "Not relevant",
+   "title": "Physical Therapist Pediatric Clinic"
+  },
+  {
+   "at": "2026-06-02T23:00:00+00:00",
+   "company": "Pravonel Rehabilitation",
+   "job_id": "hist-076",
+   "reason": "Not relevant",
+   "title": "Occupational Therapist Hand Clinic"
+  },
+  {
+   "at": "2026-01-28T03:00:00+00:00",
+   "company": "Quistrel Rehabilitation",
+   "job_id": "hist-077",
+   "reason": "Not relevant",
+   "title": "Occupational Therapist Skilled Nursing"
+  },
+  {
+   "at": "2026-07-31T22:00:00+00:00",
+   "company": "Rovanthe Rehabilitation",
+   "job_id": "hist-078",
+   "reason": "Not relevant",
+   "title": "Occupational Therapist School Based"
+  },
+  {
+   "at": "2026-07-28T05:00:00+00:00",
+   "company": "Selvarin Rehabilitation",
+   "job_id": "hist-079",
+   "reason": "Not relevant",
+   "title": "Respiratory Therapist Adult Critical Care"
+  },
+  {
+   "at": "2026-06-23T07:00:00+00:00",
+   "company": "Trevolin Rehabilitation",
+   "job_id": "hist-080",
+   "reason": "Not relevant",
+   "title": "Respiratory Therapist Pulmonary Rehab"
+  },
+  {
+   "at": "2026-02-18T03:00:00+00:00",
+   "company": "Ulvarenne Rehabilitation",
+   "job_id": "hist-081",
+   "reason": "Not relevant",
+   "title": "Radiologic Technologist MRI"
+  },
+  {
+   "at": "2026-05-14T13:00:00+00:00",
+   "company": "Verlodane Rehabilitation",
+   "job_id": "hist-082",
+   "reason": "Not relevant",
+   "title": "Radiologic Technologist CT"
+  },
+  {
+   "at": "2026-10-02T09:00:00+00:00",
+   "company": "Wolvenar Rehabilitation",
+   "job_id": "hist-083",
+   "reason": "Stale/Closed",
+   "title": "Radiologic Technologist Mammography"
+  },
+  {
+   "at": "2026-01-21T22:00:00+00:00",
+   "company": "Xerinth Rehabilitation",
+   "job_id": "hist-084",
+   "reason": "Other",
+   "title": "Pharmacy Technician Hospital"
+  },
+  {
+   "at": "2026-04-07T06:00:00+00:00",
+   "company": "Yalvoren Rehabilitation",
+   "job_id": "hist-085",
+   "reason": "Already Applied",
+   "title": "Pharmacy Technician Retail"
+  },
+  {
+   "at": "2026-04-24T15:00:00+00:00",
+   "company": "Zephrane Rehabilitation",
+   "job_id": "hist-086",
+   "reason": "Geography",
+   "title": "Speech Language Pathologist Adult"
+  },
+  {
+   "at": "2026-05-21T21:00:00+00:00",
+   "company": "Alvorrin Rehabilitation",
+   "job_id": "hist-087",
+   "reason": "Compensation",
+   "title": "Speech Language Pathologist Pediatric Clinic"
+  },
+  {
+   "at": "2026-06-17T07:00:00+00:00",
+   "company": "Baldrenne Rehabilitation",
+   "job_id": "hist-088",
+   "reason": "Stale/Closed",
+   "title": "Medical Laboratory Technologist Chemistry"
+  },
+  {
+   "at": "2026-01-05T04:00:00+00:00",
+   "company": "Cormalith Rehabilitation",
+   "job_id": "hist-089",
+   "reason": "Compensation",
+   "title": "Medical Laboratory Technologist Microbiology"
+  },
+  {
+   "at": "2026-07-14T13:00:00+00:00",
+   "company": "Dravenor Academy",
+   "job_id": "hist-090",
+   "reason": "Not relevant",
+   "title": "Middle School Math Teacher"
+  },
+  {
+   "at": "2026-04-04T08:00:00+00:00",
+   "company": "Eskorvane Academy",
+   "job_id": "hist-091",
+   "reason": "Not relevant",
+   "title": "High School Biology Teacher"
+  },
+  {
+   "at": "2026-01-27T08:00:00+00:00",
+   "company": "Fenwarrin Academy",
+   "job_id": "hist-092",
+   "reason": "Not relevant",
+   "title": "Elementary School Teacher Grade 3"
+  },
+  {
+   "at": "2026-04-23T14:00:00+00:00",
+   "company": "Gavrenth Academy",
+   "job_id": "hist-093",
+   "reason": "Not relevant",
+   "title": "Special Education Teacher Resource Room"
+  },
+  {
+   "at": "2026-08-10T11:00:00+00:00",
+   "company": "Hendarrow Academy",
+   "job_id": "hist-094",
+   "reason": "Not relevant",
+   "title": "Instructional Coach Literacy"
+  },
+  {
+   "at": "2026-06-21T18:00:00+00:00",
+   "company": "Irvanelle Academy",
+   "job_id": "hist-095",
+   "reason": "Stale/Closed",
+   "title": "Instructional Coach Mathematics"
+  },
+  {
+   "at": "2026-02-02T06:00:00+00:00",
+   "company": "Jorquell Academy",
+   "job_id": "hist-096",
+   "reason": "Other",
+   "title": "School Counselor Elementary"
+  },
+  {
+   "at": "2026-09-23T08:00:00+00:00",
+   "company": "Kelvarune Academy",
+   "job_id": "hist-097",
+   "reason": "Already Applied",
+   "title": "School Counselor High School"
+  },
+  {
+   "at": "2026-09-16T01:00:00+00:00",
+   "company": "Lomberyn Electric",
+   "job_id": "hist-098",
+   "reason": "Not relevant",
+   "title": "Journeyman Electrician Commercial"
+  },
+  {
+   "at": "2026-10-20T19:00:00+00:00",
+   "company": "Mastrenne Electric",
+   "job_id": "hist-099",
+   "reason": "Not relevant",
+   "title": "Journeyman Electrician Residential"
+  },
+  {
+   "at": "2026-09-10T23:00:00+00:00",
+   "company": "Norvanel Electric",
+   "job_id": "hist-100",
+   "reason": "Not relevant",
+   "title": "Journeyman Plumber Commercial"
+  },
+  {
+   "at": "2026-06-25T02:00:00+00:00",
+   "company": "Orvelith Electric",
+   "job_id": "hist-101",
+   "reason": "Not relevant",
+   "title": "Journeyman Plumber Service"
+  },
+  {
+   "at": "2026-01-22T15:00:00+00:00",
+   "company": "Pelmorrow Electric",
+   "job_id": "hist-102",
+   "reason": "Not relevant",
+   "title": "HVAC Technician Residential"
+  },
+  {
+   "at": "2026-04-01T17:00:00+00:00",
+   "company": "Qualdren Electric",
+   "job_id": "hist-103",
+   "reason": "Stale/Closed",
+   "title": "HVAC Technician Commercial"
+  },
+  {
+   "at": "2026-03-01T04:00:00+00:00",
+   "company": "Rendovar Electric",
+   "job_id": "hist-104",
+   "reason": "Other",
+   "title": "Carpenter Finish"
+  },
+  {
+   "at": "2026-04-12T19:00:00+00:00",
+   "company": "Skorvane Electric",
+   "job_id": "hist-105",
+   "reason": "Compensation",
+   "title": "Carpenter Framing"
+  },
+  {
+   "at": "2026-09-18T19:00:00+00:00",
+   "company": "Tolvarine Data Systems",
+   "job_id": "hist-106",
+   "reason": "Not relevant",
+   "title": "Data Analyst Marketing"
+  },
+  {
+   "at": "2026-09-20T21:00:00+00:00",
+   "company": "Uldrenne Data Systems",
+   "job_id": "hist-107",
+   "reason": "Not relevant",
+   "title": "Data Analyst Finance"
+  },
+  {
+   "at": "2026-10-01T02:00:00+00:00",
+   "company": "Vorlanthe Data Systems",
+   "job_id": "hist-108",
+   "reason": "Not relevant",
+   "title": "Business Intelligence Developer Retail"
+  },
+  {
+   "at": "2026-10-21T23:00:00+00:00",
+   "company": "Wexmoran Data Systems",
+   "job_id": "hist-109",
+   "reason": "Not relevant",
+   "title": "Data Engineer Streaming"
+  },
+  {
+   "at": "2026-06-28T07:00:00+00:00",
+   "company": "Yestrovane Data Systems",
+   "job_id": "hist-110",
+   "reason": "Not relevant",
+   "title": "Data Engineer Logistics"
+  },
+  {
+   "at": "2026-06-05T11:00:00+00:00",
+   "company": "Zolmerrin Data Systems",
+   "job_id": "hist-111",
+   "reason": "Geography",
+   "title": "Machine Learning Engineer Vision"
+  },
+  {
+   "at": "2026-01-22T11:00:00+00:00",
+   "company": "Anvorelle Data Systems",
+   "job_id": "hist-112",
+   "reason": "Compensation",
+   "title": "Analytics Engineer Product"
+  },
+  {
+   "at": "2026-03-07T01:00:00+00:00",
+   "company": "Brennolith Data Systems",
+   "job_id": "hist-113",
+   "reason": "Other",
+   "title": "Data Scientist Forecasting"
+  },
+  {
+   "at": "2026-04-29T01:00:00+00:00",
+   "company": "Caldorrane Alliance",
+   "job_id": "hist-114",
+   "reason": "Not relevant",
+   "title": "Program Manager Youth Services"
+  },
+  {
+   "at": "2026-04-27T10:00:00+00:00",
+   "company": "Dessavane Alliance",
+   "job_id": "hist-115",
+   "reason": "Not relevant",
+   "title": "Program Manager Food Security"
+  },
+  {
+   "at": "2026-03-20T22:00:00+00:00",
+   "company": "Elvarrone Alliance",
+   "job_id": "hist-116",
+   "reason": "Not relevant",
+   "title": "Program Director Arts Education"
+  },
+  {
+   "at": "2026-07-29T23:00:00+00:00",
+   "company": "Fornveld Alliance",
+   "job_id": "hist-117",
+   "reason": "Not relevant",
+   "title": "Development Director Annual Giving"
+  },
+  {
+   "at": "2026-09-06T20:00:00+00:00",
+   "company": "Glavorrin Alliance",
+   "job_id": "hist-118",
+   "reason": "Not relevant",
+   "title": "Development Associate Major Gifts"
+  },
+  {
+   "at": "2026-02-11T10:00:00+00:00",
+   "company": "Hasterne Alliance",
+   "job_id": "hist-119",
+   "reason": "Other",
+   "title": "Grant Writer Environmental"
+  },
+  {
+   "at": "2026-03-13T14:00:00+00:00",
+   "company": "Ivorrelle Alliance",
+   "job_id": "hist-120",
+   "reason": "Stale/Closed",
+   "title": "Volunteer Coordinator Literacy"
+  },
+  {
+   "at": "2026-04-10T06:00:00+00:00",
+   "company": "Arvandel Community Services",
+   "job_id": "hist-121",
+   "reason": "Geography",
+   "title": "Volunteer Coordinator Animal Shelter"
+  },
+  {
+   "at": "2026-08-25T17:00:00+00:00",
+   "company": "Belmorrin Regional Hospital",
+   "job_id": "hist-122",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Nurse ICU"
+  },
+  {
+   "at": "2026-09-04T12:00:00+00:00",
+   "company": "Cestrathe Regional Hospital",
+   "job_id": "hist-123",
+   "reason": "Not relevant",
+   "title": "Float Pool ICU"
+  },
+  {
+   "at": "2026-08-04T13:00:00+00:00",
+   "company": "Dorquine Regional Hospital",
+   "job_id": "hist-124",
+   "reason": "Not relevant",
+   "title": "Float Pool Nurse ICU"
+  },
+  {
+   "at": "2026-08-23T04:00:00+00:00",
+   "company": "Eldovar Regional Hospital",
+   "job_id": "hist-125",
+   "reason": "Low Fit Score",
+   "title": "Float Pool ICU"
+  },
+  {
+   "at": "2026-08-26T23:00:00+00:00",
+   "company": "Fostrelle Regional Hospital",
+   "job_id": "hist-126",
+   "reason": "Not relevant",
+   "title": "Float Pool Nurse ED"
+  },
+  {
+   "at": "2026-08-08T15:00:00+00:00",
+   "company": "Grenmoth Regional Hospital",
+   "job_id": "hist-127",
+   "reason": "Low Fit Score",
+   "title": "Float Pool ED"
+  },
+  {
+   "at": "2026-09-07T23:00:00+00:00",
+   "company": "Havrenel Regional Hospital",
+   "job_id": "hist-128",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Nurse ED"
+  },
+  {
+   "at": "2026-08-07T10:00:00+00:00",
+   "company": "Ilvorrane Regional Hospital",
+   "job_id": "hist-129",
+   "reason": "Low Fit Score",
+   "title": "Float Pool ED"
+  },
+  {
+   "at": "2026-09-09T02:00:00+00:00",
+   "company": "Jessarune Regional Hospital",
+   "job_id": "hist-130",
+   "reason": "Low Fit Score",
+   "title": "Float Pool Nurse Med/Surg"
+  },
+  {
+   "at": "2026-09-23T17:00:00+00:00",
+   "company": "Kordellen Regional Hospital",
+   "job_id": "hist-131",
+   "reason": "Not relevant",
+   "title": "Float Pool Med/Surg"
+  },
+  {
+   "at": "2026-09-24T18:00:00+00:00",
+   "company": "Lavrenth Regional Hospital",
+   "job_id": "hist-132",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Nurse Med/Surg"
+  },
+  {
+   "at": "2026-09-21T19:00:00+00:00",
+   "company": "Merovane Regional Hospital",
+   "job_id": "hist-133",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Med/Surg"
+  },
+  {
+   "at": "2026-09-20T01:00:00+00:00",
+   "company": "Nulvarre Regional Hospital",
+   "job_id": "hist-134",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Nurse Telemetry"
+  },
+  {
+   "at": "2026-10-06T20:00:00+00:00",
+   "company": "Orlenthe Regional Hospital",
+   "job_id": "hist-135",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Telemetry"
+  },
+  {
+   "at": "2026-08-13T11:00:00+00:00",
+   "company": "Pravonel Regional Hospital",
+   "job_id": "hist-136",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Nurse Telemetry"
+  },
+  {
+   "at": "2026-08-20T15:00:00+00:00",
+   "company": "Quistrel Regional Hospital",
+   "job_id": "hist-137",
+   "reason": "Low Fit Score",
+   "title": "Float Pool Telemetry"
+  },
+  {
+   "at": "2026-10-07T22:00:00+00:00",
+   "company": "Rovanthe Regional Hospital",
+   "job_id": "hist-138",
+   "reason": "Low Fit Score",
+   "title": "Float Pool Nurse Oncology"
+  },
+  {
+   "at": "2026-08-08T23:00:00+00:00",
+   "company": "Selvarin Regional Hospital",
+   "job_id": "hist-139",
+   "reason": "Low Fit Score",
+   "title": "Float Pool Oncology"
+  },
+  {
+   "at": "2026-08-31T02:00:00+00:00",
+   "company": "Trevolin Regional Hospital",
+   "job_id": "hist-140",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Nurse Oncology"
+  },
+  {
+   "at": "2026-10-13T06:00:00+00:00",
+   "company": "Ulvarenne Regional Hospital",
+   "job_id": "hist-141",
+   "reason": "Skills Mismatch",
+   "title": "Float Pool Oncology"
+  },
+  {
+   "at": "2026-09-09T14:00:00+00:00",
+   "company": "Verlodane Regional Hospital",
+   "job_id": "hist-142",
+   "reason": "Low Fit Score",
+   "title": "Travel Nurse ICU"
+  },
+  {
+   "at": "2026-07-23T02:00:00+00:00",
+   "company": "Wolvenar Regional Hospital",
+   "job_id": "hist-143",
+   "reason": "Skills Mismatch",
+   "title": "Travel ICU"
+  },
+  {
+   "at": "2026-10-26T14:00:00+00:00",
+   "company": "Xerinth Regional Hospital",
+   "job_id": "hist-144",
+   "reason": "Low Fit Score",
+   "title": "Travel Nurse ICU"
+  },
+  {
+   "at": "2026-09-13T18:00:00+00:00",
+   "company": "Yalvoren Regional Hospital",
+   "job_id": "hist-145",
+   "reason": "Skills Mismatch",
+   "title": "Travel ICU"
+  },
+  {
+   "at": "2026-08-31T12:00:00+00:00",
+   "company": "Zephrane Regional Hospital",
+   "job_id": "hist-146",
+   "reason": "Not relevant",
+   "title": "Travel Nurse ED"
+  },
+  {
+   "at": "2026-10-22T05:00:00+00:00",
+   "company": "Alvorrin Regional Hospital",
+   "job_id": "hist-147",
+   "reason": "Skills Mismatch",
+   "title": "Travel ED"
+  },
+  {
+   "at": "2026-09-16T15:00:00+00:00",
+   "company": "Baldrenne Regional Hospital",
+   "job_id": "hist-148",
+   "reason": "Low Fit Score",
+   "title": "Travel Nurse ED"
+  },
+  {
+   "at": "2026-09-19T18:00:00+00:00",
+   "company": "Cormalith Regional Hospital",
+   "job_id": "hist-149",
+   "reason": "Skills Mismatch",
+   "title": "Travel ED"
+  },
+  {
+   "at": "2026-09-21T21:00:00+00:00",
+   "company": "Dravenor Regional Hospital",
+   "job_id": "hist-150",
+   "reason": "Not relevant",
+   "title": "Travel Nurse Med/Surg"
+  },
+  {
+   "at": "2026-10-08T04:00:00+00:00",
+   "company": "Eskorvane Regional Hospital",
+   "job_id": "hist-151",
+   "reason": "Not relevant",
+   "title": "Travel Med/Surg"
+  },
+  {
+   "at": "2026-09-24T17:00:00+00:00",
+   "company": "Fenwarrin Regional Hospital",
+   "job_id": "hist-152",
+   "reason": "Not relevant",
+   "title": "Travel Nurse Med/Surg"
+  },
+  {
+   "at": "2026-09-20T06:00:00+00:00",
+   "company": "Gavrenth Regional Hospital",
+   "job_id": "hist-153",
+   "reason": "Skills Mismatch",
+   "title": "Travel Med/Surg"
+  },
+  {
+   "at": "2026-09-28T19:00:00+00:00",
+   "company": "Hendarrow Regional Hospital",
+   "job_id": "hist-154",
+   "reason": "Not relevant",
+   "title": "Travel Nurse Telemetry"
+  },
+  {
+   "at": "2026-10-23T15:00:00+00:00",
+   "company": "Irvanelle Regional Hospital",
+   "job_id": "hist-155",
+   "reason": "Low Fit Score",
+   "title": "Travel Telemetry"
+  },
+  {
+   "at": "2026-08-30T20:00:00+00:00",
+   "company": "Jorquell Regional Hospital",
+   "job_id": "hist-156",
+   "reason": "Low Fit Score",
+   "title": "Travel Nurse Telemetry"
+  },
+  {
+   "at": "2026-08-26T08:00:00+00:00",
+   "company": "Kelvarune Regional Hospital",
+   "job_id": "hist-157",
+   "reason": "Not relevant",
+   "title": "Travel Telemetry"
+  },
+  {
+   "at": "2026-07-30T23:00:00+00:00",
+   "company": "Lomberyn Regional Hospital",
+   "job_id": "hist-158",
+   "reason": "Skills Mismatch",
+   "title": "Travel Nurse Oncology"
+  },
+  {
+   "at": "2026-08-07T22:00:00+00:00",
+   "company": "Mastrenne Regional Hospital",
+   "job_id": "hist-159",
+   "reason": "Low Fit Score",
+   "title": "Travel Oncology"
+  },
+  {
+   "at": "2026-08-12T13:00:00+00:00",
+   "company": "Norvanel Regional Hospital",
+   "job_id": "hist-160",
+   "reason": "Low Fit Score",
+   "title": "Travel Nurse Oncology"
+  },
+  {
+   "at": "2026-10-13T01:00:00+00:00",
+   "company": "Orvelith Regional Hospital",
+   "job_id": "hist-161",
+   "reason": "Not relevant",
+   "title": "Travel Oncology"
+  },
+  {
+   "at": "2026-08-13T04:00:00+00:00",
+   "company": "Pelmorrow Regional Hospital",
+   "job_id": "hist-162",
+   "reason": "Not relevant",
+   "title": "Nurse Staffing Coordinator ICU"
+  },
+  {
+   "at": "2026-08-13T21:00:00+00:00",
+   "company": "Qualdren Regional Hospital",
+   "job_id": "hist-163",
+   "reason": "Not relevant",
+   "title": "Staffing Coordinator ICU"
+  },
+  {
+   "at": "2026-10-18T21:00:00+00:00",
+   "company": "Rendovar Regional Hospital",
+   "job_id": "hist-164",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Staffing Coordinator ICU"
+  },
+  {
+   "at": "2026-10-02T12:00:00+00:00",
+   "company": "Skorvane Regional Hospital",
+   "job_id": "hist-165",
+   "reason": "Skills Mismatch",
+   "title": "Staffing Coordinator ICU"
+  },
+  {
+   "at": "2026-07-27T02:00:00+00:00",
+   "company": "Tolvarine Regional Hospital",
+   "job_id": "hist-166",
+   "reason": "Low Fit Score",
+   "title": "Nurse Staffing Coordinator ED"
+  },
+  {
+   "at": "2026-09-29T07:00:00+00:00",
+   "company": "Uldrenne Regional Hospital",
+   "job_id": "hist-167",
+   "reason": "Low Fit Score",
+   "title": "Staffing Coordinator ED"
+  },
+  {
+   "at": "2026-07-25T17:00:00+00:00",
+   "company": "Vorlanthe Regional Hospital",
+   "job_id": "hist-168",
+   "reason": "Not relevant",
+   "title": "Nurse Staffing Coordinator ED"
+  },
+  {
+   "at": "2026-07-25T07:00:00+00:00",
+   "company": "Wexmoran Regional Hospital",
+   "job_id": "hist-169",
+   "reason": "Low Fit Score",
+   "title": "Staffing Coordinator ED"
+  },
+  {
+   "at": "2026-10-07T10:00:00+00:00",
+   "company": "Yestrovane Regional Hospital",
+   "job_id": "hist-170",
+   "reason": "Low Fit Score",
+   "title": "Nurse Staffing Coordinator Med/Surg"
+  },
+  {
+   "at": "2026-10-01T04:00:00+00:00",
+   "company": "Zolmerrin Regional Hospital",
+   "job_id": "hist-171",
+   "reason": "Not relevant",
+   "title": "Staffing Coordinator Med/Surg"
+  },
+  {
+   "at": "2026-10-09T07:00:00+00:00",
+   "company": "Anvorelle Regional Hospital",
+   "job_id": "hist-172",
+   "reason": "Low Fit Score",
+   "title": "Nurse Staffing Coordinator Med/Surg"
+  },
+  {
+   "at": "2026-10-16T19:00:00+00:00",
+   "company": "Brennolith Regional Hospital",
+   "job_id": "hist-173",
+   "reason": "Skills Mismatch",
+   "title": "Staffing Coordinator Med/Surg"
+  },
+  {
+   "at": "2026-09-20T16:00:00+00:00",
+   "company": "Caldorrane Regional Hospital",
+   "job_id": "hist-174",
+   "reason": "Not relevant",
+   "title": "Nurse Staffing Coordinator Surgical"
+  },
+  {
+   "at": "2026-10-22T23:00:00+00:00",
+   "company": "Dessavane Regional Hospital",
+   "job_id": "hist-175",
+   "reason": "Skills Mismatch",
+   "title": "Staffing Coordinator Surgical"
+  },
+  {
+   "at": "2026-10-26T04:00:00+00:00",
+   "company": "Elvarrone Regional Hospital",
+   "job_id": "hist-176",
+   "reason": "Low Fit Score",
+   "title": "Nurse Staffing Coordinator Surgical"
+  },
+  {
+   "at": "2026-10-16T06:00:00+00:00",
+   "company": "Fornveld Regional Hospital",
+   "job_id": "hist-177",
+   "reason": "Skills Mismatch",
+   "title": "Staffing Coordinator Surgical"
+  },
+  {
+   "at": "2026-09-18T16:00:00+00:00",
+   "company": "Glavorrin Regional Hospital",
+   "job_id": "hist-178",
+   "reason": "Not relevant",
+   "title": "Nurse Recruiter ICU"
+  },
+  {
+   "at": "2026-09-15T07:00:00+00:00",
+   "company": "Hasterne Regional Hospital",
+   "job_id": "hist-179",
+   "reason": "Low Fit Score",
+   "title": "Recruiter ICU"
+  },
+  {
+   "at": "2026-10-17T15:00:00+00:00",
+   "company": "Ivorrelle Regional Hospital",
+   "job_id": "hist-180",
+   "reason": "Low Fit Score",
+   "title": "Nurse Recruiter ICU"
+  },
+  {
+   "at": "2026-07-26T13:00:00+00:00",
+   "company": "Arvandel Health System",
+   "job_id": "hist-181",
+   "reason": "Skills Mismatch",
+   "title": "Recruiter ICU"
+  },
+  {
+   "at": "2026-08-03T15:00:00+00:00",
+   "company": "Belmorrin Health System",
+   "job_id": "hist-182",
+   "reason": "Not relevant",
+   "title": "Nurse Recruiter ED"
+  },
+  {
+   "at": "2026-09-23T12:00:00+00:00",
+   "company": "Cestrathe Health System",
+   "job_id": "hist-183",
+   "reason": "Skills Mismatch",
+   "title": "Recruiter ED"
+  },
+  {
+   "at": "2026-09-01T16:00:00+00:00",
+   "company": "Dorquine Health System",
+   "job_id": "hist-184",
+   "reason": "Not relevant",
+   "title": "Nurse Recruiter ED"
+  },
+  {
+   "at": "2026-09-08T18:00:00+00:00",
+   "company": "Eldovar Health System",
+   "job_id": "hist-185",
+   "reason": "Not relevant",
+   "title": "Recruiter ED"
+  },
+  {
+   "at": "2026-08-05T17:00:00+00:00",
+   "company": "Fostrelle Health System",
+   "job_id": "hist-186",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Recruiter Med/Surg"
+  },
+  {
+   "at": "2026-07-28T20:00:00+00:00",
+   "company": "Grenmoth Health System",
+   "job_id": "hist-187",
+   "reason": "Low Fit Score",
+   "title": "Recruiter Med/Surg"
+  },
+  {
+   "at": "2026-08-13T17:00:00+00:00",
+   "company": "Havrenel Health System",
+   "job_id": "hist-188",
+   "reason": "Low Fit Score",
+   "title": "Nurse Recruiter Med/Surg"
+  },
+  {
+   "at": "2026-09-02T06:00:00+00:00",
+   "company": "Ilvorrane Health System",
+   "job_id": "hist-189",
+   "reason": "Not relevant",
+   "title": "Recruiter Med/Surg"
+  },
+  {
+   "at": "2026-09-19T13:00:00+00:00",
+   "company": "Jessarune Health System",
+   "job_id": "hist-190",
+   "reason": "Not relevant",
+   "title": "Nurse Recruiter Telemetry"
+  },
+  {
+   "at": "2026-10-23T04:00:00+00:00",
+   "company": "Kordellen Health System",
+   "job_id": "hist-191",
+   "reason": "Low Fit Score",
+   "title": "Recruiter Telemetry"
+  },
+  {
+   "at": "2026-07-25T06:00:00+00:00",
+   "company": "Lavrenth Health System",
+   "job_id": "hist-192",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Recruiter Telemetry"
+  },
+  {
+   "at": "2026-08-25T01:00:00+00:00",
+   "company": "Merovane Health System",
+   "job_id": "hist-193",
+   "reason": "Not relevant",
+   "title": "Recruiter Telemetry"
+  },
+  {
+   "at": "2026-07-25T09:00:00+00:00",
+   "company": "Nulvarre Health System",
+   "job_id": "hist-194",
+   "reason": "Not relevant",
+   "title": "Nurse Recruiter Oncology"
+  },
+  {
+   "at": "2026-10-24T15:00:00+00:00",
+   "company": "Orlenthe Health System",
+   "job_id": "hist-195",
+   "reason": "Skills Mismatch",
+   "title": "Recruiter Oncology"
+  },
+  {
+   "at": "2026-08-24T19:00:00+00:00",
+   "company": "Pravonel Health System",
+   "job_id": "hist-196",
+   "reason": "Low Fit Score",
+   "title": "Nurse Recruiter Oncology"
+  },
+  {
+   "at": "2026-09-20T17:00:00+00:00",
+   "company": "Quistrel Health System",
+   "job_id": "hist-197",
+   "reason": "Skills Mismatch",
+   "title": "Recruiter Oncology"
+  },
+  {
+   "at": "2026-10-08T18:00:00+00:00",
+   "company": "Selvarin Health System",
+   "job_id": "hist-199",
+   "reason": "Skills Mismatch",
+   "title": "Case Management Nurse Oncology"
+  },
+  {
+   "at": "2026-05-08T12:00:00+00:00",
+   "company": "Wolvenar Health System",
+   "job_id": "hist-203",
+   "reason": "Low Fit Score",
+   "title": "Quality Improvement Nurse Surgical"
+  },
+  {
+   "at": "2026-10-22T05:00:00+00:00",
+   "company": "Zephrane Health System",
+   "job_id": "hist-206",
+   "reason": "Skills Mismatch",
+   "title": "Quality Improvement Nurse Oncology"
+  },
+  {
+   "at": "2026-08-06T18:00:00+00:00",
+   "company": "Baldrenne Health System",
+   "job_id": "hist-208",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Documentation Nurse Cardiac"
+  },
+  {
+   "at": "2026-09-21T08:00:00+00:00",
+   "company": "Cormalith Health System",
+   "job_id": "hist-209",
+   "reason": "Low Fit Score",
+   "title": "Clinical Documentation Nurse Surgical"
+  },
+  {
+   "at": "2026-05-16T05:00:00+00:00",
+   "company": "Eskorvane Health System",
+   "job_id": "hist-211",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager ICU"
+  },
+  {
+   "at": "2026-05-02T21:00:00+00:00",
+   "company": "Fenwarrin Health System",
+   "job_id": "hist-212",
+   "reason": "Low Fit Score",
+   "title": "Nurse Manager ICU"
+  },
+  {
+   "at": "2026-06-19T22:00:00+00:00",
+   "company": "Irvanelle Health System",
+   "job_id": "hist-215",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Manager Med/Surg"
+  },
+  {
+   "at": "2026-09-06T08:00:00+00:00",
+   "company": "Kelvarune Health System",
+   "job_id": "hist-217",
+   "reason": "Low Fit Score",
+   "title": "Clinical Nurse Educator ED"
+  },
+  {
+   "at": "2026-06-27T03:00:00+00:00",
+   "company": "Lomberyn Health System",
+   "job_id": "hist-218",
+   "reason": "Skills Mismatch",
+   "title": "Clinical Nurse Educator ED"
+  },
+  {
+   "at": "2026-06-26T10:00:00+00:00",
+   "company": "Norvanel Health System",
+   "job_id": "hist-220",
+   "reason": "Low Fit Score",
+   "title": "Charge Nurse ICU"
+  },
+  {
+   "at": "2026-02-14T16:00:00+00:00",
+   "company": "Orvelith Health System",
+   "job_id": "hist-221",
+   "reason": "Skills Mismatch",
+   "title": "Charge Nurse Med/Surg"
+  },
+  {
+   "at": "2026-08-29T10:00:00+00:00",
+   "company": "Pelmorrow Health System",
+   "job_id": "hist-222",
+   "reason": "Low Fit Score",
+   "title": "Charge Nurse Med/Surg"
+  },
+  {
+   "at": "2026-05-18T11:00:00+00:00",
+   "company": "Rendovar Health System",
+   "job_id": "hist-224",
+   "reason": "Skills Mismatch",
+   "title": "Nurse Supervisor ED"
+  },
+  {
+   "at": "2026-08-09T10:00:00+00:00",
+   "company": "Tolvarine Health System",
+   "job_id": "hist-226",
+   "reason": "Low Fit Score",
+   "title": "Clinical Nurse Leader Med/Surg"
+  },
+  {
+   "at": "2026-07-20T02:00:00+00:00",
+   "company": "Uldrenne Health System",
+   "job_id": "hist-227",
+   "reason": "Skills Mismatch",
+   "title": "Per Diem Resource Nurse ICU"
+  },
+  {
+   "at": "2026-07-16T04:00:00+00:00",
+   "company": "Vorlanthe Health System",
+   "job_id": "hist-228",
+   "reason": "Not relevant",
+   "title": "Contract Agency Nurse ED"
+  },
+  {
+   "at": "2026-08-31T18:00:00+00:00",
+   "company": "Wexmoran Health System",
+   "job_id": "hist-229",
+   "reason": "Low Fit Score",
+   "title": "Nurse Resource Pool Telemetry"
+  },
+  {
+   "at": "2026-09-18T20:00:00+00:00",
+   "company": "Pyrsinth Health",
+   "job_id": "hist-230",
+   "reason": "Company Not a Fit",
+   "title": "Nurse Manager Telemetry"
+  },
+  {
+   "at": "2026-10-06T14:00:00+00:00",
+   "company": "Pyrsinth Health",
+   "job_id": "hist-231",
+   "reason": "Company Not a Fit",
+   "title": "Charge Nurse Cardiac"
+  },
+  {
+   "at": "2026-10-08T15:00:00+00:00",
+   "company": "Pyrsinth Health",
+   "job_id": "hist-232",
+   "reason": "Company Not a Fit",
+   "title": "Clinical Nurse Educator Surgical"
+  },
+  {
+   "at": "2026-09-05T09:00:00+00:00",
+   "company": "Brisanth Medical Center",
+   "job_id": "hist-233",
+   "reason": "Company Not a Fit",
+   "title": "Nurse Manager Orthopedics"
+  },
+  {
+   "at": "2026-09-07T12:00:00+00:00",
+   "company": "Brisanth Medical Center",
+   "job_id": "hist-234",
+   "reason": "Company Not a Fit",
+   "title": "Clinical Nurse Leader Neurology"
+  },
+  {
+   "at": "2026-09-09T18:00:00+00:00",
+   "company": "Brisanth Medical Center",
+   "job_id": "hist-235",
+   "reason": "Company Not a Fit",
+   "title": "Charge Nurse Pediatrics"
+  }
+ ],
+ "scopes": {
+  "Already Applied": "none",
+  "Company Not a Fit": "company",
+  "Company passed": "none",
+  "Compensation": "none",
+  "Geography": "none",
+  "Low Fit Score": "role",
+  "Not relevant": "role",
+  "Other": "none",
+  "Skills Mismatch": "role",
+  "Stale/Closed": "none"
+ },
+ "titles": [
+  "Nurse Manager Oncology",
+  "Nurse Manager Pediatrics",
+  "Nurse Manager Cardiac",
+  "Nurse Manager Neurology",
+  "Nurse Manager Neurology",
+  "Nurse Manager Telemetry",
+  "Nurse Manager Telemetry",
+  "Nurse Manager Orthopedics",
+  "Nurse Manager Surgical",
+  "Clinical Nurse Educator Oncology",
+  "Clinical Nurse Educator Pediatrics",
+  "Clinical Nurse Educator Cardiac",
+  "Clinical Nurse Educator Neurology",
+  "Clinical Nurse Educator Telemetry",
+  "Clinical Nurse Educator Telemetry",
+  "Clinical Nurse Educator Orthopedics",
+  "Clinical Nurse Educator Surgical",
+  "Charge Nurse Oncology",
+  "Charge Nurse Pediatrics",
+  "Charge Nurse Cardiac",
+  "Charge Nurse Cardiac",
+  "Charge Nurse Neurology",
+  "Charge Nurse Telemetry",
+  "Charge Nurse Orthopedics",
+  "Clinical Nurse Leader Oncology",
+  "Clinical Nurse Leader Cardiac",
+  "Clinical Nurse Leader Neurology",
+  "Clinical Nurse Leader Telemetry",
+  "Clinical Nurse Leader Surgical",
+  "Clinical Nurse Leader Pediatrics",
+  "Nurse Manager Nephrology",
+  "Manager Nephrology",
+  "Nurse Manager Nephrology",
+  "Nurse Manager Obstetrics",
+  "Manager Obstetrics",
+  "Nurse Manager Obstetrics",
+  "Nurse Manager Neonatal",
+  "Manager Neonatal",
+  "Nurse Manager Neonatal",
+  "Nurse Manager Endoscopy",
+  "Manager Endoscopy",
+  "Nurse Manager Endoscopy",
+  "Nurse Manager Perioperative",
+  "Manager Perioperative",
+  "Nurse Manager Perioperative",
+  "Nurse Manager Urology",
+  "Manager Urology",
+  "Nurse Manager Urology",
+  "Clinical Nurse Educator Nephrology",
+  "Educator Nephrology",
+  "Clinical Nurse Educator Nephrology",
+  "Clinical Nurse Educator Obstetrics",
+  "Educator Obstetrics",
+  "Clinical Nurse Educator Obstetrics",
+  "Clinical Nurse Educator Neonatal",
+  "Educator Neonatal",
+  "Clinical Nurse Educator Neonatal",
+  "Clinical Nurse Educator Endoscopy",
+  "Educator Endoscopy",
+  "Clinical Nurse Educator Endoscopy",
+  "Clinical Nurse Educator Perioperative",
+  "Educator Perioperative",
+  "Clinical Nurse Educator Urology",
+  "Educator Urology",
+  "Chief Nursing Officer Acute Care",
+  "Chief Nursing Officer Ambulatory",
+  "Director of Nursing Quality",
+  "Nurse Practitioner Family Practice",
+  "Nurse Practitioner Cardiology",
+  "Licensed Practical Nurse Long Term Care",
+  "Certified Nursing Assistant Rehabilitation",
+  "Graduate Nurse Residency ICU",
+  "Physical Therapist Outpatient",
+  "Physical Therapist Acute Care",
+  "Physical Therapist Pediatric Clinic",
+  "Occupational Therapist Hand Clinic",
+  "Occupational Therapist Skilled Nursing",
+  "Occupational Therapist School Based",
+  "Respiratory Therapist Adult Critical Care",
+  "Respiratory Therapist Pulmonary Rehab",
+  "Radiologic Technologist MRI",
+  "Radiologic Technologist CT",
+  "Radiologic Technologist Mammography",
+  "Pharmacy Technician Hospital",
+  "Pharmacy Technician Retail",
+  "Speech Language Pathologist Adult",
+  "Speech Language Pathologist Pediatric Clinic",
+  "Medical Laboratory Technologist Chemistry",
+  "Medical Laboratory Technologist Microbiology",
+  "Middle School Math Teacher",
+  "High School Biology Teacher",
+  "Elementary School Teacher Grade 3",
+  "Special Education Teacher Resource Room",
+  "Instructional Coach Literacy",
+  "Instructional Coach Mathematics",
+  "School Counselor Elementary",
+  "School Counselor High School",
+  "Journeyman Electrician Commercial",
+  "Journeyman Electrician Residential",
+  "Journeyman Plumber Commercial",
+  "Journeyman Plumber Service",
+  "HVAC Technician Residential",
+  "HVAC Technician Commercial",
+  "Carpenter Finish",
+  "Carpenter Framing",
+  "Data Analyst Marketing",
+  "Data Analyst Finance",
+  "Business Intelligence Developer Retail",
+  "Data Engineer Streaming",
+  "Data Engineer Logistics",
+  "Machine Learning Engineer Vision",
+  "Analytics Engineer Product",
+  "Data Scientist Forecasting",
+  "Program Manager Youth Services",
+  "Program Manager Food Security",
+  "Program Director Arts Education",
+  "Development Director Annual Giving",
+  "Development Associate Major Gifts",
+  "Grant Writer Environmental",
+  "Volunteer Coordinator Literacy",
+  "Volunteer Coordinator Animal Shelter",
+  "Float Pool Nurse ICU",
+  "Float Pool ICU",
+  "Float Pool Nurse ICU",
+  "Float Pool ICU",
+  "Float Pool Nurse ED",
+  "Float Pool ED",
+  "Float Pool Nurse ED",
+  "Float Pool ED",
+  "Float Pool Nurse Med/Surg",
+  "Float Pool Med/Surg",
+  "Float Pool Nurse Med/Surg",
+  "Float Pool Med/Surg",
+  "Float Pool Nurse Telemetry",
+  "Float Pool Telemetry",
+  "Float Pool Nurse Telemetry",
+  "Float Pool Telemetry",
+  "Float Pool Nurse Oncology",
+  "Float Pool Oncology",
+  "Float Pool Nurse Oncology",
+  "Float Pool Oncology",
+  "Travel Nurse ICU",
+  "Travel ICU",
+  "Travel Nurse ICU",
+  "Travel ICU",
+  "Travel Nurse ED",
+  "Travel ED",
+  "Travel Nurse ED",
+  "Travel ED",
+  "Travel Nurse Med/Surg",
+  "Travel Med/Surg",
+  "Travel Nurse Med/Surg",
+  "Travel Med/Surg",
+  "Travel Nurse Telemetry",
+  "Travel Telemetry",
+  "Travel Nurse Telemetry",
+  "Travel Telemetry",
+  "Travel Nurse Oncology",
+  "Travel Oncology",
+  "Travel Nurse Oncology",
+  "Travel Oncology",
+  "Nurse Staffing Coordinator ICU",
+  "Staffing Coordinator ICU",
+  "Nurse Staffing Coordinator ICU",
+  "Staffing Coordinator ICU",
+  "Nurse Staffing Coordinator ED",
+  "Staffing Coordinator ED",
+  "Nurse Staffing Coordinator ED",
+  "Staffing Coordinator ED",
+  "Nurse Staffing Coordinator Med/Surg",
+  "Staffing Coordinator Med/Surg",
+  "Nurse Staffing Coordinator Med/Surg",
+  "Staffing Coordinator Med/Surg",
+  "Nurse Staffing Coordinator Surgical",
+  "Staffing Coordinator Surgical",
+  "Nurse Staffing Coordinator Surgical",
+  "Staffing Coordinator Surgical",
+  "Nurse Recruiter ICU",
+  "Recruiter ICU",
+  "Nurse Recruiter ICU",
+  "Recruiter ICU",
+  "Nurse Recruiter ED",
+  "Recruiter ED",
+  "Nurse Recruiter ED",
+  "Recruiter ED",
+  "Nurse Recruiter Med/Surg",
+  "Recruiter Med/Surg",
+  "Nurse Recruiter Med/Surg",
+  "Recruiter Med/Surg",
+  "Nurse Recruiter Telemetry",
+  "Recruiter Telemetry",
+  "Nurse Recruiter Telemetry",
+  "Recruiter Telemetry",
+  "Nurse Recruiter Oncology",
+  "Recruiter Oncology",
+  "Nurse Recruiter Oncology",
+  "Recruiter Oncology",
+  "Case Management Nurse Oncology",
+  "Case Management Nurse Oncology",
+  "Case Management Nurse Cardiac",
+  "Case Management Nurse Neurology",
+  "Quality Improvement Nurse Surgical",
+  "Quality Improvement Nurse Surgical",
+  "Quality Improvement Nurse Telemetry",
+  "Quality Improvement Nurse Pediatrics",
+  "Quality Improvement Nurse Oncology",
+  "Clinical Documentation Nurse Cardiac",
+  "Clinical Documentation Nurse Cardiac",
+  "Clinical Documentation Nurse Surgical",
+  "Utilization Review Nurse Inpatient",
+  "Nurse Manager ICU",
+  "Nurse Manager ICU",
+  "Nurse Manager ICU",
+  "Nurse Manager ED",
+  "Nurse Manager Med/Surg",
+  "Educator ICU",
+  "Clinical Nurse Educator ED",
+  "Clinical Nurse Educator ED",
+  "Clinical Nurse Educator ED",
+  "Charge Nurse ICU",
+  "Charge Nurse Med/Surg",
+  "Charge Nurse Med/Surg",
+  "Charge Nurse Med/Surg",
+  "Nurse Supervisor ED",
+  "Clinical Nurse Leader ICU",
+  "Clinical Nurse Leader Med/Surg",
+  "Per Diem Resource Nurse ICU",
+  "Contract Agency Nurse ED",
+  "Nurse Resource Pool Telemetry",
+  "Nurse Manager Telemetry",
+  "Charge Nurse Cardiac",
+  "Clinical Nurse Educator Surgical",
+  "Nurse Manager Orthopedics",
+  "Clinical Nurse Leader Neurology",
+  "Charge Nurse Pediatrics"
+ ]
+}

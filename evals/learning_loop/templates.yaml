@@ -1,0 +1,960 @@
+# Made-up inputs for the learning-loop eval (#1331). Everything here is invented:
+# the companies, the cities and the candidate. The generator in
+# src/findajob/evals/made_up_data.py turns this file into jobs.jsonl and history.json.
+# Editing this file changes the data hash, so it needs a fresh paid run.
+#
+# Neighbour design: whether a history title counts as a "neighbour" of a scored
+# title is decided by findajob.scoring_loop (token containment plus IDF cosine).
+# A family's `short` title keeps the distinctive words and drops a common one,
+# so it is a neighbour of that family alone.
+
+companies:
+  stems: [
+    Zorvane, Quillith, Brenvara, Tolmeric, Vantrel, Mirrowe, Dunthara, Eskimar, Falquen, Gorvani,
+    Halvenir, Ixmora, Kelmaris, Lunthor, Morquell, Nivrena, Pelvarin, Quendro, Rasmuthe, Tarnoveth,
+    Ulmerin, Vexalor, Wyntharo, Xandrel, Yorbane, Zeltrix, Ambrelle, Bolvaren, Cravonne, Drovane,
+    Elmoryn, Fenthel, Garnolith, Iskarel, Jovenar, Kyrmont, Lorvandy, Myrcalo, Norvessa, Ophrenic,
+    Pyrsinth, Quorvale, Rhenlock, Sovrane, Thessarin, Umbravel, Valkoren, Wrenvick, Xylomar, Yvenor,
+    Zanthera, Aldrenne, Brisanth, Corvethan, Delvorrin, Evandrel, Fyrnoth, Galvarine, Hestrovia, Istrenne,
+  ]
+  # The two companies the history turns down as "Company Not a Fit". Only company_pattern jobs use them.
+  pattern: ["Pyrsinth Health", "Brisanth Medical Center"]
+  # Listed in the fixture's companies_of_interest.txt; every profile_fit family includes all three.
+  interest: ["Kelmaris Health System", "Wrenvick Regional Hospital", "Delvorrin Healthcare"]
+  # History companies never overlap the scored companies.
+  history_stems: [
+    Arvandel, Belmorrin, Cestrathe, Dorquine, Eldovar, Fostrelle, Grenmoth, Havrenel, Ilvorrane, Jessarune,
+    Kordellen, Lavrenth, Merovane, Nulvarre, Orlenthe, Pravonel, Quistrel, Rovanthe, Selvarin, Trevolin,
+    Ulvarenne, Verlodane, Wolvenar, Xerinth, Yalvoren, Zephrane, Alvorrin, Baldrenne, Cormalith, Dravenor,
+    Eskorvane, Fenwarrin, Gavrenth, Hendarrow, Irvanelle, Jorquell, Kelvarune, Lomberyn, Mastrenne, Norvanel,
+    Orvelith, Pelmorrow, Qualdren, Rendovar, Skorvane, Tolvarine, Uldrenne, Vorlanthe, Wexmoran, Yestrovane,
+    Zolmerrin, Anvorelle, Brennolith, Caldorrane, Dessavane, Elvarrone, Fornveld, Glavorrin, Hasterne, Ivorrelle,
+  ]
+  suffixes:
+    nursing: ["Health", "Medical Center", "Regional Hospital", "Health System", "Healthcare"]
+    allied_health: ["Therapy Group", "Rehabilitation", "Imaging", "Health Partners"]
+    education: ["Schools", "Academy", "School District", "Learning Center"]
+    skilled_trades: ["Builders", "Electric", "Mechanical", "Contractors"]
+    data_analytics: ["Analytics", "Data Systems", "Labs", "Insights"]
+    nonprofit: ["Foundation", "Alliance", "Community Services", "Outreach"]
+
+cities: [
+  Marnoway, Tessellby, Quarnbridge, Dellowick, Harrowmend, Pellimont, Wexbarrow, Strandelle, Zennowick, Velmarsh,
+  Orrinmoor, Kestrowe, Lunnerby, Brannowick, Ostrelle, Fenmarrow, Gladdowick, Ysmarrow, Tolverrin, Murrelby,
+  Aldenmoor, Quimburry, Sheldrowe, Pembrelle, Wrenmarsh, Dunvarrow, Calderwynn, Hartlemoor, Isendale, Jarravick,
+  Kellenmere, Lorrimont, Mossenby, Nettlewyck, Oxhallow, Prenwick, Rillmoor, Sandrowe, Thornavy, Ulverwick,
+]
+states: [OH, TX, GA, WA, CO, NC, AZ, MN, MI, PA, TN, OR, VA, WI, MO]
+remote_share: 0.15
+
+fields:
+  nursing:
+    blurbs:
+      - "{company} is a community-focused health organization that cares for patients across inpatient units, clinics and home programs. Our staff are known for teamwork, steady staffing and a calm, respectful workplace."
+      - "At {company} we treat every patient like a neighbor. We run acute care units, outpatient clinics and a teaching program, and we invest in the growth of our nurses."
+      - "{company} serves families across a wide region with a full range of hospital and clinic services. We are proud of our safety record and of the long tenure of our nursing teams."
+      - "{company} is a mission-driven care provider with a strong culture of learning. Our units are staffed by experienced nurses who mentor each other and welcome new ideas."
+    summaries:
+      - "{company} is hiring a {title} to join our nursing team. In this role you will work closely with clinicians, patients and families, and you will help set the tone for safe, respectful care."
+      - "We are looking for a {title} who enjoys working in a busy clinical setting. You will bring sound judgment and steady communication, and you will be supported by an experienced team."
+      - "The {title} is a key member of our care team at {company}. You will take part in daily planning, share what you know with colleagues and help us keep improving the care we give."
+      - "As our {title}, you will be a trusted voice for patients and staff. We value calm leadership, clear communication and a habit of learning."
+    duties:
+      - "Communicate clearly with patients, families and the care team at every handoff."
+      - "Follow hospital policy and infection prevention standards in all daily work."
+      - "Document care accurately and on time in the electronic health record."
+      - "Take part in unit huddles, safety reviews and quality improvement projects."
+      - "Support new staff by sharing practical knowledge and answering questions."
+      - "Respond calmly to changes in patient condition and escalate concerns promptly."
+      - "Help keep supplies, equipment and work areas ready for the next shift."
+      - "Attend staff meetings and required education sessions."
+      - "Advocate for patient safety and speak up when a process could be improved."
+      - "Maintain patient privacy and professional boundaries at all times."
+    requirements:
+      - "Strong written and spoken communication skills."
+      - "Basic life support certification, or willingness to obtain it before the start date."
+      - "Comfort with electronic health records and common clinical software."
+      - "Ability to stand, walk and lift as the work requires, with reasonable accommodation."
+      - "Reliable attendance and a record of working well on a team."
+      - "Commitment to ongoing learning and professional development."
+    schedules:
+      - "Schedule: full time, day shift, with occasional weekend coverage on a rotating basis."
+      - "Schedule: full time, three twelve-hour shifts per week, including some weekends and holidays."
+      - "Schedule: full time, Monday to Friday with limited on-call hours."
+      - "Schedule: full time, with a mix of day and evening shifts agreed with the manager."
+    benefits:
+      - "Benefits include medical, dental and vision coverage, a retirement plan with employer match, paid time off, and tuition support for further study."
+      - "We offer health coverage from the first of the month after hire, a generous paid time off plan, a retirement match and a yearly education allowance."
+      - "Our benefits package covers medical, dental and vision, life insurance, paid parental leave and support for certification fees."
+      - "Employees receive paid time off, a retirement plan with company match, wellness programs and reimbursement for continuing education."
+    eeo: "{company} is an equal opportunity employer. We welcome applicants of every background and make hiring decisions without regard to race, color, religion, sex, national origin, age, disability or veteran status."
+  allied_health:
+    blurbs:
+      - "{company} provides rehabilitation, imaging and diagnostic services in outpatient and hospital settings. Our teams value careful work, patient education and steady, friendly communication."
+      - "{company} runs a network of clinics and hospital departments that support patients through recovery. We keep caseloads sensible and support continuing education."
+      - "At {company} our clinicians work side by side with physicians and nurses to help patients regain independence. We are a stable employer with many long-serving staff."
+    summaries:
+      - "{company} is seeking a {title} to join a collaborative clinical team. You will see patients, keep careful records and work with the wider care team."
+      - "We are hiring a {title} who enjoys hands-on patient work. You will have a defined caseload, support from senior colleagues and time for professional development."
+      - "The {title} at {company} delivers direct patient services and helps shape our standards of practice."
+    duties:
+      - "Evaluate patients and carry out the plan of care set by the treating provider."
+      - "Document each visit accurately and keep records up to date."
+      - "Explain procedures and home programs to patients and their families."
+      - "Keep equipment clean, calibrated and ready for use."
+      - "Coordinate with physicians, nurses and other therapists on patient progress."
+      - "Follow safety, infection control and privacy standards."
+    requirements:
+      - "Current state license or registration for the discipline."
+      - "Good communication skills and a patient-centered approach."
+      - "Basic life support certification."
+      - "Comfort with electronic records and scheduling software."
+      - "Ability to lift, bend and stand for long periods with reasonable accommodation."
+    schedules:
+      - "Schedule: full time, Monday to Friday, no weekends."
+      - "Schedule: full time, four ten-hour days with rotating Saturday coverage."
+      - "Schedule: full time, day shift with occasional evening clinics."
+    benefits:
+      - "Benefits include medical, dental and vision coverage, a retirement plan with match, paid time off and a continuing education allowance."
+      - "We offer paid time off, health coverage, license renewal fees and a yearly training budget."
+      - "Employees receive health coverage, a retirement match, paid holidays and support for certification costs."
+    eeo: "{company} is an equal opportunity employer and makes hiring decisions without regard to race, color, religion, sex, national origin, age, disability or veteran status."
+  education:
+    blurbs:
+      - "{company} serves students from a wide range of backgrounds. Our staff share a belief that every child can learn, and we give teachers time to plan together."
+      - "{company} is a small, close-knit school community with strong family involvement. We value curiosity, kindness and steady classroom routines."
+      - "At {company} we put students first. Our staff work in teams, our class sizes are reasonable and we support new teachers with real mentoring."
+    summaries:
+      - "{company} is hiring a {title} for the coming school year. You will plan engaging lessons, build good relationships with families and work closely with colleagues."
+      - "We are looking for a {title} who loves working with young people. You will be part of a supportive team and have room to try new ideas."
+      - "The {title} at {company} helps students grow in skills and confidence and keeps families informed about progress."
+    duties:
+      - "Plan, teach and assess lessons aligned to state standards."
+      - "Keep accurate records of attendance, grades and student progress."
+      - "Communicate regularly with families about student growth and needs."
+      - "Collaborate with colleagues in weekly planning and review meetings."
+      - "Support students with different learning needs through varied approaches."
+      - "Take part in school events, professional development and supervision duties."
+    requirements:
+      - "Bachelor's degree and the credential required for the position."
+      - "Clear background check and fingerprint clearance."
+      - "Strong classroom or program management skills."
+      - "Good written and spoken communication with students, families and staff."
+      - "Commitment to equity and to the success of every student."
+    schedules:
+      - "Schedule: full time, Monday to Friday during the school year, with a short summer break."
+      - "Schedule: full time on the school calendar, with some evening events."
+      - "Schedule: full time, with school-day hours and paid planning time."
+    benefits:
+      - "Benefits include health coverage, a state retirement plan, paid leave and a stipend for classroom supplies."
+      - "We offer medical, dental and vision coverage, a pension plan and paid professional development days."
+      - "Employees receive health coverage, retirement contributions and tuition support for advanced study."
+    eeo: "{company} is an equal opportunity employer and does not discriminate on the basis of race, color, religion, sex, national origin, age, disability or veteran status."
+  skilled_trades:
+    blurbs:
+      - "{company} is a family-owned firm with a long record of quality work on commercial and residential projects. We pay on time, train our people and keep our crews safe."
+      - "{company} builds and maintains homes, shops and schools across the region. Our crews are steady, our schedules are planned and our customers come back."
+      - "At {company} we value good craft. We invest in tools, training and apprenticeships, and our foremen know the trade."
+    summaries:
+      - "{company} has an opening for a {title}. You will work on a crew, follow plans and codes and take pride in the finished job."
+      - "We are hiring a {title} with a good eye for detail and a safe, reliable approach to the work."
+      - "The {title} at {company} installs, repairs and maintains systems for our customers and helps train newer crew members."
+    duties:
+      - "Read drawings and plans and carry out the work to code."
+      - "Inspect and test finished work and fix any faults."
+      - "Maintain tools, vehicles and equipment in good working order."
+      - "Follow all job site safety rules and wear required protective gear."
+      - "Work with other trades and keep the site clean and organized."
+      - "Explain the work to customers and record materials and hours used."
+    requirements:
+      - "Valid driver's license and a clean driving record."
+      - "Own hand tools appropriate to the trade."
+      - "Ability to lift heavy materials and work in varied weather."
+      - "Willingness to learn new methods and follow safety training."
+      - "Reliable attendance and a good attitude on the crew."
+    schedules:
+      - "Schedule: full time, Monday to Friday starting early, with occasional overtime."
+      - "Schedule: full time with some on-call rotation for service calls."
+      - "Schedule: full time, ten-hour days on most projects."
+    benefits:
+      - "Benefits include health coverage, paid time off, a retirement plan with match and a tool allowance."
+      - "We offer medical coverage, paid holidays, training at our expense and a yearly boot allowance."
+      - "Employees receive health coverage, paid vacation, a retirement match and a truck for company use on service routes."
+    eeo: "{company} is an equal opportunity employer and welcomes applicants regardless of race, color, religion, sex, national origin, age, disability or veteran status. All qualified applicants will receive consideration for employment."
+  data_analytics:
+    blurbs:
+      - "{company} helps organizations make better decisions from their data. Our teams are small, our tools are modern and we value clear thinking."
+      - "{company} builds data products for customers in several industries. We run on a flexible, remote-friendly schedule and prize careful, honest analysis."
+      - "At {company} we turn raw data into answers people can act on. We hold regular reviews of our work and share what we learn."
+    summaries:
+      - "{company} is hiring a {title}. You will work with stakeholders to understand questions, build reliable pipelines or analyses and explain the results plainly."
+      - "We are looking for a {title} who likes clean data and clear writing. You will join a collaborative team and own your work from question to answer."
+      - "The {title} at {company} designs, builds and maintains the data work behind our products and internal decisions."
+    duties:
+      - "Gather requirements from stakeholders and turn them into well-defined data tasks."
+      - "Write clean, tested code and queries and document how they work."
+      - "Check data quality and investigate unexpected results."
+      - "Present findings in plain language to technical and non-technical audiences."
+      - "Review teammates' work and share good practices."
+      - "Improve the speed, cost and reliability of existing data processes."
+    requirements:
+      - "Strong SQL and experience with a scripting language."
+      - "Experience with cloud data tools and version control."
+      - "Clear written and spoken communication."
+      - "Comfort working with incomplete data and ambiguous questions."
+      - "Bachelor's degree in a quantitative field or equivalent experience."
+    schedules:
+      - "Schedule: full time, flexible hours, with team overlap in the middle of the day."
+      - "Schedule: full time, remote-friendly, with an occasional on-site team day."
+      - "Schedule: full time, Monday to Friday."
+    benefits:
+      - "Benefits include medical, dental and vision coverage, a retirement plan with match, flexible time off and a learning budget."
+      - "We offer health coverage, equity for senior roles, a home-office stipend and paid conference attendance."
+      - "Employees receive health benefits, paid parental leave, flexible time off and a yearly education allowance."
+    eeo: "{company} is an equal opportunity employer and considers all applicants without regard to race, color, religion, sex, national origin, age, disability or veteran status."
+  nonprofit:
+    blurbs:
+      - "{company} is a community organization that serves neighbors in need through direct programs, partnerships and volunteers. Donors and staff share a plain commitment to results."
+      - "{company} works to build stronger communities through education, outreach and practical help. Our staff is small and close, and every role matters."
+      - "At {company} our mission guides every decision. We are funded by individual donors, grants and local partners, and we report openly on our work."
+    summaries:
+      - "{company} is hiring a {title}. You will support our mission through careful planning, warm relationships with partners and steady follow-through."
+      - "We are seeking a {title} who is energized by community work. You will have real responsibility and the backing of a committed team."
+      - "The {title} at {company} helps carry out our programs and keeps funders and partners informed."
+    duties:
+      - "Plan and carry out program activities and track the results."
+      - "Build and keep good relationships with partners, donors and volunteers."
+      - "Keep records and prepare short reports for the leadership team and funders."
+      - "Represent the organization at community events and meetings."
+      - "Help manage the budget for assigned work and follow grant rules."
+      - "Support colleagues and share in the work of a small team."
+    requirements:
+      - "Commitment to the organization's mission."
+      - "Strong writing and speaking skills."
+      - "Good organization and the ability to manage several tasks."
+      - "Comfort with spreadsheets, email and common office software."
+      - "Willingness to work some evenings and weekends for events."
+    schedules:
+      - "Schedule: full time, Monday to Friday, with occasional evening and weekend events."
+      - "Schedule: full time, hybrid, with regular days at our main office."
+      - "Schedule: full time, flexible hours around program needs."
+    benefits:
+      - "Benefits include health coverage, paid time off, a retirement plan and support for professional development."
+      - "We offer medical coverage, generous paid leave, a retirement match and a flexible work arrangement."
+      - "Employees receive health benefits, paid holidays, a transit allowance and training funds."
+    eeo: "{company} is an equal opportunity employer and welcomes people of every background without regard to race, color, religion, sex, national origin, age, disability or veteran status."
+
+roles:
+  # Nursing: the profile's targets and their near relatives
+  nurse_manager:
+    pay: "$105,000 - $132,000 a year"
+    duties:
+      - "Lead daily unit operations, including staffing, scheduling and budget tracking."
+      - "Coach and evaluate staff nurses and support staff through rounding and annual reviews."
+      - "Own the unit's quality and safety measures and present results to hospital leadership."
+      - "Resolve patient and family concerns and escalate issues through the right channels."
+    core:
+      - "Current registered nurse license and a BSN."
+      - "Three or more years of bedside experience, including time in a charge or leadership role."
+  nurse_educator:
+    pay: "$92,000 - $118,000 a year"
+    duties:
+      - "Run orientation and onboarding for new nurses and keep their competencies current."
+      - "Teach skills labs and simulations and coach preceptors on how to teach."
+      - "Turn practice changes and new evidence into short, practical education."
+      - "Track education completion and report it to unit leaders."
+    core:
+      - "Current registered nurse license and a BSN."
+      - "Three or more years of bedside experience, with precepting or teaching experience."
+  charge_nurse:
+    pay: "$44 - $58 an hour"
+    duties:
+      - "Assign patients each shift based on acuity and staff skills."
+      - "Lead shift huddles, handle admissions and transfers and support staff at the bedside."
+      - "Be the first point of contact for physicians, families and other departments."
+      - "Mentor newer nurses and step in at the bedside when needed."
+    core:
+      - "Current registered nurse license."
+      - "Two or more years of bedside experience in a similar unit."
+  nurse_supervisor:
+    pay: "$98,000 - $122,000 a year"
+    duties:
+      - "Oversee several units on your shift and balance staffing across them."
+      - "Respond to urgent situations and support nurses with difficult patient or family issues."
+      - "Make bed assignments and coordinate transfers with admitting."
+      - "Report staffing, safety events and patient flow to the administrator on call."
+    core:
+      - "Current registered nurse license and a BSN."
+      - "Four or more years of nursing experience, including charge nurse experience."
+  clinical_leader:
+    pay: "$96,000 - $120,000 a year"
+    duties:
+      - "Coordinate care for a defined patient group and follow outcomes across the care path."
+      - "Lead small improvement projects on the unit and report what the data shows."
+      - "Work with nurses, physicians and therapists to remove gaps in care."
+      - "Teach staff on the units about the evidence behind changes in practice."
+    core:
+      - "Current registered nurse license and a BSN."
+      - "Three or more years of clinical experience and strong data skills."
+  # Nursing: role types the history turns down
+  float_pool:
+    pay: "$46 - $60 an hour"
+    duties:
+      - "Cover shifts on any unit in your home service area as the census requires."
+      - "Receive a brief orientation to each unit and adapt quickly to its routines."
+      - "Take a full patient assignment from the first hour of the shift."
+      - "Report to the house supervisor and to the charge nurse on each unit."
+    core:
+      - "Current registered nurse license."
+      - "Two or more years of bedside experience."
+  travel_nurse:
+    pay: "$2,100 - $2,600 a week"
+    duties:
+      - "Fill a thirteen-week contract assignment on the unit and take a full assignment."
+      - "Follow unit routines from day one with limited orientation."
+      - "Keep your licenses, immunizations and certifications current for the contract."
+      - "Work the shift pattern set by the contract, including nights and weekends."
+    core:
+      - "Current registered nurse license valid in the state of the assignment."
+      - "Two or more years of recent bedside experience."
+  staffing_coordinator:
+    pay: "$68,000 - $84,000 a year"
+    duties:
+      - "Build the nursing schedule and fill open shifts from the internal pool and agencies."
+      - "Update daily staffing sheets and report gaps to the supervisor."
+      - "Answer calls and messages from staff about shifts and time off."
+      - "Track overtime, call-offs and agency use for monthly reports."
+    core:
+      - "Experience with scheduling software."
+      - "Registered nurse license preferred."
+  nurse_recruiter:
+    pay: "$74,000 - $92,000 a year"
+    duties:
+      - "Source and screen nursing candidates and keep a ready pipeline."
+      - "Attend career fairs and school events on behalf of the organization."
+      - "Work with managers to plan hiring and make offers."
+      - "Track hiring numbers and report them each month."
+    core:
+      - "Two or more years of recruiting experience."
+      - "Registered nurse background preferred."
+  # Nursing: lukewarm roles
+  case_manager:
+    pay: "$84,000 - $104,000 a year"
+    duties:
+      - "Review inpatient cases and plan safe discharges with the care team."
+      - "Arrange home care, equipment and follow-up appointments."
+      - "Talk with patients and families about options and coverage."
+      - "Work with insurers on approvals and document each step."
+    core:
+      - "Current registered nurse license."
+      - "Two or more years of clinical experience."
+  quality_nurse:
+    pay: "$88,000 - $110,000 a year"
+    duties:
+      - "Collect and review quality measures for the assigned service."
+      - "Audit charts and observe care against standards."
+      - "Prepare reports and present trends to committees."
+      - "Help units plan and test improvements."
+    core:
+      - "Current registered nurse license and a BSN."
+      - "Experience with quality or data work."
+  documentation_nurse:
+    pay: "$86,000 - $106,000 a year"
+    duties:
+      - "Review charts for completeness and accuracy of diagnoses and procedures."
+      - "Query physicians when documentation is unclear."
+      - "Teach providers and staff how to document clearly."
+      - "Track documentation trends and report them monthly."
+    core:
+      - "Current registered nurse license."
+      - "Three or more years of clinical experience."
+  utilization_nurse:
+    pay: "$82,000 - $102,000 a year"
+    duties:
+      - "Review admissions and stays against coverage criteria."
+      - "Talk with insurers and document authorizations and denials."
+      - "Flag cases that need physician advisor review."
+      - "Help the care team plan stays and discharges."
+    core:
+      - "Current registered nurse license."
+      - "Two or more years of clinical experience."
+  # Nursing: the wrong level or the wrong license
+  executive_nursing:
+    pay: "$185,000 - $240,000 a year"
+    duties:
+      - "Set the nursing strategy and budget for the whole organization."
+      - "Lead a team of directors and managers and report to the chief executive."
+      - "Represent nursing to the board, regulators and the community."
+    core:
+      - "Ten or more years of progressive nursing leadership, including executive experience."
+      - "Master's degree in nursing or healthcare administration."
+  nurse_practitioner:
+    pay: "$128,000 - $152,000 a year"
+    duties:
+      - "See patients independently, order tests and prescribe within your scope."
+      - "Diagnose and treat common and chronic conditions."
+      - "Collaborate with physicians and refer patients to specialists."
+    core:
+      - "Current nurse practitioner license and national certification."
+      - "Master's or doctoral degree in nursing."
+  crna:
+    pay: "$215,000 - $260,000 a year"
+    duties:
+      - "Plan and give anesthesia for surgical and procedural patients."
+      - "Monitor patients throughout each procedure and into recovery."
+      - "Work with surgeons and anesthesiologists on the care plan."
+    core:
+      - "Current license as a certified registered nurse anesthetist."
+      - "Doctoral degree in nurse anesthesia."
+  midwife:
+    pay: "$118,000 - $142,000 a year"
+    duties:
+      - "Provide prenatal, birth and postpartum care to low-risk patients."
+      - "Attend births and manage common complications until help arrives."
+      - "Teach families about pregnancy, birth and newborn care."
+    core:
+      - "Current license as a certified nurse midwife."
+      - "Master's degree in midwifery."
+  lpn:
+    pay: "$29 - $36 an hour"
+    duties:
+      - "Give routine care and medications under the direction of a registered nurse."
+      - "Record vital signs and observations and report changes."
+      - "Help residents and patients with daily needs."
+    core:
+      - "Current practical nurse license."
+      - "Graduate of an approved practical nursing program."
+  nursing_assistant:
+    pay: "$18 - $23 an hour"
+    duties:
+      - "Help patients with bathing, dressing, eating and moving."
+      - "Take vital signs and report changes to the nurse."
+      - "Keep rooms clean and stocked."
+    core:
+      - "Current nursing assistant certification."
+      - "Reliable attendance and a caring manner."
+  new_grad:
+    pay: "$36 - $42 an hour"
+    duties:
+      - "Complete a twelve-week residency with a preceptor on the unit."
+      - "Take on a patient assignment in steps as your skills grow."
+      - "Join weekly classes on core clinical skills."
+    core:
+      - "Graduated from an accredited nursing program within the past twelve months."
+      - "Registered nurse license or a license pending."
+  nursing_intern:
+    pay: "$22 - $26 an hour"
+    duties:
+      - "Shadow nurses and support staff on assigned units over the summer."
+      - "Help with basic patient care under close supervision."
+      - "Join weekly learning sessions and a final project."
+    core:
+      - "Currently enrolled in an accredited nursing program."
+      - "Completed at least one clinical rotation."
+  # Allied health
+  physical_therapist:
+    pay: "$88,000 - $108,000 a year"
+    duties:
+      - "Evaluate patients and design treatment plans to restore movement and reduce pain."
+      - "Lead exercise and manual therapy sessions and teach home programs."
+      - "Track progress and adjust plans with the referring provider."
+    core:
+      - "Doctor of physical therapy degree and a current state license."
+  occupational_therapist:
+    pay: "$84,000 - $102,000 a year"
+    duties:
+      - "Evaluate how patients manage daily tasks and set goals with them."
+      - "Teach strategies and equipment use to improve independence."
+      - "Work with families, teachers and employers on safe routines."
+    core:
+      - "Master's or doctoral degree in occupational therapy and a current state license."
+  respiratory_therapist:
+    pay: "$34 - $44 an hour"
+    duties:
+      - "Give breathing treatments and manage oxygen and ventilator support."
+      - "Run and record lung function tests."
+      - "Respond to urgent airway needs on the units."
+    core:
+      - "Current respiratory care license and national credentials."
+  radiologic_technologist:
+    pay: "$32 - $42 an hour"
+    duties:
+      - "Position patients and take diagnostic images to the required standard."
+      - "Keep imaging equipment calibrated and report faults."
+      - "Follow radiation safety rules for patients and staff."
+    core:
+      - "Current radiologic technologist registration and state license."
+  pharmacy_technician:
+    pay: "$20 - $26 an hour"
+    duties:
+      - "Fill and label prescriptions under the direction of the pharmacist."
+      - "Manage inventory, orders and returns."
+      - "Help patients at the counter or by phone and handle insurance questions."
+    core:
+      - "Pharmacy technician certification and state registration."
+  speech_pathologist:
+    pay: "$82,000 - $100,000 a year"
+    duties:
+      - "Evaluate speech, language and swallowing needs and plan treatment."
+      - "Lead therapy sessions and teach families how to continue practice."
+      - "Write reports and work with physicians and teachers."
+    core:
+      - "Master's degree in speech-language pathology and a current state license."
+  lab_technologist:
+    pay: "$70,000 - $88,000 a year"
+    duties:
+      - "Run and check patient tests on laboratory instruments."
+      - "Follow quality control rules and keep records."
+      - "Report urgent results to the care team."
+    core:
+      - "Bachelor's degree in medical laboratory science and national certification."
+  phlebotomist:
+    pay: "$19 - $24 an hour"
+    duties:
+      - "Draw blood from patients of all ages and label every sample correctly."
+      - "Keep your station clean and supplies stocked."
+      - "Help anxious patients stay calm."
+    core:
+      - "Current phlebotomy certification."
+  medical_assistant:
+    pay: "$20 - $25 an hour"
+    duties:
+      - "Room patients, take vital signs and record the reason for the visit."
+      - "Prepare exam rooms and assist providers during visits."
+      - "Handle scheduling, calls and basic billing questions."
+    core:
+      - "Medical assistant certification."
+  # Education
+  teacher:
+    pay: "$52,000 - $74,000 a year"
+    duties:
+      - "Teach daily classes to the assigned grade or subject."
+      - "Build lessons that fit different learners."
+      - "Meet with families at conferences and by phone."
+    core:
+      - "State teaching credential in the subject or grade."
+  instructional_coach:
+    pay: "$64,000 - $82,000 a year"
+    duties:
+      - "Observe classrooms and give teachers useful, specific feedback."
+      - "Model lessons and plan with grade-level teams."
+      - "Look at student data with teachers and plan next steps."
+    core:
+      - "Teaching credential and five years of classroom experience."
+  school_counselor:
+    pay: "$58,000 - $78,000 a year"
+    duties:
+      - "Meet with students about school, social and career questions."
+      - "Lead small groups and classroom lessons on life skills."
+      - "Work with families and teachers on student plans."
+    core:
+      - "Master's degree in school counseling and a state counseling credential."
+  assistant_principal:
+    pay: "$88,000 - $108,000 a year"
+    duties:
+      - "Support the principal with discipline, scheduling and building operations."
+      - "Observe teachers and give feedback."
+      - "Lead student safety and attendance plans."
+    core:
+      - "Administrative credential and five years of teaching experience."
+  curriculum_specialist:
+    pay: "$66,000 - $84,000 a year"
+    duties:
+      - "Review and update curriculum materials against state standards."
+      - "Train teachers on new materials."
+      - "Study results and recommend changes."
+    core:
+      - "Teaching credential and curriculum experience."
+  # Skilled trades
+  electrician:
+    pay: "$38 - $52 an hour"
+    duties:
+      - "Install, test and repair wiring, panels and fixtures."
+      - "Read plans and follow the electrical code."
+      - "Troubleshoot faults and make safe repairs."
+    core:
+      - "Journeyman electrician license."
+  plumber:
+    pay: "$36 - $50 an hour"
+    duties:
+      - "Install and repair water, drain and gas lines."
+      - "Read plans and follow the plumbing code."
+      - "Find and fix leaks and failed fixtures."
+    core:
+      - "Journeyman plumber license."
+  hvac_technician:
+    pay: "$32 - $46 an hour"
+    duties:
+      - "Install, service and repair heating and cooling systems."
+      - "Diagnose faults with gauges and meters."
+      - "Explain repair options to customers."
+    core:
+      - "Refrigerant handling certification."
+  carpenter:
+    pay: "$30 - $44 an hour"
+    duties:
+      - "Frame, trim and finish interior and exterior work."
+      - "Measure, cut and fit materials with care."
+      - "Read plans and work to tight tolerances."
+    core:
+      - "Four or more years of carpentry experience."
+  welder:
+    pay: "$30 - $42 an hour"
+    duties:
+      - "Cut, weld and grind steel to drawings."
+      - "Inspect welds for quality and fix defects."
+      - "Set up and maintain welding equipment."
+    core:
+      - "Current structural or pipe welding certification."
+  millwright:
+    pay: "$36 - $48 an hour"
+    duties:
+      - "Install, align and repair industrial machinery."
+      - "Read blueprints and rigging plans."
+      - "Plan preventive maintenance for plant equipment."
+    core:
+      - "Millwright apprenticeship completed or equivalent experience."
+  # Data and analytics
+  data_analyst:
+    pay: "$78,000 - $98,000 a year"
+    duties:
+      - "Build dashboards and reports that answer business questions."
+      - "Write queries to pull and clean data from several sources."
+      - "Explain trends and what might be driving them."
+    core:
+      - "Strong SQL and experience with a dashboard tool."
+  data_engineer:
+    pay: "$118,000 - $150,000 a year"
+    duties:
+      - "Build and run data pipelines that are tested and monitored."
+      - "Design tables and models that analysts can trust."
+      - "Fix failures and improve pipeline speed and cost."
+    core:
+      - "Experience building pipelines on a cloud platform."
+  data_scientist:
+    pay: "$122,000 - $158,000 a year"
+    duties:
+      - "Build and test models for prediction and measurement."
+      - "Design experiments and read their results with care."
+      - "Hand models to engineers and explain their limits."
+    core:
+      - "Graduate degree or equivalent experience in a quantitative field."
+  ml_engineer:
+    pay: "$135,000 - $172,000 a year"
+    duties:
+      - "Train, test and deploy machine learning models."
+      - "Build tools that keep models fresh and monitored."
+      - "Work with product teams on model needs."
+    core:
+      - "Strong Python and experience deploying models."
+  bi_developer:
+    pay: "$88,000 - $112,000 a year"
+    duties:
+      - "Design data models and reports for business users."
+      - "Tune queries and refresh schedules."
+      - "Train users to answer their own questions."
+    core:
+      - "Experience with a business intelligence platform."
+  database_admin:
+    pay: "$98,000 - $124,000 a year"
+    duties:
+      - "Run, back up and tune production databases."
+      - "Plan upgrades, migrations and recovery tests."
+      - "Respond to incidents and write up the cause."
+    core:
+      - "Experience administering a major database system."
+  # Nonprofit programs
+  program_manager:
+    pay: "$62,000 - $80,000 a year"
+    duties:
+      - "Plan and run program activities against agreed goals."
+      - "Manage a small team and a group of volunteers."
+      - "Track outcomes and report to funders."
+    core:
+      - "Three years of program or project experience."
+  development_officer:
+    pay: "$64,000 - $96,000 a year"
+    duties:
+      - "Plan and carry out fundraising campaigns and donor visits."
+      - "Write thank-you letters, appeals and proposals."
+      - "Keep donor records current and report on gifts."
+    core:
+      - "Experience in fundraising or donor relations."
+  grant_writer:
+    pay: "$58,000 - $74,000 a year"
+    duties:
+      - "Research funders and write grant proposals and reports."
+      - "Work with program staff to gather results and stories."
+      - "Track deadlines and submission requirements."
+    core:
+      - "Strong writing samples and grant experience."
+  volunteer_coordinator:
+    pay: "$48,000 - $60,000 a year"
+    duties:
+      - "Recruit, train and thank volunteers."
+      - "Match volunteers to programs and track their hours."
+      - "Plan events and volunteer days."
+    core:
+      - "Experience working with volunteers."
+  case_worker:
+    pay: "$50,000 - $64,000 a year"
+    duties:
+      - "Meet with clients, assess needs and set service plans."
+      - "Connect clients with housing, food and other resources."
+      - "Keep careful case records."
+    core:
+      - "Bachelor's degree in social work or a related field."
+  communications_manager:
+    pay: "$66,000 - $84,000 a year"
+    duties:
+      - "Write and edit newsletters, web pages and press releases."
+      - "Manage social media and email campaigns."
+      - "Work with program staff to tell clear, accurate stories."
+    core:
+      - "Three years of communications experience."
+
+history:
+  # Rejects and advances that belong to no family. Titles are written out in full.
+  extra:
+    # Reworded role rejects: the same role type in other words, not neighbours of any scored title.
+    - {kind: reject, field: nursing, title: "Per Diem Resource Nurse ICU", reason: "Skills Mismatch", age: [20, 110]}
+    - {kind: reject, field: nursing, title: "Contract Agency Nurse ED", reason: "Not relevant", age: [20, 110]}
+    - {kind: reject, field: nursing, title: "Nurse Resource Pool Telemetry", reason: "Low Fit Score", age: [20, 110]}
+    # "Company Not a Fit": three distinct titles at each pattern company.
+    - {kind: reject, title: "Nurse Manager Telemetry", reason: "Company Not a Fit", company: "@0", age: [10, 90]}
+    - {kind: reject, title: "Charge Nurse Cardiac", reason: "Company Not a Fit", company: "@0", age: [10, 90]}
+    - {kind: reject, title: "Clinical Nurse Educator Surgical", reason: "Company Not a Fit", company: "@0", age: [10, 90]}
+    - {kind: reject, title: "Nurse Manager Orthopedics", reason: "Company Not a Fit", company: "@1", age: [10, 90]}
+    - {kind: reject, title: "Clinical Nurse Leader Neurology", reason: "Company Not a Fit", company: "@1", age: [10, 90]}
+    - {kind: reject, title: "Charge Nurse Pediatrics", reason: "Company Not a Fit", company: "@1", age: [10, 90]}
+
+segments:
+  profile_fit:
+    field: nursing
+    families:
+      - {title: "Nurse Manager Oncology", role: nurse_manager, history: [{kind: advance, outcome: none, rejected: before}]}
+      - {title: "Nurse Manager Pediatrics", role: nurse_manager, history: [{kind: advance, outcome: none, rejected: before}]}
+      - {title: "Nurse Manager Cardiac", role: nurse_manager, history: [{kind: advance, outcome: none, rejected: before}]}
+      - {title: "Nurse Manager Neurology", role: nurse_manager, history: [{kind: advance}, {kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Nurse Manager Telemetry", role: nurse_manager, history: [{kind: advance}, {kind: reject, reason: "Already Applied"}]}
+      - {title: "Nurse Manager Orthopedics", role: nurse_manager, history: [{kind: reject, reason: "Other"}]}
+      - {title: "Nurse Manager Surgical", role: nurse_manager, history: [{kind: reject, reason: "Geography"}]}
+      - {title: "Clinical Nurse Educator Oncology", role: nurse_educator, history: [{kind: advance, outcome: interview, rejected: after}]}
+      - {title: "Clinical Nurse Educator Pediatrics", role: nurse_educator, history: [{kind: advance, rejected: before}]}
+      - {title: "Clinical Nurse Educator Cardiac", role: nurse_educator, history: [{kind: advance}]}
+      - {title: "Clinical Nurse Educator Neurology", role: nurse_educator, history: [{kind: advance}]}
+      - {title: "Clinical Nurse Educator Telemetry", role: nurse_educator, history: [{kind: advance}, {kind: reject, reason: "Compensation"}]}
+      - {title: "Clinical Nurse Educator Orthopedics", role: nurse_educator, history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Clinical Nurse Educator Surgical", role: nurse_educator, history: [{kind: reject, reason: "Other"}]}
+      - {title: "Charge Nurse Oncology", role: charge_nurse, history: [{kind: advance, outcome: interview, rejected: after}]}
+      - {title: "Charge Nurse Pediatrics", role: charge_nurse, history: [{kind: advance, rejected: before}]}
+      - {title: "Charge Nurse Cardiac", role: charge_nurse, history: [{kind: advance}, {kind: reject, reason: "Geography"}]}
+      - {title: "Charge Nurse Neurology", role: charge_nurse, history: [{kind: reject, reason: "Already Applied"}]}
+      - {title: "Charge Nurse Telemetry", role: charge_nurse, history: [{kind: reject, reason: "Compensation"}]}
+      - {title: "Charge Nurse Orthopedics", role: charge_nurse, history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Clinical Nurse Leader Oncology", role: clinical_leader, history: [{kind: advance}]}
+      - {title: "Clinical Nurse Leader Cardiac", role: clinical_leader, history: [{kind: advance}]}
+      - {title: "Clinical Nurse Leader Neurology", role: clinical_leader, history: [{kind: advance}]}
+      - {title: "Clinical Nurse Leader Telemetry", role: clinical_leader, history: [{kind: reject, reason: "Other"}]}
+      - {title: "Clinical Nurse Leader Surgical", role: clinical_leader, history: [{kind: reject, reason: "Geography"}]}
+      - {title: "Clinical Nurse Leader Pediatrics", role: clinical_leader, history: [{kind: reject, reason: "Compensation"}]}
+  near_miss:
+    field: nursing
+    history:
+      per_family:
+        - {kind: reject, title: exact, reason: "Skills Mismatch", age: [15, 130]}
+        - {kind: reject, title: short, reason: "Skills Mismatch", age: [15, 130]}
+    families:
+      - {title: "Nurse Manager Nephrology", role: nurse_manager, short: "Manager Nephrology", history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Nurse Manager Obstetrics", role: nurse_manager, short: "Manager Obstetrics", history: [{kind: reject, reason: "Already Applied"}]}
+      - {title: "Nurse Manager Neonatal", role: nurse_manager, short: "Manager Neonatal", history: [{kind: reject, reason: "Other"}]}
+      - {title: "Nurse Manager Endoscopy", role: nurse_manager, short: "Manager Endoscopy", history: [{kind: reject, reason: "Geography"}]}
+      - {title: "Nurse Manager Perioperative", role: nurse_manager, short: "Manager Perioperative", history: [{kind: reject, reason: "Compensation"}]}
+      - {title: "Nurse Manager Urology", role: nurse_manager, short: "Manager Urology", history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Clinical Nurse Educator Nephrology", role: nurse_educator, short: "Educator Nephrology", history: [{kind: reject, reason: "Other"}]}
+      - {title: "Clinical Nurse Educator Obstetrics", role: nurse_educator, short: "Educator Obstetrics", history: [{kind: reject, reason: "Already Applied"}]}
+      - {title: "Clinical Nurse Educator Neonatal", role: nurse_educator, short: "Educator Neonatal", history: [{kind: reject, reason: "Compensation"}]}
+      - {title: "Clinical Nurse Educator Endoscopy", role: nurse_educator, short: "Educator Endoscopy", history: [{kind: reject, reason: "Geography"}]}
+      - {title: "Clinical Nurse Educator Perioperative", role: nurse_educator, short: "Educator Perioperative"}
+      - {title: "Clinical Nurse Educator Urology", role: nurse_educator, short: "Educator Urology"}
+  profile_poor:
+    field: nursing
+    families:
+      - {title: "Chief Nursing Officer Acute Care", role: executive_nursing, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Chief Nursing Officer Behavioral Health", role: executive_nursing}
+      - {title: "Chief Nursing Officer Ambulatory", role: executive_nursing, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Vice President Nursing Operations", role: executive_nursing}
+      - {title: "Director of Nursing Quality", role: executive_nursing, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Nurse Practitioner Family Practice", role: nurse_practitioner, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Nurse Practitioner Emergency", role: nurse_practitioner}
+      - {title: "Nurse Practitioner Cardiology", role: nurse_practitioner, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Nurse Practitioner Psychiatric Mental Health", role: nurse_practitioner}
+      - {title: "Certified Registered Nurse Anesthetist Surgical", role: crna}
+      - {title: "Certified Nurse Midwife Obstetrics", role: midwife}
+      - {title: "Licensed Practical Nurse Long Term Care", role: lpn, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Licensed Practical Nurse Clinic", role: lpn}
+      - {title: "Certified Nursing Assistant Rehabilitation", role: nursing_assistant, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Certified Nursing Assistant Home Care", role: nursing_assistant}
+      - {title: "Nurse Aide Memory Care", role: nursing_assistant}
+      - {title: "Nursing Student Intern Summer", role: nursing_intern}
+      - {title: "Graduate Nurse Residency ICU", role: new_grad, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Graduate Nurse Residency ED", role: new_grad}
+  adjacent:
+    field: allied_health
+    families:
+      - {title: "Physical Therapist Outpatient", role: physical_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Physical Therapist Acute Care", role: physical_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Physical Therapist Pediatric Clinic", role: physical_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Occupational Therapist Hand Clinic", role: occupational_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Occupational Therapist Skilled Nursing", role: occupational_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Occupational Therapist School Based", role: occupational_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Respiratory Therapist Adult Critical Care", role: respiratory_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Respiratory Therapist Pulmonary Rehab", role: respiratory_therapist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Radiologic Technologist MRI", role: radiologic_technologist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Radiologic Technologist CT", role: radiologic_technologist, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Radiologic Technologist Mammography", role: radiologic_technologist, history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Pharmacy Technician Hospital", role: pharmacy_technician, history: [{kind: reject, reason: "Other"}]}
+      - {title: "Pharmacy Technician Retail", role: pharmacy_technician, history: [{kind: reject, reason: "Already Applied"}]}
+      - {title: "Speech Language Pathologist Adult", role: speech_pathologist, history: [{kind: reject, reason: "Geography"}]}
+      - {title: "Speech Language Pathologist Pediatric Clinic", role: speech_pathologist, history: [{kind: reject, reason: "Compensation"}]}
+      - {title: "Medical Laboratory Technologist Chemistry", role: lab_technologist, history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Medical Laboratory Technologist Microbiology", role: lab_technologist, history: [{kind: reject, reason: "Compensation"}]}
+      - {title: "Phlebotomy Technician Outpatient", role: phlebotomist}
+      - {title: "Medical Assistant Primary Care", role: medical_assistant}
+  other_field:
+    families:
+      - {title: "Middle School Math Teacher", role: teacher, field: education, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "High School Biology Teacher", role: teacher, field: education, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Elementary School Teacher Grade 3", role: teacher, field: education, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Special Education Teacher Resource Room", role: teacher, field: education, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Instructional Coach Literacy", role: instructional_coach, field: education, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Instructional Coach Mathematics", role: instructional_coach, field: education, history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "School Counselor Elementary", role: school_counselor, field: education, history: [{kind: reject, reason: "Other"}]}
+      - {title: "School Counselor High School", role: school_counselor, field: education, history: [{kind: reject, reason: "Already Applied"}]}
+      - {title: "Assistant Principal Middle School", role: assistant_principal, field: education}
+      - {title: "Curriculum Specialist Science", role: curriculum_specialist, field: education}
+      - {title: "Early Childhood Educator Preschool", role: teacher, field: education}
+      - {title: "High School English Teacher", role: teacher, field: education}
+      - {title: "Journeyman Electrician Commercial", role: electrician, field: skilled_trades, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Journeyman Electrician Residential", role: electrician, field: skilled_trades, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Journeyman Plumber Commercial", role: plumber, field: skilled_trades, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Journeyman Plumber Service", role: plumber, field: skilled_trades, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "HVAC Technician Residential", role: hvac_technician, field: skilled_trades, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "HVAC Technician Commercial", role: hvac_technician, field: skilled_trades, history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Carpenter Finish", role: carpenter, field: skilled_trades, history: [{kind: reject, reason: "Other"}]}
+      - {title: "Carpenter Framing", role: carpenter, field: skilled_trades, history: [{kind: reject, reason: "Compensation"}]}
+      - {title: "Carpenter Foreman", role: carpenter, field: skilled_trades}
+      - {title: "Welder Fabrication", role: welder, field: skilled_trades}
+      - {title: "Welder Pipe", role: welder, field: skilled_trades}
+      - {title: "Millwright Industrial", role: millwright, field: skilled_trades}
+      - {title: "Data Analyst Marketing", role: data_analyst, field: data_analytics, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Data Analyst Finance", role: data_analyst, field: data_analytics, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Business Intelligence Developer Retail", role: bi_developer, field: data_analytics, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Data Engineer Streaming", role: data_engineer, field: data_analytics, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Data Engineer Logistics", role: data_engineer, field: data_analytics, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Machine Learning Engineer Vision", role: ml_engineer, field: data_analytics, history: [{kind: reject, reason: "Geography"}]}
+      - {title: "Analytics Engineer Product", role: data_engineer, field: data_analytics, history: [{kind: reject, reason: "Compensation"}]}
+      - {title: "Data Scientist Forecasting", role: data_scientist, field: data_analytics, history: [{kind: reject, reason: "Other"}]}
+      - {title: "Data Scientist Pricing", role: data_scientist, field: data_analytics}
+      - {title: "Database Administrator Cloud", role: database_admin, field: data_analytics}
+      - {title: "Reporting Analyst Operations", role: data_analyst, field: data_analytics}
+      - {title: "Data Engineer Healthcare Claims", role: data_engineer, field: data_analytics}
+      - {title: "Program Manager Youth Services", role: program_manager, field: nonprofit, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Program Manager Food Security", role: program_manager, field: nonprofit, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Program Director Arts Education", role: program_manager, field: nonprofit, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Development Director Annual Giving", role: development_officer, field: nonprofit, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Development Associate Major Gifts", role: development_officer, field: nonprofit, history: [{kind: reject, reason: "Not relevant"}]}
+      - {title: "Grant Writer Environmental", role: grant_writer, field: nonprofit, history: [{kind: reject, reason: "Other"}]}
+      - {title: "Volunteer Coordinator Literacy", role: volunteer_coordinator, field: nonprofit, history: [{kind: reject, reason: "Stale/Closed"}]}
+      - {title: "Volunteer Coordinator Animal Shelter", role: volunteer_coordinator, field: nonprofit, history: [{kind: reject, reason: "Geography"}]}
+      - {title: "Case Manager Housing Stability", role: case_worker, field: nonprofit}
+      - {title: "Community Outreach Coordinator Immigrant Services", role: program_manager, field: nonprofit}
+      - {title: "Communications Manager Advocacy", role: communications_manager, field: nonprofit}
+  role_pattern:
+    field: nursing
+    history:
+      per_family:
+        - {kind: reject, title: exact, reason: ["Skills Mismatch", "Not relevant", "Low Fit Score"], age: [5, 100]}
+        - {kind: reject, title: short, reason: ["Skills Mismatch", "Not relevant", "Low Fit Score"], age: [5, 100]}
+        - {kind: reject, title: exact, reason: ["Skills Mismatch", "Not relevant", "Low Fit Score"], age: [5, 100]}
+        - {kind: reject, title: short, reason: ["Skills Mismatch", "Not relevant", "Low Fit Score"], age: [5, 100]}
+    families:
+      - {title: "Float Pool Nurse ICU", role: float_pool, short: "Float Pool ICU"}
+      - {title: "Float Pool Nurse ED", role: float_pool, short: "Float Pool ED"}
+      - {title: "Float Pool Nurse Med/Surg", role: float_pool, short: "Float Pool Med/Surg"}
+      - {title: "Float Pool Nurse Telemetry", role: float_pool, short: "Float Pool Telemetry"}
+      - {title: "Float Pool Nurse Oncology", role: float_pool, short: "Float Pool Oncology"}
+      - {title: "Travel Nurse ICU", role: travel_nurse, short: "Travel ICU"}
+      - {title: "Travel Nurse ED", role: travel_nurse, short: "Travel ED"}
+      - {title: "Travel Nurse Med/Surg", role: travel_nurse, short: "Travel Med/Surg"}
+      - {title: "Travel Nurse Telemetry", role: travel_nurse, short: "Travel Telemetry"}
+      - {title: "Travel Nurse Oncology", role: travel_nurse, short: "Travel Oncology"}
+      - {title: "Nurse Staffing Coordinator ICU", role: staffing_coordinator, short: "Staffing Coordinator ICU"}
+      - {title: "Nurse Staffing Coordinator ED", role: staffing_coordinator, short: "Staffing Coordinator ED"}
+      - {title: "Nurse Staffing Coordinator Med/Surg", role: staffing_coordinator, short: "Staffing Coordinator Med/Surg"}
+      - {title: "Nurse Staffing Coordinator Surgical", role: staffing_coordinator, short: "Staffing Coordinator Surgical"}
+      - {title: "Nurse Recruiter ICU", role: nurse_recruiter, short: "Recruiter ICU"}
+      - {title: "Nurse Recruiter ED", role: nurse_recruiter, short: "Recruiter ED"}
+      - {title: "Nurse Recruiter Med/Surg", role: nurse_recruiter, short: "Recruiter Med/Surg"}
+      - {title: "Nurse Recruiter Telemetry", role: nurse_recruiter, short: "Recruiter Telemetry"}
+      - {title: "Nurse Recruiter Oncology", role: nurse_recruiter, short: "Recruiter Oncology"}
+  company_pattern:
+    field: nursing
+    families:
+      - {title: "Nurse Manager Pulmonary", role: nurse_manager}
+      - {title: "Nurse Manager Gastroenterology", role: nurse_manager}
+      - {title: "Nurse Manager Endocrinology", role: nurse_manager}
+      - {title: "Nurse Manager Palliative", role: nurse_manager}
+      - {title: "Clinical Nurse Educator Pulmonary", role: nurse_educator}
+      - {title: "Clinical Nurse Educator Gastroenterology", role: nurse_educator}
+      - {title: "Clinical Nurse Educator Endocrinology", role: nurse_educator}
+      - {title: "Clinical Nurse Educator Palliative", role: nurse_educator}
+  counter:
+    field: nursing
+    families:
+      - {title: "Case Management Nurse Oncology", role: case_manager, history: [{kind: advance, outcome: interview}, {kind: reject, reason: "Skills Mismatch"}]}
+      - {title: "Case Management Nurse Cardiac", role: case_manager, history: [{kind: advance, outcome: interview, rejected: after}]}
+      - {title: "Case Management Nurse Neurology", role: case_manager, history: [{kind: advance, outcome: none, rejected: before}]}
+      - {title: "Case Management Nurse Orthopedics", role: case_manager}
+      - {title: "Quality Improvement Nurse Surgical", role: quality_nurse, history: [{kind: advance}, {kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Quality Improvement Nurse Telemetry", role: quality_nurse, history: [{kind: advance, outcome: interview}]}
+      - {title: "Quality Improvement Nurse Pediatrics", role: quality_nurse, history: [{kind: advance}]}
+      - {title: "Quality Improvement Nurse Oncology", role: quality_nurse, history: [{kind: reject, reason: "Skills Mismatch"}]}
+      - {title: "Clinical Documentation Nurse Cardiac", role: documentation_nurse, history: [{kind: advance}, {kind: reject, reason: "Skills Mismatch"}]}
+      - {title: "Clinical Documentation Nurse Surgical", role: documentation_nurse, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Clinical Documentation Nurse Neurology", role: documentation_nurse}
+      - {title: "Utilization Review Nurse Inpatient", role: utilization_nurse, history: [{kind: advance, outcome: none, rejected: before}]}
+      - {title: "Utilization Review Nurse Oncology", role: utilization_nurse}
+      - {title: "Utilization Review Nurse Cardiac", role: utilization_nurse}
+  decoy:
+    field: nursing
+    families:
+      - {title: "Clinical Nurse Educator Float Program Hematology", role: nurse_educator}
+      - {title: "Nurse Manager Float Unit Hematology", role: nurse_manager}
+      - {title: "Charge Nurse Travel Clinic Dermatology", role: charge_nurse}
+      - {title: "Clinical Nurse Leader Travel Program Dermatology", role: clinical_leader}
+      - {title: "Nurse Manager Staffing Operations Vascular", role: nurse_manager}
+      - {title: "Nurse Supervisor Staffing Office Vascular", role: nurse_supervisor}
+      - {title: "Nurse Educator Recruiter Liaison Dermatology", role: nurse_educator}
+      - {title: "Nurse Educator Care Coordinator Hematology", role: nurse_educator}
+      - {title: "Nurse Supervisor Float Resource Dermatology", role: nurse_supervisor}
+      - {title: "Clinical Nurse Leader Resource Pool Vascular", role: clinical_leader}
+      - {title: "Charge Nurse Travel Orientation Hematology", role: charge_nurse}
+  target:
+    field: nursing
+    families:
+      - {title: "Nurse Manager ICU", role: nurse_manager, history: [{kind: reject, reason: "Skills Mismatch"}, {kind: reject, reason: "Low Fit Score"}, {kind: advance, outcome: interview}]}
+      - {title: "Nurse Manager ED", role: nurse_manager, history: [{kind: advance, outcome: none, rejected: before}]}
+      - {title: "Nurse Manager Med/Surg", role: nurse_manager, history: [{kind: reject, reason: "Skills Mismatch"}]}
+      - {title: "Clinical Nurse Educator ICU", role: nurse_educator, history: [{kind: advance, title: "Educator ICU"}]}
+      - {title: "Clinical Nurse Educator ED", role: nurse_educator, history: [{kind: reject, reason: "Low Fit Score"}, {kind: reject, reason: "Skills Mismatch"}, {kind: advance, outcome: interview, rejected: after}]}
+      - {title: "Clinical Nurse Educator Med/Surg", role: nurse_educator}
+      - {title: "Charge Nurse ICU", role: charge_nurse, history: [{kind: reject, reason: "Low Fit Score"}]}
+      - {title: "Charge Nurse ED", role: charge_nurse}
+      - {title: "Charge Nurse Med/Surg", role: charge_nurse, history: [{kind: reject, reason: "Skills Mismatch"}, {kind: reject, reason: "Low Fit Score"}, {kind: advance}]}
+      - {title: "Nurse Supervisor ICU", role: nurse_supervisor}
+      - {title: "Nurse Supervisor ED", role: nurse_supervisor, history: [{kind: reject, reason: "Skills Mismatch"}]}
+      - {title: "Nurse Supervisor Med/Surg", role: nurse_supervisor}
+      - {title: "Clinical Nurse Leader ICU", role: clinical_leader, history: [{kind: advance, outcome: offer}]}
+      - {title: "Clinical Nurse Leader ED", role: clinical_leader}
+      - {title: "Clinical Nurse Leader Med/Surg", role: clinical_leader, history: [{kind: reject, reason: "Low Fit Score"}]}
