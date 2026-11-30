@@ -183,6 +183,7 @@ rows. All location comparisons route through `normalize_location()`, which strip
 `(On-site)`/`(Remote)`/`(Hybrid)` suffixes and trailing country codes. Both `scripts/triage.py`
 and `src/findajob/ingest.py` (the `/ingest/` web form) use the centralized helpers from
 `findajob.cleaning` — do not reintroduce drifted local `_normalize`/`fingerprint` copies.
+The built-in lists in `findajob.cleaning` (`ABBREVIATIONS`, `_COARSE_LOCATION_TOKENS`, `_LOC_TRAILING_COUNTRY_RE`) are frozen: changing one re-hashes every stored job. Per-instance additions go in `config/search_settings.yaml`, and `tests/test_cleaning_golden.py` pins the built-in hashes.
 
 ### LinkedIn JD Fetch
 Direct curl to LinkedIn always returns auth wall. Always use RapidAPI `/v2/linkedin/get?id=`.
