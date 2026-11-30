@@ -36,6 +36,8 @@ CREATE TABLE jobs (
     score_status TEXT DEFAULT '',
     score_flag_reason TEXT DEFAULT '',
     remote_status TEXT DEFAULT 'Unknown',
+    scored_by TEXT DEFAULT '',
+    company_tier TEXT DEFAULT 'unknown',
     stage TEXT DEFAULT 'enriched',
     stage_updated TEXT DEFAULT (datetime('now')),
     status TEXT DEFAULT 'active',
@@ -161,3 +163,18 @@ def test_limit_caps_retry_batch(db):
         count = score_null_manual_review_rows(db, "profile text", "", limit=3)
 
     assert count == 3
+
+
+def test_retry_writes_tier_scored_by_and_status(db):
+    """A retried row carries the retry's tier and scorer, and status 'active' (#1337)."""
+    _insert_job(db, "fp1", "manual_review", relevance_score=None)
+
+    with patch(
+        "findajob.triage.null_score_retry.score_job",
+        return_value=({**GOOD_SCORE, "scored_by": "llm", "company_tier": "tier_1"}, 500, None),
+    ):
+        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+
+    assert count == 1
+    row = db.execute("SELECT scored_by, company_tier, status FROM jobs WHERE id='fp1'").fetchone()
+    assert (row["scored_by"], row["company_tier"], row["status"]) == ("llm", "tier_1", "active")
