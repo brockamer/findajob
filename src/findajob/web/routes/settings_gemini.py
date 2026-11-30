@@ -33,7 +33,7 @@ def _read_gemini_key(base_root: Path) -> str:
 
 
 def _write_gemini_key(base_root: Path, key: str) -> None:
-    """Write GEMINI_API_KEY to data/.env, or remove it when ``key`` is empty (atomic, 0600)."""
+    """Write GEMINI_API_KEY to data/.env, or remove it when ``key`` is empty (atomic; mode per env_file.set_vars)."""
     set_vars(base_root / _ENV_FILE, {"GEMINI_API_KEY": key or None})
 
     if key:

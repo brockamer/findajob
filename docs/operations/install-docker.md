@@ -25,7 +25,7 @@ If you want to run findajob on a Mac or Windows machine, host it inside a **Linu
 
 ## Configuration and secrets
 
-See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env` (mode 0600).
+See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env`. A file the app creates is mode 0600. When the app saves a key into an existing file, it keeps that file's group and mode, capped at 0640, so a file you made group-readable for Docker Compose (for example `chmod 640` with a group the Compose user is in) stays readable to it. If the app user is not in that group, the save leaves the file at 0600 and logs `env_file_group_not_kept`.
 
 ## 1. Create the stack directory
 

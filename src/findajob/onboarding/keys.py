@@ -27,7 +27,7 @@ def save_keys(
     rapidapi_key: str = "",
     gemini_api_key: str = "",
 ) -> None:
-    """Write the keys to ``data/.env`` (atomic, mode 0600), then to ``os.environ``.
+    """Write the keys to ``data/.env`` (atomic; see env_file.set_vars for the mode), then to ``os.environ``.
 
     The OpenRouter key is required. A blank RapidAPI or Gemini value leaves the
     saved value as it is. Raises :exc:`ValueError` when the OpenRouter key is

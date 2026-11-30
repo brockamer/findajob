@@ -1,8 +1,8 @@
 """Read / write FINDAJOB_AUTH_USER + FINDAJOB_AUTH_PASS in ``data/.env``.
 
-Writes go through :func:`findajob.env_file.set_vars` (atomic, mode 0600),
-then mirror into ``os.environ`` so in-process code sees the change
-immediately.
+Writes go through :func:`findajob.env_file.set_vars` (atomic; a new file is
+0600, an existing one keeps its group and mode up to 0640), then mirror into
+``os.environ`` so in-process code sees the change immediately.
 
 Separated from :mod:`findajob.web.auth` because auth.py is middleware
 (imported early, minimal deps); this module handles file I/O for the

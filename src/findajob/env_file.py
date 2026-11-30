@@ -6,7 +6,12 @@ Every writer of a secret-bearing file goes through :func:`write_private`, and ev
 - **Owner-only from the first byte.** The temp file comes from :func:`tempfile.mkstemp`,
   which creates it 0600 regardless of the process umask, and ``os.replace`` carries that
   mode onto the destination. A secret is never on disk at the umask mode (0644 in the
-  image), not even briefly, and an existing world-readable file is tightened by the write.
+  image), not even briefly. :func:`write_private` always leaves the file 0600.
+- **set_vars keeps the mode and group, capped at 0640.** When it replaces an existing
+  file, the result has that file's group and its mode narrowed to at most 0640, so a
+  group that Docker Compose reads ``data/.env`` through keeps working after an in-app
+  save, and a world-readable file is narrowed. A new file is 0600. If the group cannot
+  be kept, the file is 0600 and one ``env_file_group_not_kept`` event is logged.
 - **Atomic.** Readers see the old file or the new one, never a partial write. A failure
   removes the temp file and leaves the destination untouched.
 - **One line per value.** A value that contains a line break would inject a second
@@ -19,9 +24,16 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+
+from findajob.audit import log_event
+
+# The widest mode set_vars keeps on an existing env file: owner read-write, group read.
+# Compose can read data/.env through a shared group (#1393); nothing wider survives a save.
+_MAX_KEPT_MODE = 0o640
 
 _KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -46,7 +58,18 @@ _FORBIDDEN_CHARS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85  \x00")
 
 def write_private(path: Path | str, content: str | bytes) -> None:
     """Atomically replace ``path`` with ``content``, mode 0600 throughout."""
-    dest = Path(path)
+    _write_atomic(Path(path), content, keep=None)
+
+
+def _write_atomic(dest: Path, content: str | bytes, *, keep: os.stat_result | None) -> None:
+    """Stage ``content`` in a 0600 temp file and rename it onto ``dest``.
+
+    With ``keep`` (the stat of the file being replaced), the staged file takes that
+    file's group and its mode capped at :data:`_MAX_KEPT_MODE`, before the rename. The
+    group is set first, while the file is still 0600, so the secret is never readable by
+    a group that could not read the old file. If the group cannot be set, the file stays
+    0600 and one event names the path.
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     data = content.encode("utf-8") if isinstance(content, str) else content
     fd, tmp_name = tempfile.mkstemp(prefix=dest.name + ".", suffix=".tmp", dir=str(dest.parent))
@@ -55,11 +78,24 @@ def write_private(path: Path | str, content: str | bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+            if keep is not None:
+                _apply_kept_mode(fh.fileno(), dest, keep)
         os.replace(tmp_name, dest)
     except BaseException:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
         raise
+
+
+def _apply_kept_mode(fd: int, dest: Path, keep: os.stat_result) -> None:
+    mode = stat.S_IMODE(keep.st_mode) & _MAX_KEPT_MODE
+    if mode & stat.S_IRWXG:
+        try:
+            os.fchown(fd, -1, keep.st_gid)
+        except OSError:
+            log_event("env_file_group_not_kept", path=str(dest), gid=keep.st_gid)
+            return
+    os.fchmod(fd, mode)
 
 
 def check_value(key: str, value: str) -> None:
@@ -79,7 +115,9 @@ def _line_key(line: str) -> str | None:
 
 
 def set_vars(path: Path | str, updates: Mapping[str, str | None]) -> None:
-    """Set (or, for a ``None`` value, remove) keys in an env file, atomically at mode 0600.
+    """Set (or, for a ``None`` value, remove) keys in an env file, atomically.
+
+    A new file is 0600. An existing file keeps its group and its mode, capped at 0640.
 
     Other lines, comments and blank lines are kept as they are. An existing
     definition is replaced in place; a later duplicate of it is dropped. A key the
@@ -91,7 +129,9 @@ def set_vars(path: Path | str, updates: Mapping[str, str | None]) -> None:
 
     env_path = Path(path)
     lines: list[str] = []
+    keep: os.stat_result | None = None
     if env_path.is_file():
+        keep = env_path.stat()
         text = env_path.read_text(encoding="utf-8")
         lines = text.split("\n")
         if lines and lines[-1] == "":
@@ -112,4 +152,4 @@ def set_vars(path: Path | str, updates: Mapping[str, str | None]) -> None:
         if value is not None and key not in written:
             out.append(f"{key}={value}")
 
-    write_private(env_path, "".join(line + "\n" for line in out))
+    _write_atomic(env_path, "".join(line + "\n" for line in out), keep=keep)

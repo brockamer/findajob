@@ -83,12 +83,159 @@ def test_set_vars_fresh_directory_creates_0600_file(tmp_path: Path) -> None:
     assert env_path.read_text() == "FINDAJOB_AUTH_USER=admin\nFINDAJOB_AUTH_PASS=hunter2hunter2\n"
 
 
-def test_set_vars_tightens_existing_0644_file(tmp_path: Path) -> None:
+def test_set_vars_narrows_existing_0644_file_to_0640(tmp_path: Path) -> None:
+    """A world-readable file is never kept world-readable; group read survives (#1393)."""
     env_path = tmp_path / ".env"
     env_path.write_text("OTHER=1\n")
     env_path.chmod(0o644)
     env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o640
+
+
+def test_set_vars_narrows_group_writable_file_to_0640(tmp_path: Path) -> None:
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o666)
+    env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o640
+
+
+def test_set_vars_keeps_existing_0640_mode_and_group(tmp_path: Path) -> None:
+    """Compose may read data/.env through a shared group; a save must not undo that (#1393)."""
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o640)
+    gid = env_path.stat().st_gid
+    env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o640
+    assert env_path.stat().st_gid == gid
+    assert env_path.read_text() == "OTHER=1\nGEMINI_API_KEY=abc\n"
+
+
+def test_set_vars_keeps_a_supplementary_group(tmp_path: Path) -> None:
+    """The kept group can be one the app user is in but is not its primary group."""
+    others = [g for g in os.getgroups() if g != os.getegid()]
+    if not others:
+        pytest.skip("the test user has no supplementary group")
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    os.chown(env_path, -1, others[0])
+    env_path.chmod(0o640)
+    env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert env_path.stat().st_gid == others[0]
+    assert _mode(env_path) == 0o640
+
+
+def test_set_vars_keeps_existing_0600_file(tmp_path: Path) -> None:
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o600)
+    env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
     assert _mode(env_path) == 0o600
+
+
+def test_set_vars_sets_group_before_widening_mode(tmp_path: Path) -> None:
+    """The staged secret is 0600 until its group is set, then gets the kept mode before the rename."""
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o640)
+    gid = env_path.stat().st_gid
+    modes_at_chown: list[int] = []
+    staged: list[tuple[int, int]] = []
+    real_fchown = os.fchown
+    real_replace = os.replace
+
+    def chown_spy(fd: int, uid: int, g: int) -> None:
+        modes_at_chown.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        real_fchown(fd, uid, g)
+
+    def replace_spy(src: str, dst: str) -> None:
+        st = os.stat(src)
+        staged.append((stat.S_IMODE(st.st_mode), st.st_gid))
+        real_replace(src, dst)
+
+    with (
+        patch("findajob.env_file.os.fchown", side_effect=chown_spy),
+        patch("findajob.env_file.os.replace", side_effect=replace_spy),
+    ):
+        env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert modes_at_chown == [0o600]
+    assert staged == [(0o640, gid)]
+
+
+def test_set_vars_falls_back_to_0600_and_logs_once_when_group_cannot_be_kept(tmp_path: Path) -> None:
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o640)
+    events: list[tuple[str, dict[str, object]]] = []
+
+    def record(event: str, **fields: object) -> None:
+        events.append((event, fields))
+
+    with (
+        patch("findajob.env_file.os.fchown", side_effect=PermissionError("not in group")),
+        patch("findajob.env_file.log_event", side_effect=record),
+    ):
+        env_file.set_vars(env_path, {"GEMINI_API_KEY": "secret-value"})
+
+    assert _mode(env_path) == 0o600
+    assert env_path.read_text() == "OTHER=1\nGEMINI_API_KEY=secret-value\n"
+    assert len(events) == 1
+    event, fields = events[0]
+    assert event == "env_file_group_not_kept"
+    assert fields["path"] == str(env_path)
+    assert "secret-value" not in repr(fields)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".env"]
+
+
+def test_set_vars_does_not_touch_group_of_a_0600_file(tmp_path: Path) -> None:
+    """No group bits to keep means no chown call and no event."""
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o600)
+    with (
+        patch("findajob.env_file.os.fchown", side_effect=AssertionError("fchown called")),
+        patch("findajob.env_file.log_event", side_effect=AssertionError("event logged")),
+    ):
+        env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o600
+
+
+def test_gemini_settings_save_keeps_a_0640_env_file(tmp_path: Path) -> None:
+    """Through a real caller route: saving a key in the app keeps data/.env at 0640 (#1393)."""
+    import sqlite3
+
+    from fastapi.testclient import TestClient
+
+    from findajob.db.migrate import apply_pending
+    from findajob.onboarding import mark_complete
+    from findajob.web.app import create_app
+
+    db_path = tmp_path / "pipeline.db"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        apply_pending(conn)
+    finally:
+        conn.close()
+    companies = tmp_path / "companies"
+    companies.mkdir()
+    mark_complete(tmp_path)
+    env_path = tmp_path / "data" / ".env"
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o640)
+    gid = env_path.stat().st_gid
+
+    client = TestClient(
+        create_app(companies_root=companies, db_path=db_path, base_root=tmp_path),
+        headers={"HX-Request": "true"},
+    )
+    resp = client.post("/settings/gemini/", data={"gemini_api_key": "gem-key-1234"}, follow_redirects=False)
+
+    assert resp.status_code == 303
+    assert "GEMINI_API_KEY=gem-key-1234" in env_path.read_text()
+    assert _mode(env_path) == 0o640
+    assert env_path.stat().st_gid == gid
 
 
 # --- set_vars: value and key validation -----------------------------------
