@@ -163,3 +163,185 @@ def test_other_http_error_text_carries_no_account_id() -> None:
     assert text is not None
     assert "key is not allowed here" in text
     assert "user_2Zfake123" not in text
+
+
+# ── the smoke check calls the scorer's resolved model (#1169) ─────────────────
+
+# Real OpenRouter error bodies (captured 2026-11-29).
+BODY_INVALID_ID = (
+    '{"error": {"message": "findajob-probe/no-such-model-1169 is not a valid model ID", "code": 400}, '
+    '"user_id": "<redacted>"}'
+)
+BODY_NO_ENDPOINTS = (
+    '{"error": {"message": "No endpoints found matching your data policy (Free model training). '
+    'Configure: https://openrouter.ai/settings/privacy", "code": 404, "metadata": {"routing_funnel": '
+    '[{"step": "Initial Endpoints", "endpoint_count": 1}], "failed_routing_step": "Filter by Data Policy"}}}'
+)
+APPROVED_UNAVAILABLE = (
+    "Your OpenRouter key works, but the model chosen for Scoring new jobs can't be used right now. "
+    "Pick another in Settings › Models, then try again."
+)
+
+
+def _http_error(code: int, body: str) -> HTTPError:
+    return HTTPError("u", code, "x", {}, fp=io.BytesIO(body.encode("utf-8")))  # type: ignore[arg-type]
+
+
+def _sent_model(mock_urlopen) -> str:
+    request = mock_urlopen.call_args.args[0]
+    return str(json.loads(request.data.decode("utf-8"))["model"])
+
+
+def _scorer_base(tmp_path, monkeypatch, *, role_text: str | None = None, overrides: str | None = None):
+    """Point the resolver at a tmp BASE holding a job_scorer role (and optionally an override file)."""
+    import findajob.paths
+
+    roles = tmp_path / "config" / "roles"
+    roles.mkdir(parents=True)
+    if role_text is not None:
+        (roles / "job_scorer.md").write_text(role_text, encoding="utf-8")
+    if overrides is not None:
+        (tmp_path / "config" / "model_overrides.yaml").write_text(overrides, encoding="utf-8")
+    monkeypatch.setattr(findajob.paths, "BASE", str(tmp_path))
+
+
+_SCORER_ROLE = "---\nmodel: openrouter:vendor-a/scorer-one\nlabel: Job scorer\n---\nBody.\n"
+
+
+def test_the_payload_model_is_the_resolvers_job_scorer_id() -> None:
+    from findajob.llm.model_resolver import resolve
+
+    with patch(
+        "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+        return_value=_ok_response({"choices": [{"message": {"content": "hi"}}]}),
+    ) as urlopen:
+        ok, _ = verify_openrouter_key("sk-or-v1-good")
+    assert ok is True
+    assert _sent_model(urlopen) == resolve("job_scorer").api_id
+
+
+def test_an_override_changes_the_payload_model(tmp_path, monkeypatch, real_override_file) -> None:
+    _scorer_base(tmp_path, monkeypatch, role_text=_SCORER_ROLE)
+    ok_body = _ok_response({"choices": [{"message": {"content": "hi"}}]})
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", return_value=ok_body) as urlopen:
+        verify_openrouter_key("sk-or-v1-good")
+    assert _sent_model(urlopen) == "vendor-a/scorer-one"
+
+    (tmp_path / "config" / "model_overrides.yaml").write_text("overrides:\n  job_scorer: vendor-b/chosen\n")
+    ok_body = _ok_response({"choices": [{"message": {"content": "hi"}}]})
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", return_value=ok_body) as urlopen:
+        verify_openrouter_key("sk-or-v1-good")
+    assert _sent_model(urlopen) == "vendor-b/chosen"
+
+
+def test_no_smoke_model_constant_is_left() -> None:
+    import findajob.onboarding.openrouter_smoke as smoke
+
+    assert not hasattr(smoke, "SMOKE_MODEL")
+
+
+def test_a_resolver_failure_falls_back_to_the_shipped_default(tmp_path, monkeypatch) -> None:
+    from findajob.llm.model_resolver import ModelConfigError
+
+    _scorer_base(tmp_path, monkeypatch, role_text=_SCORER_ROLE)
+
+    def boom(*_a, **_k):
+        raise ModelConfigError("no usable model")
+
+    monkeypatch.setattr("findajob.onboarding.openrouter_smoke.resolve", boom)
+    ok_body = _ok_response({"choices": [{"message": {"content": "hi"}}]})
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", return_value=ok_body) as urlopen:
+        ok, _ = verify_openrouter_key("sk-or-v1-good")
+    assert ok is True
+    assert _sent_model(urlopen) == "vendor-a/scorer-one"
+
+
+def test_with_no_model_at_all_it_returns_false_and_makes_no_request(tmp_path, monkeypatch) -> None:
+    _scorer_base(tmp_path, monkeypatch, role_text=None)  # no job_scorer.md
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen") as urlopen:
+        ok, err = verify_openrouter_key("sk-or-v1-good")
+    assert ok is False
+    assert err is not None
+    assert err.startswith("Unexpected error verifying OpenRouter key:")
+    assert "https://openrouter.ai/settings/keys" in err
+    urlopen.assert_not_called()
+
+
+def test_the_approved_sentence_names_the_group_the_models_page_shows() -> None:
+    from findajob.web.routes.settings_models import GROUP_HEADINGS
+
+    assert GROUP_HEADINGS["scoring"].startswith("Scoring new jobs")
+    assert "model chosen for Scoring new jobs" in APPROVED_UNAVAILABLE
+
+
+def test_a_400_invalid_model_body_gives_the_approved_text() -> None:
+    with patch(
+        "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+        side_effect=_http_error(400, BODY_INVALID_ID),
+    ):
+        ok, err = verify_openrouter_key("sk-or-v1-good")
+    assert ok is False
+    assert err == APPROVED_UNAVAILABLE
+
+
+def test_a_404_no_endpoints_body_gives_the_approved_text() -> None:
+    with patch(
+        "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+        side_effect=_http_error(404, BODY_NO_ENDPOINTS),
+    ):
+        ok, err = verify_openrouter_key("sk-or-v1-good")
+    assert ok is False
+    assert err == APPROVED_UNAVAILABLE
+
+
+def test_the_new_text_never_carries_the_model_id_or_account_data() -> None:
+    with patch(
+        "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+        side_effect=_http_error(400, BODY_INVALID_ID),
+    ):
+        _, err = verify_openrouter_key("sk-or-v1-good")
+    assert err is not None
+    assert "no-such-model" not in err
+    assert "user_id" not in err
+
+
+def test_a_400_with_an_unrelated_body_keeps_the_generic_text() -> None:
+    body = '{"error": {"message": "messages: field required", "code": 400}}'
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(400, body)):
+        ok, err = verify_openrouter_key("sk-or-v1-good")
+    assert ok is False
+    assert err is not None
+    assert err != APPROVED_UNAVAILABLE
+    assert err.startswith("OpenRouter returned HTTP 400: messages: field required")
+    assert "https://status.openrouter.ai/" in err
+
+
+def test_a_404_with_an_unrelated_body_keeps_the_generic_text() -> None:
+    body = '{"error": {"message": "route not found", "code": 404}}'
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(404, body)):
+        ok, err = verify_openrouter_key("sk-or-v1-good")
+    assert err is not None
+    assert err.startswith("OpenRouter returned HTTP 404:")
+
+
+def test_the_401_402_429_mapping_is_unchanged_even_when_the_body_names_a_model() -> None:
+    expected = {
+        401: (
+            "OpenRouter rejected the key (401 Unauthorized). Check that the key is "
+            "valid and was copied without extra whitespace."
+        ),
+        402: (
+            "OpenRouter rejected the request (402 Payment Required). Add prepaid "
+            "credit to your OpenRouter account at https://openrouter.ai/credits and "
+            "re-paste."
+        ),
+        429: "OpenRouter rate-limited the verification request. Wait a minute and re-paste.",
+    }
+    for code, text in expected.items():
+        for body in (BODY_INVALID_ID, "", '{"error": "x"}'):
+            with patch(
+                "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+                side_effect=_http_error(code, body),
+            ):
+                ok, err = verify_openrouter_key("sk-or-v1-key")
+            assert (ok, err) == (False, text), (code, body)

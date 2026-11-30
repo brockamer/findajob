@@ -16,15 +16,21 @@ import logging
 import urllib.error
 import urllib.request
 
-from findajob.llm.openrouter import error_excerpt
+from findajob.llm.model_resolver import default_model, resolve
+from findajob.llm.openrouter import _body_says_model_unavailable, error_excerpt
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-# The pipeline's default-model choice for cheap calls — the same model a
-# role's frontmatter selects, so a successful smoke call tells us the key
-# works for the routes the pipeline actually uses.
-SMOKE_MODEL = "google/gemini-3-flash-preview"
 SMOKE_TIMEOUT_S = 30
+
+# The check calls the model the first scheduled step will call: the job scorer,
+# as the Models page has it set (#1169). "Scoring new jobs" is how that page
+# names the step (the heading of its "scoring" group).
+SMOKE_ROLE = "job_scorer"
+MSG_SCORER_MODEL_UNAVAILABLE = (
+    "Your OpenRouter key works, but the model chosen for Scoring new jobs can't be used right now. "
+    "Pick another in Settings › Models, then try again."
+)
 
 
 def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
@@ -37,9 +43,26 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
     if not api_key or not api_key.strip():
         return False, "OpenRouter API key is empty."
 
+    model: str | None
+    try:
+        model = resolve(SMOKE_ROLE).api_id
+    except Exception as exc:  # noqa: BLE001 - this function never raises
+        # The resolver could not name a model. The shipped default is the next
+        # best thing to call; when the role file has none either, there is no
+        # model to try, so report it like any other unexpected failure.
+        try:
+            model = default_model(SMOKE_ROLE)
+        except Exception:  # noqa: BLE001
+            model = None
+        if not model:
+            return False, (
+                f"Unexpected error verifying OpenRouter key: {type(exc).__name__}: {str(exc)[:200]}. "
+                "Verify the key at https://openrouter.ai/settings/keys."
+            )
+
     payload = json.dumps(
         {
-            "model": SMOKE_MODEL,
+            "model": model,
             "messages": [{"role": "user", "content": "ping"}],
             "max_tokens": 1,
         }
@@ -78,6 +101,9 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
             )
         if e.code == 429:
             return False, ("OpenRouter rate-limited the verification request. Wait a minute and re-paste.")
+        if e.code in (400, 404) and _body_says_model_unavailable(error_body):
+            # The key reached OpenRouter and was accepted; the model it was asked for is the problem.
+            return False, MSG_SCORER_MODEL_UNAVAILABLE
         return False, (
             f"OpenRouter returned HTTP {e.code}: {error_excerpt(error_body)}. "
             "Verify the key at https://openrouter.ai/settings/keys and check OpenRouter status at https://status.openrouter.ai/."
