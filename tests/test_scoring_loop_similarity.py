@@ -48,7 +48,11 @@ def idf() -> dict[str, float]:
 
 def _pair(a: str, b: str, idf: dict[str, float]) -> tuple[float, bool]:
     ta, tb = sl.tokenize_title(a), sl.tokenize_title(b)
-    return sl.cosine(ta, tb, idf), sl.is_neighbor(ta, tb, idf, 0.6)
+    n = len(CORPUS)
+    return (
+        sl.cosine(ta, tb, idf, corpus_size=n),
+        sl.is_neighbor(ta, tb, idf, 0.6, corpus_size=n),
+    )
 
 
 @pytest.mark.parametrize(
@@ -83,10 +87,23 @@ def test_unseen_token_has_df_zero_weight():
 
     a = sl.tokenize_title("Quasar Analyst")
     b = sl.tokenize_title("Quasar")
-    # With corpus_size the unseen token weighs ln(N + 1) + 1.
+    # An unseen token has df 0 and weighs ln(N + 1) + 1.
     w = math.log(n + 1) + 1
     expected = w * w / (math.sqrt(w * w + table["analyst"] ** 2) * math.sqrt(w * w))
     assert sl.cosine(a, b, table, corpus_size=n) == pytest.approx(expected)
+    # The same weight reaches is_neighbor: {quasar} is contained in {quasar, analyst},
+    # but a single-token subset must equal the other set, so it is not a neighbour.
+    assert not sl.is_neighbor(a, b, table, 0.0, corpus_size=n)
+    assert sl.is_neighbor(a, a, table, 1.0, corpus_size=n)
+
+
+def test_corpus_size_is_required():
+    table, n = sl.build_idf(["Data Analyst"])
+    a = sl.tokenize_title("Data Analyst")
+    with pytest.raises(TypeError):
+        sl.cosine(a, a, table)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        sl.is_neighbor(a, a, table, 0.6)  # type: ignore[call-arg]
 
 
 def test_non_english_letters_are_kept():
@@ -99,8 +116,14 @@ def test_digits_and_stopwords_dropped():
 
 
 def test_empty_sets_are_never_neighbours(idf):
-    assert not sl.is_neighbor(frozenset(), frozenset(), idf, 0.6)
-    assert not sl.is_neighbor(frozenset(), frozenset({"data"}), idf, 0.6)
+    n = len(CORPUS)
+    assert not sl.is_neighbor(frozenset(), frozenset(), idf, 0.6, corpus_size=n)
+    assert not sl.is_neighbor(frozenset(), frozenset({"data"}), idf, 0.6, corpus_size=n)
+
+
+def test_single_token_sets_neighbour_only_when_equal(idf):
+    one = frozenset({"manager"})
+    assert sl.is_neighbor(one, one, idf, 0.6, corpus_size=len(CORPUS))
 
 
 def test_target_title_is_containment_against_a_line():
@@ -130,6 +153,11 @@ def test_parse_utc_forms():
     assert sl.parse_utc("2026-11-29T12:30:05Z") == want
     assert sl.parse_utc("2026-11-29T05:30:05-07:00") == want
     assert sl.parse_utc("2026-11-29T05:30:05-07:00").utcoffset().total_seconds() == 0
+
+
+def test_parse_utc_out_of_range_values_return_none():
+    assert sl.parse_utc("0001-01-01T00:00:00+05:00") is None
+    assert sl.parse_utc("9999-12-31T23:59:59-05:00") is None
 
 
 def test_parse_utc_bad_values():

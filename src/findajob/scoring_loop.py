@@ -50,34 +50,29 @@ def build_idf(titles: Iterable[str]) -> tuple[dict[str, float], int]:
     return {t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items()}, n
 
 
-def _weight(token: str, idf: Mapping[str, float], unseen: float) -> float:
-    return idf.get(token, unseen)
-
-
-def _unseen_weight(idf: Mapping[str, float], corpus_size: int | None) -> float:
-    """Weight of a token with df 0. Exact when N is known, else the largest seen weight."""
-    if corpus_size is not None:
-        return math.log(corpus_size + 1) + 1.0
-    return max(idf.values(), default=1.0)
-
-
 def cosine(
     a: Collection[str],
     b: Collection[str],
     idf: Mapping[str, float],
-    corpus_size: int | None = None,
+    *,
+    corpus_size: int,
 ) -> float:
     """Cosine of the IDF-weighted token sets.
 
     ``sum_shared idf^2 / (sqrt(sum_A idf^2) * sqrt(sum_B idf^2))``. A token
-    absent from ``idf`` has df 0; pass ``corpus_size`` for its exact weight.
+    absent from ``idf`` has df 0 and weighs ``ln(N + 1) + 1``, with N the
+    ``corpus_size`` that ``build_idf`` returned.
     """
     if not a or not b:
         return 0.0
-    unseen = _unseen_weight(idf, corpus_size)
-    shared = sum(_weight(t, idf, unseen) ** 2 for t in set(a) & set(b))
-    norm_a = math.sqrt(sum(_weight(t, idf, unseen) ** 2 for t in set(a)))
-    norm_b = math.sqrt(sum(_weight(t, idf, unseen) ** 2 for t in set(b)))
+    unseen = math.log(corpus_size + 1) + 1.0
+
+    def w2(t: str) -> float:
+        return idf.get(t, unseen) ** 2
+
+    shared = sum(w2(t) for t in set(a) & set(b))
+    norm_a = math.sqrt(sum(w2(t) for t in set(a)))
+    norm_b = math.sqrt(sum(w2(t) for t in set(b)))
     if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
     return shared / (norm_a * norm_b)
@@ -88,7 +83,8 @@ def is_neighbor(
     b_tokens: Collection[str],
     idf: Mapping[str, float],
     theta: float,
-    corpus_size: int | None = None,
+    *,
+    corpus_size: int,
 ) -> bool:
     """True when two titles are close enough to share a reject reason.
 
@@ -104,7 +100,7 @@ def is_neighbor(
         return False
     if len(small) == 1 and small != large:
         return False
-    return cosine(a, b, idf, corpus_size) >= theta
+    return cosine(a, b, idf, corpus_size=corpus_size) >= theta
 
 
 def is_target_title(tokens: Collection[str], target_lines: Iterable[Collection[str]]) -> bool:
@@ -144,8 +140,8 @@ def parse_utc(value: str | None) -> datetime | None:
         text = text[:-1] + "+00:00"
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError:
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
