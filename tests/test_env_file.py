@@ -249,6 +249,41 @@ def test_set_vars_stays_0600_and_logs_when_the_old_file_has_an_acl(tmp_path: Pat
     assert [(e, f["reason"]) for e, f in events] == [("env_file_group_not_kept", "acl")]
 
 
+def test_set_vars_stays_0600_when_the_directory_has_a_default_acl(tmp_path: Path) -> None:
+    """A temp file that inherits a default ACL must not have its mask widened by the kept mode."""
+    import shutil
+    import subprocess
+
+    setfacl = shutil.which("setfacl")
+    if setfacl is None:
+        pytest.skip("setfacl is not installed")
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o640)  # made before the default ACL, so it has no ACL of its own
+    done = subprocess.run([setfacl, "-d", "-m", f"u:{os.geteuid()}:r", str(tmp_path)], capture_output=True)
+    if done.returncode != 0:
+        pytest.skip("the test filesystem does not support ACLs")
+    events: list[str] = []
+    with patch("findajob.env_file.log_event", side_effect=lambda e, **f: events.append(f["reason"])):
+        env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o600
+    assert events == ["acl"]
+
+
+def test_set_vars_acl_check_fails_closed_on_an_unexpected_error(tmp_path: Path) -> None:
+    import errno as errno_mod
+
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o640)
+    with (
+        patch("findajob.env_file.os.getxattr", side_effect=OSError(errno_mod.EIO, "io error"), create=True),
+        patch("findajob.env_file.log_event"),
+    ):
+        env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o600
+
+
 def test_set_vars_does_not_touch_group_of_a_0600_file(tmp_path: Path) -> None:
     """No group bits to keep means no chown call and no event."""
     env_path = tmp_path / ".env"

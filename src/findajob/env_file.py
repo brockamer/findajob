@@ -23,6 +23,7 @@ Every writer of a secret-bearing file goes through :func:`write_private`, and ev
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -37,6 +38,8 @@ from findajob.audit import log_event
 # nothing wider survives a save, and the owner (the app, after the rename) can always
 # read and write its own file.
 _KEPT_GROUP_MODE = 0o640
+
+_NO_ACL_ERRNOS = frozenset({errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP})
 
 _KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -98,14 +101,19 @@ def _write_atomic(dest: Path, content: str | bytes, *, keep: os.stat_result | No
             pass
 
 
-def _has_posix_acl(path: Path) -> bool:
+def _has_posix_acl(target: Path | int) -> bool:
+    """True when ``target`` (a path or an open fd) carries an access ACL, or the check fails.
+
+    Only "no such attribute" and "no xattr support" mean no ACL; any other error is
+    treated as an ACL, so the caller falls back to 0600.
+    """
     getxattr = getattr(os, "getxattr", None)
     if getxattr is None:
         return False
     try:
-        getxattr(path, "system.posix_acl_access")
-    except OSError:
-        return False
+        getxattr(target, "system.posix_acl_access")
+    except OSError as exc:
+        return exc.errno not in _NO_ACL_ERRNOS
     return True
 
 
@@ -113,7 +121,9 @@ def _apply_kept_mode(fd: int, dest: Path, keep: os.stat_result) -> dict[str, obj
     """Give the staged file the kept group and mode; return event fields when it stays 0600."""
     if not stat.S_IMODE(keep.st_mode) & stat.S_IRGRP:
         return None
-    if _has_posix_acl(dest):
+    # The old file's ACL makes its group bits the ACL mask; the temp file's own ACL
+    # (inherited from a default ACL on the directory) would let fchmod widen the mask.
+    if _has_posix_acl(dest) or _has_posix_acl(fd):
         return {"gid": keep.st_gid, "reason": "acl"}
     try:
         os.fchown(fd, -1, keep.st_gid)
