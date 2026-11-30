@@ -254,27 +254,31 @@ _JOBS_SQL = f"""
 """
 
 _APPLIED_STAGE_ROWS_SQL = f"""
-    SELECT a.job_id, a.old_value, a.new_value, a.changed_at
+    SELECT a.job_id, a.new_value, a.changed_at
     FROM audit_log a JOIN jobs j ON j.id = a.job_id
     WHERE {REAL_JOB_SQL} AND j.stage = 'applied' AND a.field_changed = 'stage'
     ORDER BY a.job_id, a.changed_at, a.id
 """
 
-# A row leaving applied for one of these undoes the application (an un-apply or a Regenerate).
+# A row into one of these ends the application in flight (an un-apply, or a Regenerate
+# from any stage); the next row into applied is a new application.
 _LEAVES_APPLIED = PRE_INTERVIEW - {"applied"}
 
 
 def _applied_dates(conn: sqlite3.Connection) -> dict[str, datetime | None]:
     """The applied time of each applied-stage job, replayed from its stage rows.
 
-    The first row into ``applied`` sets it when none stands; a row from ``applied``
-    to a pre-interview stage clears it. A restore into ``applied`` never re-dates.
-    ``changed_by`` is not read. A job whose rows leave no date is absent or ``None``.
+    The first row into ``applied`` sets it when none stands; any row into a
+    pre-interview stage clears it, whatever the old stage, so a job withdrawn or turned
+    down, rebuilt and applied to again dates from the new application. A restore
+    straight back into ``applied`` never re-dates. ``changed_by`` is not read. A job
+    whose rows leave no date is absent; an unparseable timestamp leaves ``None``, and
+    the caller falls back to ``stage_updated``, then ``updated_at``.
     """
     dates: dict[str, datetime | None] = {}
     standing: set[str] = set()
-    for job_id, old, new, changed_at in conn.execute(_APPLIED_STAGE_ROWS_SQL):
-        if old == "applied" and new in _LEAVES_APPLIED:
+    for job_id, new, changed_at in conn.execute(_APPLIED_STAGE_ROWS_SQL):
+        if new in _LEAVES_APPLIED:
             standing.discard(job_id)
             dates.pop(job_id, None)
         if new == "applied" and job_id not in standing:

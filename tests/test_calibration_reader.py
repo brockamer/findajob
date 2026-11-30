@@ -244,3 +244,46 @@ def test_reader_writes_nothing(conn):
     before = conn.total_changes
     score_check(conn, now=NOW)
     assert conn.total_changes == before
+
+
+@pytest.mark.parametrize("left_by", ["withdrawn", "not_selected"])
+def test_reapply_after_regenerate_from_a_closed_stage_dates_from_the_reapply(conn, left_by):
+    # Regenerate claims from any stage, so a job can leave applied through withdrawn or
+    # not_selected, be rebuilt, and be applied to again. That is a new application.
+    _job(conn, "j1", "applied")
+    _stage(conn, "j1", "materials_drafted", "applied", _ago(60))
+    _stage(conn, "j1", "applied", left_by, _ago(50))
+    _stage(conn, "j1", left_by, "prep_in_progress", _ago(10))
+    _stage(conn, "j1", "prep_in_progress", "briefing_ready", _ago(10, seconds=60))
+    _stage(conn, "j1", "briefing_ready", "materials_drafted", _ago(10, seconds=120))
+    _stage(conn, "j1", "materials_drafted", "applied", _ago(5))
+    assert _decided(conn) == []
+    assert _waiting(conn) == ["j1"]
+
+
+def test_un_interview_back_to_applied_does_not_redate(conn):
+    # The interview is cancelled (outcomes rule 9); the job dates from its first apply.
+    _job(conn, "j1", "applied")
+    _stage(conn, "j1", "materials_drafted", "applied", _ago(60))
+    _stage(conn, "j1", "applied", "interview", _ago(50))
+    _stage(conn, "j1", "interview", "applied", _ago(5), by="user")
+    assert _decided(conn) == [("j1", "no_interview")]
+
+
+def test_unparseable_applied_row_falls_back_to_stage_updated(conn):
+    _job(conn, "late", "applied", stage_updated=_ago(5))
+    _stage(conn, "late", "materials_drafted", "applied", "garbage")
+    _job(conn, "early", "applied", stage_updated=_ago(40))
+    _stage(conn, "early", "materials_drafted", "applied", "garbage")
+    assert _decided(conn) == [("early", "no_interview")]
+    assert _waiting(conn) == ["late"]
+
+
+def test_iso_stage_updated_parses(conn):
+    # Web transitions write datetime.now(UTC).isoformat(): microseconds and an offset.
+    old = (NOW - timedelta(days=40, microseconds=-123456)).isoformat()
+    new = (NOW - timedelta(days=5, microseconds=-123456)).isoformat()
+    _job(conn, "a", "applied", stage_updated=old)
+    _job(conn, "b", "applied", stage_updated=new)
+    assert _decided(conn) == [("a", "no_interview")]
+    assert _waiting(conn) == ["b"]
