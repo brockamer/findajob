@@ -377,6 +377,94 @@ def test_other_404s_and_400s_are_not_flagged_unavailable(
     assert _notifications(notify_db) == []
 
 
+# ── account data stays out of error text (N-B) ───────────────────────────
+
+_FAKE_USER = "user_2Zfake123"
+_REAL_400_WITH_ACCOUNT = _REAL_INVALID_ID_400.replace("<redacted>", _FAKE_USER)
+
+
+def _failure(cfg: Path, code: int, body: str) -> OpenRouterError:
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen", side_effect=lambda r, timeout=None: _raise(code, body)
+    ):
+        with pytest.raises(OpenRouterError) as ei:
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    return ei.value
+
+
+def test_the_error_text_drops_the_account_id_and_keeps_the_reason(cfg: Path, events, notify_db: Path) -> None:
+    err = _failure(cfg, 400, _REAL_400_WITH_ACCOUNT)
+    assert _FAKE_USER not in str(err)
+    assert "is not a valid model ID" in str(err)
+    assert err.model_unavailable is True
+    assert _FAKE_USER not in repr(events)
+    assert _FAKE_USER not in repr(_notifications(notify_db))
+
+
+def test_the_cost_log_row_and_failure_event_drop_the_account_id(
+    cfg: Path, tmp_path: Path, monkeypatch, notify_db: Path
+) -> None:
+    from findajob.llm import role_runner
+
+    err = _failure(cfg, 400, _REAL_400_WITH_ACCOUNT)
+    err.cost_usd, err.prompt_tokens = 0.001, 5  # as a billed failure carries them, so a row is written
+    logged: list[tuple[str, dict]] = []
+    monkeypatch.setattr(role_runner, "log_event", lambda name, **kw: logged.append((name, kw)))
+
+    def _complete(**_kw):
+        raise err
+
+    monkeypatch.setattr(role_runner, "complete", _complete)
+    db = tmp_path / "cost.db"
+    init_test_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        assert role_runner.run_role("r", "hi", conn=conn) == ""
+        rows = conn.execute("SELECT error_message FROM cost_log").fetchall()
+    finally:
+        conn.close()
+    assert len(rows) == 1
+    assert "is not a valid model ID" in rows[0][0]
+    assert _FAKE_USER not in rows[0][0]
+    assert _FAKE_USER not in repr(logged)
+
+
+def test_the_stream_error_text_drops_the_account_id(cfg: Path, notify_db: Path) -> None:
+    def _boom(req, timeout=None):
+        raise _http_error(400, _REAL_400_WITH_ACCOUNT)
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_boom):
+        chunks = list(complete_stream(role="r", prompt="hi", roles_dir=cfg / "roles"))
+    assert chunks[-1]["type"] == "error"
+    assert _FAKE_USER not in chunks[-1]["message"]
+    assert "is not a valid model ID" in chunks[-1]["message"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"error": "bad", "user_id": "user_2Zfake123"}',  # error is a string
+        "<html>gateway said user_id=user_2Zfake123 and more</html>",  # not JSON
+        'not json at all, "user_id": "user_2Zfake123", sk-or-v1-abcdef0123456789',  # key-shaped token too
+        "x" * 190 + ' "user_id": "user_2Zfake123"',  # the cut would land inside the pair
+        '{"error": {"message": "boom for user_id: user_2Zfake123", "code": 418}}',  # in the message itself
+    ],
+)
+def test_error_excerpt_redacts_before_cutting(body: str) -> None:
+    out = openrouter.error_excerpt(body)
+    assert _FAKE_USER not in out
+    assert "user_2Zfake" not in out
+    assert "sk-or-" not in out
+    assert "0123456789" not in out
+    assert len(out) <= 200
+
+
+def test_error_excerpt_keeps_the_message_and_code_of_a_json_error() -> None:
+    assert openrouter.error_excerpt(_REAL_400_WITH_ACCOUNT) == (
+        "findajob-probe/no-such-model-1169 is not a valid model ID (code 400)"
+    )
+
+
 def _raise(code: int, body: str):
     raise _http_error(code, body)
 

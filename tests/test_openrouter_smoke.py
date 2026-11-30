@@ -146,3 +146,20 @@ def test_non_json_response_returns_false() -> None:
     assert "OpenRouter" in err
     assert "status.openrouter.ai" in err
     assert "<html>" not in err
+
+
+def test_other_http_error_text_carries_no_account_id() -> None:
+    body = '{"error": {"message": "key is not allowed here", "code": 403}, "user_id": "user_2Zfake123"}'
+    err = HTTPError(
+        url="https://openrouter.ai/api/v1/chat/completions",
+        code=403,
+        msg="x",
+        hdrs=None,  # type: ignore[arg-type]
+        fp=io.BytesIO(body.encode("utf-8")),
+    )
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=err):
+        ok, text = verify_openrouter_key("sk-or-v1-key")
+    assert ok is False
+    assert text is not None
+    assert "key is not allowed here" in text
+    assert "user_2Zfake123" not in text

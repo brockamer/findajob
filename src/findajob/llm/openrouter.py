@@ -911,6 +911,48 @@ def _provider_block(
     return {"data_collection": "deny"} if deny_wanted else None
 
 
+_ACCOUNT_PAIR_RE = re.compile(
+    r"""["']?\b(?:user|account|org|organization)[_-]?id["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,}\]]+)""",
+    re.IGNORECASE,
+)
+_ACCOUNT_TOKEN_RES = (
+    re.compile(r"sk-or-[A-Za-z0-9_\-]+"),  # an OpenRouter key
+    re.compile(r"\buser_[A-Za-z0-9]{6,}"),  # an account id as OpenRouter writes them
+)
+_EXCERPT_LIMIT = 200
+
+
+def _redact_account_data(text: str) -> str:
+    text = _ACCOUNT_PAIR_RE.sub("[redacted]", text)
+    for rx in _ACCOUNT_TOKEN_RES:
+        text = rx.sub("[redacted]", text)
+    return text
+
+
+def error_excerpt(body: str, limit: int = _EXCERPT_LIMIT) -> str:
+    """A short, account-free excerpt of an OpenRouter response body for an error message.
+
+    A JSON error body gives ``error.message`` (plus ``error.code``): the top-level
+    fields beside ``error`` carry the account's ``user_id``. Any other body is used
+    as text. Either way account-shaped pairs and key-shaped tokens are redacted
+    BEFORE the cut to ``limit``, so a cut can never leave half of one behind.
+    """
+    text = body
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, dict) and isinstance(err.get("message"), str):
+            text = err["message"]
+            if isinstance(err.get("code"), int):
+                text += f" (code {err['code']})"
+        elif isinstance(err, str):
+            text = err
+    return _redact_account_data(text)[:limit]
+
+
 _UNAVAILABLE_PHRASES = (
     "no endpoints found",
     "no allowed providers",
@@ -1062,7 +1104,7 @@ def _raise_for_http_error(e: urllib.error.HTTPError, *, model: str | None = None
             model=model,
         ) from e
     raise OpenRouterError(
-        f"OpenRouter returned HTTP {e.code}: {body[:200]}",
+        f"OpenRouter returned HTTP {e.code}: {error_excerpt(body)}",
         kind="upstream",
         status_code=e.code,
         model=model,
@@ -1080,13 +1122,13 @@ def _parse_response(raw: str, *, model: str) -> CompletionResult:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
         raise OpenRouterError(
-            f"Non-JSON response: {raw[:200]}",
+            f"Non-JSON response: {error_excerpt(raw)}",
             kind="malformed",
             model=model,
         ) from e
     if not isinstance(data, dict) or not data.get("choices"):
         raise OpenRouterError(
-            f"Unexpected shape: {raw[:200]}",
+            f"Unexpected shape: {error_excerpt(raw)}",
             kind="malformed",
             model=model,
         )
@@ -1094,7 +1136,7 @@ def _parse_response(raw: str, *, model: str) -> CompletionResult:
         text = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as e:
         raise OpenRouterError(
-            f"Could not parse content: {raw[:200]}",
+            f"Could not parse content: {error_excerpt(raw)}",
             kind="malformed",
             model=model,
         ) from e

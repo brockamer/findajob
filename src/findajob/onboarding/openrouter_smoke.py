@@ -16,6 +16,8 @@ import logging
 import urllib.error
 import urllib.request
 
+from findajob.llm.openrouter import error_excerpt
+
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # The pipeline's default-model choice for cheap calls — the same model a
@@ -77,7 +79,7 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
         if e.code == 429:
             return False, ("OpenRouter rate-limited the verification request. Wait a minute and re-paste.")
         return False, (
-            f"OpenRouter returned HTTP {e.code}: {error_body[:200]}. "
+            f"OpenRouter returned HTTP {e.code}: {error_excerpt(error_body)}. "
             "Verify the key at https://openrouter.ai/settings/keys and check OpenRouter status at https://status.openrouter.ai/."
         )
     except urllib.error.URLError as e:
@@ -93,7 +95,7 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
     try:
         data = json.loads(body)
     except json.JSONDecodeError:
-        logging.getLogger(__name__).warning("OpenRouter key smoke: non-JSON response: %s", body[:200])
+        logging.getLogger(__name__).warning("OpenRouter key smoke: non-JSON response: %s", error_excerpt(body))
         return False, (
             "OpenRouter sent back a response findajob couldn't read — this "
             "usually means OpenRouter is having a problem. Check its status "
@@ -101,7 +103,7 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
         )
 
     if not isinstance(data, dict) or not data.get("choices"):
-        logging.getLogger(__name__).warning("OpenRouter key smoke: unexpected response shape: %s", body[:200])
+        logging.getLogger(__name__).warning("OpenRouter key smoke: unexpected response shape: %s", error_excerpt(body))
         return False, (
             "OpenRouter sent back an unexpected response — this usually means "
             "OpenRouter is having a problem. Check its status at "
