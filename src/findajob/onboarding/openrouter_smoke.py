@@ -34,8 +34,8 @@ SMOKE_ROLE = "job_scorer"
 # When OpenRouter accepts the key but refuses the model, one sentence per cause.
 MSG_OUR_SIDE = "findajob couldn't check your key because of a problem on our side. Please try again later."
 MSG_PRIVACY_BLOCKS_MODEL = (
-    "Your OpenRouter key works, but your OpenRouter privacy settings block the model findajob uses to score "
-    "jobs. Allow it at openrouter.ai/settings/privacy, then try again."
+    "Your OpenRouter key works, but the model findajob uses to score jobs can't be used privately right now. "
+    "Check openrouter.ai/settings/privacy, then try again. If that doesn't help, the problem is on findajob's side."
 )
 MSG_MODEL_NOT_AVAILABLE = (
     "Your OpenRouter key works, but the model findajob uses to score jobs isn't available on OpenRouter "
@@ -77,6 +77,8 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
             "model": model,
             "messages": [{"role": "user", "content": "ping"}],
             "max_tokens": 1,
+            # Route as every real call does (#1354), so a key that passes can run triage.
+            "provider": {"data_collection": "deny"},
         }
     ).encode("utf-8")
 

@@ -180,10 +180,10 @@ BODY_NO_ENDPOINTS = (
     'Configure: https://openrouter.ai/settings/privacy", "code": 404, "metadata": {"routing_funnel": '
     '[{"step": "Initial Endpoints", "endpoint_count": 1}], "failed_routing_step": "Filter by Data Policy"}}}'
 )
-# Approved wording (foreman ruling Q-B5): one sentence per cause.
+# Approved wording (foreman ruling Q-B5; privacy text revised for #1354, 2026-11-29).
 PRIVACY_BLOCKED = (
-    "Your OpenRouter key works, but your OpenRouter privacy settings block the model findajob uses to score "
-    "jobs. Allow it at openrouter.ai/settings/privacy, then try again."
+    "Your OpenRouter key works, but the model findajob uses to score jobs can't be used privately right now. "
+    "Check openrouter.ai/settings/privacy, then try again. If that doesn't help, the problem is on findajob's side."
 )
 MODEL_NOT_AVAILABLE = (
     "Your OpenRouter key works, but the model findajob uses to score jobs isn't available on OpenRouter "
@@ -236,6 +236,18 @@ def test_the_payload_model_is_the_scorers_shipped_default() -> None:
     sent = _sent_model(urlopen)
     assert sent == default_model("job_scorer")
     assert not sent.startswith("openrouter:")  # stripped to the bare id, as the transport does
+
+
+def test_the_check_sends_the_data_collection_deny() -> None:
+    """The check routes as real calls do (#1354), so a key that passes can run triage."""
+    with patch(
+        "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+        return_value=_ok_response({"choices": [{"message": {"content": "hi"}}]}),
+    ) as urlopen:
+        ok, _ = verify_openrouter_key("sk-or-v1-good")
+    assert ok is True
+    body = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
+    assert body["provider"] == {"data_collection": "deny"}
 
 
 def test_an_override_does_not_change_the_payload_model(tmp_path, monkeypatch, real_override_file) -> None:
