@@ -20,12 +20,13 @@ import sqlite3
 import time
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
 from findajob.audit import log_event
+from findajob.outcomes import OutcomeRecord
 from findajob.timeutil import parse_utc
 
 __all__ = [
@@ -183,6 +184,20 @@ class LoopParams:
     high_base: int = 9
     high_floor: int = 7
     max_neighbors: int = 5
+    # Outcome weights (spec section 11.2): a job's outcome level scales its
+    # advance in ``A``. A weight is never below 1, so an outcome never lowers
+    # a job's would-score more than the same history without outcomes.
+    w_interview: float = 2.0
+    w_offer: float = 3.0
+    w_interview_rejected: float = 1.5
+    # When True an outcome also re-dates the advance to the outcome row, never
+    # earlier than the advance itself.
+    date_by_outcome: bool = True
+
+    def __post_init__(self) -> None:
+        for name in ("w_interview", "w_offer", "w_interview_rejected"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1, got {getattr(self, name)!r}")
 
 
 @dataclass(frozen=True)
@@ -213,6 +228,7 @@ class FeedbackHistory:
     scopes: Mapping[str, str]
     target_lines: tuple[frozenset[str], ...]
     now: datetime
+    outcomes: tuple[OutcomeRecord, ...] = ()
 
     @classmethod
     def from_records(
@@ -223,6 +239,8 @@ class FeedbackHistory:
         scopes: Mapping[str, str],
         target_role_text: str,
         now: datetime,
+        *,
+        outcomes: Iterable[OutcomeRecord] = (),
     ) -> FeedbackHistory:
         """Build a history from plain records. Reads no database and no config."""
         idf, corpus_size = build_idf(corpus_titles)
@@ -235,6 +253,7 @@ class FeedbackHistory:
             scopes=dict(scopes),
             target_lines=tuple(t for t in lines if t),
             now=now,
+            outcomes=tuple(outcomes),
         )
 
 
@@ -245,6 +264,7 @@ class Neighbor:
     reason: str | None
     kind: Literal["reject", "advance"]
     age_days: int
+    outcome: str | None = None
 
 
 @dataclass(frozen=True)
@@ -309,25 +329,68 @@ class _Act:
     reason: str | None
     at: datetime
     age_days: float
+    weight: float = 1.0
+    level: str = ""
 
 
 def _latest_per_key(acts: Iterable[_Act]) -> list[_Act]:
     """Keep the latest act per (title_key, company_key).
 
-    A tie on time goes to the advance, then to the later reason, so the result
-    never depends on record order.
+    A tie on time goes to the advance, then to the higher weight, then to the
+    level, then to the later reason, so the result never depends on record
+    order. When the winner is an advance it carries the highest weight, and
+    that weight's level, among the key's advance acts: a newer plain repost
+    does not hide an older interview.
     """
     best: dict[tuple[str, str], _Act] = {}
+    top: dict[tuple[str, str], _Act] = {}
     for act in acts:
         key = (act.title_key, act.company_key)
         cur = best.get(key)
         if cur is None or _act_order(act) > _act_order(cur):
             best[key] = act
-    return list(best.values())
+        if act.kind == "advance":
+            seen = top.get(key)
+            if seen is None or (act.weight, act.level) > (seen.weight, seen.level):
+                top[key] = act
+    out: list[_Act] = []
+    for key, winner in best.items():
+        if winner.kind == "advance":
+            heavy = top[key]
+            if (heavy.weight, heavy.level) != (winner.weight, winner.level):
+                winner = replace(winner, weight=heavy.weight, level=heavy.level)
+        out.append(winner)
+    return out
 
 
-def _act_order(act: _Act) -> tuple[datetime, bool, str]:
-    return (act.at, act.kind == "advance", act.reason or "")
+def _act_order(act: _Act) -> tuple[datetime, bool, float, str, str]:
+    return (act.at, act.kind == "advance", act.weight, act.level, act.reason or "")
+
+
+def _outcome_levels(outcomes: Iterable[OutcomeRecord], p: LoopParams) -> dict[str, tuple[str, float, datetime | None]]:
+    """``{job_id: (level, weight, date)}`` for every job whose outcomes lift its advance.
+
+    First match wins (spec 11.2): an employer rejection after an interview or
+    offer, then an offer, then an interview. A rejection before any interview
+    gives no level. ``date`` is the outcome row that dates the advance; None
+    when the outcome has no audit history.
+    """
+    by_job: dict[str, dict[str, OutcomeRecord]] = {}
+    for o in outcomes:
+        by_job.setdefault(o.job_id, {})[o.kind] = o
+    levels: dict[str, tuple[str, float, datetime | None]] = {}
+    for job_id, kinds in by_job.items():
+        rejected = kinds.get("employer_rejection")
+        interview = kinds.get("interview")
+        offer = kinds.get("offer")
+        if rejected is not None and rejected.after_interview:
+            dated = interview if interview is not None and interview.at is not None else offer
+            levels[job_id] = ("interview_rejected", p.w_interview_rejected, dated.at if dated else None)
+        elif offer is not None:
+            levels[job_id] = ("offer", p.w_offer, offer.at)
+        elif interview is not None:
+            levels[job_id] = ("interview", p.w_interview, interview.at)
+    return levels
 
 
 def shadow_adjustment(
@@ -350,13 +413,30 @@ def shadow_adjustment(
     j_company = normalize_key(company or "")
 
     def make_act(
-        kind: Literal["reject", "advance"], rec_title: str, rec_company: str, reason: str | None, at: datetime
+        kind: Literal["reject", "advance"],
+        rec_title: str,
+        rec_company: str,
+        reason: str | None,
+        at: datetime,
+        weight: float = 1.0,
+        level: str = "",
     ) -> _Act:
         age = max(0.0, (now - at).total_seconds() / 86400.0)
-        return _Act(kind, normalize_key(rec_title), normalize_key(rec_company), rec_title, rec_company, reason, at, age)
+        return _Act(
+            kind,
+            normalize_key(rec_title),
+            normalize_key(rec_company),
+            rec_title,
+            rec_company,
+            reason,
+            at,
+            age,
+            weight,
+            level,
+        )
 
-    def decay(act: _Act) -> float:
-        return 0.5 ** (act.age_days / p.half_life_days)
+    def weighted_decay(act: _Act) -> float:
+        return act.weight * 0.5 ** (act.age_days / p.half_life_days)
 
     role_rejects: list[_Act] = []
     company_rejects: list[_Act] = []
@@ -374,11 +454,17 @@ def shadow_adjustment(
         elif company_matches(r.company, company):
             company_rejects.append(act)
 
-    advances = [
-        make_act("advance", a.title, a.company, None, a.at)
-        for a in history.advances
-        if a.at is not None and a.job_id != exclude_job_id
-    ]
+    # An outcome re-weights, and may re-date, the advance its job already has.
+    # One without an advance of its own adds nothing, and ``exclude_job_id``
+    # drops the job's outcomes with its advance.
+    levels = _outcome_levels(history.outcomes, p)
+    advances: list[_Act] = []
+    for a in history.advances:
+        if a.at is None or a.job_id == exclude_job_id:
+            continue
+        level, weight, dated = levels.get(a.job_id, ("", 1.0, None))
+        at = max(a.at, dated) if (p.date_by_outcome and dated is not None) else a.at
+        advances.append(make_act("advance", a.title, a.company, None, at, weight, level))
 
     # Role evidence: role rejects and advances on neighbouring titles.
     role_acts = _latest_per_key(
@@ -388,8 +474,8 @@ def shadow_adjustment(
     )
     role_reject_keys = [a for a in role_acts if a.kind == "reject"]
     role_advance_keys = [a for a in role_acts if a.kind == "advance"]
-    role_r = sum(decay(a) for a in role_reject_keys)
-    role_a = sum(decay(a) for a in role_advance_keys)
+    role_r = sum(weighted_decay(a) for a in role_reject_keys)
+    role_a = sum(weighted_decay(a) for a in role_advance_keys)
     n = len(role_reject_keys)
     denom = role_r + p.k * role_a
     share = role_r / denom if denom > 0 else 0.0
@@ -413,7 +499,11 @@ def shadow_adjustment(
     )
     company_reject_keys = [a for a in company_acts if a.kind == "reject"]
     company_advance_keys = [a for a in company_acts if a.kind == "advance"]
-    company_c = max(0.0, sum(decay(a) for a in company_reject_keys) - p.k * sum(decay(a) for a in company_advance_keys))
+    company_c = max(
+        0.0,
+        sum(weighted_decay(a) for a in company_reject_keys)
+        - p.k * sum(weighted_decay(a) for a in company_advance_keys),
+    )
     company_n = len(company_reject_keys)
     if company_c >= p.company_strong_c:
         company_delta = -2

@@ -1,0 +1,276 @@
+"""Outcome weights in shadow_adjustment (#1338, spec 11.2 and 11.3). Pure: no database."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from findajob import scoring_loop as sl
+from findajob.outcomes import OutcomeRecord
+
+NOW = datetime(2026, 11, 29, tzinfo=UTC)
+SCOPES = {"Skills Mismatch": "role", "Company Not a Fit": "company"}
+CORPUS = [
+    "Widget Program Lead",
+    "Senior Widget Program Lead",
+    "Gadget Analyst",
+    "Sprocket Technician",
+    "Field Service Technician",
+    "Data Analyst",
+    "Program Coordinator",
+]
+J = ("Widget Program Lead", "Globex", 8)
+V1 = sl.LoopParams(w_interview=1, w_offer=1, w_interview_rejected=1, date_by_outcome=False)
+COMPANIES = ["Initech", "Vandelay", "Hooli", "Wonka", "Umbrella", "Stark", "Wayne", "Oscorp", "Cyberdyne", "Soylent"]
+
+
+def days_ago(n: float) -> datetime:
+    return NOW - timedelta(days=n)
+
+
+def rej(job_id, title, company, reason="Skills Mismatch", age=0.0):
+    return sl.RejectRecord(job_id, title, company, reason, days_ago(age))
+
+
+def adv(job_id, age, title="Widget Program Lead", company="Acme"):
+    return sl.AdvanceRecord(job_id, title, company, days_ago(age))
+
+
+def O(job_id, kind, age, after=False, title="Widget Program Lead", company="Acme"):  # noqa: E743
+    return OutcomeRecord(job_id, title, company, kind, days_ago(age), after)
+
+
+def fresh_rejects(count, title="Widget Program Lead"):
+    names = [f"{c}{i}" for i, c in enumerate(COMPANIES * 2)]
+    return [rej(f"r{i}", title, names[i]) for i in range(count)]
+
+
+def run(rejects, advances, outcomes, *, job=J, target="", params=None, exclude=None):
+    hist = sl.FeedbackHistory.from_records(rejects, advances, CORPUS, SCOPES, target, NOW, outcomes=outcomes)
+    kw = {} if params is None else {"params": params}
+    return sl.shadow_adjustment(job[0], job[1], job[2], hist, exclude_job_id=exclude, **kw)
+
+
+def both(*a, **kw):
+    return run(*a, **kw), run(*a, params=V1, **kw)
+
+
+# ---- the cases of spec 11.3, as (rejects, advances, outcomes, kwargs) ----------------------------
+
+
+def case_a():
+    return fresh_rejects(4), [adv("a1", 360)], [O("a1", "interview", 360)], {}
+
+
+def case_b():
+    return fresh_rejects(13), [adv("a1", 0)], [O("a1", "interview", 0)], {}
+
+
+def case_c():
+    return fresh_rejects(4), [adv("a1", 540)], [O("a1", "interview", 180)], {}
+
+
+def case_d():
+    rejects = [
+        rej("c1", "Gadget Analyst", "Acme", reason="Company Not a Fit"),
+        rej("c2", "Sprocket Technician", "Acme", reason="Company Not a Fit"),
+    ]
+    advances = [adv("a2", 360, title="Field Service Technician")]
+    outcomes = [O("a2", "interview", 360, title="Field Service Technician")]
+    return rejects, advances, outcomes, {"job": ("Data Analyst", "Acme", 8)}
+
+
+def case_d_interview_rejected():
+    rejects, advances, outcomes, kw = case_d()
+    outcomes = [*outcomes, O("a2", "employer_rejection", 300, True, title="Field Service Technician")]
+    return rejects, advances, outcomes, kw
+
+
+def case_e():
+    rejects, advances, outcomes, kw = case_a()
+    return rejects, advances, [*outcomes, O("a1", "employer_rejection", 300, True)], kw
+
+
+def case_f():
+    return fresh_rejects(4), [adv("a1", 360)], [O("a1", "employer_rejection", 300, False)], {}
+
+
+def case_g():
+    rejects, advances, outcomes, _ = case_a()
+    return rejects, advances, outcomes, {"target": "Widget Program Lead\n"}
+
+
+def case_offer():
+    return fresh_rejects(13), [adv("a1", 0)], [O("a1", "offer", 0)], {}
+
+
+ALL_CASES = [case_a, case_b, case_c, case_d, case_d_interview_rejected, case_e, case_f, case_g, case_offer]
+
+
+# ---- parameters ----------------------------------------------------------------------------------
+
+
+def test_default_outcome_constants():
+    p = sl.LoopParams()
+    assert p.w_interview == 2.0
+    assert p.w_offer == 3.0
+    assert p.w_interview_rejected == 1.5
+    assert p.date_by_outcome is True
+
+
+@pytest.mark.parametrize("field", ["w_interview", "w_offer", "w_interview_rejected"])
+def test_a_weight_below_one_is_refused(field):
+    with pytest.raises(ValueError):
+        sl.LoopParams(**{field: 0.5})
+
+
+def test_weights_of_exactly_one_are_allowed():
+    assert sl.LoopParams(w_interview=1, w_offer=1, w_interview_rejected=1).w_offer == 1
+
+
+# ---- the cases -----------------------------------------------------------------------------------
+
+
+def test_case_a_an_old_interview_keeps_a_weighted_advance():
+    new, old = both(*case_a()[:3])
+    assert new.role_a == pytest.approx(0.5, abs=0.001)
+    assert new.share == pytest.approx(0.667, abs=0.001)
+    assert (new.delta, new.status) == (0, "below_threshold")
+    assert (old.delta, old.status) == (-1, "would_lower")
+    assert old.role_a == pytest.approx(0.25, abs=0.001)
+
+
+def test_case_b_many_rejects_against_a_fresh_interview():
+    new, old = both(*case_b()[:3])
+    assert new.delta == 0
+    assert old.delta == -1
+
+
+def test_case_b_offer_counts_more_than_interview():
+    new, _ = both(*case_offer()[:3])
+    assert new.delta == 0
+    assert new.share == pytest.approx(13 / (13 + 4 * 3.0), abs=0.001)
+
+
+def test_case_c_the_interview_date_freshens_an_old_advance():
+    new, old = both(*case_c()[:3])
+    assert new.delta == 0
+    assert new.share == pytest.approx(0.5, abs=0.001)
+    assert old.delta == -2
+
+
+def test_case_c_prime_without_dating_the_weight_alone_gives_minus_one():
+    rejects, advances, outcomes, _ = case_c()
+    r = run(rejects, advances, outcomes, params=sl.LoopParams(date_by_outcome=False))
+    assert r.delta == -1
+    assert r.share == pytest.approx(0.8, abs=0.001)
+
+
+def test_case_d_an_interview_at_the_company_offsets_the_company_reject():
+    rejects, advances, outcomes, kw = case_d()
+    new, old = both(rejects, advances, outcomes, **kw)
+    assert new.company_c == pytest.approx(0.0)
+    assert new.delta == 0
+    assert old.company_c == pytest.approx(1.0, abs=0.001)
+    assert old.delta == -1
+
+
+def test_case_d_interview_rejected_counts_less_than_interview():
+    rejects, advances, outcomes, kw = case_d_interview_rejected()
+    new, old = both(rejects, advances, outcomes, **kw)
+    assert new.company_c == pytest.approx(0.5, abs=0.001)
+    assert new.delta == 0
+    assert old.delta == -1
+
+
+def test_case_e_rejection_after_interview_counts_a_little_less():
+    new, old = both(*case_e()[:3])
+    assert new.role_a == pytest.approx(0.375, abs=0.001)
+    assert new.share == pytest.approx(4 / 5.5, abs=0.001)
+    assert new.delta == 0
+    assert old.delta == -1
+
+
+def test_case_f_a_rejection_before_any_interview_changes_nothing():
+    new, old = both(*case_f()[:3])
+    assert new.delta == old.delta == -1
+    assert new == run(fresh_rejects(4), [adv("a1", 360)], [])
+
+
+def test_case_f_prime_without_the_advance_it_would_be_minus_two():
+    assert run(fresh_rejects(4), [], [O("a1", "employer_rejection", 300, False)]).delta == -2
+
+
+def test_case_g_a_target_title_is_inert_either_way():
+    rejects, advances, outcomes, kw = case_g()
+    new, old = both(rejects, advances, outcomes, **kw)
+    assert new.delta == old.delta == 0
+    assert new.target_role_cap
+
+
+# ---- precedence, ignoring, excluding -------------------------------------------------------------
+
+
+def _h_inputs(operator_reject_age):
+    rejects = [*fresh_rejects(3), rej("r9", "Widget Program Lead", "Acme", age=operator_reject_age)]
+    return rejects, [adv("a1", 30)], [O("a1", "interview", 10)]
+
+
+def test_redating_can_let_an_interview_win_over_an_older_repost_reject():
+    new, old = both(*_h_inputs(20))
+    assert new.n == 3
+    assert new.delta == 0
+    assert old.n == 4
+    assert old.delta == -2
+
+
+def test_the_operators_later_reject_still_wins():
+    new, old = both(*_h_inputs(5))
+    assert new.n == old.n == 4
+
+
+def test_an_outcome_with_no_advance_is_ignored():
+    rejects = fresh_rejects(4)
+    advances = [adv("a1", 360)]
+    base = run(rejects, advances, [])
+    assert run(rejects, advances, [O("ghost", "interview", 0), O("ghost", "offer", 0)]) == base
+
+
+def test_exclude_job_id_drops_the_jobs_outcomes_too():
+    rejects, advances, outcomes, _ = case_a()
+    excluded = run(rejects, advances, outcomes, exclude="a1")
+    assert excluded == run(rejects, [], [])
+    assert excluded.role_a == 0
+
+
+def test_a_newer_plain_repost_does_not_hide_an_older_interview():
+    advances = [adv("a1", 5), adv("a2", 60)]
+    outcomes = [O("a2", "interview", 50)]
+    r = run(fresh_rejects(2), advances, outcomes)
+    assert r.role_a == pytest.approx(2.0 * 0.5 ** (5 / 180.0), abs=0.001)
+
+
+def test_same_time_advances_with_different_levels_are_deterministic():
+    advances = [adv("a1", 30), adv("a2", 30)]
+    outcomes = [O("a1", "interview", 30), O("a2", "offer", 30)]
+    first = run(fresh_rejects(2), advances, outcomes)
+    second = run(fresh_rejects(2), advances[::-1], outcomes[::-1])
+    assert first == second
+    assert first.role_a == pytest.approx(3.0 * 0.5 ** (30 / 180.0), abs=0.001)
+
+
+def test_equal_weights_with_different_levels_still_tie_break_the_same_way():
+    p = sl.LoopParams(w_interview=1.5)
+    advances = [adv("a1", 30), adv("a2", 30)]
+    outcomes = [O("a1", "interview", 30), O("a2", "employer_rejection", 30, True)]
+    first = run(fresh_rejects(2), advances, outcomes, params=p)
+    second = run(fresh_rejects(2), advances[::-1], outcomes[::-1], params=p)
+    assert first == second
+
+
+@pytest.mark.parametrize("case", ALL_CASES, ids=lambda c: c.__name__)
+def test_outcome_weights_never_lower_more_than_v1(case):
+    rejects, advances, outcomes, kw = case()
+    new, old = both(rejects, advances, outcomes, **kw)
+    assert new.delta >= old.delta
