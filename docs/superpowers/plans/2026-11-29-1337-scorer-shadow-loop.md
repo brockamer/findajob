@@ -1,22 +1,36 @@
 # Scorer learning loop, PR 1 (precursor fixes) and PR 2 (shadow loop): implementation plan (#1337)
 
-**Spec:** `docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md`. This plan builds §7.1 (PR 1) and §7.2 (PR 2). Implementers do not need to read the spec: every rule, constant and formula a task needs is written into that task.
+**Spec:** `docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md`, as revised in commit `1775b6f` (plain-language UI). This plan builds §7.1 (PR 1) and §7.2 (PR 2). Implementers do not need to read the spec: every rule, constant, formula and sentence of user-facing copy a task needs is written into that task.
 
 ## Goal + scope
 
 **What is built, and why.** Today the operator's reject reasons reach the scorer only as a prompt hint. No code acts on them, nothing records whether they changed a score, and nothing measures the effect.
 
-- **PR 1** fixes what a learning loop would read and write. Operator-set scores become distinguishable (`scored_by='operator'`). One shared score writer (`findajob.scoring.write_score`) replaces three that disagreed. Synthetic jobs stop leaking into `feedback_log` and `analyze_feedback`. Editing a reject reason now also updates `feedback_log`. The prompt-hint formatter splits into a pure `format_feedback_block`, which #1331's harness needs.
-- **PR 2** adds a deterministic code loop in **shadow**. At the end of each triage run it computes, for each eligible scored job, the score it *would* give (`would_score`) and stores that with its evidence. It never changes `relevance_score` or `interview_likelihood`.
+- **PR 1** fixes what a learning loop would read and write:
+  - operator-set scores become distinguishable (`scored_by='operator'`);
+  - one shared score writer (`findajob.scoring.write_score`) replaces three that disagreed;
+  - synthetic jobs stop leaking into `feedback_log` and `analyze_feedback`;
+  - editing a reject reason now also updates `feedback_log`;
+  - the prompt-hint formatter splits into a pure `format_feedback_block`, which #1331's harness needs.
+- **PR 2** adds a deterministic code loop in **shadow**. At the end of each triage run it computes, for each eligible scored job, the score it *would* give and stores that with its evidence. It never changes `relevance_score` or `interview_likelihood`.
+- **What the user sees in PR 2** is plain language only, and none of it shows how the loop computed anything:
+  - one weekly sentence in the Sunday feedback push;
+  - one sentence on a job's page, with a "Why?" list;
+  - a plain question per reason on the settings page.
 
 **Out of scope:**
-- Switch-on (spec §7.3; a future, unnumbered issue): an `on` value, writing `relevance_score`, recompute on web acts, board score markers, the Tier 1 floor decision.
-- Outcome evidence and `findajob.outcomes.job_outcomes` (#1338).
-- `calibration_bands` and its report (#1339).
-- The made-up evaluation harness and its arms (#1331).
-- The prompt hint's wording, `_feedback_clusters`, the prefilter, `filter_proposals` danger checks and `Kind.SCORE`. None of these change.
+- **Switch-on** (spec §7.3; a future, unnumbered issue): an `on` value, writing `relevance_score`, the "Ranked lower" tag, the one-tap "No, this one's fine" correction, recompute on web acts, the Tier 1 decision.
+- **Outcome evidence and `findajob.outcomes.job_outcomes`** (#1338).
+- **`calibration_bands` and its report** (#1339).
+- **The made-up evaluation harness and its arms** (#1331).
+- **Surfaces that do not change:** the board, the job rows, the filter-proposals panel and its copy, the daily-stats message, the prompt hint's wording, `_feedback_clusters`, the prefilter, the `filter_proposals` danger checks and `Kind.SCORE`.
 
-**Known limit of the shadow UI as specified.** `/materials/{fp}` returns 404 when a job has no prep folder. Every job that is still eligible (spec §3.6) has no folder: flagging for prep writes the stage audit row that ends eligibility, and synthetic rows are never eligible. So the materials section only ever shows **frozen** values, the would-score at the moment the operator acted. Task 18 builds §3.8 as written and tests it with a foldered row that carries frozen evidence. Task 17 records the limit in the spec. Live values for eligible rows show only as the counts (daily stats and the filter-proposals panel). The coordinator has said the user-facing parts will be rewritten, so Task 18 is isolated and last.
+**Known limit of the job-page sentence.**
+- `/materials/{fp}` returns 404 when a job has no prep folder.
+- Every job that is still eligible (spec §3.6) has no folder: flagging for prep writes the stage audit row that ends eligibility, and synthetic rows are never eligible.
+- So the job-page sentence only ever shows on rows that carry **frozen** evidence, saved at the moment the operator acted.
+- Live results reach the user only through the weekly sentence.
+- Task 18 builds the job-page sentence as specified and tests it with a foldered row that carries frozen evidence. Task 17 records the limit in the spec.
 
 **Two PRs, two branches.**
 
@@ -32,7 +46,7 @@
   - `uv run ruff check src/ scripts/ tests/` → `All checks passed!`
   - `uv run ruff format --check src/ scripts/ tests/` → no file would be reformatted
   - `uv run mypy src/findajob/` → `Success: no issues found`
-- **Test data is made up and cross-field.** Mix titles such as Grant Writer, Field Service Technician, Special Education Teacher, Data Analyst and Charge Nurse with made-up companies such as Riverbend Clinic, Copperline Utilities, Maple Grove Schools and Northwind Analytics. Never use a real employer, person or place.
+- **Made-up test data, mixed across fields.** Mix titles (Grant Writer, Field Service Technician, Special Education Teacher, Data Analyst, Charge Nurse) with invented companies (Riverbend Clinic, Copperline Utilities, Maple Grove Schools, Northwind Analytics). Never use a real employer, person or place.
 - **Commits.** Messages use Conventional Commits with `(#1337)`. When committing, append the attribution trailers your session requires. They are deliberately not written into this public file.
 - **`CompletionResult` needs `model`.** It now has a required `model` field (#1169), so any test that builds one must pass `model="openrouter:test/model"`.
 
@@ -61,22 +75,25 @@
     ```
   - `test_format_feedback_block_empty_is_blank`: `format_feedback_block({}) == ""`.
   - `test_format_feedback_block_truncates_after_six`: 8 unique titles under one reason. The line ends `, ... (+2 more)`, and each title is cut to 40 characters.
-  - `test_build_feedback_block_equals_format_of_clusters`: point `scoring.DB_PATH` at a `tests.conftest.init_test_db` database with two `feedback_log` rows (each with a matching `jobs` row). Assert `_build_feedback_block() == format_feedback_block(_feedback_clusters(conn))`.
-  - `test_build_feedback_block_logs_unavailable`: monkeypatch `findajob.audit.LOG_PATH` to a tmp file, and `scoring.DB_PATH` to a tmp path whose file has no tables (an empty file created by `sqlite3.connect`). Assert the function returns `""` and the log holds one event `feedback_block_unavailable` with an `error` field.
-- [ ] Run the tests. They fail with `AttributeError`/`ImportError`: there is no `format_feedback_block` yet.
-- [ ] Add `def format_feedback_block(clusters: dict[str, list[str]]) -> str:` holding the body that today follows `if not clusters:` in `_build_feedback_block`, moved byte for byte (an empty dict returns `""`).
+  - `test_build_feedback_block_equals_format_of_clusters`: point `scoring.DB_PATH` at a `tests.conftest.init_test_db` database with two `feedback_log` rows, each with a matching `jobs` row. Assert `_build_feedback_block() == format_feedback_block(_feedback_clusters(conn))`.
+  - `test_build_feedback_block_logs_unavailable`: monkeypatch `findajob.audit.LOG_PATH` to a tmp file, and `scoring.DB_PATH` to a tmp path whose file has no tables (an empty file created by `sqlite3.connect`). Assert the function returns `""` and the log holds one `feedback_block_unavailable` event with an `error` field.
+- [ ] Run the tests. They fail with `AttributeError` or `ImportError`: there is no `format_feedback_block` yet.
+- [ ] Add `def format_feedback_block(clusters: dict[str, list[str]]) -> str:`. Move into it, byte for byte, the body that today follows `if not clusters:` in `_build_feedback_block`. An empty dict returns `""`.
 - [ ] Reduce `_build_feedback_block` to: open, `_feedback_clusters(conn)`, close, `return format_feedback_block(clusters)`.
 - [ ] In its `except Exception as e:`, call `log_event("feedback_block_unavailable", error=f"{type(e).__name__}: {e}")` before `return ""`.
 - [ ] Update the `score_job` docstring's `feedback_block` line to name `format_feedback_block`.
 - [ ] Do not touch `_feedback_clusters`, the prompt text or `score_job`.
 
-Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a checkout has no usable `data/pipeline.db`, importing that script now writes one `feedback_block_unavailable` line to the event log. This is expected; do not move the call.
+Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a checkout has no usable `data/pipeline.db`, importing the script now writes one `feedback_block_unavailable` line to the event log. This is expected; do not move the call.
 
 **Verification**
 - `uv run pytest tests/test_scoring.py tests/test_feedback_clusters.py tests/test_triage_import_safety.py -q -n 2` → all pass.
 - Gates clean.
 
-**Commit:** `refactor(scorer): split format_feedback_block out of the hint builder (#1337)`. Body: the pure formatter gives #1331 a database-free seam. Its output is pinned byte for byte. A read failure now logs `feedback_block_unavailable` and still returns an empty block.
+**Commit:** `refactor(scorer): split format_feedback_block out of the hint builder (#1337)`. Body:
+- The pure formatter gives #1331 a seam that needs no database.
+- Its output is pinned byte for byte.
+- A read failure now logs `feedback_block_unavailable` and still returns an empty block.
 
 ## Task 2: `handle_rejection` reads `synthetic` from its own row
 
@@ -86,23 +103,33 @@ Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a
 
 **Steps**
 - [ ] Write the tests first:
-  - `tests/test_board_actions.py`, class `TestReject`: `test_synthetic_reject_writes_no_feedback_log`. Use the `client` fixture. Insert a row with `_insert_job(conn, fingerprint="fp_spec_teacher", stage="scored", title="[SPEC] Special Education Teacher", company="Maple Grove Schools")`, then `UPDATE jobs SET synthetic=1, source='web_speculative'`. Post `/board/jobs/fp_spec_teacher/reject` with `{"reason": "Skills Mismatch"}`. Assert 200, `_fetch_stage(...) == "rejected"` and `_fetch_feedback(client, "fp_spec_teacher") == []`.
-  - `tests/test_actions.py`: `test_handle_rejection_reads_synthetic_from_db_row`. Use the `db` fixture. Insert a job with `insert_job(...)` and set `synthetic=1`. Call `actions.handle_rejection(db, row_without_synthetic, "Skills Mismatch")`, where `row_without_synthetic = db.execute("SELECT id, title, company, stage, relevance_score FROM jobs WHERE id=?", ...)`. Assert no `feedback_log` row.
+  - **`tests/test_board_actions.py`, class `TestReject`:** `test_synthetic_reject_writes_no_feedback_log`.
+    - Use the `client` fixture.
+    - Insert `_insert_job(conn, fingerprint="fp_spec_teacher", stage="scored", title="[SPEC] Special Education Teacher", company="Maple Grove Schools")`, then run `UPDATE jobs SET synthetic=1, source='web_speculative'`.
+    - Post `/board/jobs/fp_spec_teacher/reject` with `{"reason": "Skills Mismatch"}`.
+    - Assert 200, `_fetch_stage(...) == "rejected"` and `_fetch_feedback(client, "fp_spec_teacher") == []`.
+  - **`tests/test_actions.py`:** `test_handle_rejection_reads_synthetic_from_db_row`.
+    - Use the `db` fixture. Insert a job with `insert_job(...)` and set `synthetic=1`.
+    - Call `actions.handle_rejection(db, row_without_synthetic, "Skills Mismatch")`, where `row_without_synthetic = db.execute("SELECT id, title, company, stage, relevance_score FROM jobs WHERE id=?", ...)`.
+    - Assert no `feedback_log` row is written.
 - [ ] Run. Both fail: a `feedback_log` row is written, because the caller's row lacks `synthetic` and `is_synthetic_job` returns `False`.
-- [ ] In `handle_rejection`, extend the existing `SELECT raw_jd_text, prep_folder_path FROM jobs WHERE id=?` to `SELECT raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE id=?`. Guard with `if not (jd is not None and is_synthetic_job(jd)):` so the check runs on the row the helper fetched, not on the caller's `job`.
+- [ ] In `handle_rejection`, extend the existing `SELECT raw_jd_text, prep_folder_path FROM jobs WHERE id=?` to `SELECT raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE id=?`.
+- [ ] Guard the insert with `if not (jd is not None and is_synthetic_job(jd)):`, so the check runs on the helper's own row, not on the caller's `job`.
 - [ ] Leave the callers' SELECTs (`board_actions._fetch_rejection_job`, `materials.reject_from_materials`) unchanged.
 
 **Verification**
 - `uv run pytest tests/test_actions.py tests/test_board_actions.py -q -n 2 -k "reject or Reject or synthetic"` → all pass, including the existing `test_handle_rejection_skips_feedback_log_for_synthetic`.
 - Gates clean.
 
-**Commit:** `fix(board): synthetic rejects never write feedback_log on the web path (#1337)`. Body: both web callers select the row without `synthetic`, and `is_synthetic_job` read a missing key as `False`. The helper now reads the flag from its own row.
+**Commit:** `fix(board): synthetic rejects never write feedback_log on the web path (#1337)`. Body:
+- Both web callers select the row without `synthetic`, and `is_synthetic_job` read the missing key as `False`.
+- The helper now reads the flag from its own row.
 
 ## Task 3: `analyze_feedback` reads `feedback_log` INNER JOINed to non-synthetic jobs
 
 **Files**
 - Modify `src/findajob/analyze_feedback.py`: the three `feedback_log` queries in `analyze`.
-- Modify tests whose `feedback_log` seeds have no `jobs` row, since the INNER JOIN drops them:
+- Modify every test that seeds `feedback_log` rows with no `jobs` row; the INNER JOIN drops them:
   - `tests/test_analyze_feedback.py`
   - `tests/test_filter_proposals_generate.py`
   - `tests/test_filter_proposals_target_role_guard.py`
@@ -111,60 +138,73 @@ Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a
 **Steps**
 - [ ] Write the tests first, in `tests/test_analyze_feedback.py`:
   - `test_analyze_excludes_synthetic_feedback`: two feedback rows with matching `jobs` rows, one with `synthetic=1`, both at score 9. Assert `total_feedback == 1` and `false_positives == 1`.
-  - `test_analyze_excludes_orphan_feedback`: a feedback row with no `jobs` row. Assert `total_feedback == 0`.
-- [ ] Update the existing seeds:
-  - `tests/test_analyze_feedback.py`:
-    - add `synthetic INTEGER NOT NULL DEFAULT 0` to both hand-rolled `jobs` DDLs (the `conn` fixture and `test_main_notify_calls_ntfy_send_with_feedback_review_kind`);
-    - add a `_seed_feedback(conn, job_id, title, company, score, reason, *, synthetic=0)` helper that inserts the `jobs` row (`stage='rejected'`, same score) and the `feedback_log` row;
-    - use it everywhere a test inserts `feedback_log` (`test_analyze_with_rejections_returns_documented_shape`, `test_format_report_renders_without_error`, `test_section3_keywords_come_from_loader_not_hardcoded`, `test_section6_fp_word_freq_not_field_locked`, and the `main` test's script).
-  - `_seed_rejection` in both filter-proposal test files: also `INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) VALUES (?, ?, 'https://example.test/x', ?, 'Acme', 'test', 'rejected', ?)`, using `id=f"id-{title}"` and `fingerprint=f"fp-{title}"`.
-  - `tests/test_feedback_review_generates_proposals.py`: insert the matching `jobs` row (id `t`) in its loop.
+  - `test_analyze_excludes_orphan_feedback`: one feedback row with no `jobs` row. Assert `total_feedback == 0`.
+- [ ] Update the existing seeds in `tests/test_analyze_feedback.py`:
+  - Add `synthetic INTEGER NOT NULL DEFAULT 0` to both hand-rolled `jobs` DDLs: the `conn` fixture and `test_main_notify_calls_ntfy_send_with_feedback_review_kind`.
+  - Add a `_seed_feedback(conn, job_id, title, company, score, reason, *, synthetic=0)` helper. It inserts the `jobs` row (`stage='rejected'`, same score) and the `feedback_log` row.
+  - Use the helper everywhere a test inserts into `feedback_log`:
+    - `test_analyze_with_rejections_returns_documented_shape`
+    - `test_format_report_renders_without_error`
+    - `test_section3_keywords_come_from_loader_not_hardcoded`
+    - `test_section6_fp_word_freq_not_field_locked`
+    - the `main` test's script
+- [ ] Update the other seeds:
+  - **`_seed_rejection` in both filter-proposal test files.** Also run `INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) VALUES (?, ?, 'https://example.test/x', ?, 'Acme', 'test', 'rejected', ?)` with `id=f"id-{title}"` and `fingerprint=f"fp-{title}"`.
+  - **`tests/test_feedback_review_generates_proposals.py`.** Insert the matching `jobs` row (id `t`) inside its loop.
 - [ ] Run. The new tests fail: synthetic and orphan rows are counted.
 - [ ] Change `analyze`:
-  - **1. Breakdown:** `SELECT f.reject_reason AS reject_reason, COUNT(*) AS n FROM feedback_log f JOIN jobs j ON j.id = f.job_id WHERE j.synthetic = 0 GROUP BY f.reject_reason ORDER BY n DESC`.
-  - **2. False positives:** `LEFT JOIN` becomes `JOIN`, and add `AND j.synthetic = 0`.
+  - **Rejection breakdown:** `SELECT f.reject_reason AS reject_reason, COUNT(*) AS n FROM feedback_log f JOIN jobs j ON j.id = f.job_id WHERE j.synthetic = 0 GROUP BY f.reject_reason ORDER BY n DESC`.
+  - **False positives:** change `LEFT JOIN` to `JOIN` and add `AND j.synthetic = 0`.
   - **Score distribution:** `SELECT f.relevance_score AS relevance_score, COUNT(*) AS n FROM feedback_log f JOIN jobs j ON j.id = f.job_id WHERE j.synthetic = 0 AND f.relevance_score IS NOT NULL GROUP BY f.relevance_score ORDER BY f.relevance_score DESC`.
-- [ ] Do not change the `jobs`-only queries.
+- [ ] Leave the queries that read only `jobs` unchanged.
 
 **Verification**
 - `uv run pytest tests/test_analyze_feedback.py tests/test_filter_proposals_generate.py tests/test_filter_proposals_target_role_guard.py tests/test_feedback_review_generates_proposals.py tests/test_routes_filter_proposals.py -q -n 2` → all pass.
 - Gates clean.
 
-**Commit:** `fix(feedback): analyze_feedback ignores synthetic and orphan feedback rows (#1337)`. Body: filter-proposal mining read `feedback_log` with no synthetic filter. It now INNER JOINs `jobs` with `synthetic=0`, so an orphan row fails closed.
+**Commit:** `fix(feedback): analyze_feedback ignores synthetic and orphan feedback rows (#1337)`
 
 ## Task 4: `findajob.actions.change_reject_reason` keeps `feedback_log` in step
 
 **Files**
-- Modify `src/findajob/actions.py`: new helper.
+- Modify `src/findajob/actions.py`: a new helper.
 - Modify `src/findajob/web/routes/board_actions.py`: the `change_reject_reason` route.
 - Modify `tests/test_actions.py` and `tests/test_board_actions.py` (`TestChangeRejectReason`).
 
 **Steps**
 - [ ] Write the tests first:
-  - `TestChangeRejectReason.test_feedback_log_follows_reason_edit`: `_seed_user_rejected_job(client, "fp_user_rej")` seeds feedback reason `Wrong domain`. Post `change-reject-reason` with `Skills Mismatch`. Assert `_fetch_feedback(client, "fp_user_rej") == [("Skills Mismatch", "Senior Ops")]`.
-  - `TestChangeRejectReason.test_reason_edit_without_feedback_row_succeeds`: `with_feedback=False`. Expect 200; `jobs.reject_reason` is updated.
-  - `tests/test_actions.py`, `TestChangeRejectReasonHelper`:
-    - jobs, feedback_log and audit (`changed_by='user'`) are written in one commit;
-    - it returns `True` on change and `False` when the reason is unchanged, writing no audit row.
+  - `TestChangeRejectReason.test_feedback_log_follows_reason_edit`: `_seed_user_rejected_job(client, "fp_user_rej")` seeds the feedback reason `Wrong domain`. Post `change-reject-reason` with `Skills Mismatch`. Assert `_fetch_feedback(client, "fp_user_rej") == [("Skills Mismatch", "Senior Ops")]`.
+  - `TestChangeRejectReason.test_reason_edit_without_feedback_row_succeeds`: with `with_feedback=False`. Expect 200 and an updated `jobs.reject_reason`.
+  - `tests/test_actions.py::TestChangeRejectReasonHelper`:
+    - one commit writes `jobs`, `feedback_log` and an audit row (`changed_by='user'`);
+    - the helper returns `True` on change, and `False` with no audit row when the reason is unchanged.
 - [ ] Run. They fail: the route never touches `feedback_log`, and `actions.change_reject_reason` does not exist.
-- [ ] Add the helper to `actions.py`:
+- [ ] Add the helper:
   ```python
   def change_reject_reason(conn: sqlite3.Connection, job: Any, new_reason: str, *, changed_by: str = "user") -> bool:
   ```
-  It reads `old = job["reject_reason"] or ""` and returns `False` when `new_reason == old`. Otherwise it runs:
-  - `UPDATE jobs SET reject_reason=?, updated_at=datetime('now') WHERE id=?`
-  - `UPDATE feedback_log SET reject_reason=? WHERE job_id=?`
-  - `write_audit(conn, job["id"], "reject_reason", old, new_reason, changed_by=changed_by, commit=False)`
-  - `conn.commit()`, then `return True`.
-- [ ] Route. The route function is already named `change_reject_reason`, so import the helper **with an alias** to avoid shadowing: add `change_reject_reason as change_reject_reason_action,` to the `from findajob.actions import (...)` list. The route keeps its 404, 409 and blank-to-`Other` rules, then calls `change_reject_reason_action(db, row, new_reason)` in place of the inline UPDATE, `write_audit` and commit.
-- [ ] Update the route docstring: it no longer says "no feedback_log touch".
-- [ ] Leave `change_not_selected_reason` alone (it has no `feedback_log`).
+  - It reads `old = job["reject_reason"] or ""`.
+  - It returns `False` when `new_reason == old`.
+  - Otherwise it runs, in order:
+    - `UPDATE jobs SET reject_reason=?, updated_at=datetime('now') WHERE id=?`
+    - `UPDATE feedback_log SET reject_reason=? WHERE job_id=?`
+    - `write_audit(conn, job["id"], "reject_reason", old, new_reason, changed_by=changed_by, commit=False)`
+    - `conn.commit()`
+    - `return True`
+- [ ] Change the route:
+  - The route function is already named `change_reject_reason`, so import the helper **under an alias** to avoid shadowing: add `change_reject_reason as change_reject_reason_action,` to the `from findajob.actions import (...)` list.
+  - The route keeps its 404, its 409 and its blank-becomes-`Other` rule, then calls `change_reject_reason_action(db, row, new_reason)`. This replaces the inline UPDATE, `write_audit` and commit.
+  - Update the route docstring: it no longer says "no feedback_log touch".
+- [ ] Leave `change_not_selected_reason` alone; it has no `feedback_log` row to update.
 
 **Verification**
-- `uv run pytest tests/test_board_actions.py tests/test_actions.py -q -n 2 -k "ChangeRejectReason or change_reject"` → all pass, including the existing idempotency and `changed_by` tests.
+- `uv run pytest tests/test_board_actions.py tests/test_actions.py -q -n 2 -k "ChangeRejectReason or change_reject"` → all pass.
 - Gates clean.
 
-**Commit:** `fix(board): editing a reject reason updates feedback_log too (#1337)`. Body: the inline route updated only `jobs.reject_reason`, so the scorer hint kept the old reason. The edit is now an actions helper that writes both tables and the audit row in one transaction. Rows that are already stale are not backfilled.
+**Commit:** `fix(board): editing a reject reason updates feedback_log too (#1337)`. Body:
+- The inline route updated only `jobs.reject_reason`, so the scorer hint kept seeing the old reason.
+- The edit is now an actions helper that writes both tables and the audit row in one transaction.
+- Rows already stale get no backfill.
 
 ## Task 5: Operator-set scores carry `scored_by='operator'`
 
@@ -174,89 +214,98 @@ Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a
 - Modify `tests/test_ingest.py` (schema only).
 
 **Steps**
-- [ ] Add `scored_by TEXT DEFAULT ''` to the hand-rolled `jobs` DDL in `tests/test_actions_resurface.py` (`SCHEMA`), `tests/test_ingest.py` and `tests/test_web_ingest.py` (`SCHEMA`). Without it, these tests break with `no such column: scored_by`.
+- [ ] Add `scored_by TEXT DEFAULT ''` to the hand-rolled `jobs` DDL in three files: `tests/test_actions_resurface.py` (`SCHEMA`), `tests/test_ingest.py` and `tests/test_web_ingest.py` (`SCHEMA`). Without it they fail with `no such column: scored_by`.
 - [ ] Write the tests first:
-  - `TestPromote.test_promote_sets_scored_by_operator` (route `/board/jobs/fp_manual/promote`).
-  - `TestUnReject.test_un_reject_sets_scored_by_operator` (route, via `_seed_user_rejected_job`).
-  - `tests/test_actions_resurface.py`:
-    - `TestReactivateFromIngest.test_sets_scored_by_operator`;
-    - `TestRefreshActiveJob.test_sets_scored_by_operator_even_without_score_change`: score 9, stage `scored`, starting `scored_by='llm'`; afterwards it is `'operator'`.
-  - `tests/test_web_ingest.py`: `test_duplicate_low_scored_marks_operator` (route `/ingest/manual`, existing `_insert_existing_job(stage="scored", score=3)`).
-- [ ] Run. They fail: `scored_by` stays `''` or `'llm'`.
+  - **Routes:**
+    - `TestPromote.test_promote_sets_scored_by_operator`, through `/board/jobs/fp_manual/promote`.
+    - `TestUnReject.test_un_reject_sets_scored_by_operator`, through `_seed_user_rejected_job`.
+  - **Helpers, in `tests/test_actions_resurface.py`:**
+    - `TestReactivateFromIngest.test_sets_scored_by_operator`.
+    - `TestRefreshActiveJob.test_sets_scored_by_operator_even_without_score_change`: score 9, stage `scored`, starting `scored_by='llm'`. Afterwards it is `'operator'`.
+  - **Ingest route, in `tests/test_web_ingest.py`:** `test_duplicate_low_scored_marks_operator`, through `/ingest/manual` with `_insert_existing_job(stage="scored", score=3)`.
+- [ ] Run. They fail.
 - [ ] Implement:
   - `promote_to_scored`: add `scored_by='operator'` to its UPDATE.
   - `un_reject_job` and `reactivate_from_ingest`: append `"scored_by='operator'"` to `set_parts`.
-  - `refresh_active_job`: append `"scored_by='operator'"` to `set_parts` **unconditionally**, on every call, not only when the score rises.
-- [ ] Add a docstring sentence to each: the operator's act makes the score operator-set, so `rescore_all` and the shadow loop leave the row alone.
+  - `refresh_active_job`: append `"scored_by='operator'"` to `set_parts` **unconditionally**, on every call.
+  - Add a docstring sentence to each: the operator's act makes the score operator-set, so `rescore_all` and the shadow loop leave the row alone.
 
 **Verification**
 - `uv run pytest tests/test_actions.py tests/test_actions_resurface.py tests/test_board_actions.py tests/test_ingest.py tests/test_web_ingest.py -q -n 2` → all pass.
 - Gates clean.
 
-**Commit:** `fix(board): promote, un-reject, reactivate and refresh mark the score operator-set (#1337)`. Body: these paths set a score but left `scored_by='llm'`, so later re-scoring treated an operator decision as model output.
+**Commit:** `fix(board): promote, un-reject, reactivate and refresh mark the score operator-set (#1337)`
 
-## Task 6: One shared score writer, `findajob.scoring.write_score`, used by the orchestrator and `rescore_all`
+## Task 6: One shared score writer, `findajob.scoring.write_score`, for the orchestrator and `rescore_all`
 
 **Files**
-- Modify `src/findajob/scoring.py`: new `write_score`.
+- Modify `src/findajob/scoring.py`: a new `write_score`.
 - Modify `src/findajob/triage/orchestrator.py`: the Phase 2 scoring UPDATE.
 - Modify `scripts/rescore_all.py`: its scoring UPDATE.
 - Modify `tests/test_scoring.py` and `tests/test_triage_persists_phase1_columns.py`.
 
 **Steps**
-- [ ] Write the tests first, in `tests/test_scoring.py` (a `init_test_db` database, one `enriched` job):
-  - `test_write_score_llm_row`: `scored` has `score_status='scored'`, `scored_by='llm'`, `company_tier='tier_1'`. Assert it returns `"scored"` and the row has `stage='scored'`, `status='active'`, the score fields, `scored_by='llm'` and `company_tier='tier_1'`; `stage_updated` and `updated_at` are set.
-  - `test_write_score_manual_review_row`: returns `"manual_review"`, with `status='manual_review'` and `relevance_score` NULL.
-  - `test_write_score_does_not_commit`: after the call, `conn.rollback()` leaves the row unchanged.
+- [ ] Write the tests first, in `tests/test_scoring.py`, on an `init_test_db` database with one `enriched` job:
+  - `test_write_score_llm_row`: calls `write_score` with `score_status='scored'`, `scored_by='llm'`, `company_tier='tier_1'`.
+    - It returns `"scored"`.
+    - The row has `stage='scored'`, `status='active'`, the score fields, `scored_by` and `company_tier`.
+    - `stage_updated` and `updated_at` are set.
+  - `test_write_score_manual_review_row`: it returns `"manual_review"`, with `status='manual_review'` and `relevance_score` NULL.
+  - `test_write_score_does_not_commit`: after `conn.rollback()` the row is unchanged.
   - `test_write_score_writes_no_audit`: the `audit_log` count is unchanged.
-- [ ] Rewrite `tests/test_triage_persists_phase1_columns.py`. It greps the orchestrator source for the UPDATE text, which is moving. The new version:
-  - asserts `"write_score(" in` the orchestrator source;
-  - asserts that `inspect.getsource(findajob.scoring.write_score)` contains `scored_by=?` and `company_tier=?`.
-- [ ] Run. They fail: `write_score` does not exist.
+- [ ] Rewrite `tests/test_triage_persists_phase1_columns.py`. Today it greps the orchestrator source for the UPDATE text, which moves out of the orchestrator. The new version asserts:
+  - `"write_score("` is in the orchestrator source;
+  - `inspect.getsource(findajob.scoring.write_score)` contains `scored_by=?` and `company_tier=?`.
+- [ ] Run. They fail.
 - [ ] Implement:
   ```python
   def write_score(conn: sqlite3.Connection, job_id: str, scored: Mapping[str, object], *, now: str | None = None) -> str:
   ```
-  - **Owns only the UPDATE.** It must not commit, write `audit_log` or call `log_call`.
-  - **Derives** `stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"` and `status = "manual_review" if stage == "manual_review" else "active"`, with `now = now or datetime.now(UTC).isoformat()`.
-  - **Runs** the UPDATE the orchestrator runs today: `relevance_score, interview_likelihood, strengths_alignment, industry_sector, comp_estimate, ai_notes, score_status, score_flag_reason, remote_status, scored_by, company_tier, stage, stage_updated, status, updated_at`, with the same `.get` defaults (`""`, `"manual_review"`, `"Unknown"`, `"unknown"`).
-  - **Returns** `stage`, so callers can write their own audit row.
-  - Import `Mapping` from `collections.abc`, and `UTC, datetime` from `datetime`.
-- [ ] Orchestrator, Phase 2 loop: replace the `now`/`stage`/`status` lines and the `conn.execute("""UPDATE jobs SET ...` call with `stage = write_score(conn, job_id, scored)`. Keep the following `conn.commit()`, `write_audit(conn, job_id, "stage", "enriched", stage)`, the `log_call` block and `print` unchanged. Add `write_score` to the `from findajob.scoring import ...` line.
-- [ ] `rescore_all.main`: replace its `now`/`new_stage`/`new_status`/UPDATE with `new_stage = write_score(conn, job_id, scored)`. Keep its `conn.commit()`, `if old_stage != new_stage: write_audit(...)`, `log_call` and counters.
-- [ ] Do **not** touch `src/findajob/triage/null_score_retry.py` here (Task 9).
+  - It owns only the UPDATE. It never commits, never writes `audit_log` and never calls `log_call`.
+  - `stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"`.
+  - `status = "manual_review" if stage == "manual_review" else "active"`.
+  - `now = now or datetime.now(UTC).isoformat()`.
+  - The UPDATE sets today's orchestrator columns: `relevance_score, interview_likelihood, strengths_alignment, industry_sector, comp_estimate, ai_notes, score_status, score_flag_reason, remote_status, scored_by, company_tier, stage, stage_updated, status, updated_at`. Keep the same `.get` defaults as today (`""`, `"manual_review"`, `"Unknown"`, `"unknown"`).
+  - It returns `stage`.
+- [ ] In the orchestrator's Phase 2 loop, replace the `now`, `stage` and `status` lines and the UPDATE `conn.execute` with `stage = write_score(conn, job_id, scored)`.
+  - Keep the `conn.commit()`, the `write_audit(conn, job_id, "stage", "enriched", stage)`, the `log_call` block and the `print`.
+  - Add `write_score` to the `from findajob.scoring import ...` line.
+- [ ] In `rescore_all.main`, do the same: `new_stage = write_score(conn, job_id, scored)`. Keep the commit, the conditional `write_audit`, `log_call` and the counters.
+- [ ] Do **not** touch `src/findajob/triage/null_score_retry.py` here; that is Task 9.
 
 **Verification**
 - `uv run pytest tests/test_scoring.py tests/test_triage_persists_phase1_columns.py tests/test_rescore_all_writes.py tests/test_rescore_all_cost_logging.py tests/test_triage_prefilter_cost_logging.py tests/test_triage_import_safety.py -q -n 2` → all pass.
 - Gates clean.
 
-**Commit:** `refactor(scorer): one write_score for every scorer result (#1337)`. Body: the orchestrator and `rescore_all` each carried a copy of the score UPDATE. `write_score` owns only the UPDATE and returns the stage. Callers keep their commit, audit and cost lines.
+**Commit:** `refactor(scorer): one write_score for every scorer result (#1337)`
 
 ## Task 7: `rescore_all` skips operator rows; `backfill_scored_by` leaves them alone
 
 **Files**
-- Modify `scripts/rescore_all.py`: argparse and the row query.
-- Modify `scripts/backfill_scored_by.py`: `main`.
+- Modify `scripts/rescore_all.py` and `scripts/backfill_scored_by.py`.
 - Modify `tests/test_rescore_all_writes.py` and `tests/test_backfill_phase1.py`.
 
 **Steps**
 - [ ] Write the tests first:
-  - `tests/test_rescore_all_writes.py`:
-    - `test_rescore_skips_operator_rows`: seed an `operator` row (score 8) and an `llm` row. `score_job` is patched to return score 2. Assert the operator row keeps 8 and the llm row becomes 2.
-    - `test_rescore_include_operator_rescores_them`: with `sys.argv = ["rescore_all.py", "--include-operator"]`, both rows become 2.
-  - `tests/test_backfill_phase1.py`: extend `seeded_db` with row `j4` (`scored_by='operator'`, made-up title "Charge Nurse", company "Riverbend Clinic"). `test_backfill_scored_by` asserts `rows["j4"] == "operator"`.
-- [ ] Run. They fail: the operator row is rescored and overwritten.
-- [ ] `rescore_all`:
-  - add `parser.add_argument("--include-operator", action="store_true", help="Also rescore jobs whose score the operator set (scored_by='operator')")`;
-  - append `" AND COALESCE(scored_by, '') != 'operator'"` to `query` unless `args.include_operator`;
-  - add `--include-operator` to the module docstring's usage lines.
-- [ ] `backfill_scored_by.main`: change the SELECT to `SELECT id, score_flag_reason, ai_notes FROM jobs WHERE COALESCE(scored_by, '') != 'operator'`. Add a docstring line saying so.
+  - `test_rescore_skips_operator_rows`: seed an `operator` row at score 8 and an `llm` row, with `score_job` patched to return 2. The operator row stays at 8; the llm row becomes 2.
+  - `test_rescore_include_operator_rescores_them`: with `sys.argv = ["rescore_all.py", "--include-operator"]`, both rows become 2.
+  - In `tests/test_backfill_phase1.py`:
+    - add a `j4` row to `seeded_db` with `scored_by='operator'`, title "Charge Nurse" and company "Riverbend Clinic";
+    - extend `test_backfill_scored_by` to assert `rows["j4"] == "operator"`.
+- [ ] Run. They fail.
+- [ ] Change `rescore_all`:
+  - Add `parser.add_argument("--include-operator", action="store_true", help="Also rescore jobs whose score the operator set (scored_by='operator')")`.
+  - Unless `args.include_operator`, append `" AND COALESCE(scored_by, '') != 'operator'"` to the query.
+  - Add the flag to the module docstring's usage lines.
+- [ ] Change `backfill_scored_by.main`:
+  - Use `SELECT id, score_flag_reason, ai_notes FROM jobs WHERE COALESCE(scored_by, '') != 'operator'`.
+  - Add a docstring line saying so.
 
 **Verification**
 - `uv run pytest tests/test_rescore_all_writes.py tests/test_rescore_all_cost_logging.py tests/test_backfill_phase1.py -q -n 2` → all pass.
 - Gates clean.
 
-**Commit:** `fix(scripts): rescore_all and backfill_scored_by keep operator-set scores (#1337)`. Body: a manual rescore overwrote scores the operator set. It now skips them unless `--include-operator`; a deliberate behaviour change to a manual script.
+**Commit:** `fix(scripts): rescore_all and backfill_scored_by keep operator-set scores (#1337)`
 
 ## Task 8: PR 1 documentation
 
@@ -266,21 +315,23 @@ Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a
 
 **Steps**
 - [ ] `docs/architecture/board-lifecycle.md`:
-  - The Routes row "Change reject reason" says it calls `findajob.actions.change_reject_reason`, which also updates `feedback_log.reject_reason`.
-  - § Reject reasons gains a sentence: promote, un-reject, reactivate-from-ingest and refresh (every call) set `scored_by='operator'`.
-- [ ] `docs/architecture.md`, Data Model `scored_by` line: `-- scorer provenance: llm | prefilter_* | operator (score set by an operator act)`.
+  - The "Change reject reason" row in Routes now names `findajob.actions.change_reject_reason`, which also updates `feedback_log.reject_reason`.
+  - § Reject reasons: promote, un-reject, reactivate-from-ingest and refresh (on every call) set `scored_by='operator'`.
+- [ ] `docs/architecture.md`, the `scored_by` line in Data Model: `-- scorer provenance: llm | prefilter_* | operator (score set by an operator act)`.
 - [ ] `docs/architecture/scripts.md`:
-  - `### rescore_all.py`: add `--include-operator` to the flags and explain the skip. Scores the operator set before this release still carry `llm` and are not protected.
-  - Add a `### backfill_scored_by.py` section: run manually, heuristic classification, leaves `operator` rows alone.
-- [ ] `AGENTS.md` § Synthetic Jobs Convention: in the enforcement list, say that `handle_rejection` reads `synthetic` from its own database row and `analyze_feedback` reads `feedback_log` INNER JOINed to non-synthetic jobs.
-- [ ] `CHANGELOG.md` `## [Unreleased]` → `### Fixed`: one bullet `**Reject-reason edits, synthetic jobs and operator-set scores now reach the scorer correctly** (#1337).` covering:
-  - "editing a reject reason now updates what the scorer sees". **Use this exact phrase.** Then: the prompt hint's inputs follow the edit, an edited reject can move between hint buckets so later scores can change, and rows already stale are not backfilled.
-  - Synthetic rejects from the board and materials pages no longer write `feedback_log`, and filter-proposal mining ignores synthetic and orphan rows.
-  - Promote, un-reject, reactivate and refresh mark the score operator-set. `scripts/rescore_all.py` now skips those rows unless `--include-operator` (a behaviour change). `scripts/backfill_scored_by.py` leaves them alone.
+  - § `rescore_all.py`: document `--include-operator` and the skip. Scores the operator set before this release still carry `llm` and are not protected.
+  - Add a § `backfill_scored_by.py` section: it is run manually, classifies heuristically, and leaves `operator` rows alone.
+- [ ] `AGENTS.md` § Synthetic Jobs Convention: the enforcement list says `handle_rejection` reads `synthetic` from its own database row, and `analyze_feedback` reads `feedback_log` INNER JOINed to non-synthetic jobs.
+- [ ] `CHANGELOG.md`, under `## [Unreleased]` → `### Fixed`, one bullet titled `**Reject-reason edits, synthetic jobs and operator-set scores now reach the scorer correctly** (#1337)`. It covers:
+  - the exact phrase **"editing a reject reason now updates what the scorer sees"**. Then: an edited reject can move between hint buckets, so later scores can change; rows already stale get no backfill.
+  - Synthetic rejects no longer write `feedback_log`, and filter-proposal mining ignores synthetic and orphan rows.
+  - Promote, un-reject, reactivate and refresh mark the score operator-set.
+  - `scripts/rescore_all.py` skips those rows unless `--include-operator` is given. This is a behaviour change.
+  - `scripts/backfill_scored_by.py` leaves those rows alone.
   - "No migration is required: no schema, config, crontab, mount or compose change."
-- [ ] Spec: append `## Decisions made during implementation` with:
-  - (a) `write_score(conn, job_id, scored, *, now=None) -> str` returns the stage;
-  - (b) the helper is `change_reject_reason(conn, job, new_reason, *, changed_by="user") -> bool`, imported into the route as `change_reject_reason_action`.
+- [ ] Spec: append `## Decisions made during implementation`:
+  - (a) `write_score(conn, job_id, scored, *, now=None) -> str` returns the stage.
+  - (b) The helper is `change_reject_reason(conn, job, new_reason, *, changed_by="user") -> bool`, imported into the route as `change_reject_reason_action`.
 
 **Verification**
 - `uv run pytest tests/test_web_docs.py -q -n 2` → all pass.
@@ -290,7 +341,11 @@ Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a
 
 ## Task 9: `null_score_retry` uses `write_score` (last in PR 1; coordination constraint)
 
-> **Rebase onto main first**, then re-read `src/findajob/triage/null_score_retry.py` and `tests/test_triage_null_retry.py` in full. Another PR (#1169) has changed both and has merged. The function now has `scored, latency_ms, completion = score_job(` and a guarded `try: log_call(...); conn.commit()` / `except Exception as e:` block. **Replace only the score-writing UPDATE.** Never touch the `score_job` call, the cost `try/except` block, `conn.commit()`, `write_audit` or `rescored += 1`.
+> **Rebase onto main first**, then re-read `src/findajob/triage/null_score_retry.py` and `tests/test_triage_null_retry.py` in full. Another PR (#1169) changed both and has merged. The function now:
+> - unpacks `scored, latency_ms, completion = score_job(`;
+> - has a guarded `try: log_call(...); conn.commit()` / `except Exception as e:` cost block just before the `now = datetime.now(UTC)` score-writing section.
+>
+> **Replace only the score-writing UPDATE.** Never touch the `score_job` call, the cost `try/except`, `conn.commit()`, `write_audit` or `rescored += 1`.
 
 **Files**
 - Modify `src/findajob/triage/null_score_retry.py`.
@@ -298,13 +353,17 @@ Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a
 - Modify `CHANGELOG.md`.
 
 **Steps**
-- [ ] `git fetch && git rebase origin/main`, then re-read both files.
-- [ ] In `tests/test_triage_null_retry.py` `MINIMAL_SCHEMA`, add `scored_by TEXT DEFAULT ''` and `company_tier TEXT DEFAULT 'unknown'` to the `jobs` table. Place them after the `remote_status` column line.
-- [ ] Write the test first: `test_retry_writes_tier_scored_by_and_status`. Patch `score_job` to return `{**GOOD_SCORE, "scored_by": "llm", "company_tier": "tier_1"}`. Assert the row has `scored_by='llm'`, `company_tier='tier_1'` and `status='active'`.
-- [ ] Run. It fails: the retry UPDATE writes none of the three.
-- [ ] Replace the block from `now = datetime.now(UTC).isoformat()` through the end of the `conn.execute("""UPDATE jobs SET ...""", (...))` call with `stage = write_score(conn, job_id, scored)`. The following `conn.commit()` and `write_audit(conn, job_id, "stage", "manual_review", stage)` stay.
-- [ ] Add `write_score` to `from findajob.scoring import score_job`. Remove `datetime`/`UTC` only if nothing else in the module still uses them; `cutoff` does use them, so keep them.
-- [ ] Add to the Task 8 CHANGELOG bullet: a null-score retry now also writes `scored_by`, `company_tier` and `status`, so a retried row shows the retry's tier. No reader uses `jobs.status`.
+- [ ] Run `git fetch && git rebase origin/main`, then re-read both files.
+- [ ] In `MINIMAL_SCHEMA`'s `jobs` table, add `scored_by TEXT DEFAULT ''` and `company_tier TEXT DEFAULT 'unknown'` after the `remote_status` column line.
+- [ ] Write the test first: `test_retry_writes_tier_scored_by_and_status`.
+  - Patch `score_job` to return `{**GOOD_SCORE, "scored_by": "llm", "company_tier": "tier_1"}`.
+  - Assert the row has `scored_by='llm'`, `company_tier='tier_1'` and `status='active'`.
+- [ ] Run. It fails.
+- [ ] Replace everything from `now = datetime.now(UTC).isoformat()` through the end of the UPDATE `conn.execute(...)` call with `stage = write_score(conn, job_id, scored)`.
+  - The following `conn.commit()` and `write_audit(conn, job_id, "stage", "manual_review", stage)` stay.
+  - Add `write_score` to the scoring import.
+  - Keep the `datetime` import: `cutoff` still uses it.
+- [ ] Add a sentence to the Task 8 CHANGELOG bullet: a null-score retry now also writes `scored_by`, `company_tier` and `status`, so a retried row shows the retry's tier. No reader uses `jobs.status`.
 
 **Verification**
 - `uv run pytest tests/test_triage_null_retry.py -q -n 2` → all pass, including the cost-log tests from #1169.
@@ -313,46 +372,48 @@ Note: `scripts/rescore_all.py` calls `_build_feedback_block()` at import. When a
 
 **Commit:** `refactor(triage): null-score retry writes through write_score (#1337)`
 
-**PR 1 boundary.** Run the Verification gate (PR 1). Open PR 1 with no label. PR 2 starts only after PR 1 is merged.
+**PR 1 boundary.** Run the PR 1 Verification gate, then open PR 1 with no label. PR 2 starts only after PR 1 has merged.
 
 ---
 
 # PR 2: shadow loop (`migration-required`)
 
-Start: `git fetch && git checkout -b feature/1337-scorer-shadow-loop origin/main`, after PR 1 has merged. Confirm `findajob.scoring.write_score` exists.
+Start with `git fetch && git checkout -b feature/1337-scorer-shadow-loop origin/main`, after PR 1 has merged. Confirm that `findajob.scoring.write_score` exists.
 
 ## Task 10: Migration `0018_scorer_shadow_loop.sql`
 
 **Files**
 - Create `src/findajob/migrations/0018_scorer_shadow_loop.sql`.
-- Modify `tests/fixtures/schema_baseline_fresh.json` (regenerated), `tests/test_migrations_append_only.py`, `tests/test_migrations_canonical_shape.py` and `tests/test_init_db_schema.py`.
+- Modify `tests/fixtures/schema_baseline_fresh.json` (regenerated).
+- Modify `tests/test_migrations_append_only.py`, `tests/test_migrations_canonical_shape.py` and `tests/test_init_db_schema.py`.
 - Modify `CHANGELOG.md`.
 
 **Steps**
-- [ ] Write the test first: `tests/test_init_db_schema.py::test_jobs_has_shadow_columns`, using the existing `fresh_db` fixture. Assert `llm_relevance_score`, `shadow_adjustment` and `shadow_evidence` are in `PRAGMA table_info(jobs)`, and that `shadow_adjustment` defaults to `0`.
+- [ ] Write the test first: `tests/test_init_db_schema.py::test_jobs_has_shadow_columns`, using the existing `fresh_db` fixture. It asserts:
+  - the three columns exist in `PRAGMA table_info(jobs)`;
+  - `shadow_adjustment` defaults to `0`.
 - [ ] Run. It fails.
-- [ ] Create the file. Header comments go outside the statements and say:
-  - additive (#1337), no backfill;
-  - rows scored before the upgrade keep `llm_relevance_score` NULL and never get a shadow result;
-  - any later rebuild of `jobs` must carry these three columns;
-  - no BEGIN, COMMIT or PRAGMA.
+- [ ] Create the file. Its header comments sit outside the statements and say:
+  - the change is additive (#1337), with no backfill;
+  - rows scored before the upgrade keep `llm_relevance_score` NULL;
+  - a later rebuild of `jobs` must carry these columns;
+  - the file has no BEGIN, COMMIT or PRAGMA.
 
-  Body:
+  The body:
   ```sql
   ALTER TABLE jobs ADD COLUMN llm_relevance_score INTEGER;
   ALTER TABLE jobs ADD COLUMN shadow_adjustment INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE jobs ADD COLUMN shadow_evidence TEXT;
   ```
-- [ ] `UPDATE_SCHEMA_SNAPSHOT=1 uv run pytest tests/test_schema_baseline_fresh.py`, then `git diff tests/fixtures/schema_baseline_fresh.json`. Only the `jobs` table object may differ.
-- [ ] `sha256sum src/findajob/migrations/0018_scorer_shadow_loop.sql`. Add `"0018_scorer_shadow_loop.sql": "<hash>"` to `_PINNED`.
-- [ ] `tests/test_migrations_canonical_shape.py`:
-  - append `"llm_relevance_score", "shadow_adjustment", "shadow_evidence"` to `_JOBS_COLS`, and update the "canonical 35" docstring to 38;
-  - in `test_dry_run_on_a_clean_db_lists_the_jobs_rebuild`, replace `assert pending[-1].version == 17 and pending[-1].skipped` with `assert any(p.version == 17 and p.skipped for p in pending)`.
-- [ ] `CHANGELOG.md` `## [Unreleased]` → `### Migration required`: `**Migration 0018 adds three columns to jobs for the scorer's shadow loop** (#1337)`. It covers:
-  - the columns are additive and have no backfill;
-  - `relevance_score` is untouched;
-  - rollback is an image swap (the older image ignores the columns);
-  - saving `/settings/reject-reasons/` on an older image drops `scorer_scope` from `config/reject_reasons.yaml`.
+- [ ] Run `UPDATE_SCHEMA_SNAPSHOT=1 uv run pytest tests/test_schema_baseline_fresh.py`. Check `git diff tests/fixtures/schema_baseline_fresh.json`: only the `jobs` object may differ.
+- [ ] Run `sha256sum src/findajob/migrations/0018_scorer_shadow_loop.sql` and add the hash to `_PINNED`.
+- [ ] Update `tests/test_migrations_canonical_shape.py`:
+  - Append the three columns to `_JOBS_COLS`, and change "canonical 35" in the docstring to 38.
+  - In `test_dry_run_on_a_clean_db_lists_the_jobs_rebuild`, replace `assert pending[-1].version == 17 and pending[-1].skipped` with `assert any(p.version == 17 and p.skipped for p in pending)`.
+- [ ] `CHANGELOG.md`, under `### Migration required`, add `**Migration 0018 adds three columns to jobs for the scorer's learning trial** (#1337)`. It says:
+  - the change is additive, with no backfill, and `relevance_score` is untouched;
+  - rollback is an image swap;
+  - an older image that saves `/settings/reject-reasons/` drops `scorer_scope` from `config/reject_reasons.yaml`.
 
   Task 17 extends this entry.
 
@@ -365,18 +426,19 @@ Start: `git fetch && git checkout -b feature/1337-scorer-shadow-loop origin/main
 ## Task 11: `write_score` sets `llm_relevance_score` and resets the shadow columns
 
 **Files**
-- Modify `src/findajob/scoring.py`: `write_score`.
+- Modify `src/findajob/scoring.py`.
 - Modify `tests/test_scoring.py` and `tests/test_triage_null_retry.py`.
 
 **Steps**
-- [ ] Add `llm_relevance_score INTEGER, shadow_adjustment INTEGER NOT NULL DEFAULT 0, shadow_evidence TEXT` to `MINIMAL_SCHEMA`'s `jobs` table in `tests/test_triage_null_retry.py`. Re-read the file first; describe the edit by the `scored_by`/`company_tier` lines PR 1 added.
-- [ ] Write the tests first, in `tests/test_scoring.py`:
-  - `test_write_score_sets_llm_relevance_for_llm_rows`: `scored_by='llm'`, score 8 → `llm_relevance_score == 8`.
-  - `test_write_score_llm_relevance_null_for_prefilter`: `scored_by='prefilter_stage1'` → NULL.
-  - `test_write_score_resets_shadow_columns`: pre-set `shadow_adjustment=-1` and `shadow_evidence='{}'` → after the write, `0` and NULL.
+- [ ] Re-read `tests/test_triage_null_retry.py`. After the `scored_by` and `company_tier` lines that PR 1 added to `MINIMAL_SCHEMA`'s `jobs` table, add `llm_relevance_score INTEGER, shadow_adjustment INTEGER NOT NULL DEFAULT 0, shadow_evidence TEXT`.
+- [ ] Write the tests first:
+  - `scored_by='llm'` with score 8 → `llm_relevance_score == 8`.
+  - `scored_by='prefilter_stage1'` → NULL.
+  - A pre-set `shadow_adjustment=-1` and `shadow_evidence='{}'` become `0` and NULL.
 - [ ] Run. They fail.
-- [ ] Add to the UPDATE: `llm_relevance_score=?, shadow_adjustment=0, shadow_evidence=NULL`. The rule is `scored.get("relevance_score") if scored.get("scored_by") == "llm" else None`.
-- [ ] Docstring: why the reset exists (no row shows a result computed for an older score).
+- [ ] Add `llm_relevance_score=?, shadow_adjustment=0, shadow_evidence=NULL` to the UPDATE.
+  - The value is `scored.get("relevance_score") if scored.get("scored_by") == "llm" else None`.
+  - The docstring says the reset exists so no row shows a result computed for an older score.
 
 **Verification**
 - `uv run pytest tests/test_scoring.py tests/test_triage_null_retry.py tests/test_rescore_all_writes.py tests/test_triage_prefilter_cost_logging.py -q -n 2` → all pass.
@@ -392,43 +454,42 @@ Start: `git fetch && git checkout -b feature/1337-scorer-shadow-loop origin/main
 - Modify `tests/test_config_loader.py`.
 
 **Rules**
-- **Scopes** are `("role", "company", "none")`.
-- **Shipped defaults** (`_DEFAULT_SCORER_SCOPE: dict[str, str]`):
+- The scopes are `("role", "company", "none")`.
+- `_DEFAULT_SCORER_SCOPE` gives the shipped labels their defaults:
 
-  | Labels | Scope |
+  | Scope | Labels |
   |---|---|
-  | `Not relevant`, `Skills Mismatch`, `Low Fit Score` | `role` |
-  | `Company Not a Fit` | `company` |
-  | `Geography`, `Compensation`, `Company passed`, `Stale/Closed`, `Already Applied`, `Other` | `none` |
+  | `role` | `Not relevant`, `Skills Mismatch`, `Low Fit Score` |
+  | `company` | `Company Not a Fit` |
+  | `none` | `Geography`, `Compensation`, `Company passed`, `Stale/Closed`, `Already Applied`, `Other` |
 
-- **Any other label** is treated as `none`.
-- **Unscoped** means a label with neither an explicit YAML entry nor a shipped default. The settings banner lists these.
-- **`load_reject_reasons()` stays a 2-tuple.** Do not change it: six call sites and several test lambdas unpack it.
+- Any other label is treated as `none`.
+- **Unanswered** means a label with neither an explicit YAML entry nor a shipped default. The settings page (Task 18) says that findajob ignores such reasons.
+- `load_reject_reasons()` stays a 2-tuple: six call sites and several test lambdas unpack it.
 
 **Steps**
-- [ ] Write the tests first, in `tests/test_config_loader.py` (monkeypatch `config_loader._REJECT_REASONS_PATH` to a tmp file):
-  - a missing file → `load_scorer_scopes()` equals the defaults for the default reasons;
-  - YAML `scorer_scope: {"Too Senior": none, "Skills Mismatch": company}` overrides; an unknown label is `none`;
-  - a bad value (`scorer_scope: {"Other": sideways}`) → `ConfigError`;
-  - a non-mapping `scorer_scope` → `ConfigError`;
-  - `unscoped_reject_reasons()` lists a custom label with no entry, but not shipped labels or explicitly mapped ones;
-  - `save_reject_reasons(reasons, title_signal, scorer_scope={"Too Senior": "none"})` round-trips;
-  - `save_reject_reasons(reasons, title_signal)` (no scope argument) **keeps** existing explicit entries for reasons still present and drops entries for removed reasons;
-  - a scope key not in `reasons` → `ConfigError`; the file is unchanged.
+- [ ] Write the tests first. Monkeypatch `config_loader._REJECT_REASONS_PATH` to a tmp file.
+  - A missing file → `load_scorer_scopes()` returns the defaults.
+  - An explicit YAML entry overrides its default; an unknown label is `none`.
+  - A bad value, or a `scorer_scope` that is not a mapping → `ConfigError`.
+  - `unscoped_reject_reasons()` lists only custom labels with no entry.
+  - `save_reject_reasons(reasons, title_signal, scorer_scope={...})` round-trips.
+  - Saving with no `scorer_scope` keeps the explicit entries for reasons still present and drops entries for removed reasons.
+  - A key that is not in `reasons` → `ConfigError`, and the file is unchanged.
 - [ ] Run. They fail.
 - [ ] Implement:
-  - `SCORER_SCOPES: tuple[str, ...]` and `_DEFAULT_SCORER_SCOPE`;
-  - `_explicit_scorer_scope() -> dict[str, str]`: reads `scorer_scope` via `_safe_load_yaml(_REJECT_REASONS_PATH, "reject_reasons.yaml")` and validates types and values;
-  - `load_scorer_scopes() -> dict[str, str]`: for every label in `load_reject_reasons()[0]`, the explicit value, else the default, else `"none"`;
+  - `SCORER_SCOPES` and `_DEFAULT_SCORER_SCOPE`.
+  - `_explicit_scorer_scope() -> dict[str, str]`, read via `_safe_load_yaml(_REJECT_REASONS_PATH, "reject_reasons.yaml")` and validated.
+  - `load_scorer_scopes() -> dict[str, str]`: for every label in `load_reject_reasons()[0]`, the explicit entry, else the default, else `"none"`.
   - `unscoped_reject_reasons() -> tuple[str, ...]`.
-- [ ] Extend `save_reject_reasons(reasons, title_signal_reasons, scorer_scope: Mapping[str, str] | None = None)`:
-  - when `None`, use `_explicit_scorer_scope()` restricted to the cleaned reasons;
-  - otherwise validate it (values in `SCORER_SCOPES`, keys ⊆ cleaned reasons);
-  - when non-empty, write `scorer_scope:` followed by `  {json.dumps(label)}: {scope}` lines in reason order (a JSON string is a valid YAML key).
+  - Extend `save_reject_reasons(reasons, title_signal_reasons, scorer_scope: Mapping[str, str] | None = None)`:
+    - `None` keeps the existing explicit entries, restricted to the cleaned reasons.
+    - A value given is validated: scopes must be in `SCORER_SCOPES`, keys must be in the cleaned reasons.
+    - The writer emits `scorer_scope:` followed by `  {json.dumps(label)}: {scope}` lines, in reason order. A JSON string is a valid YAML key.
 - [ ] `config/reject_reasons.yaml.example`:
-  - document `scorer_scope:` in the SHAPE header and in WHO READS THIS (`findajob.scoring_loop`);
-  - add a commented block explaining role/company/none, that an unmapped label means none, and that a level reason (e.g. "Too Senior") should be `none`;
-  - add the mapping for the shipped labels.
+  - Document `scorer_scope:` in the SHAPE header and in WHO READS THIS (`findajob.scoring_loop`).
+  - Add a commented block on role, company and none. An unmapped label means `none`. A level reason such as "Too Senior" should be `none`.
+  - Add the mapping for the shipped labels.
 
 **Verification**
 - `uv run pytest tests/test_config_loader.py tests/test_settings_reject_reasons.py tests/test_reject_reasons_cache_and_chips.py -q -n 2` → all pass.
@@ -443,24 +504,31 @@ Start: `git fetch && git checkout -b feature/1337-scorer-shadow-loop origin/main
 - Create `tests/test_scoring_loop_similarity.py`.
 
 **Rules (spec §3.4)**
-- **Tokens:** `frozenset` of `re.findall(r"\w+", title.casefold())`. Drop pure-digit tokens and anything in `findajob.analyze_feedback._STOPWORDS`. No field or seniority vocabulary.
-- **IDF:** `build_idf(titles) -> tuple[dict[str, float], int]`, with `idf(t) = ln((N + 1) / (df(t) + 1)) + 1`, where N is the number of titles and df counts titles containing t. An unseen token has df 0.
-- **Cosine:** over IDF-weighted token sets, `Σ_{shared} idf² / (sqrt(Σ_A idf²) · sqrt(Σ_B idf²))`.
-- **Neighbours.** `is_neighbor(a_tokens, b_tokens, idf, theta)` is true only when all of these hold:
-  1. every token of the smaller set is in the other (containment);
-  2. if the smaller set has one token, the sets are equal;
-  3. cosine ≥ θ (0.6).
+- **Tokens.** `frozenset` of `re.findall(r"\w+", title.casefold())`. Drop pure-digit tokens and the tokens in `findajob.analyze_feedback._STOPWORDS`. No field or seniority vocabulary is added.
+- **`build_idf(titles) -> tuple[dict[str, float], int]`.**
+  - `idf(t) = ln((N + 1) / (df(t) + 1)) + 1`.
+  - N is the number of titles, and df is the number of titles containing the token.
+  - An unseen token has df 0.
+- **Cosine.** The cosine of the IDF-weighted sets: `Σ_shared idf² / (sqrt(Σ_A idf²) · sqrt(Σ_B idf²))`.
+- **`is_neighbor(a_tokens, b_tokens, idf, theta)`.** True only when all three hold:
+  1. every token of the smaller set is in the other set;
+  2. if the smaller set has one token, the two sets are equal;
+  3. the cosine is at least θ (0.6).
 
   Empty sets are never neighbours.
-- **Target title:** `is_target_title(tokens, target_lines)`. `target_lines` is a tuple of token sets, one per non-empty line of the target-role text. It is true when `tokens` is non-empty and ⊆ some line's tokens. Containment only: no cosine, no single-token rule.
-- **Normalisation:** `normalize_key(s) = " ".join(s.casefold().split())`. `company_matches(a, b)`: both normalised, both non-blank (blank-string guard), equal.
-- **Timestamps:** `parse_utc(value: str | None) -> datetime | None`. It accepts `YYYY-MM-DD HH:MM:SS` (naive, read as UTC), ISO with `T`, offset or `Z`. It returns an aware UTC datetime, or `None` when unparseable. It never raises.
+- **`is_target_title(tokens, target_lines)`.** `target_lines` is one token set per non-empty line of the target-role text. True when `tokens` is non-empty and is a subset of some line's set (containment only).
+- **`normalize_key(s)`** is `" ".join(s.casefold().split())`.
+- **`company_matches(a, b)`**: both values normalised, both non-blank, and equal.
+- **`parse_utc(value: str | None) -> datetime | None`.**
+  - Accepts `YYYY-MM-DD HH:MM:SS` (naive, read as UTC) and ISO with `T`, an offset or `Z`.
+  - Returns an aware UTC datetime, or `None` when the value cannot be parsed. It never raises.
 
 **Steps**
-- [ ] Write the tests first. Use the 28-title corpus:
+- [ ] Write the tests first. Pin these figures with `pytest.approx(x, abs=0.005)` on this 28-title corpus:
+
   > Data Analyst; Senior Data Analyst; Data Engineer; Analytics Engineer; Business Analyst; Financial Analyst; Technical Program Manager; Technical Product Manager; Program Manager; Product Manager; Project Manager; Operations Manager; Nurse Manager; Charge Nurse; Registered Nurse; Nurse Practitioner; Clinical Educator; Electrician; Master Electrician; Maintenance Technician; Field Service Technician; HVAC Technician; Teacher; Special Education Teacher; School Counselor; Grant Writer; Program Coordinator; Operations Coordinator
 
-  Pin every row with `pytest.approx(x, abs=0.005)` (N = 28). These figures were reproduced from the formula while planning.
+  The figures were reproduced from the formula while writing this plan.
 
   | Pair | Cosine | Neighbour |
   |---|---|---|
@@ -473,13 +541,13 @@ Start: `git fetch && git checkout -b feature/1337-scorer-shadow-loop origin/main
   | Electrician / Master Electrician | 0.66 | no (one token, rule 2) |
 
   Also test:
-  - tokenising a non-English title keeps its letters ("Ingénieure Données" → `{"ingénieure", "données"}`);
+  - non-English letters are kept ("Ingénieure Données");
   - digits are dropped;
   - "Program Manager" is a target title against the line "Program Manager (hardware)";
   - a blank company never matches;
-  - `parse_utc` handles the naive, ISO and `Z` forms and returns `None` for `"not a date"`.
-- [ ] Run. They fail: no module.
-- [ ] Implement exactly the functions named above. Module docstring: shadow-only loop (#1337), domain-neutral similarity.
+  - `parse_utc` handles all three forms and returns `None` for `"not a date"`.
+- [ ] Run. They fail.
+- [ ] Implement it.
 
 **Verification**
 - `uv run pytest tests/test_scoring_loop_similarity.py -q -n 2` → all pass.
@@ -526,71 +594,83 @@ class FeedbackHistory:
 def shadow_adjustment(title, company, base_score, history, *, exclude_job_id=None, params=LoopParams()) -> ShadowResult
 ```
 
-**`ShadowResult`** (frozen) has these fields:
-- `base`, `would_score`, `delta` (effective), `status`;
-- `role_r`, `role_a`, `share`, `n`, `target_role_cap`;
-- `company_c`, `company_n`;
-- `neighbors: tuple[Neighbor, ...]` (each `title, company, reason: str | None, kind: "reject" | "advance", age_days: int`);
+`ShadowResult` is frozen, with these fields:
+- `base`, `would_score`, `delta` (the effective delta), `status`;
+- role evidence: `role_r`, `role_a`, `share`, `n`, `target_role_cap`;
+- company evidence: `company_c`, `company_n`;
+- `neighbors: tuple[Neighbor, ...]`, where each neighbour has `title, company, reason: str | None, kind: "reject" | "advance", age_days: int`;
 - `corpus_size`, `key_digest: str`.
 
-Method `evidence(computed_at: datetime) -> dict` returns exactly:
+`evidence(computed_at: datetime) -> dict` returns exactly this, with floats rounded to 3 places:
 
 ```json
-{"v": LOOP_VERSION, "mode": "shadow", "status": ..., "base": ..., "would_score": ..., "delta": ...,
- "role": {"R": ..., "A": ..., "share": ..., "n": ..., "target_role_cap": ...},
- "company": {"C": ..., "n": ...}, "neighbors": [...], "corpus_size": ..., "key_digest": ...,
- "computed_at": iso}
+{"v": "reject-v1", "mode": "shadow", "status": "...", "base": 0, "would_score": 0, "delta": 0,
+ "role": {"R": 0.0, "A": 0.0, "share": 0.0, "n": 0, "target_role_cap": false},
+ "company": {"C": 0.0, "n": 0}, "neighbors": [], "corpus_size": 0, "key_digest": "...",
+ "computed_at": "<iso>"}
 ```
 
-Floats are rounded to 3 places.
-
-**Rules (spec §3.5).** `from_records` reads no database and no config. Records whose `at` is `None` are skipped, without raising. Records with `job_id == exclude_job_id` are ignored: a job is never its own evidence.
-
-1. **Keys and decay.** A key is `(normalize_key(title), normalize_key(company))`. `age_days = max(0, (now − at) / 1 day)` and `decay = 0.5 ** (age_days / half_life_days)`.
-2. **Role evidence.** Consider rejects whose `scopes.get(reason, "none") == "role"` and all advances whose title tokens are neighbours of J's title tokens. Per key, keep only the **latest** act (reject or advance).
-   - `R` = Σ decay over keys whose latest act is a role reject; `n` = the number of those keys.
-   - `A` = Σ decay over keys whose latest act is an advance.
-   - `share = R / (R + k·A)`, or `0` when the denominator is 0.
-3. **Role delta.**
-   - −2 when `n >= 3 and share >= 0.85 and R >= 2.5`;
-   - else −1 when `n >= 2 and share >= 0.75 and R >= 1.2`;
-   - else 0.
-4. **Target-role cap.** When J is a target title, `role_delta = max(role_delta, −1)`, and `role_delta = 0` when `A > 0`. `target_role_cap` records whether J is a target title.
-5. **Company evidence.** Consider rejects with scope `company` and advances, both where `company_matches(record.company, J.company)`. Per key, keep the latest act.
-   - `C = max(0, Σ decay(company-reject keys) − k · Σ decay(advance keys))`; `company_n` = the number of reject keys.
-   - The company delta is −2 when `C >= 1.5`, −1 when `C >= 0.75`, else 0.
-6. **Total and would-score.**
-   - `total = max(−max_total_drop, role_delta + company_delta)`.
-   - `would = max(b + total, min(b, floor_score))`.
-   - If `b >= high_base`: `would = max(would, high_floor)`.
-   - `delta = would − b`, so `would_score == base + delta` always.
-7. **Status.**
-   - `no_history`: no role-scope or company-scope reject records remain after exclusion;
-   - else `no_match`: `n == 0`, `A == 0`, `company_n == 0` and no company advances;
-   - else `below_threshold`: `delta == 0`;
-   - else `would_lower`.
-8. **Neighbours and digest.**
-   - `neighbors`: every contributing key, rejects and advances mixed (for a reject, `reason` is the reject reason; for an advance, `None`), sorted by `age_days` ascending, first `max_neighbors`.
-   - `key_digest`: the first 16 hex characters of the sha256 of `json.dumps(sorted(f"{kind}|{title_key}|{company_key}" for every contributing key))`.
+**Rules (spec §3.5)**
+- **Inputs.**
+  - `from_records` reads no database and no config.
+  - Records whose `at` is `None` are skipped, with no error.
+  - Records with `job_id == exclude_job_id` are ignored.
+- **Keys and decay.**
+  - The key is `(normalize_key(title), normalize_key(company))`.
+  - `age_days = max(0, (now − at) / 1 day)`.
+  - `decay = 0.5 ** (age_days / half_life_days)`.
+- **Role evidence.**
+  - Take rejects whose `scopes.get(reason, "none") == "role"`, plus advances. Keep only records whose title is a neighbour of J's title. Per key, keep only the **latest** act.
+  - `R` is the sum of decay over keys whose latest act is a role reject, and `n` is the number of those keys.
+  - `A` is the sum of decay over keys whose latest act is an advance.
+  - `share = R / (R + k·A)`, or 0 when that denominator is 0.
+- **Role delta.**
+  - −2 when `n >= 3 and share >= 0.85 and R >= 2.5`;
+  - else −1 when `n >= 2 and share >= 0.75 and R >= 1.2`;
+  - else 0.
+- **Target cap.** When J is a target title, `role_delta = max(role_delta, −1)`, and `role_delta = 0` when `A > 0`. `target_role_cap` records whether J is a target title.
+- **Company evidence.**
+  - Take `company`-scope rejects and advances where `company_matches(record.company, J.company)`. Per key, keep the latest act.
+  - `C = max(0, Σ decay(reject keys) − k · Σ decay(advance keys))`, and `company_n` is the number of reject keys.
+  - The company delta is −2 when `C >= 1.5`, −1 when `C >= 0.75`, otherwise 0.
+- **Total and would-score.**
+  - `total = max(−max_total_drop, role_delta + company_delta)`.
+  - `would = max(b + total, min(b, floor_score))`.
+  - If `b >= high_base`: `would = max(would, high_floor)`.
+  - `delta = would − b`.
+- **Status.**
+  - `no_history`: no role-scope or company-scope reject records remain.
+  - `no_match`: `n == 0 == company_n`, `A == 0`, and there are no company advances.
+  - `below_threshold`: `delta == 0`.
+  - Otherwise `would_lower`.
+- **Neighbours.** Every contributing key, rejects and advances mixed. A reject's `reason` is its reject reason; an advance's is `None`. Sort by `age_days` ascending and keep the first `max_neighbors`.
+- **`key_digest`.** The first 16 hex characters of the sha256 of `json.dumps(sorted(f"{kind}|{title_key}|{company_key}" for every contributing key))`.
 
 **Steps**
-- [ ] Write the tests first. Use `now = datetime(2026, 11, 29, tzinfo=UTC)`, scopes `{"Skills Mismatch": "role", "Company Not a Fit": "company", "Other": "none"}`, base 8 unless stated, and corpus titles that include every title used.
-  - `no_history` with no records, and `no_match` with a role reject on an unrelated title.
-  - Two role rejects of "Grant Writer" at two companies, age 0, against J "Grant Writer" at a third company: `n=2`, `R=2.0`, delta −1, `would_score` 7.
-  - Three such rejects: delta −2.
-  - Three rejects plus one advance of the same title: `share = 3/7`, delta 0, `below_threshold`.
-  - **Repost:** three rejects of the same title and company count as one key: `n=1`, delta 0.
-  - `exclude_job_id` drops J's own reject.
-  - A key advanced at day −10 and then rejected at day −1 counts as a reject; reversed, it counts as an advance.
-  - **Decay:** one reject at 360 days contributes 0.25.
-  - A record with `at=None` is skipped.
-  - **Target cap:** target-role text "Grant Writer (federal programs)" turns −2 into −1; adding one advance makes it 0.
-  - **Company:** two `Company Not a Fit` rejects at "Copperline Utilities" on different titles → `C=2.0`, company delta −2. Adding one advance at that company → `C=0`.
-  - Role −2 plus company −2 is capped at −2.
-  - **Floors:** `b=3` with total −2 → `would=2` (delta −1); `b=2` → 2; `b=1` → 1.
-  - **`b >= 9` guard:** with `LoopParams(max_total_drop=5)`, `b=9`, role −2 and company −2 → `would_score == 7`.
-  - A scope-`none` reason and an unknown label contribute nothing.
-  - Results are deterministic (two calls are equal), and `evidence()` has exactly the keys listed above with `v == "reject-v1"`.
+- [ ] Write the tests first, with `now = datetime(2026, 11, 29, tzinfo=UTC)`, scopes `{"Skills Mismatch": "role", "Company Not a Fit": "company", "Other": "none"}`, and base 8 unless stated.
+  - **Status cases:**
+    - no records → `no_history`;
+    - a role reject on an unrelated title → `no_match`.
+  - **Role thresholds:**
+    - two role rejects of "Grant Writer" at two other companies, age 0 → `n=2`, `R=2.0`, delta −1, `would_score` 7;
+    - three such rejects → −2;
+    - three rejects plus one advance → `share=3/7`, delta 0, `below_threshold`.
+  - **Counting and dating:**
+    - a repost rejected three times at the same company is one key, so `n=1` and the delta is 0;
+    - `exclude_job_id` drops J's own reject;
+    - a key with an advance at day −10 and a reject at day −1 counts as a reject; reversed, it counts as an advance;
+    - a reject at 360 days contributes 0.25;
+    - a record with `at=None` is skipped.
+  - **Target cap:** with "Grant Writer (federal programs)" as the target-role text, −2 becomes −1; one advance makes it 0.
+  - **Company:**
+    - two `Company Not a Fit` rejects at Copperline Utilities on different titles → `C=2.0`, company delta −2;
+    - adding one advance at that company → `C=0`.
+  - **Caps and floors:**
+    - role −2 plus company −2 is capped at −2;
+    - with total −2: `b=3` gives 2, `b=2` gives 2, `b=1` gives 1;
+    - with `LoopParams(max_total_drop=5)`, `b=9` and −2/−2 → `would_score == 7`.
+  - **Ignored reasons:** `none`-scope and unknown labels contribute nothing.
+  - **Determinism:** the result is deterministic, and `evidence()` has exactly the keys above.
 - [ ] Run. They fail.
 - [ ] Implement it.
 
@@ -603,42 +683,45 @@ Floats are rounded to 3 places.
 ## Task 15: `load_history`, the eligibility predicate, and the `rescore_all` freeze guard
 
 **Files**
-- Modify `src/findajob/scoring_loop.py`.
-- Modify `scripts/rescore_all.py`.
+- Modify `src/findajob/scoring_loop.py` and `scripts/rescore_all.py`.
 - Create `tests/test_scoring_loop_history.py`.
 - Modify `tests/test_rescore_all_writes.py`.
 
 **Rules**
-- **Shared SQL** (string constants built from one function, `no_operator_stage_clause(alias: str) -> str`):
+- **The operator-stage clause.** `no_operator_stage_clause(alias: str) -> str` returns:
   ```sql
   NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.job_id = {alias}.id AND a.field_changed = 'stage'
               AND a.new_value NOT IN ('discovered', 'enriched', 'scored', 'manual_review'))
   ```
-  `ELIGIBLE_SQL` (WHERE body, alias `j`):
+- **`ELIGIBLE_SQL`.** The WHERE body for eligible rows, with alias `j`:
   ```sql
   j.stage = 'scored' AND j.score_status = 'scored' AND j.scored_by = 'llm'
   AND j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL)
   AND j.llm_relevance_score IS NOT NULL AND <no_operator_stage_clause('j')>
   ```
-- **`load_history(conn, *, now, scopes, profile_text) -> FeedbackHistory`.** It is the loop's only reader, reads columns by position (row-factory agnostic), never opens `DB_PATH` and never swallows errors. On `sqlite3.Error` it logs `shadow_history_unavailable` (with `error`) and re-raises. Every set is INNER JOINed to `jobs` with `synthetic = 0` and not a dupe:
-  - **Rejects:** `feedback_log f JOIN jobs j ON j.id = f.job_id`. The reason is `CASE WHEN j.stage = 'rejected' THEN j.reject_reason ELSE f.reject_reason END`, and `at = parse_utc(f.created_at)`.
-  - **Advances:** jobs with an `audit_log` stage row into `prep_in_progress`, `briefing_ready`, `materials_drafted`, `applied`, `interview` or `offer`, or whose current `stage` is one of those. `at` is `parse_utc` of the earliest such `changed_at`, else `parse_utc(j.created_at)`.
-  - **Corpus:** every non-synthetic, non-dupe `jobs.title`.
-  - Builds via `FeedbackHistory.from_records(..., target_role_text=profile_text, now=now)`.
-- **`rescore_all`.** Unless `--include-operator`, also append `AND <no_operator_stage_clause("jobs")>`, so a manual rescore does not clear a frozen shadow value. Update the `--include-operator` help text: "also rescore operator-set or operator-acted jobs".
+- **`load_history(conn, *, now, scopes, profile_text) -> FeedbackHistory`.**
+  - It reads columns by position, never opens `DB_PATH` and never swallows errors.
+  - On `sqlite3.Error` it logs `shadow_history_unavailable` (with `error`) and re-raises.
+  - Every set it reads is INNER JOINed to `jobs` with `synthetic = 0` and no dupe:
+    - **Rejects:** `feedback_log f JOIN jobs j`. The reason is `CASE WHEN j.stage = 'rejected' THEN j.reject_reason ELSE f.reject_reason END`, and `at = parse_utc(f.created_at)`.
+    - **Advances:** jobs with an audit stage row into one of `prep_in_progress`, `briefing_ready`, `materials_drafted`, `applied`, `interview` or `offer`, or whose current stage is one of them. `at` is the earliest such `changed_at`, else `created_at`.
+    - **Corpus:** all non-synthetic, non-dupe titles.
+  - It builds the result with `FeedbackHistory.from_records(..., target_role_text=profile_text, now=now)`.
+- **`rescore_all`.** Unless `--include-operator` is given, also append `AND <no_operator_stage_clause("jobs")>` to its query. This keeps frozen shadow values; update the flag's help text to match.
 
 **Steps**
-- [ ] Write the tests first, using an `init_test_db` database:
-  - a reject is read with its reason taken from `jobs.reject_reason` when the job is still `rejected`, and from `feedback_log` after a stage change;
-  - **invariant:** a synthetic reject and an orphan `feedback_log` row are not read;
-  - **invariant:** a synthetic `applied` job never counts as an advance;
-  - an advance via an audit row into `prep_in_progress` survives a later reset to `scored` and is dated by the first such row;
-  - an advance with no audit row falls back to `created_at`;
-  - an unparseable `created_at` gives `at=None` (skipped later, no error);
-  - the corpus excludes synthetic and dupe rows, and `corpus_size` matches;
-  - a missing `feedback_log` table (dropped in the test) raises `sqlite3.Error` and logs `shadow_history_unavailable`;
-  - `ELIGIBLE_SQL` selects a fresh LLM-scored row and excludes rows that are: `scored_by='operator'`, prefilter, synthetic, NULL `llm_relevance_score`, or carry an audit stage row into `rejected` followed by `scored`.
-  - `tests/test_rescore_all_writes.py`: `test_rescore_skips_operator_acted_rows`. A row with `scored_by='llm'` and an audit stage row into `prep_in_progress` is not rescored without the flag, and is rescored with it.
+- [ ] Write the tests first, on `init_test_db`:
+  - **Reason source:** taken from `jobs.reject_reason` while the job is still rejected, from `feedback_log` otherwise.
+  - **Invariant:** synthetic and orphan rejects are not read.
+  - **Invariant:** a synthetic `applied` job never counts as an advance.
+  - **Advances:**
+    - an advance into `prep_in_progress` survives a reset to `scored`, dated by the first such row;
+    - the fallback date is `created_at`.
+  - **Unparseable dates:** an unparseable date gives `at=None`.
+  - **Corpus:** it excludes synthetic and dupe rows.
+  - **Read failure:** a dropped `feedback_log` table raises and logs `shadow_history_unavailable`.
+  - **`ELIGIBLE_SQL` excludes:** operator rows, prefilter rows, synthetic rows, rows with NULL `llm_relevance_score`, and a reset row (audit into `rejected`, then back to `scored`).
+  - **`rescore_all`:** `test_rescore_skips_operator_acted_rows` — an `llm` row with an audit row into `prep_in_progress` is skipped without the flag and rescored with it.
 - [ ] Run. They fail.
 - [ ] Implement it.
 
@@ -648,63 +731,81 @@ Floats are rounded to 3 places.
 
 **Commit:** `feat(scorer): shadow history reader and shared eligibility rule (#1337)`
 
-## Task 16: `run_shadow_pass`, `FINDAJOB_LEARNED_ADJUSTMENT`, counts, and the end-of-triage call
+## Task 16: `run_shadow_pass`, `FINDAJOB_LEARNED_ADJUSTMENT`, the read helpers, and the end-of-triage call
 
 **Files**
-- Modify `src/findajob/scoring_loop.py`.
-- Modify `src/findajob/triage/orchestrator.py` and `tests/conftest.py`.
+- Modify `src/findajob/scoring_loop.py`, `src/findajob/triage/orchestrator.py` and `tests/conftest.py`.
 - Create `tests/test_scoring_loop_pass.py` and `tests/test_triage_shadow_pass.py`.
 
 **Rules (spec §3.7)**
-- **`learned_adjustment_mode() -> str`.** It reads `os.environ.get("FINDAJOB_LEARNED_ADJUSTMENT", "")` on every call, stripped and lower-cased:
+- **`learned_adjustment_mode() -> str`.** Reads `FINDAJOB_LEARNED_ADJUSTMENT` on every call, stripped and lower-cased.
   - `""` or `"shadow"` → `"shadow"`;
   - `"off"` → `"off"`;
-  - anything else → logs `learned_adjustment_invalid` (`value=`) and returns `"off"`.
-
-  There is no `on` value.
-- **`run_shadow_pass(conn, history, *, params=LoopParams()) -> ShadowPassSummary`.** The summary fields are `eligible`, `would_lower`, `would_drop_below_7` and `written`.
-  - **Compute first.** Select `j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence FROM jobs j WHERE <ELIGIBLE_SQL>`. Compute `shadow_adjustment(title, company, llm_relevance_score, history, exclude_job_id=id)` for every row in memory before any write.
-  - **Write only changes.** A row changes when its stored evidence is NULL or unparseable, or when the stored `delta`, `status`, `key_digest` or `v` differs. `age_days` and `computed_at` are not compared.
-  - **Guarded UPDATE:** `UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?`. Commit after every 100 rows and once at the end.
-  - **No side channels:** no `audit_log`, no `feedback_log`, no LLM call, no `cost_log`. It never touches `relevance_score` or `interview_likelihood`.
-  - **Event.** Logs `shadow_pass_complete` with `eligible`, `would_lower`, `would_drop_below_7`, `written`, `loop_version=LOOP_VERSION` and `corpus_size`. `would_drop_below_7` counts rows with base ≥ 7 and `would_score` < 7.
-- **`shadow_counts(conn) -> ShadowCounts`** (`eligible`, `would_lower`, `would_drop_below_7`). It counts over `ELIGIBLE_SQL` rows with `shadow_evidence IS NOT NULL`, using `shadow_adjustment < 0` and `llm_relevance_score >= 7 AND llm_relevance_score + shadow_adjustment < 7`.
-- **`read_evidence(raw: str | None) -> dict | None`:** `json.loads`, or `None` for NULL or invalid JSON.
-- **Orchestrator.** Add `_run_shadow_pass(conn, candidate_profile)` and call it in `main` after the `score_null_manual_review_rows` / `null_score_retry_complete` lines and before `conn.close()`. That point is reached only by runs that reach scoring, not by the zero-fetch or not-onboarded returns.
-  ```python
-  def _run_shadow_pass(conn, candidate_profile):
-      if learned_adjustment_mode() != "shadow":
-          return
-      try:
-          history = load_history(conn, now=datetime.now(UTC), scopes=load_scorer_scopes(),
-                                 profile_text=target_role_text(candidate_profile))
-          run_shadow_pass(conn, history)
-      except Exception as e:  # noqa: BLE001 — shadow must never crash triage
-          log_event("shadow_pass_failed", error=f"{type(e).__name__}: {e}")
-  ```
-  Imports: `findajob.config_loader.load_scorer_scopes`, `findajob.profile.target_role_text`, and `findajob.scoring_loop.{learned_adjustment_mode, load_history, run_shadow_pass}`.
-- **`tests/conftest.py`.** In the autouse `_location_gate_off` fixture (or a new sibling autouse fixture), add `monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)`, mirroring the `FINDAJOB_LOCATION_GATE` isolation.
+  - anything else → logs `learned_adjustment_invalid` (`value=`) and returns `"off"`;
+  - there is no `on` value.
+- **`run_shadow_pass(conn, history, *, params=LoopParams()) -> ShadowPassSummary`.** The summary has `eligible`, `would_lower`, `would_drop_below_7` and `written`.
+  - **Compute first.** Select `j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence FROM jobs j WHERE <ELIGIBLE_SQL>`. Compute `shadow_adjustment(..., exclude_job_id=id)` for every row in memory before the first write.
+  - **Write only changes.** A row changes when its stored evidence is NULL or unparseable, or when its `delta`, `status`, `key_digest` or `v` differs. `age_days` and `computed_at` are not compared.
+  - **Guarded UPDATE.**
+    - `UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?`.
+    - Commit every 100 rows and at the end.
+  - **No side effects elsewhere.** No `audit_log`, `feedback_log`, LLM call or `cost_log`. It never touches `relevance_score` or `interview_likelihood`.
+  - **Event.** It logs `shadow_pass_complete` with `eligible`, `would_lower`, `would_drop_below_7`, `written`, `loop_version` and `corpus_size`. `would_drop_below_7` counts rows with base ≥ 7 and would-score < 7.
+- **Read helpers.** These return data only; the user-facing copy lives in Task 18.
+  - **`read_evidence(raw: str | None) -> dict | None`.** `json.loads`, or `None` for NULL or invalid JSON.
+  - **`turned_down_summary(evidence: dict | None) -> TurnedDown | None`.**
+    - `None` unless `evidence["status"] == "would_lower"`.
+    - Otherwise `TurnedDown(count, examples)`, where `count = evidence["role"]["n"] + evidence["company"]["n"]` and `examples` is up to 3 `(title, company)` pairs from `neighbors` with `kind == "reject"`, in stored order.
+  - **`weekly_summary(conn, *, now, days=7) -> WeeklySummary | None`.**
+    - Reads `ELIGIBLE_SQL` rows with non-NULL evidence whose status is `would_lower` and whose `parse_utc(j.created_at) >= now − days` (the "new jobs this week").
+    - It returns `WeeklySummary(count, top_reason)`, or `None` when there are none.
+    - **`top_reason`.** For each row, take the most common reason among its `kind == "reject"` neighbours (ties broken alphabetically). Then take the most common of those across rows (ties broken alphabetically).
+- **The orchestrator.**
+  - Add `_run_shadow_pass(conn, candidate_profile)`. Call it in `main` after the `score_null_manual_review_rows` / `null_score_retry_complete` lines and before `conn.close()`. Only runs that reach scoring get there.
+    ```python
+    def _run_shadow_pass(conn, candidate_profile):
+        if learned_adjustment_mode() != "shadow":
+            return
+        try:
+            history = load_history(conn, now=datetime.now(UTC), scopes=load_scorer_scopes(),
+                                   profile_text=target_role_text(candidate_profile))
+            run_shadow_pass(conn, history)
+        except Exception as e:  # noqa: BLE001 — shadow must never crash triage
+            log_event("shadow_pass_failed", error=f"{type(e).__name__}: {e}")
+    ```
+  - Imports: `findajob.config_loader.load_scorer_scopes`, `findajob.profile.target_role_text`, and `learned_adjustment_mode`, `load_history` and `run_shadow_pass` from `findajob.scoring_loop`.
+- **`tests/conftest.py`.** Next to the `FINDAJOB_LOCATION_GATE` `delenv` in the autouse `_location_gate_off` fixture, add `monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)`.
 
 **Steps**
-- [ ] Write the tests first.
-
-  **`tests/test_scoring_loop_pass.py`**:
-  - an eligible "Grant Writer" (base 8, Northwind Analytics) with three role rejects of "Grant Writer" at other companies gets `shadow_adjustment = -2` and status `would_lower`; `relevance_score` stays 8 and no `audit_log` or `cost_log` rows are added;
-  - a second pass with nothing changed writes 0 rows (`written == 0`);
-  - an operator row and a prefilter row are untouched;
-  - if a row's `llm_relevance_score` changes between compute and write (monkeypatch to UPDATE mid-pass, or call the internal write step with a stale base), it is left alone;
-  - 250 eligible rows commit in batches (assert `written == 250`);
-  - `shadow_counts` matches the summary;
-  - mode: unset → shadow, `off` → off, `bogus` → off and logs `learned_adjustment_invalid`.
-
-  **`tests/test_triage_shadow_pass.py`**:
-  - Reuse the `tests/test_triage_prefilter_cost_logging.py` harness: `init_test_db`, the onboarding sentinel, monkeypatched `orchestrator.BASE`, `DB_PATH`, `PROFILE_PATH`, `iter_configured_adapters` (a fake adapter returning one prefilter-rejected "Software Engineer"), `fetch_jd` and `find_contacts`.
-  - Also monkeypatch `findajob.audit.LOG_PATH` to tmp and `config_loader._REJECT_REASONS_PATH` to a missing tmp path, so the defaults apply.
-  - Seed an eligible job (`stage='scored'`, `score_status='scored'`, `scored_by='llm'`, `relevance_score=8`, `llm_relevance_score=8`, title "Grant Writer", company "Northwind Analytics"), plus three `rejected` "Grant Writer" jobs at Riverbend Clinic, Copperline Utilities and Maple Grove Schools, each with a `feedback_log` row, reason `Skills Mismatch`.
-  - Then assert:
-    - after `orchestrator.main()`, the eligible row has `shadow_adjustment == -2`, `relevance_score == 8`, and the event log holds `shadow_pass_complete` before `pipeline_complete`;
-    - with `FINDAJOB_LEARNED_ADJUSTMENT=off`, the shadow columns stay `0` / NULL;
-    - with `orchestrator.run_shadow_pass` monkeypatched to raise `RuntimeError`, `main()` completes, and `shadow_pass_failed` and `pipeline_complete` are both logged.
+- [ ] Write the tests first, in `tests/test_scoring_loop_pass.py`:
+  - **First pass:**
+    - an eligible "Grant Writer" at Northwind Analytics (base 8), with three role rejects of "Grant Writer" at other companies, gets −2 and `would_lower`;
+    - `relevance_score` stays 8;
+    - no `audit_log` or `cost_log` rows are written.
+  - **Second pass:** `written == 0`.
+  - **Untouched rows:** operator and prefilter rows are not changed.
+  - **Race:** a row whose `llm_relevance_score` changed between compute and write is left alone.
+  - **Batching:** 250 eligible rows → `written == 250`.
+  - **Mode:** unset → shadow; `off` → off; `bogus` → off and logged.
+  - **`turned_down_summary`:**
+    - `None` for status `below_threshold`;
+    - count and up to 3 examples for `would_lower`.
+  - **`weekly_summary`:**
+    - counts only would-lower rows created in the last 7 days;
+    - returns the top reason;
+    - returns `None` when there are none.
+- [ ] Write the tests first, in `tests/test_triage_shadow_pass.py`. Reuse the `tests/test_triage_prefilter_cost_logging.py` harness:
+  - **Harness:**
+    - `init_test_db`, the onboarding sentinel, and monkeypatched `orchestrator.BASE`, `DB_PATH`, `PROFILE_PATH`, `iter_configured_adapters`, `fetch_jd` and `find_contacts`;
+    - the fake adapter returns one "Software Engineer" that the prefilter rejects;
+    - also monkeypatch `findajob.audit.LOG_PATH` to tmp, and `config_loader._REJECT_REASONS_PATH` to a missing tmp path.
+  - **Seed:**
+    - one eligible "Grant Writer" at Northwind Analytics (`stage='scored'`, `score_status='scored'`, `scored_by='llm'`, `relevance_score=8`, `llm_relevance_score=8`);
+    - three `rejected` "Grant Writer" jobs at Riverbend Clinic, Copperline Utilities and Maple Grove Schools, each with a `feedback_log` row for `Skills Mismatch`.
+  - **Assertions:**
+    - after `main()`, the row has −2 and `relevance_score == 8`, and `shadow_pass_complete` is logged before `pipeline_complete`;
+    - with `off`, the columns stay `0` and NULL;
+    - with `orchestrator.run_shadow_pass` patched to raise, `main()` completes and both `shadow_pass_failed` and `pipeline_complete` are logged.
 - [ ] Run. They fail.
 - [ ] Implement it.
 
@@ -714,7 +815,7 @@ Floats are rounded to 3 places.
 
 **Commit:** `feat(triage): run the shadow learning pass at the end of triage (#1337)`
 
-## Task 17: PR 2 documentation (non-UI)
+## Task 17: PR 2 documentation (not user-facing)
 
 **Files**
 - Modify `docs/architecture.md`, `docs/architecture/board-lifecycle.md`, `docs/architecture/models-and-paths.md` and `docs/architecture/file-map.md`.
@@ -723,73 +824,97 @@ Floats are rounded to 3 places.
 
 **Steps**
 - [ ] `docs/architecture.md`:
-  - **Daily Triage Pipeline:** a box or sentence after the SQLite write. "Shadow pass (`findajob.scoring_loop.run_shadow_pass`): computes a would-score per eligible job; never changes `relevance_score`."
-  - **Data Model:** the three new `jobs` columns.
-  - **Key Design Decisions:** a row "Learning loop runs in shadow first". It explains: the hint stays live; the code loop records a would-score only; switch-on needs #1331's results, a review of the shadow evidence and the operator's call.
-- [ ] `docs/architecture/board-lifecycle.md` § Reject reasons: the `scorer_scope` key (role/company/none), with the fail-closed default for unmapped labels.
-- [ ] `docs/architecture/models-and-paths.md`: the `job_scorer` row or the Pipeline plumbing table says the scorer prompt still carries the rejection-history hint, unchanged; the shadow loop is code, not prompt.
-- [ ] `docs/architecture/file-map.md`: a line for `src/findajob/scoring_loop.py`, next to the `scoring.py` line.
-- [ ] `docs/operations/config-reference.md`: a `FINDAJOB_LEARNED_ADJUSTMENT` line in the env block next to `FINDAJOB_LOCATION_GATE` (`shadow` default, `off`; anything else = off and logged). `data/.env.example` gets a commented `# FINDAJOB_LEARNED_ADJUSTMENT=off` block in the same style as the location-gate block.
-- [ ] `CHANGELOG.md`: extend Task 10's `### Migration required` entry with the new env var (default `shadow`, nothing to set) and the new optional `scorer_scope` key.
-- [ ] Spec: append to `## Decisions made during implementation`:
-  - (c) the evidence JSON gains `key_digest`, which the write-on-change test compares;
-  - (d) on the materials page the shadow section shows only frozen values, because eligible rows have no prep folder (live values appear only as counts);
-  - (e) all user-visible copy sits in one task so it can be rewritten.
+  - **Daily Triage Pipeline:** a step after the SQLite write. `findajob.scoring_loop.run_shadow_pass` records a would-score per eligible job and never changes `relevance_score`.
+  - **Data Model:** the three new columns.
+  - **Key Design Decisions:** a row "Learning loop runs in shadow first". The hint stays live. Switch-on needs #1331's results, a review of the shadow evidence and the operator's decision. The user sees only plain sentences, never scores.
+- [ ] `docs/architecture/board-lifecycle.md` § Reject reasons: `scorer_scope` (role, company, none), with unmapped labels failing closed to `none`.
+- [ ] `docs/architecture/models-and-paths.md`: the scorer prompt still carries the rejection-history hint, unchanged. The shadow loop is code, not prompt.
+- [ ] `docs/architecture/file-map.md`: an entry for `src/findajob/scoring_loop.py`.
+- [ ] Document `FINDAJOB_LEARNED_ADJUSTMENT` (`shadow` by default, or `off`; any other value is off and logged):
+  - `docs/operations/config-reference.md`: in the env block, next to `FINDAJOB_LOCATION_GATE`.
+  - `data/.env.example`: a commented block in the location-gate style.
+- [ ] `CHANGELOG.md`: extend Task 10's entry with the env var (default `shadow`, nothing to set) and the optional `scorer_scope` key.
+- [ ] Spec, under `## Decisions made during implementation`, add:
+  - **(c)** The evidence JSON gains `key_digest`, which the write-on-change test compares.
+  - **(d)** The job-page sentence appears only on rows with frozen evidence, because eligible rows have no prep folder. Live results reach the user only through the weekly sentence.
+  - **(e)** All user-visible copy is one task, the last in PR 2.
+  - **(f)** "New jobs this week" in the weekly sentence means eligible `would_lower` rows created in the last 7 days.
+  - **(g)** The two sentences keep the job counts that §3.8 gives. The no-numbers rule is enforced as: no signed numbers, no scores, no decimals, and none of the words shadow, would-score, loop, evidence or scope.
 
 **Verification**
 - `uv run pytest tests/test_web_docs.py tests/test_env_file.py -q -n 2` → all pass.
 
 **Commit:** `docs: shadow loop, scorer_scope and FINDAJOB_LEARNED_ADJUSTMENT (#1337)`
 
-## Task 18: All user-visible shadow UI and copy (last; expected to be rewritten)
+## Task 18: All user-visible copy (last in PR 2; spec §3.8 as revised)
 
-Everything the operator sees lives here, so it can be replaced without touching Tasks 10–17. Keep the copy plain and free of the `USER_FACING_JARGON` tokens in `tests/test_notify_dejargon.py`.
+Everything the user sees lives in this one task, so it can be replaced without touching Tasks 10–17. No board change, no job-row change, no filter-proposals panel change and no daily-stats change.
+
+**The copy rules.** No user-facing text shows a score, delta, share, similarity or corpus size.
+
+- **Banned in copy:**
+  - signed numbers (regex `(?<![\w])[+\-−]\d`);
+  - decimals (`\d\.\d`) and `/10`;
+  - the words `shadow`, `would-score`, `would score`, `loop`, `evidence` and `scope` (case-insensitive).
+- **Allowed:** the plain job counts in the two sentences below, as spec §3.8 gives them.
+- **Testing.** Wrap each new copy block in marker comments, for example `<!-- learned-note -->` … `<!-- /learned-note -->`. Test the slice between the markers with any `class="..."` attributes removed, because shared templates use `shadow-sm` CSS classes.
 
 **Files**
-- Settings: `src/findajob/web/routes/settings_reject_reasons.py` and `src/findajob/web/templates/settings/reject_reasons.html`.
-- Materials: `src/findajob/web/routes/materials.py` (`folder_view`), and create `src/findajob/web/templates/materials/_shadow_section.html`; include it in `templates/materials/folder.html`.
-- Panel: `src/findajob/web/routes/filter_proposals.py` (`index`) and `templates/board/_path_a_panel.html`.
-- Daily stats: `src/findajob/notifications/daily_stats.py`.
-- Docs: `docs/architecture/web-frontend.md`.
-- Tests: `tests/test_settings_reject_reasons.py`, `tests/test_routes_filter_proposals.py` and `tests/test_notify_dejargon.py`; create `tests/test_materials_shadow_section.py`.
+- **Weekly sentence:** `src/findajob/notifications/feedback_review.py`.
+- **Job page:** `src/findajob/web/routes/materials.py` (`folder_view`), `templates/materials/folder.html`, and a new `templates/materials/_learned_note.html`.
+- **Settings:** `src/findajob/web/routes/settings_reject_reasons.py` and `templates/settings/reject_reasons.html`.
+- **Docs:** `docs/architecture/web-frontend.md` and `docs/operations/README.md` (§ `feedback-review`).
+- **Tests:** `tests/test_notify_dejargon.py`, `tests/test_settings_reject_reasons.py`, and a new `tests/test_materials_learned_note.py`.
 
 **Steps**
 - [ ] Write the tests first.
-  - **Settings:**
-    - GET renders a scope `<select>` per row and a banner naming a custom unscoped label;
-    - POST with `scope_0=role` writes `scorer_scope` to the YAML;
-    - a blank `scope_i` writes no entry.
-  - **Materials** (copy the `folder_client` pattern from `tests/test_materials_briefing_gate.py`): a `materials_drafted` row with a folder and `shadow_evidence` set (status `would_lower`, base 8, would 7, one neighbour).
-    - The page shows the section with base, would-score, reason, neighbour title and age, share, cap and corpus size.
-    - With `FINDAJOB_LEARNED_ADJUSTMENT=off` the section is absent; with NULL evidence it is absent.
-  - **Panel:** `/board/filter-proposals/` shows the would-lower and below-7 counts, and copy saying the hint is live and the code loop is shadow only.
-  - **Daily stats:**
-    - extend `fixtured_db` in `tests/test_notify_dejargon.py`: add `score_status`, `scored_by`, `llm_relevance_score`, `shadow_adjustment` and `shadow_evidence` to its `jobs` DDL, and an `audit_log` table;
-    - seed one eligible would-lower row;
-    - assert the body has the new line and still passes `_assert_no_jargon`.
+  - **Weekly sentence** (`tests/test_notify_dejargon.py`):
+    - Extend the `fixtured_db` `jobs` DDL with `score_status`, `scored_by`, `llm_relevance_score`, `shadow_adjustment` and `shadow_evidence`, and add an `audit_log` table.
+    - `test_feedback_review_adds_learning_sentence`: seed one eligible row created today with `would_lower` evidence whose reject neighbours have reason `Skills Mismatch`, plus the existing 15 feedback rows. The body contains `findajob is learning from the jobs you turn down.`, `"Skills Mismatch"` and `It isn't acting on this yet.`. It passes `_assert_no_jargon` and the copy rules.
+    - With no `would_lower` rows the sentence is absent.
+    - With `FINDAJOB_LEARNED_ADJUSTMENT=off` it is absent.
+    - The existing `test_feedback_review_is_branded_and_plain_english` still passes.
+  - **Job page** (`tests/test_materials_learned_note.py`): copy the `folder_client` pattern from `tests/test_materials_briefing_gate.py`. Use a `materials_drafted` row with a folder and `would_lower` evidence with `role.n = 3`, `company.n = 0`, and four reject neighbours (Grant Writer at Riverbend Clinic, Copperline Utilities, Maple Grove Schools and Northwind Analytics).
+    - The page shows `Similar to 3 jobs you turned down.` and a `<details>` "Why?" listing exactly three of them as title and company.
+    - The copy rules hold.
+    - The note is absent for `below_threshold`, for NULL evidence, and with `FINDAJOB_LEARNED_ADJUSTMENT=off`.
+  - **Settings** (`tests/test_settings_reject_reasons.py`):
+    - GET contains `what are you saying no to?` and the option labels `The kind of job`, `The company` and `Just this posting`.
+    - The `initial-rows` JSON carries `"answer": "role"` for `Skills Mismatch` and `"answer": ""` for a custom label.
+    - The page says once, inside the markers, that findajob ignores reasons until they are answered. This note appears only when some reason is unanswered.
+    - POST with `answer_0=company` writes `scorer_scope` to the YAML; a blank `answer_i` writes no entry.
+    - The copy rules hold for the question block, and `scope` appears nowhere in the response.
 - [ ] Run. They fail.
-- [ ] Implement:
-  - **Settings rows:**
-    - each row gains `scope`: the explicit value, else the shipped default, else `""`;
-    - the select offers `""` (not set), `role`, `company`, `none`;
-    - Alpine `addRow` adds `scope: ''`;
-    - the route reads `scope_{i}` and passes non-blank values as `scorer_scope` to `save_reject_reasons`;
-    - the banner lists `unscoped_reject_reasons()`.
-  - **Materials:**
-    - extend the `folder_view` row SELECT with `llm_relevance_score, shadow_adjustment, shadow_evidence`;
-    - add context `shadow = read_evidence(row["shadow_evidence"]) if row and learned_adjustment_mode() == "shadow" else None`;
-    - the partial renders a "Learning loop (shadow)" section showing the computed time.
-  - **Panel:** `index` adds `shadow_counts(db)` to the context when the mode is shadow.
-  - **Daily stats:** when the mode is shadow and `eligible > 0`, add one line with both counts.
-- [ ] `docs/architecture/web-frontend.md`: the materials shadow section, the panel counts, and the settings scope select and banner.
+- [ ] **Weekly sentence.** In `cmd_feedback_review`, after the body is built and before the filter-proposals refresh, add:
+  - when `learned_adjustment_mode() == "shadow"`, open `db_connect()` and call `weekly_summary(conn, now=datetime.now(UTC))`;
+  - if it returns a summary, append `\n` followed by:
+    > `findajob is learning from the jobs you turn down. This week it would have ranked {_p(count, 'new job')} lower because {'it looks' if count == 1 else 'they look'} like ones you passed on for "{top_reason}". It isn't acting on this yet.`
+  - Wrap only this step in `try/except sqlite3.Error as e:`, logging `learning_summary_unavailable`, following the existing `filter_proposal_refresh_failed` pattern. A database without the columns must not stop the push.
+  - The sentence goes out only when the push itself fires (10 or more `feedback_log` rows).
+- [ ] **Job page.**
+  - Extend `folder_view`'s row SELECT with `shadow_evidence`.
+  - Add context `learned = turned_down_summary(read_evidence(row["shadow_evidence"])) if row is not None and learned_adjustment_mode() == "shadow" else None`.
+  - `_learned_note.html` renders, inside markers: `Similar to {{ learned.count }} job{{ '' if learned.count == 1 else 's' }} you turned down.`, then `<details><summary>Why?</summary><ul>` with `{{ title }} at {{ company }}` per example.
+  - Include the partial in `folder.html` near the page header.
+- [ ] **Settings.**
+  - Each row gains `answer`: the explicit entry, else the shipped default, else `""`.
+  - In Alpine, `addRow` adds `answer: ''`.
+  - Per row, a radio group named `'answer_' + i` with values `role`, `company` and `none`, labelled `The kind of job`, `The company` and `Just this posting`. No option is checked when `answer` is `''`.
+  - The question text is `When you pick "<reason>", what are you saying no to?`, bound with `x-text`.
+  - Show a single line, only when `unscoped_reject_reasons()` is non-empty: `findajob ignores a reason until you answer its question.`
+  - The POST handler reads `answer_{i}`, keeps only the values `role`, `company` and `none`, and passes them as `scorer_scope` to `save_reject_reasons`.
+  - No field name, label or text uses the word "scope".
+- [ ] **Docs.**
+  - `docs/architecture/web-frontend.md`: the job-page sentence with its "Why?" list, and the settings question.
+  - `docs/operations/README.md` § `feedback-review`: the weekly sentence and when it is sent.
 
 **Verification**
-- `uv run pytest tests/test_settings_reject_reasons.py tests/test_materials_shadow_section.py tests/test_materials_briefing_gate.py tests/test_routes_filter_proposals.py tests/test_notify_dejargon.py tests/test_web_htmx_guard.py tests/test_web_rendered_html_safety.py -q -n 2` → all pass.
+- `uv run pytest tests/test_notify_dejargon.py tests/test_materials_learned_note.py tests/test_materials_briefing_gate.py tests/test_settings_reject_reasons.py tests/test_feedback_review_generates_proposals.py tests/test_web_htmx_guard.py tests/test_web_rendered_html_safety.py tests/test_web_docs.py -q -n 2` → all pass.
 - Gates clean.
 
-**Commit:** `feat(web): show shadow learning-loop evidence and counts (#1337)`
+**Commit:** `feat(web): plain-language notes on what findajob is learning from your passes (#1337)`
 
-**PR 2 boundary.** Run the Verification gate (PR 2). Open PR 2 with the `migration-required` label.
+**PR 2 boundary.** Run the PR 2 Verification gate, then open PR 2 with the `migration-required` label.
 
 ---
 
@@ -798,117 +923,111 @@ Everything the operator sees lives here, so it can be replaced without touching 
 | Surface | Change | Task |
 |---|---|---|
 | `docs/architecture/board-lifecycle.md` | Reason-change helper and `feedback_log` sync; `scored_by='operator'` on promote, un-reject, reactivate and refresh | 8 |
-| `docs/architecture.md` (Data Model, `scored_by` line) | Gains `operator` | 8 |
-| `docs/architecture/scripts.md` | `rescore_all --include-operator` guard; new `backfill_scored_by.py` section with its guard | 8 |
-| `AGENTS.md` § Synthetic Jobs Convention | The enforcement line becomes true as written (`handle_rejection` own-row read, `analyze_feedback` filter) | 8 |
-| `CHANGELOG.md` `### Fixed` | PR 1 entry, using "editing a reject reason now updates what the scorer sees"; null-retry tier line | 8, 9 |
-| `docs/architecture.md` | Daily Triage (shadow pass), Data Model (three columns), Key Design Decisions (shadow first, switch-on criteria) | 17 |
+| `docs/architecture.md` (`scored_by` line) | Gains `operator` | 8 |
+| `docs/architecture/scripts.md` | `rescore_all --include-operator`; a new `backfill_scored_by.py` section | 8 |
+| `AGENTS.md` § Synthetic Jobs Convention | The enforcement line becomes true as written | 8 |
+| `CHANGELOG.md` `### Fixed` | PR 1 entry, with "editing a reject reason now updates what the scorer sees"; the null-retry line | 8, 9 |
+| `docs/architecture.md` | Daily Triage, Data Model and Key Design Decisions | 17 |
 | `docs/architecture/board-lifecycle.md` § Reject reasons | `scorer_scope` | 17 |
-| `docs/architecture/models-and-paths.md` | The scorer prompt still carries the hint, unchanged | 17 |
-| `docs/architecture/web-frontend.md` | Materials shadow section, panel counts, settings scope select | 18 |
+| `docs/architecture/models-and-paths.md` | The hint is unchanged | 17 |
 | `docs/architecture/file-map.md` | `scoring_loop.py` | 17 |
 | `docs/operations/config-reference.md`, `data/.env.example` | `FINDAJOB_LEARNED_ADJUSTMENT` | 17 |
 | `config/reject_reasons.yaml.example` | `scorer_scope` | 12 |
-| `CHANGELOG.md` `### Migration required` | 0018, image-swap rollback, loss of `scorer_scope` when an older image saves the settings page, the env var and config key | 10, 17 |
-| Spec | `## Decisions made during implementation` (items a–e) | 8, 17 |
-| In-code docstrings | `write_score`, `format_feedback_block`, the four operator helpers, `change_reject_reason`, `scoring_loop` module | 1, 4, 5, 6, 13–16 |
+| `CHANGELOG.md` `### Migration required` | 0018, image-swap rollback, the `scorer_scope` loss on an older image, the env var and the key | 10, 17 |
+| `docs/architecture/web-frontend.md` | Job-page sentence and the settings question | 18 |
+| `docs/operations/README.md` § `feedback-review` | The weekly sentence (§9's "notifications reference") | 18 |
+| Spec | `## Decisions made during implementation`, items a–g | 8, 17 |
+| In-code docstrings | `write_score`, `format_feedback_block`, the operator helpers, `change_reject_reason`, `scoring_loop` | 1, 4–6, 11, 13–16 |
 
-Not touched: `README.md` and `docs/getting-started/*`. No install or quick-start change.
+`README.md` and `docs/getting-started/*` are not touched.
 
 ## Verification gate
 
-**PR 1, before opening:**
-- [ ] `uv run pytest tests/ -q -n 2` — **needs slot**. Expect all pass.
-- [ ] `uv run ruff check src/ scripts/ tests/`, `uv run ruff format --check src/ scripts/ tests/`, `uv run mypy src/findajob/` — clean.
-- [ ] `git diff origin/main -- src/findajob/triage/null_score_retry.py`: only the UPDATE block and the import change.
-- [ ] `git diff origin/main --stat -- src/findajob/migrations/` → empty. No schema change; no label.
-- [ ] `grep -rn "scored_by='operator'" src/findajob/actions.py` → four helpers.
-
-**PR 2, before opening:**
-- [ ] `uv run pytest tests/ -q -n 2` — **needs slot**. Expect all pass.
+**PR 1:**
+- [ ] `uv run pytest tests/ -q -n 2` — **needs slot**. Expect all to pass.
 - [ ] The three gates are clean.
-- [ ] Schema snapshot diff limited to `jobs`; the 0018 hash is pinned.
-- [ ] `grep -rn "relevance_score\s*=" src/findajob/scoring_loop.py` → no write to `relevance_score` (only `llm_relevance_score=?` in WHERE clauses).
-- [ ] `grep -n "complete(\|log_call\|audit_log (" src/findajob/scoring_loop.py` → no LLM call, no `cost_log` write, no `audit_log` insert.
-- [ ] **Manual:**
-  - On a scratch `JSP_BASE` with an `init_test_db` database, run `uv run python scripts/triage.py` with the network off (it returns early), then confirm no `shadow_pass_*` event is logged.
-  - Then run `tests/test_triage_shadow_pass.py` again and confirm the event order.
+- [ ] `git diff origin/main -- src/findajob/triage/null_score_retry.py`: only the UPDATE block and the import change.
+- [ ] `git diff origin/main --stat -- src/findajob/migrations/` is empty, so PR 1 carries no label.
+
+**PR 2:**
+- [ ] `uv run pytest tests/ -q -n 2` — **needs slot**. Expect all to pass.
+- [ ] The three gates are clean.
+- [ ] The snapshot diff is limited to `jobs`, and the 0018 hash is pinned.
+- [ ] `scoring_loop.py` writes no `relevance_score`, makes no `complete(` call, makes no `log_call` and inserts no `audit_log` row (check with `grep`).
+- [ ] `git diff origin/main -- src/findajob/web/templates/board/ src/findajob/notifications/daily_stats.py` is empty: no board, panel or daily-stats change.
+- [ ] **Manual:** render `/settings/reject-reasons/`, and a foldered job with `would_lower` evidence, in a local `uvicorn` against a scratch `JSP_BASE`. Read the copy aloud: no numbers other than plain job counts, and no technical words.
 
 ## Self-review checklist
 
 **Spec coverage, §7.1 (PR 1):**
 
-| Bullet | Task |
+| Spec item | Task |
 |---|---|
-| `handle_rejection` reads `synthetic` from its fetched row | 2 |
-| `analyze_feedback` INNER JOIN, `synthetic=0` | 3 |
-| `actions.change_reject_reason` (one transaction, audit, route calls it) | 4 |
-| `write_score`, UPDATE only, used by orchestrator, `rescore_all`, `null_score_retry` (UPDATE only); writes `scored_by`, `company_tier`, `status` | 6, 9 |
-| Operator helpers set `scored_by='operator'` (refresh on every call) | 5 |
-| `rescore_all` skip and `--include-operator`; `backfill_scored_by` leaves `operator` | 7 |
-| `format_feedback_block` plus `feedback_block_unavailable`, output pinned | 1 |
-| The one live effect stated; no backfill; CHANGELOG Fixed | 4, 8 |
-| Tests on real code paths; docs per §9 | 2–9; 8 |
+| `handle_rejection` reads its own row | 2 |
+| `analyze_feedback` INNER JOIN | 3 |
+| `change_reject_reason` helper | 4 |
+| `write_score` | 6, 9 |
+| Operator `scored_by` | 5 |
+| `rescore_all` and backfill guards | 7 |
+| `format_feedback_block` and its log | 1 |
+| The live effect and its CHANGELOG entry | 4, 8 |
+| Docs | 8 |
 
 **Spec coverage, §7.2 (PR 2):**
 
-| Bullet | Task |
+| Spec item | Task |
 |---|---|
 | Migration 0018 | 10 |
-| `scoring_loop.py`: history 15, similarity 13, evidence and `LoopParams` 14, `run_shadow_pass` 16 | 13–16 |
-| `scorer_scope` key and defaults; settings select and banner | 12; 18 |
-| `FINDAJOB_LEARNED_ADJUSTMENT` | 16 |
-| `write_score` sets `llm_relevance_score` and resets the shadow columns | 11 |
-| Pass at the end of triage | 16 |
-| §3.8 visibility | 18 (counts helper in 16) |
+| `scoring_loop` | 13–16 |
+| `scorer_scope` key | 12 |
+| Settings question | 18 |
+| `FINDAJOB_LEARNED_ADJUSTMENT` | 16 (the `off` row hides both sentences: 18) |
+| `write_score` columns | 11 |
+| Triage-end pass | 16 |
+| §3.8 visibility: the weekly sentence, the job-page sentence and "Why?", the settings question, the events | 18; events in 16 |
 | Docs | 17, 18 |
 
-**§10 resolutions that apply:**
+**§10 resolutions:**
 
 | Finding | Task |
 |---|---|
-| C1: lowering target titles, self-reinforcement (share, k=4, distinct keys, target cap) | 14 |
-| C2: operator-acted rows becoming eligible again (audit ineligibility; refresh on every call) | 15; 5 |
-| I1: reversal not exact (full pass at triage end, fresh history) | 16 |
-| I2: write-lock discipline (batches, triage only) | 16 |
-| I3: `MAX(NULL, x)` in the danger check | Deferred; the danger check is untouched |
-| I4: θ unstable (containment, rule 2, computed table pinned; `corpus_size` recorded) | 13, 14 |
-| I5: `stage_updated` misused for decay (advances dated from `audit_log`) | 15 |
-| I6: synthetic jobs in counter-evidence | 2, 3, 15 |
-| I7: rollback incomplete | 10, 7, 15 |
-| I8: ungated argument, unmapped reasons, shadow mode | 12, 16, 18 |
-| I9: no arm for today's hint (`format_feedback_block` seam) | 1 |
-| Minor: clamp, flapping (write on change, `key_digest`) | 14; 16 |
-| Minor: Tier 1 floor | Recorded; nothing built |
-| Minor: `scored_by` readers and docs | 8 |
-| Minor: shared `Kind.SCORE` | Untouched |
+| C1 | 14 |
+| C2 | 15, 5 |
+| I1, I2 | 16 |
+| I3 | Deferred; untouched |
+| I4 | 13, 14 |
+| I5 | 15 |
+| I6 | 2, 3, 15 |
+| I7 | 7, 10, 15 |
+| I8 | 12, 16, 18 |
+| I9 seam | 1 |
+| Clamp | 14 |
+| Flapping | 16 |
+| Tier 1 floor | Recorded only |
+| `scored_by` docs | 8 |
+| `Kind.SCORE` | Untouched |
+| Re-look: target cap | 13, 14 |
+| Re-look: PR 1 live effect | 4, 8 |
+| Re-look: call site and crash safety | 16 |
+| Re-look: `b >= 9` guard | 14 |
+| Re-look: division by zero; both acts | 14 |
+| Re-look: company offset | 14 |
+| Re-look: WHERE guard | 16 |
+| Re-look: `rescore_all` freezing | 15 |
+| Re-look: `write_score` boundary | 6 |
+| Operator UI ruling (plain language, no numbers) | 18; reading recorded in 17 (g) |
 
-**Re-look resolutions:**
-
-| Finding | Task |
-|---|---|
-| Target-cap containment | 13, 14 |
-| PR 1 live effect stated | 4, 8 |
-| Call site, `try/except`, early returns | 16 |
-| `b >= 9` guard test | 14 |
-| Division by zero; key both advanced and rejected | 14 |
-| Advances offset company evidence | 14 |
-| WHERE compare-and-set | 16 |
-| `rescore_all` freezing | 15 |
-| `write_score` boundary | 6 |
-
-**Placeholder scan:** no `TBD`/`TODO`. The only value filled in at implementation time is the 0018 SHA-256, produced by a named command.
+**Placeholder scan:** no `TBD` or `TODO`. The only value filled in during implementation is the 0018 SHA-256, from a named command.
 
 **Contract consistency:**
 - `write_score(conn, job_id, scored, *, now=None) -> str` (Tasks 6, 9, 11).
 - `change_reject_reason(conn, job, new_reason, *, changed_by="user") -> bool`, imported as `change_reject_reason_action` (4).
-- `load_scorer_scopes() -> dict[str, str]` and `unscoped_reject_reasons()` (12, used in 16 and 18).
-- `ELIGIBLE_SQL` and `no_operator_stage_clause` (15, used in 16 and in the `rescore_all` part of 15).
-- `FeedbackHistory.from_records(rejects, advances, corpus_titles, scopes, target_role_text, now)` (14, used in 15).
-- `shadow_adjustment(title, company, base_score, history, *, exclude_job_id=None, params=LoopParams())` (14, used in 16).
-- `run_shadow_pass(conn, history)`, `shadow_counts(conn)`, `read_evidence(raw)` and `learned_adjustment_mode()` (16, used in 18).
+- `load_scorer_scopes()` and `unscoped_reject_reasons()` (12; used in 16 and 18).
+- `ELIGIBLE_SQL` and `no_operator_stage_clause` (15; used in 16).
+- `FeedbackHistory.from_records(...)` and `shadow_adjustment(...)` (14; used in 15 and 16).
+- `run_shadow_pass`, `learned_adjustment_mode`, `read_evidence`, `turned_down_summary` and `weekly_summary` (16; used in 18).
 
-**Coordination:** Task 9 is last in PR 1, starts with a rebase, and touches only the score UPDATE in `null_score_retry.py`.
+**Coordination:** Task 9 is last in PR 1, starts with a rebase, and changes only the score UPDATE in `null_score_retry.py`.
 
 ### Critical Files for Implementation
 - `src/findajob/scoring.py`
