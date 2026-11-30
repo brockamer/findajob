@@ -186,6 +186,14 @@ class Budget:
     keeps at most ``workers`` calls reserved and unsettled at once. A real response that carries no
     ``usage.cost`` is booked as $0.00 by ``findajob.llm.openrouter`` itself, so this class cannot see
     it. That gap is known and is not closed here.
+
+    The cap counts booked cost only, and the ``workers`` bound above holds for booked cost. ``complete()``
+    retries rate-limit, upstream and network errors (a read timeout counts as network) up to
+    ``DEFAULT_MAX_ATTEMPTS`` times per call, and a timed-out or retried attempt may still be billed by the
+    provider without ever reaching ``cost_usd``; a call that fails on every attempt books $0. That
+    spend is possible, is not counted here, and is not bounded by ``workers``. The abort after
+    ``MAX_CONSECUTIVE_FAILURES`` failures in a row and the 1% publish gate limit a sustained run of such
+    failures; they do not remove the possibility.
     """
 
     def __init__(self, *, max_usd: float, per_call_usd: float) -> None:
@@ -281,7 +289,8 @@ def run_llm_pass(
 
     On any exit through an exception (a KeyboardInterrupt included) the queued calls are cancelled, the
     calls already in flight are waited for, ``on_abort`` is given what was paid for, and the exception is
-    re-raised.
+    re-raised. The wait includes the retries of each in-flight call, so an interrupt can take a few
+    minutes to return (up to about 3 x 60 s plus backoff).
     """
     slots = threading.BoundedSemaphore(max(1, workers))
     streak_lock = threading.Lock()
@@ -589,7 +598,9 @@ def main(
     """Run the eval command. ``base_dir`` is the scratch folder findajob was pointed at.
 
     ``data_dir`` and ``results_dir`` are test seams; their defaults are the tracked folders.
-    Exit codes: 0 done; 2 refused (guard or flags); 3 a pre-run check failed; 4 stopped at the cap.
+    Exit codes: 0 done; 2 refused (guard or flags); 3 a pre-run check failed; 4 the run did not finish
+    or was not published (stopped at the spending cap, a pass aborted after repeated failures, or too many
+    calls gave no score). The partial results stay in the scratch folder.
     """
     if not _guard_ok(base_dir):
         print(_GUARD_MESSAGE, file=sys.stderr)
@@ -818,7 +829,7 @@ def _run(
     ran_fully = len(done) == len(plan) and all(
         not r.stopped and not r.aborted and r.never_submitted == 0 for r in done.values()
     )
-    publishable = ran_fully and not sampling and failures * 100 <= planned_calls
+    publishable = ran_fully and not sampling and failures * 100 <= planned_calls * _MAX_FAILURE_PERCENT
 
     def scores_of(name: str) -> dict[str, int | None]:
         return done[name].scores if name in done else {}

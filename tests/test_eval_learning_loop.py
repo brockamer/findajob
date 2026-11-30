@@ -913,7 +913,7 @@ def test_an_interrupt_in_main_keeps_the_scratch_folder_and_the_paid_scores(
     assert str(scratch) in capsys.readouterr().out
 
 
-def test_ten_failures_in_a_row_abort_the_pass(data: m.MadeUpData) -> None:
+def test_ten_failures_in_a_row_abort_the_pass(data: m.MadeUpData, tmp_path: Path) -> None:
     def scorer(title, company, location, jd_text, candidate_profile="", feedback_block=""):
         raise RuntimeError("secret-looking message sk-123")
 
@@ -925,6 +925,12 @@ def test_ten_failures_in_a_row_abort_the_pass(data: m.MadeUpData) -> None:
     assert result.aborted and result.calls == 10 and result.failures == 10
     assert result.never_submitted == 190
     assert set(result.errors.values()) == {"RuntimeError"}
+    # only the exception type name is kept: the message may hold a key or a URL
+    ll._write_pass(tmp_path, "arm1", result)
+    raw_text = (tmp_path / "pass-arm1.json").read_text()
+    assert "RuntimeError" in raw_text
+    for kept in (raw_text, repr(result)):
+        assert "sk-123" not in kept and "secret-looking" not in kept
     result4 = ll.run_llm_pass(
         _jobs(data, 200), profile_text="", feedback_block="", budget=budget, scorer=scorer, workers=4
     )

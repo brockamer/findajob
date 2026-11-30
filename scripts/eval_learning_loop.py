@@ -10,8 +10,10 @@ Usage:
     eval_learning_loop.py --run --max-usd 20           # the paid run, with a hard spending cap
 
 It works in its own scratch folder. The made-up data is copied there, so no instance's database, config
-or notifications are touched. The folder is removed afterwards (unless --keep-scratch, a probe run or a
-cap stop), and the API key is read from the process environment only.
+or notifications are touched. The folder is removed after a full run whose results are published, and after
+an estimate. It is kept, with its path printed, for --keep-scratch, a probe run (--sample-families), a cap
+stop, an aborted pass, an unpublished run, an interrupt or an error: from the first paid call it may hold
+paid results. The API key is read from the process environment only.
 """
 
 import os
