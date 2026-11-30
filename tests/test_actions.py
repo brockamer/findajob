@@ -960,6 +960,22 @@ def test_handle_rejection_skips_feedback_log_for_synthetic(tmp_path, monkeypatch
     assert real_after["stage"] == "rejected"
 
 
+def test_handle_rejection_reads_synthetic_from_db_row(db):
+    """The web callers pass a row that lacks ``synthetic``; the helper must read
+    the flag from its own SELECT, not from the caller's row (#1337)."""
+    inserted = insert_job(db, stage="scored", title="[SPEC] Charge Nurse", company="Riverbend Clinic")
+    db.execute("UPDATE jobs SET synthetic=1, source='web_speculative' WHERE id=?", (inserted["id"],))
+    db.commit()
+    row_without_synthetic = db.execute(
+        "SELECT id, title, company, stage, relevance_score FROM jobs WHERE id=?", (inserted["id"],)
+    ).fetchone()
+
+    actions.handle_rejection(db, row_without_synthetic, "Skills Mismatch")
+
+    assert db.execute("SELECT COUNT(*) FROM feedback_log WHERE job_id=?", (inserted["id"],)).fetchone()[0] == 0
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (inserted["id"],)).fetchone()["stage"] == "rejected"
+
+
 # ── deferred_fs atomic-composition kwarg (#709, supersedes #707 commit=False) ──
 
 

@@ -115,11 +115,13 @@ def handle_rejection(
         "UPDATE jobs SET stage=?, reject_reason=?, updated_at=? WHERE id=?", ("rejected", reason, now, job["id"])
     )
     # jd_excerpt: first 500 chars of raw_jd_text for post-hoc analysis
-    jd = conn.execute("SELECT raw_jd_text, prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    jd = conn.execute("SELECT raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE id=?", (job["id"],)).fetchone()
     jd_excerpt = (jd["raw_jd_text"] or "")[:500] if jd and jd["raw_jd_text"] else ""
     from findajob.classification import is_synthetic_job  # local import to avoid circular at module load
 
-    if not is_synthetic_job(job):
+    # Read the flag from this helper's own row: the web callers' SELECTs omit `synthetic`,
+    # and is_synthetic_job reads a missing key as False (#1337).
+    if not (jd is not None and is_synthetic_job(jd)):
         conn.execute(
             """INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason, jd_excerpt)
                VALUES (?, ?, ?, ?, ?, ?)""",

@@ -409,6 +409,25 @@ class TestReject:
         fb = _fetch_feedback(client, "fp_scored")
         assert fb == [("Wrong Level", "Senior Ops")]
 
+    def test_synthetic_reject_writes_no_feedback_log(self, client: TestClient):
+        conn = sqlite3.connect(client._db_path)
+        _insert_job(
+            conn,
+            fingerprint="fp_spec_teacher",
+            stage="scored",
+            title="[SPEC] Special Education Teacher",
+            company="Maple Grove Schools",
+        )
+        conn.execute("UPDATE jobs SET synthetic=1, source='web_speculative' WHERE fingerprint='fp_spec_teacher'")
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_spec_teacher/reject", data={"reason": "Skills Mismatch"})
+
+        assert response.status_code == 200
+        assert _fetch_stage(client, "fp_spec_teacher") == "rejected"
+        assert _fetch_feedback(client, "fp_spec_teacher") == []
+
     def test_empty_reason_defaults_to_other(self, client: TestClient):
         response = client.post("/board/jobs/fp_scored/reject", data={"reason": ""})
 
