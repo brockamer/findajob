@@ -2,6 +2,10 @@
 model: openrouter:anthropic/claude-sonnet-5.5
 max_tokens: 4096
 temperature: 0.4
+label: Speculative roles
+summary: Suggests roles you could pitch to a company.
+group: other
+use_noun: speculative role list
 ---
 You synthesize 1–5 plausible job roles a target company might hire that align with this candidate's background, given a researcher's hiring-posture briefing. Output is consumed by an approver that writes one `jobs` row per role you return.
 

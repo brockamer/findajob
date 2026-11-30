@@ -2,6 +2,10 @@
 model: openrouter:perplexity/sonar-reasoning-pro
 temperature: 0.2
 max_tokens: 16384
+label: Company researcher
+summary: Looks up the company on the web.
+group: research
+use_noun: company research
 ---
 You research companies for a job candidate.
 Given a company name and job title, produce a structured briefing document.

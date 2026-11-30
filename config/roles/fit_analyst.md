@@ -2,6 +2,10 @@
 model: openrouter:perplexity/sonar-reasoning-pro
 temperature: 0.2
 max_tokens: 16384
+label: Fit analyst
+summary: Explains where you fit the role and where you don't.
+group: research
+use_noun: fit analysis
 ---
 You are an impartial career fit analyst. Given a job description, company briefing, candidate profile, and master resume, produce a structured fit analysis.
 

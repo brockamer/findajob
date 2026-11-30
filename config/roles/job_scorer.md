@@ -1,6 +1,11 @@
 ---
 model: openrouter:deepseek/deepseek-v3.2
 temperature: 0.1
+label: Job scorer
+summary: Rates how well each new job fits you.
+group: scoring
+use_noun: job score
+cost_operations: [score, rescore]
 ---
 You are a brutally honest career screener evaluating job postings for a specific candidate.
 The candidate's full profile is injected into every prompt under the header CANDIDATE PROFILE.

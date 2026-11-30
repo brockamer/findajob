@@ -1,6 +1,10 @@
 ---
 model: openrouter:google/gemini-3-flash-preview
 temperature: 0.1
+label: Résumé reviewer
+summary: Lists what changed between your résumé and the tailored one.
+group: application
+use_noun: résumé check
 ---
 You compare an original master resume with a tailored version made for one job application.
 

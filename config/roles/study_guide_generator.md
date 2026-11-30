@@ -2,6 +2,10 @@
 model: openrouter:anthropic/claude-sonnet-5.5
 max_tokens: 8192
 temperature: 0.3
+label: Study guide
+summary: Writes a study guide for the interview.
+group: interview
+use_noun: study guide
 ---
 You produce structured interview study guides for a job candidate preparing for an interview.
 Refer to the candidate by the `Name:` field from the CANDIDATE PROFILE Identity section. Never duplicate or alter the name.

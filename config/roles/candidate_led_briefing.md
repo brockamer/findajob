@@ -2,6 +2,10 @@
 model: openrouter:perplexity/sonar-deep-research
 temperature: 0.3
 max_tokens: 16384
+label: Candidate-led briefing
+summary: Researches a company you name, in depth.
+group: other
+use_noun: candidate-led briefing
 ---
 You are a research analyst producing a hiring-posture briefing on a target company for a candidate considering speculative cold outreach. The candidate's profile and master resume are provided as context. There is no job description — you are inferring likely role surfaces from the company's apparent hiring direction, recent announcements, leadership communications, and operational footprint.
 

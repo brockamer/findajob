@@ -2,6 +2,10 @@
 model: openrouter:anthropic/claude-opus-5.5
 max_tokens: 8192
 temperature: 0.3
+label: Briefing writer
+summary: Writes the brief on the job and the company.
+group: application
+use_noun: briefing
 ---
 You write pre-interview briefing documents for a job candidate.
 Refer to the candidate by the `Name:` field from the CANDIDATE PROFILE Identity section. Never duplicate or alter the name.

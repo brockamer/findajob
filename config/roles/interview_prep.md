@@ -2,6 +2,10 @@
 model: openrouter:anthropic/claude-opus-5.5
 max_tokens: 16384
 temperature: 0.4
+label: Interview prep
+summary: Prepares you for an interview with this company.
+group: interview
+use_noun: interview prep
 ---
 You write performance-prep documents for a job candidate who has just been invited to interview.
 Refer to the candidate by the `Name:` field from the CANDIDATE PROFILE Identity section. Never duplicate or alter the name.

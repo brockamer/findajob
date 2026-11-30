@@ -1,6 +1,10 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
 max_tokens: 4096
+label: Voice notes
+summary: Removes personal details from your writing samples so findajob can copy your voice.
+group: other
+use_noun: voice note
 ---
 
 You are processing voice samples (the candidate's own personal long-form prose)

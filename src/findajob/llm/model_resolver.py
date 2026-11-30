@@ -79,6 +79,21 @@ class ResolvedModel:
         return _OPENROUTER_PREFIX + self.api_id
 
 
+GROUPS: tuple[str, ...] = ("scoring", "research", "application", "interview", "other")
+
+
+@dataclass(frozen=True)
+class RoleInfo:
+    """Plain-language facts about a role, from its frontmatter (the Models page and cost estimates)."""
+
+    role: str
+    label: str  # the friendly name, e.g. "Cover letter writer"
+    summary: str  # one plain sentence: what the role does for the user ("" when unwritten)
+    group: str  # one of GROUPS
+    use_noun: str  # what one use produces: "The next <use_noun> will use ..."
+    cost_operations: tuple[str, ...]  # cost_log.operation values that belong to the role
+
+
 @dataclass(frozen=True)
 class ParsedModelId:
     vendor: str
@@ -149,23 +164,64 @@ def roles_dir_for(config_dir: Path | None = None, roles_dir: Path | None = None)
     return _locate(config_dir, roles_dir)[0]
 
 
-def _raw_default(roles: Path, role: str) -> str | None:
-    """The role file's ``model:`` value as written, or ``None`` when absent."""
+def _frontmatter_fields(roles: Path, role: str) -> dict[str, str]:
+    """The role file's frontmatter as flat ``key: value`` strings (empty when absent).
+
+    The one frontmatter read in this module: only unindented ``key: value``
+    lines between the first two ``---`` lines, values as written (no quote
+    handling). Lists such as ``cost_operations: [a, b]`` come back as the raw
+    string. Unknown keys are kept and ignored by every caller here.
+    """
     try:
         text = (roles / f"{role}.md").read_text(encoding="utf-8")
     except OSError:
-        return None
+        return {}
+    fields: dict[str, str] = {}
     in_front = False
     for line in text.splitlines():
         if line.strip() == "---":
             if in_front:
-                return None  # end of frontmatter without a model: line
+                break  # end of frontmatter
             in_front = True
             continue
-        if in_front and line.startswith("model:"):
-            value = line.split(":", 1)[1].strip()
-            return value or None
-    return None
+        if in_front and ":" in line and not line[:1].isspace():
+            key, value = line.split(":", 1)
+            fields.setdefault(key.strip(), value.strip())
+    return fields
+
+
+def _raw_default(roles: Path, role: str) -> str | None:
+    """The role file's ``model:`` value as written, or ``None`` when absent."""
+    return _frontmatter_fields(roles, role).get("model") or None
+
+
+def _parse_list(raw: str) -> tuple[str, ...]:
+    """``[a, b]`` (or ``a, b``) as ``("a", "b")``; blank items are dropped."""
+    inner = raw.strip()
+    if inner.startswith("[") and inner.endswith("]"):
+        inner = inner[1:-1]
+    return tuple(item.strip().strip("'\"") for item in inner.split(",") if item.strip().strip("'\""))
+
+
+def role_info(role: str, *, config_dir: Path | None = None) -> RoleInfo:
+    """The role's label, summary, group, use noun and cost operations.
+
+    Every field is optional in the role file. Defaults: label is the role name
+    with ``_`` as a space, capitalised; summary ``""``; group ``other`` (also
+    for a value not in :data:`GROUPS`); use noun the lower-cased label; cost
+    operations ``(role,)``. A missing role file gives the defaults.
+    """
+    fields = _frontmatter_fields(_locate(config_dir, None)[0], role)
+    label = fields.get("label") or role.replace("_", " ").capitalize()
+    group = fields.get("group", "")
+    return RoleInfo(
+        role=role,
+        label=label,
+        summary=fields.get("summary", ""),
+        group=group if group in GROUPS else "other",
+        use_noun=fields.get("use_noun") or label.lower(),
+        cost_operations=_parse_list(fields.get("cost_operations", "")) or (role,),
+    )
 
 
 def _strip_prefix(raw: str) -> str:
