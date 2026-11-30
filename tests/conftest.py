@@ -168,6 +168,26 @@ def _no_live_ntfy_post(monkeypatch):
     monkeypatch.setattr(ntfy, "_post", _blocked)
 
 
+@pytest.fixture(autouse=True)
+def _no_live_model_list(monkeypatch):
+    """Stop any test from fetching OpenRouter's public model list (#1169).
+
+    Prep Phase A asks for the list when it projects a cost, so every test that
+    runs it would otherwise make a live GET. The one live call is
+    ``openrouter_models._fetch``: replace it with "the list is unavailable"
+    (``None``, the fail-closed answer) and clear the in-process cache around
+    each test. A test that needs a list patches ``fetch_models`` where its code
+    under test looks it up; ``tests/test_openrouter_models.py`` restores the real
+    ``_fetch`` in its own autouse fixture and patches ``urlopen`` instead.
+    """
+    from findajob import openrouter_models
+
+    openrouter_models.reset_cache_for_tests()
+    monkeypatch.setattr(openrouter_models, "_fetch", lambda: None)
+    yield
+    openrouter_models.reset_cache_for_tests()
+
+
 _API_KEY_ENV = ("OPENROUTER_API_KEY", "RAPIDAPI_KEY", "GEMINI_API_KEY")
 
 

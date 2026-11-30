@@ -37,6 +37,7 @@ from findajob.openrouter_models import fetch_models, reset_cache_for_tests
 
 FIXTURE = Path(__file__).parent / "fixtures" / "llm" / "openrouter_models_list.json"
 REPO_ROLES = Path(__file__).resolve().parents[1] / "config"
+_REAL_FETCH = om._fetch  # captured at import, before conftest's autouse fixture replaces it
 
 
 def _fixture_body() -> dict[str, Any]:
@@ -89,6 +90,7 @@ class _Clock:
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     reset_cache_for_tests()
+    monkeypatch.setattr(om, "_fetch", _REAL_FETCH)  # conftest stubs it for every other test
     clock = _Clock()
     monkeypatch.setattr(om, "_now", clock)
 

@@ -246,3 +246,111 @@ def test_projection_exceeds_ceiling_triggers_high(db: sqlite3.Connection) -> Non
     assert result.ceiling_usd == pytest.approx(0.15, rel=1e-3)
     assert result.projected_usd > result.ceiling_usd
     assert result.n_roles_with_history == 3
+
+
+# ── cold model: price from live rates (#1169, N3) ───────────────────────
+
+
+def _models(**prices: tuple[float, float]):
+    from findajob.openrouter_models import ModelInfo
+
+    return {
+        mid: ModelInfo(
+            id=mid,
+            name=mid,
+            input_per_mtok=pin,
+            output_per_mtok=pout,
+            context_length=None,
+            max_completion_tokens=None,
+            has_web_search=False,
+            web_search_price_per_request=None,
+        )
+        for mid, (pin, pout) in prices.items()
+    }
+
+
+def _seed_tokens_row(db: sqlite3.Connection, *, job_id: str, operation: str, model: str, tin: int, tout: int) -> None:
+    db.execute(
+        """INSERT INTO cost_log (job_id, operation, model, input_tokens, output_tokens, cost_usd, success, logged_at)
+           VALUES (?, ?, ?, ?, ?, 0.5, 1, datetime('now', '-1 days'))""",
+        (job_id, operation, model, tin, tout),
+    )
+
+
+def test_cold_model_is_priced_from_rates_and_counts_toward_the_total(db: sqlite3.Connection) -> None:
+    from findajob.prep.cost_projection import compute_projection
+
+    # briefing_writer has history on the old model only; the resolver now points at a new one.
+    _seed_job(db, "j1")
+    _seed_tokens_row(
+        db, job_id="j1", operation="briefing_writer", model="openrouter:vendor-b/old", tin=10_000, tout=2_000
+    )
+    # fit_analyst has history on its current model.
+    _seed_job(db, "j2")
+    _seed_cost_row(
+        db, job_id="j2", operation="fit_analyst", model="openrouter:vendor-c/warm", cost_usd=0.07, days_ago=2
+    )
+    db.commit()
+    resolver = _stub_resolver({"briefing_writer": "openrouter:vendor-a/new", "fit_analyst": "openrouter:vendor-c/warm"})
+
+    result = compute_projection(
+        db,
+        roles=("briefing_writer", "fit_analyst"),
+        role_model_fn=resolver,
+        models=_models(**{"vendor-a/new": (4.0, 20.0)}),
+    )
+
+    cold = 10_000 * 4.0 / 1e6 + 2_000 * 20.0 / 1e6  # 0.08
+    assert result.projected_usd == pytest.approx(cold + 0.07)
+    assert result.n_roles == 2
+    assert result.n_roles_with_history == 1
+    assert result.n_roles_without_history_for_model == 1
+    by_role = {r.role: r for r in result.per_role}
+    assert by_role["briefing_writer"].median_usd == pytest.approx(cold)
+    assert by_role["fit_analyst"].median_usd == pytest.approx(0.07)
+    assert result.expensive_role == "briefing_writer"
+
+
+def test_cold_model_with_no_usable_rates_has_no_figure(db: sqlite3.Connection) -> None:
+    from findajob.prep.cost_projection import compute_projection
+
+    _seed_job(db, "j1")
+    _seed_tokens_row(
+        db, job_id="j1", operation="briefing_writer", model="openrouter:vendor-b/old", tin=10_000, tout=2_000
+    )
+    db.commit()
+    resolver = _stub_resolver({"briefing_writer": "openrouter:vendor-a/new"})
+
+    for models in (None, _models(**{"vendor-z/other": (1.0, 1.0)})):
+        result = compute_projection(db, roles=("briefing_writer",), role_model_fn=resolver, models=models)
+        assert result.projected_usd is None
+        assert result.n_roles_with_history == 0
+        assert result.n_roles_without_history_for_model == 1
+        assert result.per_role[0].median_usd is None
+
+
+def test_a_role_with_no_rows_at_all_stays_without_a_figure_even_with_rates(db: sqlite3.Connection) -> None:
+    from findajob.prep.cost_projection import compute_projection
+
+    resolver = _stub_resolver({"briefing_writer": "openrouter:vendor-a/new"})
+    result = compute_projection(
+        db,
+        roles=("briefing_writer",),
+        role_model_fn=resolver,
+        models=_models(**{"vendor-a/new": (4.0, 20.0)}),
+    )
+    assert result.projected_usd is None
+    assert result.n_roles_without_history_for_model == 1
+
+
+def test_all_roles_with_history_report_zero_without_history(db: sqlite3.Connection) -> None:
+    from findajob.prep.cost_projection import compute_projection
+
+    _seed_job(db, "j1")
+    _seed_cost_row(db, job_id="j1", operation="briefing_writer", model="opus", cost_usd=0.40, days_ago=2)
+    db.commit()
+    result = compute_projection(
+        db, roles=("briefing_writer",), role_model_fn=_stub_resolver({"briefing_writer": "opus"})
+    )
+    assert result.n_roles_without_history_for_model == 0
+    assert result.per_role[0].n_samples == 1

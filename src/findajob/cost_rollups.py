@@ -12,9 +12,15 @@ no multiplier — the OpenRouter API is the authoritative source.
 from __future__ import annotations
 
 import sqlite3
+import statistics
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
+
+if TYPE_CHECKING:
+    from findajob.openrouter_models import ModelList
 
 
 def _get(row: sqlite3.Row | tuple, idx: int, name: str):
@@ -250,3 +256,92 @@ def spend_this_month(
     ).fetchone()
     total = _get(row, 0, "total")
     return float(total) if total is not None else 0.0
+
+
+@dataclass(frozen=True)
+class UseEstimate:
+    """What one call of a role costs on one model, and how that figure was reached.
+
+    ``basis`` is ``history`` (the median ``cost_usd`` of that model's own recent
+    calls), ``rates`` (typical token counts from the role's recent calls on any
+    model, priced at the model's live per-million-token rates), or ``none``
+    (no figure: ``usd`` is ``None``). ``n_samples`` is the number of
+    ``cost_log`` rows the figure rests on (0 for ``none``).
+    """
+
+    usd: float | None
+    basis: Literal["history", "rates", "none"]
+    n_samples: int = 0
+
+
+def _placeholders(operations: Sequence[str]) -> str:
+    return ",".join("?" for _ in operations)
+
+
+def role_use_estimate(
+    conn: sqlite3.Connection,
+    *,
+    operations: Sequence[str],
+    log_model: str,
+    api_id: str,
+    models: ModelList | None,
+) -> UseEstimate:
+    """Estimate the cost of one call of a role on ``log_model``, from the last 30 days.
+
+    ``operations`` are the ``cost_log.operation`` values the role logs under
+    (:attr:`findajob.llm.model_resolver.RoleInfo.cost_operations`); ``log_model``
+    is the ``openrouter:<id>`` form ``cost_log.model`` holds, ``api_id`` the bare
+    id the model list is keyed by.
+
+    1. **history**: rows for these operations on exactly ``log_model`` with a
+       non-null ``cost_usd`` give their median.
+    2. **rates**: otherwise, when ``models`` lists ``api_id`` and rows for these
+       operations on any model have both token counts, the figure is the median
+       input tokens at the model's input price plus the median output tokens at
+       its output price. This is what lets a model nobody has run yet show a
+       price.
+    3. **none**: otherwise.
+
+    The unit is one CALL, the unit the prep projection sums. A role usually runs
+    once per prep, so the figure is close to the cost per prep. Not included: the
+    per-search charge of web-search models and any long-context surcharge, so a
+    ``rates`` figure can read low for those, and a role that runs several times
+    per use (a retry, a regenerate) is not multiplied.
+    """
+    if not operations:
+        return UseEstimate(usd=None, basis="none")
+    marks = _placeholders(operations)
+    rows = conn.execute(
+        f"""SELECT cost_usd
+            FROM cost_log
+            WHERE operation IN ({marks})
+              AND model = ?
+              AND cost_usd IS NOT NULL
+              AND logged_at IS NOT NULL
+              AND logged_at >= datetime('now', '-30 days')""",
+        (*operations, log_model),
+    ).fetchall()
+    if rows:
+        return UseEstimate(
+            usd=float(statistics.median(float(r[0]) for r in rows)), basis="history", n_samples=len(rows)
+        )
+
+    info = models.get(api_id) if models is not None else None
+    if info is None:
+        return UseEstimate(usd=None, basis="none")
+    rows = conn.execute(
+        f"""SELECT input_tokens, output_tokens
+            FROM cost_log
+            WHERE operation IN ({marks})
+              AND input_tokens IS NOT NULL
+              AND output_tokens IS NOT NULL
+              AND logged_at IS NOT NULL
+              AND logged_at >= datetime('now', '-30 days')""",
+        tuple(operations),
+    ).fetchall()
+    if not rows:
+        return UseEstimate(usd=None, basis="none")
+    tokens_in = statistics.median(float(r[0]) for r in rows)
+    tokens_out = statistics.median(float(r[1]) for r in rows)
+    usd = tokens_in * info.input_per_mtok / 1e6 + tokens_out * info.output_per_mtok / 1e6
+    return UseEstimate(usd=usd, basis="rates", n_samples=len(rows))

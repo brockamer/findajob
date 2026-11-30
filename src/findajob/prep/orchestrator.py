@@ -27,6 +27,7 @@ from findajob.db import connect
 from findajob.llm.openrouter import LLMSpendCeilingExceeded
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
+from findajob.openrouter_models import fetch_models
 from findajob.paths import BASE, IMAGE_ROOT, load_env
 from findajob.prep.briefing import read_briefing
 from findajob.prep.change_report import check_change_report, resume_diff_summary
@@ -420,7 +421,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         # not a gate. ``prep_cost_projection_high`` fires only when both
         # values are populated and projection exceeds 1.5x recent median.
         try:
-            projection = compute_projection(conn)
+            projection = compute_projection(conn, models=fetch_models())
             log_event(
                 "prep_cost_projection",
                 job_id=job_id,
@@ -429,6 +430,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 projected_cost_usd=projection.projected_usd,
                 n_roles=projection.n_roles,
                 n_roles_with_history=projection.n_roles_with_history,
+                n_roles_without_history_for_model=projection.n_roles_without_history_for_model,
                 expensive_role=projection.expensive_role,
                 recent_median_usd=projection.recent_median_usd,
                 n_history_preps=projection.n_history_preps,

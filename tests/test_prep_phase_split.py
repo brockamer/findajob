@@ -217,6 +217,43 @@ def test_phase_a_transitions_to_briefing_ready(isolated_base, mocked_orchestrato
     assert row["probability_score"] is not None, "Phase A must write probability_score"
 
 
+def test_phase_a_projection_event_prices_a_cold_model_from_the_live_list(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """#1169 N3: the orchestrator hands the live model list to the projection and
+    logs how many roles had no history on their current model."""
+    import findajob.prep.orchestrator as orch
+    from findajob.llm.model_resolver import resolve
+    from findajob.openrouter_models import ModelInfo
+    from findajob.prep.cost_projection import PREP_ROLES
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE cost_log (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, operation TEXT, model TEXT, "
+        "input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, success INTEGER, logged_at TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO cost_log (job_id, operation, model, input_tokens, output_tokens, cost_usd, success, logged_at) "
+        "VALUES (NULL, 'company_researcher', 'openrouter:vendor-x/elsewhere', 1000, 1000, 0.5, 1, datetime('now'))"
+    )
+    conn.commit()
+    conn.close()
+    _seed_job(db_path)
+    live = {
+        api_id: ModelInfo(api_id, api_id, 2.0, 10.0, None, None, False, None)
+        for api_id in (resolve(r).api_id for r in PREP_ROLES)
+    }
+    monkeypatch.setattr(orch, "fetch_models", lambda: live)
+
+    orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+
+    (event,) = [e for e in _events(isolate_event_log) if e["event"] == "prep_cost_projection"]
+    assert event["projected_cost_usd"] == pytest.approx(1000 * 2.0 / 1e6 + 1000 * 10.0 / 1e6)
+    assert event["n_roles_with_history"] == 0
+    assert event["n_roles_without_history_for_model"] == len(PREP_ROLES)
+
+
 def test_phase_a_writes_briefing_md_to_disk(isolated_base, mocked_orchestrator, isolate_event_log) -> None:
     """Phase A writes a briefing.md (or {Prefix} Briefing - ... .md) to
     the prep folder — Phase B reads from that file on entry."""
