@@ -4,6 +4,9 @@ Thanks for sending a PR. A few notes before you submit:
 - See CONTRIBUTING.md for the full contributor guide (dev setup, commit conventions,
   architectural invariants).
 - For substantive changes, please file an issue first so we can align on shape.
+- Changes to authentication, secrets, backup, restore and cost paths are made by the
+  maintainer only. Open an issue for those instead of a PR (see docs/status.md,
+  Contributions).
 - Run `uv run pytest`, `uv run ruff check src/ tests/`, and
   `uv run ruff format --check src/ tests/` before opening the PR.
 -->
