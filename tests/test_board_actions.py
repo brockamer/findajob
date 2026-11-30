@@ -3531,6 +3531,19 @@ class TestRunningPrepTaskRefusesFolderMoves:
         assert client.post("/board/jobs/fp_briefing/apply").status_code == 200
         assert _fetch_stage(client, "fp_briefing") == "applied"
 
+    def test_another_jobs_running_prep_task_does_not_block_apply(self, client: TestClient):
+        _seed_briefing_ready(client)
+        self._task(client, "id_other_job", "prep", "running")
+
+        assert client.post("/board/jobs/fp_briefing/apply").status_code == 200
+
+    @pytest.mark.parametrize("action", ["waitlist", "reject"])
+    def test_a_finished_task_does_not_block_waitlist_or_reject(self, client: TestClient, action: str):
+        _seed_briefing_ready(client)
+        self._task(client, "id_briefing", "prep_phase_b", "succeeded")
+
+        assert client.post(f"/board/jobs/fp_briefing/{action}", data={"reason": "Other"}).status_code == 200
+
     def test_a_running_task_of_another_kind_does_not_block_apply(self, client: TestClient):
         _seed_briefing_ready(client)
         self._task(client, "id_briefing", "interview_prep", "running")
