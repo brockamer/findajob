@@ -469,11 +469,11 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 ### 8.2 Open
 
-1. **Are the constants right?** θ, the half-life, k, the thresholds and the caps are untested until #1331 runs.
+1. **Are the constants right?** θ, the half-life, k, the thresholds and the caps are untested until #1331 runs. Measured once on made-up data with the shipped `LoopParams` (see `docs/evals.md`); not tuned. The tune split is held out.
 2. **Should a would-score below the Tier 1 floor stay possible at switch-on?** Not addressed by #1331.
 3. **Does the operator need a `level` scope?** Reasons such as "Too Senior" stay `none` until one exists. Not addressed by #1331.
-4. **Is containment too strict?** It misses reworded titles. Shadow evidence will show how often.
-5. **Should switch-on keep the hint and stack code on top, or drop the hint?** The derived arm (§5.2) informs this.
+4. **Is containment too strict?** It misses reworded titles. Shadow evidence will show how often. On the made-up data the trial matched no history for 50 of the 128 role-pattern test jobs (status `no_match`), where half of the history titles are deliberately reworded (2026-11-30 run).
+5. **Should switch-on keep the hint and stack code on top, or drop the hint?** The derived arm (§5.2) informs this. On the made-up data, hint plus code showed no clear difference from today's hint alone (+36 jobs scored right, below the verdict bar); the derived arm counts the history twice, so this is a hint, not a fair comparison (2026-11-30 run).
 
 ## 9. Documentation impact
 
