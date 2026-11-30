@@ -270,3 +270,60 @@ def test_builtin_lists_frozen() -> None:
         {"", "us", "usa", "united states", "canada", "uk", "united kingdom", "eu", "europe", "remote"}
     )
     assert _LOC_TRAILING_COUNTRY_RE.pattern == r",\s*(?:united\s+states|usa?|canada|uk|united\s+kingdom)\s*$"
+
+
+# ── Files that add nothing must change nothing (#1168) ──────────────────────
+
+NO_OP_FILES: dict[str, str] = {
+    "empty": "",
+    "comment_only": "# nothing here\n",
+    "search_only": "search:\n  country: ca\n  experience_levels: []\n  employment_types: [contract]\n",
+    "empty_duplicate_matching": (
+        "duplicate_matching:\n  extra_abbreviations: {}\n  extra_country_level_places: []\nextra_staffing_firms: []\n"
+    ),
+    "unreadable": "- not\n- a mapping\n",
+}
+
+
+def _use_settings_file(tmp_path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    from findajob import search_settings
+
+    path = tmp_path / "search_settings.yaml"
+    path.write_text(text)
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
+    monkeypatch.setattr(search_settings, "log_event", lambda *a, **k: None)
+    search_settings._reset_cache()
+
+
+def _assert_whole_table() -> None:
+    for title, company, location, fp, loose, norm_title, norm_company, norm_loc in GOLDEN:
+        assert fingerprint(title, company, location) == fp
+        assert loose_fingerprint(title, company) == loose
+        assert normalize(title) == norm_title
+        assert normalize(company) == norm_company
+        assert normalize_location(location) == norm_loc
+    for location, expected in COARSE:
+        assert is_coarse_location(location) is expected
+
+
+@pytest.mark.parametrize("variant", list(NO_OP_FILES))
+def test_golden_unchanged_with_a_file_that_adds_nothing(variant: str, tmp_path, monkeypatch) -> None:
+    _use_settings_file(tmp_path, monkeypatch, NO_OP_FILES[variant])
+    _assert_whole_table()
+
+
+def test_golden_unchanged_when_an_added_token_matches_no_golden_row(tmp_path, monkeypatch) -> None:
+    """Blast radius: an added short form re-keys only titles that contain it."""
+    _use_settings_file(tmp_path, monkeypatch, "duplicate_matching:\n  extra_abbreviations:\n    coord: coordinator\n")
+    _assert_whole_table()
+
+
+def test_golden_coarse_table_unchanged_with_an_added_country_level_place(tmp_path, monkeypatch) -> None:
+    _use_settings_file(tmp_path, monkeypatch, "duplicate_matching:\n  extra_country_level_places: [Germany]\n")
+    for title, company, location, fp, loose, *_ in GOLDEN:
+        if location != "Berlin, Germany":
+            assert fingerprint(title, company, location) == fp
+        assert loose_fingerprint(title, company) == loose
+    for location, expected in COARSE:
+        if location != "Germany":
+            assert is_coarse_location(location) is expected

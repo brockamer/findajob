@@ -1,9 +1,25 @@
-"""Job title/company cleaning, normalization, and fingerprinting."""
+"""Job title/company cleaning, normalization, and fingerprinting.
+
+``normalize`` / ``normalize_location`` / ``fingerprint`` / ``loose_fingerprint`` decide
+which postings count as the same job. Their built-in lists are frozen (see below);
+``config/search_settings.yaml`` can ADD short forms and country-level places for one
+instance (``findajob.search_settings``). With no file the output is identical to the
+built-ins alone, which ``tests/test_cleaning_golden.py`` pins.
+"""
 
 import hashlib
 import re
+from dataclasses import dataclass
+
+from findajob import search_settings
+from findajob.audit import log_event
 
 # ── Normalization & Dedup ──
+# FROZEN: changing, adding to or reordering this dict re-hashes every stored job
+# (AGENTS.md, Two-Tier Dedup). These are matching vocabulary, not search targeting:
+# they filter nothing, they only make two spellings of one title compare equal.
+# Per-instance additions go in config/search_settings.yaml, and
+# tests/test_cleaning_golden.py pins the built-in hashes.
 ABBREVIATIONS: dict[str, str] = {
     r"\bsr\.?\b": "senior",
     r"\bjr\.?\b": "junior",
@@ -24,12 +40,67 @@ ABBREVIATIONS: dict[str, str] = {
 }
 
 
-def normalize(text: str) -> str:
+# The 16 tokens behind ABBREVIATIONS; an added short form may not reuse one, because
+# overriding a built-in would re-hash every title that uses it. A test pins this
+# against ABBREVIATIONS.
+_BUILTIN_ABBREVIATION_TOKENS: frozenset[str] = frozenset(
+    {"sr", "jr", "mgr", "dir", "eng", "engr", "ops", "infra", "vp", "svp", "hw", "sw", "dc", "mfg", "pgm", "tpm"}
+)
+
+
+@dataclass(frozen=True)
+class _Vocab:
+    """The per-instance additions from config/search_settings.yaml, compiled."""
+
+    source: search_settings.SearchSettings
+    abbreviations: tuple[tuple[re.Pattern[str], str], ...]
+    coarse: frozenset[str]
+
+
+_vocab_cache: _Vocab | None = None
+
+
+def _vocab() -> _Vocab:
+    """The compiled additions for the current settings; rebuilt only when the file changes.
+
+    Builds the coarse places with ``_normalize_location_with``, never the public
+    ``normalize_location``: that one calls ``_vocab()`` and would recurse.
+    """
+    global _vocab_cache
+    settings = search_settings.load()
+    cached = _vocab_cache
+    if cached is not None and cached.source is settings:
+        return cached
+    abbreviations: list[tuple[re.Pattern[str], str]] = []
+    for token, words in settings.extra_abbreviations:
+        if token in _BUILTIN_ABBREVIATION_TOKENS:
+            log_event(
+                "search_settings_entry_skipped",
+                key="duplicate_matching.extra_abbreviations",
+                reason=f"{token} is already a built-in short form and cannot be changed",
+            )
+            continue
+        abbreviations.append((re.compile(rf"\b{re.escape(token)}\b"), words))
+    extra = tuple(abbreviations)
+    coarse = frozenset(
+        n for place in settings.extra_country_level_places if (n := _normalize_location_with(place, extra))
+    )
+    _vocab_cache = _Vocab(source=settings, abbreviations=extra, coarse=coarse)
+    return _vocab_cache
+
+
+def _normalize_with(text: str, extra: tuple[tuple[re.Pattern[str], str], ...]) -> str:
     text = text.lower().strip()
     for pattern, replacement in ABBREVIATIONS.items():
         text = re.sub(pattern, replacement, text)
+    for compiled, words in extra:
+        text = compiled.sub(words, text)
     text = re.sub(r"[^a-z0-9 ]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def normalize(text: str) -> str:
+    return _normalize_with(text, _vocab().abbreviations)
 
 
 # Parenthetical work-mode tags LinkedIn appends to location: "(On-site)",
@@ -49,11 +120,20 @@ _LOC_TRAILING_COUNTRY_RE: re.Pattern[str] = re.compile(
 # Known trade-off: "Remote, US" and "Remote, Canada" both normalize to
 # "remote" and produce identical fingerprints, so cross-border remote
 # postings of the same (company, title) collapse into one row. Acceptable
-# for a US-based candidate; cross-border work-authorization cases would
-# need a richer location model to preserve distinctness.
+# when remote roles are not split by country; an instance that needs the
+# split adds no coarse places, and a richer location model would be needed
+# to keep cross-border remote postings distinct.
 _COARSE_LOCATION_TOKENS: frozenset[str] = frozenset(
     {"", "us", "usa", "united states", "canada", "uk", "united kingdom", "eu", "europe", "remote"}
 )
+
+
+def _normalize_location_with(location: str, extra: tuple[tuple[re.Pattern[str], str], ...]) -> str:
+    if not location:
+        return ""
+    s = _LOC_WORK_MODE_RE.sub(" ", location)
+    s = _LOC_TRAILING_COUNTRY_RE.sub("", s)
+    return _normalize_with(s, extra)
 
 
 def normalize_location(location: str) -> str:
@@ -62,11 +142,7 @@ def normalize_location(location: str) -> str:
     Strips LinkedIn work-mode parentheticals and trailing country suffixes
     that vary across ingest runs. Returns the lowercase normalized form.
     """
-    if not location:
-        return ""
-    s = _LOC_WORK_MODE_RE.sub(" ", location)
-    s = _LOC_TRAILING_COUNTRY_RE.sub("", s)
-    return normalize(s)
+    return _normalize_location_with(location, _vocab().abbreviations)
 
 
 def is_coarse_location(location: str) -> bool:
@@ -74,9 +150,12 @@ def is_coarse_location(location: str) -> bool:
 
     Specific city-level locations ("Barstow, TX", "Menlo Park, CA") are NOT
     coarse, so distinct-location reqs (e.g., site managers in different cities)
-    still produce distinct fingerprints.
+    still produce distinct fingerprints. The built-in tokens can be added to
+    from config/search_settings.yaml (``extra_country_level_places``).
     """
-    return normalize_location(location) in _COARSE_LOCATION_TOKENS
+    vocab = _vocab()
+    n = _normalize_location_with(location, vocab.abbreviations)
+    return n in _COARSE_LOCATION_TOKENS or n in vocab.coarse
 
 
 def fingerprint(title: str, company: str, location: str = "") -> str:
