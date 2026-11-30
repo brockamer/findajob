@@ -180,3 +180,76 @@ def test_rank_contacts_boost_match_is_case_insensitive():
     ]
     ranked = rank_contacts(contacts, boost_terms={"gadget"})  # lowercased term
     assert ranked[0]["name"] == "G"
+
+
+# ── free-mode pause (#1355) ────────────────────────────────────────────────
+
+_CONTACT = {
+    "name": "Ada Lovelace",
+    "title": "Director",
+    "company": "Meta",
+    "url": "https://example.com/ada",
+    "connected_on": "01 Jan 2020",
+}
+
+
+def _paused(reason: str = "daily_cap"):
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    return FreeModelsPaused(reason=reason, role="outreach_drafter")
+
+
+def test_generate_outreach_lets_a_free_pause_propagate(fc, monkeypatch, tmp_path):
+    """FreeModelsPaused is not an OpenRouterError, so the per-contact handler that
+    logs and returns None must not swallow it: the run has to stop."""
+    mod, _ = fc
+
+    def _raise(**_kwargs):
+        raise _paused()
+
+    monkeypatch.setattr(mod, "complete", _raise)
+    events: list[tuple] = []
+    monkeypatch.setattr(mod, "log_event", lambda name, **kw: events.append((name, kw)))
+
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    with pytest.raises(FreeModelsPaused):
+        mod.generate_outreach(_CONTACT, "Meta", "jd", str(tmp_path), "profile", "TST", "ts", "Pat", "")
+    assert not any(e[0] == "openrouter_failure" for e in events), events
+
+
+def _run_main(mod, monkeypatch, tmp_path):
+    monkeypatch.setattr(mod, "load_env", lambda: None)
+    monkeypatch.setattr(mod, "PROFILE_PATH", str(tmp_path / "missing-profile.md"))
+    monkeypatch.setattr(mod, "read_candidate_name", lambda: "Pat")
+    monkeypatch.setattr(mod, "load_voice_samples", lambda: "")
+    monkeypatch.setattr(mod, "load_ranking_boost_terms", lambda: [])
+    monkeypatch.setattr(mod, "find_contacts", lambda company: [dict(_CONTACT)])
+    import sqlite3
+
+    monkeypatch.setattr(mod, "connect", lambda *a, **k: sqlite3.connect(":memory:"))
+    monkeypatch.setattr("sys.argv", ["find_contacts.py", "Meta", "jd", str(tmp_path), "TST", "ts", "0", "job-1"])
+    mod.main()
+
+
+def test_main_exits_with_the_paused_code_when_outreach_pauses(fc, monkeypatch, tmp_path):
+    mod, _ = fc
+    from findajob.background_tasks import PAUSED_EXIT_CODE
+
+    def _raise(*_a, **_kw):
+        raise _paused()
+
+    monkeypatch.setattr(mod, "generate_outreach", _raise)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_main(mod, monkeypatch, tmp_path)
+
+    assert excinfo.value.code == PAUSED_EXIT_CODE == 4
+
+
+def test_main_still_exits_zero_when_outreach_fails_without_a_pause(fc, monkeypatch, tmp_path):
+    """A plain LLM error stays a logged skip, as before."""
+    mod, _ = fc
+    monkeypatch.setattr(mod, "generate_outreach", lambda *a, **kw: None)
+
+    _run_main(mod, monkeypatch, tmp_path)  # returns normally

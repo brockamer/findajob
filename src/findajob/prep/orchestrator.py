@@ -21,10 +21,11 @@ from datetime import UTC, datetime
 
 from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
 from findajob.audit import log_event, write_audit
-from findajob.background_tasks import prep_run_guard, writeback_subprocess
+from findajob.background_tasks import PAUSED_EXIT_CODE, prep_run_guard, writeback_subprocess
 from findajob.cliargs import positional_argv
 from findajob.db import connect
-from findajob.llm.openrouter import LLMSpendCeilingExceeded
+from findajob.llm import free_mode
+from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.openrouter_models import fetch_models
@@ -250,6 +251,49 @@ def _handle_prep_runtime_failure(
         f"Prep failed: {company} — {title}",
         f"A: {reason}\nStage reset to scored.",
         kind="prep_failure",
+    )
+
+
+def _handle_prep_pause(
+    conn: sqlite3.Connection,
+    job_id: str,
+    exc: FreeModelsPaused,
+    *,
+    phase: str,
+    company: str,
+    title: str,
+    expected_stage: str | None = None,
+    task_id: int | None = None,
+) -> None:
+    """Reset a prep the free-model limit stopped (#1355). Not a failure.
+
+    Phase A goes back to ``scored``, Phase B to ``briefing_ready`` with the
+    briefing kept, through the same guarded resets a failure uses. Unlike a
+    failure it writes no ``.failed_prep`` sentinel, logs no failure event and
+    sends no ``prep_failure`` notice; it logs ``prep_paused`` and sends one
+    ``prep_paused`` notice with the user's sentence. If the guarded reset did
+    nothing (the row moved on: an operator reject, a watchdog reset, a newer
+    run), nothing is logged or sent. The caller then exits with
+    ``PAUSED_EXIT_CODE`` so the run's task is recorded ``paused``.
+    """
+    reason = f"free_mode_{exc.reason}"
+    try:
+        if phase == "b":
+            did_reset = _handle_phase_b_failure(
+                conn, job_id, company, title, reason, expected_stage=expected_stage, task_id=task_id, notify=False
+            )
+        else:
+            did_reset = reset_prep_to_scored(conn, job_id, reason=reason, task_id=task_id)
+    except Exception as e:  # noqa: BLE001 — recovery is best-effort; watchdog backstops
+        log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(e).__name__}: {e}")
+        return
+    if not did_reset:
+        return
+    log_event("prep_paused", company=company, title=title, job_id=job_id, phase=phase, reason=exc.reason)
+    ntfy_send(
+        f"Prep paused: {company} — {title}",
+        free_mode.message_for(exc),
+        kind="prep_paused",
     )
 
 
@@ -676,6 +720,11 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         print(f"PREP_PHASE_A_COMPLETE:{outdir}")
         return True
 
+    except FreeModelsPaused as exc:
+        # #1355: the free-model limit stopped Phase A. Not a failure: reset to
+        # scored, record nothing as failed, exit with the paused code.
+        _handle_prep_pause(conn, job_id, exc, phase="a", company=company, title=title, task_id=task_id)
+        raise SystemExit(PAUSED_EXIT_CODE) from exc
     except LLMSpendCeilingExceeded as exc:
         # #956: a spend-ceiling breach mid-prep is routine (operator-configured
         # affordability gate), not exotic. run_role re-raises it (it is
@@ -926,21 +975,34 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
                 f.write(critique_md)
 
         # ── Step 5: Network outreach ──
-        subprocess.run(
-            [
-                sys.executable,
-                f"{IMAGE_ROOT}/scripts/find_contacts.py",
-                company,
-                jd_text,
-                outdir,
-                file_prefix,
-                timestamp_fn,
-                "1" if is_synthetic else "0",
-                job_id,
-            ],
-            check=True,
-            capture_output=True,
-        )
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    f"{IMAGE_ROOT}/scripts/find_contacts.py",
+                    company,
+                    jd_text,
+                    outdir,
+                    file_prefix,
+                    timestamp_fn,
+                    "1" if is_synthetic else "0",
+                    job_id,
+                ],
+                check=True,
+                capture_output=True,
+            )
+        except subprocess.CalledProcessError as contacts_exc:
+            # Exit code 4 is the contacts step's report of a free-model pause
+            # (#1355). Matched here, on this one command: the same number from
+            # pandoc is an I/O error and stays a failure.
+            if contacts_exc.returncode != PAUSED_EXIT_CODE:
+                raise
+            pause = free_mode.active_pause()
+            raise FreeModelsPaused(
+                reason="daily_cap" if pause else "busy",
+                role="outreach_drafter",
+                resume_at=pause.resume_at if pause else None,
+            ) from contacts_exc
 
         # ── Step 6: Review checklist ──
         fix_block = ""
@@ -1035,6 +1097,14 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         conn.close()
         print(f"PREP_COMPLETE:{outdir}")
 
+    except FreeModelsPaused as exc:
+        # #1355: the free-model limit stopped Phase B (a role call, or the
+        # contacts step reporting it with exit code 4). Reset to briefing_ready
+        # with the briefing kept; record nothing as failed.
+        _handle_prep_pause(
+            conn, job_id, exc, phase="b", company=company, title=title, expected_stage=entry_stage, task_id=task_id
+        )
+        raise SystemExit(PAUSED_EXIT_CODE) from exc
     except LLMSpendCeilingExceeded as exc:
         # #956: ceiling breach mid-Phase-B — reset to briefing_ready (NOT
         # scored), preserving the briefing folder so the operator can retry
@@ -1099,8 +1169,14 @@ def _handle_phase_b_failure(
     reason: str,
     expected_stage: str | None = None,
     task_id: int | None = None,
-) -> None:
-    """Roll Phase B back to ``briefing_ready``.
+    *,
+    notify: bool = True,
+) -> bool:
+    """Roll Phase B back to ``briefing_ready``. Returns True when the reset happened.
+
+    ``notify=False`` is for a free-mode pause (#1355), which is not a failure:
+    the guarded reset runs, but the ``prep_phase_b_failed`` event and the
+    ``prep_failure`` ntfy are skipped. The caller reports the pause instead.
 
     ``expected_stage`` is the stage Phase B read at entry (#1141). When it is
     set, the reset runs only while the row is still at that stage: a row that
@@ -1135,9 +1211,9 @@ def _handle_phase_b_failure(
     except Exception:  # noqa: BLE001 — best-effort; can't safely act on an unreadable stage
         old_stage = "unknown"
     if old_stage not in ("prep_in_progress", "briefing_ready"):
-        return  # already advanced (or unreadable) — don't revert a completed prep or false-notify
+        return False  # already advanced (or unreadable) — don't revert a completed prep or false-notify
     if expected_stage is not None and old_stage != expected_stage:
-        return  # the row left the stage this run started from (#1141) — not this run's to reset
+        return False  # the row left the stage this run started from (#1141) — not this run's to reset
     now = datetime.now(UTC).isoformat()
     try:
         # Run-token guard (#1319), as on the success write: only a run that
@@ -1149,13 +1225,15 @@ def _handle_phase_b_failure(
         )
         conn.commit()
         if cur.rowcount == 0:
-            return  # the row moved since the read above (#1141) — leave it alone
+            return False  # the row moved since the read above (#1141) — leave it alone
         write_audit(conn, job_id, "stage", old_stage, "briefing_ready")
     except Exception:
         pass  # best-effort; the original error is already propagating
-    log_event("prep_phase_b_failed", company=company, title=title, job_id=job_id, reason=reason)
-    ntfy_send(
-        f"Prep failed: {company} — {title}",
-        f"B: {reason}\nBriefing intact; retry available.",
-        kind="prep_failure",
-    )
+    if notify:
+        log_event("prep_phase_b_failed", company=company, title=title, job_id=job_id, reason=reason)
+        ntfy_send(
+            f"Prep failed: {company} — {title}",
+            f"B: {reason}\nBriefing intact; retry available.",
+            kind="prep_failure",
+        )
+    return True

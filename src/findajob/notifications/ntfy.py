@@ -109,6 +109,7 @@ NOTIFICATION_KINDS: tuple[str, ...] = (
     "prep_briefing_ready",
     "prep_drafts_ready",
     "prep_failure",
+    "prep_paused",
     "interview_prep_ready",
     "interview_prep_failed",
     "study_guide_failed",
