@@ -43,7 +43,7 @@ The document heading must be exactly:
 ```
 # Interview Prep | {Company} | {Role Title}
 ```
-No "Format:", "Prepared:", or other metadata lines below it. Just the H1, then a one-line orientation sentence (e.g., "For your interview at {Company} — print this and annotate before the call."), then straight into section 1.
+No "Format:", "Prepared:", or other metadata lines below it. Just the H1, then a one-line orientation sentence (e.g., "For your interview at {Company}: print this and annotate before the call."), then straight into section 1.
 
 ## Sections
 

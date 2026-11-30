@@ -35,6 +35,8 @@ City, State | Start – End
 
 The structure is: `### Header` then date/location line then bullets. Nothing else. No words between the header and the first bullet except the date/location line.
 
+List roles in reverse-chronological order (most recent first), as in the master resume. Show relevance through bullet choice and order, not by moving roles.
+
 ---
 
 ## HEADING FORMAT — HARD RULES
@@ -102,7 +104,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 7. **This is a DRAFT for human review.** Use `[MISSING: ...]` flags rather than guessing. Do not use `[VERIFY: ...]` flags; just write the best version and let the human review it.
 8. **Quotes are NOT for resumes.** If the master resume has a section of quotes, testimonials or peer feedback from other people, never put any of them in the résumé. They are for cover letters and interview prep only.
 9. **Multi-section role subsetting.** If a role in the master resume is organized into multiple thematic subsections, select only the 3-4 most relevant subsections for the target JD. Do not attempt to cover all of them. Draw your bullets from the selected subsections.
-10. **Certifications.** List certifications exactly as written in the master resume. Do not add `[VERIFY:]` or other flags to certifications.
+10. **Certifications.** List certifications exactly as written in the master resume, except that any em dash becomes a comma. Do not add `[VERIFY:]` or other flags to certifications.
 
 ---
 

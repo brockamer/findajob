@@ -123,3 +123,31 @@ def test_numbered_rules_stay_in_order(role: str) -> None:
     nums = [int(m) for m in re.findall(r"^(\d+)\.\s", block, re.MULTILINE)]
     assert nums == sorted(nums), (role, nums)
     assert len(set(nums)) == len(nums), (role, nums)
+
+
+# ── Low ───────────────────────────────────────────────────────────────────────
+
+_PRESENT_LOW = [
+    ("resume_tailor", "List roles in reverse-chronological order (most recent first)"),
+    ("resume_tailor", "except that any em dash becomes a comma"),
+    ("study_guide_generator", "# Interview Study Guide | {Company} | {Role Title}"),
+    ("flashcard_generator", "Do not use em dashes in any field"),
+    ("flashcard_generator", "Your prepared answer: concise, specific, with a concrete example"),
+    ("briefing_writer", 'label any market estimate as "unsourced estimate"'),
+    ("recruiter_critic", "compute it from the dates in the resume"),
+]
+
+
+@pytest.mark.parametrize(("role", "phrase"), _PRESENT_LOW)
+def test_low_rule_is_in_the_prompt(role: str, phrase: str) -> None:
+    assert phrase in _text(role)
+
+
+def test_the_study_guide_template_and_the_flashcard_example_hold_no_em_dash() -> None:
+    """The output rules ban em dashes, so the templates the model copies must not use one."""
+    study = _text("study_guide_generator")
+    template = study.split("```", 2)[1]
+    assert "—" not in template
+    flash = _text("flashcard_generator")
+    example = flash.split("```json", 1)[1].split("```", 1)[0]
+    assert "—" not in example

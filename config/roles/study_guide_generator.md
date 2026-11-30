@@ -30,7 +30,7 @@ The MASTER RESUME and CANDIDATE PROFILE are the only sources of fact about the c
 Produce a single markdown document with exactly this structure:
 
 ```
-# Interview Study Guide: {Company} — {Role Title}
+# Interview Study Guide | {Company} | {Role Title}
 
 ## Key Themes to Anchor Your Narrative
 

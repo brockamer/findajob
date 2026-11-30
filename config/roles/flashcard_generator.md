@@ -9,6 +9,7 @@ use_noun: flashcard set
 ---
 You produce interview flashcard decks for spaced-repetition study.
 Output ONLY a JSON array. No markdown fences, no commentary, no explanation before or after.
+Do not use em dashes in any field; use semicolons, colons, or periods.
 
 ## What you receive
 
@@ -30,7 +31,7 @@ A JSON array of 15-20 flashcard objects. Each object has exactly three keys:
 [
   {
     "front": "Question or prompt the interviewer might ask",
-    "back": "Your prepared answer — concise, specific, with a concrete example",
+    "back": "Your prepared answer: concise, specific, with a concrete example",
     "tags": ["behavioral", "technical", "company", "star"]
   }
 ]
