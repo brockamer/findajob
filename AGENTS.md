@@ -103,8 +103,8 @@ Every RapidAPI-flavored job source implements `JobSourceAdapter`
 (`src/findajob/fetchers/adapters/base.py`). Adding a new feed = one new
 adapter file + one entry in `REGISTERED_ADAPTERS`. `triage.py` iterates
 the registry; no per-source code paths in triage. Adapters share a canonical
-`RAPIDAPI_KEY` env var (#414); per-adapter env vars (`JOBS_API14_KEY`,
-`JSEARCH_API_KEY`) remain valid as fallbacks. Active adapters are selected via
+`RAPIDAPI_KEY` env var (#414); the per-adapter env var `JOBS_API14_KEY`
+remains valid as a fallback. Active adapters are selected via
 `config/active_sources.txt` (default: `['jobs-api14']` if missing). The
 `JobSourceAdapter` Protocol is source-agnostic
 by design — direct fetchers (Workday CXS #248, Gem GraphQL #249) implement
@@ -183,6 +183,7 @@ rows. All location comparisons route through `normalize_location()`, which strip
 `(On-site)`/`(Remote)`/`(Hybrid)` suffixes and trailing country codes. Both `scripts/triage.py`
 and `src/findajob/ingest.py` (the `/ingest/` web form) use the centralized helpers from
 `findajob.cleaning` — do not reintroduce drifted local `_normalize`/`fingerprint` copies.
+The built-in lists in `findajob.cleaning` (`ABBREVIATIONS`, `_COARSE_LOCATION_TOKENS`, `_LOC_TRAILING_COUNTRY_RE`) are frozen: changing one re-hashes every stored job. Per-instance additions go in `config/search_settings.yaml`, and `tests/test_cleaning_golden.py` pins the built-in hashes.
 
 ### LinkedIn JD Fetch
 Direct curl to LinkedIn always returns auth wall. Always use RapidAPI `/v2/linkedin/get?id=`.

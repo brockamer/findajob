@@ -21,8 +21,7 @@ _JSON_RELPATH = "candidate_context/discovered_companies.json"
 _BACKUP_ROOT = ".backups"
 # tempfile.mkstemp() defaults to 0o600 (owner-only). Outputs land in
 # bind-mounted candidate_context/ and must be readable by the web server
-# even when the writer ran as a different user (e.g., manual `docker exec`
-# as root vs. the FastAPI process running as `lad`).
+# even when the writer ran as a different user (e.g., a manual `docker exec` as root).
 _OUTPUT_FILE_MODE = 0o644
 
 

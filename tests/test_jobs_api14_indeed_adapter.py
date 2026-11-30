@@ -203,3 +203,25 @@ def test_live_test_success_returns_per_query_counts(monkeypatch: pytest.MonkeyPa
     assert result.bucket == "success"
     assert len(result.per_query) == 1
     assert result.per_query[0].count == 1
+
+
+def test_params_default_exact() -> None:
+    """Pins the request parameters sent with no config/search_settings.yaml (#1168)."""
+    assert JobsApi14IndeedAdapter()._params("q", "Anytown, ST") == {
+        "query": "q",
+        "location": "Anytown, ST",
+        "countryCode": "us",
+        "sortType": "date",
+    }
+
+
+def test_params_country_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob import search_settings
+
+    path = tmp_path / "search_settings.yaml"
+    path.write_text("search:\n  country: CA\n")
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
+    search_settings._reset_cache()
+    params = JobsApi14IndeedAdapter()._params("q", "Anytown, ST")
+    assert params["countryCode"] == "ca"
+    assert params["sortType"] == "date"

@@ -4,11 +4,10 @@ import os
 import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
 from findajob.notifications.ntfy import db_connect, recent_log_events, send
-from findajob.paths import BASE
+from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
 from findajob.profile import target_role_text
 
@@ -454,7 +453,11 @@ def cmd_health_check() -> None:
           AND stage NOT IN ('rejected', 'withdrawn')
           AND (dupe_of = '' OR dupe_of IS NULL)
     """).fetchall()
-    orphaned = [r for r in prepped if not Path(r["prep_folder_path"]).is_dir()]
+    # A path with a stale base prefix whose folder sits under companies/ is not orphaned (#1388).
+    companies_root = os.path.join(BASE, "companies")
+    orphaned = [
+        r for r in prepped if not os.path.isdir(resolve_prep_folder(r["prep_folder_path"], companies_root) or "")
+    ]
     if orphaned:
         issues.append(f"WARN: {len(orphaned)} job(s) have prep_folder_path pointing to missing dir:")
         for r in orphaned[:5]:
@@ -468,7 +471,7 @@ def cmd_health_check() -> None:
     """).fetchall()
     mismatch_count = 0
     for r in mismatches_rows:
-        path = r["prep_folder_path"]
+        path = resolve_prep_folder(r["prep_folder_path"], companies_root) or ""
         stage = r["stage"]
         if stage == "applied" and "/_applied/" not in path:
             mismatch_count += 1

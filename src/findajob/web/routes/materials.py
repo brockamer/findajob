@@ -32,6 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Red
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
 from findajob.llm.openrouter import FreeModelsPaused
+from findajob.paths import resolve_prep_folder
 from findajob.prep.briefing import find_briefing, read_briefing
 from findajob.prep.docx_postprocess import _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
@@ -590,7 +591,7 @@ def folder_view(
     prep_folder = row["prep_folder_path"] if row else None
     reset_with_briefing = False
     if stage == "scored" and prep_folder:
-        reset_with_briefing = find_briefing(prep_folder) is not None
+        reset_with_briefing = find_briefing(resolve_prep_folder(prep_folder, root) or prep_folder) is not None
     is_briefing_gate = stage == BRIEFING_GATE_STAGE or reset_with_briefing
     reject_reasons: tuple[str, ...] = ()
     if is_briefing_gate:
@@ -738,7 +739,7 @@ def _build_podcast_context(
 def generate_podcast_from_materials(
     fingerprint: str,
     podcast_format: str,
-    request: Request,  # noqa: ARG001
+    request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
     """On-demand podcast generation for any format from the materials page.
@@ -769,7 +770,7 @@ def generate_podcast_from_materials(
             status_code=303,
         )
 
-    prep_folder = job["prep_folder_path"]
+    prep_folder = resolve_prep_folder(job["prep_folder_path"], request.app.state.companies_root)
     if not prep_folder or not os.path.isdir(prep_folder):
         raise HTTPException(status_code=404, detail="No prep folder")
 
@@ -904,6 +905,7 @@ def _launch_study_artifact(
     fingerprint: str,
     *,
     kind: str,
+    companies_root: Path,
 ) -> RedirectResponse:
     """Shared launcher for on-demand study-guide / flashcard generation (#873).
 
@@ -939,7 +941,7 @@ def _launch_study_artifact(
             status_code=303,
         )
 
-    prep_folder = job["prep_folder_path"]
+    prep_folder = resolve_prep_folder(job["prep_folder_path"], companies_root)
     if not prep_folder or not os.path.isdir(prep_folder):
         raise HTTPException(status_code=404, detail="No prep folder")
 
@@ -1044,21 +1046,21 @@ def _launch_study_artifact(
 @router.post("/materials/{fingerprint}/study-guide", response_class=RedirectResponse)
 def generate_study_guide_from_materials(
     fingerprint: str,
-    request: Request,  # noqa: ARG001 — kept for handler signature parity
+    request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
     """On-demand study-guide generation from the materials page (#873)."""
-    return _launch_study_artifact(db, fingerprint, kind="study_guide")
+    return _launch_study_artifact(db, fingerprint, kind="study_guide", companies_root=request.app.state.companies_root)
 
 
 @router.post("/materials/{fingerprint}/flashcards", response_class=RedirectResponse)
 def generate_flashcards_from_materials(
     fingerprint: str,
-    request: Request,  # noqa: ARG001 — kept for handler signature parity
+    request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
     """On-demand flashcard generation from the materials page (#873)."""
-    return _launch_study_artifact(db, fingerprint, kind="flashcards")
+    return _launch_study_artifact(db, fingerprint, kind="flashcards", companies_root=request.app.state.companies_root)
 
 
 @router.post("/materials/{fingerprint}/regenerate", response_class=RedirectResponse)

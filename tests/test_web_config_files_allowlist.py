@@ -28,6 +28,8 @@ from findajob.web.config_files import (
         "config/company_aliases.yaml",
         # #1217 — drives the scoring location gate as well as RapidAPI fetches.
         "config/target_locations.txt",
+        # #1168 — optional per-instance search country, seniority and matching lists.
+        "config/search_settings.yaml",
         "config/roles/job_scorer.md",
         "config/roles/cover_letter_writer.md",
         "config/roles/onboarding_interviewer.md",

@@ -64,6 +64,40 @@ def test_is_aggregator_company(company: str | None, expected: bool) -> None:
     assert is_aggregator_company(company) is expected
 
 
+def _staffing_file(tmp_path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    from findajob import search_settings
+
+    path = tmp_path / "search_settings.yaml"
+    path.write_text(text)
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", path)
+    monkeypatch.setattr(search_settings, "log_event", lambda *a, **k: None)
+    search_settings._reset_cache()
+
+
+def test_extra_staffing_firms_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert is_aggregator_company("example staffing group") is False
+    _staffing_file(tmp_path, monkeypatch, 'extra_staffing_firms: ["Example Staffing"]\n')
+    assert is_aggregator_company("example staffing group") is True
+    assert is_aggregator_company("  EXAMPLE STAFFING") is True
+    assert is_aggregator_company("The Example Staffing Co") is False  # a prefix match, like the built-ins
+    assert is_aggregator_company("Acme Corp") is False
+    assert is_aggregator_company("Adecco Staffing") is True  # built-ins still apply
+    assert is_valid_company("Example Staffing Group") is False
+
+
+def test_blank_extra_staffing_firms_are_skipped(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A blank entry must not turn every company into a staffing firm (every string starts with '')."""
+    _staffing_file(tmp_path, monkeypatch, 'extra_staffing_firms: ["", "   ", "Example Staffing"]\n')
+    assert is_aggregator_company("Acme Corp") is False
+    assert is_aggregator_company("Example Staffing") is True
+
+
+def test_unreadable_settings_leave_only_builtin_staffing_firms(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _staffing_file(tmp_path, monkeypatch, "- not a mapping\n")
+    assert is_aggregator_company("Example Staffing") is False
+    assert is_aggregator_company("Randstad") is True
+
+
 # ── is_valid_company ────────────────────────────────────────────────
 
 

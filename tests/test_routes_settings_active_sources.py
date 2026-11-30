@@ -66,6 +66,14 @@ def client(tmp_path: Path, active_sources_path: Path, monkeypatch: pytest.Monkey
 # ───────────────────── GET /settings/active-sources/ ─────────────────────
 
 
+def test_get_does_not_offer_retired_adapter(client: TestClient) -> None:
+    """#1095: JSearch is retired, so it has no checkbox on the page."""
+    response = client.get("/settings/active-sources/")
+    assert response.status_code == 200
+    assert 'value="jsearch"' not in response.text
+    assert "JSearch" not in response.text
+
+
 def test_get_renders_every_registered_adapter(client: TestClient) -> None:
     """GET shows one row per `REGISTERED_ADAPTERS` entry, including future
     adapters added after this PR — no hardcoded list."""

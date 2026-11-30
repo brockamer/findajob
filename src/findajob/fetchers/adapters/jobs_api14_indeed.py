@@ -5,7 +5,8 @@ filters (unlike LinkedIn), so the adapter compensates with two server-side
 knobs:
 
 1. sortType=date — most-recent first, daily triage captures fresh jobs.
-2. countryCode=us + location="United States" — geo-narrow.
+2. countryCode from config/search_settings.yaml (default us) + the target
+   location — geo-narrow.
 
 Off-target rows that pass through are handled at the standard downstream
 layers (prefilter hard-rejects + LLM scoring + feedback-loop training) —
@@ -27,6 +28,7 @@ from typing import ClassVar
 
 import requests
 
+from findajob import search_settings
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 from findajob.fetchers.retry_after import retry_after_seconds
@@ -173,13 +175,13 @@ class JobsApi14IndeedAdapter:
 
     def _params(self, query: str, location: str = "United States") -> dict[str, str]:
         # Indeed has no datePosted / experienceLevels / employmentTypes filters.
-        # Compensating: sortType=date (recency-as-filter) + countryCode=us +
-        # location filter. The remaining off-target rows are dropped by the
+        # Compensating: sortType=date (recency-as-filter) + countryCode from
+        # config/search_settings.yaml (default us) + location filter. The remaining off-target rows are dropped by the
         # title regex post-filter in _parse_rows.
         return {
             "query": query,
             "location": location,
-            "countryCode": "us",
+            "countryCode": search_settings.load().country,
             "sortType": "date",
         }
 

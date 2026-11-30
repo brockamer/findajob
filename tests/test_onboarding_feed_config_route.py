@@ -52,8 +52,8 @@ def base_root(tmp_path: Path) -> Path:
     conn.close()
     # write a minimal curation file so the route can read it
     (tmp_path / "config" / "rapidapi_feeds.yaml").write_text(Path("config/rapidapi_feeds.yaml.example").read_text())
-    # active source = jsearch (the candidate just picked it)
-    (tmp_path / "config" / "active_sources.txt").write_text("jsearch\n")
+    # active source = jobs-api14 (the candidate just picked it)
+    (tmp_path / "config" / "active_sources.txt").write_text("jobs-api14\n")
     return tmp_path
 
 
@@ -71,7 +71,7 @@ def test_get_renders_form_with_adapter_specific_walkthrough(client: TestClient) 
     response = client.get("/onboarding/feed-config/test-session-id")
     assert response.status_code == 200
     body = response.text
-    assert "JSearch" in body
+    assert "jobs-api14" in body.lower() or "Jobs API" in body
     assert "rapidapi.com" in body
     assert "API key" in body or "Key" in body  # form label
 
@@ -134,7 +134,7 @@ def test_post_runs_live_test_and_writes_key_on_success(
         auth_error=None,
     )
     monkeypatch.setattr(
-        "findajob.fetchers.adapters.jsearch.JSearchAdapter.live_test",
+        "findajob.fetchers.adapters.jobs_api14.JobsApi14Adapter.live_test",
         lambda self, queries: fake_result,
     )
 
@@ -146,7 +146,7 @@ def test_post_runs_live_test_and_writes_key_on_success(
     body = response.text
     assert "12" in body  # nurse count
     assert "8" in body  # teacher count
-    assert "JSEARCH_API_KEY=test-key-50-chars" in (base_root / "data" / ".env").read_text()
+    assert "JOBS_API14_KEY=test-key-50-chars" in (base_root / "data" / ".env").read_text()
 
 
 def test_post_auth_failure_does_not_write_key(
@@ -167,7 +167,7 @@ def test_post_auth_failure_does_not_write_key(
         auth_error="HTTP 401",
     )
     monkeypatch.setattr(
-        "findajob.fetchers.adapters.jsearch.JSearchAdapter.live_test",
+        "findajob.fetchers.adapters.jobs_api14.JobsApi14Adapter.live_test",
         lambda self, queries: fake_result,
     )
 
@@ -179,7 +179,7 @@ def test_post_auth_failure_does_not_write_key(
     body = response.text
     assert "couldn't connect" in body.lower() or "didn't recognize" in body.lower()
     # Key was NOT written
-    assert "JSEARCH_API_KEY" not in (base_root / "data" / ".env").read_text()
+    assert "JOBS_API14_KEY" not in (base_root / "data" / ".env").read_text()
 
 
 def test_post_finish_redirects_to_gmail_config_gate(client: TestClient, base_root: Path) -> None:

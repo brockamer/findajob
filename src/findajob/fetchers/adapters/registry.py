@@ -31,7 +31,6 @@ REGISTERED_ADAPTERS: list[type[JobSourceAdapter]] = [
     JobsApi14Adapter,  # type: ignore[list-item]
     JobsApi14IndeedAdapter,  # type: ignore[list-item]
     JobsApi14BingAdapter,  # type: ignore[list-item]
-    JSearchAdapter,  # type: ignore[list-item]
     GreenhouseAdapter,  # type: ignore[list-item]
     AshbyAdapter,  # type: ignore[list-item]
     LeverAdapter,  # type: ignore[list-item]
@@ -47,11 +46,22 @@ REGISTERED_ADAPTERS: list[type[JobSourceAdapter]] = [
     GemAdapter,  # type: ignore[list-item]  # #249 — opt-in, not auto-enabled
 ]
 
+# A retired adapter keeps its module and unit tests but no stack runs it: it is
+# not in REGISTERED_ADAPTERS, so it is not offered on /settings/active-sources/
+# and iter_configured_adapters() never builds it. A stale name in
+# active_sources.txt is skipped with an `adapter_unknown` event. Re-registering
+# is a one-line move from this list to REGISTERED_ADAPTERS (see the module
+# docstring of the adapter being brought back for what else it needs).
+RETIRED_ADAPTERS: list[type[JobSourceAdapter]] = [
+    JSearchAdapter,  # type: ignore[list-item]  # #1095 — RapidAPI takes no new JSearch subscriptions
+]
+
 # Default when config/active_sources.txt is missing or empty: every adapter
 # whose pre-#410.5 behavior was "fired by the orchestrator regardless of
 # active_sources.txt." Pre-#410.5 the orchestrator fired the four
 # fetch_*_jobs wrappers (greenhouse / ashby / lever / gmail) unconditionally
-# and only the RapidAPI adapters (jobs-api14 / jobs-api14-indeed / jsearch)
+# and only the RapidAPI adapters (jobs-api14 / jobs-api14-indeed / jsearch,
+# since retired in #1095)
 # were registry-gated. Keeping the pre-#408 ["jobs-api14"]-only default
 # after #410.5 would silently drop four sources for any stack without an
 # explicit file. is_configured() remains the correct gate for "can this
@@ -66,7 +76,6 @@ REGISTERED_ADAPTERS: list[type[JobSourceAdapter]] = [
 _DEFAULT_ACTIVE_SOURCES: list[str] = [
     "jobs-api14",
     "jobs-api14-indeed",
-    "jsearch",
     "greenhouse",
     "ashby",
     "lever",
@@ -123,8 +132,31 @@ def _read_active_sources(
     return list(_DEFAULT_ACTIVE_SOURCES)
 
 
+def log_unknown_sources() -> None:
+    """Log one `adapter_unknown` event per active name that no registered adapter has.
+
+    `retired` says whether the name is a retired source (in `RETIRED_ADAPTERS`)
+    or just unknown, such as a typo. Triage calls this once per run, before its
+    fetch retries, so a skipped name gives one line however often the fetch is
+    retried or the file repeats the name. Nothing raises.
+    """
+    registered_names = {cls.name for cls in REGISTERED_ADAPTERS}
+    retired_names = {cls.name for cls in RETIRED_ADAPTERS}
+    for name in dict.fromkeys(_read_active_sources()):
+        if name in registered_names:
+            continue
+        retired = name in retired_names
+        reason = "findajob no longer supports this source." if retired else "findajob has no source with this name."
+        log_event("adapter_unknown", adapter=name, retired=retired, message=f"Skipped {name}: {reason}")
+
+
 def iter_configured_adapters() -> Iterator[JobSourceAdapter]:
-    """Yield adapter instances active for this stack and properly configured."""
+    """Yield adapter instances active for this stack and properly configured.
+
+    A name in the active list that matches no registered adapter is skipped
+    without a log line; `log_unknown_sources()` reports those names, once per
+    triage run.
+    """
     active_names = _read_active_sources()
     for cls in REGISTERED_ADAPTERS:
         if cls.name not in active_names:

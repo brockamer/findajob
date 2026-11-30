@@ -26,7 +26,7 @@ import pytest
 
 import findajob.fetchers.adapters as adapters_pkg
 from findajob.fetchers.adapters.base import JobSourceAdapter
-from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS
+from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS, RETIRED_ADAPTERS
 
 _PROTOCOL_ATTRS = ("name", "display_name", "source_label", "required_env_vars")
 _PROTOCOL_METHODS = ("is_configured", "fetch", "live_test")
@@ -71,7 +71,9 @@ def _discover_adapter_classes() -> list[type[Any]]:
 # ── #512: registry → Protocol direction ──────────────────────────────────
 
 
-@pytest.mark.parametrize("adapter_cls", REGISTERED_ADAPTERS, ids=lambda c: c.__name__)
+# A retired adapter (#1095) keeps its module, so it must still meet the Protocol:
+# re-registering it is a one-line move and must not find a broken class.
+@pytest.mark.parametrize("adapter_cls", [*REGISTERED_ADAPTERS, *RETIRED_ADAPTERS], ids=lambda c: c.__name__)
 class TestRegisteredAdapterConformance:
     def test_instantiates_without_args(self, adapter_cls: type[Any]) -> None:
         """Every registered adapter constructs with no args. iter_configured_adapters
@@ -95,6 +97,11 @@ class TestRegisteredAdapterConformance:
         assert all(isinstance(v, str) and v for v in adapter_cls.required_env_vars)
 
 
+def test_registered_and_retired_are_disjoint() -> None:
+    """A retired adapter must leave REGISTERED_ADAPTERS; being in both would run it."""
+    assert not set(REGISTERED_ADAPTERS) & set(RETIRED_ADAPTERS)
+
+
 def test_registered_adapter_names_are_unique() -> None:
     """The `name` attr is the active_sources.txt lookup key — duplicates would
     let one adapter shadow another silently."""
@@ -108,13 +115,14 @@ def test_registered_adapter_names_are_unique() -> None:
 def test_every_discovered_adapter_is_registered() -> None:
     """Catches the 'wrote it, forgot to register' failure mode: an adapter
     class that satisfies the Protocol exists in the package but was never
-    added to REGISTERED_ADAPTERS, so triage never calls it."""
+    added to REGISTERED_ADAPTERS (or listed in RETIRED_ADAPTERS), so triage never
+    calls it."""
     discovered = set(_discover_adapter_classes())
-    registered = set(REGISTERED_ADAPTERS)
+    registered = set(REGISTERED_ADAPTERS) | set(RETIRED_ADAPTERS)
     orphans = discovered - registered
     assert not orphans, (
         f"Adapter classes discovered in findajob.fetchers.adapters but "
-        f"missing from REGISTERED_ADAPTERS: {sorted(c.__name__ for c in orphans)}"
+        f"missing from REGISTERED_ADAPTERS and RETIRED_ADAPTERS: {sorted(c.__name__ for c in orphans)}"
     )
 
 

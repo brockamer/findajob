@@ -38,6 +38,7 @@ Containerized deploys:
 
 import os
 import pathlib
+import re
 
 # Image root: directory containing scripts/, src/, docs/. Computed from
 # this file's location BEFORE any env override — load-bearing. Walks
@@ -99,3 +100,57 @@ def load_env(path: str | None = None) -> dict[str, str]:
     except FileNotFoundError:
         pass
     return env
+
+
+# The ``_{YYYY-MM-DD}_{HHMMSS}`` suffix prep gives every job folder
+# (``findajob.prep.orchestrator``); stage and hidden directories never carry it.
+_JOB_FOLDER_SUFFIX = re.compile(r"_\d{4}-\d{2}-\d{2}_\d{6}$")
+
+
+def resolve_prep_folder(
+    stored: str | None,
+    companies_root: str | os.PathLike[str] | None = None,
+) -> str | None:
+    """Return where a stored ``jobs.prep_folder_path`` lives now.
+
+    The column holds an absolute path. A backup restored into a different
+    layout (for example from ``JSP_BASE=/app/state`` into ``/app``) keeps the
+    old prefix while the folders sit under the current ``companies/``, so
+    opening the stored value fails. This maps such a path onto
+    ``companies_root`` (default ``BASE/companies``) by the part after its last
+    ``companies`` component, and returns it only when that directory exists.
+
+    A stored path that exists, one with no ``companies`` component, and one
+    whose remapped folder is missing all come back unchanged, so a folder that
+    is really gone still reads as missing. Pure: no database access, no writes.
+    Callers pass ``BASE/companies`` or the app's ``companies_root``; the two
+    agree unless ``COMPANIES_ROOT`` is overridden away from ``BASE/companies``.
+    """
+    if not stored or os.path.isdir(stored):
+        return stored
+    parts = stored.split("/")
+    idx = max((i for i, p in enumerate(parts) if p == "companies"), default=-1)
+    if idx < 0:
+        return stored
+    rest = [p for p in parts[idx + 1 :] if p and p != "."]
+    if not rest or ".." in rest:
+        return stored
+    # Callers move and delete the folder this returns, so a remap must name one
+    # job's folder: never the root itself, never a stage or hidden directory
+    # (``_applied``, ``_rejected``, ... at any depth), and never a path that
+    # passes through a symlink below the root. A job folder always ends in its
+    # prep timestamp, so a company name that starts with a symbol ("_Home_...")
+    # still resolves while ``_applied`` or ``.stale`` does not.
+    last = rest[-1]
+    if last.startswith(("_", ".")) and not _JOB_FOLDER_SUFFIX.search(last):
+        return stored
+    root = os.fspath(companies_root) if companies_root is not None else os.path.join(BASE, "companies")
+    candidate = os.path.join(root, *rest)
+    try:
+        real_root = os.path.realpath(root)
+        real_candidate = os.path.realpath(candidate)
+    except ValueError:  # e.g. a NUL byte in a hand-edited row
+        return stored
+    if real_candidate != os.path.join(real_root, *rest):
+        return stored
+    return candidate if os.path.isdir(candidate) else stored

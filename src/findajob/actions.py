@@ -42,11 +42,20 @@ from typing import Any
 
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import prep_run_guard
-from findajob.paths import BASE, IMAGE_ROOT
+from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 
 FsOp = Callable[[], None]
 
 _APPLIED_SNAPSHOT_RE = re.compile(r"\.applied-\d{4}-\d{2}-\d{2}\.md$")
+
+
+def _prep_folder(stored: str | None) -> str | None:
+    """A stored ``prep_folder_path`` mapped onto this layout's ``companies/`` (#1388).
+
+    Reads the module's ``BASE`` at call time. The move helpers below write the
+    resolved destination back, so a move heals the row.
+    """
+    return resolve_prep_folder(stored, os.path.join(BASE, "companies"))
 
 
 def snapshot_applied_md_files(
@@ -131,7 +140,7 @@ def handle_rejection(
     # Stage folder move + marker write as deferred fs ops; DB row gets the
     # post-move path eagerly so it commits atomically with the stage change.
     folder_moved = False
-    folder = jd["prep_folder_path"] if jd else None
+    folder = _prep_folder(jd["prep_folder_path"] if jd else None)
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         # Derive companies_root from the folder being moved rather than the
@@ -215,7 +224,7 @@ def handle_not_selected(
 
     # Stage marker write as a deferred fs op (folder stays in _applied/).
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    folder = jd["prep_folder_path"] if jd else None
+    folder = _prep_folder(jd["prep_folder_path"] if jd else None)
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         safe_reason = re.sub(r"[^\w\s-]", "", reason).strip().replace(" ", "_")[:60]
@@ -271,7 +280,7 @@ def handle_waitlist(
 
     folder_moved = False
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    folder = jd["prep_folder_path"] if jd else None
+    folder = _prep_folder(jd["prep_folder_path"] if jd else None)
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         waitlisted_dir = os.path.join(BASE, "companies", "_waitlisted")
@@ -326,7 +335,7 @@ def handle_reactivate(
 
     now = datetime.now(UTC).isoformat()
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    folder = jd["prep_folder_path"] if jd else None
+    folder = _prep_folder(jd["prep_folder_path"] if jd else None)
     folder_moved = False
 
     if folder and os.path.isdir(folder):
@@ -651,7 +660,7 @@ def un_reject_job(
     conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?", params)
     conn.execute("DELETE FROM feedback_log WHERE job_id=?", (job["id"],))
 
-    folder = job["prep_folder_path"] if job["prep_folder_path"] else None
+    folder = _prep_folder(job["prep_folder_path"] if job["prep_folder_path"] else None)
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         dest = os.path.join(BASE, "companies", os.path.basename(folder))
@@ -723,7 +732,7 @@ def un_not_selected_job(
         (restored_stage, now, job["id"]),
     )
 
-    folder = job["prep_folder_path"] if job["prep_folder_path"] else None
+    folder = _prep_folder(job["prep_folder_path"] if job["prep_folder_path"] else None)
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         # Snapshot the marker list at planning time so a deferred caller
@@ -891,7 +900,7 @@ def un_apply_job(
     # Re-fetch prep_folder_path from the DB so callers can pass any row shape
     # that has at least .id — matches handle_rejection's pattern.
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    folder = jd["prep_folder_path"] if jd and jd["prep_folder_path"] else None
+    folder = _prep_folder(jd["prep_folder_path"] if jd and jd["prep_folder_path"] else None)
     new_path = folder  # default: keep whatever path is on the row
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
@@ -1093,7 +1102,7 @@ def reactivate_from_ingest(
 
     conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?", params)
 
-    folder = job["prep_folder_path"] if job["prep_folder_path"] else None
+    folder = _prep_folder(job["prep_folder_path"] if job["prep_folder_path"] else None)
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         dest = os.path.join(BASE, "companies", os.path.basename(folder))

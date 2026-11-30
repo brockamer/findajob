@@ -8,6 +8,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from findajob.paths import resolve_prep_folder
+
 
 def resolve_folder(fingerprint: str, db: sqlite3.Connection, companies_root: Path) -> Path | None:
     """Resolve a fingerprint to its prep-folder path on disk.
@@ -25,8 +27,10 @@ def resolve_folder(fingerprint: str, db: sqlite3.Connection, companies_root: Pat
     if not raw:
         return None
 
-    candidate = Path(raw).resolve()
+    # A stale base prefix (restore across layouts, #1388) is rebased onto
+    # companies_root first; the traversal guard below then checks the result.
     root = companies_root.resolve()
+    candidate = Path(resolve_prep_folder(raw, root) or raw).resolve()
     try:
         candidate.relative_to(root)
     except ValueError:

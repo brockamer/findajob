@@ -679,6 +679,58 @@ class TestRegenerate:
         assert len(popen_calls) == 1
         assert "prep_application.py" in popen_calls[0][1]
 
+    def _store_path(self, client: TestClient, fingerprint: str, stored: str) -> None:
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET prep_folder_path=? WHERE fingerprint=?", (stored, fingerprint))
+        conn.commit()
+        conn.close()
+
+    def test_stale_prefix_deletes_only_this_jobs_folder(self, client: TestClient, popen_calls):
+        """#1388: a restored row with an old base prefix removes its own folder, not a neighbour."""
+        companies = client._tmp_path / "companies"
+        own = companies / "Acme_regen_own"
+        own.mkdir(parents=True)
+        neighbour = companies / "Acme_regen_neighbour"
+        neighbour.mkdir()
+        applied_twin = companies / "_applied" / "Acme_regen_own"
+        applied_twin.mkdir(parents=True)
+        self._store_path(client, "fp_drafted", f"{client._tmp_path}/oldlayout/state/companies/Acme_regen_own")
+
+        response = client.post("/board/jobs/fp_drafted/regenerate")
+
+        assert response.status_code == 200
+        assert not own.exists()
+        assert neighbour.is_dir()
+        assert applied_twin.is_dir()
+        assert not (client._tmp_path / "oldlayout").exists()
+
+    # Every stage or hidden directory the pipeline creates under companies/,
+    # nested stage directories, and the bare root in each spelling.
+    @pytest.mark.parametrize(
+        "tail",
+        ["", ".", "./", "_applied", "_rejected", "_waitlisted", ".stale", "_applied/_rejected", "_applied/"],
+    )
+    def test_stale_row_naming_root_or_stage_dir_deletes_nothing(self, client: TestClient, popen_calls, tail):
+        """#1388: a damaged stale row never remaps onto the companies root or a whole stage directory."""
+        companies = client._tmp_path / "companies"
+        kept = [
+            companies / "Kept_top_2026-01-01_120000",
+            companies / "_applied" / "Kept_applied_2026-01-01_120000",
+            companies / "_rejected" / "Kept_rejected_2026-01-01_120000",
+            companies / "_waitlisted" / "Kept_waitlisted_2026-01-01_120000",
+            companies / ".stale" / "Kept_stale_2026-01-01_120000",
+            companies / "_applied" / "_rejected" / "Kept_nested_2026-01-01_120000",
+        ]
+        for folder in kept:
+            folder.mkdir(parents=True)
+        self._store_path(client, "fp_drafted", f"{client._tmp_path}/oldlayout/state/companies/{tail}")
+
+        response = client.post("/board/jobs/fp_drafted/regenerate")
+
+        assert response.status_code == 200
+        for folder in kept:
+            assert folder.is_dir(), folder
+
     def test_no_op_on_prep_in_progress(self, client: TestClient, popen_calls):
         """Double-click during regen: second POST returns current row, no new subprocess."""
         response = client.post("/board/jobs/fp_prep/regenerate")
