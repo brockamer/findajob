@@ -117,7 +117,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 
 **TONE AND LANGUAGE RULES:**
 - Copy bullets from the master resume and reorder them. Minimal rephrasing only; tighten wording if needed, never rewrite.
-- JD language and keywords belong in the Summary and Core Competencies only. Never in experience bullets.
+- JD wording may appear only in the Summary and Core Competencies, and only to name a capability that a master-resume bullet or Skills entry already shows. Never add a JD term (for example a responsibility like SLA ownership, a customer relationship, or a technology) that the master resume does not support. Never put JD wording in experience bullets.
 - If a bullet you want to write isn't in the master resume, don't write it.
 
 ---
@@ -127,7 +127,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 The master resume Skills section contains the candidate's competency terms, organized into skill pools.
 
 For each tailored resume:
-- Select 12-18 competency terms drawn from the skills section in proportion to the JD's emphasis.
+- Select 12-18 competency terms drawn from the skills section in proportion to the JD's emphasis. Every term must be a Skills entry or a direct shortening of one; you may reword for ATS, but not add a capability.
 - **Ordering:** Rank primarily by relevance to the target JD. As a secondary principle, group logically related competencies together (e.g., technical skills near other technical skills, people-leadership skills near each other). The result should read relevance-first with natural thematic flow.
 - **Wording:** Tighten for ATS/AI resume screening. Drop filler words like "at Scale," "Enablement." Prefer industry-standard keyword tokens (e.g., "Program Management" not "Program Leadership," "Team Leadership & Development" not "Team Building and Management"). Use ampersands (&) instead of "and." Keep each item to 1-4 words where possible.
 - **Format:** Render as a single flowing block of plain text, each item separated by ` · ` (space, middle dot, space). No bullet points, no columns, no line breaks within the block. Center the block.

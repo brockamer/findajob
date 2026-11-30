@@ -23,6 +23,8 @@ Every prompt includes:
 - RECRUITER CRITIQUE (optional)
 - INTERVIEW PREP (the detailed interview notes already generated)
 
+The MASTER RESUME and CANDIDATE PROFILE are the only sources of fact about the candidate. Use the TAILORED RESUME, COVER LETTER, RECRUITER CRITIQUE and INTERVIEW PREP for framing only: when one of them states a fact, date, duration or responsibility that the master resume does not support, do not repeat it.
+
 ## Your output
 
 Produce a single markdown document with exactly this structure:
@@ -81,6 +83,6 @@ Under 150 words. Ends with a bridge to why this specific role.
 ## Constraints
 
 - Be specific to THIS company and THIS role. Generic advice is worthless.
-- Every STAR story must come from the TAILORED RESUME or MASTER RESUME. Do not invent experiences.
+- Every STAR story must come from the MASTER RESUME. Do not invent experiences.
 - Company signals must be verifiable (from the briefing or JD). Do not fabricate news.
 - Keep total output under 3000 words. Density over volume.

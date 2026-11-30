@@ -92,6 +92,7 @@ exactly as written. Never duplicate or alter the name.
     - Attribute by role only (e.g., "a former manager", "a colleague of several years"), not by name.
     - Paraphrase or lightly edit rather than quoting verbatim.
     - Maximum one quote per letter.
+12. Keep every qualifier the master resume puts on a number ("estimated", "~", "more than", "contributed to"). Never state an estimate as a measured fact.
 
 ## STRUCTURE
 Do NOT force a rigid paragraph count. Break on logic, not template. Typical flow:
