@@ -29,7 +29,7 @@ from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.openrouter_models import fetch_models
-from findajob.paths import BASE, IMAGE_ROOT, load_env
+from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
 from findajob.prep.change_report import check_change_report, resume_diff_summary
 from findajob.prep.cost_projection import compute_projection
@@ -366,12 +366,13 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         finally:
             resume_conn.close()
         if resumed:
+            resumed_folder = resolve_prep_folder(existing["prep_folder_path"], os.path.join(BASE, "companies"))
             ntfy_send(
                 f"Briefing ready: {company} — {title}",
-                existing["prep_folder_path"],
+                resumed_folder,
                 kind="prep_briefing_ready",
             )
-            print(f"PREP_PHASE_A_RESUMED:{existing['prep_folder_path']}")
+            print(f"PREP_PHASE_A_RESUMED:{resumed_folder}")
             return True
 
     # Sanitize company for filesystem safety (title already goes through abbrev_title)
@@ -765,7 +766,10 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         jd_text = (row["raw_jd_text"] or "").strip() if row else ""
         is_synthetic = bool(row["synthetic"]) if row and "synthetic" in row.keys() else False
         mode_marker = "<<SPECULATIVE_MODE>>\n\n" if is_synthetic else ""
-        outdir = row["prep_folder_path"] if row and row["prep_folder_path"] else ""
+        # The stored path can carry a stale base prefix after a restore across
+        # layouts (#1388); write into the folder where it really is.
+        outdir = resolve_prep_folder(row["prep_folder_path"], os.path.join(BASE, "companies")) if row else ""
+        outdir = outdir or ""
 
         # #1141: --phase=b runs on a row claimed to prep_in_progress; --phase=all
         # runs on the briefing_ready row Phase A just wrote. The final write is

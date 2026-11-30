@@ -47,7 +47,7 @@ from findajob.audit import log_event, write_audit
 from findajob.background_tasks import TASK_ID_ENV_VAR, record_failed, record_start, record_start_if_idle
 from findajob.classification import is_synthetic_job
 from findajob.llm.free_mode import launch_refusal
-from findajob.paths import BASE, IMAGE_ROOT
+from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 from findajob.spend_ceiling import check_launch_gate
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
@@ -422,7 +422,7 @@ def _move_folder_to_applied(db: sqlite3.Connection, job: sqlite3.Row) -> bool:
     Returns True if a folder was actually moved.
     """
     jd = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    folder = jd["prep_folder_path"] if jd else None
+    folder = resolve_prep_folder(jd["prep_folder_path"] if jd else None, os.path.join(BASE, "companies"))
     if not folder or not os.path.isdir(folder):
         return False
     applied_dir = os.path.join(BASE, "companies", "_applied")
@@ -595,7 +595,7 @@ def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_even
         return claim
 
     # Stage change + its audit row were committed atomically inside the claim (#958).
-    folder = job["prep_folder_path"]
+    folder = resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))
     if folder and os.path.isdir(folder):
         shutil.rmtree(folder)
         log_event("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
@@ -1045,7 +1045,10 @@ def reactivate_and_prep(
     # Minimal duplication of handle_reactivate's folder move, which stays canonical
     # for the plain /reactivate route (that route still transitions out of
     # waitlisted and must keep its own audit/log semantics).
-    folder = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()[0]
+    folder = resolve_prep_folder(
+        db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()[0],
+        os.path.join(BASE, "companies"),
+    )
     if folder and os.path.isdir(folder):
         dest = os.path.join(BASE, "companies", os.path.basename(folder))
         shutil.move(folder, dest)

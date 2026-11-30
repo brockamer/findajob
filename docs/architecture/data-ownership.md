@@ -23,4 +23,6 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 | `logs/pipeline.jsonl` | Pipeline-generated | No (observability, not state) | **No** — historical observability lost if dropped |
 | `logs/{form-ingest,jobsync,poller,triage,notify,rescore_backfill}.log` | Legacy / pipeline-generated | No | **Yes** — mostly stale; safe to drop |
 
+`jobs.prep_folder_path` is stored as an absolute path, so a backup restored into a different layout (for example from a single-volume deploy with `JSP_BASE=/app/state` into the Docker layout) keeps the old prefix on its rows while the folders sit under the current `companies/`. Readers remap such a path on read with `findajob.paths.resolve_prep_folder()`: the part after the last `companies` component is rebased onto `BASE/companies`, and the stored value is used as it is when it exists or when nothing is found there. The database is not rewritten; the next folder move writes a current path.
+
 The data-model audit behind this table (#301) is a maintainer-private design note.

@@ -22,6 +22,8 @@ import os
 import time
 from pathlib import Path
 
+from findajob.paths import resolve_prep_folder
+
 
 def find_briefing(prep_folder: str | os.PathLike[str]) -> Path | None:
     """Return the path of the briefing markdown in ``prep_folder``, or None.
@@ -29,7 +31,7 @@ def find_briefing(prep_folder: str | os.PathLike[str]) -> Path | None:
     Prefers the newest Title-Cased ``*Briefing*.md``; falls back to the bare
     ``briefing.md``.
     """
-    folder = Path(prep_folder)
+    folder = Path(resolve_prep_folder(os.fspath(prep_folder)) or prep_folder)
     if not folder.is_dir():
         return None
     title_cased = sorted(
