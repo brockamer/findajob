@@ -263,7 +263,7 @@ def test_default_no_cache_emits_plain_strings(monkeypatch, tmp_path):
 # ── Provider pinning ────────────────────────────────────────────────────
 
 
-def test_pin_provider_adds_provider_only_block(monkeypatch, tmp_path):
+def test_pin_provider_adds_only_and_the_deny(monkeypatch, tmp_path):
     roles = tmp_path / "roles"
     roles.mkdir()
     (roles / "r.md").write_text("---\nmodel: openrouter:anthropic/claude-sonnet-4-6\n---\n")
@@ -277,10 +277,10 @@ def test_pin_provider_adds_provider_only_block(monkeypatch, tmp_path):
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture):
         complete(role="r", prompt="hi", pin_provider="Anthropic", roles_dir=roles)
 
-    assert captured["body"]["provider"] == {"only": ["Anthropic"]}
+    assert captured["body"]["provider"] == {"only": ["Anthropic"], "data_collection": "deny"}
 
 
-def test_no_pin_provider_omits_provider_block(monkeypatch, tmp_path):
+def test_no_pin_provider_sends_only_the_deny(monkeypatch, tmp_path):
     roles = tmp_path / "roles"
     roles.mkdir()
     (roles / "r.md").write_text("---\nmodel: openrouter:foo/bar\n---\n")
@@ -294,7 +294,7 @@ def test_no_pin_provider_omits_provider_block(monkeypatch, tmp_path):
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture):
         complete(role="r", prompt="hi", roles_dir=roles)
 
-    assert "provider" not in captured["body"]
+    assert captured["body"]["provider"] == {"data_collection": "deny"}
 
 
 # ── Error taxonomy ──────────────────────────────────────────────────────

@@ -18,6 +18,7 @@ import pytest
 
 from findajob.llm import openrouter
 from findajob.llm.openrouter import OpenRouterError, complete, complete_stream
+from findajob.paths import BASE
 from tests.conftest import init_test_db
 from tests.test_llm_openrouter import _ok_resp, _success_body
 from tests.test_openrouter_stream import _FIXTURE_PATH, _FakeStreamResp
@@ -168,7 +169,7 @@ def test_pin_kept_for_matching_vendor(cfg: Path, events) -> None:
     captured: dict = {}
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
         complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles")
-    assert captured["body"]["provider"] == {"only": ["anthropic"]}
+    assert captured["body"]["provider"] == {"only": ["anthropic"], "data_collection": "deny"}
     assert not [n for n, _ in events if n == "openrouter_pin_dropped"]
 
 
@@ -180,15 +181,15 @@ def test_pin_is_dropped_for_an_id_that_does_not_parse(cfg: Path, events) -> None
     assert captured["body"]["provider"] == _DENY
 
 
-def test_default_model_call_payload_is_unchanged(cfg: Path) -> None:
-    """No override: no provider block unpinned, only the pin when pinned. No new deny."""
+def test_default_model_call_sends_the_deny(cfg: Path) -> None:
+    """No override: the deny alone unpinned, the pin plus the deny when pinned (#1354)."""
     captured: dict = {}
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
         complete(role="r", prompt="hi", roles_dir=cfg / "roles")
-    assert "provider" not in captured["body"]
+    assert captured["body"]["provider"] == _DENY
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
         complete(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles")
-    assert captured["body"]["provider"] == {"only": ["anthropic"]}
+    assert captured["body"]["provider"] == {"only": ["anthropic"], "data_collection": "deny"}
 
 
 def test_unpinned_override_sends_deny(cfg: Path) -> None:
@@ -227,14 +228,18 @@ def test_pinned_role_overridden_to_a_free_id_of_another_vendor_drops_pin_and_sen
     assert ("openrouter_pin_dropped", {"role": "r", "model": "vendor-c/chosen:free", "pin": "anthropic"}) in events
 
 
-def test_model_kwarg_is_not_an_override_so_gets_no_new_deny(cfg: Path) -> None:
+def test_model_kwarg_call_sends_the_deny(cfg: Path) -> None:
+    """A ``model=`` keyword is not an override, so even a ``:free`` id there keeps the deny."""
     captured: dict = {}
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
         complete(role="r", prompt="hi", roles_dir=cfg / "roles", model="zzz/qq")
-    assert "provider" not in captured["body"]
+    assert captured["body"]["provider"] == _DENY
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
         complete(role="r", prompt="hi", roles_dir=cfg / "roles", model="anthropic/x", pin_provider="anthropic")
-    assert captured["body"]["provider"] == {"only": ["anthropic"]}
+    assert captured["body"]["provider"] == {"only": ["anthropic"], "data_collection": "deny"}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        complete(role="r", prompt="hi", roles_dir=cfg / "roles", model="zzz/qq:free")
+    assert captured["body"]["provider"] == _DENY
 
 
 def test_stream_pin_dropped_and_kept(cfg: Path, events) -> None:
@@ -248,13 +253,52 @@ def test_stream_pin_dropped_and_kept(cfg: Path, events) -> None:
         list(complete_stream(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles"))
         _override(cfg, "r", "vendor-c/chosen")
         list(complete_stream(role="r", prompt="hi", pin_provider="anthropic", roles_dir=cfg / "roles"))
-    assert bodies[0]["provider"] == {"only": ["anthropic"]}
+    assert bodies[0]["provider"] == {"only": ["anthropic"], "data_collection": "deny"}
     assert bodies[1]["provider"] == _DENY
     # An unpinned stream on the override also carries the deny.
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_fake):
         list(complete_stream(role="r", prompt="hi", roles_dir=cfg / "roles"))
     assert bodies[2]["provider"] == _DENY
     assert [n for n, _ in events].count("openrouter_pin_dropped") == 1
+
+
+# ── deny on every shipped default (#1354) ────────────────────────────────
+
+_SHIPPED_ROLES_DIR = Path(BASE) / "config" / "roles"
+_SHIPPED_ROLES = sorted(p.stem for p in _SHIPPED_ROLES_DIR.glob("*.md"))
+
+
+def test_the_shipped_role_list_is_not_empty() -> None:
+    """Guards the parametrized test below against a path change that would collect zero cases."""
+    assert len(_SHIPPED_ROLES) >= 10
+
+
+@pytest.mark.parametrize("pin", [None, "anthropic"])
+@pytest.mark.parametrize("role", _SHIPPED_ROLES)
+def test_every_shipped_default_role_sends_the_deny(role: str, pin: str | None, monkeypatch, events) -> None:
+    """Each role on its shipped model, pinned or not, on both transports, carries the deny.
+
+    The overrides file is absent (conftest autouse), so every call is on the default.
+    """
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    bodies: list[dict] = []
+
+    def _fake_complete(req, timeout=None):
+        bodies.append(json.loads(req.data.decode("utf-8")))
+        return _ok_resp(_success_body())
+
+    def _fake_stream(req, timeout=None):
+        bodies.append(json.loads(req.data.decode("utf-8")))
+        return _FakeStreamResp(_FIXTURE_PATH.read_bytes())
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_fake_complete):
+        complete(role=role, prompt="hi", pin_provider=pin, roles_dir=_SHIPPED_ROLES_DIR)
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_fake_stream):
+        list(complete_stream(role=role, prompt="hi", pin_provider=pin, roles_dir=_SHIPPED_ROLES_DIR))
+
+    assert len(bodies) == 2
+    for body in bodies:
+        assert body["provider"]["data_collection"] == "deny"
 
 
 # ── model_unavailable ────────────────────────────────────────────────────

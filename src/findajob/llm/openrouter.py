@@ -225,10 +225,10 @@ def complete(
             ``provider: {"only": [pin_provider]}``. Required companion to
             ``cached_prefix`` for Anthropic cache hits. When the vendor does
             not match (an override to another vendor's model), the pin is
-            dropped, ``openrouter_pin_dropped`` is emitted, and the payload
-            carries ``provider: {"data_collection": "deny"}`` instead. Every
-            call on an operator override also carries the deny, pinned or not,
-            except an explicit ``:free`` id (see :func:`_provider_block`).
+            dropped and ``openrouter_pin_dropped`` is emitted. Every call,
+            pinned or not, also carries ``data_collection: "deny"``, except
+            an operator override to an explicit ``:free`` id (see
+            :func:`_provider_block`).
         history: Prior ``[{"role":..., "content":...}, ...]`` turns.
         roles_dir: Override for tests; production callers omit. Overrides are
             read from its parent, and only when it is named ``roles``.
@@ -895,23 +895,22 @@ def _provider_block(
 ) -> dict[str, object] | None:
     """The request's ``provider`` block: a role's vendor pin, and the data-collection deny.
 
-    Deny (``data_collection: deny``) goes on every call whose model is the
-    operator's override, so a role carrying a resume or job text cannot route
-    to a provider that trains on inputs. The one exception is an explicit
-    ``vendor/model:free`` override: those hosts may log inputs by design, and
-    the page tells the operator so. Calls on the shipped default get no new deny.
+    Deny (``data_collection: deny``) goes on every call, so a role carrying a
+    resume or job text cannot route to a provider that trains on inputs. The
+    one exception is an operator override to an explicit ``vendor/model:free``
+    id: those hosts may log inputs by design, and the Models page tells the
+    operator so. A ``model=`` keyword is not an override (``operator_override``
+    False), so a ``:free`` id there still sends the deny. Every shipped default
+    was checked to route under the deny on 2026-11-29 (#1354).
 
-    The pin: when the model's vendor matches, ``only`` that vendor, as before.
-    When it does not (the model came from another vendor), ``only`` is dropped
-    and ``openrouter_pin_dropped`` is emitted; the block is then deny, or none
-    for a ``:free`` override. If no deny-compatible provider serves the model,
-    the call fails (``model_unavailable``). A ``model=`` keyword is not an
-    override (``operator_override`` False): a non-matching pin there still
-    sends deny, nothing else changes.
+    The pin: when the model's vendor matches, ``only`` that vendor plus the
+    deny. When it does not (the model came from another vendor), ``only`` is
+    dropped and ``openrouter_pin_dropped`` is emitted. If no deny-compatible
+    provider serves the model, the call fails (``model_unavailable``).
     """
     parsed = parse_model_id(api_id)
     free_override = operator_override and parsed is not None and parsed.free
-    deny_wanted = operator_override and not free_override
+    deny_wanted = not free_override
     if pin_provider:
         if parsed is not None and parsed.vendor == pin_provider.lower():
             block: dict[str, object] = {"only": [pin_provider]}
