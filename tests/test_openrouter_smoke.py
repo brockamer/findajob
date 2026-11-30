@@ -180,10 +180,10 @@ BODY_NO_ENDPOINTS = (
     'Configure: https://openrouter.ai/settings/privacy", "code": 404, "metadata": {"routing_funnel": '
     '[{"step": "Initial Endpoints", "endpoint_count": 1}], "failed_routing_step": "Filter by Data Policy"}}}'
 )
-# Approved wording (foreman ruling Q-B5): one sentence per cause.
+# Approved wording (foreman ruling Q-B5; privacy text revised for #1354, 2026-11-29).
 PRIVACY_BLOCKED = (
-    "Your OpenRouter key works, but your OpenRouter privacy settings block the model findajob uses to score "
-    "jobs. Allow it at openrouter.ai/settings/privacy, then try again."
+    "Your OpenRouter key works, but the model findajob uses to score jobs can't be used privately right now. "
+    "Check openrouter.ai/settings/privacy, then try again. If that doesn't help, the problem is on findajob's side."
 )
 MODEL_NOT_AVAILABLE = (
     "Your OpenRouter key works, but the model findajob uses to score jobs isn't available on OpenRouter "

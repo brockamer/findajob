@@ -598,7 +598,7 @@ def test_ntfy_text_names_the_role_and_points_to_settings(cfg: Path, notify_db: P
 
 _GENERIC_TEXT = "The model chosen for {name} can't be used right now. Pick another in Settings › Models."
 _PRIVACY_TEXT = (
-    "The model chosen for {name} won't keep what you send private, so findajob won't use it. "
+    "findajob can't use the model for {name} right now: none of its providers keeps what you send private. "
     "Pick another in Settings › Models."
 )
 

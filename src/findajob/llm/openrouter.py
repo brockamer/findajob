@@ -1048,7 +1048,8 @@ def _note_model_unavailable(role: str, err: OpenRouterError, *, roles_dir: Path 
         send(
             title=title,
             body=(
-                f"The model chosen for {words} won't keep what you send private, so findajob won't use it. "
+                f"findajob can't use the model for {words} right now: "
+                "none of its providers keeps what you send private. "
                 if err.data_policy
                 else f"The model chosen for {words} can't be used right now. "
             )
