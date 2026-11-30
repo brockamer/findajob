@@ -459,6 +459,13 @@ def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(config_loader, "_SPEND_CEILING_PATH", config / "spend_ceiling.txt")
     monkeypatch.setattr(location_gate, "_TARGET_LOCATIONS_PATH", config / "target_locations.txt")
     config_loader._reset_cache()
+    # A test that forgets the results seam must never write into the tracked results folder.
+    real_main = ll.main
+
+    def main_in_tmp(argv, *, base_dir, results_dir=None, **kw):
+        return real_main(argv, base_dir=base_dir, results_dir=results_dir or tmp_path / "results", **kw)
+
+    monkeypatch.setattr(ll, "main", main_in_tmp)
     return base
 
 
@@ -499,12 +506,13 @@ def test_estimate_calls_nothing(scratch: Path, monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(findajob.openrouter_models, "fetch_models", lambda **k: _model_list(api_id))
     assert ll.main([], base_dir=scratch) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 3
+    assert len(lines) == 4
+    assert lines[2].startswith("Worst case: the spending cap reserves up to $")
     assert lines[0].startswith("Estimate only, not a quote: 3,040 calls to openrouter:")
     assert "(2 passes over 1,520 made-up jobs)" in lines[0]
     assert "OpenRouter's price list on " in lines[0]
     assert lines[1].startswith("With the extra no-history pass (--repeat-arm1): 4,560 calls, about $")
-    assert lines[2] == "To run it, add --run --max-usd <dollars>."
+    assert lines[3] == "To run it, add --run --max-usd <dollars>."
     assert not scratch.exists()
 
 
@@ -627,9 +635,12 @@ def test_sample_run_never_writes_tracked_files(scratch: Path, monkeypatch: pytes
     for row in results["jobs"]:
         assert row["arm1"] == 7 and row["arm2"] == 7 and row["arm1_repeat"] == 7
     out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith("Probe: 48 calls, $0.0480 reported by the provider ($0.00100 a call).")
-    assert out[1] == "Scored twice with no history, 0 of 16 jobs landed on the other side of 7."
-    assert out[2] == f"0 calls gave no score. Results: {scratch / 'results.json'}"
+    # the estimate and the cap are printed before the first call
+    assert out[0].startswith("Run: 48 calls to openrouter:")
+    assert out[1].startswith("Spending cap: $1.00 (worst case for this run: $")
+    assert out[2].startswith("Probe: 48 calls, $0.0480 reported by the provider ($0.00100 a call).")
+    assert out[3] == "Scored twice with no history, 0 of 16 jobs landed on the other side of 7."
+    assert out[4] == f"0 calls gave no score. Results: {scratch / 'results.json'}"
     assert scratch.exists()
 
 
@@ -682,11 +693,14 @@ def test_full_fake_run_writes_results(scratch: Path, tmp_path: Path, monkeypatch
 
 def test_cap_stop_exits_4(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     _no_calls(monkeypatch)
-    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    # Each call really costs $0.05, far above the $0.003 the cap reserves, so the run must stop early.
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.05))
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
     results_dir = tmp_path / "results"
     code = ll.main(
-        ["--run", "--max-usd", "0.00001", "--rates", "0.30", "0.45"], base_dir=scratch, results_dir=results_dir
+        ["--run", "--max-usd", "0.2", "--sample-families", "2", "--rates", "0.30", "0.45", "--workers", "1"],
+        base_dir=scratch,
+        results_dir=results_dir,
     )
     assert code == 4
     assert not results_dir.exists()
@@ -700,21 +714,324 @@ def test_a_stopped_pass_reports_jobs_never_submitted(
     scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     _no_calls(monkeypatch)
-    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.05))
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
-    # Room for a handful of calls: the estimate for one call is about $0.0012 at these rates.
     code = ll.main(
-        ["--run", "--max-usd", "0.01", "--rates", "0.30", "0.45", "--workers", "1"],
+        ["--run", "--max-usd", "0.2", "--sample-families", "3", "--rates", "0.30", "0.45", "--workers", "1"],
         base_dir=scratch,
         results_dir=tmp_path / "results",
     )
     assert code == 4
-    out = capsys.readouterr().out
-    assert "never submitted" in out
+    assert "never submitted" in capsys.readouterr().out
     partial = json.loads((scratch / "results.json").read_text())
     ran = [r for r in partial["jobs"] if r["arm1"] is not None]
-    assert 0 < len(ran) < 1520
+    idle = [r for r in partial["jobs"] if r["arm1"] is None]
+    assert ran and idle
     assert partial["failures"] == 0
+    # a job that never ran is "not_run", not "no_score"; one that ran has a real status
+    assert {r["arm3_status"] for r in idle} == {"not_run"}
+    assert "not_run" not in {r["arm3_status"] for r in ran}
+    arm1 = partial["passes"]["arm1"]
+    assert arm1["stopped"] is True and arm1["never_submitted"] == len(idle)
+    assert partial["passes"]["arm2"]["never_submitted"] == 24 and "arm2" in partial["passes"]
+    raw = json.loads((scratch / "pass-arm1.json").read_text())
+    assert raw["stopped"] is True and raw["never_submitted"] == len(idle)
+
+
+# ------------------------------------------------ fix round 1 (Review C)
+
+
+def _dear(cost: float, record: list | None = None):
+    return _fake(score=7, cost=cost, record=record)
+
+
+def test_cap_holds_when_a_call_costs_ten_times_the_reservation(data: m.MadeUpData) -> None:
+    jobs = _jobs(data, 200)
+    for workers in (1, 4):
+        budget = ll.Budget(max_usd=0.05, per_call_usd=0.001)
+        result = ll.run_llm_pass(
+            jobs, profile_text="", feedback_block="", budget=budget, scorer=_dear(0.01), workers=workers
+        )
+        assert result.stopped
+        assert result.calls < 200 and result.never_submitted == 200 - len(result.scores) > 0
+        # the bound the docstring states: at most `workers` calls are in flight past the cap
+        assert budget.spent <= 0.05 + workers * 0.01
+        assert result.cost_usd == pytest.approx(budget.spent)
+
+
+def test_a_zero_reservation_cannot_run_away(data: m.MadeUpData) -> None:
+    budget = ll.Budget(max_usd=0.05, per_call_usd=0.0)
+    result = ll.run_llm_pass(
+        _jobs(data, 200), profile_text="", feedback_block="", budget=budget, scorer=_dear(0.01), workers=4
+    )
+    assert result.stopped and result.calls < 200
+    assert budget.spent <= 0.05 + 4 * 0.01
+
+
+def test_never_more_than_workers_calls_are_reserved_at_once(data: m.MadeUpData) -> None:
+    budget = ll.Budget(max_usd=100.0, per_call_usd=0.01)
+    peak = [0]
+    lock = threading.Lock()
+
+    def scorer(title, company, location, jd_text, candidate_profile="", feedback_block=""):
+        with lock:
+            peak[0] = max(peak[0], budget.in_flight)
+        return {"relevance_score": 7}, 1, _result(0.01)
+
+    ll.run_llm_pass(_jobs(data, 60), profile_text="", feedback_block="", budget=budget, scorer=scorer, workers=3)
+    assert peak[0] <= 3
+
+
+def test_run_refuses_zero_rates(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert ll.main(["--run", "--max-usd", "100", "--rates", "0", "0"], base_dir=scratch) == 3
+    assert ll.main(["--run", "--max-usd", "100", "--rates", "0.3", "0"], base_dir=scratch) == 3
+
+
+def test_run_refuses_a_cap_below_the_worst_case_total(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    code = ll.main(["--run", "--max-usd", "0.50", "--rates", "0.30", "0.45"], base_dir=scratch)
+    assert code == 2
+    assert "worst case" in capsys.readouterr().err
+
+
+def test_the_estimate_states_the_worst_case_the_cap_reserves() -> None:
+    e2 = _estimate(worst_call_usd=0.0029, max_output_tokens=4096)
+    e3 = _estimate(calls=4560, passes=3, usd=17.5, worst_call_usd=0.0029, max_output_tokens=4096)
+    lines = ll.estimate_text(e2, e3).splitlines()
+    assert len(lines) == 4
+    assert lines[2] == (
+        "Worst case: the spending cap reserves up to $0.0029 a call (the model may answer up to 4,096 tokens), "
+        "so --max-usd must be at least $8.82 for this run, or $13.22 with --repeat-arm1."
+    )
+    assert lines[3] == "To run it, add --run --max-usd <dollars>."
+
+
+def test_the_cap_reserves_the_request_output_limit(tmp_path: Path, data: m.MadeUpData) -> None:
+    from findajob.llm.openrouter import DEFAULT_MAX_TOKENS
+
+    role = tmp_path / "job_scorer.md"
+    role.write_text("---\nmodel: openrouter:v/m\n---\nbody\n")
+    assert ll._role_max_tokens(role) == DEFAULT_MAX_TOKENS
+    role.write_text("---\nmodel: openrouter:v/m\nmax_tokens: 1000\n---\nbody\n")
+    assert ll._role_max_tokens(role) == 1000
+    jobs = _jobs(data, 3)
+    common = dict(profile_text="", hint="", role_text="", model="x", price_source="x", passes=2)
+    low = ll.estimate(jobs, prices=(1.0, 10.0), max_output_tokens=1000, **common)
+    high = ll.estimate(jobs, prices=(1.0, 10.0), max_output_tokens=4000, **common)
+    assert high.worst_call_usd - low.worst_call_usd == pytest.approx(3000 * 10.0 / 1e6)
+    assert low.usd == high.usd  # the expected figure still assumes 400 tokens a call
+
+
+def test_main_refuses_a_non_empty_folder_and_deletes_nothing(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    scratch.mkdir(parents=True)
+    precious = scratch / "precious.txt"
+    precious.write_text("instance state")
+    assert ll.main(["--rates", "1", "2"], base_dir=scratch) == 2
+    assert ll.main(["--run", "--max-usd", "1"], base_dir=scratch) == 2
+    assert precious.read_text() == "instance state"
+    assert "not empty" in capsys.readouterr().err
+
+
+def test_guard_compares_resolved_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    real = tmp_path / "real"
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    real.mkdir()
+    monkeypatch.setattr(findajob.paths, "BASE", str(real))
+    monkeypatch.setattr(findajob.scoring, "DB_PATH", f"{real}/data/pipeline.db")
+    assert ll._guard_ok(link)
+
+
+def test_an_interrupt_cancels_the_queue_and_keeps_the_paid_scores(data: m.MadeUpData) -> None:
+    import _thread
+
+    made = []
+    lock = threading.Lock()
+
+    def scorer(title, company, location, jd_text, candidate_profile="", feedback_block=""):
+        with lock:
+            made.append(title)
+            n = len(made)
+        if n == 5:
+            _thread.interrupt_main()
+        return {"relevance_score": 7}, 1, _result(0.01)
+
+    saved: list[ll.PassResult] = []
+    budget = ll.Budget(max_usd=100.0, per_call_usd=0.01)
+    with pytest.raises(KeyboardInterrupt):
+        ll.run_llm_pass(
+            _jobs(data, 400),
+            profile_text="",
+            feedback_block="",
+            budget=budget,
+            scorer=scorer,
+            workers=2,
+            on_abort=saved.append,
+        )
+    assert len(made) <= 5 + 2
+    assert saved and saved[0].calls == len(made) and saved[0].cost_usd == pytest.approx(0.01 * len(made))
+    assert len(saved[0].scores) == len(made)
+
+
+def test_an_interrupt_in_main_keeps_the_scratch_folder_and_the_paid_scores(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import _thread
+
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    made: list[str] = []
+    lock = threading.Lock()
+
+    def scorer(title, company, location, jd_text, candidate_profile="", feedback_block=""):
+        with lock:
+            made.append(title)
+            n = len(made)
+        if n == 5:
+            _thread.interrupt_main()
+        return {"relevance_score": 7}, 1, _result(0.001)
+
+    monkeypatch.setattr(ll, "score_job", scorer)
+    results_dir = tmp_path / "results"
+    with pytest.raises(KeyboardInterrupt):
+        ll.main(
+            ["--run", "--max-usd", "100", "--rates", "0.30", "0.45", "--workers", "2"],
+            base_dir=scratch,
+            results_dir=results_dir,
+        )
+    assert len(made) <= 5 + 2
+    assert scratch.is_dir() and not results_dir.exists()
+    raw = json.loads((scratch / "pass-arm1.json").read_text())
+    assert len(raw["scores"]) == len(made) and raw["aborted_by"] == "KeyboardInterrupt"
+    assert str(scratch) in capsys.readouterr().out
+
+
+def test_ten_failures_in_a_row_abort_the_pass(data: m.MadeUpData) -> None:
+    def scorer(title, company, location, jd_text, candidate_profile="", feedback_block=""):
+        raise RuntimeError("secret-looking message sk-123")
+
+    budget = ll.Budget(max_usd=100.0, per_call_usd=0.01)
+    result = ll.run_llm_pass(
+        _jobs(data, 200), profile_text="", feedback_block="", budget=budget, scorer=scorer, workers=1
+    )
+    assert ll.MAX_CONSECUTIVE_FAILURES == 10
+    assert result.aborted and result.calls == 10 and result.failures == 10
+    assert result.never_submitted == 190
+    assert set(result.errors.values()) == {"RuntimeError"}
+    result4 = ll.run_llm_pass(
+        _jobs(data, 200), profile_text="", feedback_block="", budget=budget, scorer=scorer, workers=4
+    )
+    assert result4.aborted and result4.calls <= 10 + 3
+
+
+def test_a_success_resets_the_failure_streak(data: m.MadeUpData) -> None:
+    n = [0]
+
+    def scorer(title, company, location, jd_text, candidate_profile="", feedback_block=""):
+        n[0] += 1
+        return ({"relevance_score": 7} if n[0] % 10 == 0 else {}), 1, _result(0.001)
+
+    result = ll.run_llm_pass(
+        _jobs(data, 100),
+        profile_text="",
+        feedback_block="",
+        budget=ll.Budget(max_usd=10.0, per_call_usd=0.01),
+        scorer=scorer,
+        workers=1,
+    )
+    assert not result.aborted and result.calls == 100 and result.failures == 90
+
+
+def test_all_failing_run_publishes_nothing(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+
+    def scorer(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ll, "score_job", scorer)
+    results_dir = tmp_path / "results"
+    code = ll.main(
+        ["--run", "--max-usd", "100", "--rates", "0.30", "0.45", "--workers", "1"],
+        base_dir=scratch,
+        results_dir=results_dir,
+    )
+    assert code == 4
+    assert not results_dir.exists()
+    assert scratch.is_dir()
+    raw = json.loads((scratch / "pass-arm1.json").read_text())
+    assert raw["aborted"] is True and raw["failures"] == 10
+    assert set(raw["errors"].values()) == {"RuntimeError"}
+    assert json.loads((scratch / "results.json").read_text())["complete"] is False
+    assert str(scratch / "results.json") in capsys.readouterr().out
+
+
+def _every_nth_fails(n: int):
+    count = [0]
+    lock = threading.Lock()
+
+    def scorer(title, company, location, jd_text, candidate_profile="", feedback_block=""):
+        with lock:
+            count[0] += 1
+            fail = count[0] % n == 0
+        return ({} if fail else {"relevance_score": 7}), 1, _result(0.001)
+
+    return scorer
+
+
+def test_two_percent_failures_do_not_publish(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(ll, "score_job", _every_nth_fails(50))
+    results_dir = tmp_path / "results"
+    argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45", "--workers", "1"]
+    assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 4
+    assert not results_dir.exists()
+    out = capsys.readouterr().out
+    assert "not published" in out and str(scratch) in out
+    assert json.loads((scratch / "results.json").read_text())["complete"] is False
+
+
+def test_half_a_percent_failures_publish(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(ll, "score_job", _every_nth_fails(200))
+    results_dir = tmp_path / "results"
+    argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45", "--workers", "1"]
+    assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 0
+    (path,) = list(results_dir.glob("*.json"))
+    results = json.loads(path.read_text())
+    assert results["complete"] is True and results["failures"] == 15
+    assert {k: v["never_submitted"] for k, v in results["passes"].items()} == {"arm1": 0, "arm2": 0}
+    assert not scratch.exists()
+
+
+def test_main_gives_the_hint_to_arm2_only(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    record: list = []
+    monkeypatch.setattr(ll, "score_job", _dear(0.001, record))
+    argv = ["--run", "--max-usd", "10", "--sample-families", "2", "--repeat-arm1", "--rates", "0.30", "0.45"]
+    assert ll.main(argv + ["--workers", "1"], base_dir=scratch) == 0
+    golden = (DATA_DIR / "hint_block.txt").read_text(encoding="utf-8")
+    assert golden
+    blocks = [r[5] for r in record]
+    assert len(blocks) == 48
+    # --workers 1 keeps the passes in order: arm1, arm2, arm1_repeat
+    assert blocks[:16] == [""] * 16
+    assert blocks[16:32] == [golden] * 16
+    assert blocks[32:] == [""] * 16
 
 
 # ------------------------------------------------------------------------ shim
