@@ -71,7 +71,8 @@ scorer_scope:
   #   company  the EMPLOYER is wrong for you — findajob records how it would
   #            rank that company lower.
   #   none     the reason says nothing about role or employer (location, pay,
-  #            a stale posting) — findajob learns nothing from it.
+  #            a stale posting) — findajob's new learning records nothing from
+  #            it (the scorer's prompt still lists it today).
   #
   # A label with no entry here counts as `none`. A reason about level, such as
   # "Too Senior", should be `none`: seniority is not a judgement about the role
