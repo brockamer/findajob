@@ -380,7 +380,7 @@ Each folder renders its Markdown files inline and offers `.docx` downloads. The 
 
 At the Interviewing stage the page also has a study-materials section. **Generate study guide** and **Generate flashcards** build a condensed study guide or a flashcard deck from the prep you already have, without re-running the full interview prep. Once a deck exists you can study it in the browser on the same page.
 
-With `GEMINI_API_KEY` set, the page also has a podcasts section that generates conversational audio from your prep, at any stage.
+With `GEMINI_API_KEY` set, the page also has a podcasts section. It generates conversational audio from your briefing and interview prep, so it works once interview prep has run.
 
 ---
 
