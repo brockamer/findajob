@@ -165,13 +165,13 @@ Sort is sticky with filters — changing the sort column preserves all active fi
 | **Rel** (`relevance_score`, 1–10) | Does this job match the kind of work you want? |
 | **Likelihood** (`interview_likelihood`, 1–10) | If you applied, how likely is an interview? |
 | **Fit** (`fit_score`, 0–100) | How well the role maps to what's on your resume. The average of the fit-analysis dimensions in the briefing, so it stays empty until Phase A has run |
-| **Prob** (`probability_score`, 0–100) | How likely you are to clear the resume screen. The average of the probability dimensions in the briefing, empty until Phase A has run |
+| **Prob** (`probability_score`, 0–100) | How likely you are to get through the whole process: the average of the briefing's resume-screen, interview and offer estimates, empty until Phase A has run |
 | **Contacts** | The people in your LinkedIn connections list who work at this company, as "name (title)" |
 | **Comp** | Published compensation range (empty if the posting doesn't list one). Hidden by default; open **Columns ▾** to show it |
 | **Remote** | Onsite / hybrid / remote / unclear |
 | **AI notes** | One-sentence AI-generated comment on anything unusual about the listing |
 
-Rel and Likelihood come from the scorer at triage. Fit and Prob come from the fit analysis in the briefing, so they reflect your resume against the full posting. Prob is the most pessimistic on purpose: it answers "would this resume realistically make it past the screen," not "would you be good at this."
+Rel and Likelihood come from the scorer at triage. Fit and Prob come from the fit analysis in the briefing, so they reflect your resume against the full posting.
 
 ### STATUS dropdown
 
@@ -378,7 +378,9 @@ Each folder renders its Markdown files inline and offers `.docx` downloads. The 
 
 **Interview prep:** when you mark a job as Interviewing, findajob generates an interview-prep document in the folder — company background, likely question themes, and talking-point prompts tailored to the role. If a recruiter sends updated panel details or you want a fresh pass, click **Re-run interview prep** on the materials page to regenerate it. The button appears whenever the job is at the Interviewing stage.
 
-At the Interviewing stage the page also has a study-materials section. **Generate study guide** and **Generate flashcards** build a condensed study guide or a flashcard deck from the prep you already have, without re-running the full interview prep. Once a deck exists you can study it in the browser on the same page. With `GEMINI_API_KEY` set, a separate podcasts section generates conversational audio from your prep.
+At the Interviewing stage the page also has a study-materials section. **Generate study guide** and **Generate flashcards** build a condensed study guide or a flashcard deck from the prep you already have, without re-running the full interview prep. Once a deck exists you can study it in the browser on the same page.
+
+With `GEMINI_API_KEY` set, the page also has a podcasts section that generates conversational audio from your prep, at any stage.
 
 ---
 

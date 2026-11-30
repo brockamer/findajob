@@ -25,6 +25,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - **Every AI call now asks OpenRouter not to send your data to providers that collect or train on it** (#1354). Until now only a model you chose on `/settings/models/` sent `data_collection: deny`; calls on the shipped default models did not, so OpenRouter could route your profile, resume or job text to any provider serving the model. Every shipped default was checked first and still works under the setting. The one exception is unchanged: a free (`:free`) model you choose goes without it. The onboarding key check sends the same setting, so a key that passes the check can run triage. When no provider for a step's model keeps what you send private, the notice now says findajob can't use that model instead of saying you chose it, and the onboarding check no longer tells you that loosening your OpenRouter privacy settings is the fix. No operator step is required. No migration is required: no schema, config, crontab, mount or compose change.
 
+### Fixed
+
+- **The daily health check no longer blames a systemd unit when triage is stopped for running too long, and it drops an alert that could never fire** (#1109). When triage runs past its time limit, the alert now says "likely the triage timeout. Raise FINDAJOB_TRIAGE_TIMEOUT (seconds, default 7200) in the stack .env." The `pipeline_terminated` log note names the same timeout. The `INFO: N jobs scored None` line is gone: it watched for an event findajob never logs. Jobs that score null are still reported by `WARN: N null-score jobs in manual_review`. The troubleshooting, usage and install guides were corrected against the current app (#1109, #1108), and an onboarding page nothing displayed was removed. No operator step is required. No migration is required: no schema, config, crontab, mount or compose change.
+
 ## [0.39.0] — 2026-11-30
 
 ### Migration required

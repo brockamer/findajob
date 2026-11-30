@@ -222,7 +222,7 @@ Other config files that no other section of this page covers. All are optional, 
 | `title_signal_keywords.yaml` | the title keywords the feedback analysis tracks | `/config/` |
 | `critique_theme_stopwords.yaml` | words the critique review leaves out of its recurring themes | `/config/` |
 | `business_sector_employers_reference.md` | nothing at run time; onboarding writes it as a reference of employer categories | `/config/` |
-| `companies_of_interest.txt` | one company name per line; at scoring, a job whose company matches a line (ignoring case) gets `company_tier = 'tier1'`, else `'other'` (`'unknown'` with no file). Nothing reads `company_tier` today | none; edit on disk |
+| `companies_of_interest.txt` | the scorer's `company_tier` stamp (`findajob.tiers.resolve_tier`), one company name per line: an exact line match ignoring case gives `'tier1'`, else `'other'`, and `'unknown'` with no file. Nothing reads `company_tier` today | none; edit on disk |
 | `algora_orgs.txt` | the `algora-bounties` source, one org slug per line; it runs only when ticked at `/settings/active-sources/` | none; edit on disk |
 | `data/timezone` | the container's timezone, read at start | `/settings/timezone/` |
 

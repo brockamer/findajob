@@ -72,10 +72,10 @@ docker compose exec scheduler python3 -c "from findajob.llm.openrouter import co
 
 **HTTP 401 / 402 / no balance?** Either the OpenRouter API key is missing/expired or the account has no balance. Check `data/.env` for `OPENROUTER_API_KEY=`.
 
-**Response works but jobs score null?** The job lands in `manual_review` with no score, and the health check reports `WARN: N null-score jobs in manual_review`. Each failed scoring call logs a `score_error` event in `pipeline.jsonl` with a `reason` (`null_score` when the model returned no score, or the OpenRouter error kind such as a timeout). Triage retries recent null-score jobs at the end of each run, so rerunning triage is the fix once the cause is gone.
+**Response works but jobs score null?** The job lands in `manual_review` with no score, and the health check reports `WARN: N null-score jobs in manual_review`. Each failed scoring call logs one of two events in `pipeline.jsonl`: `score_error` (with `reason` `null_score` when the model returned no score, `empty_output` for an empty reply, or the OpenRouter error kind such as `network` or `rate_limit`; an unexpected error carries `error` instead), or `score_validation_failed` when the reply did not match the scoring schema. Triage retries recent null-score jobs at the end of each run, so rerunning triage is the fix once the cause is gone.
 
 ```bash
-jq -c 'select(.event == "score_error")' state/logs/pipeline.jsonl | tail -5
+jq -c 'select(.event == "score_error" or .event == "score_validation_failed")' state/logs/pipeline.jsonl | tail -5
 ```
 
 **Score 5 for jobs without a JD is normal** — Stage 2 of the prefilter deterministically scores 5 when no JD is present, because there's nothing for the LLM to score. Not a bug.
@@ -96,7 +96,7 @@ jq -c 'select(.event == "watchdog_run")' state/logs/pipeline.jsonl | tail -5
 jq -c 'select(.event | test("prep"))' state/logs/pipeline.jsonl | tail -10
 ```
 
-Common causes: an OpenRouter error (rate limit, no balance, a model outage) or a pandoc conversion failure on the `.docx` step. Every model call goes through OpenRouter. A pandoc or `find_contacts.py` subprocess failure in Phase A rolls the stage back to `scored` immediately and emits `prep_subprocess_failed`; the prep folder is preserved with a `.failed_subprocess` sentinel containing the command, return code and stderr tail for inspection. The same failure in Phase B emits `prep_phase_b_failed` and returns the job to `briefing_ready`.
+Common causes: an OpenRouter error (rate limit, no balance, a model outage) or a pandoc conversion failure on the `.docx` step. Every prep model call goes through OpenRouter. A pandoc failure in Phase A rolls the stage back to `scored` immediately and emits `prep_subprocess_failed`; the prep folder is preserved with a `.failed_subprocess` sentinel containing the command, return code and stderr tail for inspection. A pandoc or `find_contacts.py` failure in Phase B emits `prep_phase_b_failed` and returns the job to `briefing_ready`.
 
 ### "A job shows 'Briefing ready (N days)' but is back in the scored list"
 
