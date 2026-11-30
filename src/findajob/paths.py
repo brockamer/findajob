@@ -99,3 +99,34 @@ def load_env(path: str | None = None) -> dict[str, str]:
     except FileNotFoundError:
         pass
     return env
+
+
+def resolve_prep_folder(
+    stored: str | None,
+    companies_root: str | os.PathLike[str] | None = None,
+) -> str | None:
+    """Return where a stored ``jobs.prep_folder_path`` lives now.
+
+    The column holds an absolute path. A backup restored into a different
+    layout (for example from ``JSP_BASE=/app/state`` into ``/app``) keeps the
+    old prefix while the folders sit under the current ``companies/``, so
+    opening the stored value fails. This maps such a path onto
+    ``companies_root`` (default ``BASE/companies``) by the part after its last
+    ``companies`` component, and returns it only when that directory exists.
+
+    A stored path that exists, one with no ``companies`` component, and one
+    whose remapped folder is missing all come back unchanged, so a folder that
+    is really gone still reads as missing. Pure: no database access, no writes.
+    """
+    if not stored or os.path.isdir(stored):
+        return stored
+    parts = stored.split("/")
+    idx = max((i for i, p in enumerate(parts) if p == "companies"), default=-1)
+    if idx < 0:
+        return stored
+    rest = [p for p in parts[idx + 1 :] if p]
+    if not rest or ".." in rest:
+        return stored
+    root = os.fspath(companies_root) if companies_root is not None else os.path.join(BASE, "companies")
+    candidate = os.path.join(root, *rest)
+    return candidate if os.path.isdir(candidate) else stored

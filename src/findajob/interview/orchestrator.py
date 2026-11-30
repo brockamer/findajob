@@ -31,7 +31,7 @@ from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
-from findajob.paths import BASE, PANDOC, load_env
+from findajob.paths import BASE, PANDOC, load_env, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
 from findajob.prep_naming import safe_filename_part
 from findajob.profile import read_file_prefix
@@ -96,7 +96,7 @@ def _run_interview_prep() -> None:
         return
 
     try:
-        prep_folder = row["prep_folder_path"]
+        prep_folder = resolve_prep_folder(row["prep_folder_path"], os.path.join(BASE, "companies"))
         if not prep_folder or not os.path.isdir(prep_folder):
             log_event(
                 "interview_prep_error",

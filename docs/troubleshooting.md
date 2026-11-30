@@ -180,7 +180,7 @@ Typical failures on first boot:
 | **WARN: N duplicate company folder set(s):** | Several folders in `companies/` share the same company, title and date prefix | Keep the folder the job's `prep_folder_path` points to; the extra copies are leftovers |
 | **WARN: N folder(s) in companies/ with no matching DB record:** | A top-level folder in `companies/` that no job's `prep_folder_path` points to | Inspect the named folders. The watchdog moves old orphans to `companies/.stale/` |
 | **WARN: N job(s) stuck in prep_in_progress >1h:** | A prep run stopped without resetting its job | The watchdog rolls it back; see "Prep is stuck" above |
-| **WARN: N job(s) have prep_folder_path pointing to missing dir:** | A job's recorded prep folder no longer exists on disk | Restore the folder from a backup if you need its contents |
+| **WARN: N job(s) have prep_folder_path pointing to missing dir:** | A job's recorded prep folder no longer exists on disk, in its recorded place or under the current `companies/` | Restore the folder from a backup if you need its contents |
 | **WARN: N job(s) with stage/folder location mismatch** | A job in `applied`, `not_selected`, `waitlisted` or `rejected` whose folder is not in the matching `_applied/`, `_waitlisted/` or `_rejected/` directory | Move the folder to match the stage |
 
 The alert strings above are the ones `src/findajob/notifications/health_check.py` emits; that file is the authoritative list.
