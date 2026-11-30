@@ -23,10 +23,15 @@ from findajob.web.routes import router
 from findajob.web.routes.score_check import HEADLINES, SCOPE_LINE, TITLE, band_line, waiting_line
 from tests.conftest import init_test_db
 
-_YES = "Yes — the jobs you scored higher have led to more interviews."
-_NO_CLEAR = "No clear difference yet — higher scores have not led to noticeably more interviews."
-_OPPOSITE = "Not so far — the jobs you scored higher have led to fewer interviews."
-_NOT_ENOUGH = "Not enough answers yet — check again once more of your applications have an answer."
+_YES = "Yes — your higher-scored jobs have led to more interviews."
+_NO_CLEAR = (
+    "No clear difference yet — so far, higher-scored jobs haven't clearly led to more interviews "
+    "than lower-scored ones."
+)
+_OPPOSITE = "Not so far — your lower-scored jobs have led to more interviews."
+_NOT_ENOUGH = (
+    "Not enough answers yet. This fills in as more of your applications get a reply, or go 30 days without one."
+)
 
 
 def _make_client(tmp_path: Path, *, onboarded: bool = True) -> tuple[sqlite3.Connection, TestClient]:

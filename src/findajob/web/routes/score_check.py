@@ -22,10 +22,15 @@ router = APIRouter()
 TITLE = "Do higher scores lead to interviews?"
 
 HEADLINES: dict[Verdict, str] = {
-    "yes": "Yes — the jobs you scored higher have led to more interviews.",
-    "no_clear_difference": "No clear difference yet — higher scores have not led to noticeably more interviews.",
-    "opposite": "Not so far — the jobs you scored higher have led to fewer interviews.",
-    "not_enough": "Not enough answers yet — check again once more of your applications have an answer.",
+    "yes": "Yes — your higher-scored jobs have led to more interviews.",
+    "no_clear_difference": (
+        "No clear difference yet — so far, higher-scored jobs haven't clearly led to more interviews "
+        "than lower-scored ones."
+    ),
+    "opposite": "Not so far — your lower-scored jobs have led to more interviews.",
+    "not_enough": (
+        "Not enough answers yet. This fills in as more of your applications get a reply, or go 30 days without one."
+    ),
 }
 
 SCOPE_LINE = (
