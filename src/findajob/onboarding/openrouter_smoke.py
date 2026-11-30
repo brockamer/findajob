@@ -77,6 +77,8 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
             "model": model,
             "messages": [{"role": "user", "content": "ping"}],
             "max_tokens": 1,
+            # Route as every real call does (#1354), so a key that passes can run triage.
+            "provider": {"data_collection": "deny"},
         }
     ).encode("utf-8")
 

@@ -238,6 +238,18 @@ def test_the_payload_model_is_the_scorers_shipped_default() -> None:
     assert not sent.startswith("openrouter:")  # stripped to the bare id, as the transport does
 
 
+def test_the_check_sends_the_data_collection_deny() -> None:
+    """The check routes as real calls do (#1354), so a key that passes can run triage."""
+    with patch(
+        "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
+        return_value=_ok_response({"choices": [{"message": {"content": "hi"}}]}),
+    ) as urlopen:
+        ok, _ = verify_openrouter_key("sk-or-v1-good")
+    assert ok is True
+    body = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
+    assert body["provider"] == {"data_collection": "deny"}
+
+
 def test_an_override_does_not_change_the_payload_model(tmp_path, monkeypatch, real_override_file) -> None:
     """D8: the check tests the key with the model findajob ships, whatever the operator chose."""
     _scorer_base(

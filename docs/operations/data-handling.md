@@ -51,7 +51,10 @@ Only the services you configure are called. Each row is a separate recipient.
 | ntfy.sh | Push notifications | The notification text, sent to a topic name that works as a shared secret |
 | GitHub | Update check | A request for the latest release. No instance data. |
 
-How long OpenRouter, the model vendors and Google keep a request is set by
+Every OpenRouter request asks OpenRouter to route it only to providers that do
+not collect or train on request data (`data_collection: deny`). The one
+exception is a free (`:free`) model chosen on the Models page, which the page
+warns about. How long OpenRouter, the model vendors and Google keep a request is set by
 their own terms and by the account settings of the key. Review those settings
 for each key before you use it for a client.
 

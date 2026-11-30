@@ -17,6 +17,7 @@ from urllib.error import HTTPError
 import pytest
 
 from findajob.llm import openrouter
+from findajob.llm.model_resolver import default_model
 from findajob.llm.openrouter import OpenRouterError, complete, complete_stream
 from findajob.paths import BASE
 from tests.conftest import init_test_db
@@ -296,8 +297,10 @@ def test_every_shipped_default_role_sends_the_deny(role: str, pin: str | None, m
     with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_fake_stream):
         list(complete_stream(role=role, prompt="hi", pin_provider=pin, roles_dir=_SHIPPED_ROLES_DIR))
 
+    shipped = default_model(role, config_dir=_SHIPPED_ROLES_DIR.parent)
     assert len(bodies) == 2
     for body in bodies:
+        assert body["model"] == shipped  # on the shipped default, not an override
         assert body["provider"]["data_collection"] == "deny"
 
 
