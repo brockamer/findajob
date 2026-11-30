@@ -105,6 +105,22 @@ def _location_gate_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _search_settings_absent(monkeypatch):
+    """Start every test with no ``config/search_settings.yaml`` (#1168).
+
+    Tests that exercise it point ``_SETTINGS_PATH`` at a tmp file. Without this,
+    a developer's own file would change matching keys and adapter parameters
+    across the suite.
+    """
+    from findajob import search_settings
+
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", FIXTURES / "search_settings.absent.yaml")
+    search_settings._reset_cache()
+    yield
+    search_settings._reset_cache()
+
+
+@pytest.fixture(autouse=True)
 def _model_overrides_absent(monkeypatch):
     """Start every test with no operator model overrides (#1169).
 
