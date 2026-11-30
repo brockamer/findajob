@@ -21,6 +21,7 @@ autouse fixture resets the in-process cache and the fake clock.
 from __future__ import annotations
 
 import copy
+import http.client
 import io
 import json
 from pathlib import Path
@@ -252,20 +253,24 @@ def test_has_web_search_follows_supported_parameters(monkeypatch: pytest.MonkeyP
         ([], False),
         (None, False),
         ("web_search_options", False),  # a string is not a list of parameters
-        ("DELETE", "missing"),
     ],
 )
-def test_has_web_search_edge_values(monkeypatch: pytest.MonkeyPatch, params: Any, expected: Any) -> None:
+def test_has_web_search_edge_values(monkeypatch: pytest.MonkeyPatch, params: Any, expected: bool) -> None:
     e = _entry("deepseek/deepseek-v3.2")
-    if params == "DELETE":
-        del e["supported_parameters"]
-        expected = False
-    else:
-        e["supported_parameters"] = params
+    e["supported_parameters"] = params
     _serve(monkeypatch, _body(e))
     models = fetch_models()
     assert models is not None
     assert models["deepseek/deepseek-v3.2"].has_web_search is expected
+
+
+def test_missing_supported_parameters_means_no_web_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    e = _entry("deepseek/deepseek-v3.2")
+    del e["supported_parameters"]
+    _serve(monkeypatch, _body(e))
+    models = fetch_models()
+    assert models is not None
+    assert models["deepseek/deepseek-v3.2"].has_web_search is False
 
 
 def test_web_search_price_per_request_is_parsed_separately(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -318,6 +323,40 @@ def test_zero_web_search_price_is_kept_as_zero(monkeypatch: pytest.MonkeyPatch) 
 def test_failures_return_none(monkeypatch: pytest.MonkeyPatch, failure: bytes | BaseException) -> None:
     _serve(monkeypatch, failure)
     assert fetch_models() is None
+
+
+def test_short_read_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """http.client.IncompleteRead is not an OSError; it must still fail closed."""
+
+    class _Short(_FakeResp):
+        def read(self, n: int | None = None) -> bytes:
+            raise http.client.IncompleteRead(b"{", 100)
+
+    def fake(req: object, timeout: float | None = None) -> _Short:
+        return _Short(b"")
+
+    monkeypatch.setattr(om.urllib.request, "urlopen", fake)
+    assert fetch_models() is None
+
+
+def test_overflowing_integer_price_drops_the_entry_not_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """float(10**400) raises OverflowError; one such entry must not fail the whole list."""
+    huge = b"1" + b"0" * 400
+    bad = b'{"id": "x/huge", "pricing": {"prompt": ' + huge + b', "completion": 1}}'
+    good = json.dumps(_entry("deepseek/deepseek-v3.2")).encode()
+    _serve(monkeypatch, b'{"data": [' + bad + b", " + good + b"]}")
+    models = fetch_models()
+    assert models is not None
+    assert list(models) == ["deepseek/deepseek-v3.2"]
+
+
+def test_overflowing_web_search_price_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    e = _entry("deepseek/deepseek-v3.2")
+    e["pricing"]["web_search"] = 10**400
+    _serve(monkeypatch, _body(e))
+    models = fetch_models()
+    assert models is not None
+    assert models["deepseek/deepseek-v3.2"].web_search_price_per_request is None
 
 
 def test_over_cap_body_returns_none_and_the_read_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:

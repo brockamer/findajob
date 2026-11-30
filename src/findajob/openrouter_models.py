@@ -23,6 +23,7 @@ The cache is in-process: a success for one hour, a failure for 60 seconds.
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import time
@@ -70,7 +71,7 @@ def _price(value: object) -> float | None:
         return None
     try:
         f = float(value)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return f if math.isfinite(f) else None
 
@@ -134,7 +135,7 @@ def _fetch() -> ModelList | None:
     try:
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:  # noqa: S310
             payload = _read_bounded(resp)
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.HTTPError, urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
         return None
     if payload is None:
         return None
