@@ -30,7 +30,7 @@ Triage runs once a night from the scheduler (`triage` in [`ops/scheduled-jobs.ya
 | Learning pass | For each scored job, the learning trial works out what it *would* score from your history. It only records this, and the score you see does not change. | Code | `run_shadow_pass()` in [`scoring_loop.py`](../../src/findajob/scoring_loop.py) |
 | Board | The dashboard shows jobs that score 7 or more by default. You can lower that limit with the score filter. | Code | `_DASHBOARD_DEFAULT_SCORE_MIN` in [`web/routes/board.py`](../../src/findajob/web/routes/board.py) |
 
-Every LLM call, in triage and in prep, goes through one function, `complete()` in [`llm/openrouter.py`](../../src/findajob/llm/openrouter.py). That function also checks the spend limit and returns the cost the provider reports; the callers (`run_role()` in [`llm/role_runner.py`](../../src/findajob/llm/role_runner.py) and the triage orchestrator) write it to `cost_log` with `log_call()`. Which model each role uses is chosen on `/settings/models/`.
+Every LLM call, in triage and in prep, goes through one function, `complete()` in [`llm/openrouter.py`](../../src/findajob/llm/openrouter.py). That function also checks the spend limit and returns the cost the provider reports; each caller writes it to `cost_log` with `log_call()`, for example `run_role()` in [`llm/role_runner.py`](../../src/findajob/llm/role_runner.py) and the triage orchestrator. Which model each role uses is chosen on `/settings/models/`.
 
 ## Prep
 

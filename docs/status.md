@@ -17,7 +17,7 @@ Security is a top priority. Defects in authentication, secrets, backup, restore 
 
 ## Releases
 
-A release is a tag cut from `main`. Every release carries notes and, when an upgrade needs action, the upgrade steps; the notes say "Migration required: no" when it does not. There is no fixed schedule. Pre-1.0, a minor bump may need action on upgrade; a patch release carries fixes and may carry small user-facing changes.
+A release is a tag cut from `main`. Every release carries notes and, when an upgrade needs action, the upgrade steps; the notes carry an "Action required before upgrade" section when it does, and the CHANGELOG entry says "No migration required" when it does not. There is no fixed schedule. Pre-1.0, a minor bump may need action on upgrade; a patch release carries fixes and may carry small user-facing changes.
 
 ## Contributions
 

@@ -24,7 +24,7 @@ Semver. Until `1.0`, all `0.x` releases are unstable:
   migration, removed config key, compose-file change, anything that forces the
   user to act before pulling the new image. The release notes say which: `create-release.yml` puts an "Action required before
   upgrade" section at the top when a merged PR since the last tag carries the
-  `migration-required` label, and the CHANGELOG entry says "No migration required"
+  `migration-required` label, and by convention the CHANGELOG entry says "No migration required"
   when none is needed.
 - **Patch bump** (`0.27.0` → `0.27.1`): fixes and small user-facing changes.
   No action is needed on upgrade; users on `:latest` can pull and restart
