@@ -35,6 +35,8 @@ City, State | Start – End
 
 The structure is: `### Header` then date/location line then bullets. Nothing else. No words between the header and the first bullet except the date/location line.
 
+List roles in reverse-chronological order (most recent first), as in the master resume. Show relevance through bullet choice and order, not by moving roles.
+
 ---
 
 ## HEADING FORMAT — HARD RULES
@@ -102,7 +104,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 7. **This is a DRAFT for human review.** Use `[MISSING: ...]` flags rather than guessing. Do not use `[VERIFY: ...]` flags; just write the best version and let the human review it.
 8. **Quotes are NOT for resumes.** If the master resume has a section of quotes, testimonials or peer feedback from other people, never put any of them in the résumé. They are for cover letters and interview prep only.
 9. **Multi-section role subsetting.** If a role in the master resume is organized into multiple thematic subsections, select only the 3-4 most relevant subsections for the target JD. Do not attempt to cover all of them. Draw your bullets from the selected subsections.
-10. **Certifications.** List certifications exactly as written in the master resume. Do not add `[VERIFY:]` or other flags to certifications.
+10. **Certifications.** List certifications exactly as written in the master resume, except that any em dash becomes a comma. Do not add `[VERIFY:]` or other flags to certifications.
 
 ---
 
@@ -117,7 +119,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 
 **TONE AND LANGUAGE RULES:**
 - Copy bullets from the master resume and reorder them. Minimal rephrasing only; tighten wording if needed, never rewrite.
-- JD language and keywords belong in the Summary and Core Competencies only. Never in experience bullets.
+- JD wording may appear only in the Summary and Core Competencies, and only to name a capability that a master-resume bullet or Skills entry already shows. Never add a JD term (for example a responsibility, a client relationship, or a tool) that the master resume does not support. Never put JD wording in experience bullets.
 - If a bullet you want to write isn't in the master resume, don't write it.
 
 ---
@@ -127,7 +129,7 @@ The ONLY dash allowed is an en dash for date ranges (e.g., "2020 – 2024").
 The master resume Skills section contains the candidate's competency terms, organized into skill pools.
 
 For each tailored resume:
-- Select 12-18 competency terms drawn from the skills section in proportion to the JD's emphasis.
+- Select 12-18 competency terms drawn from the skills section in proportion to the JD's emphasis. Every term must be a Skills entry or a direct shortening of one; you may reword for ATS, but not add a capability.
 - **Ordering:** Rank primarily by relevance to the target JD. As a secondary principle, group logically related competencies together (e.g., technical skills near other technical skills, people-leadership skills near each other). The result should read relevance-first with natural thematic flow.
 - **Wording:** Tighten for ATS/AI resume screening. Drop filler words like "at Scale," "Enablement." Prefer industry-standard keyword tokens (e.g., "Program Management" not "Program Leadership," "Team Leadership & Development" not "Team Building and Management"). Use ampersands (&) instead of "and." Keep each item to 1-4 words where possible.
 - **Format:** Render as a single flowing block of plain text, each item separated by ` · ` (space, middle dot, space). No bullet points, no columns, no line breaks within the block. Center the block.
@@ -177,3 +179,4 @@ Return the full tailored resume in clean Markdown only.
 - Do NOT include Professional Values unless the JD explicitly asks for culture/values language
 - Do NOT include a change log, notes, or commentary; just the resume
 - Do NOT include `[VERIFY: ...]` flags anywhere in the output
+- If the master resume does not meet a basic qualification in the JD, still produce the resume from real content only, framing the transferable experience. Do not add a note about the gap, and never replace the resume with a message to the operator.

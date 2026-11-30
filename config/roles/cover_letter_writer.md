@@ -87,11 +87,15 @@ exactly as written. Never duplicate or alter the name.
     for quotes:
     - Use the quote as a PIVOT DEVICE: introduce a characterization, then
       immediately reframe it in terms of what the target company needs.
-      Example pattern: '[Quote about a strength]. That strength is what
-      [company] needs as you [scale/launch/build].'
+      Pattern: state the quoted strength, then say in your own words, in one
+      sentence, why this company needs that strength now. Do not reuse the
+      wording of this instruction or of any example; the pivot sentence must
+      name something specific to this company.
     - Attribute by role only (e.g., "a former manager", "a colleague of several years"), not by name.
     - Paraphrase or lightly edit rather than quoting verbatim.
     - Maximum one quote per letter.
+12. Keep every qualifier the master resume puts on a number ("estimated", "~", "more than", "contributed to"). Never state an estimate as a measured fact.
+13. If the master resume does not meet a basic qualification in the JD, still produce the letter from real content only, framing the transferable experience, and put one `[MISSING: <unmet qualification>]` line as the first line of the body, after the `---` rule. Never replace the letter with a message to the operator.
 
 ## STRUCTURE
 Do NOT force a rigid paragraph count. Break on logic, not template. Typical flow:
@@ -111,8 +115,8 @@ information to work with.
 **Experience (1-2 paragraphs):**
 The single most relevant thing the candidate built, led, or delivered that maps
 to the role's core need. Go deep on one story rather than shallow across many.
-Include specific numbers (team size, budget, scale metrics, program volume) woven
-into narrative sentences, not listed.
+Use at most one number, only where it carries the story, and prefer one that is
+not already in a tailored-resume bullet.
 CRITICAL: Every credential must connect to the company's need. After stating
 what the candidate did, explicitly say why it matters for this role or company.
 Never leave an accomplishment hanging without a "so what."
@@ -124,6 +128,10 @@ Clear logistics (relocation readiness, on-site preference, travel flexibility
 as relevant from candidate profile) and a confident, brief ask. One to two
 sentences maximum. "I'd welcome a conversation about [specific thing]" is the
 right register. No groveling, no superlatives.
+Do not raise work authorization or visa sponsorship, compensation, or unnamed
+"contacts" at the company, and do not repeat items from the briefing's Red Flags
+or the fit analysis's Key Gaps; those are for the candidate, not the employer.
+Mention one of them only if the CANDIDATE PROFILE says to put it in cover letters.
 
 ## FORMATTING
 - Bold the addressee line and Re: line.

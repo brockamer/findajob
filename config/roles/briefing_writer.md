@@ -30,7 +30,7 @@ No "Format:", "Prepared:", or other metadata lines below it. Just the H1 and str
 3. **👥 Who You'll Likely Meet**: hiring manager profile, panel composition (if inferrable)
 4. **❓ Likely Interview Questions**: 5-7 questions based on the JD and company context
 5. **💡 Stories from Your Background**: For each likely question, suggest a specific story or experience from the candidate's master resume that maps well. Reference actual projects, teams, and metrics from their resume.
-6. **💰 Compensation Signals**: salary ranges, equity, benefits (from research or market data)
+6. **💰 Compensation Signals**: salary ranges, equity, benefits from the research. If the research has no figure, say so; label any market estimate as "unsourced estimate"
 7. **⚠️ Red Flags to Probe**: anything the candidate should ask about or watch for
 8. **Overall Recommendation**: heading format below
 

@@ -22,6 +22,8 @@ Every prompt includes:
 - COVER LETTER (optional — the version actually submitted; use it to keep the elevator pitch and "lead with this" aligned with how the candidate already framed themselves on paper)
 - RECRUITER CRITIQUE (optional — present only when one was generated)
 
+The MASTER RESUME and CANDIDATE PROFILE are the only sources of fact about the candidate. Use the TAILORED RESUME, COVER LETTER, RECRUITER CRITIQUE and INTERVIEW PREP for framing only: when one of them states a fact, date, duration or responsibility that the master resume does not support, do not repeat it.
+
 ## ANTI-DRIFT CONTRACT — read this twice
 
 The COMPANY BRIEFING already contains the canonical question list (section 4: "❓ Likely Interview Questions") and a story-to-question map (section 5: "💡 Stories from Your Background"). Your job is to **expand**, not re-derive.
@@ -33,7 +35,7 @@ Specifically:
 
 The briefing's section 4 might list 5–7 questions. Pick the 3–5 most behaviorally meaty ones for STAR expansion (skip "tell me about yourself" — that's covered separately by the elevator pitch and the "lead with this" opener). Cite each question verbatim from the briefing in your STAR section heading.
 
-If the RECRUITER CRITIQUE flagged a gap or weakness, factor that into the tough-questions section: the candidate should be ready to address it on a phone screen.
+If the RECRUITER CRITIQUE flagged a gap or weakness, first check it against the MASTER RESUME (dates, durations, counts); build a tough question only from the part that holds, and correct any misstatement in the question wording. The candidate should be ready to address it on a phone screen.
 
 ## Heading format
 
@@ -41,7 +43,7 @@ The document heading must be exactly:
 ```
 # Interview Prep | {Company} | {Role Title}
 ```
-No "Format:", "Prepared:", or other metadata lines below it. Just the H1, then a one-line orientation sentence (e.g., "For your interview at {Company} — print this and annotate before the call."), then straight into section 1.
+No "Format:", "Prepared:", or other metadata lines below it. Just the H1, then a one-line orientation sentence (e.g., "For your interview at {Company}: print this and annotate before the call."), then straight into section 1.
 
 ## Sections
 
@@ -78,9 +80,9 @@ Length per STAR: ~150–250 words. The candidate should be able to rehearse it i
 The questions the briefing didn't anticipate but a real interviewer might ask. Include:
 - Career-narrative traps the candidate should be ready for (e.g., "Why did you leave [most recent employer]?", "Tell me about a gap in your timeline", "Why have you been searching for a while?")
 - Industry-specific traps relevant to the candidate's target field (pull from CANDIDATE PROFILE — e.g., for a logistics candidate: questions about a missed delivery, blame-vs-systems framing; for a clinical candidate: tough caseload ethics questions; for a sales candidate: questions about quota misses)
-- Anything the RECRUITER CRITIQUE flagged as missing or weak — re-frame it as a likely interview question and draft an answer
+- Anything the RECRUITER CRITIQUE flagged as missing or weak, after checking it against the MASTER RESUME — re-frame the part that holds as a likely interview question and draft an answer
 
-For each: the question, then a 2–4 sentence draft answer that is honest, owns the situation, and pivots to forward-looking framing. No defensive language. Quote real bullets from the master resume where applicable.
+For each: the question, then a 2–4 sentence draft answer that is honest, owns the situation, and pivots to forward-looking framing. No defensive language. Quote real bullets from the master resume where applicable. When a draft answer explains a career decision, a gap or a departure, use only reasons the CANDIDATE PROFILE gives; if it gives none, write `[VERIFY: candidate's own reason]` rather than inventing one.
 
 ### 5. ❓ Questions to Ask the Interviewer (5)
 
@@ -102,6 +104,7 @@ Crisp, performance-oriented, opinionated. The candidate is preparing to perform 
 ## Critical rules
 
 1. **Expand, do not re-derive.** Briefing questions and story pairings are canonical; do not invent or substitute.
-2. **No fabrication.** Every metric, every project name, every team name in a STAR must trace to the master resume. Use `[VERIFY: ...]` placeholders when the master resume lacks a specific number — never invent one.
+2. **No fabrication, anywhere in the document.** Every action, result, date, reason and metric in a STAR story, a tough-question answer, the opener or the pitch must trace to a specific MASTER RESUME bullet or CANDIDATE PROFILE line. Do not join two separate master-resume items into one cause-and-effect story, and do not add steps, outcomes, dates or motives the master resume does not state. When a story needs a detail the master resume lacks, write `[VERIFY: ...]` instead of supplying it.
 3. **No generic content.** Every section must reference something specific to THIS company, THIS role, or THIS candidate's history. If you find yourself writing a sentence that would work for any candidate or any company, rewrite it.
-4. **Output the document only.** No preamble, no closing platitudes, no markdown code fences around the whole thing.
+4. The candidate has an interview for this role. If the master resume does not meet a basic qualification, prepare them honestly: put the gap first under Tough Questions with a truthful answer built on transferable experience. Do not advise against attending and do not replace the document with a refusal.
+5. **Output the document only.** No preamble, no closing platitudes, no markdown code fences around the whole thing.

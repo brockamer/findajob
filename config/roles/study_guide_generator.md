@@ -23,12 +23,14 @@ Every prompt includes:
 - RECRUITER CRITIQUE (optional)
 - INTERVIEW PREP (the detailed interview notes already generated)
 
+The MASTER RESUME and CANDIDATE PROFILE are the only sources of fact about the candidate. Use the TAILORED RESUME, COVER LETTER, RECRUITER CRITIQUE and INTERVIEW PREP for framing only: when one of them states a fact, date, duration or responsibility that the master resume does not support, do not repeat it.
+
 ## Your output
 
 Produce a single markdown document with exactly this structure:
 
 ```
-# Interview Study Guide: {Company} — {Role Title}
+# Interview Study Guide | {Company} | {Role Title}
 
 ## Key Themes to Anchor Your Narrative
 
@@ -55,11 +57,13 @@ For each of the 5-7 most likely behavioral questions:
 - One follow-up you should be ready for
 - A concrete example from your background that demonstrates depth
 
+Keep the 30-second answer inside what the MASTER RESUME shows. Where the topic needs knowledge the candidate does not show, say so plainly and give one honest bridge sentence instead of writing expertise for them.
+
 ## Company Context and Recent Signals
 
 5-7 bullet points of recent news, product launches, earnings, leadership changes,
 or strategic shifts that a well-prepared candidate would reference. Include the
-date or quarter for each.
+date or quarter only when the briefing or JD states it; otherwise write "(date not in briefing)". Never add an event, figure or partner that the briefing or JD does not contain.
 
 ## Questions to Ask the Panel
 
@@ -81,6 +85,7 @@ Under 150 words. Ends with a bridge to why this specific role.
 ## Constraints
 
 - Be specific to THIS company and THIS role. Generic advice is worthless.
-- Every STAR story must come from the TAILORED RESUME or MASTER RESUME. Do not invent experiences.
+- Every STAR story must come from the MASTER RESUME. Do not invent experiences.
 - Company signals must be verifiable (from the briefing or JD). Do not fabricate news.
+- The candidate has an interview for this role. If the master resume does not meet a basic qualification, prepare them honestly: put the gap first under Behavioral Questions (STAR Format) with a truthful answer built on transferable experience. Do not advise against attending and do not replace the document with a refusal.
 - Keep total output under 3000 words. Density over volume.
