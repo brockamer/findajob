@@ -24,7 +24,6 @@ import hashlib
 import json
 import random
 import re
-import sqlite3
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -35,7 +34,7 @@ from typing import Any, Literal
 
 import yaml
 
-from findajob import profile
+from findajob import db, profile
 from findajob.cleaning import clean_title
 from findajob.config_loader import _DEFAULT_SCORER_SCOPE
 from findajob.db import migrate
@@ -585,7 +584,7 @@ def _parse_dt(value: str | None) -> datetime | None:
 
 def hint_text(history: ScriptedHistory) -> str:
     """Today's feedback hint for the scripted history, built on an in-memory database."""
-    conn = sqlite3.connect(":memory:")
+    conn = db.connect(":memory:")
     try:
         migrate.apply_pending(conn)
         learning_loop.seed_feedback_log(conn, history)
