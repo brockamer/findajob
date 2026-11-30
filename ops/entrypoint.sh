@@ -21,7 +21,8 @@
 #      propagate. Operator-personal files (OAuth creds, sheet_id, prefilter
 #      rules, etc.) are left alone because they don't exist in bundled-config.
 #   4. Chown writable dirs to PUID:PGID if any content doesn't match.
-#   5. Drop privileges and exec the CMD (default: supercronic /app/crontab).
+#   5. Drop privileges and exec the CMD (default: supercronic /app/crontab)
+#      through findajob.env_exec, which loads data/.env (#1393).
 #
 # Env:
 #   PUID, PGID — host UID/GID to run as (default 1000:1000)
@@ -146,6 +147,15 @@ if TZ_FROM_FILE="$(gosu "$PUID:$PGID" python3 /app/scripts/resolve_timezone.py 2
     export TZ="$TZ_FROM_FILE"
 fi
 
+# --- 7.6. Load data/.env in the app, not in Compose (#1393) ----------------
+# uvicorn and the scheduler start through `python -m findajob.env_exec`, which
+# reads $JSP_BASE/data/.env as the app user and sets each variable not already
+# set (the compose `environment:` block still wins), then execs the command with
+# the same PID. Compose no longer needs `env_file:`, so data/.env stays 0600 and
+# the keys stay out of `docker inspect`. A `docker exec` command does not see
+# these variables: run it through env_exec too, or use an entry point that calls
+# findajob.paths.load_env().
+
 # --- 8. Launch materials viewer (uvicorn) in background -------------------
 # Supercronic stays PID 1 for compose restart tracking. Uvicorn runs as a
 # child process. If it crashes, supercronic keeps running — /healthz is the
@@ -155,11 +165,11 @@ fi
 # FINDAJOB_INTERNAL_PORT overrides it for a host that expects another port
 # (a Fly web launch defaults to 8080, #1010). Keep the default in sync with
 # the compose port mapping and the Dockerfile EXPOSE.
-gosu "$PUID:$PGID" python3 -m uvicorn findajob.web.app:default_app --factory --host 0.0.0.0 --port "${FINDAJOB_INTERNAL_PORT:-8090}" --log-level info --proxy-headers --forwarded-allow-ips='*' &
+gosu "$PUID:$PGID" python3 -m findajob.env_exec -- python3 -m uvicorn findajob.web.app:default_app --factory --host 0.0.0.0 --port "${FINDAJOB_INTERNAL_PORT:-8090}" --log-level info --proxy-headers --forwarded-allow-ips='*' &
 UVICORN_PID=$!
 
 # Forward SIGTERM / SIGINT to uvicorn so docker compose down shuts it down cleanly.
 trap 'kill -TERM "$UVICORN_PID" 2>/dev/null; exit 0' TERM INT
 
 # --- 9. Drop privileges and exec the command ------------------------------
-exec gosu "$PUID:$PGID" "$@"
+exec gosu "$PUID:$PGID" python3 -m findajob.env_exec -- "$@"

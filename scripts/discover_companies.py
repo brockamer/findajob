@@ -15,7 +15,7 @@ from pathlib import Path
 from findajob.audit import cron_event_span, log_event
 from findajob.discoverer import run as run_discovery
 from findajob.onboarding import is_complete as _onboarding_is_complete
-from findajob.paths import BASE
+from findajob.paths import BASE, load_env
 from findajob.restore_lock import state_job
 
 
@@ -36,6 +36,7 @@ def main() -> int:
             help="Enable ntfy alerts on failure / cost-threshold breach (default: enabled).",
         )
         args = parser.parse_args()
+        load_env()  # keys and DISCOVERY_COST_THRESHOLD_USD when run by `docker exec` (#1393)
         base_root = Path(BASE)
         if not _onboarding_is_complete(base_root):
             log_event("discovery_skipped", reason="not_onboarded")

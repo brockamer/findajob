@@ -563,13 +563,13 @@ role depends on `OPENROUTER_API_KEY`. Rotating it cleanly on a running stack:
 
 1. Generate a new key in the OpenRouter dashboard and note both the
    old and new values.
-2. Edit your stack's env file (`<stack-dir>/state/data/.env`
-   or wherever you keep credentials — check your compose file's
-   `env_file:` directive) and replace the `OPENROUTER_API_KEY=…` line.
+2. Edit your stack's `<stack-dir>/state/data/.env` and replace the
+   `OPENROUTER_API_KEY=…` line.
 3. Recreate the container so the OpenRouter wrapper picks up the new value:
    `docker compose up -d --force-recreate` from the stack directory.
 4. Verify with a smoke call:
-   `docker compose exec scheduler python3 -c "from findajob.llm.openrouter import complete; print(complete(role='job_scorer', prompt='say hello', max_tokens=8).text)"`.
+   `docker compose exec -u 1000 scheduler python3 -m findajob.env_exec -- python3 -c "from findajob.llm.openrouter import complete; print(complete(role='job_scorer', prompt='say hello', max_tokens=8).text)"`
+   (use your `PUID` for `1000`; `env_exec` loads `data/.env`, which a plain `docker compose exec` does not see).
    If the call succeeds, revoke the old key in the OpenRouter dashboard.
 
 `GOOGLE_API_KEY` was removed in v0.19.0 (#455); RAG infrastructure
