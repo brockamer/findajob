@@ -101,7 +101,7 @@ It reads the pair the way the web process does and probes the app on its interna
 - `2`: no complete `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair is set.
 - `3`: an anonymous request did not get `401` with `WWW-Authenticate: Basic`.
 - `4`: a request with the credential did not get `200`, or the username contains `:`, which Basic Auth cannot carry.
-- `5`: the probe could not reach the app. If it started a moment ago, wait and run it again.
+- `5`: the probe could not reach the app. Right after a start this is usually the port race: wait and run it again before taking the stack down.
 
 An instance that intentionally has no app-level auth exits `2`: configure auth, or record that exception for the instance.
 

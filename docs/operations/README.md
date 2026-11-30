@@ -206,7 +206,7 @@ Every notification is stored in the `notifications` table and shown at `/notific
 Five kinds are `scripts/notify.py` commands, described below: four on a schedule and `send-raw` by hand. The rest are sent by the pipeline when something happens:
 
 - **Prep and study:** a briefing or the drafted materials are ready; prep failed or paused; interview prep ready, failed or paused; a study guide or flashcards failed; a podcast ready or failed.
-- **Intake and inbox:** a company-discovery run finished; Gmail sign-in failed; a rejection email was detected; waitlisted jobs at a company you just rejected or withdrew from.
+- **Intake and inbox:** a company-discovery run finished; Gmail sign-in failed; a rejection email was detected; waitlisted jobs at a company you just rejected, withdrew from, or were turned down by.
 - **Spend and models:** the spend ceiling is near or reached; a model is unavailable.
 
 `NOTIFICATION_KINDS` in `src/findajob/notifications/ntfy.py` is the authoritative list.

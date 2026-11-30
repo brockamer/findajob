@@ -8,8 +8,8 @@ Reference for the files that configure one instance: the candidate's profile and
 
 Two kinds of editor, both on the instance's web port. A changed file under `config/` is read on the next run, with no restart; the table below notes the exceptions.
 
-- **`/config/`** is a raw text editor for an allowlist of files, grouped as Candidate context, Search config, Role prompts and Tool prompts. A save writes the file whole and records a `config_changes` row. Role and tool prompts are re-seeded from the image on every container start, so an edit to them lasts until the next start. Gmail has its own page, `/config/gmail/`.
-- **`/settings/*`** are structured pages for settings where a raw edit is easy to get wrong; each validates before it saves.
+- **`/config/`** is a raw text editor for an allowlist of files, grouped as Candidate context, Search config, Role prompts and Tool prompts. A save writes the file whole. When the file is one the change history tracks (the profile, the resume, the scorer and prep role prompts, and the main search-config files) and its content changed, the save also records a `config_changes` row. Role and tool prompts are re-seeded from the image on every container start, so an edit to them lasts until the next start. Gmail has its own page, `/config/gmail/`.
+- **`/settings/*`** are structured pages for settings where a raw edit is easy to get wrong; each checks its input before it saves.
 
 | Page | Edits |
 |---|---|
@@ -42,7 +42,7 @@ Your candidate profile. Injected directly into scoring, resume tailoring, cover 
 - What to emphasize
 - Things to avoid mentioning
 
-**Target company list:** Put the target companies in a section headed `## Target Companies` or `## Target Companies / Organizations`. The `job_scorer` role reads the whole profile and finds the section by its meaning, not an exact heading, and scores an in-domain role at a listed company at least 6 (a profile exclusion or the location cap still wins). The company discoverer looks for a heading of exactly `Target Companies / Organizations`, `Target Companies/Organizations`, `Target Companies` or `Target Organizations`, and treats its list as companies to exclude from new finds. Make the list explicit and unambiguous.
+**Target company list:** Put the target companies in a section headed `## Target Companies` or `## Target Companies / Organizations`. The `job_scorer` role reads the whole profile and finds the section by its meaning, not an exact heading, and scores an in-domain role at a listed company at least 6 (a profile exclusion or the location cap still wins). The company discoverer looks for a `##` heading named (in any case) `Target Companies / Organizations`, `Target Companies/Organizations`, `Target Companies` or `Target Organizations`, and treats its list as companies to exclude from new finds. Make the list explicit and unambiguous.
 
 **Internally-branded team names:** If you have employer-specific programs or teams with ambiguous abbreviations, spell them out completely in the profile. Add an explanation line like:
 ```
@@ -202,13 +202,13 @@ the next triage run.
 
 ## config/target_companies.md
 
-A tiered list of target employers; template `config/target_companies.md.example`. Only a `## Tier 1` section is read (the heading match ignores case, and text after `Tier 1` is allowed, as in `## Tier 1 — Active Focus`). Its bullets, or the first cell of each table row, become the names that the health check compares with job companies, by case-insensitive substring, to flag target-company jobs scored 3–6 in the last 7 days. Other sections are for the reader. The scorer does not read this file; it reads the target company list in `profile.md`. With no `## Tier 1` section the file is not used and the pipeline logs a warning.
+A tiered list of target employers; template `config/target_companies.md.example`. Only a `## Tier 1` section is read (the heading match ignores case, and text after `Tier 1` is allowed, as in `## Tier 1 — Active Focus`). Its bullets, or the first cell of each table row, become the names that the health check compares with job companies, by case-insensitive substring, to flag target-company jobs scored 3–6 in the last 7 days. Other sections are for the reader. The scorer does not read this file; it reads the target company list in `profile.md`. With no file or no `## Tier 1` section, the health check prints a warning and skips that check.
 
 ---
 
 ## Other config files
 
-Files under `config/` that the sections above do not cover. All are optional and gitignored, and most have a `config/<name>.example` template in the repo. A missing file means the feature is off or its default applies.
+Other config files that no other section of this page covers. All are optional, and most have a `config/<name>.example` template in the repo. A missing file means the feature is off or its default applies.
 
 | File | Read by | Edit in the app |
 |---|---|---|
