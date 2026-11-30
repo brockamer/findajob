@@ -15,14 +15,17 @@ import hashlib
 import json
 import math
 import re
+import sqlite3
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
+from findajob.audit import log_event
 
 __all__ = [
+    "ELIGIBLE_SQL",
     "LOOP_VERSION",
     "AdvanceRecord",
     "FeedbackHistory",
@@ -35,6 +38,8 @@ __all__ = [
     "cosine",
     "is_neighbor",
     "is_target_title",
+    "load_history",
+    "no_operator_stage_clause",
     "normalize_key",
     "parse_utc",
     "shadow_adjustment",
@@ -467,4 +472,93 @@ def shadow_adjustment(
         neighbors=neighbors,
         corpus_size=history.corpus_size,
         key_digest=key_digest,
+    )
+
+
+# --------------------------------------------------------------------------
+# Database reader and the shared eligibility rule
+# --------------------------------------------------------------------------
+
+_NON_OPERATOR_STAGES = ("discovered", "enriched", "scored", "manual_review")
+_ADVANCE_STAGES = ("prep_in_progress", "briefing_ready", "materials_drafted", "applied", "interview", "offer")
+
+
+def no_operator_stage_clause(alias: str) -> str:
+    """SQL: the job never moved to a stage only the operator can set.
+
+    A row with an audit entry into any stage past ``scored`` was acted on by
+    the operator, so its stored score and shadow values stay frozen. A reset
+    back to ``scored`` does not undo that.
+    """
+    stages = ", ".join(f"'{s}'" for s in _NON_OPERATOR_STAGES)
+    return (
+        f"NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.job_id = {alias}.id AND a.field_changed = 'stage' "
+        f"AND a.new_value NOT IN ({stages}))"
+    )
+
+
+# WHERE body for the rows the shadow loop may adjust (alias ``j``).
+ELIGIBLE_SQL = (
+    "j.stage = 'scored' AND j.score_status = 'scored' AND j.scored_by = 'llm' "
+    "AND j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL) "
+    "AND j.llm_relevance_score IS NOT NULL AND " + no_operator_stage_clause("j")
+)
+
+_REAL_JOB = "j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL)"
+
+_REJECTS_SQL = f"""
+    SELECT f.job_id, f.title, f.company,
+           CASE WHEN j.stage = 'rejected' THEN j.reject_reason ELSE f.reject_reason END,
+           f.created_at
+    FROM feedback_log f JOIN jobs j ON j.id = f.job_id
+    WHERE {_REAL_JOB}
+"""
+
+_ADV_STAGES_SQL = ", ".join(f"'{s}'" for s in _ADVANCE_STAGES)
+
+_ADVANCES_SQL = f"""
+    SELECT j.id, j.title, j.company,
+           (SELECT MIN(a.changed_at) FROM audit_log a
+             WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})),
+           j.created_at
+    FROM jobs j
+    WHERE {_REAL_JOB}
+      AND (j.stage IN ({_ADV_STAGES_SQL})
+           OR EXISTS (SELECT 1 FROM audit_log a
+                       WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})))
+"""
+
+_CORPUS_SQL = f"SELECT j.title FROM jobs j WHERE {_REAL_JOB}"
+
+
+def load_history(
+    conn: sqlite3.Connection,
+    *,
+    now: datetime,
+    scopes: Mapping[str, str],
+    profile_text: str,
+) -> FeedbackHistory:
+    """Read the reject, advance and corpus sets the shadow loop learns from.
+
+    Every set is joined to ``jobs`` with ``synthetic = 0`` and no dupe, so a
+    synthetic or orphaned row is never read. Columns are read by position.
+    A read error is logged as ``shadow_history_unavailable`` and re-raised:
+    the caller decides what a missing history means.
+    """
+    try:
+        reject_rows = conn.execute(_REJECTS_SQL).fetchall()
+        advance_rows = conn.execute(_ADVANCES_SQL).fetchall()
+        corpus_rows = conn.execute(_CORPUS_SQL).fetchall()
+    except sqlite3.Error as exc:
+        log_event("shadow_history_unavailable", error=str(exc))
+        raise
+    rejects = [RejectRecord(r[0], r[1] or "", r[2] or "", r[3] or "", parse_utc(r[4])) for r in reject_rows]
+    advances = [AdvanceRecord(r[0], r[1] or "", r[2] or "", parse_utc(r[3] or r[4])) for r in advance_rows]
+    return FeedbackHistory.from_records(
+        rejects,
+        advances,
+        [r[0] or "" for r in corpus_rows],
+        scopes,
+        target_role_text=profile_text,
+        now=now,
     )
