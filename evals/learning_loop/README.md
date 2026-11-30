@@ -2,8 +2,8 @@
 
 Everything in this folder is made up: the candidate, the companies, the cities and every job. No real person, employer or place appears here.
 
-- `templates.yaml` is the hand-written source: company and city names, the job-description parts, and the families of job titles with their segment and history.
-- `jobs.jsonl` holds the 1,520 scored jobs (190 families of 8) with their labels, split and drawn outcomes. Generated.
+- `templates.yaml` is the hand-written source: company and city names, the job-description parts, the families of job titles (each with a base title, its segment and its history) and the `title_variants` rules that turn a base title into the distinct titles a family's jobs carry.
+- `jobs.jsonl` holds the 1,520 scored jobs (190 families of 8) with their labels, split and drawn outcomes. The titles vary within a family (over 500 distinct strings), while the history is stated against each family's base title. Generated.
 - `history.json` holds the separate scripted history of rejections, advances and outcomes, with a fixed `now`. Generated.
 - `base/` is the fixture profile and config the harness copies into a scratch base. It has no spend ceiling and no secrets.
 - `hint_block.txt`, once it exists, is the rendered feedback hint the harness gives the AI in one of its passes.

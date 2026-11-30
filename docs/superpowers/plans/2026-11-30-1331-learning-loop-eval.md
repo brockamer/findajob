@@ -659,7 +659,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - [ ] `test_segment_counts_and_fields`: the family counts per segment match the table. Nursing holds 124 of 190 families. Six fields are present.
   - [ ] `test_labels_follow_segments`: `good_fit == (segment in FIT_SEGMENTS)` for every job.
   - [ ] `test_outcome_rates`: among fit jobs the interview share is 0.20–0.30, among poor jobs 0.02–0.07, and offers are a subset of interviews.
-  - [ ] `test_corpus_title_count`: `history_for_loop(data).corpus_size >= 1520 + len(history.titles)`, and well over 500.
+  - [ ] `test_corpus_title_count`: `history_for_loop(data).corpus_size >= 1520 + len(history.titles)`, at least 500 distinct scored title strings, and at least 400 distinct tokenised titles (`len({tokenize_title(j.title) for j in jobs})`). Every family has at least 2 distinct titles (`test_distinct_titles`).
   - [ ] `test_history_jobs_are_separate`: history job ids and scored ids are disjoint. No history (title, company) pair equals a scored job's pair.
   - [ ] `test_every_outcome_has_an_advance`: for each outcome record, an advance with the same `job_id` exists. Each `after_interview=True` rejection's job also has an interview record.
   - [ ] `test_scopes_are_the_shipped_defaults`.

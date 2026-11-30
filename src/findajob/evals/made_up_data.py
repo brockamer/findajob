@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -31,6 +32,7 @@ from typing import Any, Literal
 import yaml
 
 from findajob import profile
+from findajob.cleaning import clean_title
 from findajob.config_loader import _DEFAULT_SCORER_SCOPE
 from findajob.outcomes import OutcomeRecord
 from findajob.paths import IMAGE_ROOT
@@ -205,11 +207,20 @@ def _location(rng: random.Random, templates: Mapping[str, Any]) -> str:
     return f"{rng.choice(templates['cities'])}, {rng.choice(templates['states'])}"
 
 
-def _build_jd(rng: random.Random, templates: Mapping[str, Any], fam: _Family, company: str, location: str) -> str:
+def _build_jd(
+    rng: random.Random,
+    templates: Mapping[str, Any],
+    fam: _Family,
+    company: str,
+    location: str,
+    title: str,
+    listing: str,
+) -> str:
+    """One job description. ``listing`` is the title as the prose names the role (no employer suffix);
+    ``title`` is the full scored title and heads the page."""
     field_pools = templates["fields"][fam.field]
     role = templates["roles"][fam.spec["role"]]
-    title = fam.spec["title"]
-    fmt = {"company": company, "title": title}
+    fmt = {"company": company, "title": listing}
     blurb = rng.choice(field_pools["blurbs"]).format(**fmt)
     summary = rng.choice(field_pools["summaries"]).format(**fmt)
     own_duties = list(role["duties"])
@@ -250,13 +261,107 @@ def _build_jd(rng: random.Random, templates: Mapping[str, Any], fam: _Family, co
     return "\n".join(lines)
 
 
+# --------------------------------------------------------------------------
+# Title variants (all vocabulary is in templates.yaml under ``title_variants``)
+# --------------------------------------------------------------------------
+
+_VARIANT_ATTEMPTS = 50
+
+
+def _variant_config(templates: Mapping[str, Any], fam: _Family) -> dict[str, Any]:
+    """The family's rules: the defaults, then its field, its segment, then its own ``title_variants``."""
+    tv = templates["title_variants"]
+    cfg: dict[str, Any] = {k: v for k, v in tv.items() if k != "fields"}
+    overrides = (
+        tv["fields"].get(fam.field, {}),
+        templates["segments"][fam.segment].get("title_variants", {}),
+        fam.spec.get("title_variants", {}),
+    )
+    for override in overrides:
+        for key, value in override.items():
+            cfg[key] = {**cfg.get(key, {}), **value} if key == "rates" else value
+    return cfg
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.casefold()))
+
+
+def _relayout(rng: random.Random, cfg: Mapping[str, Any], title: str) -> str:
+    """Move or bracket the trailing specialty, when the title ends in one the field lists."""
+    for spec in sorted(cfg["specialties"], key=len, reverse=True):
+        role = title[: -len(spec) - 1]
+        if title.endswith(" " + spec) and role:
+            return str(rng.choice(cfg["layouts"]).format(role=role, spec=spec))
+    return title
+
+
+def _swap_phrases(rng: random.Random, cfg: Mapping[str, Any], title: str) -> str:
+    """Replace phrases of ``title`` by interchangeable ones; the longest phrase wins an overlap."""
+    found: list[tuple[int, int, Sequence[str]]] = []
+    for group in cfg["swaps"]:
+        for phrase in group:
+            for hit in re.finditer(rf"(?<!\w){re.escape(phrase)}(?!\w)", title):
+                found.append((hit.start(), hit.end(), group))
+    found.sort(key=lambda f: (f[0] - f[1], f[0]))  # longest first, then leftmost
+    kept: list[tuple[int, int, Sequence[str]]] = []
+    for start, end, group in found:
+        if not any(start < k_end and k_start < end for k_start, k_end, _ in kept):
+            kept.append((start, end, group))
+    kept.sort()
+    out: list[str] = []
+    pos = 0
+    for start, end, group in kept:
+        out.append(title[pos:start])
+        out.append(rng.choice(group) if rng.random() < cfg["rates"]["swap"] else title[start:end])
+        pos = end
+    out.append(title[pos:])
+    return "".join(out)
+
+
+def _vary_title(rng: random.Random, cfg: Mapping[str, Any], base: str, company: str) -> tuple[str, str]:
+    """One job's ``(listing, full)`` title. ``full`` adds the employer when that rule fires."""
+    rates = cfg["rates"]
+    title = base
+    if rng.random() < rates["layout"]:
+        title = _relayout(rng, cfg, title)
+    title = _swap_phrases(rng, cfg, title)
+    if rng.random() < rates["extra"]:
+        form = rng.choice(cfg["extras"])
+        if not _words(form.replace("{title}", "")) & _words(title):  # never repeat a word already there
+            title = form.format(title=title)
+    full = title
+    if rng.random() < rates["suffix"]:
+        full = rng.choice(cfg["suffix_forms"]).format(title=title, company=company)
+    return title, full
+
+
+def _family_titles(
+    templates: Mapping[str, Any], fam: _Family, companies: Sequence[str], seed: int
+) -> list[tuple[str, str]]:
+    """The listing and full title of each of a family's jobs, from the family's own stream (SEED + 2)."""
+    rng = random.Random(f"{seed + 2}/{fam.id}")
+    cfg = _variant_config(templates, fam)
+    base = str(fam.spec["title"])
+    for _ in range(_VARIANT_ATTEMPTS):
+        titles = [_vary_title(rng, cfg, base, company) for company in companies]
+        if len({full for _, full in titles}) < 2:
+            continue  # a family with one title tests nothing; draw again
+        for _, full in titles:
+            if clean_title(full) != full:
+                raise ValueError(f"title {full!r} would be changed by clean_title; it is not a real variant")
+        return titles
+    raise ValueError(f"family {fam.id} gave one title in {_VARIANT_ATTEMPTS} draws; add variation to its rules")
+
+
 def _jobs(templates: Mapping[str, Any], families: Sequence[_Family], seed: int) -> list[EvalJob]:
     jobs: list[EvalJob] = []
     for fam in families:
         rng = random.Random(f"{seed}/{fam.id}")
         companies = _family_companies(rng, templates, fam)
+        titles = _family_titles(templates, fam, companies, seed)
         seen: set[tuple[str, str]] = set()
-        for company in companies:
+        for company, (listing, full) in zip(companies, titles, strict=True):
             location = _location(rng, templates)
             for _ in range(20):  # one family never lists the same company and place twice
                 if (company, location) not in seen:
@@ -267,10 +372,10 @@ def _jobs(templates: Mapping[str, Any], families: Sequence[_Family], seed: int) 
                 EvalJob(
                     id=f"job-{len(jobs) + 1:04d}",
                     family=fam.id,
-                    title=fam.spec["title"],
+                    title=full,
                     company=company,
                     location=location,
-                    jd=_build_jd(rng, templates, fam, company, location),
+                    jd=_build_jd(rng, templates, fam, company, location, full, listing),
                     field=fam.field,
                     segment=fam.segment,
                     split=fam.split,

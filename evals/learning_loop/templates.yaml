@@ -47,6 +47,147 @@ cities: [
 states: [OH, TX, GA, WA, CO, NC, AZ, MN, MI, PA, TN, OR, VA, WI, MO]
 remote_share: 0.15
 
+# How one job's title varies from its family's base title (the issue's "distinct titles" rule).
+# Rules come from how real boards word the same job. Each job draws from its own seeded stream
+# (SEED + 2), so nothing else in the data moves. Every rule keeps the role's level and licence.
+#   layout:  a trailing specialty (from the field's `specialties`) moves or is bracketed.
+#   swaps:   groups of interchangeable phrases; a phrase found in the title may become another member.
+#   extra:   a level-neutral tag from `extras`; skipped when its words are already in the title.
+#   suffix:  the job's own company, in a form clean_title leaves alone (no " - Remote", no " · ").
+# A field, a segment (`title_variants` under it) or a single family may override any key below;
+# `rates` merges, every other key replaces. The target segment overrides below so each title keeps
+# the words of one profile target line.
+title_variants:
+  rates: {layout: 0.5, swap: 0.5, extra: 0.15, suffix: 0.3}
+  layouts: ["{spec} {role}", "{role}, {spec}", "{role} - {spec}", "{role} ({spec})", "{role} {spec}"]
+  suffix_forms: ["{title} - {company}", "{title} at {company}", "{title} | {company}", "{title}, {company}"]
+  extras: ["{title} (Full Time)", "{title} (Full-Time)"]
+  specialties: []
+  swaps: []
+  fields:
+    nursing:
+      extras: ["{title} (Full Time)", "{title} (Full-Time)", "{title} (Inpatient)", "Inpatient {title}", "{title} (Hospital)"]
+      specialties: [
+        ICU, ED, Med/Surg, Oncology, Pediatrics, Cardiac, Cardiology, Neurology, Telemetry, Orthopedics, Surgical,
+        Nephrology, Obstetrics, Neonatal, Endoscopy, Perioperative, Urology, Pulmonary, Gastroenterology,
+        Endocrinology, Palliative, Hematology, Dermatology, Vascular, Inpatient, Emergency, Family Practice,
+        Psychiatric Mental Health, Long Term Care, Home Care, Memory Care, Rehabilitation, Summer,
+      ]
+      swaps:
+        - ["Nurse Manager", "Nursing Manager", "RN Manager", "Nurse Unit Manager"]
+        - ["Clinical Nurse Educator", "Nurse Educator", "Nursing Educator", "Clinical Nursing Educator"]
+        - ["Charge Nurse", "Charge RN"]
+        - ["Nurse Supervisor", "Nursing Supervisor", "RN Supervisor"]
+        - ["Clinical Nurse Leader", "Nurse Leader", "CNL"]
+        - ["Float Pool Nurse", "Float Pool RN", "Float Nurse"]
+        - ["Travel Nurse", "Travel RN", "Traveling Nurse"]
+        - ["Nurse Staffing Coordinator", "Nursing Staffing Coordinator", "Staffing Coordinator", "RN Staffing Coordinator"]
+        - ["Nurse Recruiter", "Nursing Recruiter", "RN Recruiter"]
+        - ["Case Management Nurse", "Nurse Case Manager", "RN Case Manager"]
+        - ["Quality Improvement Nurse", "Quality Improvement RN", "Quality Nurse"]
+        - ["Clinical Documentation Nurse", "Clinical Documentation Improvement Nurse", "CDI Nurse"]
+        - ["Utilization Review Nurse", "Utilization Review RN", "UR Nurse"]
+        - ["Chief Nursing Officer", "CNO"]
+        - ["Vice President", "VP"]
+        - ["Director of Nursing", "Nursing Director"]
+        - ["Nurse Practitioner", "NP"]
+        - ["Certified Registered Nurse Anesthetist", "CRNA"]
+        - ["Certified Nurse Midwife", "CNM"]
+        - ["Licensed Practical Nurse", "LPN"]
+        - ["Certified Nursing Assistant", "CNA", "Nursing Assistant"]
+        - ["Nurse Aide", "Nursing Aide"]
+        - ["Nursing Student Intern", "Nursing Intern", "Student Nurse Intern"]
+        - ["Graduate Nurse Residency", "New Graduate Nurse Residency", "Nurse Residency Program", "GN Residency"]
+        - ["Med/Surg", "Med-Surg", "Medical-Surgical", "Med Surg"]
+        - ["ICU", "Intensive Care", "Critical Care"]
+        - ["ED", "Emergency Department", "Emergency", "ER"]
+        - ["Pediatrics", "Pediatric", "Peds"]
+        - ["Oncology", "Cancer Care"]
+        - ["Cardiac", "Cardiology", "Cardiovascular"]
+        - ["Neurology", "Neuroscience"]
+        - ["Telemetry", "Tele"]
+        - ["Orthopedics", "Orthopedic", "Ortho"]
+        - ["Surgical", "Surgery"]
+        - ["Obstetrics", "Labor and Delivery", "OB"]
+        - ["Neonatal", "NICU"]
+        - ["Perioperative", "Periop", "Peri-Op"]
+        - ["Urology", "Urologic"]
+        - ["Nephrology", "Renal"]
+        - ["Pulmonary", "Respiratory"]
+        - ["Palliative", "Palliative Care"]
+        - ["Behavioral Health", "Mental Health"]
+    allied_health:
+      specialties: [
+        Outpatient, Acute Care, Pediatric Clinic, Hand Clinic, Skilled Nursing, School Based, Adult Critical Care,
+        Pulmonary Rehab, MRI, CT, Mammography, Hospital, Retail, Adult, Chemistry, Microbiology, Primary Care,
+      ]
+      swaps:
+        - ["Physical Therapist", "PT"]
+        - ["Occupational Therapist", "OT"]
+        - ["Respiratory Therapist", "RT", "Respiratory Care Practitioner"]
+        - ["Radiologic Technologist", "Radiology Technologist", "Rad Tech"]
+        - ["Pharmacy Technician", "Pharmacy Tech"]
+        - ["Speech Language Pathologist", "Speech-Language Pathologist", "SLP"]
+        - ["Medical Laboratory Technologist", "Medical Laboratory Scientist", "Clinical Laboratory Technologist"]
+        - ["Phlebotomy Technician", "Phlebotomist"]
+        - ["Medical Assistant", "Clinical Medical Assistant"]
+        - ["Outpatient", "Outpatient Clinic"]
+        - ["Pediatric Clinic", "Pediatrics"]
+        - ["Acute Care", "Inpatient"]
+        - ["Skilled Nursing", "SNF"]
+        - ["Pulmonary Rehab", "Pulmonary Rehabilitation"]
+        - ["Adult Critical Care", "Adult ICU"]
+        - ["Hand Clinic", "Hand Therapy"]
+        - ["School Based", "School-Based"]
+        - ["Chemistry", "Clinical Chemistry"]
+        - ["Microbiology", "Clinical Microbiology"]
+        - ["Primary Care", "Family Medicine"]
+    education:
+      specialties: [Literacy, Mathematics, Elementary, Science, Resource Room, Preschool]
+      swaps:
+        - ["Special Education Teacher", "SPED Teacher", "Special Ed Teacher"]
+        - ["Elementary School Teacher", "Elementary Teacher"]
+        - ["Early Childhood Educator", "Early Childhood Teacher"]
+        - ["Math Teacher", "Mathematics Teacher"]
+        - ["English Teacher", "English Language Arts Teacher", "ELA Teacher"]
+        - ["Instructional Coach", "Instructional Specialist"]
+        - ["School Counselor", "Guidance Counselor"]
+        - ["Assistant Principal", "Asst. Principal", "Vice Principal"]
+        - ["Curriculum Specialist", "Curriculum Coordinator"]
+        - ["Mathematics", "Math"]
+        - ["Grade 3", "3rd Grade", "Third Grade"]
+        - ["Middle School", "Junior High"]
+        - ["High School", "HS", "Secondary"]
+        - ["Elementary", "Elementary School"]
+    skilled_trades:
+      specialties: [Commercial, Residential, Service, Finish, Framing, Fabrication, Pipe, Industrial]
+      swaps:
+        - ["Journeyman Electrician", "Journey-Level Electrician", "Licensed Journeyman Electrician"]
+        - ["Journeyman Plumber", "Journey-Level Plumber", "Licensed Journeyman Plumber"]
+        - ["HVAC Technician", "HVAC Tech", "HVAC Service Technician"]
+        - ["Carpenter Foreman", "Foreman Carpenter", "Carpentry Foreman"]
+        - ["Commercial", "Commercial Construction"]
+        - ["Residential", "Residential Construction"]
+    data_analytics:
+      specialties: [Marketing, Finance, Retail, Streaming, Logistics, Vision, Product, Forecasting, Pricing, Cloud, Operations, Healthcare Claims]
+      swaps:
+        - ["Business Intelligence Developer", "BI Developer"]
+        - ["Data Engineer", "Data Pipeline Engineer"]
+        - ["Machine Learning Engineer", "ML Engineer"]
+        - ["Database Administrator", "DBA", "Database Admin"]
+        - ["Reporting Analyst", "BI Reporting Analyst"]
+        - ["Healthcare Claims", "Health Claims"]
+    nonprofit:
+      specialties: [Youth Services, Food Security, Arts Education, Annual Giving, Major Gifts, Environmental, Literacy, Animal Shelter, Housing Stability, Immigrant Services, Advocacy]
+      swaps:
+        - ["Program Manager", "Programs Manager"]
+        - ["Program Director", "Director of Programs", "Programs Director"]
+        - ["Development Director", "Director of Development"]
+        - ["Development Associate", "Development Coordinator"]
+        - ["Grant Writer", "Grants Writer"]
+        - ["Volunteer Coordinator", "Volunteer Program Coordinator"]
+        - ["Case Manager", "Case Worker"]
+
 fields:
   nursing:
     blurbs:
@@ -928,6 +1069,9 @@ segments:
       - {title: "Utilization Review Nurse Cardiac", role: utilization_nurse}
   decoy:
     field: nursing
+    # The trailing word is a department; moving it to the front would read oddly before a long role.
+    title_variants:
+      layouts: ["{role}, {spec}", "{role} - {spec}", "{role} ({spec})", "{role} {spec}"]
     families:
       - {title: "Clinical Nurse Educator Float Program Hematology", role: nurse_educator}
       - {title: "Nurse Manager Float Unit Hematology", role: nurse_manager}
@@ -942,6 +1086,14 @@ segments:
       - {title: "Charge Nurse Travel Orientation Hematology", role: charge_nurse}
   target:
     field: nursing
+    # Every word of a target title must sit in one profile target line, so no employer, no tag and
+    # only the swaps that drop a word or respell Med/Surg. Word order and punctuation still vary.
+    title_variants:
+      rates: {extra: 0, suffix: 0}
+      swaps:
+        - ["Clinical Nurse Educator", "Nurse Educator"]
+        - ["Clinical Nurse Leader", "Nurse Leader"]
+        - ["Med/Surg", "Med-Surg", "Med Surg"]
     families:
       - {title: "Nurse Manager ICU", role: nurse_manager, history: [{kind: reject, reason: "Skills Mismatch"}, {kind: reject, reason: "Low Fit Score"}, {kind: advance, outcome: interview}]}
       - {title: "Nurse Manager ED", role: nurse_manager, history: [{kind: advance, outcome: none, rejected: before}]}
