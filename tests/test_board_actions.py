@@ -1953,8 +1953,9 @@ class TestUnRejectConfirm:
         assert response.status_code == 200
 
         text = response.text
-        # Modal copy carries the destructive-action warning
-        assert "feedback signal" in text
+        # Modal copy says what undoing means, in plain words (#1391)
+        assert "Undo this rejection? findajob will stop learning from it." in text
+        assert "scorer" not in text
         # Context lines surface the rejection date (from audit_log JOIN) and reason
         assert "2026-05-15" in text
         assert "Wrong domain" in text
@@ -1972,7 +1973,7 @@ class TestUnRejectConfirm:
 
         response = client.get("/board/jobs/fp_user_rej/un-reject/confirm")
         assert response.status_code == 200
-        assert "feedback signal" in response.text
+        assert "findajob will stop learning from it" in response.text
         # Negative: date not present (no audit_log row → NULL rejected_date → no context line)
         assert "Rejected:" not in response.text
 

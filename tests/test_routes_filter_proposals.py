@@ -55,6 +55,10 @@ def test_index_lists_pending(tmp_path, monkeypatch):
     r = client.get("/board/filter-proposals/")
     assert r.status_code == 200
     assert "fleet" in r.text
+    # The history panel promises no automatic score change: the scorer no longer reads it (#1391).
+    assert "Jobs you turned down" in r.text
+    assert "Nothing here changes a score on its own." in r.text
+    assert "already adapting" not in r.text
 
 
 # ── apply ─────────────────────────────────────────────────────────────────────

@@ -1175,7 +1175,7 @@ def un_reject_confirm(
         request=request,
         name="board/_confirm_modal.html",
         context={
-            "copy": "This deletes the scorer's feedback signal for this rejection. Continue?",
+            "copy": "Undo this rejection? findajob will stop learning from it.",
             "context_lines": context_lines,
             "confirm_url": f"/board/jobs/{fingerprint}/un-reject",
             "confirm_target": "closest tr",
