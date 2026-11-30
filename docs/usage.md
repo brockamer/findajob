@@ -30,8 +30,7 @@ does and how to tune it.
 
 ### Paid job-search service (RapidAPI feed — pluggable)
 The pipeline supports multiple RapidAPI-flavored job feeds (jobs-api14
-for LinkedIn, jobs-api14-indeed for Indeed, jobs-api14-bing for Bing,
-and JSearch — all share the same `RAPIDAPI_KEY`). During onboarding,
+for LinkedIn, jobs-api14-indeed for Indeed, and jobs-api14-bing for Bing — all share the same `RAPIDAPI_KEY`). During onboarding,
 **Section 3h** reads the operator-curated feed table and recommends a
 default feed for your field; the picker writes one slug to
 `config/active_sources.txt`. The `/onboarding/feed-config/` form

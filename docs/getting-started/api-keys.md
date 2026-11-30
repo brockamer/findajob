@@ -154,7 +154,7 @@ supports — you don't need separate keys per feed.
 
 ### Supported feeds
 
-findajob ships with four RapidAPI feed options. The onboarding picker
+findajob ships with three RapidAPI feed options, all from jobs-api14. The onboarding picker
 recommends one or more based on your interview answers:
 
 | Feed | What it searches | Free plan quota |
@@ -162,7 +162,6 @@ recommends one or more based on your interview answers:
 | **jobs-api14** (LinkedIn) | LinkedIn — broad coverage | 150 req/month |
 | **jobs-api14** (Indeed) | Indeed — broad US coverage, includes full job text | Shares quota with jobs-api14 |
 | **jobs-api14** (Bing) | Bing job listings | Shares quota with jobs-api14 |
-| **JSearch** | LinkedIn + Indeed + Glassdoor + ZipRecruiter | 200 req/month |
 
 > **Activating feeds.** The onboarding picker writes your chosen feeds to
 > `config/active_sources.txt` automatically. To change feeds later, visit
@@ -170,8 +169,7 @@ recommends one or more based on your interview answers:
 
 > **PRO/ULTRA/MEGA tiers.** LinkedIn, Indeed, and Bing share the same
 > per-account quota — upgrading raises the limit for all three feeds
-> together (PRO: 20,000 req/month shared for jobs-api14; 10,000/month for
-> JSearch).
+> together (PRO: 20,000 req/month).
 
 ### Adding support for a new feed
 
@@ -192,16 +190,15 @@ canonical key. These still work as fallbacks:
 | Adapter | Canonical key | Legacy fallback |
 |---|---|---|
 | jobs-api14 (LinkedIn / Indeed / Bing) | `RAPIDAPI_KEY` | `JOBS_API14_KEY` |
-| JSearch | `RAPIDAPI_KEY` | `JSEARCH_API_KEY` |
 
 New onboardings write only `RAPIDAPI_KEY`. If you're on an older
-deployment that has `JOBS_API14_KEY` or `JSEARCH_API_KEY` in `data/.env`,
-those will continue to work — no migration required.
+deployment that has `JOBS_API14_KEY` in `data/.env`,
+that will continue to work — no migration required.
 
 ### Pagination tuning (PRO tier only — skip on the free BASIC plan)
 
-Both jobs-api14 and JSearch let you trade quota for yield. Each
-additional page uses one additional billed RapidAPI request.
+jobs-api14 lets you trade quota for yield. Each additional page uses
+one additional billed RapidAPI request.
 
 **`JobsApi14Adapter`** (LinkedIn, opaque-token pagination) — set
 `JOBS_API14_MAX_PAGES=N` in `data/.env`:
@@ -213,15 +210,9 @@ additional page uses one additional billed RapidAPI request.
 
 Clamped to `[1, 20]`.
 
-**`JSearchAdapter`** (server-side pagination, billed as N units per
-query) — set `JSEARCH_NUM_PAGES=N` in `data/.env`:
-
-| Tier | Recommended | Monthly cost (5 queries × N pages × 30 days) | Yield |
-|---|---|---|---|
-| BASIC (200 req/mo) | leave at 1 | 150 / 200 = 75% | ~10 jobs/query |
-| PRO (10,000 req/mo) | 3 | 450 / 10,000 = 4.5% | ~27 jobs/query (~2.7x) |
-
-Clamped to `[1, 10]`.
+`JSEARCH_NUM_PAGES` and `JSEARCH_API_KEY` no longer do anything: JSearch
+is not a job source any more, and findajob ignores both if they are still
+set in `data/.env`.
 
 Restart the stack after editing `data/.env`. The live-test in
 `/onboarding/feed-config/` always runs single-page regardless of these
@@ -268,4 +259,3 @@ Two credentials are collected outside the API-keys form:
 - OpenRouter — <https://openrouter.ai/docs/api-reference/authentication>
 - RapidAPI keys overview — <https://docs.rapidapi.com/docs/keys-and-key-rotation>
 - jobs-api14 listing — <https://rapidapi.com/Pat92/api/jobs-api14>
-- JSearch listing — <https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch>

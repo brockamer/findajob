@@ -85,14 +85,16 @@ The section runs to the next heading of the same or higher level, so its sub-sec
 > onboarding overwrites them, but backs up the prior content under
 > `.backups/{UTC-stamp}/`.
 
-> **Activating JSearch.** This file's queries only run if `jsearch` is
-> among the active sources. The onboarding picker writes
-> `config/active_sources.txt` for new stacks; to flip JSearch on or off
-> later, tick the checkbox at `/settings/active-sources/`. When
-> `active_sources.txt` is absent before onboarding finishes, or has no
-> names, the default list applies: `jobs-api14`, `jobs-api14-indeed`,
-> `jsearch`, `greenhouse`, `ashby`, `lever` and `gmail`. After onboarding
-> finishes, a missing `active_sources.txt` means no adapters run.
+> **Which sources use this file.** The queries in this file are read by the
+> three RapidAPI search adapters: `jobs-api14`, `jobs-api14-indeed` and
+> `jobs-api14-bing`. They only run if their name is among the active
+> sources. The onboarding picker writes `config/active_sources.txt` for new
+> stacks; to turn a source on or off later, tick the checkbox at
+> `/settings/active-sources/`. When `active_sources.txt` is absent before
+> onboarding finishes, or has no names, the default list applies:
+> `jobs-api14`, `jobs-api14-indeed`, `greenhouse`, `ashby`, `lever` and
+> `gmail`. After onboarding finishes, a missing `active_sources.txt` means
+> no adapters run.
 
 LinkedIn and Indeed search queries. One per line. Blank lines and `#` comments ignored.
 
@@ -357,7 +359,7 @@ candidate's field. The recommendation is based on the field classification estab
 in Section 3g.
 
 At the end of the interview, the injector writes `config/active_sources.txt` with the
-chosen adapter slug (e.g. `jobs-api14` or `jsearch`). The feed-config form at
+chosen adapter slug (e.g. `jobs-api14` or `jobs-api14-indeed`). The feed-config form at
 `/onboarding/feed-config/{session_id}` then collects the per-feed API key and runs a
 live connection test against every query in `config/jsearch_queries.txt`.
 
@@ -376,7 +378,6 @@ API keys and secrets. `data/.env.example` is the template. The block below also 
 OPENROUTER_API_KEY=sk-or-...
 RAPIDAPI_KEY=...        # canonical key for all RapidAPI feeds (optional; set by onboarding picker)
 # JOBS_API14_KEY=...   # legacy per-adapter fallback — still works; RAPIDAPI_KEY preferred (#414)
-# JSEARCH_API_KEY=...  # legacy per-adapter fallback — still works; RAPIDAPI_KEY preferred (#414)
 NTFY_TOPIC=your-topic-name
 # GEMINI_API_KEY=...   # Google AI API key for podcast generation (optional; enables interview-prep podcasts #870)
 # OPENROUTER_CREDIT_AMBER_USD=5   # nav credit chip turns amber below this (default $5)  #665

@@ -212,7 +212,7 @@ path enables. You'll need:
 | Key | Required? | What it funds | Free tier? |
 |---|---|---|---|
 | **OpenRouter** | Yes | All pipeline LLM calls + the in-app interview itself | Pay-as-you-go from $0; ~$1–2 per fully-prepped job |
-| **RapidAPI feed** (jobs-api14 or JSearch — onboarding picker chooses) | Optional | LinkedIn + Indeed search ingestion | 150–200 requests/month BASIC (no credit card) |
+| **RapidAPI feed** (jobs-api14 — onboarding picker chooses the LinkedIn, Indeed or Bing endpoint) | Optional | LinkedIn + Indeed search ingestion | 150 requests/month BASIC (no credit card) |
 
 Skipping RapidAPI means LinkedIn + Indeed search is inactive, but
 Greenhouse / Ashby / Lever feeds and Gmail alert ingestion still work.
@@ -362,7 +362,7 @@ Two lines with the same key name and the same digest mean those two instances sh
 
 ### Rotating an API key
 
-To replace the OpenRouter or RapidAPI feed key (`RAPIDAPI_KEY` — canonical; or legacy per-adapter vars `JOBS_API14_KEY` / `JSEARCH_API_KEY`, #414) on an already-onboarded stack, you have two options:
+To replace the OpenRouter or RapidAPI feed key (`RAPIDAPI_KEY` — canonical; or legacy per-adapter var `JOBS_API14_KEY`, #414) on an already-onboarded stack, you have two options:
 
 **Option A — Web UI (recommended):**
 
@@ -391,14 +391,14 @@ sudo docker compose up -d --force-recreate
 ```
 
 Never `cat` or echo the `.env` to your terminal — copy + edit server-side only.
-Repeat for `RAPIDAPI_KEY` as needed. Stacks with legacy
-per-adapter vars (`JOBS_API14_KEY` / `JSEARCH_API_KEY`) can rotate those
-the same way — both still work as fallback (#414).
+Repeat for `RAPIDAPI_KEY` as needed. Stacks with the legacy
+per-adapter var `JOBS_API14_KEY` can rotate it
+the same way — it still works as fallback (#414).
 
 ### API-key env vars
 
-`RAPIDAPI_KEY` is the canonical RapidAPI key var. Legacy per-adapter names
-(`JOBS_API14_KEY`, `JSEARCH_API_KEY`) are still accepted as fallback (#414);
+`RAPIDAPI_KEY` is the canonical RapidAPI key var. The legacy per-adapter name
+`JOBS_API14_KEY` is still accepted as fallback (#414);
 renaming to `RAPIDAPI_KEY` is optional.
 
 ### Active sources
@@ -447,7 +447,7 @@ Automatic updates skip the "Action required" check above, so a stack that pins a
 Operators on PRO tier can raise per-query page counts via env vars in `data/.env`:
 
 - `JOBS_API14_MAX_PAGES=3` (or up to 5) — `JobsApi14Adapter` multi-page LinkedIn fetch (#414 PR2)
-- `JSEARCH_NUM_PAGES=3` — `JSearchAdapter` server-side pagination width (#414 PR3)
+- `JSEARCH_NUM_PAGES` no longer does anything: JSearch is not a job source any more.
 
 Each additional page is one billed RapidAPI request; both default to 1 (pre-#414 behavior). See [`api-keys.md` → Pagination tuning](../getting-started/api-keys.md) for the cost math.
 
