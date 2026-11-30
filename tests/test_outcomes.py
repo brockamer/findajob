@@ -517,6 +517,17 @@ def test_only_actions_writes_a_not_selected_audit_row():
 # --- the acceptance test: an outcome changes a result through the real routes (Task 6) ----------
 
 
+def _untouched_state(conn):
+    """What a shadow pass must never change: every job's scores, stage and scorer, and the log row counts."""
+    jobs = conn.execute(
+        "SELECT id, relevance_score, llm_relevance_score, interview_likelihood, stage, scored_by FROM jobs ORDER BY id"
+    ).fetchall()
+    counts = {
+        t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("audit_log", "feedback_log", "cost_log")
+    }
+    return {"jobs": jobs, "counts": counts}
+
+
 def test_an_interview_through_the_routes_changes_the_shadow_result(client):
     v1 = LoopParams(w_interview=1, w_offer=1, w_interview_rejected=1, date_by_outcome=False)
     scopes = {"Skills Mismatch": "role"}
@@ -537,9 +548,9 @@ def test_an_interview_through_the_routes_changes_the_shadow_result(client):
             )
         c.execute(
             "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, score_status, scored_by, "
-            "relevance_score, llm_relevance_score, synthetic) "
+            "relevance_score, llm_relevance_score, interview_likelihood, synthetic) "
             "VALUES ('id_j', 'fp_j', 'https://example.com/j', 'Widget Program Lead', 'Globex', 'test', 'scored', "
-            "'scored', 'llm', 8, 8, 0)"
+            "'scored', 'llm', 8, 8, 6, 0)"
         )
         c.commit()
     finally:
@@ -559,6 +570,11 @@ def test_an_interview_through_the_routes_changes_the_shadow_result(client):
             row = c.execute("SELECT shadow_adjustment, shadow_evidence FROM jobs WHERE id = 'id_j'").fetchone()
             return row[0], json.loads(row[1])
 
+        untouched = _untouched_state(c)
+        # Not vacuous: it covers the eligible job and the advanced job, and the eligible job has a likelihood.
+        assert {r[0] for r in untouched["jobs"]} >= {"id_j", "id_w"}
+        assert [r[3] for r in untouched["jobs"] if r[0] == "id_j"] == [6]
+
         before = run_shadow_pass(c, history, params=v1)
         assert before.written == 1
         delta, ev = shadow()
@@ -572,5 +588,38 @@ def test_an_interview_through_the_routes_changes_the_shadow_result(client):
         events = [json.loads(line) for line in (Path(audit.LOG_PATH)).read_text().splitlines() if line.strip()]
         done = [e for e in events if e["event"] == "shadow_pass_complete"]
         assert [e["outcome_records"] for e in done] == [1, 1]
+        # Two passes with an outcome in the history wrote no score, stage, audit, feedback or cost.
+        assert _untouched_state(c) == untouched
     finally:
         c.close()
+
+
+def test_a_pass_builds_the_outcome_levels_once(monkeypatch, tmp_path):
+    """The levels depend on the history and params only, so a pass builds them once, not once per job."""
+    from findajob import scoring_loop
+
+    calls = []
+    real = scoring_loop._outcome_levels
+
+    def counting(outcomes, p):
+        calls.append(1)
+        return real(outcomes, p)
+
+    monkeypatch.setattr(scoring_loop, "_outcome_levels", counting)
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    init_test_db(tmp_path / "pipeline.db")
+    c = sqlite3.connect(tmp_path / "pipeline.db")
+    try:
+        for i in range(3):
+            c.execute(
+                "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, score_status, scored_by, "
+                "relevance_score, llm_relevance_score, synthetic) "
+                "VALUES (?, ?, ?, 'Widget Program Lead', 'Globex', 'test', 'scored', 'scored', 'llm', 8, 8, 0)",
+                (f"id_{i}", f"fp_{i}", f"https://example.com/{i}"),
+            )
+        c.commit()
+        history = load_history(c, now=datetime.now(UTC), scopes={}, profile_text="")
+        assert run_shadow_pass(c, history).eligible == 3
+    finally:
+        c.close()
+    assert len(calls) == 1

@@ -128,6 +128,12 @@ def test_a_weight_below_one_is_refused(field):
         sl.LoopParams(**{field: 0.5})
 
 
+@pytest.mark.parametrize("field", ["w_interview", "w_offer", "w_interview_rejected"])
+def test_a_nan_weight_is_refused(field):
+    with pytest.raises(ValueError):
+        sl.LoopParams(**{field: float("nan")})
+
+
 def test_weights_of_exactly_one_are_allowed():
     assert sl.LoopParams(w_interview=1, w_offer=1, w_interview_rejected=1).w_offer == 1
 

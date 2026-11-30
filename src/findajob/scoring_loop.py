@@ -201,7 +201,7 @@ class LoopParams:
 
     def __post_init__(self) -> None:
         for name in ("w_interview", "w_offer", "w_interview_rejected"):
-            if getattr(self, name) < 1:
+            if not (getattr(self, name) >= 1):  # also refuses NaN
                 raise ValueError(f"{name} must be at least 1, got {getattr(self, name)!r}")
 
 
@@ -420,11 +420,14 @@ def shadow_adjustment(
     *,
     exclude_job_id: str | None = None,
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+    _levels: Mapping[str, tuple[str, float, datetime | None]] | None = None,
 ) -> ShadowResult:
     """Compute the score the scorer would give a job, with its evidence.
 
     Pure: never changes ``relevance_score``. Records with no timestamp and
-    records of ``exclude_job_id`` are ignored.
+    records of ``exclude_job_id`` are ignored. ``_levels`` is private to
+    ``run_shadow_pass``: the outcome levels it built once for the whole pass
+    (they depend on the history and params only); None builds them here.
     """
     p = params
     now = history.now
@@ -476,7 +479,7 @@ def shadow_adjustment(
     # An outcome re-weights, and may re-date, the advance its job already has.
     # One without an advance of its own adds nothing, and ``exclude_job_id``
     # drops the job's outcomes with its advance.
-    levels = _outcome_levels(history.outcomes, p)
+    levels = _levels if _levels is not None else _outcome_levels(history.outcomes, p)
     advances: list[_Act] = []
     for a in history.advances:
         if a.at is None or a.job_id == exclude_job_id:
@@ -751,9 +754,10 @@ def run_shadow_pass(
     would_lower = 0
     would_drop_below_7 = 0
     pending: list[tuple[int, str, str, int]] = []
+    levels = _outcome_levels(history.outcomes, params)
     for row in rows:
         job_id, title, company, base = row[0], row[1] or "", row[2] or "", int(row[3])
-        result = shadow_adjustment(title, company, base, history, exclude_job_id=job_id, params=params)
+        result = shadow_adjustment(title, company, base, history, exclude_job_id=job_id, params=params, _levels=levels)
         if result.status == "would_lower":
             would_lower += 1
         if base >= 7 and result.would_score < 7:
