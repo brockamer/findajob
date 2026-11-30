@@ -4,11 +4,13 @@ import json
 import sqlite3
 import subprocess
 import sys
+from datetime import UTC, datetime
 
 from findajob.audit import log_event
 from findajob.db import connect
-from findajob.notifications.ntfy import DB_PATH, _runtime, db_connect, send
+from findajob.notifications.ntfy import DB_PATH, _p, _runtime, db_connect, send
 from findajob.paths import IMAGE_ROOT
+from findajob.scoring_loop import learned_adjustment_mode, weekly_summary
 
 
 def refresh_filter_proposals(db_path: str) -> int:
@@ -69,6 +71,25 @@ def cmd_feedback_review() -> None:
         )
     else:
         body = f"You've passed on {count} jobs so far.\nReview your passes: {web_base_url}/board/rejected"
+
+    # What findajob is learning from the passes (#1337). Its own guard: a database
+    # without the learning columns must not stop the push.
+    try:
+        if learned_adjustment_mode() == "shadow":
+            learning_conn = db_connect()
+            try:
+                summary = weekly_summary(learning_conn, now=datetime.now(UTC))
+            finally:
+                learning_conn.close()
+            if summary is not None and summary.top_reason:
+                body += (
+                    "\nfindajob is learning from the jobs you turn down. "
+                    f"This week it would have ranked {_p(summary.count, 'new job')} lower because "
+                    f"{'it looks' if summary.count == 1 else 'they look'} like ones you passed on "
+                    f'for "{summary.top_reason}". It isn\'t acting on this yet.'
+                )
+    except sqlite3.Error as e:
+        log_event("learning_summary_unavailable", error=str(e))
 
     # Refresh filter proposals and surface pending count in the notification.
     try:

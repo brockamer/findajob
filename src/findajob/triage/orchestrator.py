@@ -31,6 +31,7 @@ from findajob.cleaning import (
     loose_fingerprint,
     normalize,
 )
+from findajob.config_loader import load_scorer_scopes
 from findajob.cost_tracking import log_call, role_model
 from findajob.db import connect
 from findajob.fetchers import (
@@ -43,7 +44,9 @@ from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
 from findajob.metrics.config_changes import detect_and_record
 from findajob.onboarding import is_complete as _onboarding_is_complete
 from findajob.paths import BASE, load_env
+from findajob.profile import target_role_text
 from findajob.scoring import _build_feedback_block, score_job, write_score
+from findajob.scoring_loop import learned_adjustment_mode, load_history, run_shadow_pass
 from findajob.triage.contacts import find_contacts
 from findajob.triage.null_score_retry import score_null_manual_review_rows
 from findajob.urlcheck import is_http_url
@@ -53,6 +56,22 @@ PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
 
 SCORE_WORKERS = 6  # concurrent LLM scoring threads
 DUPLICATE_FLUSH_BATCH = 100  # duplicate_groups rows written per commit (#1236)
+
+
+def _run_shadow_pass(conn: sqlite3.Connection, candidate_profile: str) -> None:
+    """Store the #1337 shadow evidence for eligible jobs. Never raises, never changes a score."""
+    if learned_adjustment_mode() != "shadow":
+        return
+    try:
+        history = load_history(
+            conn,
+            now=datetime.now(UTC),
+            scopes=load_scorer_scopes(),
+            profile_text=target_role_text(candidate_profile),
+        )
+        run_shadow_pass(conn, history)
+    except Exception as e:  # noqa: BLE001 — shadow must never crash triage
+        log_event("shadow_pass_failed", error=f"{type(e).__name__}: {e}")
 
 
 def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, str]]) -> None:
@@ -588,6 +607,8 @@ def main(gmail_since_days: int | None = None):
     rescored = score_null_manual_review_rows(conn, candidate_profile, feedback_block)
     if rescored:
         log_event("null_score_retry_complete", rescored=rescored)
+
+    _run_shadow_pass(conn, candidate_profile)
 
     conn.close()
 

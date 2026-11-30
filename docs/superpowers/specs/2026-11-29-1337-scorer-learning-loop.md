@@ -245,7 +245,7 @@ This is the whole UI scope for shadow:
 - **Settings.** `/settings/reject-reasons/` asks a question for each reason, in place of a "scope" picker:
   > When you pick "Skills Mismatch", what are you saying no to?
   The options are **The kind of job** (`role`), **The company** (`company`) and **Just this posting** (`none`). The shipped reasons come pre-answered (§3.3). A reason with no answer shows the question with no option selected and, under it only, "Answer this so findajob knows what to learn from it." Pre-answered reasons never show that line. The copy never says findajob ignores a reason, because today's prompt hint still reads every reason. The word "scope" appears only in the YAML.
-- **Events (not user-facing):** the pass logs `shadow_pass_complete` with the eligible, would-lower and would-drop-below-7 counts, `LOOP_VERSION` and the corpus size.
+- **Events (not user-facing):** the pass logs `shadow_pass_complete` with the eligible, would-lower and would-drop-below-7 counts, `LOOP_VERSION`, the corpus size and `duration_ms` (the pass's wall time).
 
 Not in shadow scope: anything on the board, the filter-proposals panel (its copy is unchanged), a dashboard notice and a filter. The visible parts of switch-on are in §7.3.
 
@@ -391,7 +391,7 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 - Migration 0018.
 - `src/findajob/scoring_loop.py`: history, similarity, evidence, `LoopParams`, `run_shadow_pass`.
-- The `scorer_scope` key with defaults, the settings select and the unscoped-reasons banner.
+- The `scorer_scope` key with defaults, a per-reason question on the settings page with three choices, and a one-line prompt only under a reason that has no answer yet (§3.8).
 - `FINDAJOB_LEARNED_ADJUSTMENT` (`off` or `shadow`, default `shadow`).
 - `write_score` sets `llm_relevance_score` and resets the shadow columns.
 - The pass at the end of triage.
@@ -524,3 +524,8 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 - (a) `write_score(conn, job_id, scored, *, now=None) -> str` returns the stage it wrote.
 - (b) The reject-reason helper is `change_reject_reason(conn, job, new_reason, *, changed_by="user") -> bool`, imported into the route as `change_reject_reason_action`.
+- (c) The evidence JSON gains `key_digest`, which the write-on-change test compares. It hashes each contributing key's kind, title key and company key, and for a reject also its reason, so an edited reason rewrites the stored evidence.
+- (d) The job-page sentence appears only on rows with frozen evidence, because eligible rows have no prep folder. Live results reach the user only through the weekly sentence.
+- (e) All user-visible copy is one task, the last in PR 2.
+- (f) "New jobs this week" in the weekly sentence means eligible `would_lower` rows created in the last 7 days.
+- (g) The two sentences keep the job counts that §3.8 gives. The no-numbers rule is enforced as: no signed numbers, no scores, no decimals, and none of the words shadow, would-score, loop, evidence or scope.

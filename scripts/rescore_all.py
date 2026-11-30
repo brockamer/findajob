@@ -11,7 +11,7 @@ Usage:
     rescore_all.py --min-score 7      # only rescore jobs currently scored >=7
     rescore_all.py --min-score 7 --limit 40
     rescore_all.py --dry-run          # report what would be rescored, no LLM calls
-    rescore_all.py --include-operator # also rescore jobs whose score the operator set (skipped by default)
+    rescore_all.py --include-operator # also rescore operator-set and operator-acted jobs (skipped by default)
 """
 
 import argparse
@@ -24,6 +24,7 @@ from findajob.cost_tracking import log_call, role_model
 from findajob.db import connect
 from findajob.paths import BASE, load_env
 from findajob.scoring import _build_feedback_block, score_job, write_score
+from findajob.scoring_loop import no_operator_stage_clause
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
@@ -49,7 +50,11 @@ def main():
     parser.add_argument(
         "--include-operator",
         action="store_true",
-        help="Also rescore jobs whose score the operator set (scored_by='operator')",
+        help=(
+            "Also rescore jobs whose score the operator set (scored_by='operator') and jobs the operator "
+            "acted on (a stage change past scored). Both are skipped by default, which keeps the "
+            "frozen shadow values of acted-on rows"
+        ),
     )
     args = parser.parse_args()
 
@@ -82,6 +87,7 @@ def main():
         params.append(args.min_score)
     if not args.include_operator:
         query += " AND COALESCE(scored_by, '') != 'operator'"
+        query += f" AND {no_operator_stage_clause('jobs')}"
     query += " ORDER BY relevance_score DESC, created_at DESC"
     if args.limit is not None:
         query += " LIMIT ?"

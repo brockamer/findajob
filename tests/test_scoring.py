@@ -519,3 +519,28 @@ class TestWriteScore:
         scoring.write_score(conn, "wj1", _LLM_SCORED)
         assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == before
         conn.close()
+
+    def test_write_score_keeps_the_llms_own_score(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        scoring.write_score(conn, "wj1", {**_LLM_SCORED, "relevance_score": 8, "scored_by": "llm"})
+        row = conn.execute("SELECT relevance_score, llm_relevance_score FROM jobs WHERE id='wj1'").fetchone()
+        assert (row["relevance_score"], row["llm_relevance_score"]) == (8, 8)
+        conn.close()
+
+    def test_write_score_leaves_llm_score_null_for_a_prefilter_row(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        scored = {**_LLM_SCORED, "relevance_score": 1, "scored_by": "prefilter_stage1"}
+        scoring.write_score(conn, "wj1", scored)
+        row = conn.execute("SELECT relevance_score, llm_relevance_score FROM jobs WHERE id='wj1'").fetchone()
+        assert row["relevance_score"] == 1
+        assert row["llm_relevance_score"] is None
+        conn.close()
+
+    def test_write_score_clears_stale_shadow_values(self, tmp_path):
+        conn = _enriched_job_conn(tmp_path)
+        conn.execute("UPDATE jobs SET shadow_adjustment=-1, shadow_evidence='{}' WHERE id='wj1'")
+        scoring.write_score(conn, "wj1", _LLM_SCORED)
+        row = conn.execute("SELECT shadow_adjustment, shadow_evidence FROM jobs WHERE id='wj1'").fetchone()
+        assert row["shadow_adjustment"] == 0
+        assert row["shadow_evidence"] is None
+        conn.close()

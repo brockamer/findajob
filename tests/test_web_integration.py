@@ -49,7 +49,10 @@ CREATE TABLE jobs (
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')),
     synthetic INTEGER NOT NULL DEFAULT 0,
-    dupe_of TEXT DEFAULT ''
+    dupe_of TEXT DEFAULT '',
+    llm_relevance_score INTEGER,
+    shadow_adjustment INTEGER NOT NULL DEFAULT 0,
+    shadow_evidence TEXT
 )
 """
     )

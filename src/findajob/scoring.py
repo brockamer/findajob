@@ -331,6 +331,10 @@ def write_score(
     The single UPDATE behind every scorer result (triage Phase 2, ``rescore_all``, the null-score retry).
     It owns only the UPDATE: it never commits, never writes ``audit_log`` and
     never calls ``log_call``; the caller keeps those, in its own order.
+
+    It also keeps the LLM's own score in ``llm_relevance_score`` (NULL for a prefilter or
+    manual-review row) and resets ``shadow_adjustment`` / ``shadow_evidence``, so no row shows a
+    shadow result computed for an older score.
     """
     stage = "manual_review" if scored.get("score_status") == "manual_review" else "scored"
     status = "manual_review" if stage == "manual_review" else "active"
@@ -342,6 +346,7 @@ def write_score(
             industry_sector=?, comp_estimate=?, ai_notes=?,
             score_status=?, score_flag_reason=?, remote_status=?,
             scored_by=?, company_tier=?,
+            llm_relevance_score=?, shadow_adjustment=0, shadow_evidence=NULL,
             stage=?, stage_updated=?, status=?, updated_at=?
         WHERE id=?
     """,
@@ -357,6 +362,7 @@ def write_score(
             scored.get("remote_status", "Unknown"),
             scored.get("scored_by", ""),
             scored.get("company_tier", "unknown"),
+            scored.get("relevance_score") if scored.get("scored_by") == "llm" else None,
             stage,
             now,
             status,

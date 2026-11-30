@@ -68,6 +68,8 @@ The rejections-review row is keyed by `rejection_suggestions.id` rather than `jo
 - If STATUS = `Not Selected`: company rejection → `stage=not_selected`, NO `feedback_log`, folder stays in `_applied/` with `NOT_SELECTED_` marker file
 - Otherwise: user rejection → `stage=rejected`, writes `feedback_log`, moves folder to `_rejected/`
 
+**`scorer_scope` (#1337).** An optional `scorer_scope:` mapping in the same YAML says what the shadow loop may learn from each reason: `role` (the role is wrong: similar titles would score lower), `company` (the employer is wrong) or `none` (the reason says nothing about role or employer, such as location, pay or a stale posting). `findajob.config_loader.load_scorer_scopes()` returns one entry per label in `reasons`: the explicit entry first, then the shipped default for that label, then `none`. A label with neither fails closed to `none`, and `unscoped_reject_reasons()` lists those labels. A value other than `role`, `company` or `none`, or a mapping that is not a mapping of strings, raises `ConfigError`. Saving `/settings/reject-reasons/` writes only the answers that differ from the shipped default, so entries equal to the default are dropped on save, and the whole key is dropped when none differ.
+
 **Operator-set scores (#1337).** An operator act that puts a job back in play sets `jobs.scored_by='operator'`: promote, un-reject, reactivate-from-ingest, and refresh, which sets it on every call. `rescore_all.py` and `backfill_scored_by.py` leave these rows alone (see [`scripts.md`](scripts.md)). Editing a reject reason changes what the scorer's prompt hint sees, because the hint reads `feedback_log`.
 
 ## Stages

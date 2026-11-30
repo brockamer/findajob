@@ -1,0 +1,781 @@
+"""Pure helpers for the #1337 shadow learning loop.
+
+The loop reads the operator's reject reasons and computes the score the scorer
+*would* give a job, next to the score it did give. It never changes
+``relevance_score``. This module holds the building blocks that need no
+database, config or LLM access: a domain-neutral title tokenizer, IDF-weighted
+cosine similarity, the neighbour test, target-role containment, key
+normalisation and timestamp parsing. It adds no field or seniority vocabulary:
+the only word list is the generic ``_STOPWORDS`` from ``analyze_feedback``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import sqlite3
+import time
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+from findajob.analyze_feedback import _STOPWORDS
+from findajob.audit import log_event
+
+__all__ = [
+    "ELIGIBLE_SQL",
+    "LOOP_VERSION",
+    "AdvanceRecord",
+    "FeedbackHistory",
+    "LoopParams",
+    "Neighbor",
+    "RejectRecord",
+    "ShadowPassSummary",
+    "ShadowResult",
+    "TurnedDown",
+    "WeeklySummary",
+    "build_idf",
+    "company_matches",
+    "cosine",
+    "is_neighbor",
+    "is_target_title",
+    "learned_adjustment_mode",
+    "load_history",
+    "no_operator_stage_clause",
+    "normalize_key",
+    "parse_utc",
+    "read_evidence",
+    "run_shadow_pass",
+    "shadow_adjustment",
+    "tokenize_title",
+    "turned_down_summary",
+    "weekly_summary",
+]
+
+LOOP_VERSION = "reject-v1"
+
+
+def tokenize_title(title: str) -> frozenset[str]:
+    """Casefolded word tokens of ``title``, minus pure digits and stopwords."""
+    return frozenset(t for t in re.findall(r"\w+", title.casefold()) if not t.isdigit() and t not in _STOPWORDS)
+
+
+def build_idf(titles: Iterable[str]) -> tuple[dict[str, float], int]:
+    """Return ``({token: idf}, N)`` for a corpus of titles.
+
+    ``idf(t) = ln((N + 1) / (df(t) + 1)) + 1``, where N is the number of
+    titles and df the number of titles containing the token.
+    """
+    df: dict[str, int] = {}
+    n = 0
+    for title in titles:
+        n += 1
+        for token in tokenize_title(title):
+            df[token] = df.get(token, 0) + 1
+    return {t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items()}, n
+
+
+def cosine(
+    a: Collection[str],
+    b: Collection[str],
+    idf: Mapping[str, float],
+    *,
+    corpus_size: int,
+) -> float:
+    """Cosine of the IDF-weighted token sets.
+
+    ``sum_shared idf^2 / (sqrt(sum_A idf^2) * sqrt(sum_B idf^2))``. A token
+    absent from ``idf`` has df 0 and weighs ``ln(N + 1) + 1``, with N the
+    ``corpus_size`` that ``build_idf`` returned.
+    """
+    if not a or not b:
+        return 0.0
+    unseen = math.log(corpus_size + 1) + 1.0
+
+    def w2(t: str) -> float:
+        return idf.get(t, unseen) ** 2
+
+    shared = sum(w2(t) for t in set(a) & set(b))
+    norm_a = math.sqrt(sum(w2(t) for t in set(a)))
+    norm_b = math.sqrt(sum(w2(t) for t in set(b)))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return shared / (norm_a * norm_b)
+
+
+def is_neighbor(
+    a_tokens: Collection[str],
+    b_tokens: Collection[str],
+    idf: Mapping[str, float],
+    theta: float,
+    *,
+    corpus_size: int,
+) -> bool:
+    """True when two titles are close enough to share a reject reason.
+
+    All of: the smaller token set is contained in the other; a one-token
+    smaller set means the two sets are equal; the cosine is at least theta.
+    Empty sets are never neighbours.
+    """
+    a, b = set(a_tokens), set(b_tokens)
+    if not a or not b:
+        return False
+    small, large = (a, b) if len(a) <= len(b) else (b, a)
+    if not small <= large:
+        return False
+    if len(small) == 1 and small != large:
+        return False
+    return cosine(a, b, idf, corpus_size=corpus_size) >= theta
+
+
+def is_target_title(tokens: Collection[str], target_lines: Iterable[Collection[str]]) -> bool:
+    """True when ``tokens`` is non-empty and contained in one target-role line."""
+    t = set(tokens)
+    if not t:
+        return False
+    return any(t <= set(line) for line in target_lines)
+
+
+def normalize_key(s: str) -> str:
+    """Casefold and collapse whitespace."""
+    return " ".join(s.casefold().split())
+
+
+def company_matches(a: str, b: str) -> bool:
+    """Exact equality after normalisation; a blank value never matches.
+
+    Deliberately not the word-boundary ``company_match()`` used for contacts.
+    """
+    na, nb = normalize_key(a or ""), normalize_key(b or "")
+    if not na or not nb:
+        return False
+    return na == nb
+
+
+def parse_utc(value: str | None) -> datetime | None:
+    """Parse a stored timestamp to an aware UTC datetime, or None. Never raises.
+
+    Accepts ``YYYY-MM-DD HH:MM:SS`` (naive, read as UTC) and ISO 8601 with
+    ``T``, an offset or ``Z``.
+    """
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+# --------------------------------------------------------------------------
+# Evidence and the would-score (pure: no database, config or LLM access)
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LoopParams:
+    """Tunable constants of the shadow loop (spec section 3.5)."""
+
+    theta: float = 0.6
+    half_life_days: float = 180.0
+    k: float = 4.0
+    strong_n: int = 3
+    strong_share: float = 0.85
+    strong_r: float = 2.5  # role delta -2
+    mild_n: int = 2
+    mild_share: float = 0.75
+    mild_r: float = 1.2  # role delta -1
+    company_mild_c: float = 0.75
+    company_strong_c: float = 1.5  # company delta -1 / -2
+    max_total_drop: int = 2
+    floor_score: int = 2
+    high_base: int = 9
+    high_floor: int = 7
+    max_neighbors: int = 5
+
+
+@dataclass(frozen=True)
+class RejectRecord:
+    job_id: str
+    title: str
+    company: str
+    reason: str
+    at: datetime | None
+
+
+@dataclass(frozen=True)
+class AdvanceRecord:
+    job_id: str
+    title: str
+    company: str
+    at: datetime | None
+
+
+@dataclass(frozen=True)
+class FeedbackHistory:
+    """Everything ``shadow_adjustment`` reads, already loaded and normalised."""
+
+    rejects: tuple[RejectRecord, ...]
+    advances: tuple[AdvanceRecord, ...]
+    idf: Mapping[str, float]
+    corpus_size: int
+    scopes: Mapping[str, str]
+    target_lines: tuple[frozenset[str], ...]
+    now: datetime
+
+    @classmethod
+    def from_records(
+        cls,
+        rejects: Iterable[RejectRecord],
+        advances: Iterable[AdvanceRecord],
+        corpus_titles: Iterable[str],
+        scopes: Mapping[str, str],
+        target_role_text: str,
+        now: datetime,
+    ) -> FeedbackHistory:
+        """Build a history from plain records. Reads no database and no config."""
+        idf, corpus_size = build_idf(corpus_titles)
+        lines = (tokenize_title(line) for line in (target_role_text or "").splitlines() if line.strip())
+        return cls(
+            rejects=tuple(rejects),
+            advances=tuple(advances),
+            idf=idf,
+            corpus_size=corpus_size,
+            scopes=dict(scopes),
+            target_lines=tuple(t for t in lines if t),
+            now=now,
+        )
+
+
+@dataclass(frozen=True)
+class Neighbor:
+    title: str
+    company: str
+    reason: str | None
+    kind: Literal["reject", "advance"]
+    age_days: int
+
+
+@dataclass(frozen=True)
+class ShadowResult:
+    base: int
+    would_score: int
+    delta: int
+    status: Literal["no_history", "no_match", "below_threshold", "would_lower"]
+    role_r: float = 0.0
+    role_a: float = 0.0
+    share: float = 0.0
+    n: int = 0
+    target_role_cap: bool = False
+    company_c: float = 0.0
+    company_n: int = 0
+    neighbors: tuple[Neighbor, ...] = field(default=())
+    corpus_size: int = 0
+    key_digest: str = ""
+
+    def evidence(self, computed_at: datetime) -> dict[str, Any]:
+        """The JSON-ready evidence record, floats rounded to 3 places."""
+        return {
+            "v": LOOP_VERSION,
+            "mode": "shadow",
+            "status": self.status,
+            "base": self.base,
+            "would_score": self.would_score,
+            "delta": self.delta,
+            "role": {
+                "R": round(self.role_r, 3),
+                "A": round(self.role_a, 3),
+                "share": round(self.share, 3),
+                "n": self.n,
+                "target_role_cap": self.target_role_cap,
+            },
+            "company": {"C": round(self.company_c, 3), "n": self.company_n},
+            "neighbors": [
+                {
+                    "title": nb.title,
+                    "company": nb.company,
+                    "reason": nb.reason,
+                    "kind": nb.kind,
+                    "age_days": nb.age_days,
+                }
+                for nb in self.neighbors
+            ],
+            "corpus_size": self.corpus_size,
+            "key_digest": self.key_digest,
+            "computed_at": computed_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
+class _Act:
+    """One operator act on a (title, company) key."""
+
+    kind: Literal["reject", "advance"]
+    title_key: str
+    company_key: str
+    title: str
+    company: str
+    reason: str | None
+    at: datetime
+    age_days: float
+
+
+def _latest_per_key(acts: Iterable[_Act]) -> list[_Act]:
+    """Keep the latest act per (title_key, company_key).
+
+    A tie on time goes to the advance, then to the later reason, so the result
+    never depends on record order.
+    """
+    best: dict[tuple[str, str], _Act] = {}
+    for act in acts:
+        key = (act.title_key, act.company_key)
+        cur = best.get(key)
+        if cur is None or _act_order(act) > _act_order(cur):
+            best[key] = act
+    return list(best.values())
+
+
+def _act_order(act: _Act) -> tuple[datetime, bool, str]:
+    return (act.at, act.kind == "advance", act.reason or "")
+
+
+def shadow_adjustment(
+    title: str,
+    company: str,
+    base_score: int,
+    history: FeedbackHistory,
+    *,
+    exclude_job_id: str | None = None,
+    params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+) -> ShadowResult:
+    """Compute the score the scorer would give a job, with its evidence.
+
+    Pure: never changes ``relevance_score``. Records with no timestamp and
+    records of ``exclude_job_id`` are ignored.
+    """
+    p = params
+    now = history.now
+    j_tokens = tokenize_title(title)
+    j_company = normalize_key(company or "")
+
+    def make_act(
+        kind: Literal["reject", "advance"], rec_title: str, rec_company: str, reason: str | None, at: datetime
+    ) -> _Act:
+        age = max(0.0, (now - at).total_seconds() / 86400.0)
+        return _Act(kind, normalize_key(rec_title), normalize_key(rec_company), rec_title, rec_company, reason, at, age)
+
+    def decay(act: _Act) -> float:
+        return 0.5 ** (act.age_days / p.half_life_days)
+
+    role_rejects: list[_Act] = []
+    company_rejects: list[_Act] = []
+    any_reject = False
+    for r in history.rejects:
+        if r.at is None or r.job_id == exclude_job_id:
+            continue
+        scope = history.scopes.get(r.reason, "none")
+        if scope not in ("role", "company"):
+            continue
+        any_reject = True
+        act = make_act("reject", r.title, r.company, r.reason, r.at)
+        if scope == "role":
+            role_rejects.append(act)
+        elif company_matches(r.company, company):
+            company_rejects.append(act)
+
+    advances = [
+        make_act("advance", a.title, a.company, None, a.at)
+        for a in history.advances
+        if a.at is not None and a.job_id != exclude_job_id
+    ]
+
+    # Role evidence: role rejects and advances on neighbouring titles.
+    role_acts = _latest_per_key(
+        act
+        for act in (*role_rejects, *advances)
+        if is_neighbor(j_tokens, tokenize_title(act.title), history.idf, p.theta, corpus_size=history.corpus_size)
+    )
+    role_reject_keys = [a for a in role_acts if a.kind == "reject"]
+    role_advance_keys = [a for a in role_acts if a.kind == "advance"]
+    role_r = sum(decay(a) for a in role_reject_keys)
+    role_a = sum(decay(a) for a in role_advance_keys)
+    n = len(role_reject_keys)
+    denom = role_r + p.k * role_a
+    share = role_r / denom if denom > 0 else 0.0
+
+    if n >= p.strong_n and share >= p.strong_share and role_r >= p.strong_r:
+        role_delta = -2
+    elif n >= p.mild_n and share >= p.mild_share and role_r >= p.mild_r:
+        role_delta = -1
+    else:
+        role_delta = 0
+
+    target_cap = is_target_title(j_tokens, history.target_lines)
+    if target_cap:
+        role_delta = max(role_delta, -1)
+        if role_a > 0:
+            role_delta = 0
+
+    # Company evidence: company-scope rejects and advances at J's company.
+    company_acts = _latest_per_key(
+        act for act in (*company_rejects, *(a for a in advances if a.company_key == j_company and j_company))
+    )
+    company_reject_keys = [a for a in company_acts if a.kind == "reject"]
+    company_advance_keys = [a for a in company_acts if a.kind == "advance"]
+    company_c = max(0.0, sum(decay(a) for a in company_reject_keys) - p.k * sum(decay(a) for a in company_advance_keys))
+    company_n = len(company_reject_keys)
+    if company_c >= p.company_strong_c:
+        company_delta = -2
+    elif company_c >= p.company_mild_c:
+        company_delta = -1
+    else:
+        company_delta = 0
+
+    total = max(-p.max_total_drop, role_delta + company_delta)
+    would = max(base_score + total, min(base_score, p.floor_score))
+    if base_score >= p.high_base:
+        would = max(would, p.high_floor)
+    delta = would - base_score
+
+    status: Literal["no_history", "no_match", "below_threshold", "would_lower"]
+    if not any_reject:
+        status = "no_history"
+    elif n == 0 and company_n == 0 and role_a == 0 and not company_advance_keys:
+        status = "no_match"
+    elif delta == 0:
+        status = "below_threshold"
+    else:
+        status = "would_lower"
+
+    contributing: dict[tuple[str, str, str], _Act] = {}
+    for act in (*role_acts, *company_acts):
+        contributing.setdefault((act.kind, act.title_key, act.company_key), act)
+    # A reject's reason is stored in the evidence and quoted in the weekly push,
+    # so an edited reason must change the digest and get the row rewritten.
+    key_digest = hashlib.sha256(
+        json.dumps(
+            sorted(
+                f"{a.kind}|{a.title_key}|{a.company_key}|{a.reason or ''}"
+                if a.kind == "reject"
+                else f"{a.kind}|{a.title_key}|{a.company_key}"
+                for a in contributing.values()
+            )
+        ).encode()
+    ).hexdigest()[:16]
+    ordered = sorted(contributing.values(), key=lambda a: (a.age_days, a.kind, a.title_key, a.company_key))
+    neighbors = tuple(
+        Neighbor(a.title, a.company, a.reason, a.kind, int(a.age_days)) for a in ordered[: p.max_neighbors]
+    )
+
+    return ShadowResult(
+        base=base_score,
+        would_score=would,
+        delta=delta,
+        status=status,
+        role_r=role_r,
+        role_a=role_a,
+        share=share,
+        n=n,
+        target_role_cap=target_cap,
+        company_c=company_c,
+        company_n=company_n,
+        neighbors=neighbors,
+        corpus_size=history.corpus_size,
+        key_digest=key_digest,
+    )
+
+
+# --------------------------------------------------------------------------
+# Database reader and the shared eligibility rule
+# --------------------------------------------------------------------------
+
+_NON_OPERATOR_STAGES = ("discovered", "enriched", "scored", "manual_review")
+_ADVANCE_STAGES = ("prep_in_progress", "briefing_ready", "materials_drafted", "applied", "interview", "offer")
+
+
+def no_operator_stage_clause(alias: str) -> str:
+    """SQL: the job never moved to a stage only the operator can set.
+
+    A row with an audit entry into any stage past ``scored`` was acted on by
+    the operator, so its stored score and shadow values stay frozen. A reset
+    back to ``scored`` does not undo that.
+    """
+    stages = ", ".join(f"'{s}'" for s in _NON_OPERATOR_STAGES)
+    return (
+        f"NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.job_id = {alias}.id AND a.field_changed = 'stage' "
+        f"AND a.new_value NOT IN ({stages}))"
+    )
+
+
+# WHERE body for the rows the shadow loop may adjust (alias ``j``).
+ELIGIBLE_SQL = (
+    "j.stage = 'scored' AND j.score_status = 'scored' AND j.scored_by = 'llm' "
+    "AND j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL) "
+    "AND j.llm_relevance_score IS NOT NULL AND " + no_operator_stage_clause("j")
+)
+
+_REAL_JOB = "j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL)"
+
+_REJECTS_SQL = f"""
+    SELECT f.job_id, f.title, f.company,
+           CASE WHEN j.stage = 'rejected' THEN j.reject_reason ELSE f.reject_reason END,
+           f.created_at
+    FROM feedback_log f JOIN jobs j ON j.id = f.job_id
+    WHERE {_REAL_JOB}
+"""
+
+_ADV_STAGES_SQL = ", ".join(f"'{s}'" for s in _ADVANCE_STAGES)
+
+_ADVANCES_SQL = f"""
+    SELECT j.id, j.title, j.company,
+           (SELECT MIN(a.changed_at) FROM audit_log a
+             WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})),
+           j.created_at
+    FROM jobs j
+    WHERE {_REAL_JOB}
+      AND (j.stage IN ({_ADV_STAGES_SQL})
+           OR EXISTS (SELECT 1 FROM audit_log a
+                       WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})))
+"""
+
+_CORPUS_SQL = f"SELECT j.title FROM jobs j WHERE {_REAL_JOB}"
+
+
+def load_history(
+    conn: sqlite3.Connection,
+    *,
+    now: datetime,
+    scopes: Mapping[str, str],
+    profile_text: str,
+) -> FeedbackHistory:
+    """Read the reject, advance and corpus sets the shadow loop learns from.
+
+    Every set is joined to ``jobs`` with ``synthetic = 0`` and no dupe, so a
+    synthetic or orphaned row is never read. Columns are read by position.
+    A read error is logged as ``shadow_history_unavailable`` and re-raised:
+    the caller decides what a missing history means.
+    """
+    try:
+        reject_rows = conn.execute(_REJECTS_SQL).fetchall()
+        advance_rows = conn.execute(_ADVANCES_SQL).fetchall()
+        corpus_rows = conn.execute(_CORPUS_SQL).fetchall()
+    except sqlite3.Error as exc:
+        log_event("shadow_history_unavailable", error=str(exc))
+        raise
+    rejects = [RejectRecord(r[0], r[1] or "", r[2] or "", r[3] or "", parse_utc(r[4])) for r in reject_rows]
+    advances = [AdvanceRecord(r[0], r[1] or "", r[2] or "", parse_utc(r[3] or r[4])) for r in advance_rows]
+    return FeedbackHistory.from_records(
+        rejects,
+        advances,
+        [r[0] or "" for r in corpus_rows],
+        scopes,
+        target_role_text=profile_text,
+        now=now,
+    )
+
+
+# --------------------------------------------------------------------------
+# The shadow pass, its switch and the read helpers
+# --------------------------------------------------------------------------
+
+_PASS_COMMIT_EVERY = 100
+_MODE_ENV = "FINDAJOB_LEARNED_ADJUSTMENT"
+
+
+def learned_adjustment_mode() -> str:
+    """``"shadow"`` or ``"off"``, read from ``FINDAJOB_LEARNED_ADJUSTMENT`` on every call.
+
+    Unset or empty means shadow. An unknown value, including ``on``, logs
+    ``learned_adjustment_invalid`` and counts as off: there is no mode that
+    changes a score.
+    """
+    raw = os.environ.get(_MODE_ENV, "").strip().lower()
+    if raw in ("", "shadow"):
+        return "shadow"
+    if raw == "off":
+        return "off"
+    log_event("learned_adjustment_invalid", value=raw)
+    return "off"
+
+
+@dataclass(frozen=True)
+class ShadowPassSummary:
+    eligible: int
+    would_lower: int
+    would_drop_below_7: int
+    written: int
+
+
+def _evidence_changed(stored_raw: str | None, new: Mapping[str, Any]) -> bool:
+    """True when the stored evidence is missing, unreadable or differs in a compared field.
+
+    ``age_days`` and ``computed_at`` move with the clock and are not compared.
+    """
+    stored = read_evidence(stored_raw)
+    if stored is None:
+        return True
+    return any(stored.get(k) != new.get(k) for k in ("delta", "status", "key_digest", "v"))
+
+
+def run_shadow_pass(
+    conn: sqlite3.Connection,
+    history: FeedbackHistory,
+    *,
+    params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+) -> ShadowPassSummary:
+    """Store the would-score evidence on every eligible job. Never changes a score.
+
+    Every row is computed in memory before the first write. A write happens only
+    when the evidence changed, and only if the row is still an LLM-scored
+    ``scored`` row with the base score read here: a row that moved on in the
+    meantime is left alone. Writes ``shadow_adjustment`` and ``shadow_evidence``
+    and nothing else: no audit entry, no feedback entry, no LLM call.
+    """
+    started = time.monotonic()
+    rows = conn.execute(
+        "SELECT j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence "
+        f"FROM jobs j WHERE {ELIGIBLE_SQL}"
+    ).fetchall()
+
+    would_lower = 0
+    would_drop_below_7 = 0
+    pending: list[tuple[int, str, str, int]] = []
+    for row in rows:
+        job_id, title, company, base = row[0], row[1] or "", row[2] or "", int(row[3])
+        result = shadow_adjustment(title, company, base, history, exclude_job_id=job_id, params=params)
+        if result.status == "would_lower":
+            would_lower += 1
+        if base >= 7 and result.would_score < 7:
+            would_drop_below_7 += 1
+        evidence = result.evidence(history.now)
+        if _evidence_changed(row[5], evidence):
+            pending.append((result.delta, json.dumps(evidence), job_id, base))
+
+    written = 0
+    committed_at = 0
+    for delta, evidence_json, job_id, base in pending:
+        cur = conn.execute(
+            "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
+            "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
+            (delta, evidence_json, job_id, base),
+        )
+        written += cur.rowcount
+        if written - committed_at >= _PASS_COMMIT_EVERY:
+            conn.commit()
+            committed_at = written
+    conn.commit()
+
+    summary = ShadowPassSummary(
+        eligible=len(rows),
+        would_lower=would_lower,
+        would_drop_below_7=would_drop_below_7,
+        written=written,
+    )
+    log_event(
+        "shadow_pass_complete",
+        eligible=summary.eligible,
+        would_lower=summary.would_lower,
+        would_drop_below_7=summary.would_drop_below_7,
+        written=summary.written,
+        loop_version=LOOP_VERSION,
+        corpus_size=history.corpus_size,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return summary
+
+
+def read_evidence(raw: str | None) -> dict[str, Any] | None:
+    """Parse stored ``shadow_evidence``; None for NULL, invalid JSON or a non-object."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+@dataclass(frozen=True)
+class TurnedDown:
+    """How often, and by which jobs, the operator turned down this kind of job."""
+
+    count: int
+    examples: tuple[tuple[str, str], ...]
+
+
+def _neighbor_list(evidence: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    raw = evidence.get("neighbors")
+    return [nb for nb in raw if isinstance(nb, dict)] if isinstance(raw, list) else []
+
+
+def _evidence_count(evidence: Mapping[str, Any], section: str) -> int:
+    value = evidence.get(section)
+    n = value.get("n", 0) if isinstance(value, dict) else 0
+    return n if isinstance(n, int) else 0
+
+
+def turned_down_summary(evidence: dict[str, Any] | None) -> TurnedDown | None:
+    """Data for the "turned down before" sentence; None unless the loop would lower the job."""
+    if evidence is None or evidence.get("status") != "would_lower":
+        return None
+    count = _evidence_count(evidence, "role") + _evidence_count(evidence, "company")
+    examples = tuple(
+        (str(nb.get("title") or ""), str(nb.get("company") or ""))
+        for nb in _neighbor_list(evidence)
+        if nb.get("kind") == "reject"
+    )[:3]
+    return TurnedDown(count=count, examples=examples)
+
+
+@dataclass(frozen=True)
+class WeeklySummary:
+    """New jobs of the last days that the loop would lower, and the commonest reason."""
+
+    count: int
+    top_reason: str | None
+
+
+def _most_common(items: Iterable[str]) -> str | None:
+    counts = Counter(items)
+    if not counts:
+        return None
+    return min(counts, key=lambda k: (-counts[k], k))
+
+
+def weekly_summary(conn: sqlite3.Connection, *, now: datetime, days: int = 7) -> WeeklySummary | None:
+    """Count eligible jobs created in the last ``days`` days whose evidence says would_lower."""
+    cutoff = now - timedelta(days=days)
+    rows = conn.execute(
+        f"SELECT j.created_at, j.shadow_evidence FROM jobs j WHERE {ELIGIBLE_SQL} AND j.shadow_evidence IS NOT NULL"
+    ).fetchall()
+    count = 0
+    per_row: list[str] = []
+    for created_at, raw in rows:
+        evidence = read_evidence(raw)
+        if evidence is None or evidence.get("status") != "would_lower":
+            continue
+        created = parse_utc(created_at)
+        if created is None or created < cutoff:
+            continue
+        count += 1
+        reasons = [
+            nb["reason"]
+            for nb in _neighbor_list(evidence)
+            if nb.get("kind") == "reject" and isinstance(nb.get("reason"), str) and nb["reason"]
+        ]
+        top = _most_common(reasons)
+        if top is not None:
+            per_row.append(top)
+    if count == 0:
+        return None
+    return WeeklySummary(count=count, top_reason=_most_common(per_row))

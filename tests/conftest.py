@@ -101,6 +101,7 @@ def _location_gate_off(monkeypatch):
 
     monkeypatch.setattr(location_gate, "_TARGET_LOCATIONS_PATH", FIXTURES / "target_locations.absent")
     monkeypatch.delenv("FINDAJOB_LOCATION_GATE", raising=False)
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
 
 
 @pytest.fixture(autouse=True)

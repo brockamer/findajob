@@ -94,6 +94,11 @@ Everything between them is mediated by SQLite.
           └────────────┬────────────────┘
                        │
           ┌────────────▼────────────────┐
+          │  Shadow pass (#1337)        │
+          │  would-score evidence only  │
+          └────────────┬────────────────┘
+                       │
+          ┌────────────▼────────────────┐
           │  Web UI (/board/*)          │
           │  Dashboard, Applied,        │
           │  Review, Waitlist tabs      │
@@ -107,6 +112,23 @@ registry — there are no per-source branches in the triage path. Which adapters
 actually run on a given stack is gated by `config/active_sources.txt` and each
 adapter's own `is_configured()` check, so an unconfigured source is skipped
 rather than erroring.
+
+After the SQLite write, `findajob.scoring_loop.run_shadow_pass` records a
+would-score and its evidence for each eligible job (#1337). It reads the
+operator's reject reasons (through `reject_reasons.yaml`'s `scorer_scope`), the
+jobs the operator advanced, and the titles in the database. It writes
+`shadow_adjustment` and `shadow_evidence` and nothing else: it never changes
+`relevance_score`, writes no audit or feedback row and calls no LLM. A job is
+eligible when it is in `scored` with `score_status='scored'`, `scored_by='llm'`,
+not synthetic, not a duplicate, has a non-NULL `llm_relevance_score`, and no audit
+row moves it to a stage past `scored`. A job the operator has acted on keeps its
+frozen evidence. `FINDAJOB_LEARNED_ADJUSTMENT` selects `shadow` (default) or `off`
+and is read on every call. An empty value or `shadow` runs the pass, `off` skips
+it, and any other value (there is no `on`) logs `learned_adjustment_invalid` and
+counts as off. The pass never raises into triage. It logs `shadow_pass_complete`
+(`eligible`, `would_lower`, `would_drop_below_7`, `written`, `loop_version`,
+`corpus_size`, `duration_ms`) when it finishes, `shadow_history_unavailable` when it cannot read
+its history, and `shadow_pass_failed` when it fails.
 
 ---
 
@@ -269,6 +291,9 @@ url TEXT
 raw_jd_text TEXT                 -- full JD captured at ingest (prep reads this, never re-fetches)
 remote_status TEXT               -- Remote | Hybrid | On-site | Unknown
 relevance_score INTEGER          -- 1–10 from LLM scorer
+llm_relevance_score INTEGER      -- the LLM's own score; NULL for prefilter and manual-review rows (#1337)
+shadow_adjustment INTEGER        -- shadow loop's would-score delta, 0 when none (default 0, never applied) (#1337)
+shadow_evidence TEXT             -- shadow loop's evidence JSON; NULL until the pass writes it (#1337)
 interview_likelihood INTEGER     -- 1–10 from LLM scorer
 strengths_alignment TEXT
 industry_sector TEXT
@@ -363,6 +388,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | JSON output validation | `jsonschema` validates every LLM scoring response. Malformed output → manual_review, not a crash. |
 | Web materials viewer (not Drive) | Prep folders are served locally via uvicorn/FastAPI — no cloud sync dependency. Markdown rendered inline; `.docx` offered as download. |
 | Web POST handlers are the sole write surface | Every handler in `findajob.web.routes.board_actions` calls straight into `findajob.actions` and responds in the same request — no poll cycle, no mirror table, single source of truth in SQLite. |
+| Learning loop runs in shadow first | The scorer's prompt keeps its live rejection-history hint, unchanged. Alongside it, a deterministic pass (`findajob.scoring_loop`, code, not prompt) records what the score would be if the operator's reject reasons were applied, and never changes `relevance_score`. There is no mode that applies it. Switching it on needs the #1331 results, a review of the stored shadow evidence and the operator's decision. The user sees only plain sentences about turned-down jobs, never scores. |
 | `abbrev_title()` in folder names | Same-day preps for the same company would overwrite each other without title disambiguation. HHMMSS suffix prevents same-title same-day overwrites. |
 | One instance per person (not tenancy inside one instance) | An instance holds one person's materials and one set of keys in its own `state/` directory. Running findajob for several people means one instance each (Decision 37(c) in [`roadmap.md`](roadmap.md)). Keeping each instance's keys separate is the operator's job; the code does not enforce it. Who controls what, and what leaves the host: [`operations/data-handling.md`](operations/data-handling.md). |
 
