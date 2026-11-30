@@ -168,6 +168,8 @@ def test_limit_caps_retry_batch(db):
 def test_retry_writes_tier_scored_by_and_status(db):
     """A retried row carries the retry's tier and scorer, and status 'active' (#1337)."""
     _insert_job(db, "fp1", "manual_review", relevance_score=None)
+    db.execute("UPDATE jobs SET status='manual_review' WHERE id='fp1'")
+    db.commit()
 
     with patch(
         "findajob.triage.null_score_retry.score_job",
