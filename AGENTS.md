@@ -47,7 +47,7 @@ If you find yourself wanting to put a real name, real employer, real city, or a 
 
 ## Pipeline Context
 
-The pipeline is Docker-only: image `ghcr.io/brockamer/findajob`, supercronic + uvicorn co-process inside one container, paths under `/app/...` (override via `JSP_BASE`). Never hardcode `/home/...` or `/app/`. Per-role models, pipeline plumbing and container path shifts: [`docs/architecture/models-and-paths.md`](docs/architecture/models-and-paths.md).
+The pipeline is Docker-only: image `ghcr.io/brockamer/findajob`, supercronic + uvicorn co-process inside one container, paths under `/app/...` (override via `JSP_BASE`). Never hardcode `/home/...` or `/app/`. Per-role models are chosen on `/settings/models/` (written to `config/model_overrides.yaml`; the role file's `model:` is the default), resolved by `findajob.llm.model_resolver.resolve()` on every call. Per-role models, pipeline plumbing and container path shifts: [`docs/architecture/models-and-paths.md`](docs/architecture/models-and-paths.md).
 
 When authoring scripts or tests:
 

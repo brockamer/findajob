@@ -118,11 +118,12 @@ docker compose exec scheduler sqlite3 data/pipeline.db \
 
 ### Update a role prompt
 1. `config/roles/{role_name}.md` sits inside the `./state/config` bind mount, but the image re-seeds it on every container start, so a local edit is overwritten. Edit the file in your repo clone, rebuild the image, and deploy to pick up the change.
-2. The OpenRouter wrapper reads the role file (frontmatter `model:`, `temperature:`, `max_tokens:`) fresh on every invocation — no restart.
+2. The OpenRouter wrapper reads the role file (frontmatter `temperature:`, `max_tokens:`, and the default `model:`) fresh on every invocation — no restart. The model a role actually calls is set on `/settings/models/`, not in the role file (see [Change a role's model](#change-a-roles-model)).
 
 ### Change a role's model
-1. Edit the `model:` line in the role's frontmatter (e.g. `config/roles/job_scorer.md`).
-2. Rebuild and deploy. Each role pins its own model — there's no global default to override.
+1. Open `/settings/models/`, press **Change** on the role, pick a model from the list (or paste an id under **Advanced**) and press **Use this model**. No rebuild and no restart: the next call uses it.
+2. **Undo** on the role returns it to the default, the `model:` line in its role file.
+3. The choice is stored in `config/model_overrides.yaml` (see [config-reference](config-reference.md#configmodel_overridesyaml)); each role has its own entry, and there is no global model to set.
 
 ### Export feedback log for analysis
 Free-text columns can shred under naive separator dumps; use `python3 -c` with `csv.QUOTE_ALL` rather than `sqlite3 -separator`.

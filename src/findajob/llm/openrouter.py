@@ -2,7 +2,9 @@
 
 Stdlib-only HTTP client. Promotes the pattern from
 ``findajob.onboarding.interview_runner`` into a general-purpose
-``complete()`` function. Reads role frontmatter, supports Anthropic
+``complete()`` function. Reads role frontmatter, takes the model from
+:func:`findajob.llm.model_resolver.resolve` (the operator's override, else the
+role default), supports Anthropic
 ``cache_control`` breakpoints, surfaces ``response.usage.cost`` directly,
 and raises a typed :class:`OpenRouterError` on every non-success path.
 Every result, stream finish and post-resolution error reports the model the

@@ -26,8 +26,10 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/scorer_prefilter.py     # deterministic pre-filter (Stage 1, location gate, Stage 2)
 <repo>/src/findajob/location_gate.py        # location gate (#1217) — load_targets/location_mismatch over config/target_locations.txt; compares US states + countries only, unplaceable locations pass
 <repo>/src/findajob/llm/openrouter.py       # canonical OpenRouter HTTP wrapper (#470) — complete(), CompletionResult, OpenRouterError; cache_control on cached_prefix + cache_system axes
+<repo>/src/findajob/llm/model_resolver.py # resolve(role) — the model a role calls: config/model_overrides.yaml, else the role file's `model:`; parse_model_id/reject_reason (concrete `vendor/model[:free]` ids), set_override/write_overrides (atomic, locked), role_info (frontmatter label/summary/group/use_noun/cost_operations) (#1169)
+<repo>/src/findajob/openrouter_models.py    # fetch_models() — OpenRouter's public model list (keyless GET, in-process cache, returns None on any failure); validation and prices for the Models page and the prep cost projection (#1169)
 <repo>/src/findajob/llm/tts.py              # Gemini TTS wrapper (#870) — generate_audio(), pcm_to_mp3(), generate_podcast(); MultiSpeakerVoiceConfig two-speaker rendering via Google AI API
-<repo>/src/findajob/cost_rollups.py         # SQL helpers backing all cost surfaces — per_job_cost, per_job_breakdown, weekly_spend, projected_monthly, spend_this_month
+<repo>/src/findajob/cost_rollups.py         # SQL helpers backing all cost surfaces — per_job_cost, per_job_breakdown, weekly_spend, projected_monthly, spend_this_month, role_use_estimate/role_use_estimates (cost of one call of a role on a model: history median, else token medians at live list rates)
 <repo>/src/findajob/web/app.py               # FastAPI app factory (create_app)
 <repo>/src/findajob/web/middleware/disconnect_state.py # ASGI middleware wrapping receive() to record http.disconnect into scope["findajob.client_disconnected"] (#743) — passive observation, no race with Starlette's listen_for_disconnect; SSE route reads the flag via is_cancelled closure
 <repo>/src/findajob/web/middleware/cross_site.py # ASGI middleware rejecting cross-site POST/PUT/PATCH/DELETE — Sec-Fetch-Site verdict first, then Origin host vs Host / X-Forwarded-Host; always installed inside the auth gate; see docs/operations/internet-exposure.md § Cross-site request protection
@@ -37,6 +39,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/htmx_guard.py        # require_htmx dependency — 403 on POST/PUT/PATCH/DELETE without HX-Request; applied at include_router time to HTMX-only routers and per route on mixed modules; inventory enforced by tests/test_web_htmx_guard.py
 <repo>/src/findajob/web/routes/ingest.py     # GET /ingest/ form + POST /ingest/manual handler
 <repo>/src/findajob/web/routes/config.py     # GET /config/, GET/POST /config/files/{path} — in-browser config editor
+<repo>/src/findajob/web/routes/settings_models.py # GET /settings/models/ (+ /{role}/panel, /{role}/row), POST /settings/models/ — choose each role's model; writes config/model_overrides.yaml through model_resolver.set_override (#1169)
+<repo>/src/findajob/web/templates/settings/models.html # the Models page; `_models_row.html` (one role), `_models_panel.html` (the Change panel), `_models_error.html` (a refused request)
 <repo>/src/findajob/web/routes/settings_excluded_employers.py # GET/POST /settings/excluded-employers/ — structured editor for config/excluded_employers.yaml; per-section exact + regex with validation. /config/ raw editor remains as fallback. (#729)
 <repo>/src/findajob/web/routes/gmail_config.py # GET/POST /config/gmail/ — IMAP/app-password integration setup (#330)
 <repo>/src/findajob/web/routes/tools.py      # GET /tools/ — guided LLM prompts + config/onboarding links (#150)
@@ -97,6 +101,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 # ── Config (pipeline operation — mostly gitignored) ──────────────────────────
 <repo>/config/paths.env                     # binary path overrides (gitignored; see paths.env.example)
 <repo>/config/roles/                        # role .md files (19 roles)
+<repo>/config/model_overrides.yaml           # the operator's per-role model choices, written by /settings/models/ (gitignored, not in the image; absent until the first save)
 <repo>/config/scoring_schema.json           # JSON schema for LLM scorer output validation
 <repo>/config/rapidapi_feeds.yaml            # operator-curated feed table (gitignored; see rapidapi_feeds.yaml.example)
 <repo>/config/active_sources.txt           # per-stack active adapter list (gitignored; interview-emitted via 3h picker)
@@ -138,5 +143,6 @@ When this map drifts from the actual code (renamed file, new route module, retir
 # ── Quality ─────────────────────────────────────────────────────────────────
 <repo>/pyproject.toml                       # deps, pytest, ruff, mypy config
 <repo>/tests/                               # ~4,600 tests (pytest)
+<repo>/tests/fixtures/llm/openrouter_models_list.json # trimmed recording of OpenRouter's model list (field shapes as served) for the model-list client and Models page tests (#1169)
 <repo>/.github/workflows/ci.yml            # CI on push and PR to main: jobs lint-and-test (ruff, mypy, pytest) and docker-build-smoke (image build, no push)
 ```
