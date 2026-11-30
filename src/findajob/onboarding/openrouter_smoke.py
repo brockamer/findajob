@@ -16,20 +16,26 @@ import logging
 import urllib.error
 import urllib.request
 
+from findajob.audit import log_event
 from findajob.llm.model_resolver import default_model, resolve
-from findajob.llm.openrouter import _body_says_model_unavailable, error_excerpt
+from findajob.llm.openrouter import _body_says_data_policy, _body_says_model_unavailable, error_excerpt
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 SMOKE_TIMEOUT_S = 30
 
 # The check calls the model the first scheduled step will call: the job scorer,
-# as the Models page has it set (#1169). "Scoring new jobs" is how that page
-# names the step (the heading of its "scoring" group).
+# as the Models page has it set (#1169).
 SMOKE_ROLE = "job_scorer"
-MSG_SCORER_MODEL_UNAVAILABLE = (
-    "Your OpenRouter key works, but the model chosen for Scoring new jobs can't be used right now. "
-    "Pick another in Settings › Models, then try again."
+
+# When OpenRouter accepts the key but refuses the model, one sentence per cause.
+MSG_PRIVACY_BLOCKS_MODEL = (
+    "Your OpenRouter key works, but your OpenRouter privacy settings block the model findajob uses to score "
+    "jobs. Allow it at openrouter.ai/settings/privacy, then try again."
+)
+MSG_MODEL_NOT_AVAILABLE = (
+    "Your OpenRouter key works, but the model findajob uses to score jobs isn't available on OpenRouter "
+    "right now. Try again later."
 )
 
 
@@ -101,9 +107,24 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
             )
         if e.code == 429:
             return False, ("OpenRouter rate-limited the verification request. Wait a minute and re-paste.")
-        if e.code in (400, 404) and _body_says_model_unavailable(error_body):
+        if e.code in (400, 404):
             # The key reached OpenRouter and was accepted; the model it was asked for is the problem.
-            return False, MSG_SCORER_MODEL_UNAVAILABLE
+            refused = (
+                MSG_PRIVACY_BLOCKS_MODEL
+                if _body_says_data_policy(error_body)
+                else MSG_MODEL_NOT_AVAILABLE
+                if _body_says_model_unavailable(error_body)
+                else None
+            )
+            if refused is not None:
+                # So a default model that has been dropped or blocked shows up in the logs.
+                log_event(
+                    "onboarding_smoke_model_refused",
+                    http_code=e.code,
+                    model=model,
+                    excerpt=error_excerpt(error_body),
+                )
+                return False, refused
         return False, (
             f"OpenRouter returned HTTP {e.code}: {error_excerpt(error_body)}. "
             "Verify the key at https://openrouter.ai/settings/keys and check OpenRouter status at https://status.openrouter.ai/."

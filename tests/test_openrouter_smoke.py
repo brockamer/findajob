@@ -12,6 +12,9 @@ import json
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
+import pytest
+
+from findajob.llm.openrouter import error_excerpt
 from findajob.onboarding.openrouter_smoke import verify_openrouter_key
 
 
@@ -177,10 +180,23 @@ BODY_NO_ENDPOINTS = (
     'Configure: https://openrouter.ai/settings/privacy", "code": 404, "metadata": {"routing_funnel": '
     '[{"step": "Initial Endpoints", "endpoint_count": 1}], "failed_routing_step": "Filter by Data Policy"}}}'
 )
-APPROVED_UNAVAILABLE = (
-    "Your OpenRouter key works, but the model chosen for Scoring new jobs can't be used right now. "
-    "Pick another in Settings › Models, then try again."
+# Approved wording (foreman ruling Q-B5): one sentence per cause.
+PRIVACY_BLOCKED = (
+    "Your OpenRouter key works, but your OpenRouter privacy settings block the model findajob uses to score "
+    "jobs. Allow it at openrouter.ai/settings/privacy, then try again."
 )
+MODEL_NOT_AVAILABLE = (
+    "Your OpenRouter key works, but the model findajob uses to score jobs isn't available on OpenRouter "
+    "right now. Try again later."
+)
+
+
+@pytest.fixture
+def logged(monkeypatch):
+    """The events the smoke check writes: ``[(name, fields)]``."""
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr("findajob.onboarding.openrouter_smoke.log_event", lambda name, **kw: events.append((name, kw)))
+    return events
 
 
 def _http_error(code: int, body: str) -> HTTPError:
@@ -267,42 +283,94 @@ def test_with_no_model_at_all_it_returns_false_and_makes_no_request(tmp_path, mo
     urlopen.assert_not_called()
 
 
-def test_the_approved_sentence_names_the_group_the_models_page_shows() -> None:
-    from findajob.web.routes.settings_models import GROUP_HEADINGS
-
-    assert GROUP_HEADINGS["scoring"].startswith("Scoring new jobs")
-    assert "model chosen for Scoring new jobs" in APPROVED_UNAVAILABLE
-
-
-def test_a_400_invalid_model_body_gives_the_approved_text() -> None:
+def test_a_400_invalid_model_body_says_the_model_is_not_available(logged) -> None:
     with patch(
         "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
         side_effect=_http_error(400, BODY_INVALID_ID),
     ):
         ok, err = verify_openrouter_key("sk-or-v1-good")
     assert ok is False
-    assert err == APPROVED_UNAVAILABLE
+    assert err == MODEL_NOT_AVAILABLE
 
 
-def test_a_404_no_endpoints_body_gives_the_approved_text() -> None:
+def test_a_404_data_policy_body_says_the_privacy_settings_block_it(logged) -> None:
     with patch(
         "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
         side_effect=_http_error(404, BODY_NO_ENDPOINTS),
     ):
         ok, err = verify_openrouter_key("sk-or-v1-good")
     assert ok is False
-    assert err == APPROVED_UNAVAILABLE
+    assert err == PRIVACY_BLOCKED
 
 
-def test_the_new_text_never_carries_the_model_id_or_account_data() -> None:
-    with patch(
-        "findajob.onboarding.openrouter_smoke.urllib.request.urlopen",
-        side_effect=_http_error(400, BODY_INVALID_ID),
+def test_the_cause_decides_the_sentence_not_the_status_code(logged) -> None:
+    for code, body, expected in (
+        (400, BODY_NO_ENDPOINTS, PRIVACY_BLOCKED),
+        (404, BODY_INVALID_ID, MODEL_NOT_AVAILABLE),
     ):
-        _, err = verify_openrouter_key("sk-or-v1-good")
-    assert err is not None
-    assert "no-such-model" not in err
-    assert "user_id" not in err
+        with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(code, body)):
+            assert verify_openrouter_key("sk-or-v1-good") == (False, expected)
+
+
+def test_the_old_single_sentence_is_gone() -> None:
+    import findajob.onboarding.openrouter_smoke as smoke
+
+    assert not hasattr(smoke, "MSG_SCORER_MODEL_UNAVAILABLE")
+
+
+@pytest.mark.parametrize(
+    ("code", "body", "model_in_excerpt"),
+    [(400, BODY_INVALID_ID, True), (404, BODY_NO_ENDPOINTS, False)],
+    ids=["400-invalid-model", "404-data-policy"],
+)
+def test_a_refused_model_is_logged_with_the_code_the_model_and_a_redacted_excerpt(
+    logged, code, body, model_in_excerpt
+) -> None:
+    from findajob.llm.model_resolver import resolve
+
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(code, body)):
+        verify_openrouter_key("sk-or-v1-good")
+    assert len(logged) == 1
+    name, fields = logged[0]
+    assert name == "onboarding_smoke_model_refused"
+    assert fields["http_code"] == code
+    assert fields["model"] == resolve("job_scorer").api_id
+    assert fields["excerpt"] == error_excerpt(body)
+    assert ("no-such-model-1169" in fields["excerpt"]) is model_in_excerpt
+    assert "user_id" not in fields["excerpt"]
+    assert "sk-or-v1-good" not in str(fields)
+
+
+def test_the_logged_excerpt_never_holds_an_account_id(logged) -> None:
+    body = BODY_INVALID_ID.replace('"<redacted>"', '"user_2Zfake123"')
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(400, body)):
+        verify_openrouter_key("sk-or-v1-good")
+    ((_, fields),) = logged
+    assert "user_2Zfake123" not in str(fields)
+
+
+def test_the_new_text_never_carries_the_model_id_or_account_data(logged) -> None:
+    for code, body in ((400, BODY_INVALID_ID), (404, BODY_NO_ENDPOINTS)):
+        with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(code, body)):
+            _, err = verify_openrouter_key("sk-or-v1-good")
+        assert err is not None
+        assert "no-such-model" not in err
+        assert "user_id" not in err
+        assert "deepseek" not in err
+
+
+def test_other_status_codes_with_a_model_unavailable_body_keep_the_generic_text(logged) -> None:
+    for code in (403, 500, 503):
+        for body in (BODY_NO_ENDPOINTS, BODY_INVALID_ID):
+            with patch(
+                "findajob.onboarding.openrouter_smoke.urllib.request.urlopen", side_effect=_http_error(code, body)
+            ):
+                ok, err = verify_openrouter_key("sk-or-v1-good")
+            assert ok is False
+            assert err is not None
+            assert err.startswith(f"OpenRouter returned HTTP {code}: ")
+            assert err not in (PRIVACY_BLOCKED, MODEL_NOT_AVAILABLE)
+    assert logged == []
 
 
 def test_a_400_with_an_unrelated_body_keeps_the_generic_text() -> None:
@@ -311,7 +379,7 @@ def test_a_400_with_an_unrelated_body_keeps_the_generic_text() -> None:
         ok, err = verify_openrouter_key("sk-or-v1-good")
     assert ok is False
     assert err is not None
-    assert err != APPROVED_UNAVAILABLE
+    assert err not in (PRIVACY_BLOCKED, MODEL_NOT_AVAILABLE)
     assert err.startswith("OpenRouter returned HTTP 400: messages: field required")
     assert "https://status.openrouter.ai/" in err
 
