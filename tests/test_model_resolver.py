@@ -211,6 +211,38 @@ def test_invalid_yaml_and_non_mapping_top_level_are_reported(cfg: Path, events) 
     assert _unreadable_events(events) == ["yaml", "not_a_mapping"]
 
 
+# Inputs that make PyYAML itself raise something other than YAMLError.
+_HOSTILE_YAML = {
+    "bad_date": "overrides:\n  alpha: 2026-13-45\n",
+    "huge_int": "overrides:\n  alpha: " + "9" * 4400 + "\n",
+    "deep_nesting": "overrides: " + "[" * 1500 + "]" * 1500 + "\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_HOSTILE_YAML))
+def test_any_loader_exception_means_unreadable_defaults_and_a_repairable_file(cfg: Path, events, name: str) -> None:
+    _write(cfg, _HOSTILE_YAML[name])
+    for _ in range(2):
+        assert resolve("alpha", config_dir=cfg).api_id == "vendor-a/model-one"
+        assert resolve("beta", config_dir=cfg).source == "default"
+    assert mr.overrides_unreadable(config_dir=cfg) is True
+    assert len(_unreadable_events(events)) == 1
+    change = set_override("alpha", "vendor-c/one", config_dir=cfg)
+    assert change.replaced_unreadable is True
+    assert load_overrides(config_dir=cfg) == {"alpha": "vendor-c/one"}
+    assert mr.overrides_unreadable(config_dir=cfg) is False
+
+
+def test_non_string_override_values_from_yaml_are_ignored(cfg: Path, events) -> None:
+    """A date, an int or a float under ``overrides`` is a bad entry, not a crash."""
+    _write(cfg, "overrides:\n  alpha: 2026-12-01\n  beta: 5\n")
+    assert load_overrides(config_dir=cfg) == {}
+    assert resolve("alpha", config_dir=cfg).source == "default"
+    ignored = {kw["role"]: kw["reason"] for name, kw in events if name == "model_override_ignored"}
+    assert ignored == {"alpha": "shape", "beta": "shape"}
+    assert mr.overrides_unreadable(config_dir=cfg) is False
+
+
 def test_oserror_on_read_means_defaults_and_one_event(cfg: Path, events) -> None:
     (cfg / "model_overrides.yaml").mkdir()  # a directory where the file should be: read_text raises OSError
     for _ in range(2):

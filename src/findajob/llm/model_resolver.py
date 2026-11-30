@@ -293,6 +293,9 @@ def _read_section(cfg: Path) -> tuple[dict[object, object] | None, int, str | No
         data = yaml.safe_load(text)
     except yaml.YAMLError:
         return None, mtime_ns, "yaml"
+    except Exception as exc:  # noqa: BLE001 - PyYAML's constructors raise ValueError, RecursionError, ...
+        # A damaged or hand-edited file must never stop an LLM call: it is "unreadable".
+        return None, mtime_ns, type(exc).__name__
     if data is None:
         return None, mtime_ns, None
     if not isinstance(data, dict):

@@ -99,6 +99,24 @@ def test_complete_reads_role_and_overrides_from_the_default_config_dir(cfg: Path
     assert captured["body"]["max_tokens"] == 77
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "overrides:\n  r: 2026-13-45\n",
+        "overrides:\n  r: " + "9" * 4400 + "\n",
+        "overrides: " + "[" * 1500 + "]" * 1500 + "\n",
+    ],
+    ids=["bad_date", "huge_int", "deep_nesting"],
+)
+def test_an_override_file_the_yaml_loader_chokes_on_still_sends_the_default(cfg: Path, text: str) -> None:
+    (cfg / "model_overrides.yaml").write_text(text)
+    captured: dict = {}
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_capture(captured)):
+        result = complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert captured["body"]["model"] == "anthropic/claude-test-one"
+    assert result.model == "openrouter:anthropic/claude-test-one"
+
+
 def test_a_role_without_a_model_is_a_config_error(cfg: Path) -> None:
     (cfg / "roles" / "bare.md").write_text("---\nmax_tokens: 5\n---\n")
     with pytest.raises(OpenRouterError) as ei:

@@ -907,6 +907,26 @@ def test_a_clear_over_an_unreadable_file_also_emits_the_event(env: Env, monkeypa
     assert yaml.safe_load(env.overrides_file.read_text())["overrides"] == {}
 
 
+_HOSTILE_YAML = {
+    "bad_date": "overrides:\n  cover_letter_writer: 2026-13-45\n",
+    "huge_int": "overrides:\n  cover_letter_writer: " + "9" * 4400 + "\n",
+    "deep_nesting": "overrides: " + "[" * 1500 + "]" * 1500 + "\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_HOSTILE_YAML))
+def test_a_file_the_yaml_loader_chokes_on_shows_the_banner_and_a_save_repairs_it(env: Env, name: str) -> None:
+    env.config.mkdir(exist_ok=True)
+    env.overrides_file.write_text(_HOSTILE_YAML[name])
+    resp = env.client.get("/settings/models/")
+    assert resp.status_code == 200
+    assert UNREADABLE_BANNER in _flat(resp.text)
+    resp = env.post(action="save", role="cover_letter_writer", model=SONNET)
+    assert resp.status_code == 200
+    assert env.overrides() == {"cover_letter_writer": SONNET}
+    assert UNREADABLE_BANNER not in _flat(env.page())
+
+
 def test_a_write_failure_is_reported_and_leaves_no_provenance_row(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[tuple[str, dict[str, object]]] = []
     monkeypatch.setattr(settings_models, "log_event", lambda name, **kw: events.append((name, kw)))
