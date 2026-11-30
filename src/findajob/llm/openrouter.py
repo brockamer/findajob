@@ -924,7 +924,8 @@ def _provider_block(
 
 
 _ACCOUNT_PAIR_RE = re.compile(
-    r"""["']?\b(?:user|account|org|organization)[_-]?id["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,}\]]+)""",
+    r"""["']?(?<![A-Za-z0-9_-])(?:[A-Za-z0-9]+[_-])*(?:user|account|org|organization)[_-]?id["']?"""
+    r"""\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)""",
     re.IGNORECASE,
 )
 _ACCOUNT_TOKEN_RES = (
@@ -932,6 +933,7 @@ _ACCOUNT_TOKEN_RES = (
     re.compile(r"\buser_[A-Za-z0-9]{6,}"),  # an account id as OpenRouter writes them
 )
 _EXCERPT_LIMIT = 200
+_NO_ERROR_MESSAGE = "the response had no error message"
 
 
 def _redact_account_data(text: str) -> str:
@@ -945,15 +947,18 @@ def error_excerpt(body: str, limit: int = _EXCERPT_LIMIT) -> str:
     """A short, account-free excerpt of an OpenRouter response body for an error message.
 
     A JSON error body gives ``error.message`` (plus ``error.code``): the top-level
-    fields beside ``error`` carry the account's ``user_id``. Any other body is used
-    as text. Either way account-shaped pairs and key-shaped tokens are redacted
-    BEFORE the cut to ``limit``, so a cut can never leave half of one behind.
+    fields beside ``error`` carry the account's ``user_id``. A JSON body with no
+    error message gives a fixed phrase, never its own text, since its other fields
+    may hold account data under any key. A non-JSON body is used as text. Either way
+    account-shaped pairs (including prefixed keys such as ``end_user_id``) and
+    key-shaped tokens are redacted BEFORE the cut to ``limit``, so a cut can never
+    leave half of one behind.
     """
-    text = body
     try:
         data = json.loads(body)
     except ValueError:
-        data = None
+        return _redact_account_data(body)[:limit]
+    text = _NO_ERROR_MESSAGE
     if isinstance(data, dict):
         err = data.get("error")
         if isinstance(err, dict) and isinstance(err.get("message"), str):

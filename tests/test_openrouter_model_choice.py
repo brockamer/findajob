@@ -459,6 +459,25 @@ def test_error_excerpt_redacts_before_cutting(body: str) -> None:
     assert len(out) <= 200
 
 
+_ODD_ACCOUNT_VALUE = "acct9fake77"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"x": 1, "end_user_id": "acct9fake77"}',  # JSON without error.message, prefixed key
+        '{"detail": "nope", "account": {"id": "acct9fake77"}}',  # JSON, nested account object
+        '{"error": {"code": 500}, "x_account_id": "acct9fake77"}',  # error object without a message
+        "gateway: end_user_id=acct9fake77; x_account_id: acct9fake77",  # not JSON, prefixed keys
+    ],
+)
+def test_error_excerpt_drops_account_values_the_user_pattern_misses(body: str) -> None:
+    """A JSON body never falls back to its whole text, and a prefixed key still matches."""
+    out = openrouter.error_excerpt(body)
+    assert _ODD_ACCOUNT_VALUE not in out
+    assert len(out) <= 200
+
+
 def test_error_excerpt_keeps_the_message_and_code_of_a_json_error() -> None:
     assert openrouter.error_excerpt(_REAL_400_WITH_ACCOUNT) == (
         "findajob-probe/no-such-model-1169 is not a valid model ID (code 400)"
