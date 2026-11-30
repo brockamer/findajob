@@ -97,6 +97,16 @@ def test_podcast_post_triggers_and_redirects(mock_gen, folder_client):
     mock_gen.assert_called_once()
 
 
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_unknown_format_is_refused(mock_gen, folder_client):
+    """#1169: the format is checked against PODCAST_FORMATS, not a prompt dict."""
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/not_a_format", follow_redirects=False)
+    assert resp.status_code == 400
+    assert "Unknown podcast format" in resp.text
+    mock_gen.assert_not_called()
+
+
 # ── Banner render ────────────────────────────────────────────────────────
 
 

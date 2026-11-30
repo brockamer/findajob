@@ -661,10 +661,11 @@ def generate_podcast_from_materials(
     per-call gate (two-point pattern).
     """
     from findajob.background_tasks import find_active_for_subject, record_start, writeback_sync
-    from findajob.interview.orchestrator import FORMAT_INSTRUCTIONS, generate_podcast_for_job
+    from findajob.interview.orchestrator import generate_podcast_for_job
+    from findajob.llm.tts import PODCAST_FORMATS
     from findajob.spend_ceiling import check_launch_gate
 
-    if podcast_format not in FORMAT_INSTRUCTIONS:
+    if podcast_format not in PODCAST_FORMATS:
         raise HTTPException(status_code=400, detail=f"Unknown podcast format: {podcast_format}")
 
     job = db.execute(

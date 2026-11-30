@@ -26,6 +26,7 @@ from findajob.background_tasks import writeback_subprocess
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.interview.flashcards import build_all as build_flashcards
+from findajob.interview.podcast_formats import load_format_instructions
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.paths import BASE, PANDOC, load_env
@@ -539,82 +540,6 @@ def generate_flashcards_for_job(
 
 # ── Podcast generation ──
 
-FORMAT_INSTRUCTIONS: dict[str, str] = {
-    "deep_dive": (
-        "FORMAT: Deep Dive (~8 minutes, ~2000 words)\n\n"
-        "Speaker A is the lead host who drives the narrative. Speaker B is a curious, "
-        "well-prepared co-host who asks probing follow-up questions and pushes back.\n\n"
-        "Structure: Open with what the company does and what this role actually is. Spend "
-        "the first half on the company context (what they're building, where they are in "
-        "their growth arc, what's hard about this domain) and the role specifics (day-to-day, "
-        "team structure, what success looks like). Then cover how the candidate's background "
-        "maps to the requirements; be specific but matter-of-fact, not flattering. Surface "
-        "the trickiest interview angles and genuine gaps that are confirmed by the materials; "
-        "never claim the candidate lacks experience that appears in the provided artifacts. "
-        "Close with 2-3 concrete things to remember walking in.\n\n"
-        "Tone: Two sharp analysts breaking down an opportunity. Curious and substantive, "
-        "not cheerleading. More '60 Minutes' than 'morning show.'"
-    ),
-    "deep_dive_long": (
-        "FORMAT: Deep Dive Extended (~15 minutes, ~4000 words)\n\n"
-        "Same structure as the standard Deep Dive but with significantly more depth on each "
-        "section. Spend more time on company context (industry landscape, competitors, recent "
-        "news, funding/growth stage). Go deeper on role specifics (likely team dynamics, "
-        "reporting structure, first-90-days expectations). Cover more interview angles (6-8 "
-        "likely questions with suggested approaches). Include a section on questions the "
-        "candidate should ask the interviewer.\n\n"
-        "Speaker A is the lead host. Speaker B asks probing follow-ups and plays devil's "
-        "advocate at least twice.\n\n"
-        "Tone: Two sharp analysts doing a thorough breakdown. Substantive and detailed. "
-        "Be honest about gaps and unknowns rather than papering over them, but only surface "
-        "gaps that are confirmed by absence from the provided materials."
-    ),
-    "brief": (
-        "FORMAT: The Brief (~3 minutes, ~700 words)\n\n"
-        "Speaker A delivers a tight, single-speaker-dominant briefing. Speaker B interjects "
-        "only 2-3 times with quick clarifying questions.\n\n"
-        "Structure: What the company does (one sentence). What the role is (two sentences). "
-        "Three things the candidate needs to know walking in: the strongest angle from their "
-        "background, the biggest gap to address proactively, and the one question they should "
-        "be most prepared for.\n\n"
-        "Tone: Crisp and direct, like a well-prepared friend giving you the quick version "
-        "in the parking lot before you walk in. No filler, no flattery."
-    ),
-    "qa_drill": (
-        "FORMAT: Q&A Drill (~8 minutes, ~2000 words)\n\n"
-        "Speaker A plays a realistic interviewer: asks questions drawn from the JD, "
-        "the company's known focus areas, and common objections for this candidate profile. "
-        "Speaker B plays a coach who, after each question, walks through how to approach "
-        "it; which experience to lead with, what metrics to cite, what to avoid saying.\n\n"
-        "Structure: 5-7 questions, progressing from introductory (tell me about yourself / "
-        "why this company) through technical/domain (specific to the JD requirements) to "
-        "behavioral (leadership, conflict, failure stories). Include at least one question "
-        "that probes a genuine gap or weakness verifiable from the provided materials. "
-        "Each Q&A pair should feel like a mini "
-        "coaching session with specific, actionable guidance.\n\n"
-        "Tone: The interviewer is realistic and occasionally tough. The coach is specific "
-        "and practical; never vague encouragement like 'just be yourself.'"
-    ),
-    "critical_analysis": (
-        "FORMAT: Critical Analysis (~8 minutes, ~2000 words)\n\n"
-        "Speaker A takes a skeptical hiring manager's perspective: identifies real gaps "
-        "between the candidate's background and the JD, surfaces objections that would "
-        "come up in a debrief, and stress-tests the resume narrative. Speaker B plays "
-        "strategic advisor: for each concern, proposes a concrete reframe with specific "
-        "evidence.\n\n"
-        "Structure: Open by identifying the 3-4 biggest potential objections (skill gaps, "
-        "industry transitions, tenure patterns, missing keywords, overqualification). Each "
-        "objection must be verifiable from the provided materials; never claim the candidate "
-        "lacks experience that appears in the MASTER RESUME, TAILORED RESUME, or BRIEFING. For "
-        "each, Speaker A articulates the concern as a hiring manager would voice it in a "
-        "debrief ('my worry is...'), then Speaker B provides a counter-strategy with "
-        "specific evidence from the prep materials. Close with an honest assessment of "
-        "overall positioning; strong and weak.\n\n"
-        "Tone: Constructively adversarial. Speaker A is tough but fair. Speaker B is "
-        "strategic and evidence-based; never dismissive of a legitimate concern."
-    ),
-}
-
 
 def _generate_podcast_if_configured(
     *,
@@ -695,9 +620,7 @@ def generate_podcast_for_job(
     """
     from findajob.llm.tts import generate_podcast  # noqa: PLC0415
 
-    format_instructions = FORMAT_INSTRUCTIONS.get(podcast_format)
-    if not format_instructions:
-        raise ValueError(f"Unknown podcast format: {podcast_format}")
+    format_instructions = load_format_instructions(podcast_format)  # ValueError: unknown format or missing file
 
     study_guide = _read_or_empty(_latest(prep_folder, re.compile(r"Study Guide.*\.md$")))
 
