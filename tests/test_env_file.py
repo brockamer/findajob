@@ -146,6 +146,7 @@ def test_set_vars_sets_group_before_widening_mode(tmp_path: Path) -> None:
     real_replace = os.replace
 
     def chown_spy(fd: int, uid: int, g: int) -> None:
+        assert g == gid
         modes_at_chown.append(stat.S_IMODE(os.fstat(fd).st_mode))
         real_fchown(fd, uid, g)
 
@@ -184,8 +185,68 @@ def test_set_vars_falls_back_to_0600_and_logs_once_when_group_cannot_be_kept(tmp
     event, fields = events[0]
     assert event == "env_file_group_not_kept"
     assert fields["path"] == str(env_path)
+    assert fields["reason"] == "chown"
     assert "secret-value" not in repr(fields)
     assert sorted(p.name for p in tmp_path.iterdir()) == [".env"]
+
+
+def test_set_vars_gives_the_owner_read_write_whatever_the_old_owner_bits(tmp_path: Path) -> None:
+    """The app owns the file after the rename and must read and write it on the next save."""
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o440)
+    env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o640
+    env_file.set_vars(env_path, {"GEMINI_API_KEY": "def"})
+    assert "GEMINI_API_KEY=def" in env_path.read_text()
+
+
+def test_set_vars_group_write_without_read_is_not_kept(tmp_path: Path) -> None:
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o620)
+    env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o600
+
+
+def test_set_vars_save_succeeds_when_the_event_cannot_be_logged(tmp_path: Path) -> None:
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o640)
+    with (
+        patch("findajob.env_file.os.fchown", side_effect=PermissionError("not in group")),
+        patch("findajob.env_file.log_event", side_effect=OSError("log disk full")),
+    ):
+        env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert env_path.read_text() == "OTHER=1\nGEMINI_API_KEY=abc\n"
+    assert _mode(env_path) == 0o600
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".env"]
+
+
+def test_set_vars_stays_0600_and_logs_when_the_old_file_has_an_acl(tmp_path: Path) -> None:
+    """With an ACL, the group bits are the ACL mask, not the owning group's read (#1393 review)."""
+    import shutil
+    import subprocess
+
+    setfacl = shutil.which("setfacl")
+    if setfacl is None:
+        pytest.skip("setfacl is not installed")
+    env_path = tmp_path / ".env"
+    env_path.write_text("OTHER=1\n")
+    env_path.chmod(0o600)
+    done = subprocess.run([setfacl, "-m", f"u:{os.geteuid()}:r", str(env_path)], capture_output=True)
+    if done.returncode != 0:
+        pytest.skip("the test filesystem does not support ACLs")
+    assert _mode(env_path) & stat.S_IRGRP  # the ACL mask shows as group read
+    events: list[tuple[str, dict[str, object]]] = []
+
+    def record(event: str, **fields: object) -> None:
+        events.append((event, fields))
+
+    with patch("findajob.env_file.log_event", side_effect=record):
+        env_file.set_vars(env_path, {"GEMINI_API_KEY": "abc"})
+    assert _mode(env_path) == 0o600
+    assert [(e, f["reason"]) for e, f in events] == [("env_file_group_not_kept", "acl")]
 
 
 def test_set_vars_does_not_touch_group_of_a_0600_file(tmp_path: Path) -> None:

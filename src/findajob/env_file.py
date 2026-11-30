@@ -7,11 +7,12 @@ Every writer of a secret-bearing file goes through :func:`write_private`, and ev
   which creates it 0600 regardless of the process umask, and ``os.replace`` carries that
   mode onto the destination. A secret is never on disk at the umask mode (0644 in the
   image), not even briefly. :func:`write_private` always leaves the file 0600.
-- **set_vars keeps the mode and group, capped at 0640.** When it replaces an existing
-  file, the result has that file's group and its mode narrowed to at most 0640, so a
-  group that Docker Compose reads ``data/.env`` through keeps working after an in-app
-  save, and a world-readable file is narrowed. A new file is 0600. If the group cannot
-  be kept, the file is 0600 and one ``env_file_group_not_kept`` event is logged.
+- **set_vars keeps group read, capped at 0640.** When it replaces an existing file that
+  grants its group read, the result is 0640 with the same group, so a group that Docker
+  Compose reads ``data/.env`` through keeps working after an in-app save, and a
+  world-readable file is narrowed. Any other existing file, and a new one, is 0600. If
+  the group cannot be set, or the old file carries a POSIX ACL, the file is 0600 and one
+  ``env_file_group_not_kept`` event is logged.
 - **Atomic.** Readers see the old file or the new one, never a partial write. A failure
   removes the temp file and leaves the destination untouched.
 - **One line per value.** A value that contains a line break would inject a second
@@ -31,9 +32,11 @@ from pathlib import Path
 
 from findajob.audit import log_event
 
-# The widest mode set_vars keeps on an existing env file: owner read-write, group read.
-# Compose can read data/.env through a shared group (#1393); nothing wider survives a save.
-_MAX_KEPT_MODE = 0o640
+# The mode set_vars gives an env file whose old copy granted its group read: owner
+# read-write, group read. Compose can read data/.env through a shared group (#1393);
+# nothing wider survives a save, and the owner (the app, after the rename) can always
+# read and write its own file.
+_KEPT_GROUP_MODE = 0o640
 
 _KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -64,38 +67,60 @@ def write_private(path: Path | str, content: str | bytes) -> None:
 def _write_atomic(dest: Path, content: str | bytes, *, keep: os.stat_result | None) -> None:
     """Stage ``content`` in a 0600 temp file and rename it onto ``dest``.
 
-    With ``keep`` (the stat of the file being replaced), the staged file takes that
-    file's group and its mode capped at :data:`_MAX_KEPT_MODE`, before the rename. The
+    With ``keep`` (the stat of the file being replaced), when that file grants its group
+    read, the staged file gets the same group and then mode 0640, before the rename. The
     group is set first, while the file is still 0600, so the secret is never readable by
-    a group that could not read the old file. If the group cannot be set, the file stays
-    0600 and one event names the path.
+    a group that could not read the old file. The result stays 0600, and one event names
+    the path after the rename, when the group cannot be set or the old file carries a
+    POSIX ACL (its group bits are then the ACL mask, not the group's own permission).
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     data = content.encode("utf-8") if isinstance(content, str) else content
     fd, tmp_name = tempfile.mkstemp(prefix=dest.name + ".", suffix=".tmp", dir=str(dest.parent))
+    not_kept: dict[str, object] | None = None
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
             if keep is not None:
-                _apply_kept_mode(fh.fileno(), dest, keep)
+                not_kept = _apply_kept_mode(fh.fileno(), dest, keep)
         os.replace(tmp_name, dest)
     except BaseException:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
         raise
-
-
-def _apply_kept_mode(fd: int, dest: Path, keep: os.stat_result) -> None:
-    mode = stat.S_IMODE(keep.st_mode) & _MAX_KEPT_MODE
-    if mode & stat.S_IRWXG:
+    if not_kept is not None:
+        # The save has succeeded; a logging failure must not turn it into an error.
         try:
-            os.fchown(fd, -1, keep.st_gid)
+            log_event("env_file_group_not_kept", path=str(dest), **not_kept)
         except OSError:
-            log_event("env_file_group_not_kept", path=str(dest), gid=keep.st_gid)
-            return
-    os.fchmod(fd, mode)
+            pass
+
+
+def _has_posix_acl(path: Path) -> bool:
+    getxattr = getattr(os, "getxattr", None)
+    if getxattr is None:
+        return False
+    try:
+        getxattr(path, "system.posix_acl_access")
+    except OSError:
+        return False
+    return True
+
+
+def _apply_kept_mode(fd: int, dest: Path, keep: os.stat_result) -> dict[str, object] | None:
+    """Give the staged file the kept group and mode; return event fields when it stays 0600."""
+    if not stat.S_IMODE(keep.st_mode) & stat.S_IRGRP:
+        return None
+    if _has_posix_acl(dest):
+        return {"gid": keep.st_gid, "reason": "acl"}
+    try:
+        os.fchown(fd, -1, keep.st_gid)
+    except OSError as exc:
+        return {"gid": keep.st_gid, "reason": "chown", "errno": exc.errno}
+    os.fchmod(fd, _KEPT_GROUP_MODE)
+    return None
 
 
 def check_value(key: str, value: str) -> None:
@@ -117,7 +142,8 @@ def _line_key(line: str) -> str | None:
 def set_vars(path: Path | str, updates: Mapping[str, str | None]) -> None:
     """Set (or, for a ``None`` value, remove) keys in an env file, atomically.
 
-    A new file is 0600. An existing file keeps its group and its mode, capped at 0640.
+    A new file is 0600. An existing file that grants its group read stays readable by that
+    group at 0640; any other existing file is 0600.
 
     Other lines, comments and blank lines are kept as they are. An existing
     definition is replaced in place; a later duplicate of it is dropped. A key the

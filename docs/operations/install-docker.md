@@ -25,7 +25,7 @@ If you want to run findajob on a Mac or Windows machine, host it inside a **Linu
 
 ## Configuration and secrets
 
-See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env`. A file the app creates is mode 0600. When the app saves a key into an existing file, it keeps that file's group and mode, capped at 0640, so a file you made group-readable for Docker Compose (for example `chmod 640` with a group the Compose user is in) stays readable to it. If the app user is not in that group, the save leaves the file at 0600 and logs `env_file_group_not_kept`.
+See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env`. A file the app creates is mode 0600. If Docker Compose runs as a different host user than the container's `PUID`, let it read the file through the container's group: keep the file owned by `PUID`, give it group `PGID`, run `chmod 640`, and add the Compose user to that group on the host. An in-app key save keeps group read and that group, so Compose can still read the file; a wider mode such as 0644 is narrowed to 0640. The app runs with `PGID` as its only group, so a different group cannot be kept: the save then leaves the file at 0600 and logs `env_file_group_not_kept`, as it does when the file carries a POSIX ACL. A file owned by another user becomes owned by `PUID` after a save.
 
 ## 1. Create the stack directory
 
