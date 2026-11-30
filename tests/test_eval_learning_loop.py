@@ -6,12 +6,23 @@ Every scorer here is a fake. Nothing calls ``score_job`` or ``complete()``.
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
+import runpy
 import sqlite3
+import subprocess
+import sys
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+import findajob.llm.openrouter
+import findajob.openrouter_models
+import findajob.paths
+import findajob.scoring
+from findajob import config_loader, location_gate
 from findajob.evals import learning_loop as ll
 from findajob.evals import made_up_data as m
 from findajob.llm.openrouter import CompletionResult
@@ -347,3 +358,405 @@ def test_scores_do_not_depend_on_worker_count(data: m.MadeUpData) -> None:
         for w in (1, 4)
     ]
     assert runs[0] == runs[1]
+
+
+# ------------------------------------------------------------- cost estimate
+
+
+def _estimate(**over) -> ll.Estimate:
+    base = dict(
+        calls=3040,
+        passes=2,
+        jobs=1520,
+        input_tokens=5_200_000,
+        output_tokens=1_216_000,
+        usd=12.3456,
+        model="openrouter:vendor/model",
+        price_source="the rates given with --rates",
+    )
+    base.update(over)
+    return ll.Estimate(**base)
+
+
+def test_estimate_text_exact() -> None:
+    e2 = _estimate()
+    e3 = _estimate(calls=4560, passes=3, input_tokens=7_000_000, output_tokens=1_824_000, usd=17.5)
+    assert ll.estimate_text(e2, e3).splitlines() == [
+        "Estimate only, not a quote: 3,040 calls to openrouter:vendor/model (2 passes over 1,520 made-up jobs), "
+        "about 5,200,000 input and 1,216,000 output tokens, about $12.35 at the rates given with --rates. "
+        "Output is assumed at 400 tokens a call, and prompt caching is not counted. Nothing has been called.",
+        "With the extra no-history pass (--repeat-arm1): 4,560 calls, about $17.50.",
+        "To run it, add --run --max-usd <dollars>.",
+    ]
+
+
+def test_estimate_text_without_a_price() -> None:
+    e2 = _estimate(usd=None, price_source="OpenRouter's price list on 2026-11-30")
+    e3 = _estimate(calls=4560, passes=3, usd=None)
+    lines = ll.estimate_text(e2, e3).splitlines()
+    assert lines[0] == (
+        "Estimate only, not a quote: 3,040 calls to openrouter:vendor/model (2 passes over 1,520 made-up jobs), "
+        "about 5,200,000 input and 1,216,000 output tokens, no price is available for this model. "
+        "Output is assumed at 400 tokens a call, and prompt caching is not counted. Nothing has been called."
+    )
+    assert (
+        lines[1] == "With the extra no-history pass (--repeat-arm1): 4,560 calls, no price is available for this model."
+    )
+    assert lines[2] == "To run it, add --run --max-usd <dollars>."
+
+
+def test_estimate_counts_the_pieces_of_one_call(data: m.MadeUpData) -> None:
+    jobs = _jobs(data, 3)
+    est = ll.estimate(
+        jobs,
+        profile_text="P" * 100,
+        hint="H" * 40,
+        role_text="R" * 50,
+        passes=3,
+        model="openrouter:vendor/model",
+        prices=(1.0, 2.0),
+        price_source="the rates given with --rates",
+    )
+    assert est.calls == 9 and est.passes == 3 and est.jobs == 3
+    assert est.output_tokens == 9 * ll.ASSUMED_OUTPUT_TOKENS
+    plain = est.input_tokens
+    hinted = ll.estimate(
+        jobs,
+        profile_text="P" * 100,
+        hint="H" * 4000,
+        role_text="R" * 50,
+        passes=3,
+        model="openrouter:vendor/model",
+        prices=(1.0, 2.0),
+        price_source="x",
+    )
+    # exactly one of the three passes carries the hint: 3 jobs, 3,960 more characters each
+    assert hinted.input_tokens - plain == 3 * (4000 - 40) // ll.CHARS_PER_TOKEN
+    assert est.usd == pytest.approx(est.input_tokens * 1.0 / 1e6 + est.output_tokens * 2.0 / 1e6)
+    assert (
+        ll.estimate(
+            jobs, profile_text="", hint="", role_text="", passes=2, model="x", prices=None, price_source="x"
+        ).usd
+        is None
+    )
+
+
+# ------------------------------------------------------------------ the command
+
+
+@pytest.fixture
+def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A base dir that satisfies the guard: findajob is 'pointed at' it."""
+    base = tmp_path / "scratch"
+    monkeypatch.setattr(findajob.paths, "BASE", str(base))
+    monkeypatch.setattr(findajob.scoring, "DB_PATH", f"{base}/data/pipeline.db")
+    # The suite points the config readers at its own fixtures. Point them at the scratch base, as the shim does.
+    config = base / "config"
+    monkeypatch.setattr(config_loader, "_RULES_PATH", config / "prefilter_rules.yaml")
+    monkeypatch.setattr(config_loader, "_IN_DOMAIN_PATH", config / "in_domain_patterns.yaml")
+    monkeypatch.setattr(config_loader, "_TARGET_COMPANIES_PATH", config / "target_companies.md")
+    monkeypatch.setattr(config_loader, "_EXCLUDED_EMPLOYERS_PATH", config / "excluded_employers.yaml")
+    monkeypatch.setattr(config_loader, "_SPEND_CEILING_PATH", config / "spend_ceiling.txt")
+    monkeypatch.setattr(location_gate, "_TARGET_LOCATIONS_PATH", config / "target_locations.txt")
+    config_loader._reset_cache()
+    return base
+
+
+def _no_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*a, **k):
+        raise AssertionError("a model call was attempted")
+
+    monkeypatch.setattr(findajob.scoring, "complete", boom)
+    monkeypatch.setattr(findajob.llm.openrouter, "complete", boom)
+    monkeypatch.setattr(ll, "score_job", boom)
+
+
+def _snapshot(root: Path) -> dict[str, int]:
+    return (
+        {p.relative_to(root).as_posix(): p.stat().st_mtime_ns for p in sorted(root.rglob("*"))} if root.exists() else {}
+    )
+
+
+def _model_list(model_id: str) -> dict:
+    info = findajob.openrouter_models.ModelInfo(
+        id=model_id,
+        name="Vendor: Model",
+        input_per_mtok=3.0,
+        output_per_mtok=15.0,
+        context_length=None,
+        max_completion_tokens=None,
+        has_web_search=False,
+        web_search_price_per_request=None,
+    )
+    return {model_id: info}
+
+
+def test_estimate_calls_nothing(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    from findajob.llm import model_resolver
+
+    _no_calls(monkeypatch)
+    api_id = model_resolver.resolve("job_scorer", roles_dir=REPO_ROOT / "config" / "roles").api_id
+    monkeypatch.setattr(findajob.openrouter_models, "fetch_models", lambda **k: _model_list(api_id))
+    assert ll.main([], base_dir=scratch) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 3
+    assert lines[0].startswith("Estimate only, not a quote: 3,040 calls to openrouter:")
+    assert "(2 passes over 1,520 made-up jobs)" in lines[0]
+    assert "OpenRouter's price list on " in lines[0]
+    assert lines[1].startswith("With the extra no-history pass (--repeat-arm1): 4,560 calls, about $")
+    assert lines[2] == "To run it, add --run --max-usd <dollars>."
+    assert not scratch.exists()
+
+
+def test_estimate_with_rates_never_fetches_the_list(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+
+    def boom(**k):
+        raise AssertionError("the price list was fetched")
+
+    monkeypatch.setattr(findajob.openrouter_models, "fetch_models", boom)
+    assert ll.main(["--rates", "0.30", "0.45"], base_dir=scratch) == 0
+    assert "at the rates given with --rates." in capsys.readouterr().out
+
+
+def test_estimate_without_a_price_still_exits_0(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(findajob.openrouter_models, "fetch_models", lambda **k: None)
+    assert ll.main([], base_dir=scratch) == 0
+    assert "no price is available for this model." in capsys.readouterr().out.splitlines()[0]
+
+
+def test_keep_scratch_keeps_it_and_names_it(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    assert ll.main(["--rates", "1", "2", "--keep-scratch"], base_dir=scratch) == 0
+    assert (scratch / "config" / "roles" / "job_scorer.md").is_file()
+    assert str(scratch) in capsys.readouterr().out
+
+
+def test_run_needs_max_usd(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert ll.main(["--run", "--rates", "1", "2"], base_dir=scratch) == 2
+
+
+def test_flag_combinations_are_refused(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    assert ll.main(["--sample-families", "2", "--rates", "1", "2"], base_dir=scratch) == 2
+    assert ll.main(["--jobs-per-family", "2"], base_dir=scratch) == 2
+
+
+def test_run_refuses_without_key(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    for value in (None, "  "):
+        if value is None:
+            monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        else:
+            monkeypatch.setenv("OPENROUTER_API_KEY", value)
+        assert ll.main(["--run", "--max-usd", "1", "--rates", "1", "2"], base_dir=scratch) == 3
+
+
+def test_run_refuses_without_a_price(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(findajob.openrouter_models, "fetch_models", lambda **k: None)
+    assert ll.main(["--run", "--max-usd", "1"], base_dir=scratch) == 3
+
+
+def test_run_refuses_empty_hint(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(ll, "hint_block", lambda conn: "")
+    assert ll.main(["--run", "--max-usd", "1", "--rates", "1", "2"], base_dir=scratch) == 3
+
+
+def test_run_refuses_a_prefilter_hit(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(ll, "prefilter_score", lambda *a, **k: ({"relevance_score": 1}, "title"))
+    assert ll.main(["--run", "--max-usd", "1", "--rates", "1", "2"], base_dir=scratch) == 3
+    assert "prefilter" in capsys.readouterr().err
+
+
+def test_missing_data_folder_exits_3(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    assert ll.main(["--rates", "1", "2"], base_dir=scratch, data_dir=tmp_path / "nope") == 3
+    assert "findajob checkout" in capsys.readouterr().err
+
+
+def test_main_refuses_when_base_is_not_scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    target = tmp_path / "x"
+    before = sorted(tmp_path.rglob("*"))
+    assert ll.main([], base_dir=target) == 2
+    assert (
+        "eval_learning_loop: findajob is not pointed at the scratch folder; "
+        "run it through scripts/eval_learning_loop.py" in capsys.readouterr().err
+    )
+    assert sorted(tmp_path.rglob("*")) == before and not target.exists()
+
+
+def test_guard_refuses_the_image_root_and_a_foreign_db(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(findajob.scoring, "DB_PATH", "/somewhere/else/data/pipeline.db")
+    assert ll.main([], base_dir=scratch) == 2
+    assert not scratch.exists()
+    image_root = Path(findajob.paths.IMAGE_ROOT)
+    monkeypatch.setattr(findajob.paths, "BASE", str(image_root))
+    monkeypatch.setattr(findajob.scoring, "DB_PATH", f"{image_root}/data/pipeline.db")
+    before = _snapshot(image_root / "evals")
+    assert ll.main([], base_dir=image_root) == 2
+    assert _snapshot(image_root / "evals") == before
+
+
+def test_sample_run_never_writes_tracked_files(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    results_dir = DATA_DIR / "results"
+    watched = [results_dir, REPO_ROOT / "docs"]
+    before = [_snapshot(w) for w in watched]
+    code = ll.main(
+        ["--run", "--max-usd", "1", "--sample-families", "2", "--repeat-arm1", "--rates", "0.30", "0.45"],
+        base_dir=scratch,
+    )
+    assert code == 0
+    assert [_snapshot(w) for w in watched] == before
+    results = json.loads((scratch / "results.json").read_text())
+    assert len(results["jobs"]) == 16
+    assert results["complete"] is False and results["repeat_arm1"] is True
+    for row in results["jobs"]:
+        assert row["arm1"] == 7 and row["arm2"] == 7 and row["arm1_repeat"] == 7
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("Probe: 48 calls, $0.0480 reported by the provider ($0.00100 a call).")
+    assert out[1] == "Scored twice with no history, 0 of 16 jobs landed on the other side of 7."
+    assert out[2] == f"0 calls gave no score. Results: {scratch / 'results.json'}"
+    assert scratch.exists()
+
+
+def test_sample_takes_families_evenly_across_segments(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert (
+        ll.main(
+            ["--run", "--max-usd", "1", "--sample-families", "10", "--jobs-per-family", "2", "--rates", "1", "2"],
+            base_dir=scratch,
+        )
+        == 0
+    )
+    rows = json.loads((scratch / "results.json").read_text())["jobs"]
+    assert len(rows) == 20
+    assert {r["split"] for r in rows} == {"test"}
+    assert len({r["family"] for r in rows}) == 10
+    assert len({r["segment"] for r in rows}) == 10
+
+
+def test_full_fake_run_writes_results(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    results_dir = tmp_path / "results"
+    argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45"]
+    assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 0
+    today = datetime.now(UTC).date().isoformat()
+    path = results_dir / f"{today}.json"
+    results = json.loads(path.read_text())
+    assert results["complete"] is True and results["repeat_arm1"] is False and results["replayed"] is False
+    assert results["schema"] == 1 and results["run_date"] == results["llm_run_date"] == today
+    assert len(results["jobs"]) == 1520
+    assert [r["id"] for r in results["jobs"]] == sorted(r["id"] for r in results["jobs"])
+    assert results["calls"] == 3040 and results["failures"] == 0
+    assert results["actual_usd"] == pytest.approx(3.04)
+    assert results["loop_version"] == "outcome-v1" and results["loop_params"]["theta"] == 0.6
+    assert results["models"] == ["openrouter:fake/model"]
+    for key in ("role_sha256", "schema_sha256", "data_sha256", "app_version", "corpus_size", "estimate_usd"):
+        assert results[key] not in (None, "")
+    assert all(r["arm1_repeat"] is None for r in results["jobs"])
+    assert all(r["arm1"] == 7 and r["arm2"] == 7 and r["arm3"] is not None for r in results["jobs"])
+    assert path.read_text() == json.dumps(results, sort_keys=True, indent=1) + "\n"
+    assert not scratch.exists()
+    capsys.readouterr()
+    assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 2
+    assert path.read_text() == json.dumps(results, sort_keys=True, indent=1) + "\n"
+
+
+def test_cap_stop_exits_4(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    results_dir = tmp_path / "results"
+    code = ll.main(
+        ["--run", "--max-usd", "0.00001", "--rates", "0.30", "0.45"], base_dir=scratch, results_dir=results_dir
+    )
+    assert code == 4
+    assert not results_dir.exists()
+    assert scratch.exists()
+    partial = json.loads((scratch / "results.json").read_text())
+    assert partial["complete"] is False
+    assert str(scratch / "results.json") in capsys.readouterr().out
+
+
+def test_a_stopped_pass_reports_jobs_never_submitted(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    # Room for a handful of calls: the estimate for one call is about $0.0012 at these rates.
+    code = ll.main(
+        ["--run", "--max-usd", "0.01", "--rates", "0.30", "0.45", "--workers", "1"],
+        base_dir=scratch,
+        results_dir=tmp_path / "results",
+    )
+    assert code == 4
+    out = capsys.readouterr().out
+    assert "never submitted" in out
+    partial = json.loads((scratch / "results.json").read_text())
+    ran = [r for r in partial["jobs"] if r["arm1"] is not None]
+    assert 0 < len(ran) < 1520
+    assert partial["failures"] == 0
+
+
+# ------------------------------------------------------------------------ shim
+
+
+def test_shim_points_findajob_at_scratch(tmp_path: Path) -> None:
+    env = {k: v for k, v in os.environ.items() if k not in ("OPENROUTER_API_KEY", "JSP_BASE")}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "eval_learning_loop.py"),
+            "--rates",
+            "0.30",
+            "0.45",
+            "--keep-scratch",
+        ],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith("Estimate only, not a quote:")
+    kept = [line for line in proc.stdout.splitlines() if "findajob-eval-" in line]
+    assert len(kept) == 1
+    scratch_path = Path(kept[0].split(": ", 1)[1].strip())
+    try:
+        assert scratch_path.is_dir()
+        assert not scratch_path.resolve().is_relative_to(REPO_ROOT)
+        assert (scratch_path / "config" / "roles" / "job_scorer.md").is_file()
+        assert (scratch_path / "data" / "pipeline.db").is_file()
+    finally:
+        import shutil
+
+        assert scratch_path.name.startswith("findajob-eval-")
+        shutil.rmtree(scratch_path)
+
+
+def test_shim_refuses_if_findajob_already_imported(capsys) -> None:
+    import findajob  # noqa: F401
+
+    ns = runpy.run_path(str(REPO_ROOT / "scripts" / "eval_learning_loop.py"))
+    assert ns["main"]() == 2
+    assert "before JSP_BASE was set" in capsys.readouterr().err

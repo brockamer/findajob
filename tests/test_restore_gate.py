@@ -639,6 +639,7 @@ _NOT_WRAPPED = {
     "backfill_scored_by.py": "manual one-off",
     "cleanup_reject_reasons.py": "manual one-off",
     "rename_folders.py": "manual one-off",
+    "eval_learning_loop.py": "manual command; made-up data in its own scratch folder",
 }
 
 
