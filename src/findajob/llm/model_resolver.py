@@ -50,6 +50,26 @@ from findajob.audit import log_event
 
 OVERRIDES_FILENAME = "model_overrides.yaml"
 PRICING_FILENAME = "model_pricing.yaml"
+FREE_MODELS_FILENAME = "free_models.yaml"  # shipped with the image: the vetted free ids (#1355)
+FREE_MODE_FILENAME = "free_mode.yaml"  # the operator's free-mode flag; never shipped, never in the image
+
+# Roles free mode must answer for: each is in ``free_models:`` (it has a vetted
+# free id) or in ``paid_only:`` (it does not, and free mode refuses to launch it).
+FREE_MODE_REQUIRED_ROLES: frozenset[str] = frozenset(
+    {
+        "job_scorer",
+        "company_researcher",
+        "fit_analyst",
+        "briefing_writer",
+        "resume_tailor",
+        "resume_change_reviewer",
+        "cover_letter_writer",
+        "recruiter_critic",
+        "outreach_drafter",
+        "onboarding_interviewer",
+        "voice_processor",
+    }
+)
 
 _OPENROUTER_PREFIX = "openrouter:"
 _ID_RE = re.compile(r"([a-z0-9-]+)/([a-z0-9._-]+)")
@@ -388,6 +408,152 @@ def resolve(role: str, *, config_dir: Path | None = None, roles_dir: Path | None
         if chosen is not None:
             return ResolvedModel(role=role, api_id=chosen, source="override")
     return ResolvedModel(role=role, api_id=_strip_prefix(raw), source="default")
+
+
+# ── the shipped list of free models (#1355) ──────────────────────────────
+
+
+def free_models_path(config_dir: Path | None = None) -> Path:
+    return (config_dir if config_dir is not None else default_config_dir()) / FREE_MODELS_FILENAME
+
+
+def _read_free_file(cfg: Path) -> tuple[dict[object, object], Path, int]:
+    """The free-models file as a mapping, plus its path and mtime. Never raises.
+
+    A missing, unreadable, non-UTF-8, non-YAML or non-mapping file reads as an
+    empty mapping and emits one ``free_models_unreadable`` event per file
+    version. An empty file is not unreadable.
+    """
+    path = free_models_path(cfg)
+    mtime_ns = 0
+    try:
+        mtime_ns = path.stat().st_mtime_ns
+        text = path.read_text(encoding="utf-8")
+        data = yaml.safe_load(text)
+    except FileNotFoundError:
+        _report_once("free_models_unreadable", path, 0, error="missing")
+        return {}, path, 0
+    except yaml.YAMLError:
+        _report_once("free_models_unreadable", path, mtime_ns, error="yaml")
+        return {}, path, mtime_ns
+    except Exception as exc:  # noqa: BLE001 - OSError, UnicodeDecodeError, and PyYAML's ValueError/RecursionError
+        _report_once("free_models_unreadable", path, mtime_ns, error=type(exc).__name__)
+        return {}, path, mtime_ns
+    if data is None:
+        return {}, path, mtime_ns
+    if not isinstance(data, dict):
+        _report_once("free_models_unreadable", path, mtime_ns, error="not_a_mapping")
+        return {}, path, mtime_ns
+    return data, path, mtime_ns
+
+
+def _free_section(cfg: Path, key: str, kind: type) -> tuple[object, Path, int]:
+    """The ``key`` section if it is a ``kind`` (dict or list), else an empty one (and an event)."""
+    data, path, mtime_ns = _read_free_file(cfg)
+    section = data.get(key)
+    if section is None:
+        return kind(), path, mtime_ns
+    if not isinstance(section, kind):
+        _report_once("free_models_unreadable", path, mtime_ns, key, error=f"{key}_not_a_{kind.__name__}")
+        return kind(), path, mtime_ns
+    return section, path, mtime_ns
+
+
+def _refuse(path: Path, mtime_ns: int, section: str, role: str, reason: str | None, value: object = "") -> None:
+    _report_once(
+        "free_model_refused",
+        path,
+        mtime_ns,
+        f"{section}:{role}",
+        section=section,
+        role=role,
+        reason=reason,
+        value=str(value)[:_VALUE_PREVIEW],
+    )
+
+
+def _free_id_reason(value: object) -> str | None:
+    """Why ``value`` is not a concrete ``vendor/model:free`` id, or ``None`` when it is."""
+    if not isinstance(value, str):
+        return "shape"
+    reason = reject_reason(value)
+    if reason is not None:
+        return reason
+    parsed = parse_model_id(value)
+    return None if parsed is not None and parsed.free else "not_free"
+
+
+def _load_free_map(cfg: Path, key: str) -> tuple[dict[str, str], Path, int]:
+    """Valid ``role -> concrete :free id`` entries of one section; refusals are reported."""
+    section, path, mtime_ns = _free_section(cfg, key, dict)
+    assert isinstance(section, dict)
+    choosable = set(choosable_roles(config_dir=cfg))
+    good: dict[str, str] = {}
+    for raw_role, value in section.items():
+        role = str(raw_role)
+        reason = "not_choosable" if role not in choosable else _free_id_reason(value)
+        if reason is not None:
+            _refuse(path, mtime_ns, key, role, reason, value)
+            continue
+        good[role] = str(value)
+    return good, path, mtime_ns
+
+
+def _load_role_list(cfg: Path, key: str, allowed: set[str], reason: str) -> frozenset[str]:
+    section, path, mtime_ns = _free_section(cfg, key, list)
+    assert isinstance(section, list)
+    good: set[str] = set()
+    for item in section:
+        role = str(item)
+        if role not in allowed:
+            _refuse(path, mtime_ns, key, role, reason)
+            continue
+        good.add(role)
+    return frozenset(good)
+
+
+def load_free_models(*, config_dir: Path | None = None) -> dict[str, str]:
+    """The vetted ``{role: vendor/model:free}`` map. Never raises; a refused entry is skipped.
+
+    Refused (one ``free_model_refused`` event per file version): a role that is
+    not choosable, a router or alias id, a variant other than ``:free``, a
+    non-free id, anything not shaped like an id.
+    """
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    return _load_free_map(cfg, "free_models")[0]
+
+
+def load_free_fallbacks(*, config_dir: Path | None = None) -> dict[str, str]:
+    """The second ``:free`` id per role, ``{role: id}``. Same id rules as :func:`load_free_models`.
+
+    A fallback for a role that has no entry in ``free_models:``
+    (``fallback_not_free_role``), or equal to that role's primary
+    (``fallback_same_as_primary``), is refused.
+    """
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    primaries = _load_free_map(cfg, "free_models")[0]
+    candidates, path, mtime_ns = _load_free_map(cfg, "fallbacks")
+    good: dict[str, str] = {}
+    for role, value in candidates.items():
+        if role not in primaries:
+            _refuse(path, mtime_ns, "fallbacks", role, "fallback_not_free_role", value)
+        elif value == primaries[role]:
+            _refuse(path, mtime_ns, "fallbacks", role, "fallback_same_as_primary", value)
+        else:
+            good[role] = value
+    return good
+
+
+def load_paid_only(*, config_dir: Path | None = None) -> frozenset[str]:
+    """Roles free mode has no usable free id for (the D6 launch refusal). Unknown roles are refused."""
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    return _load_role_list(cfg, "paid_only", set(choosable_roles(config_dir=cfg)), "not_choosable")
+
+
+def load_reasoning_off(*, config_dir: Path | None = None) -> frozenset[str]:
+    """Roles whose free call sends reasoning off. Each must have an entry in ``free_models:``."""
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    return _load_role_list(cfg, "reasoning_off", set(_load_free_map(cfg, "free_models")[0]), "reasoning_off_not_free")
 
 
 @dataclass(frozen=True)

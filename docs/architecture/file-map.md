@@ -115,6 +115,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/config/roles/podcast_formats/        # one .md per podcast format (brief, critical_analysis, deep_dive, deep_dive_long, qa_drill); read by interview/podcast_formats.py (#1169)
 <repo>/config/roles/user_prompts/           # company_discoverer.md — the discoverer's user-prompt template; must keep {role_headline} and {profile} (#1169)
 <repo>/config/model_pricing.yaml            # direct_models: model id, name and per-million-token rates of the models called outside OpenRouter (podcast_tts); shipped config, re-seeded on every start and after a restore (#1169)
+<repo>/config/free_models.yaml             # free mode's vetted ids (#1355): free_models (role -> vendor/model:free), paid_only (required roles with no free id), fallbacks (second free id), reasoning_off (roles whose free call turns reasoning off); loaded by model_resolver.load_free_models/load_paid_only/load_free_fallbacks/load_reasoning_off; shipped config, re-seeded on every start; the flag file config/free_mode.yaml is gitignored and never in the image
 <repo>/config/model_overrides.yaml           # the operator's per-role model choices, written by /settings/models/ (gitignored, not in the image; absent until the first save)
 <repo>/config/scoring_schema.json           # JSON schema for LLM scorer output validation
 <repo>/config/rapidapi_feeds.yaml            # operator-curated feed table (gitignored; see rapidapi_feeds.yaml.example)

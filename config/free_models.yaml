@@ -1,0 +1,24 @@
+# Vetted free models for free mode (#1355). Shipped with the image and re-copied on start.
+# verified against /api/v1/models on 2026-11-30
+# Each value must be a concrete vendor/model:free id. Router ids and aliases are refused.
+#
+# free_models: role -> the free model that role calls while free mode is on.
+# paid_only: required roles with no usable free model. Free mode refuses to start these.
+# fallbacks: role -> a second free model, tried when the role's first free model is unavailable.
+# reasoning_off: roles in free_models whose free call is sent with reasoning turned off.
+free_models:
+  job_scorer: baidu/ernie-5.5-flash-preview:free
+  resume_tailor: baidu/ernie-5.5-flash-preview:free
+  briefing_writer: baidu/ernie-5.5-flash-preview:free
+  fit_analyst: baidu/ernie-5.5-flash-preview:free
+  resume_change_reviewer: baidu/ernie-5.5-flash-preview:free
+  recruiter_critic: baidu/ernie-5.5-flash-preview:free
+  onboarding_interviewer: baidu/ernie-5.5-flash-preview:free
+  voice_processor: baidu/ernie-5.5-flash-preview:free
+
+paid_only: [company_researcher, outreach_drafter, cover_letter_writer]
+
+fallbacks:
+  job_scorer: nvidia/nemotron-3-ultra-550b-a55b:free
+
+reasoning_off: [resume_change_reviewer, recruiter_critic]
