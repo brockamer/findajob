@@ -166,7 +166,7 @@ Sort is sticky with filters — changing the sort column preserves all active fi
 | **Likelihood** (`interview_likelihood`, 1–10) | If you applied, how likely is an interview? |
 | **Fit** (`fit_score`, 0–100) | How well the role maps to what's on your resume. The average of the fit-analysis dimensions in the briefing, so it stays empty until Phase A has run |
 | **Prob** (`probability_score`, 0–100) | How likely you are to get through the whole process: the average of the briefing's resume-screen, interview and offer estimates, empty until Phase A has run |
-| **History** | Your earlier applications at the same company, such as "2 pending · 1 not selected", or a dash when there are none. Pending means Applied, Interviewing or Offer; the job in the row and any job you rejected yourself are left out. Click the count to list each application with its stage. A green mark means that company has made you an offer; a yellow mark means it turned you down in the last 90 days. Two names that start with the same word count as one company (a company and its subsidiary). Not sortable or filterable |
+| **History** | Your earlier applications at the same company, such as "2 pending · 1 not selected", or a dash when there are none. Pending means Applied, Interviewing or Offer; the job in the row and any job you rejected yourself are left out. Click the count to list each application with its stage. The count is highlighted green when another of your jobs there is at Offer, or yellow when the company turned you down in the last 90 days. Two names that start with the same word count as one company (a company and its subsidiary). Not sortable or filterable |
 | **Contacts** | The people in your LinkedIn connections list who work at this company, as "name (title)" |
 | **Comp** | Published compensation range (empty if the posting doesn't list one). Hidden by default; open **Columns ▾** to show it |
 | **Remote** | Onsite / hybrid / remote / unclear |
@@ -192,7 +192,7 @@ It counts the jobs you applied to that have an answer: an interview, an offer, a
 - **Not so far** — your lower-scored jobs have led to more interviews.
 - **Not enough answers yet** — there isn't enough to say.
 
-Under **Details**, one line per score range (6 or lower, 7, 8, and 9–10) gives the jobs with an answer, and the interviews and offers among them, with percentages. An offer also counts as an interview. A range with fewer than five answered jobs reads "Not enough decided jobs yet". A last line says how many applications are still waiting to hear back.
+Under **Details**, one line per score range (6 or lower, 7, 8, and 9–10) gives the jobs with an answer, and the interviews and offers among them, with percentages. An offer also counts as an interview. A range with fewer than five answered jobs reads "Not enough decided jobs yet". When any are waiting, a last line says how many applications are still waiting to hear back.
 
 **When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two score ranges with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
 
@@ -236,7 +236,7 @@ A reason you remove from the taxonomy doesn't break older rejections that used i
 
 ## What happens when you Flag for Prep
 
-Prep is the heaviest AI step: it researches the company, writes a tailored resume and cover letter, and drafts the outreach messages, each with an AI model chosen for that step. You pick the model for each step at **Settings → Models** (`/settings/models/`), where every step shows what a use costs, and a change applies to the next prep. For what prep adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
+Prep is the heaviest AI step: it researches the company, writes a tailored resume and cover letter, and drafts the outreach messages, each with an AI model chosen for that step. You pick the model for each step at **Settings → Models** (`/settings/models/`), where each step shows an estimated cost per use when one is available, and a change applies to the next prep. For what prep adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
 
 Prep runs in two phases in the background. **Flag for Prep** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's materials page, then click **Continue prep** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or reject the job. **Regenerate** and **Flag for Prep** on the Waitlist tab run both phases in one go. If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your dashboard, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
 
@@ -285,7 +285,7 @@ A filter row sits under each column header: substring inputs for Title, Company,
 |---|---|
 | **Interviewing** | Got a reply, scheduled something. Row turns purple. findajob also generates interview-prep materials in your folder for that job. |
 | **Offer** | Got the offer. Row turns gold. |
-| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`) — a company's no is not a reject reason, so it doesn't teach the scorer to score similar jobs lower. It counts only in the trial described under *The Materials viewer*. |
+| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`). The reason you record there doesn't feed the scorer the way your own rejections do, so it doesn't teach it to score similar jobs lower. |
 | **Withdrew** | You pulled out. |
 
 ### Row color coding (silent = likely ghosted)
@@ -315,7 +315,7 @@ Waitlisted jobs are jobs you didn't want to reject — maybe the role is good bu
 
 The tab has the same per-column filter row: substring inputs for Title, Company, and Location; min/max range inputs for Rel, Likelihood, Fit, and Prob; a popover (▾) for Remote and Date. Active-filter chips and the 🔗 Copy link button work the same way as on the Dashboard.
 
-Two columns tell you whether the company is already in play. **History** works as it does on the Dashboard. **Blocking app** names another job at the same company that is already moving, written as "Title (stage)", for example "Operations Lead (applied)". It looks at your jobs at Applied, Interviewing or Offer, and at jobs with materials drafted or prep running, and shows the most recently changed one. It is empty when there is none, and it can't be sorted or filtered.
+Two columns tell you whether the company is already in play. **History** works as it does on the Dashboard. **Blocking app** names another job at a company with exactly the same name that is already moving, written as "Title (stage)", for example "Project Lead (applied)". The stage shows as findajob's internal stage name, such as `interview` or `materials_drafted`. It looks at your jobs at Applied, Interviewing or Offer, and at jobs with materials drafted or prep running, and shows the most recently changed one. It is empty when there is none, and it can't be sorted or filtered.
 
 **Waitlist is not rejection.** Your waitlisted jobs never feed back into the scorer's training.
 
@@ -401,12 +401,12 @@ Each folder renders its Markdown files inline and offers `.docx` downloads. The 
 
 **Briefing gate:** a job waiting at Briefing ready (Phase A done) shows a banner at the top of its folder with two choices. **Continue prep** runs Phase B. **Reject…** asks for a reason, then removes the job the same way the Dashboard reject does, so the scorer still learns from it. A job the decision window returned to the Dashboard with its briefing kept shows the same banner.
 
-**Similar to jobs you turned down:** under a job's header, a line such as "Similar to 3 jobs you turned down." can appear. It means findajob found this job resembles jobs you rejected. Click **Why?** to see up to three of them, by title and company; the list names only jobs you turned down. Interviews, offers and company rejections count the other way:
+**Similar to jobs you turned down:** under a job's header, a line such as "Similar to 3 jobs you turned down." can appear. It means findajob found this job resembles jobs you rejected, or comes from a company you rejected. Click **Why?** to see up to three of them, by title and company; the list names only jobs you turned down. Interviews and offers count the other way:
 
 - An interview or an offer on a similar job counts in this job's favour, an offer more than an interview, so a job that resembles both rejected jobs and jobs that led to interviews is less likely to carry the line.
-- A company's no after an interview also counts in the job's favour. A company's no before any interview changes nothing.
+- A company's no after an interview still counts in the job's favour, a little less than an interview without one. A company's no before any interview changes nothing.
 
-This is still a trial. It changes no score and moves no job; the line is only a note. The weekly feedback message may also name a different reason because of these outcomes.
+This is still a trial. It changes no score and moves no job; the line is only a note. The weekly feedback message says how many new jobs the trial would have ranked lower, and for which reason; these outcomes can change both.
 
 **Interview prep:** when you mark a job as Interviewing, findajob generates an interview-prep document in the folder — company background, likely question themes, and talking-point prompts tailored to the role. If a recruiter sends updated panel details or you want a fresh pass, click **Re-run interview prep** on the materials page to regenerate it. The button appears whenever the job is at the Interviewing stage.
 
