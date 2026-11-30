@@ -173,7 +173,7 @@ The spec did not settle these. Each is pinned by the named test.
 - **D11. One made-up candidate.**
   - A registered nurse moving into nurse leadership or clinical education.
   - The corpus covers six fields: nursing 65%, allied health 10%, and education, skilled trades, data and analytics, and nonprofit programs 25% together.
-  - All field vocabulary lives in `templates.yaml` and the fixture profile; the Python code carries none.
+  - All field vocabulary lives in `templates.yaml` and the fixture profile; the Python code carries none. The one-phrase candidate line is the `candidate:` key in `templates.yaml`; `load_data` reads it and the results file carries it, so the page quotes it from there. The generator ignores the key, so it does not move the data hash.
   - Pinned by `test_no_family_title_in_code`.
 - **D12. Fixed `now`.** The history's `now` is `2026-11-01T00:00:00+00:00`, stored in `history.json`. Arm 3 and the derived arm never read the wall clock. Pinned by `test_code_arm_uses_history_now`.
 - **D13. Page lifecycle.**
@@ -664,7 +664,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - [ ] `test_every_outcome_has_an_advance`: for each outcome record, an advance with the same `job_id` exists. Each `after_interview=True` rejection's job also has an interview record.
   - [ ] `test_scopes_are_the_shipped_defaults`.
   - [ ] `test_target_titles`: `is_target_title` is true for every `target`-segment job and false for every other job. `EvalJob.target` matches.
-  - [ ] `test_code_arm_reaches_the_pattern_jobs`. No LLM: `shadow_adjustment(title, company, base_score=8, history=history_for_loop(data), exclude_job_id=id)` over all jobs gives:
+  - [ ] `test_code_arm_reaches_the_pattern_jobs`. No LLM: `shadow_adjustment(title, company, base_score=base, history=history_for_loop(data), exclude_job_id=id)` over all jobs, at bases 8 and 7, gives:
     - `role_pattern`: a nonzero delta for at least 55% of jobs, and delta −2 for at least 35%;
     - `company_pattern`: delta −2 for at least 95%;
     - `target`: delta 0 for every job at base 7 and at base 8;
@@ -869,7 +869,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   _Last run: {run_date}._
   [replay only] _The AI scores are from {llm_run_date}; the learning trial was recomputed on {run_date} without new AI calls._
 
-  findajob learns from the jobs you turn down and from what happened with the ones you applied to. This page checks whether that makes its scores better. It uses only made-up jobs, a made-up candidate and a made-up history: no real person's search, and no data from any findajob instance. There is one made-up candidate, a nurse moving into nurse leadership or clinical education. So this page shows whether the learning can help when a pattern is there, not that it helps every user.
+  findajob learns from the jobs you turn down and from what happened with the ones you applied to. This page checks whether that makes its scores better. It uses only made-up jobs, a made-up candidate and a made-up history: no real person's search, and no data from any findajob instance. There is one made-up candidate, {candidate} (a phrase from `templates.yaml`). So this page shows whether the learning can help when a pattern is there, not that it helps every user.
 
   ## The short answer
 
@@ -916,9 +916,9 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 
   The made-up candidate's profile names the jobs they are looking for. The made-up history turns some of those jobs down and moves others forward, which is the hardest case for any learning: a title the candidate wants but has also passed on. The learning trial's rules never lower such a job for its title once a similar job has moved forward; a reason about the employer can still lower it.
 
-  | Way | Target-title jobs scored 6 or less | Of those, 7 or more before this way |
-  |---|---|---|
-  | {way} | {below:,} of {n:,} | {pushed:,} [No history: —] |
+  | Way | Target-title jobs scored 6 or less | Of those, 7 or more before this way | Scored lower (by any amount) |
+  |---|---|---|---|
+  | {way} | {below:,} of {n:,} | {pushed:,} [No history: —] | {lowered:,} [No history: —] |
 
   ## Do higher scores lead to interviews? (made-up outcomes)
 
@@ -952,7 +952,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 
   Re-run this page when the scorer's model or instructions change, when the learning trial's version changes, and before anyone decides whether the learning trial should change real scores. Each run replaces this page and is dated at the top; the results of every run stay in `evals/learning_loop/results/`.
 
-  To see the cost first, run `uv run python scripts/eval_learning_loop.py` from a findajob checkout. It prints an estimate and calls nothing. To run it, add `--run --max-usd <dollars>`, with `OPENROUTER_API_KEY` set in your shell; it stops starting new calls before the spend would pass that amount. It uses only the made-up data in `evals/learning_loop/` and a scratch folder it deletes afterwards, and it records no cost in any findajob instance. The spend shows on your OpenRouter account, not on findajob's spend chip.
+  To see the cost first, run `uv run python scripts/eval_learning_loop.py` from a findajob checkout. It prints an estimate and makes no AI call. To run it, add `--run --max-usd <dollars>`, with `OPENROUTER_API_KEY` set in your shell; it stops starting new calls before the spend, as the AI provider reports it, would pass that amount. It uses only the made-up data in `evals/learning_loop/` and a scratch folder it deletes after a run it publishes; a run it cannot publish keeps the folder and prints where it is. It records no cost in any findajob instance. The spend shows on your OpenRouter account, not on findajob's spend chip.
 
   Changing only the learning trial's settings needs no new AI calls: `uv run python scripts/eval_learning_loop.py --replay evals/learning_loop/results/<date>.json` recomputes the trial from the saved scores.
   ```
@@ -982,6 +982,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - `POWER`:
     - Repeat present, flip share ≤ 10% and test groups ≥ 150: "Scored twice with no history, {flips} of {n} jobs ({pct}%) landed on the other side of 7. At that much movement, and with {groups} groups of similar jobs, the sample-size check found that a learning trial that really works on the pattern jobs is called better about 8 times in 10, and one that does nothing is called better fewer than 3 times in 100."
     - Repeat present, otherwise: "Scored twice with no history, {flips} of {n} jobs ({pct}%) landed on the other side of 7. That is more movement, or fewer groups of similar jobs, than the sample-size check allowed for, so a real gain is more likely to be missed here."
+    - Little room (checked first): when the arm-1 pattern spread has `n > 0` and `2 × mid < n`: "Only {mid:,} of the {n:,} jobs that past rejections should catch started at 7 or 8. The test assumed most would, so it is less likely than planned to catch a real improvement."
     - No repeat: "This run did not score the jobs twice, so how much a score moves from one run to the next was not measured. The sample-size check assumed that no more than 1 job in 10 changes sides."
   - Comparison labels:
     - "Today's hint against no history"
@@ -1044,13 +1045,13 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 - **Expected:** every command exits 0.
 - **Commit:** none, unless a formatter fix is needed: `style: ruff format (#1331)`.
 
-### Gated step G1: the cost probe (the worker runs it after a foreman `spend.sh ask` approval; about $1 or less)
+### Gated step G1: the cost probe (the worker runs it after the maintainer approves the spend; about $1 or less)
 
 - **Precondition:** Reviews A–D are approved, and Task 7 is green.
 - **Steps:**
-  - [ ] The worker runs the estimate with the live price list (`uv run python scripts/eval_learning_loop.py`, no flags) and asks the foreman through the spend pool (`spend.sh ask`). Before the ask, the worker writes the G2 stop rule below into the experiments doc's **Probe** section, so it is fixed before any result exists.
-  - [ ] On approval: load `OPENROUTER_API_KEY` from the operator's secrets file into this one command's environment without printing it (no key on the command line, no `echo`, no `env` dump), then `uv run python scripts/eval_learning_loop.py --run --max-usd 1 --sample-families 40 --jobs-per-family 1 --repeat-arm1`. That is 40 jobs, one from each of 40 families spread across the segments, × 3 passes = 120 calls. One job per family gives 40 independent families, at the same cost as 5 × 8.
-  - [ ] **G2 stop rule (written before the probe).** Report to the foreman and do not ask for G2 if any of these holds: more than 2 calls failed; the flip share is above 10%; fewer than 3 of the probe's `role_pattern` and `company_pattern` jobs scored 7 or 8 in arm 1 (the code then has almost nothing to fix, and the full run would mostly measure noise); or the probe-scaled full-run cost exceeds the command's estimate by more than 25%.
+  - [ ] The worker runs the estimate with the live price list (`uv run python scripts/eval_learning_loop.py`, no flags) and asks the maintainer to approve the spend. Before the ask, the worker writes the G2 stop rule below into the experiments doc's **Probe** section, so it is fixed before any result exists.
+  - [ ] On approval: load `OPENROUTER_API_KEY` from the maintainer's secrets store into this one command's environment without printing it (no key on the command line, no `echo`, no `env` dump), then `uv run python scripts/eval_learning_loop.py --run --max-usd 1 --sample-families 40 --jobs-per-family 1 --repeat-arm1`. That is 40 jobs, one from each of 40 families spread across the segments, × 3 passes = 120 calls. One job per family gives 40 independent families, at the same cost as 5 × 8.
+  - [ ] **G2 stop rule (written before the probe).** Report to the foreman and do not ask for G2 if any of these holds: more than 1 call failed; the flip share is above 10%; fewer than 3 of the probe's `role_pattern` and `company_pattern` jobs scored 7 or 8 in arm 1 (the code then has almost nothing to fix, and the full run would mostly measure noise); or the probe-scaled full-run cost exceeds the command's estimate by more than 25%.
   - [ ] Record in the experiments doc's **Probe** section, replacing its placeholder line:
     - date, model and calls;
     - actual cost and cost per call;
@@ -1061,12 +1062,13 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - [ ] Apply the G2 stop rule. If it fires, tell the foreman which line fired. A high flip share means a real gain is more likely to be missed at the built size; the options are to accept that or to add families, which means regenerating the data and re-running Task 2.
 - **Commit:** `docs(evals): record the learning-loop eval cost probe (#1331)`. The probe's results file stays in the scratch folder and is not committed.
 
-### Gated step G2: the full run (the worker runs it after the foreman approves a `[spend?]`)
+### Gated step G2: the full run (the worker runs it after the maintainer approves the spend)
 
 - **Steps:**
-  - [ ] The worker sends the foreman a `[spend?]` with two lines, so the operator can take or drop the third pass: (1) the two-pass cost (3,040 calls), with the command's estimate and the probe-scaled figure; (2) the third pass (`--repeat-arm1`, +1,520 calls) as its own extra cost.
+  - [ ] The worker asks the maintainer to approve the spend, in two lines, so the operator can take or drop the third pass: (1) the two-pass cost (3,040 calls), with the command's estimate and the probe-scaled figure; (2) the third pass (`--repeat-arm1`, +1,520 calls) as its own extra cost.
   - [ ] On approval: load `OPENROUTER_API_KEY` as in G1, without printing it, then `uv run python scripts/eval_learning_loop.py --run --max-usd <approved> --repeat-arm1` (drop `--repeat-arm1` if the foreman chose 2 passes, per D9).
   - [ ] On exit 0: `evals/learning_loop/results/<date>.json` and `docs/evals.md` exist. Run `PYTHONPATH=<worktree>/src uv run pytest tests/test_eval_report.py -q`; `test_tracked_page_matches_latest_results` now compares the page with that file.
+  - [ ] Press Ctrl-C once, then wait. Shutdown waits for in-flight calls and their retries, up to about four minutes.
   - [ ] On exit 4 or 3: commit nothing and report to the foreman with the printed scratch path.
   - [ ] Add the two files by name. Add the spec §8.2 status lines and the CHANGELOG sentence that need the numbers (see Documentation Impact).
 - **Commit:** `docs(evals): learning-loop results on made-up data, {date} (#1331)`.
@@ -1130,7 +1132,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 - Task 7 is green: ruff, format, mypy, the focused tests, `--check`, and the offline estimate.
 - Reviews A–D are approved. Reviewer B confirms the stem and city lists contain no real employer or city.
 - G1 is done with the foreman's approval, and the Probe section is committed.
-- G2 is done with the foreman's `[spend?]` approval. The results file and `docs/evals.md` are committed, and `test_tracked_page_matches_latest_results` passes.
+- G2 is done with the maintainer's approval of the spend. The results file and `docs/evals.md` are committed, and `test_tracked_page_matches_latest_results` passes.
 - The page shows the date, all four ways, the differences with verdicts, the method, the model, the role-file hash, `LOOP_VERSION` and `LoopParams`, the double-count paragraph, and the re-run section.
 - No `cost_log` row was written anywhere. This is checked by `test_scratch_db_has_no_cost_rows`, and by the fact that no `log_call` is imported in `findajob.evals` (grep).
 - The full local suite needs a foreman slot. Implementers run focused tests only, and CI's serial suite is the gate.
