@@ -27,6 +27,12 @@ if str(SCRIPTS) not in sys.path:
 import watchdog  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_real_env_file(monkeypatch):
+    """watchdog.main() loads data/.env (#1393); keep a real checkout's keys out of the test process."""
+    monkeypatch.setattr(watchdog, "load_env", lambda *a, **k: {})
+
+
 @pytest.fixture()
 def db(tmp_path):
     """Open a tmp DB seeded by the production migration runner.

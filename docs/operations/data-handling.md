@@ -31,7 +31,7 @@ image or the repository.
 | Path under `state/` | Holds |
 |---|---|
 | `data/pipeline.db` | Jobs, scores, notes, notifications, the audit log, the onboarding interview |
-| `data/.env` | API keys, the notification topic, the sign-in pair. Mode 0600. This is the only place API keys are stored. A key made with **Connect OpenRouter** is stored here, like a pasted key. |
+| `data/.env` | API keys, the notification topic, the sign-in pair. Mode 0600. findajob loads it at start-up, so the keys are not in the container's environment config (`docker inspect`). This is the only place API keys are stored. A key made with **Connect OpenRouter** is stored here, like a pasted key. |
 | `candidate_context/` | Profile, master resume, writing samples |
 | `companies/` | Briefings, tailored resumes, cover letters and other prep output |
 | `config/` | Personal settings. `gmail.json` holds the Gmail app password if Gmail is connected. `free_mode.yaml` records whether free mode is on. |

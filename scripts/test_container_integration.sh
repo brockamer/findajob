@@ -164,7 +164,7 @@ cat > "$SCRATCH/compose.yaml" <<EOF
 services:
   scheduler:
     image: ${IMAGE}
-    env_file: ./state/data/.env
+    # No env_file: the image loads state/data/.env itself (#1393); step 15 checks where the key lands.
     environment:
       TZ: America/Los_Angeles
       PUID: $(id -u)
@@ -299,6 +299,40 @@ if [ "$HTTP_CODE" != "200" ]; then
     exit 1
 fi
 echo "  /healthz: 200 OK"
+
+# ────────────────────────────────────────────────────────────────────────────
+# 15. data/.env is loaded by the app, not by Compose (#1393) — key NAMES only
+# ────────────────────────────────────────────────────────────────────────────
+
+echo "[assert] OPENROUTER_API_KEY is in the app processes, not in the container config"
+CID=$(cd "$SCRATCH" && docker compose ps -q scheduler)
+IN_CONFIG=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CID" | grep -c '^OPENROUTER_API_KEY=' || true)
+# Count the key in the environ of uvicorn and supercronic. The search strings are built
+# at run time so this probe's own command line never matches them.
+IN_PROCS=$($EXEC python3 -c "
+import os
+web, cron = 'uvi' + 'corn', 'super' + 'cronic'
+found = {}
+for pid in os.listdir('/proc'):
+    if not pid.isdigit() or int(pid) == os.getpid():
+        continue
+    try:
+        cmd = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')
+        env = open(f'/proc/{pid}/environ', 'rb').read().split(b'\\0')
+    except OSError:
+        continue
+    name = os.path.basename(cmd[0].decode(errors='replace'))
+    kind = 'cron' if name == cron else 'web' if any(web.encode() in c for c in cmd) else None
+    if kind:
+        found[kind] = found.get(kind, False) or any(e.startswith(b'OPENROUTER_API_KEY=') for e in env)
+print(int(found.get('web', False)), int(found.get('cron', False)))
+")
+IN_EXEC=$($EXEC sh -c 'env | grep -c "^OPENROUTER_API_KEY=" || true')
+echo "  config=$IN_CONFIG web,cron=$IN_PROCS plain-exec=$IN_EXEC"
+if [ "$IN_CONFIG" != "0" ] || [ "$IN_PROCS" != "1 1" ] || [ "$IN_EXEC" != "0" ]; then
+    echo "ERROR: expected config=0 web,cron=1 1 plain-exec=0" >&2
+    exit 1
+fi
 
 BODY=$(curl -s "http://localhost:${VIEWER_PORT}/materials/" || echo "FAIL")
 if ! echo "$BODY" | grep -q "In flight"; then

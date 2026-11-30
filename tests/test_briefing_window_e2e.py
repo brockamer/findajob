@@ -26,6 +26,13 @@ from findajob.web.app import create_app
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import watchdog  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _no_real_env_file(monkeypatch):
+    """watchdog.main() loads data/.env (#1393); keep a real checkout's keys out of the test process."""
+    monkeypatch.setattr(watchdog, "load_env", lambda *a, **k: {})
+
+
 JOB_ID = "id_e2e"
 FP = "fp_e2e"
 COMPANY = "Acme Lab Services"

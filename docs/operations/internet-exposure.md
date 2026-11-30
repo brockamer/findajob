@@ -120,12 +120,12 @@ Every other path requires the credential.
 To rotate the credential:
 
 1. Change `FINDAJOB_AUTH_PASS` where the pair lives: under `environment:` in `compose.yaml`, or in `state/data/.env` if it was set at `/onboarding/`. If it is in both, change both. The web process uses the pair in `state/data/.env` when that file holds both values, even if `environment:` sets a different pair.
-2. `docker compose up -d` — the container restarts with the new credential. Then run the check in [Verify after every start](#verify-after-every-start).
+2. `docker compose up -d --force-recreate` — the container restarts with the new credential. A plain `up -d` does not restart it when only `state/data/.env` changed, because Compose does not read that file. Then run the check in [Verify after every start](#verify-after-every-start).
 3. Share the new credential out-of-band with anyone who needs access.
 
 ## Disabling
 
-Remove `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` everywhere they are set — under `environment:` in `compose.yaml` and in `state/data/.env` — then `docker compose up -d`. A pair set at `/onboarding/` lives only in `state/data/.env`, so clearing `compose.yaml` alone leaves the gate on. With both gone the middleware becomes a no-op and all requests pass through.
+Remove `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` everywhere they are set — under `environment:` in `compose.yaml` and in `state/data/.env` — then `docker compose up -d --force-recreate` (a plain `up -d` does not restart the container when only `state/data/.env` changed). A pair set at `/onboarding/` lives only in `state/data/.env`, so clearing `compose.yaml` alone leaves the gate on. With both gone the middleware becomes a no-op and all requests pass through.
 
 ## Cross-site request protection
 

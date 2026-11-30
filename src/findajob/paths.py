@@ -86,19 +86,29 @@ def load_env(path: str | None = None) -> dict[str, str]:
     """
     if path is None:
         path = f"{BASE}/data/.env"
-    env: dict[str, str] = {}
     try:
-        with open(os.path.expanduser(path)) as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    key, _, val = line.partition("=")
-                    key = key.strip()
-                    val = val.strip().strip("'\"")
-                    os.environ[key] = val
-                    env[key] = val
+        env = parse_env_file(path)
     except FileNotFoundError:
-        pass
+        return {}
+    os.environ.update(env)
+    return env
+
+
+def parse_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
+    """The ``KEY=value`` pairs of an env file, parsed the way :func:`load_env` reads them.
+
+    Blank lines and ``#`` comments are skipped; every leading and trailing ``'`` or
+    ``"`` is stripped from a value. Unlike Docker Compose's ``env_file`` parser, there
+    is no ``export`` prefix, inline-comment, escape or ``$VAR`` handling. Raises
+    ``OSError`` (``FileNotFoundError`` included) when the file cannot be read.
+    """
+    env: dict[str, str] = {}
+    with open(os.path.expanduser(os.fspath(path))) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, _, val = line.partition("=")
+                env[key.strip()] = val.strip().strip("'\"")
     return env
 
 

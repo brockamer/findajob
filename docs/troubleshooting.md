@@ -68,10 +68,10 @@ jq -c 'select(.event == "pipeline_complete")' state/logs/pipeline.jsonl | tail -
 First, smoke-test the OpenRouter wrapper from inside the container:
 
 ```bash
-docker compose exec scheduler python3 -c "from findajob.llm.openrouter import complete; print(complete(role='job_scorer', prompt='hi', max_tokens=8).text)"
+docker compose exec -u 1000 scheduler python3 -m findajob.env_exec -- python3 -c "from findajob.llm.openrouter import complete; print(complete(role='job_scorer', prompt='hi', max_tokens=8).text)"
 ```
 
-**HTTP 401 / 402 / no balance?** Either the OpenRouter API key is missing/expired or the account has no balance. Check `data/.env` for `OPENROUTER_API_KEY=`.
+**HTTP 401 / 402 / no balance?** Either the OpenRouter API key is missing/expired or the account has no balance. Check `data/.env` for `OPENROUTER_API_KEY=`. (Use your `PUID` for `1000`; a plain `docker compose exec` does not see the keys in `data/.env`, so the command goes through `findajob.env_exec`.)
 
 **Response works but jobs score null?** The job lands in `manual_review` with no score, and the health check reports `WARN: N null-score jobs in manual_review`. Each failed scoring call logs one of two events in `pipeline.jsonl`: `score_error` (with `reason` `null_score` when the model returned no score, `empty_output` for an empty reply, or the OpenRouter error kind such as `network` or `rate_limit`; an unexpected error carries `error` instead), or `score_validation_failed` when the reply did not match the scoring schema. Triage retries recent null-score jobs at the end of each run, so rerunning triage is the fix once the cause is gone.
 

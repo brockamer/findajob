@@ -19,12 +19,13 @@ from findajob.audit import log_event
 from findajob.background_tasks import PAUSED_EXIT_CODE, writeback_subprocess
 from findajob.db import connect
 from findajob.llm.openrouter import FreeModelsPaused
-from findajob.paths import BASE
+from findajob.paths import BASE, load_env
 from findajob.restore_lock import state_job
 from findajob.speculative.runner import run_research
 
 
 def main(argv: list[str]) -> int:
+    load_env()  # the OpenRouter key when run by `docker exec` (#1393)
     if len(argv) != 2 or not argv[1].isdigit():
         print("usage: run_speculative_research.py <request_id>", file=sys.stderr)
         return 2

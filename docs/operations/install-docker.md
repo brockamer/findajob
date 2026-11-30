@@ -25,7 +25,7 @@ If you want to run findajob on a Mac or Windows machine, host it inside a **Linu
 
 ## Configuration and secrets
 
-See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env` (mode 0600).
+See [config-reference.md](config-reference.md). API keys and personal config end up in `state/data/.env` (mode 0600). findajob reads that file itself when the container starts; Docker Compose does not read it, so it does not need to be readable by the user who runs `docker compose`.
 
 ## 1. Create the stack directory
 
@@ -73,17 +73,41 @@ There are two `.env` files in a findajob deployment with different roles
   read by Docker Compose itself for `${VAR}` interpolation in
   `compose.yaml`. Holds the image tag, port, timezone, UID/GID and
   schedule overrides. It does not hold the basic-auth pair.
-- **`./state/data/.env`** — bind-mounted into the container as the
-  runtime `env_file`. Holds API keys (`OPENROUTER_API_KEY`,
+- **`./state/data/.env`** — bind-mounted into the container with the rest
+  of `state/data/`; findajob loads it when it starts (Compose does not read
+  it, and `compose.yaml` has no `env_file:`). Holds API keys (`OPENROUTER_API_KEY`,
   `RAPIDAPI_KEY`), `NTFY_TOPIC`, the basic-auth pair
   (`FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS`), and similar runtime secrets.
 
-**`state/data/.env` MUST exist (even with placeholder values) before
-`docker compose up -d`.** Docker Compose's `env_file:` directive errors
-out on missing files and the container refuses to start. The first-run
-onboarding interview overwrites the placeholder API keys with your real
-values via the web UI; you don't hand-edit this file unless you're
-rotating keys later (see "Rotating an API key" further down).
+Seed `state/data/.env` before the first `docker compose up -d`. A missing
+file does not stop the container, but the template documents every key.
+The first-run onboarding interview writes your real API keys into it via the
+web UI; you don't hand-edit this file unless you're rotating keys later (see
+"Rotating an API key" further down). Keep it mode 0600 and owned by the user
+the container runs as (`PUID`); findajob keeps it 0600 on every save. If that
+user cannot read it, the container stops at start with a message naming the
+file.
+
+The variables in `state/data/.env` are not in the container's environment
+config, so `docker inspect` does not show them, and a command you start with
+`docker exec` does not see them either. Run such a command through the
+loader, which reads the file first:
+
+```bash
+docker compose exec -u 1000 scheduler python3 -m findajob.env_exec -- <command>   # your PUID for 1000
+```
+
+The pipeline scripts under `/app/scripts/` that use keys or tunables (triage,
+prep, interview prep, find-contacts, rescore, the JD and title backfills, company discovery,
+speculative research, the watchdog and `notify.py`) and
+`python -m findajob.web.verify_auth` read the file themselves and need no
+wrapper.
+
+`PUID` and `PGID` belong in `compose.yaml` or the stack's `.env`, not in
+`state/data/.env`: the entrypoint uses them before it reads that file. After
+editing `state/data/.env` by hand, restart with `docker compose up -d
+--force-recreate`; a plain `up -d` does not notice a change to a file Compose
+does not read.
 
 ```bash
 # Seed state/data/.env from the documented template:

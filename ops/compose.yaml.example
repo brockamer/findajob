@@ -15,7 +15,8 @@ services:
     restart: unless-stopped
     ports:
       - "${FINDAJOB_MATERIALS_PORT:-8090}:8090"
-    env_file: ./state/data/.env
+    # No env_file: the app loads ./state/data/.env (API keys, sign-in pair) itself
+    # at start-up, so Compose never reads that file and it can stay mode 0600 (#1393).
     environment:
       TZ: ${FINDAJOB_TZ:-UTC}
       PUID: ${PUID:-1000}
