@@ -420,7 +420,24 @@ def _reseed_bundled_config(base: Path, rollback: Path, *, config_swapped: bool) 
             (scratch / "config").replace(saved)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-    shutil.copytree(bundled, config, dirs_exist_ok=True)
+    _copy_over(bundled, config)
+
+
+def _copy_over(src: Path, dst: Path) -> None:
+    """Copy the tree ``src`` over ``dst``, as ``cp -R`` (no ``-p``) does in ``ops/entrypoint.sh``.
+
+    File contents are written over existing files; missing directories are
+    created. An existing directory keeps its mode and times, and so does an
+    existing file's mode: ``shutil.copytree`` would copy the bundled directory's
+    mode onto an existing ``config/``, which the entrypoint never does.
+    """
+    dst.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(src.iterdir()):
+        target = dst / entry.name
+        if entry.is_dir():
+            _copy_over(entry, target)
+        else:
+            shutil.copyfile(entry, target)
 
 
 def _run_schema_migration(db_path: Path) -> str | None:

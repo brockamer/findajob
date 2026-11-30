@@ -736,17 +736,16 @@ class TestBundledConfigReseed:
         (base / "config" / "model_pricing.yaml").write_bytes(b"ORIGINAL-PRICING")
         (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
 
-        real_copytree = shutil.copytree
+        real_copyfile = shutil.copyfile
 
-        def failing_copytree(src, dst, *a, **kw):
-            if Path(src) == bundled:
+        def failing_copyfile(src, dst, *a, **kw):
+            if bundled in Path(src).parents:
                 # A partial copy, then a failure.
-                Path(dst).mkdir(parents=True, exist_ok=True)
-                (Path(dst) / "model_pricing.yaml").write_bytes(b"PARTIAL")
+                Path(dst).write_bytes(b"PARTIAL")
                 raise OSError("disk full")
-            return real_copytree(src, dst, *a, **kw)
+            return real_copyfile(src, dst, *a, **kw)
 
-        monkeypatch.setattr("findajob.web.restore.shutil.copytree", failing_copytree)
+        monkeypatch.setattr("findajob.web.restore.shutil.copyfile", failing_copyfile)
 
         result = restore_from_tarball(io.BytesIO(self._tarball()), base)
 
@@ -773,15 +772,16 @@ class TestBundledConfigReseed:
         (base / "config" / "model_pricing.yaml").write_bytes(b"ORIGINAL-PRICING")
         (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
 
-        real_copytree = shutil.copytree
+        real_copyfile = shutil.copyfile
 
-        def failing_copytree(src, dst, *a, **kw):
-            if Path(src) == bundled:
-                (Path(dst) / "model_pricing.yaml").write_bytes(b"PARTIAL")
+        def failing_copyfile(src, dst, *a, **kw):
+            if bundled in Path(src).parents:
+                # A partial copy, then a failure.
+                Path(dst).write_bytes(b"PARTIAL")
                 raise OSError("disk full")
-            return real_copytree(src, dst, *a, **kw)
+            return real_copyfile(src, dst, *a, **kw)
 
-        monkeypatch.setattr("findajob.web.restore.shutil.copytree", failing_copytree)
+        monkeypatch.setattr("findajob.web.restore.shutil.copyfile", failing_copyfile)
         raw = _make_tarball(**{"state/config/prefilter_rules.yaml": None})
 
         result = restore_from_tarball(io.BytesIO(raw), base)
@@ -827,3 +827,87 @@ class TestBundledConfigReseed:
             p.name for p in (base / "data").iterdir() if p.name.startswith((".restore-staging-", ".restore-rollback-"))
         ]
         assert leftovers == []
+
+    def test_a_migration_failure_after_the_reseed_brings_the_original_config_back(
+        self, tmp_path: Path, bundled: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from findajob.web import restore as restore_mod
+
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "config").mkdir()
+        (base / "data" / "pipeline.db").write_bytes(b"ORIGINAL-DB")
+        (base / "config" / "model_pricing.yaml").write_bytes(b"ORIGINAL-PRICING")
+        (base / "config" / "gmail.json").write_bytes(b'{"app_password": "live"}')
+        seen: dict[str, bytes] = {}
+
+        def failing_migration(_db: Path) -> str:
+            # The re-seed has already run by now.
+            seen["pricing"] = (base / "config" / "model_pricing.yaml").read_bytes()
+            return "schema migration failed"
+
+        monkeypatch.setattr(restore_mod, "_run_schema_migration", failing_migration)
+
+        for tarball in (self._tarball(), _make_tarball(**{"state/config/prefilter_rules.yaml": None})):
+            seen.clear()
+            result = restore_from_tarball(io.BytesIO(tarball), base)
+
+            assert result.success is False
+            assert seen["pricing"] == self.NEW_PRICING
+            assert (base / "config" / "model_pricing.yaml").read_bytes() == b"ORIGINAL-PRICING"
+            assert (base / "config" / "gmail.json").read_bytes() == b'{"app_password": "live"}'
+            assert (base / "data" / "pipeline.db").read_bytes() == b"ORIGINAL-DB"
+
+    def test_the_reseed_leaves_the_mode_of_existing_directories_alone(self, tmp_path: Path, bundled: Path) -> None:
+        """Like the entrypoint's `cp -R` (no -p): an existing config/ or config/roles/ keeps its mode."""
+        base = tmp_path / "base"
+        (base / "config" / "roles").mkdir(parents=True)
+        (base / "config").chmod(0o700)
+        (base / "config" / "roles").chmod(0o750)
+        bundled.chmod(0o755)
+        (bundled / "roles").chmod(0o755)
+        raw = _make_tarball(**{"state/data/.env": None, "state/config/prefilter_rules.yaml": None})
+
+        result = restore_from_tarball(io.BytesIO(raw), base)
+
+        assert result.success is True
+        assert (base / "config" / "model_pricing.yaml").read_bytes() == self.NEW_PRICING
+        assert (base / "config" / "roles" / "alpha.md").exists()
+        assert stat.S_IMODE((base / "config").stat().st_mode) == 0o700
+        assert stat.S_IMODE((base / "config" / "roles").stat().st_mode) == 0o750
+
+    def test_a_new_bundled_subdirectory_is_created(self, tmp_path: Path, bundled: Path) -> None:
+        (bundled / "tool_prompts").mkdir()
+        (bundled / "tool_prompts" / "t.md").write_bytes(b"TOOL")
+        base = tmp_path / "base"
+        base.mkdir()
+
+        assert restore_from_tarball(io.BytesIO(self._tarball()), base).success is True
+        assert (base / "config" / "tool_prompts" / "t.md").read_bytes() == b"TOOL"
+
+
+def test_the_entrypoint_seeds_from_the_path_findajob_paths_names() -> None:
+    """ops/entrypoint.sh, the Dockerfile and BUNDLED_CONFIG_DIR's default name one directory."""
+    import os
+    import re
+    import subprocess
+    import sys
+
+    repo = Path(__file__).resolve().parent.parent
+    entry = (repo / "ops" / "entrypoint.sh").read_text(encoding="utf-8")
+    cp = re.search(r'if \[ -d (\S+) \]; then\n\s*cp -R (\S+?)/\. "\$JSP_BASE/config/"', entry)
+    assert cp is not None, "the entrypoint's seed block moved"
+    dockerfile = (repo / "Dockerfile").read_text(encoding="utf-8")
+    copy = re.search(r"^COPY config/ (\S+?)/?$", dockerfile, flags=re.M)
+    assert copy is not None, "the Dockerfile's COPY config/ line moved"
+
+    env = {k: v for k, v in os.environ.items() if k != "JSP_BUNDLED_CONFIG"}
+    env["PYTHONPATH"] = str(repo / "src")
+    default = subprocess.run(
+        [sys.executable, "-c", "import findajob.paths as p; print(p.BUNDLED_CONFIG_DIR)"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert default == cp.group(1) == cp.group(2) == copy.group(1)
