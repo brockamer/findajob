@@ -8,7 +8,7 @@ Reference for the files that configure one instance: the candidate's profile and
 
 Two kinds of editor, both on the instance's web port. A changed file under `config/` is read on the next run, with no restart; the table below notes the exceptions.
 
-- **`/config/`** is a raw text editor for an allowlist of files, grouped as Candidate context, Search config, Role prompts and Tool prompts. A save writes the file whole. When the file is one the change history tracks (the profile, the resume, the scorer and prep role prompts, and the main search-config files) and its content changed, the save also records a `config_changes` row. Role and tool prompts are re-seeded from the image on every container start, so an edit to them lasts until the next start. Gmail has its own page, `/config/gmail/`.
+- **`/config/`** is a raw text editor for an allowlist of files, grouped as Candidate context, Search config, Role prompts and Tool prompts. A save writes the file whole. A save also records a `config_changes` row for each file the change history tracks (the profile, the resume, the scorer and prep role prompts, and the main search-config files) whose content differs from its last recorded version. Role and tool prompts are re-seeded from the image on every container start, so an edit to them lasts until the next start. Gmail has its own page, `/config/gmail/`.
 - **`/settings/*`** are structured pages for settings where a raw edit is easy to get wrong; each checks its input before it saves.
 
 | Page | Edits |
