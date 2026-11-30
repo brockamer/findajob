@@ -881,7 +881,7 @@ Everything the user sees lives in this one task, so it can be replaced without t
   - **Settings** (`tests/test_settings_reject_reasons.py`):
     - GET contains `what are you saying no to?` and the option labels `The kind of job`, `The company` and `Just this posting`.
     - The `initial-rows` JSON carries `"answer": "role"` for `Skills Mismatch` and `"answer": ""` for a custom label.
-    - The page says once, inside the markers, that findajob ignores reasons until they are answered. This note appears only when some reason is unanswered.
+    - An unanswered custom reason shows `Answer this so findajob knows what to learn from it.` inside the markers; `Skills Mismatch` and every other pre-answered reason do not. The word `ignores` appears nowhere in the response.
     - POST with `answer_0=company` writes `scorer_scope` to the YAML; a blank `answer_i` writes no entry.
     - The copy rules hold for the question block, and `scope` appears nowhere in the response.
 - [ ] Run. They fail.
@@ -901,7 +901,7 @@ Everything the user sees lives in this one task, so it can be replaced without t
   - In Alpine, `addRow` adds `answer: ''`.
   - Per row, a radio group named `'answer_' + i` with values `role`, `company` and `none`, labelled `The kind of job`, `The company` and `Just this posting`. No option is checked when `answer` is `''`.
   - The question text is `When you pick "<reason>", what are you saying no to?`, bound with `x-text`.
-  - Show a single line, only when `unscoped_reject_reasons()` is non-empty: `findajob ignores a reason until you answer its question.`
+  - Under each reason that has no answer (and only there), show one line: `Answer this so findajob knows what to learn from it.` A pre-answered reason (every shipped default, and any reason with an explicit answer) never shows it. The copy never says findajob "ignores" a reason: today's prompt hint still reads every reason.
   - The POST handler reads `answer_{i}`, keeps only the values `role`, `company` and `none`, and passes them as `scorer_scope` to `save_reject_reasons`.
   - No field name, label or text uses the word "scope".
 - [ ] **Docs.**

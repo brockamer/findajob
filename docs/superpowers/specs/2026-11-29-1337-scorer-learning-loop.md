@@ -122,7 +122,7 @@ Reason labels belong to the operator, so code never maps a label to a weight. Ea
   | `Geography`, `Compensation`, `Company passed`, `Stale/Closed`, `Already Applied`, `Other` | `none` |
 
 - **Any other label defaults to `none`.** The shadow loop ignores a reason until the operator gives it a scope.
-- **Settings page:** `/settings/reject-reasons/` asks, for each reason, what the user was saying no to (§3.8), next to the title-signal checkbox. It says once that unanswered reasons are ignored.
+- **Settings page:** `/settings/reject-reasons/` asks, for each reason, what the user was saying no to (§3.8), next to the title-signal checkbox. An unanswered reason carries a one-line prompt to answer it.
 - **Level reasons.** A reason about level (for example a custom "Too Senior") should be `none`. Title similarity cannot tell a level apart (§3.4).
 - **The hint is unaffected.** Scopes apply only to the shadow loop. The hint keeps its own housekeeping exclusion (`src/findajob/scoring.py:93`).
 
@@ -244,7 +244,7 @@ This is the whole UI scope for shadow:
   It shows no number or score.
 - **Settings.** `/settings/reject-reasons/` asks a question for each reason, in place of a "scope" picker:
   > When you pick "Skills Mismatch", what are you saying no to?
-  The options are **The kind of job** (`role`), **The company** (`company`) and **Just this posting** (`none`). The shipped reasons come pre-answered (§3.3). A reason with no answer shows the question with no option selected, and the page says once that findajob ignores such reasons until they are answered. The word "scope" appears only in the YAML.
+  The options are **The kind of job** (`role`), **The company** (`company`) and **Just this posting** (`none`). The shipped reasons come pre-answered (§3.3). A reason with no answer shows the question with no option selected and, under it only, "Answer this so findajob knows what to learn from it." Pre-answered reasons never show that line. The copy never says findajob ignores a reason, because today's prompt hint still reads every reason. The word "scope" appears only in the YAML.
 - **Events (not user-facing):** the pass logs `shadow_pass_complete` with the eligible, would-lower and would-drop-below-7 counts, `LOOP_VERSION` and the corpus size.
 
 Not in shadow scope: anything on the board, the filter-proposals panel (its copy is unchanged), a dashboard notice and a filter. The visible parts of switch-on are in §7.3.
