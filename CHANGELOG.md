@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.39.1] — 2026-11-30
+
+### Security
+
+- Bump locked dependencies flagged by Dependabot: certifi, urllib3, starlette and python-multipart (#1375). No migration; pull the new image and restart.
+
 ## [0.39.0] — 2026-11-30
 
 ### Migration required
@@ -1861,7 +1867,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.39.1...HEAD
+[0.39.1]: https://github.com/brockamer/findajob/releases/tag/v0.39.1
 [0.39.0]: https://github.com/brockamer/findajob/releases/tag/v0.39.0
 [0.38.3]: https://github.com/brockamer/findajob/releases/tag/v0.38.3
 [0.38.2]: https://github.com/brockamer/findajob/releases/tag/v0.38.2
