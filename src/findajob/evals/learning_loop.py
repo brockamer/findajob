@@ -519,9 +519,9 @@ _NO_PRICE = "no price is available for this model"
 def _cap_minimum(worst_total: float) -> float:
     """The smallest ``--max-usd`` that can be typed and is not below ``worst_total``: rounded up to the cent.
 
-    The cents are rounded to six places before the ceiling, so float noise (880.0000000000001) cannot add one.
+    It can err a cent upward (never down), so the printed figure is always accepted.
     """
-    return math.ceil(round(worst_total * 100, 6)) / 100
+    return math.ceil(worst_total * 100) / 100
 
 
 def estimate_text(e: Estimate, repeat: Estimate | None = None) -> str:
@@ -617,8 +617,8 @@ def _refuse(message: str, code: int) -> int:
 def _guard_ok(base_dir: Path) -> bool:
     """findajob really points at ``base_dir``, all paths resolved.
 
-    BASE and the image root, then the five paths a scoring run could write to: the scoring database, the
-    spend-ceiling and notification databases (the same file), and the audit log.
+    BASE and the image root, then the four paths a scoring run could write to: the scoring, spend-ceiling and
+    notification databases (all the one scratch database file) and the audit log.
     """
     base = Path(paths.BASE).resolve()
     db_path = (base_dir / "data" / "pipeline.db").resolve()

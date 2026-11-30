@@ -10,4 +10,4 @@ Everything in this folder is made up: the candidate, the companies, the cities a
 
 To regenerate, run `python -m findajob.evals.made_up_data` from a checkout, then `python -m findajob.evals.made_up_data --check`. The check exits 0 only when the tracked files match `templates.yaml`.
 
-The results are rendered to `docs/evals.md`. Editing `templates.yaml` so that the generated jobs or history change also changes the data hash, so it needs a fresh paid run. The `candidate` line alone does not: the generator ignores it, and each results file carries the phrase it was run with.
+The results are rendered to `docs/evals.md`. Editing `templates.yaml` so that the generated jobs or history change also changes the data hash, so it needs a fresh paid run. The `candidate` line alone does not: the generator ignores it. Each results file carries the phrase it was written with; a replay takes the phrase from the current `templates.yaml`.

@@ -905,7 +905,7 @@ def test_the_estimate_states_the_worst_case_the_cap_reserves() -> None:
 
 
 def test_the_printed_minimum_cap_rounds_up_to_the_cent() -> None:
-    assert [ll._cap_minimum(x) for x in (8.816, 13.224, 13.602024, 5.0, 8.8)] == [8.82, 13.23, 13.61, 5.0, 8.8]
+    assert [ll._cap_minimum(x) for x in (8.816, 13.224, 13.602024, 5.0)] == [8.82, 13.23, 13.61, 5.0]
     e2 = _estimate(worst_call_usd=0.0044746, max_output_tokens=4096)  # 3,040 x = 13.603...
     assert "at least $13.61 for this run" in ll.estimate_text(e2)
 
@@ -1216,7 +1216,7 @@ def test_a_steady_failure_rate_stops_the_paid_run_early(
 
 
 def test_the_failure_limit_is_exactly_the_publish_gate(
-    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     _no_calls(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
@@ -1226,7 +1226,9 @@ def test_the_failure_limit_is_exactly_the_publish_gate(
     assert ll.main(argv, base_dir=scratch, results_dir=tmp_path / "r100") == 0
     # every 98th: 31 of 3,040, one too many; the run ends at call 3,038
     monkeypatch.setattr(ll, "score_job", _every_nth_fails(98))
+    capsys.readouterr()
     assert ll.main(argv, base_dir=scratch, results_dir=tmp_path / "r98") == 4
+    assert "more than 1% of the planned calls gave no score (31 of 3,040)" in capsys.readouterr().out
     assert not (tmp_path / "r98").exists()
 
 

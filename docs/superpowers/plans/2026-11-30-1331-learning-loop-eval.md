@@ -756,7 +756,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
 
   | Flags | Effect |
   |---|---|
-  | none | Estimate only. Prints `estimate_text`, calls nothing, removes the scratch folder, exits 0. |
+  | none | Estimate only. Prints `estimate_text`, makes no AI call, removes the scratch folder, exits 0. |
   | `--rates IN OUT` | USD per million input / output tokens, instead of OpenRouter's list (offline). |
   | `--repeat-arm1` | Adds the third pass (D9). The estimate always prints both the two-pass and the three-pass figure. |
   | `--run --max-usd D` | Calls the LLM. Without `--max-usd`, exit 2. |
@@ -801,7 +801,7 @@ Per-job titles, JDs and labels stay in `jobs.jsonl`; the results file carries id
   - The model is `resolve("job_scorer", roles_dir=base/config/roles)`; with no override file in the scratch base, that is the role-file default.
   - `price_source` is `"OpenRouter's price list on <YYYY-MM-DD>"` or `"the rates given with --rates"`.
   - `estimate_text` prints exactly:
-    - `Estimate only, not a quote: {calls:,} calls to {model} ({passes} passes over {jobs:,} made-up jobs), about {input_tokens:,} input and {output_tokens:,} output tokens, about ${usd:.2f} at {price_source}. Output is assumed at 400 tokens a call, and prompt caching is not counted. Nothing has been called.`
+    - `Estimate only, not a quote: {calls:,} calls to {model} ({passes} passes over {jobs:,} made-up jobs), about {input_tokens:,} input and {output_tokens:,} output tokens, about ${usd:.2f} at {price_source}. Output is assumed at 400 tokens a call, and prompt caching is not counted. No AI call has been made.`
     - `With the extra no-history pass (--repeat-arm1): {calls3:,} calls, about ${usd3:.2f}.`
     - `To run it, add --run --max-usd <dollars>.`
   - With no price, `about ${usd:.2f} at {price_source}` becomes `no price is available for this model`, and `--run` exits 3.
