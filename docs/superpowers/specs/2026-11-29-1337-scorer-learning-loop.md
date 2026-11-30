@@ -519,3 +519,8 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - `src/findajob/actions.py`
 - `src/findajob/triage/orchestrator.py`
 - `src/findajob/migrations/0018_scorer_shadow_loop.sql` (new)
+
+## Decisions made during implementation
+
+- (a) `write_score(conn, job_id, scored, *, now=None) -> str` returns the stage it wrote.
+- (b) The reject-reason helper is `change_reject_reason(conn, job, new_reason, *, changed_by="user") -> bool`, imported into the route as `change_reject_reason_action`.
