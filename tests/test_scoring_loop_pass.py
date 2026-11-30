@@ -132,6 +132,30 @@ def test_second_pass_writes_nothing(conn, events):
     assert again.written == 0
 
 
+def test_reason_edit_rewrites_stored_evidence_and_the_weekly_reason(conn, events):
+    scopes = {**SCOPES, "Not relevant": "role"}
+    _seed_three_rejects(conn)
+    _job(conn, "j1", created_at="2026-11-28 10:00:00")
+    run_shadow_pass(conn, load_history(conn, now=NOW, scopes=scopes, profile_text=""))
+    assert weekly_summary(conn, now=NOW) == WeeklySummary(count=1, top_reason="Skills Mismatch")
+    # The operator edits every reject's reason; the titles and companies do not change.
+    for jid in ("r1", "r2", "r3"):
+        conn.execute("UPDATE jobs SET reject_reason = 'Not relevant' WHERE id = ?", (jid,))
+        conn.execute("UPDATE feedback_log SET reject_reason = 'Not relevant' WHERE job_id = ?", (jid,))
+    conn.commit()
+    again = run_shadow_pass(conn, load_history(conn, now=NOW, scopes=scopes, profile_text=""))
+    assert again.written == 1
+    assert weekly_summary(conn, now=NOW) == WeeklySummary(count=1, top_reason="Not relevant")
+
+
+def test_shadow_pass_complete_logs_duration(conn, events):
+    _job(conn, "j1")
+    run_shadow_pass(conn, _history(conn))
+    [done] = [e for e in events() if e["event"] == "shadow_pass_complete"]
+    assert isinstance(done["duration_ms"], int)
+    assert done["duration_ms"] >= 0
+
+
 def test_unparseable_stored_evidence_is_rewritten(conn, events):
     _seed_three_rejects(conn)
     _job(conn, "j1", shadow_evidence="{not json")

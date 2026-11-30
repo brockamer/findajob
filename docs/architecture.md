@@ -127,7 +127,7 @@ and is read on every call. An empty value or `shadow` runs the pass, `off` skips
 it, and any other value (there is no `on`) logs `learned_adjustment_invalid` and
 counts as off. The pass never raises into triage. It logs `shadow_pass_complete`
 (`eligible`, `would_lower`, `would_drop_below_7`, `written`, `loop_version`,
-`corpus_size`) when it finishes, `shadow_history_unavailable` when it cannot read
+`corpus_size`, `duration_ms`) when it finishes, `shadow_history_unavailable` when it cannot read
 its history, and `shadow_pass_failed` when it fails.
 
 ---

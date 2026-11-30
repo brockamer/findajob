@@ -17,6 +17,7 @@ import math
 import os
 import re
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -459,8 +460,17 @@ def shadow_adjustment(
     contributing: dict[tuple[str, str, str], _Act] = {}
     for act in (*role_acts, *company_acts):
         contributing.setdefault((act.kind, act.title_key, act.company_key), act)
+    # A reject's reason is stored in the evidence and quoted in the weekly push,
+    # so an edited reason must change the digest and get the row rewritten.
     key_digest = hashlib.sha256(
-        json.dumps(sorted(f"{kind}|{tk}|{ck}" for kind, tk, ck in contributing)).encode()
+        json.dumps(
+            sorted(
+                f"{a.kind}|{a.title_key}|{a.company_key}|{a.reason or ''}"
+                if a.kind == "reject"
+                else f"{a.kind}|{a.title_key}|{a.company_key}"
+                for a in contributing.values()
+            )
+        ).encode()
     ).hexdigest()[:16]
     ordered = sorted(contributing.values(), key=lambda a: (a.age_days, a.kind, a.title_key, a.company_key))
     neighbors = tuple(
@@ -631,6 +641,7 @@ def run_shadow_pass(
     meantime is left alone. Writes ``shadow_adjustment`` and ``shadow_evidence``
     and nothing else: no audit entry, no feedback entry, no LLM call.
     """
+    started = time.monotonic()
     rows = conn.execute(
         "SELECT j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence "
         f"FROM jobs j WHERE {ELIGIBLE_SQL}"
@@ -678,6 +689,7 @@ def run_shadow_pass(
         written=summary.written,
         loop_version=LOOP_VERSION,
         corpus_size=history.corpus_size,
+        duration_ms=int((time.monotonic() - started) * 1000),
     )
     return summary
 

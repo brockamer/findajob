@@ -64,13 +64,14 @@ title_signal_reasons:
   - "Low Fit Score"
 
 scorer_scope:
-  # What the scorer may learn from a rejection with each reason:
-  #   role     the ROLE is wrong for you (title, duties, skills) — the scorer
-  #            learns to score similar roles lower.
-  #   company  the EMPLOYER is wrong for you — the scorer learns to score that
-  #            company lower.
+  # What findajob may learn from a rejection with each reason. For now it only
+  # records how it would rank similar jobs; it does not change any score yet.
+  #   role     the ROLE is wrong for you (title, duties, skills) — findajob
+  #            records how it would rank similar roles lower.
+  #   company  the EMPLOYER is wrong for you — findajob records how it would
+  #            rank that company lower.
   #   none     the reason says nothing about role or employer (location, pay,
-  #            a stale posting) — the scorer learns nothing from it.
+  #            a stale posting) — findajob learns nothing from it.
   #
   # A label with no entry here counts as `none`. A reason about level, such as
   # "Too Senior", should be `none`: seniority is not a judgement about the role

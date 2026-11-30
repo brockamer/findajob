@@ -333,6 +333,21 @@ def test_deterministic_and_digest_changes_with_evidence():
     assert c.key_digest != a.key_digest
 
 
+def test_digest_changes_when_only_a_reject_reason_changes():
+    scopes = {**SCOPES, "Not relevant": "role"}
+
+    def digest(reason):
+        rejects = [
+            rej("r1", "Grant Writer", "Maple Grove Schools", reason=reason),
+            rej("r2", "Grant Writer", "Northwind Analytics"),
+        ]
+        hist = sl.FeedbackHistory.from_records(rejects, (), CORPUS, scopes, "", NOW)
+        return sl.shadow_adjustment("Grant Writer", "Riverbend Clinic", 8, hist).key_digest
+
+    assert digest("Skills Mismatch") != digest("Not relevant")
+    assert digest("Skills Mismatch") == digest("Skills Mismatch")
+
+
 def test_evidence_shape_and_rounding():
     r = run(three_rejects(), [adv("a1", "Grant Writer", "Riverbend Foundation")])
     ev = r.evidence(NOW)
