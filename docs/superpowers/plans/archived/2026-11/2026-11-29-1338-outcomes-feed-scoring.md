@@ -1,6 +1,6 @@
 # Plan: interviews, offers and employer rejections feed the shadow scorer (#1338)
 
-**Spec:** [`docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md` §11](../specs/2026-11-29-1337-scorer-learning-loop.md). **Issue:** #1338.
+**Spec:** [`docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md` §11](../../../specs/2026-11-29-1337-scorer-learning-loop.md). **Issue:** #1338.
 
 ## Findings against the code (from planning)
 
