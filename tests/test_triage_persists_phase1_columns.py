@@ -8,7 +8,9 @@ from findajob import scoring
 
 def test_orchestrator_scores_through_write_score():
     src = Path(__file__).resolve().parents[1] / "src" / "findajob" / "triage" / "orchestrator.py"
-    assert "write_score(" in src.read_text(), "orchestrator no longer calls write_score"
+    text = src.read_text()
+    assert "write_score(" in text, "orchestrator no longer calls write_score"
+    assert "relevance_score=?" not in text, "orchestrator writes a score inline, bypassing write_score"
 
 
 def test_write_score_update_includes_scored_by():
