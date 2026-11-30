@@ -72,7 +72,7 @@ EXIT_CAP = 4
 
 
 # --------------------------------------------------------------------------
-# Scratch base and today's hint
+# Scratch base and the old hint
 # --------------------------------------------------------------------------
 
 
@@ -132,7 +132,7 @@ def seed_feedback_log(conn: sqlite3.Connection, history: ScriptedHistory) -> int
 
 
 def hint_block(conn: sqlite3.Connection) -> str:
-    """Today's hint for the scorer, exactly as ``scoring`` builds it from ``feedback_log``."""
+    """The old hint (dropped from live scoring in #1391), exactly as ``scoring`` formats it from ``feedback_log``."""
     return format_feedback_block(_feedback_clusters(conn))
 
 

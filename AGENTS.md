@@ -145,7 +145,7 @@ good jobs.
 
 Some `jobs` rows are *synthetic* — produced by the speculative ingest path for cold-outreach. **Canonical signal:** `jobs.synthetic=1` + `source='web_speculative'` + `[SPEC] ` title prefix.
 
-Two invariants worth restating because they bite if broken — synthetic rejections never feed the scorer (`feedback_log` skips them), and `prep_application.py` reuses the speculative briefing rather than running `company_researcher`. The rest is enforced in code (`findajob.speculative.approver`; `handle_rejection`, which reads `synthetic` from its own database row; `_build_feedback_block`; `findajob.outcomes.job_outcomes`; `analyze_feedback`, which reads `feedback_log` INNER JOINed to non-synthetic jobs; role-prompt branching on `<<SPECULATIVE_MODE>>`). Full spec in operator-private notes.
+Two invariants worth restating because they bite if broken — synthetic rejections never feed the scoring loop (`feedback_log` skips them), and `prep_application.py` reuses the speculative briefing rather than running `company_researcher`. The rest is enforced in code (`findajob.speculative.approver`; `handle_rejection`, which reads `synthetic` from its own database row; `scoring._feedback_clusters`; `findajob.outcomes.job_outcomes`; `analyze_feedback`, which reads `feedback_log` INNER JOINed to non-synthetic jobs; role-prompt branching on `<<SPECULATIVE_MODE>>`). Full spec in operator-private notes.
 
 ### Migrations are Append-Only
 A shipped file under `src/findajob/migrations/` is never edited; a CHECK, type or column change is a new numbered rebuild migration. Policy and recipe: [`src/findajob/migrations/README.md`](src/findajob/migrations/README.md).

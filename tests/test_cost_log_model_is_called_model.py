@@ -299,7 +299,7 @@ def test_null_score_retry_writes_a_cost_row_with_the_completion_model(tmp_path, 
         "findajob.scoring.complete", lambda **kw: _completion("openrouter:vendor/called-model", _SCORE_JSON)
     )
 
-    assert score_null_manual_review_rows(c, "profile", "") == 1
+    assert score_null_manual_review_rows(c, "profile") == 1
 
     rows = c.execute(
         "SELECT job_id, model, cost_usd, input_tokens, output_tokens FROM cost_log WHERE operation='score'"
@@ -319,7 +319,7 @@ def test_null_score_retry_prefilter_hit_logs_zero_cost_row(tmp_path, monkeypatch
     c.row_factory = sqlite3.Row
     _insert_manual_review_job(c, "j2", "Software Engineer")
     c.commit()
-    score_null_manual_review_rows(c, "profile", "")
+    score_null_manual_review_rows(c, "profile")
     rows = c.execute("SELECT model, cost_usd FROM cost_log WHERE operation='score'").fetchall()
     assert [tuple(r) for r in rows] == [(role_model("job_scorer"), 0.0)]
     c.close()

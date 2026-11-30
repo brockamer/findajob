@@ -1,8 +1,7 @@
 """Daily triage orchestrator — fetch, dedupe, enrich, score.
 
 Extracted from `scripts/triage.py` in M3 (#537). Module-load side effects
-(SIGTERM hijack, `_FEEDBACK_BLOCK = _build_feedback_block()` DB read,
-the scorer's model read, `load_env()`) all moved
+(SIGTERM hijack, the scorer's model read, `load_env()`) all moved
 into `main()` so this module can be imported safely from tests and other
 modules without producing real I/O. The script-entry-point behavior is
 preserved by `scripts/triage.py` which installs the SIGTERM handler and
@@ -47,7 +46,7 @@ from findajob.metrics.config_changes import detect_and_record
 from findajob.onboarding import is_complete as _onboarding_is_complete
 from findajob.paths import BASE, load_env
 from findajob.profile import target_role_text
-from findajob.scoring import _build_feedback_block, score_job, write_score
+from findajob.scoring import score_job, write_score
 from findajob.scoring_loop import learned_adjustment_mode, load_history, run_shadow_pass
 from findajob.triage.contacts import find_contacts
 from findajob.triage.null_score_retry import score_null_manual_review_rows
@@ -182,7 +181,6 @@ def _resolve_degenerate_linkedin_title(conn: sqlite3.Connection, job: dict, job_
 def main(gmail_since_days: int | None = None):
     # Module-load side effects deferred to here so import is safe:
     load_env()
-    feedback_block = _build_feedback_block()
 
     # Don't crash on stacks where the operator hasn't completed onboarding —
     # cron fires every day regardless. Sentinel-driven no-op keeps
@@ -575,7 +573,6 @@ def main(gmail_since_days: int | None = None):
                     row["location"] or "",
                     row["raw_jd_text"] or "",
                     candidate_profile,
-                    feedback_block=feedback_block,
                 ),
             )
 
@@ -621,7 +618,7 @@ def main(gmail_since_days: int | None = None):
                 # log_call requires a real value and can never fall back silently.
                 # The model is the one the transport reported sending (#1169); only a
                 # row with no call at all reads the role file.
-                scoring_input = (row["raw_jd_text"] or "") + candidate_profile + (feedback_block or "")
+                scoring_input = (row["raw_jd_text"] or "") + candidate_profile
                 scoring_output = str(scored)
                 log_call(
                     conn,
@@ -647,7 +644,7 @@ def main(gmail_since_days: int | None = None):
         log_event("scoring_complete", total=score_total, scored=scored_count, errors=score_errors)
 
     if not paused:
-        rescored = score_null_manual_review_rows(conn, candidate_profile, feedback_block)
+        rescored = score_null_manual_review_rows(conn, candidate_profile)
         if rescored:
             log_event("null_score_retry_complete", rescored=rescored)
 

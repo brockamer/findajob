@@ -114,7 +114,7 @@ def test_null_score_row_rescored_to_scored(db):
         "findajob.triage.null_score_retry.score_job",
         return_value=(fake_score, fake_latency, None),
     ):
-        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+        count = score_null_manual_review_rows(db, "profile text", limit=50)
 
     assert count == 1
     row = db.execute("SELECT stage, relevance_score FROM jobs WHERE id='fp1'").fetchone()
@@ -137,7 +137,7 @@ def test_real_flag_row_not_retried(db):
     _insert_job(db, "fp2", "manual_review", relevance_score=5)
 
     with patch("findajob.triage.null_score_retry.score_job") as mock_score:
-        score_null_manual_review_rows(db, "profile text", "", limit=50)
+        score_null_manual_review_rows(db, "profile text", limit=50)
 
     mock_score.assert_not_called()
 
@@ -147,7 +147,7 @@ def test_aged_out_rows_excluded(db):
     _insert_job(db, "fp3", "manual_review", relevance_score=None, days_old=8)
 
     with patch("findajob.triage.null_score_retry.score_job") as mock_score:
-        score_null_manual_review_rows(db, "profile text", "", limit=50)
+        score_null_manual_review_rows(db, "profile text", limit=50)
 
     mock_score.assert_not_called()
 
@@ -163,7 +163,7 @@ def test_limit_caps_retry_batch(db):
         "findajob.triage.null_score_retry.score_job",
         return_value=(fake_score, 100, None),
     ):
-        count = score_null_manual_review_rows(db, "profile text", "", limit=3)
+        count = score_null_manual_review_rows(db, "profile text", limit=3)
 
     assert count == 3
 
@@ -178,7 +178,7 @@ def test_retry_writes_tier_scored_by_and_status(db):
         "findajob.triage.null_score_retry.score_job",
         return_value=({**GOOD_SCORE, "scored_by": "llm", "company_tier": "tier_1"}, 500, None),
     ):
-        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+        count = score_null_manual_review_rows(db, "profile text", limit=50)
 
     assert count == 1
     row = db.execute("SELECT scored_by, company_tier, status FROM jobs WHERE id='fp1'").fetchone()
@@ -207,7 +207,7 @@ def test_null_retry_stops_on_first_pause_and_leaves_the_rest(db):
         return ({**GOOD_SCORE}, 100, None)
 
     with patch("findajob.triage.null_score_retry.score_job", side_effect=fake_score):
-        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+        count = score_null_manual_review_rows(db, "profile text", limit=50)
 
     assert count == 1
     assert len(calls) == 2
@@ -221,7 +221,7 @@ def test_null_retry_stops_on_every_stopping_reason(db, reason):
     for i in range(1, 4):
         _insert_job(db, f"fp{i}", "manual_review", relevance_score=None)
     with patch("findajob.triage.null_score_retry.score_job", side_effect=_paused(reason)) as mock_score:
-        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+        count = score_null_manual_review_rows(db, "profile text", limit=50)
     assert count == 0
     assert mock_score.call_count == 1
 
@@ -238,7 +238,7 @@ def test_null_retry_busy_skips_one_row_only(db):
         return ({**GOOD_SCORE}, 100, None)
 
     with patch("findajob.triage.null_score_retry.score_job", side_effect=fake_score):
-        count = score_null_manual_review_rows(db, "profile text", "", limit=50)
+        count = score_null_manual_review_rows(db, "profile text", limit=50)
 
     assert count == 2
     assert len(calls) == 3

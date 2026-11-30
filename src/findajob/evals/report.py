@@ -31,16 +31,16 @@ _POWER_MIN_GROUPS = 150
 
 WAYS = {
     "arm1": "No history",
-    "arm2": "Today's hint",
+    "arm2": "The old hint",
     "arm3": "The learning trial",
     "derived": "Hint plus trial",
 }
 NOISE_WAY = "No history, second time"
 COMPARISON_LABELS = {
-    ("arm2", "arm1"): "Today's hint against no history",
+    ("arm2", "arm1"): "The old hint against no history",
     ("arm3", "arm1"): "The learning trial against no history",
-    ("arm3", "arm2"): "The learning trial against today's hint",
-    ("derived", "arm2"): "Hint plus trial against today's hint",
+    ("arm3", "arm2"): "The learning trial against the old hint",
+    ("derived", "arm2"): "Hint plus trial against the old hint",
     _REPEAT: "No history, scored a second time, against the first time",
 }
 VERDICT_WORDS = {
@@ -58,10 +58,10 @@ CALIBRATION_WORDS = {
 }
 
 HINT = {
-    "better": "Today's hint scored more of the made-up jobs right than no history did.",
-    "worse": "Today's hint scored fewer of the made-up jobs right than no history did.",
-    "no_clear_difference": "Today's hint made no clear difference compared with no history.",
-    "not_enough": "Today's hint changed too few jobs to say whether it helps.",
+    "better": "The old hint scored more of the made-up jobs right than no history did.",
+    "worse": "The old hint scored fewer of the made-up jobs right than no history did.",
+    "no_clear_difference": "The old hint made no clear difference compared with no history.",
+    "not_enough": "The old hint changed too few jobs to say whether it helps.",
 }
 TRIAL_VS_NONE = {
     "better": (
@@ -77,11 +77,11 @@ TRIAL_VS_NONE = {
     "not_enough": "The learning trial changed too few jobs to say whether it helps.",
 }
 TRIAL_VS_HINT = {
-    "better": "The learning trial scored more jobs right than today's hint.",
-    "worse": "Today's hint scored more jobs right than the learning trial.",
-    "no_clear_difference": "Compared with today's hint, the learning trial made no clear difference.",
-    "not_beyond_random": "Against today's hint, the learning trial did no better than lowering jobs at random.",
-    "not_enough": "Too few jobs differ between the learning trial and today's hint to compare them.",
+    "better": "The learning trial scored more jobs right than the old hint.",
+    "worse": "The old hint scored more jobs right than the learning trial.",
+    "no_clear_difference": "Compared with the old hint, the learning trial made no clear difference.",
+    "not_beyond_random": "Against the old hint, the learning trial did no better than lowering jobs at random.",
+    "not_enough": "Too few jobs differ between the learning trial and the old hint to compare them.",
 }
 TARGET_NONE = "The learning trial did not push any of the candidate's own target-title jobs below 7."
 TARGET_SOME = "The learning trial pushed {n} of the candidate's {total} target-title jobs below 7."
@@ -322,6 +322,7 @@ def _versions(results: Mapping[str, Any]) -> list[str]:
         f"- Date of this run: {results['run_date']}",
         f"- Scorer model: {', '.join(results['models'])}, as reported by the AI provider for each call",
         f"- Scorer instructions: `config/roles/job_scorer.md`, SHA-256 `{results['role_sha256']}`",
+        "- A later change to the scorer's model or instructions shows on this page only after the next run.",
         f"- Learning trial: version `{results['loop_version']}`, settings: {params}",
         f"- Made-up data: {results['corpus_size']:,} titles in all; data SHA-256 `{results['data_sha256']}`",
         f"- findajob version: {results['app_version']}",
@@ -351,7 +352,7 @@ def _data_section(results: Mapping[str, Any]) -> list[str]:
         "7, this page counts it as a good fit hidden.",
         "- The history was written so that the learning trial's rules pick up most of those patterns. The run "
         "measures what that is worth next to what the AI does with the same history.",
-        "- Today's hint shows the AI up to six turned-down titles for each reason, sorted alphabetically, so the AI "
+        "- The old hint showed the AI up to six turned-down titles for each reason, sorted alphabetically, so the AI "
         "saw only part of the history. The exact text is in `evals/learning_loop/hint_block.txt`.",
         "- All names, employers, places and postings are invented. The files are in `evals/learning_loop/`.",
     ]
@@ -393,13 +394,17 @@ def render_page(results: Mapping[str, Any], summary: Summary) -> str:
             ("Way", "What findajob knew"),
             [
                 ("No history", "Nothing about past choices."),
-                ("Today's hint", "The list of turned-down jobs that findajob gives the AI today."),
+                (
+                    "The old hint",
+                    "The list of turned-down jobs that findajob gave the AI until 2026-11-30, when it was dropped "
+                    "(#1391).",
+                ),
                 (
                     "The learning trial",
                     "The no-history scores, then lowered by code that compares each job with similar past jobs. "
                     "findajob runs this alongside its real scores today without changing any of them.",
                 ),
-                ("Hint plus trial", "Today's hint's scores, lowered by the same code."),
+                ("Hint plus trial", "The old hint's scores, lowered by the same code."),
             ],
         ),
         "",

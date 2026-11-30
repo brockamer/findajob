@@ -19,7 +19,6 @@ NULL_SCORE_RETRY_DAYS = 7  # rows older than this are skipped (genuinely broken 
 def score_null_manual_review_rows(
     conn: sqlite3.Connection,
     candidate_profile: str,
-    feedback_block: str,
     limit: int = NULL_SCORE_RETRY_LIMIT,
 ) -> int:
     """Re-score manual_review rows that have relevance_score=NULL (prior scorer failure).
@@ -55,7 +54,6 @@ def score_null_manual_review_rows(
                 row["location"] or "",
                 row["raw_jd_text"] or "",
                 candidate_profile,
-                feedback_block=feedback_block,
             )
         except FreeModelsPaused as e:
             # Not a failure: the row stays manual_review for the next run (#1355).
