@@ -30,6 +30,14 @@ To restore onto an already-onboarded instance: navigate directly to
 `/onboarding/restore/`. The app will ask you to confirm the overwrite. The
 instance keeps its own API keys and sign-in.
 
+A backup holds the shipped config of the version that made it (`config/roles/`,
+`model_pricing.yaml` and the other files the image seeds). After the restore
+swaps the state in, it copies the running image's shipped config over
+`config/`, as the container does at every start, so the restored instance runs
+this version's role prompts and rates at once rather than after the next
+restart. Files the image does not ship (your choices, filters, `gmail.json`)
+are left as the backup had them. If that copy fails, the restore rolls back.
+
 Restoring a backup from an older version brings its database up to the current
 schema. The restore fails and rolls back, leaving the instance as it was, if the
 backup holds any job with `score_status='needs_info'`.

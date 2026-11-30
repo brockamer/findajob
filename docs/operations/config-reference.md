@@ -203,6 +203,24 @@ A role not listed uses the `model:` line in its role file. `overrides: {}` means
 
 ---
 
+## config/model_pricing.yaml
+
+Shipped config: the rates of the models findajob calls outside OpenRouter. Today that is one, podcast audio (`findajob.llm.tts`, which calls Gemini directly). OpenRouter models have no entry: their prices come from OpenRouter's response and its public model list. The image carries the file, and the entrypoint re-seeds it on every start and an in-app restore re-seeds it after the restore, so a local edit does not last and a backup's older copy does not outlive the restore.
+
+```yaml
+direct_models:
+  podcast_tts:
+    name: Display name shown on /settings/models/
+    provider: gemini
+    model: id sent to the provider
+    input_per_mtok: USD per million input tokens
+    output_per_mtok: USD per million output tokens
+```
+
+Every entry holds those five fields; the strings must not be blank and each rate must be a finite number of 0 or more. A missing file, the old `default:`/`models:` shape, a missing entry or a bad field makes podcast generation fail with "Podcasts aren't available right now." before any request is sent, and the Models page shows the same sentence in its "Podcast voices" row. Cost for a podcast is computed from the token counts Gemini reports and these rates. The file is read on every call, so a change applies without a restart. Details: [`docs/architecture/models-and-paths.md`](../architecture/models-and-paths.md#models-called-outside-openrouter).
+
+---
+
 ## config/paths.env
 
 Binary path overrides for your platform. Only needed if your binaries are in non-standard locations.
@@ -277,6 +295,8 @@ The pipeline itself sees them at `/app/…` inside the container via bind mounts
 | API keys | `data/.env` | `state/data/.env` | `/app/data/.env` |
 | Personal config | `config/*.yaml\|.txt\|.json` | `state/config/*` | `/app/config/*` |
 | Candidate profile | `candidate_context/profile.md` | `state/candidate_context/profile.md` | `/app/candidate_context/profile.md` |
+
+`JSP_BUNDLED_CONFIG` names the directory that holds the image's shipped config. It defaults to `/opt/findajob/bundled-config`, where the image puts it, and is normally unset. An in-app restore copies that directory over `config/` (the same copy the entrypoint makes at start), and does nothing when the directory does not exist, as on a source checkout. Set the variable only to point a test at another directory.
 
 Where this doc says "edit `data/.env`" or "place file in `config/`," Docker
 users should substitute the corresponding `state/…` path on the host. Content

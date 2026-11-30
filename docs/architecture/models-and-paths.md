@@ -44,7 +44,7 @@ An override applies only to a role whose default is an `openrouter:` model; `cho
 
 **Provider pin.** A role that passes `pin_provider` (the roles that use prompt caching pin `anthropic`) keeps `provider: {"only": [<vendor>]}` while the model's vendor matches the pin, plus the deny when the model is an override. When the vendor does not match (an override to another vendor's model), the pin is dropped, the transport emits `openrouter_pin_dropped`, and the block is the deny alone, or no block for a `:free` id. Prompt caching that depends on the pin does not apply to the other vendor's model.
 
-**Prices and the model list.** `findajob.openrouter_models.fetch_models()` reads OpenRouter's public model list (one keyless GET, cached in process for an hour, a failure for 60 seconds). Only the Models page and the prep cost projection read it. No LLM call and no spend gate reads it: the gates sum `cost_log`. A call's cost is the cost OpenRouter returns with the response, and an estimate for a model nobody has run is priced from this list. Nothing reads `config/model_pricing.yaml` any more; it still holds its OpenRouter rows until a later change reshapes the file. When the list is unavailable, the page refuses to set a new model, because it cannot check the id; Clear still works. Calls are not affected.
+**Prices and the model list.** `findajob.openrouter_models.fetch_models()` reads OpenRouter's public model list (one keyless GET, cached in process for an hour, a failure for 60 seconds). Only the Models page and the prep cost projection read it. No LLM call and no spend gate reads it: the gates sum `cost_log`. A call's cost is the cost OpenRouter returns with the response, and an estimate for a model nobody has run is priced from this list. `config/model_pricing.yaml` is not an OpenRouter price table: it holds only the models called outside OpenRouter (below). When the list is unavailable, the page refuses to set a new model, because it cannot check the id; Clear still works. Calls are not affected.
 
 **Events and notice.** Events go to `logs/pipeline.jsonl`; the first two repeat at most once per process per file version.
 
@@ -58,6 +58,35 @@ An override applies only to a role whose default is an `openrouter:` model; `cho
 | `config_change_record_failed` | The `config_changes` row for a save could not be written; the save stands. |
 
 **Provenance.** Every save or clear adds one `config_changes` row for the lever `model_overrides` (`changed_by='settings_models'`, a summary such as `<role>: <old or default> → <new or default>`) with the content hash of the file as written, so the next `detect_and_record()` scan adds nothing for the same change. The role files for the scorer, resume, cover letter, briefing, outreach and company-research prompts are also levers, so an upgrade that adds the metadata keys above makes the first triage after it record one row per file; they read like prompt edits but change no prompt.
+
+## Models called outside OpenRouter
+
+Podcast audio is the one call that does not go through `findajob.llm.openrouter.complete()`: `findajob.llm.tts` calls Gemini directly with `GEMINI_API_KEY`. It still shares the spend gate and `log_call` with the transport. Its model id, display name and per-million-token rates live in `config/model_pricing.yaml`:
+
+```yaml
+direct_models:
+  podcast_tts:
+    name: ...
+    provider: gemini
+    model: ...
+    input_per_mtok: ...
+    output_per_mtok: ...
+```
+
+`findajob.llm.model_resolver.direct_model("podcast_tts")` reads the entry fresh on every call. Cost is computed from the token counts Gemini returns and these rates, and `cost_log.model` holds the bare Gemini id. A missing, old-shape or malformed entry (a rate that is not a finite number of at least 0, a blank id) raises `DirectModelUnavailable` before any HTTP request. The on-demand route then redirects with `podcast_error=podcasts_unavailable` (the materials page shows "Podcasts aren't available right now."). The auto-generate path sends a "Podcast failed" ntfy with that sentence as its body and logs the cause (type and message) in the `podcast_error` event in `pipeline.jsonl`. The file is shipped config: the entrypoint re-seeds it on every start and an in-app restore re-seeds it too, so an edit does not last. The Models page shows the model in a fixed "Podcast voices" row with no control (the model is not an override; `choosable_roles()` does not list it).
+
+## Prompt text kept in config
+
+Two kinds of prompt text live in `config/roles/` subdirectories, shipped with the image like the role files. Neither is a role: `choosable_roles()` and the Models page do not list them, and the `/config/` editor lists only the direct children of `config/roles/`, so they are edited as files and re-seeded on every start.
+
+| Files | Read by | Rule |
+|---|---|---|
+| `config/roles/podcast_formats/<format>.md` (`brief`, `critical_analysis`, `deep_dive`, `deep_dive_long`, `qa_drill`) | `findajob.interview.podcast_formats.load_format_instructions`, once per podcast | The file set equals `PODCAST_FORMATS`. One trailing newline is stripped on read. A missing or empty file raises, and the podcast fails like any other podcast failure. |
+| `config/roles/user_prompts/company_discoverer.md` | `findajob.discoverer.prompt.build_prompt`, on every call | A `str.format` template that must keep `{role_headline}` and `{profile}`; the other placeholders are listed in the shipped file. An empty file, a missing required placeholder or an unknown placeholder raises `PromptTemplateError`; the run logs `discovery_failed` with reason `prompt_template_unavailable`, sends the ntfy, and makes no LLM call. |
+
+## Onboarding key check
+
+`findajob.onboarding.openrouter_smoke.verify_openrouter_key` sends a 1-token completion with the model `resolve("job_scorer")` returns, the first model a scheduled run calls, so it follows the Models page. 401, 402 and 429 keep their own messages. When OpenRouter answers 400 or 404 and the body says a model cannot be used, the check says the key works but names the cause: the account's OpenRouter privacy settings blocking the model (`MSG_PRIVACY_BLOCKS_MODEL`, which points to those settings) or the model not being available (`MSG_MODEL_NOT_AVAILABLE`). Either case writes `onboarding_smoke_model_refused` (`http_code`, `model`, `excerpt`). The text names no model id.
 
 ## Pipeline plumbing
 

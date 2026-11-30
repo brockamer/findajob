@@ -26,9 +26,10 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/scorer_prefilter.py     # deterministic pre-filter (Stage 1, location gate, Stage 2)
 <repo>/src/findajob/location_gate.py        # location gate (#1217) — load_targets/location_mismatch over config/target_locations.txt; compares US states + countries only, unplaceable locations pass
 <repo>/src/findajob/llm/openrouter.py       # canonical OpenRouter HTTP wrapper (#470) — complete(), CompletionResult, OpenRouterError; cache_control on cached_prefix + cache_system axes
-<repo>/src/findajob/llm/model_resolver.py # resolve(role) — the model a role calls: config/model_overrides.yaml, else the role file's `model:`; parse_model_id/reject_reason (concrete `vendor/model[:free]` ids), set_override/write_overrides (atomic, locked), role_info (frontmatter label/summary/group/use_noun/cost_operations) (#1169)
+<repo>/src/findajob/llm/model_resolver.py # resolve(role) — the model a role calls: config/model_overrides.yaml, else the role file's `model:`; parse_model_id/reject_reason (concrete `vendor/model[:free]` ids), set_override/write_overrides (atomic, locked), role_info (frontmatter label/summary/group/use_noun/cost_operations), direct_model() (the entry for a model called outside OpenRouter in config/model_pricing.yaml; raises DirectModelUnavailable) (#1169)
 <repo>/src/findajob/openrouter_models.py    # fetch_models() — OpenRouter's public model list (keyless GET, in-process cache, returns None on any failure); validation and prices for the Models page and the prep cost projection (#1169)
-<repo>/src/findajob/llm/tts.py              # Gemini TTS wrapper (#870) — generate_audio(), pcm_to_mp3(), generate_podcast(); MultiSpeakerVoiceConfig two-speaker rendering via Google AI API
+<repo>/src/findajob/llm/tts.py              # Gemini TTS wrapper (#870) — generate_audio(), pcm_to_mp3(), generate_podcast(); MultiSpeakerVoiceConfig two-speaker rendering via Google AI API. The one direct (non-OpenRouter) call: model id and rates come from config/model_pricing.yaml (model_resolver.direct_model), cost from Gemini's token counts (#1169)
+<repo>/src/findajob/interview/podcast_formats.py # load_format_instructions(fmt) — reads config/roles/podcast_formats/<fmt>.md; the file set equals llm.tts.PODCAST_FORMATS (#1169)
 <repo>/src/findajob/cost_rollups.py         # SQL helpers backing all cost surfaces — per_job_cost, per_job_breakdown, weekly_spend, projected_monthly, spend_this_month, role_use_estimate/role_use_estimates (cost of one call of a role on a model: history median, else token medians at live list rates)
 <repo>/src/findajob/web/app.py               # FastAPI app factory (create_app)
 <repo>/src/findajob/web/middleware/disconnect_state.py # ASGI middleware wrapping receive() to record http.disconnect into scope["findajob.client_disconnected"] (#743) — passive observation, no race with Starlette's listen_for_disconnect; SSE route reads the flag via is_cancelled closure
@@ -59,7 +60,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/routes/onboarding_restore.py # GET/POST /onboarding/restore/{,upload} — restore from backup tarball as alternative to chat-interview onboarding (#841); confirm-overwrite gate on already-onboarded stacks
 <repo>/src/findajob/web/connections_upload.py # Shared validator + atomic-write for LinkedIn connections.csv — header/size/UTF-8 checks, REQUIRED_COLUMNS, MAX_BYTES, atomic os.replace; consumed by onboarding_connections (#571) AND settings_connections (#614) so the two upload paths can't drift
 <repo>/src/findajob/web/backup.py            # Streaming tarball creation with sqlite3 .backup API — produces state/ contract tarball for /settings/backup/ (#841)
-<repo>/src/findajob/web/restore.py           # Tarball validation (incl. reading the gzip stream to its end: NUL-only trailer, CRC) + atomic extraction with rollback — consumed by /onboarding/restore/ (#841)
+<repo>/src/findajob/web/restore.py           # Tarball validation (incl. reading the gzip stream to its end: NUL-only trailer, CRC) + atomic extraction with rollback, then re-seeds the image's shipped config over config/ (paths.BUNDLED_CONFIG_DIR) — consumed by /onboarding/restore/ (#841, #1169)
 <repo>/src/findajob/web/routes/settings_backup.py # GET /settings/backup/, POST /settings/backup/download — one-click backup tarball download (#841)
 <repo>/src/findajob/web/routes/settings_feed_urls.py # GET /settings/feed-urls/ (lists configured feeds) + POST /settings/feed-urls/verify — "Verify feed URLs" button; probes via findajob.fetchers.feed_probe (#985)
 <repo>/src/findajob/web/routes/notifications.py # GET /notifications/, POST /notifications/{id}/read, POST /notifications/mark-all-read, GET /notifications/badge — in-app notification dashboard (#440)
@@ -67,7 +68,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/onboarding/injector.py  # atomic write + backup + Tier-1 derivation + sentinel
 <repo>/src/findajob/onboarding/session_store.py # onboarding_sessions CRUD (history/captured_blocks/find_active)
 <repo>/src/findajob/onboarding/interview_runner.py # thin shim around `findajob.llm.openrouter`; preserves InterviewRunnerError.user_message contract for chat-UI verbatim render (Sonnet 4.6 pinned, #471)
-<repo>/src/findajob/discoverer/                # company discovery library — prompt, parser, runner, writer
+<repo>/src/findajob/discoverer/                # company discovery library — prompt (fills the template in config/roles/user_prompts/company_discoverer.md), parser, runner, writer
 <repo>/src/findajob/web/routes/healthz.py    # GET /healthz
 <repo>/src/findajob/web/routes/tools_critique.py # GET /tools/critique-review/ — live recruiter-critique aggregate view (#933)
 <repo>/src/findajob/web/routes/materials.py  # GET /materials/ — candidate materials viewer; POST /materials/{fp}/files/{name} — in-browser .md editor w/ .docx auto-regen (#210); uses folder_resolver
@@ -100,7 +101,10 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 # ── Config (pipeline operation — mostly gitignored) ──────────────────────────
 <repo>/config/paths.env                     # binary path overrides (gitignored; see paths.env.example)
-<repo>/config/roles/                        # role .md files (19 roles)
+<repo>/config/roles/                        # role .md files (19 roles); the two subdirectories below are prompt text, not roles
+<repo>/config/roles/podcast_formats/        # one .md per podcast format (brief, critical_analysis, deep_dive, deep_dive_long, qa_drill); read by interview/podcast_formats.py (#1169)
+<repo>/config/roles/user_prompts/           # company_discoverer.md — the discoverer's user-prompt template; must keep {role_headline} and {profile} (#1169)
+<repo>/config/model_pricing.yaml            # direct_models: model id, name and per-million-token rates of the models called outside OpenRouter (podcast_tts); shipped config, re-seeded on every start and after a restore (#1169)
 <repo>/config/model_overrides.yaml           # the operator's per-role model choices, written by /settings/models/ (gitignored, not in the image; absent until the first save)
 <repo>/config/scoring_schema.json           # JSON schema for LLM scorer output validation
 <repo>/config/rapidapi_feeds.yaml            # operator-curated feed table (gitignored; see rapidapi_feeds.yaml.example)
