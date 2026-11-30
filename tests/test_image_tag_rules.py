@@ -1,6 +1,7 @@
 """Tag rules for the GHCR image (#1378), driven through the real bash helper."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -146,23 +147,49 @@ def _steps(name):
     return [step for job in doc["jobs"].values() for step in job["steps"]]
 
 
-LATEST_REF = "${IMAGE}:latest"  # the reference a step must write to publish :latest
+LATEST = re.compile(r":latest\b")  # any spelling of a :latest reference
+
+
+def _code(run):
+    """A run block without its comment lines, so prose about :latest is ignored."""
+    return "\n".join(line for line in run.splitlines() if not line.lstrip().startswith("#"))
 
 
 def test_main_pushes_publish_edge_and_never_latest():
-    compute = next(s for s in _steps("build-image.yml") if s.get("id") == "tags")["run"]
+    compute = _code(next(s for s in _steps("build-image.yml") if s.get("id") == "tags")["run"])
     main_branch = compute.split("refs/heads/main ]]; then", 1)[1].split("elif", 1)[0]
     assert "${IMAGE}:edge" in main_branch
-    assert LATEST_REF not in compute
+    assert not LATEST.search(compute)
 
 
 def test_only_the_move_step_publishes_latest_and_it_asks_the_script():
     steps = _steps("build-image.yml")
-    writers = [s.get("name") for s in steps if LATEST_REF in s.get("run", "")]
+    writers = [s.get("name") for s in steps if LATEST.search(_code(s.get("run", "")))]
     assert writers == ["Move :latest"]
-    move = next(s for s in steps if s.get("name") == "Move :latest")["run"]
+    move = _code(next(s for s in steps if s.get("name") == "Move :latest")["run"])
     assert "set -eo pipefail" in move
-    assert "image_tags.sh latest-decision" in move
+    # The script decides from the remote tag list, piped straight in.
+    assert re.search(
+        r"git ls-remote --tags --refs origin 'v\*' \\\n\s*\| sed [^\n]*\\\n"
+        r"\s*\| bash \.github/scripts/image_tags\.sh latest-decision ",
+        move,
+    )
+    # The one copy to :latest sits directly under the "yes" gate.
+    assert move.count("imagetools create") == 1
+    assert re.search(
+        r'if \[\[ "\$\{DECISION\}" == yes:\* \]\]; then\n'
+        r'\s*docker buildx imagetools create -t "\$\{IMAGE\}:latest" "\$\{IMAGE\}:\$\{VERSION\}"\n',
+        move,
+    )
+
+
+def test_move_runs_after_the_push_and_only_for_a_tag_build():
+    steps = _steps("build-image.yml")
+    names = [s.get("name") for s in steps]
+    assert names.index("Move :latest") > names.index("Build and push")
+    move = steps[names.index("Move :latest")]
+    assert "steps.tags.outputs.version != ''" in move["if"]
+    assert "env.IS_FORK_PR != 'true'" in move["if"]
 
 
 def test_retag_workflow_validates_with_the_script():
