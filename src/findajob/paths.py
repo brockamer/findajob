@@ -50,6 +50,15 @@ BASE: str = IMAGE_ROOT
 if "JSP_BASE" in os.environ:
     BASE = str(pathlib.Path(os.environ["JSP_BASE"]).resolve())
 
+# Where the image keeps the tracked config it ships (roles/, model_pricing.yaml, ...).
+# ops/entrypoint.sh copies it over $BASE/config/ on every container start
+# (``cp -R /opt/findajob/bundled-config/. "$JSP_BASE/config/"``), and an in-app
+# restore does the same after swapping the state in (findajob.web.restore). The
+# entrypoint and this default must name the same path. The directory does not
+# exist outside the image (dev box, tests), where a restore skips the copy.
+# JSP_BUNDLED_CONFIG overrides it so a test can point it at a tmpdir.
+BUNDLED_CONFIG_DIR: str = os.environ.get("JSP_BUNDLED_CONFIG") or "/opt/findajob/bundled-config"
+
 # Load binary paths from config/paths.env
 _cfg: dict = {}
 _penv = pathlib.Path(BASE) / "config" / "paths.env"

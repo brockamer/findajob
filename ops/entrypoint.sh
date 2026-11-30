@@ -81,6 +81,8 @@ fi
 # --- 3. Seed bundled tracked config into $JSP_BASE/config -----------------
 # Copy contents (not the directory) so tracked files land alongside any
 # operator-personal files that already exist.
+# The same copy runs after an in-app restore: findajob.paths.BUNDLED_CONFIG_DIR
+# names this path, and the two must stay equal.
 if [ -d /opt/findajob/bundled-config ]; then
     cp -R /opt/findajob/bundled-config/. "$JSP_BASE/config/"
 fi

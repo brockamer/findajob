@@ -8,7 +8,10 @@ Restore flow:
    dirs into place.
 4. Keep the target's own secrets files that the tarball does not supply, and fix
    permissions on secrets files.
-5. Write the onboarding sentinel.
+5. Re-seed the image's shipped config over ``config/``, as the container
+   entrypoint does at start, so a backup from an older version brings no stale
+   role file or pricing file into the running image.
+6. Write the onboarding sentinel.
 
 On failure mid-swap, the rollback dir allows recovery.
 """
@@ -26,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+import findajob.paths
 from findajob.env_file import SECRET_STATE_FILES, write_private
 from findajob.restore_lock import LOCK_NAME
 
@@ -318,11 +322,13 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
         rollback.mkdir(parents=True, exist_ok=True)
 
         skip_names = {staging.name, rollback.name}
+        swapped: set[str] = set()
 
         for dirname in _STATE_DIRS:
             staged = staging / dirname
             if not staged.exists():
                 continue
+            swapped.add(dirname)
 
             existing = base / dirname
             if existing.is_dir():
@@ -356,6 +362,8 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
             if secret_path.is_file():
                 secret_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
+        _reseed_bundled_config(base, rollback, config_swapped="config" in swapped)
+
         db_path = base / "data" / "pipeline.db"
         if db_path.is_file():
             migrate_error = _run_schema_migration(db_path)
@@ -378,6 +386,41 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
         _attempt_rollback(base, rollback)
         _cleanup(staging)
         return RestoreResult(success=False, error=str(exc))
+
+
+def _reseed_bundled_config(base: Path, rollback: Path, *, config_swapped: bool) -> None:
+    """Copy the image's shipped config over ``base/config``, as ``ops/entrypoint.sh`` does at start.
+
+    A backup carries the config of the version that made it, including role
+    files and ``model_pricing.yaml``. Without this the restored copies stay
+    until the next container restart. Files the bundle does not hold (operator
+    overrides, yaml, credentials) are untouched. Does nothing when the bundled
+    directory does not exist (a dev box, a test).
+
+    Raises on a copy failure; the caller's ``except`` rolls the whole restore
+    back. When the tarball held no ``config/`` (``config_swapped`` is false) the
+    swap moved none into ``rollback``, so the existing config is copied there
+    first: the rollback restores a directory from ``rollback`` only when it
+    holds it.
+    """
+    bundled = Path(findajob.paths.BUNDLED_CONFIG_DIR)
+    if not bundled.is_dir():
+        return
+    config = base / "config"
+    saved = rollback / "config"
+    if not config_swapped and config.is_dir():
+        # Save under a name _attempt_rollback ignores and rename into place only
+        # when the copy is whole: a partial rollback/config would make the
+        # rollback replace the live config with that fragment. The 0700 parent
+        # keeps config secrets private while they are being copied.
+        scratch = rollback / ".config-saving"
+        scratch.mkdir(mode=0o700)
+        try:
+            shutil.copytree(config, scratch / "config")
+            (scratch / "config").replace(saved)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+    shutil.copytree(bundled, config, dirs_exist_ok=True)
 
 
 def _run_schema_migration(db_path: Path) -> str | None:
