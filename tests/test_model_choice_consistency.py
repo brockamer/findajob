@@ -291,10 +291,10 @@ def test_pinned_role_overridden_within_its_own_vendor_keeps_the_pin_and_gains_th
     assert _pin_dropped(rig) == []
 
 
-def test_pinned_role_on_its_shipped_default_still_sends_its_pin(rig: Rig) -> None:
+def test_pinned_role_on_its_shipped_default_sends_its_pin_and_the_deny(rig: Rig) -> None:
     run_role("briefing_writer", "Brief me.", pin_provider="anthropic")
 
     sent = rig.chat_bodies[0]
     assert sent["model"] == OPUS
-    assert sent["provider"]["only"] == ["anthropic"]  # deny on defaults is #1354: not asserted here
+    assert sent["provider"] == {"only": ["anthropic"], "data_collection": "deny"}
     assert _pin_dropped(rig) == []
