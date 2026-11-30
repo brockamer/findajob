@@ -130,15 +130,18 @@ def resolve_prep_folder(
     if not rest or ".." in rest:
         return stored
     # Callers move and delete the folder this returns, so a remap must name one
-    # job's folder: never the root itself, never a top-level stage or hidden
-    # directory (``_applied``, ``_rejected``, ...), and never a path that a
-    # symlink carries outside the root.
-    if len(rest) == 1 and rest[0].startswith(("_", ".")):
+    # job's folder: never the root itself, never a stage or hidden directory
+    # (``_applied``, ``_rejected``, ... at any depth), and never a path that
+    # passes through a symlink below the root.
+    if rest[-1].startswith(("_", ".")):
         return stored
     root = os.fspath(companies_root) if companies_root is not None else os.path.join(BASE, "companies")
     candidate = os.path.join(root, *rest)
-    real_root = os.path.realpath(root)
-    real_candidate = os.path.realpath(candidate)
-    if os.path.commonpath([real_root, real_candidate]) != real_root or real_candidate == real_root:
+    try:
+        real_root = os.path.realpath(root)
+        real_candidate = os.path.realpath(candidate)
+    except ValueError:  # e.g. a NUL byte in a hand-edited row
+        return stored
+    if real_candidate != os.path.join(real_root, *rest):
         return stored
     return candidate if os.path.isdir(candidate) else stored

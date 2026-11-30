@@ -116,3 +116,31 @@ def test_job_folder_under_stage_dir_still_resolves(root: Path) -> None:
     (root / "_applied" / "Acme_Job_2026-01-01_120000").mkdir(parents=True)
     stored = "/app/state/companies/_applied/Acme_Job_2026-01-01_120000"
     assert resolve_prep_folder(stored, root) == str(root / "_applied" / "Acme_Job_2026-01-01_120000")
+
+
+def test_symlink_inside_root_not_followed(root: Path) -> None:
+    """A link below the root must not let a remap reach another folder (scoped review)."""
+    (root / "_applied" / "X").mkdir(parents=True)
+    (root / "LinkApplied").symlink_to(root / "_applied", target_is_directory=True)
+    stored = "/app/state/companies/LinkApplied/X"
+    assert resolve_prep_folder(stored, root) == stored
+
+
+def test_nested_stage_dir_never_remaps(root: Path) -> None:
+    (root / "_applied" / "_rejected").mkdir(parents=True)
+    stored = "/app/state/companies/_applied/_rejected"
+    assert resolve_prep_folder(stored, root) == stored
+
+
+def test_nul_byte_returns_unchanged(root: Path) -> None:
+    stored = "/app/state/companies/bad\x00name"
+    assert resolve_prep_folder(stored, root) == stored
+
+
+def test_symlinked_root_still_resolves(tmp_path: Path) -> None:
+    real = tmp_path / "real_companies"
+    (real / "Acme_Job_2026-01-01_120000").mkdir(parents=True)
+    link_root = tmp_path / "companies_link"
+    link_root.symlink_to(real, target_is_directory=True)
+    stored = "/app/state/companies/Acme_Job_2026-01-01_120000"
+    assert resolve_prep_folder(stored, link_root) == str(link_root / "Acme_Job_2026-01-01_120000")
