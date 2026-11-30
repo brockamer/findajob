@@ -203,3 +203,13 @@ def test_live_test_success_returns_per_query_counts(monkeypatch: pytest.MonkeyPa
     assert result.bucket == "success"
     assert len(result.per_query) == 1
     assert result.per_query[0].count == 1
+
+
+def test_params_default_exact() -> None:
+    """Pins the request parameters sent with no config/search_settings.yaml (#1168)."""
+    assert JobsApi14IndeedAdapter()._params("q", "Anytown, ST") == {
+        "query": "q",
+        "location": "Anytown, ST",
+        "countryCode": "us",
+        "sortType": "date",
+    }

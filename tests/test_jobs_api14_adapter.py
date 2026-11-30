@@ -497,3 +497,14 @@ def test_live_test_does_not_paginate(monkeypatch: pytest.MonkeyPatch) -> None:
     # 2 queries × 1 page each = 2 calls (NOT 2 × 5 = 10)
     assert mock_get.call_count == 2
     assert result.ok is True
+
+
+def test_params_default_exact() -> None:
+    """Pins the request parameters sent with no config/search_settings.yaml (#1168)."""
+    assert JobsApi14Adapter()._params("q", "week", "Anytown, ST") == {
+        "query": "q",
+        "location": "Anytown, ST",
+        "datePosted": "week",
+        "employmentTypes": "fulltime",
+        "experienceLevels": "midSenior;director",
+    }
