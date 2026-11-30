@@ -5,7 +5,7 @@ not carry examples written for one candidate or one field. This is a denylist
 check: it catches the known field vocabulary and the known single-résumé
 headings, not every possible lapse.
 
-The top-level role files are the system message for their role. No code fills
+The role files and `podcast_formats/` are read as plain text. No code fills
 `{{...}}` placeholders in them, so an unfilled placeholder reaches the model as
 literal text. The `user_prompts/` files are `str.format` templates, where `{{`
 is the legal escape for a literal brace, so the placeholder check skips them.
@@ -45,7 +45,7 @@ def _all_role_files() -> list[Path]:
 
 
 def _system_role_files() -> list[Path]:
-    files = sorted(_ROLES_DIR.glob("*.md"))
+    files = sorted(p for p in _ROLES_DIR.rglob("*.md") if "user_prompts" not in p.relative_to(_ROLES_DIR).parts)
     assert files, f"no role prompts found under {_ROLES_DIR}"
     return files
 
