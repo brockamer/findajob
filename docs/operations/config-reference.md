@@ -104,16 +104,16 @@ LinkedIn and Indeed search queries. One per line. Blank lines and `#` comments i
 
 **Good examples:**
 ```
-hardware infrastructure engineer
-data center operations
-AI hardware program manager
-NPI technical lead
+backend software engineer
+clinical social worker
+high school math teacher
+hospital nurse manager
 ```
 
 **Bad examples (too long, keyword-stuffed):**
 ```
-senior hardware infrastructure program manager NPI
-data center AI GPU infrastructure engineer lead
+senior backend software engineer Python cloud platform
+licensed clinical social worker LCSW behavioral health outpatient
 ```
 
 ---

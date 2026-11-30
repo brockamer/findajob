@@ -22,6 +22,8 @@ import base64
 import re
 from pathlib import Path
 
+import pytest
+
 _ROLE_PATH = Path(__file__).parent.parent / "config" / "roles" / "onboarding_interviewer.md"
 
 
@@ -271,3 +273,104 @@ def test_phase_4_framing_and_pass_a_have_no_yes_no_polarity() -> None:
     assert not re.search(r"yes\s*/\s*no", block, re.IGNORECASE), "Phase 4 framing uses yes/no polarity; see #1129"
     assert "**Hide all of these**" in block
     assert not re.search(r"\bkeep\b", block, re.IGNORECASE), "Phase 4 framing uses 'keep'; see #1129"
+
+
+# ── #1153: examples in role prompts and config docs are candidate-neutral ──
+
+_REPO_ROOT = Path(__file__).parent.parent
+
+# Real company names the Tier 1 name-splitting caveat once used as examples, and a
+# reject label that read as one person's own. Base64 for the same reason as above.
+_REAL_EXAMPLE_TERMS_B64 = (
+    "U0FQ",
+    "Q29jYS1Db2xh",
+    "UHJvY3Rlcg==",
+    "R2FtYmxl",
+    "VG9vIFNvZnR3YXJlLUhlYXZ5",
+)
+
+_DISCOVERER_JARGON_B64 = "aHlwZXJzY2FsZXI="
+
+
+def _b64_terms(encoded: tuple[str, ...]) -> list[str]:
+    return [base64.b64decode(t).decode("ascii") for t in encoded]
+
+
+def _field_locked_hits(text: str) -> list[str]:
+    hits: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for term in _field_locked_terms():
+            if _term_regex(term).search(line):
+                hits.append(f"L{lineno}: {term}")
+    return hits
+
+
+def _strip_regex_escapes(text: str) -> str:
+    r"""Turn regex tokens like ``\b``, ``\s*`` and ``\s+`` into spaces so the words they join can be matched."""
+    return re.sub(r"\\[A-Za-z][*+?]?", " ", text)
+
+
+def _jsearch_queries_section() -> str:
+    """The `## config/jsearch_queries.txt` section of the config reference."""
+    text = (_REPO_ROOT / "docs" / "operations" / "config-reference.md").read_text(encoding="utf-8")
+    match = re.search(r"^## config/jsearch_queries\.txt\b.*?(?=^## )", text, re.DOTALL | re.MULTILINE)
+    assert match is not None, "could not locate the '## config/jsearch_queries.txt' section; doc structure changed?"
+    return match.group(0)
+
+
+def test_role_file_has_no_real_company_or_personal_label_examples() -> None:
+    """Examples in the onboarding prompt use fictional names and field-neutral labels (#1153)."""
+    text = _read_role()
+    hits = [term for term in _b64_terms(_REAL_EXAMPLE_TERMS_B64) if re.search(rf"\b{re.escape(term)}\b", text)]
+    assert not hits, f"onboarding role file uses a real company name or a one-person label as an example: {hits}"
+
+
+def test_in_domain_patterns_example_has_no_field_locked_vocabulary() -> None:
+    """The in-domain patterns example spans fields; no line carries one field's vocabulary (#1153)."""
+    raw = (_REPO_ROOT / "config" / "in_domain_patterns.yaml.example").read_text(encoding="utf-8")
+    hits = _field_locked_hits(_strip_regex_escapes(raw))
+    assert not hits, "in_domain_patterns.yaml.example carries field-locked vocabulary: " + "; ".join(hits)
+
+
+def test_config_reference_query_examples_have_no_field_locked_vocabulary() -> None:
+    """The jsearch_queries.txt examples in the config reference are field-neutral (#1153)."""
+    hits = _field_locked_hits(_jsearch_queries_section())
+    assert not hits, "config-reference jsearch_queries section carries field-locked vocabulary: " + "; ".join(hits)
+
+
+def test_jsearch_section_strip_finds_known_vocabulary() -> None:
+    """The section and escape helpers must see a planted term, or the two tests above prove nothing."""
+    planted = _field_locked_terms()[0]
+    assert _field_locked_hits(_strip_regex_escapes(r"'\b" + planted.replace(" ", r"\s*") + r"\b'"))
+    assert "jsearch_queries" in _jsearch_queries_section()
+
+
+@pytest.mark.parametrize("role", ["voice_processor.md", "company_discoverer.md"])
+def test_other_role_prompts_have_no_field_locked_vocabulary(role: str) -> None:
+    """Role prompts other than onboarding also carry no one field's vocabulary (#1153)."""
+    text = (_REPO_ROOT / "config" / "roles" / role).read_text(encoding="utf-8")
+    hits = _field_locked_hits(text)
+    assert not hits, f"{role} carries field-locked vocabulary: " + "; ".join(hits)
+
+
+def test_company_discoverer_has_no_one_field_jargon() -> None:
+    """company_discoverer.md uses no single field's industry jargon (#1153)."""
+    term = base64.b64decode(_DISCOVERER_JARGON_B64).decode("ascii")
+    text = (_REPO_ROOT / "config" / "roles" / "company_discoverer.md").read_text(encoding="utf-8")
+    assert not re.search(rf"\b{re.escape(term)}s?\b", text, re.IGNORECASE), "company_discoverer.md uses field jargon"
+
+
+def test_voice_processor_redacts_organizations_when_unsure() -> None:
+    """The writing-style prompt redacts an organization tied to the candidate, and when unsure (#1153).
+
+    The RULES line keeps prose when in doubt; organizations are the stated exception,
+    so the two rules cannot be read as contradicting each other.
+    """
+    text = re.sub(r"\s+", " ", (_REPO_ROOT / "config" / "roles" / "voice_processor.md").read_text(encoding="utf-8"))
+    assert "someone close to them has a personal connection to" in text  # REDACT list
+    assert "redact it as a named institution, however well known it is." in text  # keep-list carve-out
+    assert "If you cannot tell which case applies, redact it." in text
+    assert (
+        "The one exception is organizations, programs and movements: when you are unsure "
+        "whether one is tied to the candidate or someone close to them, redact it"
+    ) in text  # RULES line agrees
