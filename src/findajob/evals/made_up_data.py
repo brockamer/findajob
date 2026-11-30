@@ -17,6 +17,7 @@ No LLM call is made here.
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import json
 import random
@@ -36,7 +37,7 @@ from findajob.cleaning import clean_title
 from findajob.config_loader import _DEFAULT_SCORER_SCOPE
 from findajob.outcomes import OutcomeRecord
 from findajob.paths import IMAGE_ROOT
-from findajob.scoring_loop import AdvanceRecord, FeedbackHistory, RejectRecord
+from findajob.scoring_loop import AdvanceRecord, FeedbackHistory, RejectRecord, shadow_adjustment
 
 __all__ = [
     "EVAL_NOW",
@@ -51,6 +52,7 @@ __all__ = [
     "MadeUpData",
     "ScriptedHistory",
     "Segment",
+    "code_arm_report",
     "data_dir",
     "data_sha256",
     "generate",
@@ -627,6 +629,45 @@ def data_sha256(src_dir: Path | None = None) -> str:
 
 
 # --------------------------------------------------------------------------
+# Code-arm report (a measuring aid, not a test)
+# --------------------------------------------------------------------------
+
+
+def code_arm_report(data: MadeUpData, base_score: int) -> str:
+    """How far the no-LLM code arm reaches each segment at one base score.
+
+    For every segment: the jobs whose delta is -2, -1, 0 or above 0, then how many families had 0, 1, ... 8 of
+    their 8 jobs moved (delta not 0). It measures and decides nothing; no bar is checked here.
+    """
+    history = history_for_loop(data)
+    deltas: dict[str, dict[str, int]] = {}
+    for job in data.jobs:
+        deltas.setdefault(job.segment, {})[job.id] = shadow_adjustment(
+            job.title, job.company, base_score, history, exclude_job_id=job.id
+        ).delta
+    families: dict[str, list[EvalJob]] = {}
+    for job in data.jobs:
+        families.setdefault(job.family, []).append(job)
+    lines = [f"code arm at base score {base_score}"]
+    for segment in _SEGMENT_ORDER:
+        by_job = deltas.get(segment)
+        if by_job is None:
+            continue
+        values = list(by_job.values())
+        n_fams = sum(1 for fam in families.values() if fam[0].segment == segment)
+        lines.append(
+            f"{segment}: {len(values)} jobs in {n_fams} families; "
+            f"delta -2: {sum(v == -2 for v in values)}, -1: {sum(v == -1 for v in values)}, "
+            f"0: {sum(v == 0 for v in values)}, >0: {sum(v > 0 for v in values)}"
+        )
+        moved = collections.Counter(
+            sum(by_job[j.id] != 0 for j in fam) for fam in families.values() if fam[0].segment == segment
+        )
+        lines.append("  families by jobs moved (0..8): " + " ".join(f"{k}:{moved.get(k, 0)}" for k in range(9)))
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
 # Command line
 # --------------------------------------------------------------------------
 
@@ -637,9 +678,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Regenerate the tracked made-up data from templates.yaml, or check that it is current.",
     )
     parser.add_argument("--check", action="store_true", help="write nothing; exit 1 if the tracked files differ")
+    parser.add_argument(
+        "--code-arm-report",
+        action="store_true",
+        help="write nothing; print how far the no-LLM code arm reaches each segment, at base score 8 and 7",
+    )
     args = parser.parse_args(argv)
 
     src = data_dir()
+    if args.code_arm_report:
+        data = load_data(src)
+        print("\n\n".join(code_arm_report(data, base) for base in (8, 7)))
+        return 0
     templates_path = src / _TEMPLATES_FILE
     if not templates_path.is_file():
         print(f"made_up_data: {templates_path} is missing", file=sys.stderr)

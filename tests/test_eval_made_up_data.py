@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -327,6 +328,21 @@ def test_code_arm_reaches_the_pattern_jobs(data: m.MadeUpData, loop_history: sco
         for segment, values in sorted(deltas.items()):
             counts = collections.Counter(values)
             print(f"base {base} {segment}: {dict(sorted(counts.items()))}")
+
+
+def test_code_arm_report_counts_every_job(data: m.MadeUpData) -> None:
+    """The reporting helper is a measuring aid: it accounts for every job and family it is given."""
+    sample = tuple(j for j in data.jobs if j.family in {"role_pattern-01", "target-01"})
+    assert len(sample) == 2 * m.JOBS_PER_FAMILY
+    text = m.code_arm_report(replace(data, jobs=sample), 8)
+    assert text.splitlines()[0] == "code arm at base score 8"
+    assert "role_pattern: 8 jobs in 1 families" in text and "target: 8 jobs in 1 families" in text
+    for line in text.splitlines():
+        if "jobs in" in line:
+            counts = [int(x) for x in re.findall(r"(?:-2|-1|0|>0): (\d+)", line)]
+            assert sum(counts) == 8, line
+        if "families by jobs moved" in line:
+            assert sum(int(x.split(":")[1]) for x in line.split(": ", 1)[1].split()) == 1, line
 
 
 def test_code_arm_uses_history_now(data: m.MadeUpData, loop_history: scoring_loop.FeedbackHistory, monkeypatch) -> None:
