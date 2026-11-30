@@ -1,6 +1,6 @@
 # Find → prep → learn
 
-findajob runs a loop. Each night it finds and scores job postings. When you pick a job, it prepares the application. When you turn a job down, your reason is recorded. Today it changes a score only through a filter rule you approve; interviews, offers and employer rejections feed a watch-only trial (see [Learn](#learn)).
+findajob runs a loop. Each night it finds and scores job postings. When you pick a job, it prepares the application. When you turn a job down, your reason is recorded. Today it changes a score only through a filter rule you approve; interviews and offers feed a watch-only trial, and so does an employer rejection that comes after an interview or offer; one that comes before either is ignored (see [Learn](#learn)).
 
 This page follows that loop step by step. For each step it names the code that runs it and says whether the step is **code**, which gives the same answer every time, or an **LLM** call, which is a judgment by an AI model. Details of each part are in [`architecture.md`](../architecture.md) and [`board-lifecycle.md`](board-lifecycle.md).
 
@@ -30,7 +30,7 @@ Triage runs once a night from the scheduler (`triage` in [`ops/scheduled-jobs.ya
 | Learning pass | For each scored job, the learning trial works out what it *would* score from your history. It only records this, and the score you see does not change. | Code | `run_shadow_pass()` in [`scoring_loop.py`](../../src/findajob/scoring_loop.py) |
 | Board | The dashboard shows jobs that score 7 or more by default. You can lower that limit with the score filter. | Code | `_DASHBOARD_DEFAULT_SCORE_MIN` in [`web/routes/board.py`](../../src/findajob/web/routes/board.py) |
 
-Every LLM call, in triage and in prep, goes through one function, `complete()` in [`llm/openrouter.py`](../../src/findajob/llm/openrouter.py). That function also checks the spend limit and records the cost the provider reports. Which model each role uses is chosen on `/settings/models/`.
+Every LLM call, in triage and in prep, goes through one function, `complete()` in [`llm/openrouter.py`](../../src/findajob/llm/openrouter.py). That function also checks the spend limit and returns the cost the provider reports; the callers (`run_role()` in [`llm/role_runner.py`](../../src/findajob/llm/role_runner.py) and the triage orchestrator) write it to `cost_log` with `log_call()`. Which model each role uses is chosen on `/settings/models/`.
 
 ## Prep
 
