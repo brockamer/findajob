@@ -2,7 +2,7 @@
 
 If you're trying to *use* findajob, start with [`docs/getting-started/`](docs/getting-started/), not this file.
 
-**Who the project is maintained for.** findajob is maintained for operators with the maintainer's technical skill — Docker, a terminal, git and SQLite — who may run instances for other people as well as for themselves. It is no longer optimized for a non-technical job seeker installing it alone ([Decision 37](docs/roadmap.md)). Documentation and fixes are judged against that reader: accurate and current beats approachable. Contributions that add hand-holding for a non-technical self-install are out of scope.
+**Who the project is for.** Two kinds of reader: people who use an instance through its web UI, and operators who install and run instances for themselves or for other people. The web UI must work for the first without a terminal. Installing and running an instance assumes Docker, a terminal, git and SQLite, and operator documentation assumes those skills ([Decision 37](docs/roadmap.md); the web-UI reader is [Decision 40](docs/roadmap.md)). Operator documentation is judged against the operator: accurate and current beats approachable. Pages a web-UI user sees must be plain and work without a terminal.
 
 **New here?** Read [`docs/architecture.md`](docs/architecture.md) first — it walks the system design, the prep pipeline's stage-by-stage data flow, the data model, and the rationale behind the key design choices. It's the fastest way to understand how the whole thing fits together before you touch code.
 
@@ -71,4 +71,4 @@ git fetch && git checkout -b feat/<n>-<description> origin/main
 - [ ] `### Migration required` entry in CHANGELOG if applicable.
 - [ ] `migration-required` label added to the PR if applicable. See [`docs/maintainers/release-process.md`](docs/maintainers/release-process.md) for criteria.
 
-**Pull requests from forks** are welcome. Their CI builds the image but pushes no `pr-<N>` tag, and the PII scan cannot run, because GitHub gives a fork's pull request no write token and no secrets. The maintainer scans the diff locally before merging: see [`docs/maintainers/fork-pull-requests.md`](docs/maintainers/fork-pull-requests.md).
+**Outside pull requests** are welcome for documentation and refactors. Changes to authentication, secrets, backup, restore and cost paths are made by the maintainer only; open an issue for those instead (see [`docs/status.md`](docs/status.md#contributions)). **Pull requests from forks** are accepted on those terms. Their CI builds the image but pushes no `pr-<N>` tag, and the PII scan cannot run, because GitHub gives a fork's pull request no write token and no secrets. The maintainer scans the diff locally before merging: see [`docs/maintainers/fork-pull-requests.md`](docs/maintainers/fork-pull-requests.md).

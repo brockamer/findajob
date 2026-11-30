@@ -2,13 +2,13 @@
 
 **Self-hosted job search infrastructure: AI triages thousands of listings down to a handful, generates tailored materials for the ones worth applying to, and learns from every rejection.**
 
-> **Under heavy active development (updated 2026-11-29).** Expect frequent changes, including to behaviour and documentation. Pin your install to a release tag, read the release notes before upgrading, and see [`docs/status.md`](docs/status.md) for where things stand. Issues and pull requests are still welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Under heavy active development (updated 2026-11-29).** Expect frequent changes, including to behaviour and documentation. Pin your install to a release tag, read the release notes before upgrading, and see [`docs/status.md`](docs/status.md) for where things stand. Issues are welcome, and pull requests are welcome for documentation and refactors; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The modern job search grinds people down — hundreds of listings per day, most irrelevant; the same cover letter rewritten at midnight; black-hole rejections that tell you nothing about whether you targeted wrong, wrote wrong, or got unlucky. findajob absorbs the triage, the tailoring, and the tracking so your attention goes to the few applications actually worth sending.
 
 Pre-1.0 means active development.
 
-**Who this is for.** findajob is maintained for operators who are comfortable with Docker, a terminal, git and SQLite, and who run it for themselves or on behalf of other people. It is not optimized for a non-technical job seeker installing it alone, and the documentation assumes those skills ([Decision 37](docs/roadmap.md)). Where the project stands, what is next and the rules every change follows: [`docs/status.md`](docs/status.md).
+**Who this is for.** Two kinds of reader. People who use an instance through its web UI, including a job seeker with no technical background using an instance someone else runs for them. And operators, who install and run instances for themselves or for other people; installing and running an instance assumes Docker, a terminal, git and SQLite, and the operator documentation assumes those skills ([Decision 37](docs/roadmap.md); the web-UI reader is [Decision 40](docs/roadmap.md)). Where the project stands, what is next and the rules every change follows: [`docs/status.md`](docs/status.md).
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
