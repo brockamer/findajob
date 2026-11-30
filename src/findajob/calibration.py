@@ -70,6 +70,8 @@ class CalibrationParams:
     no_reply_days: int = 30
 
     def __post_init__(self) -> None:
+        if not self.band_starts:
+            raise ValueError("band_starts needs at least one edge (two bands)")
         if len(self.band_labels) != len(self.band_starts) + 1:
             raise ValueError("band_labels must be one longer than band_starts")
         if any(a >= b for a, b in zip(self.band_starts, self.band_starts[1:], strict=False)):
@@ -77,7 +79,8 @@ class CalibrationParams:
         if not self.z_critical > 0:
             raise ValueError("z_critical must be positive")
         for name in ("min_band_jobs", "min_total_jobs", "min_total_interviews", "no_reply_days"):
-            if getattr(self, name) < 1:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be at least 1")
 
 

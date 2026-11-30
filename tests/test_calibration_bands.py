@@ -43,6 +43,10 @@ def test_params_reject_bad_shapes():
         CalibrationParams(z_critical=0)
     with pytest.raises(ValueError):
         CalibrationParams(min_band_jobs=0)
+    with pytest.raises(ValueError):
+        CalibrationParams(min_band_jobs=True)
+    with pytest.raises(ValueError):
+        CalibrationParams(band_labels=("a",), band_starts=())
 
 
 def test_band_index_edges():
@@ -117,6 +121,21 @@ def test_z_critical_is_inclusive():
     z = calibration_bands(rows).z
     assert z is not None
     assert calibration_bands(rows, CalibrationParams(z_critical=z)).verdict == "yes"
+    mirror = _rows(5, 15, 5) + _rows(9, 15, 0)
+    mz = calibration_bands(mirror).z
+    assert mz is not None
+    assert calibration_bands(mirror, CalibrationParams(z_critical=-mz)).verdict == "opposite"
+
+
+def test_gates_count_unreadable_bands():
+    # Only the unreadable band 7 (4 jobs, 1 interview) lifts the totals to 30 jobs
+    # and 5 interviews; summing readable bands alone would give "not_enough" (D5).
+    rows = _rows(5, 13, 0) + _rows(7, 4, 1) + _rows(9, 13, 4)
+    result = calibration_bands(rows)
+    assert (result.jobs, result.interviews) == (30, 5)
+    assert not result.bands[1].readable
+    assert result.verdict == "yes"
+    assert result.z == pytest.approx(2.17423, abs=1e-4)
 
 
 def test_rejects_bad_rows():
