@@ -108,6 +108,10 @@ def redact_voice_samples(
 
     ``conn`` is optional; when supplied, a cost_log row is written with
     API-authoritative cost from ``response.usage.cost``.
+
+    A free-mode pause (:class:`~findajob.llm.openrouter.FreeModelsPaused`, #1355)
+    is not an :class:`OpenRouterError` and propagates: it is not a redaction failure,
+    so it must not take the ``(cleaned, False)`` path that reports one.
     """
     if not cleaned:
         return "", True

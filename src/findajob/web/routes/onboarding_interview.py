@@ -34,7 +34,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from findajob.audit import log_event
 from findajob.cost_tracking import log_call
 from findajob.db import connect
+from findajob.llm import free_mode
 from findajob.llm.openrouter import (
+    FreeModelsPaused,
     LLMSpendCeilingExceeded,
     OpenRouterError,
     StreamCaptured,
@@ -124,7 +126,12 @@ def _log_runner_error(*, session_id: str, route: str, err: InterviewRunnerError)
     Failure modes here are upstream (operator credit, rate limit, network)
     — surfacing them in the same log used for triage / scoring lets the
     operator correlate "interview died at 14:02" with other infra signals.
+
+    A free-mode pause (#1355) is not an error: it logs ``onboarding_interview_paused``.
     """
+    if err.kind == "free_paused":
+        log_event("onboarding_interview_paused", session_id=session_id, route=route)
+        return
     log_event(
         "onboarding_interview_error",
         session_id=session_id,
@@ -736,6 +743,20 @@ def _stream_turn(
                             "message": user_message,
                         },
                     )
+        except FreeModelsPaused as e:
+            # #1355: the free-model limit stopped the turn. Same SSE error shape as
+            # the spend-ceiling guard below, with the user's sentence.
+            saw_terminal = True
+            translated = _translate(e)
+            log_event("onboarding_interview_paused", session_id=session_id, route="turn-stream", reason=e.reason)
+            yield _sse_event(
+                "error",
+                {
+                    **_kickoff_error_kind(was_kickoff, translated.kind),
+                    "user_message": message,
+                    "message": translated.user_message,
+                },
+            )
         except LLMSpendCeilingExceeded as e:
             # Defensive guard: complete_stream's internal _check_call_gate()
             # ran in a TOCTOU window after the route's gate passed. Yield an
@@ -828,6 +849,13 @@ def post_turn_stream(
                 status_code=402,
                 content={"detail": translated.user_message},
             )
+
+        # Free-mode gate (#1355): a daily-limit pause, or a paid-only role with no
+        # credit, refuses the turn before the stream opens. Same status and ``detail``
+        # shape as the 402 above, which onboarding-stream.js already shows.
+        refusal = free_mode.launch_refusal("onboarding_interview")
+        if refusal is not None:
+            return JSONResponse(status_code=402, content={"detail": refusal})
 
         # Snapshot session state — the generator runs AFTER this function
         # returns (StreamingResponse defers iteration) so we must pass in the

@@ -4,15 +4,21 @@
 Logic lives in `findajob.interview.orchestrator`. This script:
 1. Calls `orchestrator.main()` (which reads sys.argv: company, title, job_id)
 2. Logs `interview_prep_failed` on any unhandled exception before re-raising.
+   A free-model pause (#1355) is not a failure: it exits with `PAUSED_EXIT_CODE`
+   and logs nothing as failed (the task row is already recorded `paused`).
 
 Launched as a detached subprocess from POST /board/jobs/{fp}/interview (see
 findajob.web.routes.board_actions). Re-clicking "Interviewing" on the board
 regenerates a fresh artifact with a new timestamp.
 """
 
+import sys
+
 from findajob.audit import log_event
+from findajob.background_tasks import PAUSED_EXIT_CODE
 from findajob.cliargs import positional_argv
 from findajob.interview.orchestrator import main
+from findajob.llm.openrouter import FreeModelsPaused
 from findajob.restore_lock import state_job
 
 if __name__ == "__main__":
@@ -20,6 +26,10 @@ if __name__ == "__main__":
     with state_job("interview-prep"):
         try:
             main()
+        except FreeModelsPaused:
+            # #1355: the free-model limit stopped the run; the task is already
+            # recorded paused. Not a failure, so no ``interview_prep_failed``.
+            sys.exit(PAUSED_EXIT_CODE)
         except Exception as exc:
             fields = positional_argv()
             job_id = fields[2] if len(fields) > 2 else "unknown"

@@ -163,6 +163,7 @@ def test_taxonomy_constant_includes_known_kinds(notify):
         "prep_paused",
         "interview_prep_ready",
         "interview_prep_failed",
+        "interview_prep_paused",
         "study_guide_failed",
         "flashcard_failed",
         "podcast_ready",

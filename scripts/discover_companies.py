@@ -2,6 +2,8 @@
 """scripts/discover_companies.py — entry point for the weekly discovery cron.
 
 Calls findajob.discoverer.run(base_root) and exits 0/1 by RunResult.success.
+A run the free-model limit stopped (RunResult.paused, #1355) is not a failure:
+it prints the reason and exits 0, as triage does.
 """
 
 from __future__ import annotations
@@ -41,6 +43,9 @@ def main() -> int:
         result = run_discovery(base_root, profile_path=args.profile, ntfy_enabled=args.ntfy)
         if result.success:
             print(f"discovery: wrote {result.count} companies (cost={result.cost_usd or 'unknown'})")
+            return 0
+        if result.paused:
+            print(f"discovery: paused — {result.error}")
             return 0
         print(f"discovery: FAILED — {result.error}", file=sys.stderr)
         return 1

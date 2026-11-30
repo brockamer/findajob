@@ -6,6 +6,8 @@ All scripts live in `scripts/`. Diag scripts live in `scripts/diag/` and are run
 
 Every script the scheduler or the web app launches (`triage.py`, `watchdog.py`, `notify.py`, `discover_companies.py`, `detect_rejections.py`, `prep_application.py`, `interview_prep.py`, `run_speculative_research.py`) runs its `__main__` block inside `findajob.restore_lock.state_job(...)`. While an in-app restore holds the lock, the script prints `<name>: skipped, a restore from backup is in progress` and exits 0; a restore will not start while one of them runs. Entrypoint steps, children of a wrapped script, and manual maintenance commands are not wrapped, so do not run a manual command during an in-app restore. `tests/test_restore_gate.py` keeps an inventory of `scripts/*.py`: a new script fails it until it is wrapped or listed as exempt with a reason.
 
+A run the free-model limit stops (#1355) is not a failure. `discover_companies.py` prints `discovery: paused — <sentence>` and exits 0, as `triage.py` does; `interview_prep.py` and `run_speculative_research.py` exit 4 (`background_tasks.PAUSED_EXIT_CODE`), which `writeback_subprocess` records as a `paused` task.
+
 **Running a script by hand:** `docker compose exec scheduler <cmd>` from the stack directory.
 
 ## Core pipeline scripts

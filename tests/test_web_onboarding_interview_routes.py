@@ -438,6 +438,29 @@ def test_turn_handles_runner_error(
     assert "429" in resp.text or "rate" in resp.text.lower()
 
 
+def test_turn_shows_the_pause_sentence_and_logs_no_error_event(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1355: a free-mode pause on the HTMX turn route shows the user's sentence."""
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    sid = _create_session_directly(base_root)
+    exc = FreeModelsPaused(reason="busy", role="onboarding_interviewer")
+    events: list[str] = []
+    monkeypatch.setattr("findajob.web.routes.onboarding_interview.log_event", lambda name, **_kw: events.append(name))
+
+    def _raise(**_kw):
+        raise exc
+
+    monkeypatch.setattr("findajob.onboarding.interview_runner.complete", _raise)
+    resp = client_with_key.post("/onboarding/interview/turn", data={"session_id": sid, "message": "anything"})
+    assert resp.status_code == 200
+    assert free_mode.BUSY_SENTENCE in resp.text
+    assert "onboarding_interview_paused" in events
+    assert "onboarding_interview_error" not in events
+
+
 def test_turn_404_for_unknown_session(client_with_key: TestClient) -> None:
     resp = client_with_key.post(
         "/onboarding/interview/turn",

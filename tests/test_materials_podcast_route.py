@@ -262,3 +262,43 @@ def test_podcast_post_with_a_missing_format_file_redirects_with_podcasts_unavail
     resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
     assert resp.status_code == 303
     assert "podcast_error=podcasts_unavailable" in resp.headers["location"]
+
+
+# ── a free-mode pause is not a failed generation (#1355) ─────────────────
+
+
+def _task_rows(tmp_path: Path) -> list[tuple[str, str, str | None]]:
+    db = sqlite3.connect(tmp_path / "pipeline.db")
+    try:
+        return db.execute("SELECT kind, status, error_message FROM background_tasks").fetchall()
+    finally:
+        db.close()
+
+
+def _logged_events(tmp_path: Path) -> list[str]:
+    import json
+
+    path = tmp_path / "events.jsonl"
+    return [json.loads(line)["event"] for line in path.read_text().splitlines()] if path.exists() else []
+
+
+@pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy", "no_credit"])
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_a_podcast_pause_records_paused_and_says_why_not_failed(mock_gen, reason, folder_client, tmp_path, monkeypatch):
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    exc = FreeModelsPaused(reason=reason, role="podcast_scriptwriter")
+    mock_gen.side_effect = exc
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+
+    assert resp.status_code == 303
+    assert "generation_failed" not in resp.headers["location"]
+    assert _task_rows(tmp_path) == [("podcast", "paused", free_mode.message_for(exc))]
+    assert not [e for e in _logged_events(tmp_path) if "error" in e or "fail" in e]
+    page = client.get(resp.headers["location"])
+    assert page.status_code == 200
+    assert free_mode.message_for(exc).replace("'", "&#39;") in page.text or free_mode.message_for(exc) in page.text
+    assert "Podcast generation failed" not in page.text
