@@ -751,6 +751,7 @@ def generate_podcast_from_materials(
             )
     except Exception as exc:  # noqa: BLE001
         from findajob.audit import log_event
+        from findajob.llm.model_resolver import DirectModelUnavailable
 
         log_event(
             "podcast_on_demand_error",
@@ -758,8 +759,9 @@ def generate_podcast_from_materials(
             format=podcast_format,
             error=f"{type(exc).__name__}: {exc}",
         )
+        code = "podcasts_unavailable" if isinstance(exc, DirectModelUnavailable) else "generation_failed"
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?podcast_error=generation_failed",
+            url=f"/materials/{fingerprint}?podcast_error={code}",
             status_code=303,
         )
 

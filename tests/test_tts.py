@@ -12,10 +12,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from findajob.llm.model_resolver import DirectModelUnavailable, direct_model
 from findajob.llm.tts import (
-    _INPUT_PER_MTOK,
-    _OUTPUT_PER_MTOK,
-    DEFAULT_MODEL,
     DEFAULT_VOICES,
     PODCAST_FORMATS,
     GeminiTTSError,
@@ -107,7 +105,8 @@ class TestGenerateAudio:
         assert result.segments == 1
         assert result.input_tokens == 500
         assert result.output_tokens == 1000
-        expected_cost = round(500 * _INPUT_PER_MTOK / 1_000_000 + 1000 * _OUTPUT_PER_MTOK / 1_000_000, 6)
+        rates = direct_model("podcast_tts")
+        expected_cost = round(500 * rates.input_per_mtok / 1_000_000 + 1000 * rates.output_per_mtok / 1_000_000, 6)
         assert result.cost_usd == expected_cost
         assert len(result.pcm_bytes) == 200
 
@@ -226,6 +225,128 @@ class TestPcmToMp3:
                 pcm_to_mp3(fake_pcm, output)
 
 
+def _ok_response() -> MagicMock:
+    resp = MagicMock()
+    resp.read.return_value = json.dumps(_mock_gemini_response(input_tokens=2_000_000, output_tokens=1_000_000)).encode()
+    resp.__enter__ = MagicMock(return_value=resp)
+    resp.__exit__ = MagicMock(return_value=False)
+    return resp
+
+
+_PRICING_TEMPLATE = """\
+direct_models:
+  podcast_tts:
+    name: Test Voice
+    provider: gemini
+    model: {model}
+    input_per_mtok: {inp}
+    output_per_mtok: {out}
+"""
+
+
+class TestModelFromConfig:
+    """The TTS model id and rates come from config/model_pricing.yaml, read on every call (#1169)."""
+
+    @pytest.fixture
+    def base(self, tmp_path, monkeypatch):
+        (tmp_path / "config").mkdir()
+        monkeypatch.setattr("findajob.paths.BASE", str(tmp_path))
+        monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+        return tmp_path
+
+    @patch("findajob.llm.tts._check_call_gate")
+    @patch("findajob.llm.tts.urllib.request.urlopen")
+    def test_url_and_cost_come_from_the_config_entry(self, mock_urlopen, mock_gate, base):
+        (base / "config" / "model_pricing.yaml").write_text(
+            _PRICING_TEMPLATE.format(model="some-voice-model", inp="3.0", out="7.0")
+        )
+        mock_urlopen.return_value = _ok_response()
+
+        result = generate_audio("[Speaker A] Hello.")
+
+        assert mock_urlopen.call_args.args[0].full_url.endswith("/models/some-voice-model:generateContent")
+        assert result.model == "some-voice-model"
+        # 2M input tokens at $3 + 1M output tokens at $7
+        assert result.cost_usd == 13.0
+
+    @patch("findajob.llm.tts._check_call_gate")
+    @patch("findajob.llm.tts.urllib.request.urlopen")
+    def test_an_explicit_model_is_sent_but_the_rates_stay_the_entrys(self, mock_urlopen, mock_gate, base):
+        (base / "config" / "model_pricing.yaml").write_text(
+            _PRICING_TEMPLATE.format(model="some-voice-model", inp="3.0", out="7.0")
+        )
+        mock_urlopen.return_value = _ok_response()
+
+        result = generate_audio("[Speaker A] Hello.", model="other-model")
+
+        assert mock_urlopen.call_args.args[0].full_url.endswith("/models/other-model:generateContent")
+        assert result.model == "other-model"
+        assert result.cost_usd == 13.0
+
+    @patch("findajob.llm.tts._check_call_gate")
+    @patch("findajob.llm.tts.urllib.request.urlopen")
+    def test_a_file_edited_between_calls_is_picked_up(self, mock_urlopen, mock_gate, base):
+        path = base / "config" / "model_pricing.yaml"
+        path.write_text(_PRICING_TEMPLATE.format(model="first-model", inp="1.0", out="1.0"))
+        mock_urlopen.side_effect = lambda *a, **k: _ok_response()
+
+        assert generate_audio("[Speaker A] Hi.").model == "first-model"
+        path.write_text(_PRICING_TEMPLATE.format(model="second-model", inp="1.0", out="1.0"))
+        assert generate_audio("[Speaker A] Hi.").model == "second-model"
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            None,  # file missing
+            "default:\n  input_per_mtok: 1.0\nmodels: {}\n",  # the old shape
+            "direct_models: {}\n",  # entry missing
+            "direct_models:\n  podcast_tts:\n    name: X\n    provider: gemini\n    model: m\n    input_per_mtok: 1\n",
+            "direct_models:\n  podcast_tts:\n    name: X\n    provider: gemini\n    model: m\n"
+            "    input_per_mtok: cheap\n    output_per_mtok: 2\n",
+        ],
+        ids=["missing-file", "old-shape", "missing-entry", "missing-field", "wrong-type"],
+    )
+    @patch("findajob.llm.tts._check_call_gate")
+    @patch("findajob.llm.tts.urllib.request.urlopen")
+    def test_an_unusable_entry_raises_before_any_http_request(self, mock_urlopen, mock_gate, base, content):
+        if content is not None:
+            (base / "config" / "model_pricing.yaml").write_text(content)
+
+        with pytest.raises(DirectModelUnavailable):
+            generate_audio("[Speaker A] Hello.")
+
+        mock_urlopen.assert_not_called()
+
+    @patch("findajob.llm.tts._check_call_gate")
+    @patch("findajob.llm.tts.urllib.request.urlopen")
+    def test_cost_log_model_is_the_bare_id_sent(self, mock_urlopen, mock_gate, base, tmp_path_factory):
+        import sqlite3
+
+        from tests.conftest import init_test_db
+
+        (base / "config" / "model_pricing.yaml").write_text(
+            _PRICING_TEMPLATE.format(model="some-voice-model", inp="1.0", out="20.0")
+        )
+        mock_urlopen.return_value = _ok_response()
+        db_path = tmp_path_factory.mktemp("db") / "p.db"
+        init_test_db(db_path)
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+
+        with patch("findajob.llm.tts.pcm_to_mp3"):
+            generate_podcast(
+                "[Speaker A] Hello.",
+                str(base / "out.mp3"),
+                conn=conn,
+                operation="podcast_tts_deep_dive",
+            )
+
+        row = conn.execute("SELECT model, operation FROM cost_log").fetchone()
+        conn.close()
+        assert row["model"] == "some-voice-model"
+        assert row["operation"] == "podcast_tts_deep_dive"
+
+
 class TestGeneratePodcast:
     @patch("findajob.llm.tts.pcm_to_mp3")
     @patch("findajob.llm.tts.generate_audio")
@@ -236,7 +357,7 @@ class TestGeneratePodcast:
             input_tokens=500,
             output_tokens=1000,
             cost_usd=0.0205,
-            model=DEFAULT_MODEL,
+            model=direct_model("podcast_tts").model,
             segments=1,
         )
 
@@ -263,7 +384,7 @@ class TestGeneratePodcast:
             input_tokens=1000,
             output_tokens=2000,
             cost_usd=0.041,
-            model=DEFAULT_MODEL,
+            model=direct_model("podcast_tts").model,
             segments=2,
         )
 

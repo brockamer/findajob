@@ -22,6 +22,11 @@ Id forms: a role file holds ``openrouter:<id>``, the override file and the wire
 hold ``<id>``, and ``cost_log.model`` holds ``openrouter:<id>``
 (:attr:`ResolvedModel.log_id`).
 
+A model findajob calls outside OpenRouter (the podcast voice model) is not a
+role and is not choosable. Its name, id and rates live in
+``config/model_pricing.yaml`` under ``direct_models`` and are read by
+:func:`direct_model` at call time.
+
 Bad input never stops a call. An override that is not choosable or not shaped
 like a concrete model id is ignored, and an unreadable file means the shipped
 defaults; each emits one event per process per file version.
@@ -29,6 +34,7 @@ defaults; each emits one event per process per file version.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import tempfile
@@ -43,6 +49,7 @@ import findajob.paths
 from findajob.audit import log_event
 
 OVERRIDES_FILENAME = "model_overrides.yaml"
+PRICING_FILENAME = "model_pricing.yaml"
 
 _OPENROUTER_PREFIX = "openrouter:"
 _ID_RE = re.compile(r"([a-z0-9-]+)/([a-z0-9._-]+)")
@@ -65,6 +72,10 @@ _reported_lock = threading.Lock()
 
 class ModelConfigError(Exception):
     """A role has no usable default model (missing role file, or no ``model:`` line)."""
+
+
+class DirectModelUnavailable(ModelConfigError):
+    """A direct (non-OpenRouter) model's entry is missing or unusable in ``model_pricing.yaml``."""
 
 
 @dataclass(frozen=True)
@@ -377,6 +388,71 @@ def resolve(role: str, *, config_dir: Path | None = None, roles_dir: Path | None
         if chosen is not None:
             return ResolvedModel(role=role, api_id=chosen, source="override")
     return ResolvedModel(role=role, api_id=_strip_prefix(raw), source="default")
+
+
+@dataclass(frozen=True)
+class DirectModel:
+    """A model findajob calls outside OpenRouter: its display name, provider, wire id and rates."""
+
+    name: str  # the friendly name the Models page shows
+    provider: str
+    model: str  # the id sent on the wire (and written to cost_log.model)
+    input_per_mtok: float  # USD per million input tokens
+    output_per_mtok: float  # USD per million output tokens
+
+
+def _rate(value: object) -> float | None:
+    """``value`` as a finite, non-negative rate, or ``None`` when it is not one (a bool is not a number here)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    rate = float(value)
+    return rate if math.isfinite(rate) and rate >= 0 else None
+
+
+def direct_model(key: str, *, config_dir: Path | None = None) -> DirectModel:
+    """The ``direct_models`` entry ``key`` in ``config/model_pricing.yaml``, read now (no cache).
+
+    Raises :class:`DirectModelUnavailable` when the file is missing, unreadable,
+    not UTF-8, not valid YAML, of the old shape (no ``direct_models`` mapping),
+    lacks ``key``, or the entry has a missing or wrongly typed field. Never
+    raises anything else.
+    """
+    path = (config_dir if config_dir is not None else default_config_dir()) / PRICING_FILENAME
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise DirectModelUnavailable(f"{PRICING_FILENAME} is missing") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DirectModelUnavailable(f"{PRICING_FILENAME} cannot be read ({type(exc).__name__})") from exc
+    try:
+        data = yaml.safe_load(text)
+    except Exception as exc:  # noqa: BLE001 - PyYAML's constructors raise ValueError, RecursionError, ...
+        raise DirectModelUnavailable(f"{PRICING_FILENAME} is not valid YAML ({type(exc).__name__})") from exc
+    section = data.get("direct_models") if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        raise DirectModelUnavailable(f"{PRICING_FILENAME} has no direct_models mapping")
+    entry = section.get(key)
+    if not isinstance(entry, dict):
+        raise DirectModelUnavailable(f"{PRICING_FILENAME} has no direct_models entry '{key}'")
+    texts = {}
+    for field in ("name", "provider", "model"):
+        value = entry.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise DirectModelUnavailable(f"direct_models '{key}' has no usable '{field}'")
+        texts[field] = value.strip()
+    rates = {}
+    for field in ("input_per_mtok", "output_per_mtok"):
+        rate = _rate(entry.get(field))
+        if rate is None:
+            raise DirectModelUnavailable(f"direct_models '{key}' has no usable '{field}'")
+        rates[field] = rate
+    return DirectModel(
+        name=texts["name"],
+        provider=texts["provider"],
+        model=texts["model"],
+        input_per_mtok=rates["input_per_mtok"],
+        output_per_mtok=rates["output_per_mtok"],
+    )
 
 
 def _write_unlocked(mapping: dict[str, str], cfg: Path) -> None:

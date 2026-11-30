@@ -10,6 +10,15 @@ single ffmpeg PCM→MP3 encode.
 
 Spend-ceiling per-call gate mirrors the ``openrouter.complete()`` pattern:
 raises ``LLMSpendCeilingExceeded`` before any HTTP work.
+
+This module is the one sanctioned exception to "every LLM call goes through
+``findajob.llm.openrouter.complete()``" (#1169): TTS calls Gemini directly,
+outside that transport. It shares the spend gate and ``log_call`` with it, and
+computes cost from Gemini's own token counts using the rates in the
+``podcast_tts`` entry of ``config/model_pricing.yaml``. That entry also names
+the model id; it is read through :func:`findajob.llm.model_resolver.direct_model`
+on every call, and a missing or unusable entry raises ``DirectModelUnavailable``
+before any HTTP request.
 """
 
 from __future__ import annotations
@@ -26,9 +35,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 from findajob.audit import log_event
+from findajob.llm.model_resolver import direct_model
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_MODEL = "gemini-3.1-flash-tts-preview"
 SAMPLE_RATE = 24000
 SAMPLE_WIDTH = 2  # 16-bit
 CHANNELS = 1
@@ -46,10 +55,9 @@ PODCAST_FORMATS: dict[PodcastFormat, str] = {
 
 DEFAULT_VOICES = ("Kore", "Puck")
 
-# Gemini 3.1 Flash TTS pricing (per 1M tokens).
-# Charges for both input text tokens and output audio tokens.
-_INPUT_PER_MTOK = 1.00  # $1.00 / 1M input text tokens
-_OUTPUT_PER_MTOK = 20.00  # $20.00 / 1M output audio tokens
+# The TTS model id and its rates (input text tokens and output audio tokens) are
+# the "podcast_tts" entry of config/model_pricing.yaml; see the module docstring.
+_TTS_KEY = "podcast_tts"
 
 
 @dataclass(frozen=True)
@@ -181,15 +189,20 @@ def generate_audio(
     speaker_b: str = "Speaker B",
     voice_a: str | None = None,
     voice_b: str | None = None,
-    model: str = DEFAULT_MODEL,
+    model: str | None = None,
     timeout_s: int = DEFAULT_TIMEOUT_S,
 ) -> TTSResult:
     """Render a two-speaker script to PCM audio via Gemini TTS.
 
     Splits on [SEGMENT] markers and concatenates the PCM buffers.
-    Raises LLMSpendCeilingExceeded or GeminiTTSError on failure.
+    ``model`` defaults to the ``podcast_tts`` entry's id; the cost always uses
+    that entry's rates. Raises LLMSpendCeilingExceeded or GeminiTTSError on
+    failure, and DirectModelUnavailable (before any HTTP request) when the
+    entry is missing or unusable.
     """
     _check_call_gate()
+    entry = direct_model(_TTS_KEY)
+    model = model or entry.model
 
     api_key = _get_api_key()
     va = voice_a or DEFAULT_VOICES[0]
@@ -219,7 +232,9 @@ def generate_audio(
         total_output_tokens += out_tok
 
     all_pcm = b"".join(pcm_buffers)
-    cost = total_input_tokens * _INPUT_PER_MTOK / 1_000_000 + total_output_tokens * _OUTPUT_PER_MTOK / 1_000_000
+    cost = (
+        total_input_tokens * entry.input_per_mtok / 1_000_000 + total_output_tokens * entry.output_per_mtok / 1_000_000
+    )
 
     return TTSResult(
         pcm_bytes=all_pcm,
@@ -268,7 +283,7 @@ def generate_podcast(
     speaker_b: str = "Speaker B",
     voice_a: str | None = None,
     voice_b: str | None = None,
-    model: str = DEFAULT_MODEL,
+    model: str | None = None,
     conn=None,
     job_id: str | None = None,
     operation: str = "podcast_tts",

@@ -18,6 +18,10 @@ Rules the handlers keep:
 - A save equal to the default is stored as a clear.
 - Every save or clear adds one ``config_changes`` row; a failure to write it
   emits ``config_change_record_failed`` and does not fail the save.
+- A model findajob calls outside OpenRouter (the podcast voice) is shown as a
+  read-only "Fixed" row from ``config/model_pricing.yaml``. It has no Change
+  button, no panel and no route: it is not in ``choosable_roles()``, so a POST
+  naming it is refused like any other step that does not exist.
 - Raw ids, per-million prices and context sizes appear only under "Details" and
   "Advanced"; the rest of the page speaks in names and cost per use.
 """
@@ -39,9 +43,11 @@ from findajob.cost_rollups import UseEstimate, role_use_estimate, role_use_estim
 from findajob.db import connect
 from findajob.llm.model_resolver import (
     GROUPS,
+    DirectModelUnavailable,
     RoleInfo,
     choosable_roles,
     default_model,
+    direct_model,
     overrides_unreadable,
     parse_model_id,
     reject_reason,
@@ -51,6 +57,7 @@ from findajob.llm.model_resolver import (
     set_override,
 )
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS
+from findajob.llm.tts import PODCAST_FORMATS
 from findajob.metrics.config_changes import record_lever
 from findajob.openrouter_models import ModelInfo, ModelList, fetch_models
 
@@ -92,6 +99,16 @@ MSG_NO_SUCH_ROLE = "That step doesn't exist."
 MSG_WRITE_FAILED = "Couldn't save your choice, so nothing changed. Please try again later."
 MSG_PRICE_UNAVAILABLE = "Price unavailable right now"
 MSG_NO_HISTORY = "New, no cost history yet"
+# The podcast voice row (a fixed model: read from config/model_pricing.yaml, not choosable).
+TTS_KEY = "podcast_tts"
+TTS_GROUP = "interview"
+TTS_TITLE = "Podcast voices"
+TTS_SUMMARY = "Turns a podcast script into spoken audio."
+TTS_FIXED_TAG = "Fixed"
+TTS_FIXED_NOTE = "This one can't be changed."
+MSG_TTS_UNAVAILABLE = (
+    "Podcasts aren't available right after restoring a backup. They'll be back after findajob's next restart."
+)
 
 _VENDOR_PREFIX = re.compile(r"^[^:]+:\s+")
 
@@ -243,6 +260,10 @@ class Row:
     warnings: list[str]
     message: tuple[str, str] | None  # ("ok" | "error", text)
     panel: dict[str, Any] | None
+    fixed: bool = False  # a model the operator cannot change: no Change, Undo or panel
+    fixed_tag: str = ""
+    fixed_note: str = ""
+    model_unavailable: str = ""  # replaces the Model line when a fixed model's entry is unusable
 
 
 def _config_dir(request: Request) -> Path:
@@ -282,6 +303,43 @@ def _build_row(
         warnings=warnings,
         message=message,
         panel=_build_panel(conn, info, resolved.api_id, resolved.log_id, models) if open_panel else None,
+    )
+
+
+def _build_tts_row(conn: Any, config_dir: Path, models: ModelList | None) -> Row:
+    """The read-only podcast voice row. Never raises: an unusable entry replaces the Model line."""
+    operations = tuple(f"podcast_tts_{fmt}" for fmt in PODCAST_FORMATS)
+    try:
+        entry = direct_model(TTS_KEY, config_dir=config_dir)
+    except DirectModelUnavailable:
+        entry = None
+    # cost_log.model holds the bare Gemini id for these rows. The model is not on
+    # OpenRouter's list, so only the history basis can price it.
+    estimate = (
+        role_use_estimate(conn, operations=operations, log_model=entry.model, api_id=entry.model, models=models)
+        if entry is not None
+        else UseEstimate(usd=None, basis="none")
+    )
+    if estimate.usd is not None and estimate.basis == "history":
+        cost_text = f"about {format_cost(estimate.usd)} {_unit(TTS_GROUP)}"
+    else:
+        cost_text = MSG_NO_ESTIMATE
+    return Row(
+        role=TTS_KEY,
+        group=TTS_GROUP,
+        estimate=estimate,
+        label=TTS_TITLE,
+        summary=TTS_SUMMARY,
+        model_name=entry.name if entry is not None else "",
+        is_override=False,
+        cost_text=cost_text,
+        warnings=[],
+        message=None,
+        panel=None,
+        fixed=True,
+        fixed_tag=TTS_FIXED_TAG,
+        fixed_note=TTS_FIXED_NOTE,
+        model_unavailable="" if entry is not None else MSG_TTS_UNAVAILABLE,
     )
 
 
@@ -344,6 +402,7 @@ def get_models(request: Request) -> HTMLResponse:
     roles = choosable_roles(config_dir=config_dir)
     with _open_db(request) as conn:
         rows = [_build_row(request, conn, r, models) for r in roles]
+        rows.append(_build_tts_row(conn, config_dir, models))
     groups = [
         {"heading": GROUP_HEADINGS[g], "rows": [r for r in rows if r.group == g]}
         for g in GROUPS

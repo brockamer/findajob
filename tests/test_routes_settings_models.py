@@ -198,6 +198,9 @@ def _make_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, roles: dict[str, 
         for name, text in roles.items():
             (roles_dir / f"{name}.md").write_text(text, encoding="utf-8")
 
+    # The shipped pricing file, as the entrypoint seeds it: the podcast voice row reads it.
+    shutil.copy(REPO / "config" / "model_pricing.yaml", tmp_path / "config" / "model_pricing.yaml")
+
     state: dict[str, Any] = {"list": _fixture_models(), "fresh_calls": [], "hook": None}
 
     def fake_fetch(*, fresh: bool = False) -> ModelList | None:
@@ -242,6 +245,13 @@ def _row_html(page: str, role: str) -> str:
     m = re.search(rf'<li id="row-{role}".*?</li>', page, flags=re.S)
     assert m is not None, f"no row for {role}"
     return m.group(0)
+
+
+def _total_line(page: str) -> str:
+    """The sentence above the list (the page total); the podcast voice row can repeat the no-estimate text."""
+    m = re.search(r'<p class="rounded border border-slate-200 bg-slate-50[^>]*>(.*?)</p>', page, flags=re.S)
+    assert m is not None, "no total sentence"
+    return _flat(m.group(1))
 
 
 def _outside_details(markup: str) -> str:
@@ -387,7 +397,9 @@ def test_a_group_with_no_roles_shows_no_heading(
     page = e.page()
     assert "Scoring new jobs (every job found)" in page
     assert "Researching a company" not in page
-    assert "Interview prep (each interview)" not in page
+    assert "Writing your application" not in page
+    # The interview group holds the fixed podcast voice row even with no interview role.
+    assert 'id="row-podcast_tts"' in page
 
 
 def test_row_shows_friendly_name_summary_and_default_tag(env: Env) -> None:
@@ -457,12 +469,12 @@ def test_page_total_sums_prep_roles_and_names_the_job_cost(env: Env) -> None:
     env.add_cost("interview_prep", f"openrouter:{SONNET}", 5.00)  # an interview role is not in the prep total
     page = _flat(env.page())
     assert "Your models cost about 70¢ per prep and 0.2¢ per job scored." in page
-    assert NO_ESTIMATE not in page
+    assert NO_ESTIMATE not in _total_line(env.page())
 
 
 def test_page_total_without_any_estimate_never_says_zero(env: Env) -> None:
     page = _flat(env.page())
-    assert NO_ESTIMATE in page
+    assert _total_line(env.page()) == NO_ESTIMATE
     assert "Your models cost about" not in page
     assert not re.search(r"(?:\$0\.00|0\.0¢) per", page)  # never "$0" for an unknown cost
 
@@ -493,7 +505,7 @@ def test_list_unavailable_without_history(env: Env) -> None:
     env.set_list(None)
     page = env.page()
     assert "Price unavailable right now" in _text(_row_html(page, "cover_letter_writer"))
-    assert NO_ESTIMATE in _flat(page)
+    assert _total_line(page) == NO_ESTIMATE
     assert UNAVAILABLE in _flat(page)
     # the role still shows its current model, by bare id
     assert OPUS in _text(_row_html(page, "cover_letter_writer"))
@@ -691,6 +703,141 @@ def test_row_partial_for_cancel(env: Env) -> None:
     assert resp.status_code == 200
     assert 'id="row-cover_letter_writer"' in resp.text
     assert "<datalist" not in resp.text
+
+
+# ── the podcast voice row (a fixed model from config/model_pricing.yaml) ──────
+
+TTS_UNAVAILABLE = (
+    "Podcasts aren't available right after restoring a backup. They'll be back after findajob's next restart."
+)
+
+
+def test_the_podcast_voice_row_is_read_only_and_in_the_interview_group(env: Env) -> None:
+    page = env.page()
+    assert page.index(">Interview prep (each interview)<") < page.index('id="row-podcast_tts"')
+    assert page.index('id="row-podcast_tts"') < page.index(">Other<")
+    row = _row_html(page, "podcast_tts")
+    text = _text(row)
+    assert "Podcast voices" in text
+    assert "Turns a podcast script into spoken audio." in text
+    assert "Model: Gemini 3.1 Flash" in _flat(row)
+    assert "Fixed" in text
+    assert "This one can't be changed." in text
+    assert "Default" not in text and "Your choice" not in text
+    # no control of any kind
+    for needle in ("<button", "<form", "<input", "hx-post", "hx-get", "Change", "Undo", 'id="panel-'):
+        assert needle not in row, needle
+
+
+def test_the_podcast_voice_row_never_shows_the_raw_model_id(env: Env) -> None:
+    row = _row_html(env.page(), "podcast_tts")
+    assert "gemini-3.1-flash-tts-preview" not in row
+    assert "gemini-3" not in row
+
+
+def test_the_podcast_voice_row_shows_the_configs_name(env: Env) -> None:
+    (env.config / "model_pricing.yaml").write_text(
+        "direct_models:\n  podcast_tts:\n    name: Some Other Voice\n    provider: gemini\n"
+        "    model: x-1\n    input_per_mtok: 1\n    output_per_mtok: 2\n"
+    )
+    assert "Model: Some Other Voice" in _flat(env.row("podcast_tts"))
+
+
+def test_the_podcast_voice_cost_line_has_no_estimate_before_any_podcast(env: Env) -> None:
+    assert NO_ESTIMATE in _flat(env.row("podcast_tts"))
+
+
+def test_the_podcast_voice_cost_line_is_the_median_of_logged_podcasts_per_interview(env: Env) -> None:
+    gemini = "gemini-3.1-flash-tts-preview"
+    env.add_cost("podcast_tts_deep_dive", gemini, 0.04)
+    env.add_cost("podcast_tts_brief", gemini, 0.02)
+    env.add_cost("podcast_tts_qa_drill", gemini, 0.06)
+    assert "about 4¢ per interview" in _flat(env.row("podcast_tts"))
+
+
+def test_the_podcast_voice_cost_line_ignores_other_operations_and_models(env: Env) -> None:
+    gemini = "gemini-3.1-flash-tts-preview"
+    env.add_cost("score", gemini, 0.5)
+    env.add_cost("podcast_tts_deep_dive", "some/other-model", 0.5)
+    assert NO_ESTIMATE in _flat(env.row("podcast_tts"))
+
+
+def test_the_podcast_voice_cost_line_does_not_need_the_model_list(env: Env) -> None:
+    env.add_cost("podcast_tts_deep_dive", "gemini-3.1-flash-tts-preview", 0.04)
+    env.set_list(None)
+    flat = _flat(env.row("podcast_tts"))
+    assert "about 4¢ per interview" in flat
+    assert "Price unavailable" not in flat
+
+
+def test_the_podcast_voice_row_does_not_change_the_page_total(env: Env) -> None:
+    env.add_cost("podcast_tts_deep_dive", "gemini-3.1-flash-tts-preview", 0.04)
+    assert "4¢" not in _flat(env.page()).split("Interview prep (each interview)")[0]
+
+
+def _break_pricing(env: Env, how: str) -> None:
+    path = env.config / "model_pricing.yaml"
+    if how == "missing":
+        path.unlink()
+    elif how == "old-shape":
+        path.write_text("default:\n  input_per_mtok: 1.0\nmodels: {}\n")
+    elif how == "not-utf8":
+        path.write_bytes(b"\xff\xfe\x00 not utf-8")
+    elif how == "safe-load-raises":
+        path.write_text("a: 1\n")
+        env_patch = pytest.MonkeyPatch()
+        env_patch.setattr(model_resolver.yaml, "safe_load", _raise_value_error)
+        env.state["undo"] = env_patch
+    else:  # pragma: no cover
+        raise AssertionError(how)
+
+
+def _raise_value_error(_text: str) -> object:
+    raise ValueError("boom")
+
+
+@pytest.mark.parametrize("how", ["missing", "old-shape", "not-utf8", "safe-load-raises"])
+def test_an_unusable_pricing_file_replaces_the_model_line_and_the_page_still_renders(env: Env, how: str) -> None:
+    _break_pricing(env, how)
+    try:
+        resp = env.client.get("/settings/models/")
+        assert resp.status_code == 200
+        page = resp.text
+        # every other row still renders
+        for role in SYNTHETIC_ROLES:
+            assert f'id="row-{role}"' in page
+        row = _row_html(page, "podcast_tts")
+        flat = _flat(row)
+        assert TTS_UNAVAILABLE in flat
+        assert "Model:" not in flat
+        assert "Fixed" not in flat
+        assert "Podcast voices" in flat
+        assert "<button" not in row
+    finally:
+        undo = env.state.get("undo")
+        if undo is not None:
+            undo.undo()
+
+
+def test_the_podcast_voice_is_not_a_choosable_role(shipped_env: Env) -> None:
+    assert "podcast_tts" not in model_resolver.choosable_roles(config_dir=shipped_env.config)
+    assert 'id="row-podcast_tts"' in shipped_env.page()
+
+
+def test_a_post_naming_the_podcast_voice_is_refused_for_every_action(env: Env) -> None:
+    before = env.overrides_file.read_bytes() if env.overrides_file.exists() else None
+    for action in ("save", "clear"):
+        resp = env.post(action=action, role="podcast_tts", model=SONNET)
+        assert resp.status_code == 400
+        assert "That step doesn't exist." in _flat(resp.text)
+    after = env.overrides_file.read_bytes() if env.overrides_file.exists() else None
+    assert after == before
+    assert env.lever_rows() == []
+
+
+def test_the_podcast_voice_has_no_panel_or_row_partial_route(env: Env) -> None:
+    for tail in ("panel", "row"):
+        assert env.client.get(f"/settings/models/podcast_tts/{tail}").status_code == 400
 
 
 # ── POST /settings/models/ ───────────────────────────────────────────────────

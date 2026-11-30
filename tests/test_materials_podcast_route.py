@@ -119,3 +119,68 @@ def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
     assert resp.status_code == 200
     assert "aren't ready yet" in resp.text
     assert "Request failed" not in resp.text
+
+
+# ── An unusable TTS entry in config/model_pricing.yaml (#1169) ────────────
+
+PODCASTS_UNAVAILABLE = (
+    "Podcasts aren't available right after restoring a backup. They'll be back after findajob's next restart."
+)
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_with_an_unusable_tts_entry_redirects_with_its_own_code(mock_gen, folder_client):
+    from findajob.llm.model_resolver import DirectModelUnavailable
+
+    mock_gen.side_effect = DirectModelUnavailable("model_pricing.yaml has no direct_models mapping")
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "podcast_error=podcasts_unavailable" in resp.headers["location"]
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_post_with_any_other_failure_keeps_generation_failed(mock_gen, folder_client):
+    mock_gen.side_effect = RuntimeError("boom")
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "podcast_error=generation_failed" in resp.headers["location"]
+
+
+def test_podcasts_unavailable_banner_says_the_approved_sentence(folder_client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    client = folder_client()
+    resp = client.get("/materials/fp?podcast_error=podcasts_unavailable")
+    assert resp.status_code == 200
+    assert PODCASTS_UNAVAILABLE.replace("'", "&#39;") in resp.text or PODCASTS_UNAVAILABLE in resp.text
+    assert "Podcast generation failed" not in resp.text
+
+
+def test_an_unusable_tts_entry_stops_before_the_scriptwriter_runs(tmp_path, monkeypatch):
+    """The scriptwriter costs money: a missing TTS entry must fail first."""
+    from findajob.interview import orchestrator
+    from findajob.llm import model_resolver
+    from findajob.llm.model_resolver import DirectModelUnavailable
+
+    def unusable(key, *, config_dir=None):
+        raise DirectModelUnavailable("model_pricing.yaml is missing")
+
+    monkeypatch.setattr(model_resolver, "direct_model", unusable)
+    with patch.object(orchestrator, "run_role") as run_role:
+        with pytest.raises(DirectModelUnavailable):
+            orchestrator.generate_podcast_for_job(
+                prep_folder=str(tmp_path),
+                company="Acme",
+                title="Sr Ops",
+                job_id="jid",
+                jd_text="JD",
+                briefing="B",
+                resume="R",
+                cover="",
+                critique="",
+                interview_prep="P",
+                cached_prefix="",
+                podcast_format="brief",
+            )
+    run_role.assert_not_called()

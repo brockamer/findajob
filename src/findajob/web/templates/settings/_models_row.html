@@ -1,4 +1,24 @@
 {# One role on the Models page (#1169). Swapped whole (outerHTML) by every save, clear and cancel. #}
+{% if row.fixed %}
+{# A model findajob calls outside OpenRouter: shown, never changed. No button, no panel, no route. #}
+<li id="row-{{ row.role }}" class="px-4 py-4 space-y-2">
+  <div>
+    <div class="font-medium text-slate-900">{{ row.label }}</div>
+    {% if row.summary %}<div class="text-sm text-slate-600">{{ row.summary }}</div>{% endif %}
+  </div>
+  {% if row.model_unavailable %}
+  <div class="text-sm text-slate-800">{{ row.model_unavailable }}</div>
+  <div class="text-sm text-slate-600">{{ row.fixed_note }}</div>
+  {% else %}
+  <div class="text-sm text-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <span>Model: <span class="font-medium">{{ row.model_name }}</span></span>
+    <span class="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{{ row.fixed_tag }}</span>
+  </div>
+  <div class="text-sm text-slate-600">{{ row.fixed_note }}</div>
+  <div class="text-sm text-slate-600">{{ row.cost_text }}</div>
+  {% endif %}
+</li>
+{% else %}
 <li id="row-{{ row.role }}" class="px-4 py-4 space-y-2">
   <div>
     <div class="font-medium text-slate-900">{{ row.label }}</div>
@@ -40,6 +60,7 @@
     {% if row.panel %}{% set panel = row.panel %}{% include "settings/_models_panel.html" %}{% endif %}
   </div>
 </li>
+{% endif %}
 {% if clear_banner %}{# a successful save leaves a readable file: drop the "couldn't be read" banner #}
 <div id="models-unreadable" hx-swap-oob="true"></div>
 {% endif %}

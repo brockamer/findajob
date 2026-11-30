@@ -618,9 +618,13 @@ def generate_podcast_for_job(
     Called by the auto-generate path (Deep Dive during interview prep) and
     by the on-demand route handler (any format from the materials page).
     """
+    from findajob.llm.model_resolver import direct_model  # noqa: PLC0415
     from findajob.llm.tts import generate_podcast  # noqa: PLC0415
 
     format_instructions = load_format_instructions(podcast_format)  # ValueError: unknown format or missing file
+    # Fail on a missing or unusable TTS entry (DirectModelUnavailable) before the
+    # scriptwriter spends money on a script nothing can voice.
+    direct_model("podcast_tts")
 
     study_guide = _read_or_empty(_latest(prep_folder, re.compile(r"Study Guide.*\.md$")))
 
