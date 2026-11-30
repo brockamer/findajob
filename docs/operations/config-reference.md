@@ -192,7 +192,7 @@ overrides:
   some_role: vendor/model-id
 ```
 
-A role not listed uses the `model:` line in its role file. `overrides: {}` means no overrides, and **Undo** on the page removes the role's entry; the file is never deleted. Every call reads it fresh, so a change applies to the next call without a restart. Rules for what the page accepts, the data-policy header sent on an overridden call, and the events are in [`docs/architecture/models-and-paths.md`](../architecture/models-and-paths.md#how-a-roles-model-is-resolved).
+A role not listed uses the `model:` line in its role file. `overrides: {}` means no overrides, and **Undo** on the page removes the role's entry; the file is never deleted. Every call reads it fresh, so a change applies to the next call without a restart. Rules for what the page accepts, the data-policy setting sent on an overridden call (`provider.data_collection`, a request-body field), and the events are in [`docs/architecture/models-and-paths.md`](../architecture/models-and-paths.md#how-a-roles-model-is-resolved).
 
 - **Written by the page.** Each save writes a temporary file `config/model_overrides.yaml.<random>.tmp` in the same directory and renames it over the real file, so a failed write leaves the old file whole. The file is mode `0600`. The directory must be writable by the user the container runs as; if it is not, the page says nothing was changed.
 - **Gitignored and not in the image.** The image carries no copy and the entrypoint seeds none, so a container start or an image upgrade never overwrites or removes your choices.

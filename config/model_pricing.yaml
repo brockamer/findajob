@@ -1,11 +1,9 @@
-# LLM pricing table for cost estimation.
-# Prices are USD per million tokens. Update as provider rates change.
-# Only models in use by the pipeline are tracked here; others fall back
-# to a default rate and get logged as best-effort estimates.
-#
-# Matching: cost_tracking.py looks up the longest prefix match of the
-# OpenRouter model string, so "openrouter:anthropic/claude-opus-5.5"
-# matches the entry below regardless of provider routing.
+# LLM pricing table (USD per million tokens).
+# No code reads this file any more: the cost of an OpenRouter call is the cost
+# OpenRouter returns with the response (cost_log.cost_usd), and an estimate for
+# a model nobody has run is priced from OpenRouter's live model list. The
+# OpenRouter rows below are kept until a later change reshapes this file to the
+# direct-provider models only.
 #
 # Last updated: 2026-11-29 (opus-5.5 and sonnet-5.5 rows added; the 4.8, 4.7
 # and 4.6 rows are retained for historical cost_log attribution, #1123, #928)

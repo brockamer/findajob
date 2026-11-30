@@ -2,8 +2,9 @@
 
 Fetches ``GET /api/v1/models`` (no key needed) and returns the models a role
 could call, with per-million-token prices. Nothing on the LLM call path or the
-spend-gate path reads this list: the gates sum ``cost_log``. Only the Models
-settings page uses it, to check a chosen id and to show prices.
+spend-gate path reads this list: the gates sum ``cost_log``. The Models
+settings page uses it, to check a chosen id and to show prices, and prep
+Phase A reads it to project the cost of the roles' models (non-blocking).
 
 **Fail-closed contract.** :func:`fetch_models` returns ``None`` ("the list is
 unavailable") on every failure: network or DNS error, HTTP error, timeout, a

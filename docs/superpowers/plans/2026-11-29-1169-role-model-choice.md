@@ -24,7 +24,7 @@ After all of it, no model id remains in `src/` outside tests.
 - Picking models across providers by benchmark (#1089).
 - The interim same-family upgrade (#1123).
 - Choosing the TTS model from the page. Gemini TTS is not on OpenRouter's list (checked against the live list on 2026-11-29), so the page shows it read-only.
-- A per-call dollar estimate on the page. The page shows per-million-token prices only (Open decision 12).
+- ~~A per-call dollar estimate on the page. The page shows per-million-token prices only (Open decision 12).~~ **Reversed by the foreman, 2026-11-29:** the page's main figure is the cost per use (a per-call estimate); the per-million-token prices sit under Details.
 - Making roles candidate-neutral (#1153).
 - Re-measuring `docs/getting-started/cost.md`.
 - Reopening Decision 1 (override file, not role-file edits).
@@ -812,7 +812,7 @@ These answer the open decisions and the review's new questions. Where they diffe
 | D9 | A role `max_tokens` above the model's max completion is a page warning, not a refusal. | (a) |
 | D10 | Three PRs: (a0) → (a) → (b). | — |
 | D11 | The override file is not in the raw `/config/` editor. | (a) |
-| D12 | The page shows per-million-token prices only. A per-call estimate is a follow-up. | (a) |
+| D12 | ~~The page shows per-million-token prices only. A per-call estimate is a follow-up.~~ **Reversed by the foreman, 2026-11-29:** cost per use is the main figure on the page; per-million-token prices sit under Details. | (a) |
 | D13 | Podcast formats live in `config/roles/podcast_formats/<fmt>.md`. | (b) |
 | N1 | A save accepts only a concrete `vendor/model` id, optionally with a `:free` suffix. It rejects `~…` aliases, the `openrouter/` vendor (routers such as `openrouter/free`) and every other `:suffix` (such as `:batch`), and the page says why: these do not name one fixed model. A `:free` id is allowed with a page warning that its host may log or train on the data sent, and that free models have daily limits (20 a minute; 50 a day below $10 of lifetime credit, 1,000 a day at or above it). The pin's vendor test uses the same parse. One-click sign-in and an opt-in free mode are #1355. | (a) |
 | N2 | (a0) adds the missing `cost_log` row in `src/findajob/triage/null_score_retry.py:49`. The other calls that write no row on some paths go to #1353. | (a0) |
