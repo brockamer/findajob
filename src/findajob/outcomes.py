@@ -49,6 +49,7 @@ PRE_INTERVIEW = frozenset(
         "briefing_ready",
         "materials_drafted",
         "applied",
+        "response_received",
     }
 )
 

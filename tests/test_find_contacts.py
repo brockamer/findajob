@@ -232,7 +232,7 @@ def _run_main(mod, monkeypatch, tmp_path):
     mod.main()
 
 
-def test_main_exits_with_the_paused_code_when_outreach_pauses(fc, monkeypatch, tmp_path):
+def test_main_exits_with_the_paused_code_when_outreach_pauses(fc, monkeypatch, tmp_path, capsys):
     mod, _ = fc
     from findajob.background_tasks import PAUSED_EXIT_CODE
 
@@ -245,6 +245,9 @@ def test_main_exits_with_the_paused_code_when_outreach_pauses(fc, monkeypatch, t
         _run_main(mod, monkeypatch, tmp_path)
 
     assert excinfo.value.code == PAUSED_EXIT_CODE == 4
+    from findajob.background_tasks import pause_reason_from_stderr
+
+    assert pause_reason_from_stderr(capsys.readouterr().err) == _paused().reason
 
 
 def test_main_still_exits_zero_when_outreach_fails_without_a_pause(fc, monkeypatch, tmp_path):

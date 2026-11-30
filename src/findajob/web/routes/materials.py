@@ -1274,7 +1274,7 @@ def reject_from_materials(
         raise HTTPException(status_code=404, detail="Job not found")
     if job["stage"] == "rejected":
         return RedirectResponse(url="/materials/", status_code=303)
-    _refuse_while_prep_runs(job, "Reject")
+    _refuse_while_prep_runs(db, job, "Reject")
 
     handle_rejection(db, job, (reason or "").strip() or "Other")
     notify_waitlist_resurface(db, job["company"])

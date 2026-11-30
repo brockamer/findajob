@@ -117,6 +117,17 @@ def test_restore_into_interview_does_not_redate_and_undo_after_restore_keeps_int
     assert _triples(conn) == [("employer_rejection", _d(4), True), ("interview", _d(1), False)]
 
 
+def test_undo_interview_after_response_received_cancels_the_interview(conn):
+    """#1409: applied -> response_received -> interview, then Undo Interview, which
+    restores the latest old_value (response_received). The replay must cancel."""
+    _job(conn, "j1", "response_received")
+    _stage(conn, "j1", "applied", "response_received", _ts(1))
+    _stage(conn, "j1", "response_received", "interview", _ts(2))
+    assert _triples(conn) == [("interview", _d(2), False)]
+    _stage(conn, "j1", "interview", "response_received", _ts(3), by="user")
+    assert _triples(conn) == []
+
+
 def test_offer_correction_back_to_interview(conn):
     _job(conn, "j1", "interview")
     _stage(conn, "j1", "applied", "offer", _ts(1))
