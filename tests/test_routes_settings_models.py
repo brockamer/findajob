@@ -49,14 +49,12 @@ NO_SEARCH_WARNING = "This model can't search the web, so company research will b
 CUT_OFF_WARNING = "This model may cut off long answers for this step."
 UNAVAILABLE = (
     "Can't reach OpenRouter's model list right now, so you can't pick a new model. "
-    "You can still go back to the shipped default."
+    "You can still go back to the default."
 )
-UNREADABLE_BANNER = (
-    "Your saved choices couldn't be read, so findajob is using the shipped defaults. Save a choice to fix this."
-)
+UNREADABLE_BANNER = "Your saved choices couldn't be read, so findajob is using the defaults. Save a choice to fix this."
 NO_ESTIMATE = "Cost estimates appear after your first few jobs."
 CHANGES_EACH_TIME = "That id picks a different model each time. Choose one specific model."
-NOT_AN_ID = "That isn't a model id. Pick one from the list, or paste an id like vendor/model."
+NOT_AN_ID = "We don't have a model by that name. Pick one from the list."
 
 
 def _fixture_models() -> ModelList:

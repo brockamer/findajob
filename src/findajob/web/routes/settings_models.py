@@ -79,17 +79,15 @@ _PREP_GROUPS = ("research", "application")
 MSG_NO_ESTIMATE = "Cost estimates appear after your first few jobs."
 MSG_NOT_OFFERED = "OpenRouter doesn't offer a model with that id. Check the spelling, or pick from the list."
 MSG_MOVING_TARGET = "That id picks a different model each time. Choose one specific model."
-MSG_NOT_AN_ID = "That isn't a model id. Pick one from the list, or paste an id like vendor/model."
+MSG_NOT_AN_ID = "We don't have a model by that name. Pick one from the list."
 MSG_LIST_UNAVAILABLE = (
     "Can't reach OpenRouter's model list right now, so you can't pick a new model. "
-    "You can still go back to the shipped default."
+    "You can still go back to the default."
 )
 MSG_FREE = "Free models may keep or learn from what you send them, and they stop after a daily limit."
 MSG_NO_SEARCH = "This model can't search the web, so company research will be weaker."
 MSG_CUT_OFF = "This model may cut off long answers for this step."
-MSG_UNREADABLE = (
-    "Your saved choices couldn't be read, so findajob is using the shipped defaults. Save a choice to fix this."
-)
+MSG_UNREADABLE = "Your saved choices couldn't be read, so findajob is using the defaults. Save a choice to fix this."
 MSG_NO_SUCH_ROLE = "That step doesn't exist."
 MSG_WRITE_FAILED = "Couldn't save your choice, so nothing changed. Please try again later."
 MSG_PRICE_UNAVAILABLE = "Price unavailable right now"
