@@ -289,7 +289,7 @@ _REAL_EXAMPLE_TERMS_B64 = (
     "VG9vIFNvZnR3YXJlLUhlYXZ5",
 )
 
-_HYPERSCALER_B64 = "aHlwZXJzY2FsZXI="
+_DISCOVERER_JARGON_B64 = "aHlwZXJzY2FsZXI="
 
 
 def _b64_terms(encoded: tuple[str, ...]) -> list[str]:
@@ -355,6 +355,18 @@ def test_other_role_prompts_have_no_field_locked_vocabulary(role: str) -> None:
 
 def test_company_discoverer_has_no_one_field_jargon() -> None:
     """company_discoverer.md uses no single field's industry jargon (#1153)."""
-    term = base64.b64decode(_HYPERSCALER_B64).decode("ascii")
+    term = base64.b64decode(_DISCOVERER_JARGON_B64).decode("ascii")
     text = (_REPO_ROOT / "config" / "roles" / "company_discoverer.md").read_text(encoding="utf-8")
     assert not re.search(rf"\b{re.escape(term)}s?\b", text, re.IGNORECASE), "company_discoverer.md uses field jargon"
+
+
+def test_voice_processor_redacts_organizations_when_unsure() -> None:
+    """The writing-style prompt redacts an organization tied to the candidate, and when unsure (#1153).
+
+    The RULES line keeps prose when in doubt; organizations are the stated exception,
+    so the two rules cannot be read as contradicting each other.
+    """
+    text = re.sub(r"\s+", " ", (_REPO_ROOT / "config" / "roles" / "voice_processor.md").read_text(encoding="utf-8"))
+    assert "someone close to them has a personal connection to" in text
+    assert "If you cannot tell which case applies, redact it." in text
+    assert "The one exception is organizations" in text

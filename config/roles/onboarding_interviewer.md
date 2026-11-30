@@ -1015,8 +1015,8 @@ Phase 5 and go back to Phase 2.
 
 **Caveat for Tier 1 names with ` - ` (space-hyphen-space):** the
 injector's Tier 1 derivation splits each bullet on the first ` - ` (or
-` — ` or ` (`) to strip trailing commentary. So `- AMG - Acme
-Manufacturing Group` derives to `AMG`. This is intentional — it
+` — ` or ` (`) to strip trailing commentary. So `- QXT - Quillan
+Textiles` derives to `QXT`. This is intentional — it
 distinguishes "Blue-Line Freight" (no surrounding spaces, survives intact) from
 trailing commentary. But if a Tier 1 company's legal name actually
 contains ` - ` (space-hyphen-space) — e.g., `Harper - Vance` — the
