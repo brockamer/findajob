@@ -1,0 +1,368 @@
+"""The story of one job, as dated steps (#1400).
+
+Plain Python, no FastAPI and no templates. The job page route calls this module to
+turn a ``jobs`` row and its ``audit_log`` stage history into the words and dates the
+page shows: a status pill, the steps (Found, Researched, Drafts written, Applied or
+Outreach, Interviewing, Offer, or a closing step), the header line and the details.
+
+The stage codes never reach the user. Everything here maps them to plain words.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from typing import Any
+
+from findajob.timeutil import local_zoneinfo, parse_utc, today_local
+
+# All values of the ``jobs.stage`` CHECK list (migration 0017).
+STAGES: tuple[str, ...] = (
+    "discovered",
+    "enriched",
+    "scored",
+    "manual_review",
+    "prep_in_progress",
+    "briefing_ready",
+    "materials_drafted",
+    "waitlisted",
+    "applied",
+    "response_received",
+    "interview",
+    "offer",
+    "rejected",
+    "not_selected",
+    "withdrawn",
+    "withdrawn_fallback",
+)
+
+# Stages where the job's story has ended (or is parked). They get a closing step.
+_CLOSED_STAGES = frozenset({"rejected", "not_selected", "withdrawn", "withdrawn_fallback", "waitlisted"})
+
+
+# ── status pill ────────────────────────────────────────────────────────────────
+
+
+def status_pill(
+    stage: str,
+    *,
+    synthetic: bool = False,
+    dupe: bool = False,
+    has_briefing: bool = False,
+    drafting: bool = False,
+) -> tuple[str, str]:
+    """Return (label, tone) for a stage. Never a raw code; unknown stages read "New"."""
+    if stage == "scored" and has_briefing:
+        return ("Briefing ready", "accent")
+    if stage == "prep_in_progress":
+        return ("Writing drafts…" if drafting else "Researching…", "accent")
+    if stage == "briefing_ready":
+        return ("Briefing ready", "accent")
+    if stage == "materials_drafted":
+        return ("Drafts ready", "accent")
+    if stage in ("applied", "response_received"):
+        return ("Outreach" if synthetic else "Applied", "good")
+    if stage == "interview":
+        return ("Interviewing", "violet")
+    if stage == "offer":
+        return ("Offer", "good")
+    if stage == "rejected":
+        return ("Already listed" if dupe else "You passed", "")
+    if stage == "not_selected":
+        return ("They passed", "")
+    if stage == "withdrawn":
+        return ("Withdrew", "")
+    if stage == "waitlisted":
+        return ("Later", "warn")
+    if stage == "withdrawn_fallback":
+        return ("Backup", "")
+    return ("New", "")
+
+
+# ── stage history ──────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class StageChange:
+    stage: str
+    at: datetime | None
+    changed_by: str | None
+
+
+def load_stage_history(db: sqlite3.Connection, job_id: str) -> list[StageChange]:
+    """The job's stage changes in order. Timestamps are read by ``parse_utc``, which
+    accepts both the audit log's space format and the ISO-T format of ``jobs``."""
+    rows = db.execute(
+        "SELECT new_value, changed_at, changed_by FROM audit_log "
+        "WHERE job_id=? AND field_changed='stage' ORDER BY changed_at, id",
+        (job_id,),
+    ).fetchall()
+    return [StageChange(stage=r[0] or "", at=parse_utc(r[1]), changed_by=r[2]) for r in rows]
+
+
+# ── milestones ─────────────────────────────────────────────────────────────────
+
+# Story order. The position of a key is its index + 1.
+_MILESTONE_KEYS: tuple[str, ...] = ("researched", "drafts", "applied", "interviewing", "offer")
+
+_STAGE_POSITION: dict[str, int] = {
+    "discovered": 0,
+    "enriched": 0,
+    "scored": 0,
+    "manual_review": 0,
+    "briefing_ready": 1,
+    "materials_drafted": 2,
+    "applied": 3,
+    "response_received": 3,
+    "interview": 4,
+    "offer": 5,
+}
+
+
+def reached_milestones(
+    history: Sequence[StageChange],
+    *,
+    current_stage: str,
+    stage_updated: str | None,
+    has_briefing: bool,
+    has_drafts: bool,
+    has_interview_pack: bool,
+) -> dict[str, datetime | None]:
+    """Which story steps the job reached, each with the time of its latest entry.
+
+    Replays the stage history. A forward stage at position p drops every milestone
+    above p, then (for p > 0) sets milestone p to that row's time, so the latest
+    entry wins. Un-applying drops the later steps; a Regenerate (``prep_in_progress``)
+    drops the drafts and everything after. Closed stages change nothing. Documents on
+    disk fill gaps without a date. The current stage's own step is always present.
+    """
+    reached: dict[int, datetime | None] = {}
+    for change in history:
+        if change.stage == "prep_in_progress":
+            reached = {p: t for p, t in reached.items() if p < 2}
+            continue
+        pos = _STAGE_POSITION.get(change.stage)
+        if pos is None:
+            continue  # closed or unknown: no change
+        reached = {p: t for p, t in reached.items() if p <= pos}
+        if pos > 0:
+            reached[pos] = change.at
+
+    for present, pos in ((has_briefing, 1), (has_drafts, 2), (has_interview_pack, 4)):
+        if present and pos not in reached:
+            reached[pos] = None
+
+    current_pos = _STAGE_POSITION.get(current_stage, 0)
+    if current_pos > 0 and reached.get(current_pos) is None:
+        reached[current_pos] = parse_utc(stage_updated)
+
+    if current_stage in ("not_selected", "withdrawn", "withdrawn_fallback") and 3 not in reached:
+        reached[3] = None
+
+    return {_MILESTONE_KEYS[p - 1]: reached[p] for p in sorted(reached)}
+
+
+def end_step(
+    history: Sequence[StageChange],
+    current_stage: str,
+    stage_updated: str | None,
+    *,
+    synthetic: bool,
+    dupe: bool,
+    reject_reason: str | None,
+) -> tuple[str, datetime | None, str] | None:
+    """The closing step for a closed stage: (label, when, reason), else ``None``.
+
+    ``when`` is the latest history row into the current stage, else ``stage_updated``.
+    The reason is the words stored with the pass or withdrawal; a duplicate has none.
+    """
+    if current_stage not in _CLOSED_STAGES:
+        return None
+    label, _tone = status_pill(current_stage, synthetic=synthetic, dupe=dupe)
+    when: datetime | None = None
+    for change in history:
+        if change.stage == current_stage:
+            when = change.at  # latest wins (history is in order)
+    if when is None:
+        when = parse_utc(stage_updated)
+    reason = "" if dupe else (reject_reason or "").strip()
+    return (label, when, reason)
+
+
+# ── dates ──────────────────────────────────────────────────────────────────────
+
+
+def format_day(dt: datetime | date | None, *, tz: str | None = None, today: date | None = None) -> str:
+    """ "Mar 10" in the stack's zone, with the year ("Mar 10, 2025") when it is not this year."""
+    if dt is None:
+        return ""
+    if isinstance(dt, datetime):
+        aware = dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+        d = aware.astimezone(local_zoneinfo(tz)).date()
+    else:
+        d = dt
+    current = today if today is not None else today_local(tz)
+    text = f"{d:%b} {d.day}"
+    if d.year != current.year:
+        text += f", {d.year}"
+    return text
+
+
+# ── header and detail wording ──────────────────────────────────────────────────
+
+
+def display_title(title: str | None, synthetic: bool) -> str:
+    text = title or ""
+    if synthetic and text.startswith("[SPEC] "):
+        return text[len("[SPEC] ") :]
+    return text
+
+
+_REMOTE_WORDS = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "on-site": "On-site"}
+
+
+def where_line(company: str | None, location: str | None, remote_status: str | None) -> str:
+    parts = [
+        (company or "").strip(),
+        (location or "").strip(),
+        _REMOTE_WORDS.get((remote_status or "").strip().lower(), ""),
+    ]
+    return " · ".join(p for p in parts if p)
+
+
+# The first words of the fixed sentences the pre-filter and the scorer write in place of
+# a real explanation (scorer_prefilter.py, scoring.py). They say how a row was handled,
+# not why it fits, so the page leaves them out.
+_MACHINE_EXPLANATIONS: tuple[str, ...] = (
+    "Hard reject",
+    "Excluded employer",
+    "Location mismatch",
+    "Title is directionally in-domain",
+    "LLM failed",
+)
+
+
+def why_it_matched(strengths_alignment: str | None, ai_notes: str | None, *, synthetic: bool) -> str:
+    text = ((ai_notes if synthetic else strengths_alignment) or "").strip()
+    if text.startswith(_MACHINE_EXPLANATIONS):
+        return ""
+    return text
+
+
+_FOUND_ON: dict[str, str] = {
+    # LinkedIn, Indeed, Bing and the other boards the job-board feeds search
+    "jobsapi_linkedin": "LinkedIn",
+    "gmail_linkedin": "LinkedIn",
+    "jobsapi_indeed": "Indeed",
+    "gmail_indeed": "Indeed",
+    "jobsapi_bing": "Bing",
+    "gmail_ziprecruiter": "ZipRecruiter",
+    "gmail_google": "Google Jobs",
+    "jsearch": "Google Jobs",
+    # The job-alert email reader. "gmail" is the adapter's own label; rows carry a
+    # gmail_<site> label, but the adapter-level name reads the same as an unknown site.
+    "gmail": "A job alert email",
+    "gmail_unknown": "A job alert email",
+    # Employer applicant systems: the posting came from the company's own page
+    "greenhouse_json": "The company's careers page",
+    "lever_json": "The company's careers page",
+    "ashby_json": "The company's careers page",
+    "workday_cxs": "The company's careers page",
+    "gem_graphql": "The company's careers page",
+    # Remote boards, by their own name
+    "remotive_json": "Remotive",
+    "remoteok_json": "Remote OK",
+    "himalayas_json": "Himalayas",
+    "jobicy_json": "Jobicy",
+    "wwr_rss": "We Work Remotely",
+    "hn_whoishiring": "Hacker News",
+    "algora_bounties": "Algora",
+    # Added by the user
+    "web_manual": "You added it",
+    "web_speculative": "You found it through outreach",
+}
+
+
+def found_on(source: str | None) -> str:
+    return _FOUND_ON.get(source or "", "A job site")
+
+
+# ── steps ──────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Step:
+    key: str
+    title: str
+    text: str
+    current: bool = False
+    documents: list[Any] = field(default_factory=list)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+_NO_DOCS: Mapping[str, list[Any]] = {}
+
+_APPLIED_NOTE = "Edits here don't change what they received."
+
+
+def _to_datetime(value: datetime | str | None) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    return parse_utc(value)
+
+
+def build_steps(
+    *,
+    created_at: datetime | str | None,
+    why: str,
+    milestones: Mapping[str, datetime | None],
+    end: tuple[str, datetime | None, str] | None,
+    synthetic: bool,
+    sent_on: date | None,
+    docs_by_step: Mapping[str, list[Any]] = _NO_DOCS,
+    tz: str | None = None,
+    today: date | None = None,
+) -> list[Step]:
+    """The page's steps in story order. The last one is the current step.
+
+    Step keys: ``found``, ``researched``, ``drafts``, ``applied``, ``interviewing``,
+    ``offer``, ``end``. Documents attach to the step whose key they share.
+    ``created_at`` may be a stored timestamp string or a datetime.
+    """
+
+    def day(value: datetime | date | None) -> str:
+        return format_day(value, tz=tz, today=today)
+
+    def titled(base: str, value: datetime | date | None) -> str:
+        text = day(value)
+        return f"{base} {text}" if text else base
+
+    steps: list[Step] = [Step("found", titled("Found", _to_datetime(created_at)), why)]
+
+    for key in _MILESTONE_KEYS:
+        if key not in milestones:
+            continue
+        when = milestones[key]
+        if key == "researched":
+            steps.append(Step(key, titled("Researched", when), ""))
+        elif key == "drafts":
+            steps.append(Step(key, titled("Drafts written", when), ""))
+        elif key == "applied":
+            sent = day(sent_on if sent_on is not None else when)
+            text = f"Sent on {sent}. {_APPLIED_NOTE}" if sent else _APPLIED_NOTE
+            steps.append(Step(key, titled("Outreach" if synthetic else "Applied", when), text))
+        elif key == "interviewing":
+            steps.append(Step(key, titled("Interviewing", when), ""))
+        else:
+            steps.append(Step(key, titled("Offer", when), ""))
+
+    if end is not None:
+        label, when, reason = end
+        steps.append(Step("end", titled(label, when), reason))
+
+    for step in steps:
+        step.documents = list(docs_by_step.get(step.key, []))
+    steps[-1].current = True
+    return steps
