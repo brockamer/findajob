@@ -145,7 +145,7 @@ good jobs.
 
 Some `jobs` rows are *synthetic* — produced by the speculative ingest path for cold-outreach. **Canonical signal:** `jobs.synthetic=1` + `source='web_speculative'` + `[SPEC] ` title prefix.
 
-Two invariants worth restating because they bite if broken — synthetic rejections never feed the scorer (`feedback_log` skips them), and `prep_application.py` reuses the speculative briefing rather than running `company_researcher`. The rest is enforced in code (`findajob.speculative.approver`; `handle_rejection`, which reads `synthetic` from its own database row; `_build_feedback_block`; `analyze_feedback`, which reads `feedback_log` INNER JOINed to non-synthetic jobs; role-prompt branching on `<<SPECULATIVE_MODE>>`). Full spec in operator-private notes.
+Two invariants worth restating because they bite if broken — synthetic rejections never feed the scorer (`feedback_log` skips them), and `prep_application.py` reuses the speculative briefing rather than running `company_researcher`. The rest is enforced in code (`findajob.speculative.approver`; `handle_rejection`, which reads `synthetic` from its own database row; `_build_feedback_block`; `findajob.outcomes.job_outcomes`; `analyze_feedback`, which reads `feedback_log` INNER JOINed to non-synthetic jobs; role-prompt branching on `<<SPECULATIVE_MODE>>`). Full spec in operator-private notes.
 
 ### Migrations are Append-Only
 A shipped file under `src/findajob/migrations/` is never edited; a CHECK, type or column change is a new numbered rebuild migration. Policy and recipe: [`src/findajob/migrations/README.md`](src/findajob/migrations/README.md).
@@ -196,7 +196,7 @@ return zero LinkedIn results. Validate each query manually before committing.
 
 The route table, every stage's folder and notification behavior, and the reject-reason vocabulary are in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md). The invariants that bite when broken:
 
-- **Scorer feedback is for operator rejections only.** `POST …/reject` → `stage=rejected`, writes `feedback_log`, moves the folder to `_rejected/`. Company rejections (`not_selected`), `waitlisted`, `withdrawn_fallback` and synthetic rows never write `feedback_log`.
+- **Scorer feedback: operator rejections in `feedback_log`, outcomes only through `findajob.outcomes`.** `POST …/reject` → `stage=rejected`, writes `feedback_log`, moves the folder to `_rejected/`. Interview, offer and company rejection (`not_selected`) never write `feedback_log`. They reach the shadow loop only through `findajob.outcomes.job_outcomes`, which scales the weight of the job's existing advance and never adds a reject. `waitlisted`, `withdrawn_fallback` and synthetic rows feed neither.
 - **The prep claim is atomic and first.** Every prep-launching handler starts with `board_actions._claim_prep_slot` — one conditional `UPDATE` that enforces the 3-job concurrency cap — so folder ops and the subprocess launch run only for the winner (#957).
 - **Prep failures reset, never strand.** Phase A failure → `scored`; Phase B failure → `briefing_ready` (Phase A is not re-paid). The watchdog is the backstop for hangs > 60 min (#691, #956).
 - **A briefing survives a reset.** A stale `briefing_ready` row returns to `scored` with `prep_folder_path` kept, and Flag for Prep resurfaces it through `findajob.actions.resurface_briefing` instead of re-running Phase A (#1222).

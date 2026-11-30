@@ -1260,8 +1260,9 @@ def not_selected(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     """Mark that the company rejected the application. Drops a marker file in
-    the existing _applied/ folder. Does NOT write feedback_log — company
-    rejections must not contaminate the scorer. Fires notify_waitlist_resurface.
+    the existing _applied/ folder. Never writes feedback_log; the shadow loop
+    reads a company rejection only through ``findajob.outcomes`` (#1338).
+    Fires notify_waitlist_resurface.
     Row drops off the source tab; OOB stage-change toast confirms (#830)."""
     job = _fetch_rejection_job(db, fingerprint)
     if job is None:

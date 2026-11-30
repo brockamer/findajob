@@ -169,11 +169,11 @@ Why each rule is there:
 For a job J with base score `b` (the stored LLM score):
 
 1. **Decay by age:** `decay = 0.5 ** (age_days / 180)`.
-   - A reject's age comes from `feedback_log.created_at`. An advance's age comes from its first `audit_log` row into an advanced stage, falling back to `jobs.created_at`.
+   - A reject's age comes from `feedback_log.created_at`. An advance's age comes from its first `audit_log` row into an advanced stage, falling back to `jobs.created_at`; an outcome may re-date it (§11.2).
    - All timestamps are parsed into timezone-aware UTC and compared as datetimes, never as strings. A row with no parseable date is skipped; this is not an error.
    - `now` is passed in.
 2. **Reject weight:** `R = Σ decay` over distinct keys of `role`-scope rejected neighbours of J. `n` is the number of those keys.
-3. **Advance weight:** `A = Σ decay` over distinct keys of advanced neighbours of J.
+3. **Advance weight:** `A = Σ w_key · decay` over distinct keys of advanced neighbours of J, weighted per §11.2.
 4. **Reject share:** `s = R / (R + k·A)`, with k = 4, and `s = 0` when `R + k·A = 0`. One advance outweighs four rejects of similar titles. A key that was both advanced and rejected (prep, then reject) counts by its latest act.
 5. **Role delta:**
 
@@ -184,12 +184,12 @@ For a job J with base score `b` (the stored LLM score):
    | 0 | otherwise |
 
 6. **Target-role cap:** J is a target title when every token of J's title appears in the tokens of one line of `findajob.profile.target_role_text(profile)`. This is containment only: no cosine and no single-token rule, so an exact title written with a qualifier ("Program Manager (hardware)") still counts. For a target title, `role_delta = max(role_delta, −1)`, and `role_delta = 0` when `A > 0`. The rule errs toward not lowering.
-7. **Company evidence:** `C = max(0, Σ decay over distinct titles with `company`-scope rejects at J's company − k · Σ decay over advances at J's company)`. The company delta is −1 when `C >= 0.75` and −2 when `C >= 1.5`. An advance at the same company contradicts a company reject, so it offsets it the way it offsets role evidence.
+7. **Company evidence:** `C = max(0, Σ decay over distinct titles with `company`-scope rejects at J's company − k · Σ w_key · decay over advances at J's company)`, weighted per §11.2. The company delta is −1 when `C >= 0.75` and −2 when `C >= 1.5`. An advance at the same company contradicts a company reject, so it offsets it the way it offsets role evidence.
 8. **Total:** `delta = max(−2, role delta + company delta)`.
 9. **Would-score:** `would_score = max(b + delta, min(b, 2))`. When `b >= 9`, `would_score >= 7`. This is already implied by the −2 cap; it is kept as an explicit guard so a later `LoopParams` with a wider cap cannot drop a 9 below the dashboard floor, and a test pins it with a wider cap.
 10. **Stored delta:** `shadow_adjustment = would_score − b`, the effective value. So `would_score = llm_relevance_score + shadow_adjustment` always holds.
 
-All constants live in one frozen `LoopParams` (θ, half-life, k, thresholds, caps, floors) with `LOOP_VERSION = "reject-v1"`. Changing any constant bumps the version.
+All constants live in one frozen `LoopParams` (θ, half-life, k, thresholds, caps, floors) with `LOOP_VERSION = "reject-v1"` (now `"outcome-v1"`, §11). Changing any constant bumps the version.
 
 **Precedence:**
 
@@ -298,12 +298,13 @@ Shadow columns freeze once a row stops being eligible, so they hold the would-sc
  "role": {"R": 1.6, "A": 0.0, "share": 1.0, "n": 2, "target_role_cap": true},
  "company": {"C": 0.0, "n": 0},
  "neighbors": [{"title": "...", "company": "...", "reason": "Skills Mismatch",
-                "kind": "reject", "age_days": 12}],
+                "kind": "reject", "age_days": 12, "outcome": null}],
  "corpus_size": 1400, "computed_at": "2026-11-29T00:05:00+00:00"}
 ```
 
 - `status` is one of `no_history`, `no_match`, `below_threshold` or `would_lower`.
 - At most five neighbours are kept, rejects and advances mixed.
+- `outcome` is `null`, `"interview"`, `"offer"` or `"interview_rejected"` (§11.5 decision 6). For a weighted advance, `age_days` is the age of its re-dated outcome date, not of the first advance row: measurement readers (#1339) must not read it as the application date.
 - Titles come from the instance's own `jobs` table and stay in its database.
 
 ### 4.4 The history reader
@@ -351,7 +352,7 @@ Cost:
 
 ### 5.3 What #1338 adds
 
-- **Outcome records in `FeedbackHistory`:** `(job_id, title, company, kind ∈ {interview, offer, employer_rejection}, at)`.
+- **Built; see §11.** **Outcome records in `FeedbackHistory`:** `(job_id, title, company, kind ∈ {interview, offer, employer_rejection}, at)`.
 - **One outcome helper.** #1338 builds `findajob.outcomes.job_outcomes(conn)`, the single place that derives outcomes from `jobs.stage` and `audit_log`. A reversal (`un_interview_job`, `un_not_selected_job`) cancels the row it reverses. An employer rejection is marked as before or after an interview.
 - **Outcome evidence.** Outcomes join the advance weight `A`, or form their own term, and #1338 bumps `LOOP_VERSION`. Positive deltas and any effect on `interview_likelihood` are decided there, still in shadow.
 
@@ -529,6 +530,11 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - (e) All user-visible copy is one task, the last in PR 2.
 - (f) "New jobs this week" in the weekly sentence means eligible `would_lower` rows created in the last 7 days.
 - (g) The two sentences keep the job counts that §3.8 gives. The no-numbers rule is enforced as: no signed numbers, no scores, no decimals, and none of the words shadow, would-score, loop, evidence or scope.
+- (h) Rule 9 reads the target stage, not `changed_by` (review finding I1). `un_interview_job` restores the previous stage of the latest `→interview` row, so after a restore it lands on `withdrawn`, `not_selected` or `offer` and reverses the restore, not the interview (restores via #1362).
+- (i) Regenerate (`→prep_in_progress`) cancels no outcome, from `interview` or `offer`.
+- (j) The neighbour cap keeps rejects first (youngest first), then advances (youngest first).
+- (k) Repeated `(job_id, kind)` outcome records keep the earliest dated one; an undated record loses to a dated one.
+- (l) `_latest_per_key` carries the max `(weight, level)` among a key's advance acts onto the winning advance.
 
 ## 11. Outcomes (#1338)
 
@@ -637,6 +643,8 @@ Banding the would-score next to the live score is in-instance evidence for the s
    - Frozen (ineligible) rows keep `reject-v1` forever. Mixed versions are expected, and #1339 reads the would-score, not `v`.
 6. **Neighbour kind:** stays {"reject", "advance"}, with no new user text.
    - Each neighbour in the evidence JSON gains `"outcome"`: `null`, `"interview"`, `"offer"` or `"interview_rejected"`. This is measurement data only (§3.8).
+   - The stored neighbour list puts rejects first (youngest first), then advances (youngest first), before the `max_neighbors` cap. An advance, which an outcome may re-date to a young age, never displaces a reject, so the job-page and weekly sentences stay as in reject-v1. The digest still covers every contributing act.
+   - For a weighted advance, `Neighbor.age_days` is the age of its re-dated outcome date, not of the first advance row. Measurement readers (#1339) must not read it as the application date (§4.3).
    - The job-page sentence and the weekly sentence read only reject neighbours, so they are unchanged.
    - Flagged, not designed: telling the user "jobs like this one got you interviews" would need new copy and foreman approval first.
 7. **`job_outcomes`:** §11.4.
@@ -656,5 +664,5 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - §3.5 closing line: `LOOP_VERSION` is now `"outcome-v1"`.
 - §4.3: the neighbour `outcome` field.
 - §5.3: "built; see §11".
-- Decisions made during implementation: a new item (h) for anything found while implementing.
+- Decisions made during implementation: items (h) to (l), added when #1338 was built.
 
