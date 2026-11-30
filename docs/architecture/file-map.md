@@ -167,4 +167,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_free_*.py, test_openrouter_free_mode.py, test_routes_free_mode_switch.py, test_triage_free_mode.py, test_interview_prep_free_mode.py, test_speculative_script_free_mode.py, test_discover_companies_script_free_mode.py, test_role_runner_free_mode.py, test_interview_runner_free_mode.py # free mode (#1355): the vetted list, flag and resolver, pause state and call gate, the launch gate, the switch and banner, and `test_free_mode_callers.py`, the guard that lists every caller of a free-mode role so a new one cannot skip the pause
 <repo>/tests/fixtures/llm/openrouter_models_list.json # trimmed recording of OpenRouter's model list (field shapes as served) for the model-list client and Models page tests (#1169)
 <repo>/.github/workflows/ci.yml            # CI on push and PR to main: jobs lint-and-test (ruff, mypy, pytest) and docker-build-smoke (image build, no push)
+<repo>/.github/workflows/build-image.yml   # image build and push to GHCR: `:main-<sha>` + `:edge` on a main push, `:vX.Y.Z` + `:vX.Y` on a tag push, `:latest` only for the highest plain release (#1378)
+<repo>/.github/workflows/retag-latest.yml  # manual workflow: points `:latest` at an existing release image by digest, no rebuild (rollback, #1378)
+<repo>/.github/scripts/image_tags.sh       # the `:latest` decision and the retag input check, shared by both image workflows; tested by tests/test_image_tag_rules.py
 ```

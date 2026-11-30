@@ -34,10 +34,11 @@ Set by `build-image.yml`:
 
 | Tag | Type | Pushed on | Purpose |
 |-----|------|-----------|---------|
-| `:latest` | moving | every `main` push | recommended pin for all deployments |
+| `:latest` | moving | a `v*.*.*` tag push, only when it is the highest plain release (not a `-rc` tag, not an older-series patch) | recommended pin for all deployments |
+| `:edge` | moving | every `main` push | unreleased work; trying changes before they ship |
 | `:main-<sha>` | immutable | every `main` push | bisecting, precise pinning |
 | `:vX.Y.Z` | immutable | `v*.*.*` tag push | audit trail for a specific release |
-| `:vX.Y` | moving | `v*.*.*` tag push | freeze on a specific minor series |
+| `:vX.Y` | moving | a plain `vX.Y.Z` tag push (not a `-rc` tag) | freeze on a specific minor series |
 
 ---
 
@@ -107,15 +108,14 @@ When cutting `vX.Y.Z`:
 
 4. Commit: `docs: move [Unreleased] → [X.Y.Z] in CHANGELOG`.
 
-5. Wait for the commit to land on `main` and `:latest` to rebuild before
-   tagging. The tag should point at the commit whose CHANGELOG describes
+5. Wait for the commit to land on `main` before tagging. The tag should point at the commit whose CHANGELOG describes
    itself.
 
 ---
 
 ## Tag cut
 
-After the CHANGELOG commit is on `main` and `:latest` has rebuilt:
+After the CHANGELOG commit is on `main`:
 
 ```bash
 VERSION=X.Y.Z
@@ -127,13 +127,15 @@ git push origin "v${VERSION}"
 ```
 
 That push triggers both workflows: `build-image.yml` pushes the image tags,
-`create-release.yml` generates the GitHub Release.
+`create-release.yml` generates the GitHub Release. `:latest` moves with the
+tag push only when this is the highest plain `vX.Y.Z` release; the job output
+of the "Move :latest" step states the decision and the reason.
 
 ---
 
 ## Maintenance branches
 
-Use a maintenance branch only for a security fix while `main` is under a release hold (it carries changes that cannot ship yet). Branch `release/X.Y.x` from the last tag `vX.Y.Z`, make the smallest fix there (for a dependency alert, a lock-only `uv lock --upgrade-package`), add a `## [X.Y.Z+1]` CHANGELOG entry, and open a PR into the branch: `ci.yml` and `pii-scan.yml` run on `release/**` as they do on `main`. After merge, tag `vX.Y.Z+1` on the branch tip. The tag push builds `:vX.Y.Z+1`, `:vX.Y` and `:latest` like any tag; the next `main` push moves `:latest` back to `main`. Land the same fix on `main` in its own PR, and copy the `[X.Y.Z+1]` entry into `main`'s CHANGELOG there.
+Use a maintenance branch only for a security fix while `main` is under a release hold (it carries changes that cannot ship yet). Branch `release/X.Y.x` from the last tag `vX.Y.Z`, make the smallest fix there (for a dependency alert, a lock-only `uv lock --upgrade-package`), add a `## [X.Y.Z+1]` CHANGELOG entry, and open a PR into the branch: `ci.yml` and `pii-scan.yml` run on `release/**` as they do on `main`. After merge, tag `vX.Y.Z+1` on the branch tip. The tag push builds `:vX.Y.Z+1` and `:vX.Y`. It moves `:latest` only if `vX.Y.Z+1` is the highest release; a patch on an older series does not. A tag push runs `build-image.yml` from the tagged commit, so a branch cut from a tag older than #1378 must carry the current `build-image.yml` and `.github/scripts/image_tags.sh` before you tag it: the older workflow moves `:latest` on every tag push. If such a tag was pushed anyway, run **Retag latest** with the highest release afterwards. Land the same fix on `main` in its own PR, and copy the `[X.Y.Z+1]` entry into `main`'s CHANGELOG there.
 
 ---
 
@@ -186,12 +188,17 @@ If a regression is found after a release ships:
 
 1. Identify the last-known-good immutable tag (e.g. `v0.27.10`).
 
-2. Re-point `:latest` to the good tag. Requires GHCR write access:
+2. Re-point `:latest` to the good tag with the **Retag latest** workflow
+   (`retag-latest.yml`). It copies the existing multi-arch image by digest, so
+   amd64 and arm64 both follow and nothing is rebuilt. It refuses any tag that
+   is not a plain `vX.Y.Z` release with a published image:
    ```bash
-   docker pull ghcr.io/<owner>/findajob:v<GOOD>
-   docker tag ghcr.io/<owner>/findajob:v<GOOD> ghcr.io/<owner>/findajob:latest
-   docker push ghcr.io/<owner>/findajob:latest
+   gh workflow run retag-latest.yml -R <owner>/findajob -f tag=v<GOOD>
    ```
+   The Actions tab (**Retag latest** > **Run workflow**) does the same.
+   Wait for any running tag build first: a release build moves `:latest` at its
+   end and would undo the retag. Do not re-run an image build from before #1378
+   either; that version of `build-image.yml` moves `:latest` on every run.
 
 3. Redeploy your instance(s) against the restored `:latest`.
 
@@ -223,5 +230,4 @@ notes. Mislabeling is low-stakes — the label is editable post-merge.
 ## Install templates
 
 `ops/compose.yaml.example` defaults to `:latest`.
-Fresh users following the install docs land on the same image every existing
-deployment runs. No per-release template maintenance is required.
+Fresh users following the install docs land on the newest release. No per-release template maintenance is required.

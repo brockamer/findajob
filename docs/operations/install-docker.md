@@ -53,7 +53,7 @@ curl -fsSL -o compose.yaml https://raw.githubusercontent.com/brockamer/findajob/
 curl -fsSL -o .env https://raw.githubusercontent.com/brockamer/findajob/main/ops/stack.env.example
 ```
 
-Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PORT`. `FINDAJOB_IMAGE_TAG` defaults to `latest`, which is what every stack runs. The template also carries:
+Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PORT`. `FINDAJOB_IMAGE_TAG` defaults to `latest`, the newest release. The template also carries:
 
 - `FINDAJOB_WEB_URL` and `FINDAJOB_MATERIALS_BASE_URL`: the URL you type into a browser to reach this stack. Notification links use `FINDAJOB_WEB_URL`; with it unset they point at `http://localhost:8090`. The template ships `https://findajob-handle.example.com`, so replace that value. Set both to the same URL.
 - `FINDAJOB_TRIAGE_TIMEOUT`: seconds before a triage run is stopped (default `7200`).
@@ -301,11 +301,12 @@ the DB in the same request — no polling delay.
 
 ## Tag pinning strategy
 
-`FINDAJOB_IMAGE_TAG` in your `.env` controls which image Docker Compose pulls. The default is `latest`, which is what every stack runs.
+`FINDAJOB_IMAGE_TAG` in your `.env` controls which image Docker Compose pulls. The default is `latest`, the newest release.
 
 | Value | Mutability | Use when |
 |---|---|---|
-| `latest` | moving (advances on every `main` push) | **Default.** Every stack tracks this; releases roll to all stacks together. |
+| `latest` | moving (advances when a release is published) | **Default.** The newest release. |
+| `edge` | moving (advances after every merge to `main`) | The newest commit on `main`, published after every merge. It has not been through a release and can break. Use it only to try changes before they ship. Most installs should stay on `latest` or pin a version such as `v0.39.1`. |
 | `vX.Y.Z` (immutable) | immutable | You specifically want to freeze a stack on a known image (e.g., during an active job-hunt push where you can't afford surprises). |
 | `main-<sha>` | immutable (one per `main` commit) | Precise pinning or bisecting when diagnosing a regression. |
 
@@ -464,7 +465,7 @@ If a pull broke your stack and you need to get back to a working state immediate
    docker compose pull
    docker compose up -d
    ```
-3. Report the regression via a GitHub issue so the shared `:latest` tag can be rolled back globally (the upstream maintainer's call — see [release-process.md Rollback section](../maintainers/release-process.md#rollback)).
+3. Report the regression via a GitHub issue so the shared `:latest` tag can be pointed back at a good release (the upstream maintainer's call — see [release-process.md Rollback section](../maintainers/release-process.md#rollback)).
 
 A local rollback via `.env` pin doesn't affect other users on `:latest`.
 
