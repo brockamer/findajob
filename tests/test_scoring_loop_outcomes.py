@@ -317,7 +317,15 @@ def test_a_re_dated_outcome_of_the_same_level_changes_the_digest():
     assert first.key_digest != again.key_digest
 
 
-def test_the_same_outcome_on_the_same_day_keeps_the_digest():
+def test_a_re_dated_outcome_on_the_same_day_changes_the_digest():
+    """Codex on #1412: undone and entered again hours later, on the same UTC date."""
+    rejects, advances, _, kw = case_g()
+    first = run(rejects, advances, [O("a1", "interview", 100.0)], **kw)
+    again = run(rejects, advances, [O("a1", "interview", 99.9)], **kw)
+    assert first.key_digest != again.key_digest
+
+
+def test_the_same_outcome_keeps_the_digest():
     rejects, advances, _, kw = case_g()
     a = run(rejects, advances, [O("a1", "interview", 100)], **kw)
     b = run(rejects, advances, [O("a1", "interview", 100)], **kw)
