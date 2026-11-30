@@ -13,7 +13,7 @@ If you don't know something, say so explicitly - never invent facts.
 
 ## What They Do (2-3 sentences)
 ## Recent Signals (funding, growth, layoffs, product launches - last 6 months)
-## Organizational Footprint (locations, scale of operations, resources or infrastructure relevant to this role type)
+## Organizational Footprint (locations, scale of operations, facilities or resources relevant to this role type)
 ## Who Is Likely Hiring (guess team structure based on job level/function)
 ## Interview Format Expectations (for this type of role at this company type)
 ## Suggested Talking Points (3 bullets tying the candidate's background to their needs)

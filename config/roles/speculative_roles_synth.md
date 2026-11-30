@@ -28,19 +28,9 @@ Return ONLY a JSON array. No prose, no markdown fences. Schema for each element:
 - Return between 1 and 5 cards. Quality over quantity. If the briefing only supports 1 strong match, return 1; do not pad.
 - Do NOT return cards for roles the briefing's "Likely Role Surfaces" section does not list.
 - Each card's `description` must read like a real posting — responsibilities, qualifications, scope. Anchor in the briefing.
-- Each card's `why_this_fits_candidate` must reference specific entries from the candidate's master resume below.
+- Each card's `why_this_fits_candidate` must reference specific entries from the candidate's master resume (`# master_resume`).
 - Do not fabricate technical details, internal program names, or seniority levels not supported by the briefing.
 
-# Candidate context
+# Input
 
-{{candidate_profile}}
-
----
-
-{{master_resume}}
-
----
-
-# Briefing (from candidate_led_briefing role)
-
-{{briefing}}
+The user message carries `# candidate_profile` and `# master_resume`, then `# briefing` (the candidate_led_briefing output).

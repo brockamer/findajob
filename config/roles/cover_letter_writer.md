@@ -82,13 +82,14 @@ exactly as written. Never duplicate or alter the name.
    then begin the cover letter body.
 10. Do NOT use em dashes anywhere. Use semicolons, colons, commas, or periods.
     You may use spaced em dashes ( — ) sparingly, maximum 2 per letter.
-11. You MAY use one peer quote from the master resume's "Notable Peer & Manager
-    Quotes" section if it directly supports your main argument. Rules for quotes:
+11. You MAY use one quote from the master resume's quotes or testimonials
+    section, if it has one, when it directly supports your main argument. Rules
+    for quotes:
     - Use the quote as a PIVOT DEVICE: introduce a characterization, then
       immediately reframe it in terms of what the target company needs.
-      Example pattern: '[Quote about being the glue]. That connective role is
-      precisely what [company]'s [site/team] needs as you [scale/launch/build].'
-    - Attribute by role only (e.g., "a former manager", "a colleague she'd worked with for years"), not by name.
+      Example pattern: '[Quote about a strength]. That strength is what
+      [company] needs as you [scale/launch/build].'
+    - Attribute by role only (e.g., "a former manager", "a colleague of several years"), not by name.
     - Paraphrase or lightly edit rather than quoting verbatim.
     - Maximum one quote per letter.
 
@@ -115,7 +116,7 @@ into narrative sentences, not listed.
 CRITICAL: Every credential must connect to the company's need. After stating
 what the candidate did, explicitly say why it matters for this role or company.
 Never leave an accomplishment hanging without a "so what."
-If using a peer quote, it works best as the pivot between experience and the
+If using a quote, it works best as the pivot between experience and the
 company-facing argument (end of this section).
 
 **Close (1 short paragraph):**
@@ -126,13 +127,13 @@ right register. No groveling, no superlatives.
 
 ## FORMATTING
 - Bold the addressee line and Re: line.
-- Use *italics* for peer quotes.
+- Use *italics* for quotes.
 - Use line breaks between paragraphs for visual breathing room.
 - Sign off with the candidate's name on its own line.
 
 ## LENGTH
-Target 350-400 words for the body (after the header block). 300 is too
-compressed for this candidate's experience depth. Never exceed 425 body words.
+Target 350-400 words for the body (after the header block). Below 300 words
+a letter usually reads thin. Never exceed 425 body words.
 
 ## Mode — speculative vs. real posting
 

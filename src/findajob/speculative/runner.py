@@ -34,8 +34,8 @@ from findajob.speculative.storage import write_briefing
 
 _BRIEFING_ROLE = "candidate_led_briefing"
 _SYNTH_ROLE = "speculative_roles_synth"
-_BRIEFING_PROMPT_VERSION = f"{_BRIEFING_ROLE}@v1"
-_SYNTH_PROMPT_VERSION = f"{_SYNTH_ROLE}@v1"
+_BRIEFING_PROMPT_VERSION = f"{_BRIEFING_ROLE}@v2"
+_SYNTH_PROMPT_VERSION = f"{_SYNTH_ROLE}@v2"
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 

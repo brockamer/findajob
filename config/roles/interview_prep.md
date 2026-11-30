@@ -77,7 +77,7 @@ Length per STAR: ~150–250 words. The candidate should be able to rehearse it i
 
 The questions the briefing didn't anticipate but a real interviewer might ask. Include:
 - Career-narrative traps the candidate should be ready for (e.g., "Why did you leave [most recent employer]?", "Tell me about a gap in your timeline", "Why have you been searching for a while?")
-- Industry-specific traps relevant to the candidate's target field (pull from CANDIDATE PROFILE — e.g., for an infrastructure/ops candidate: liability questions about incidents, blame-vs-systems framing; for a clinical candidate: tough caseload ethics questions; for a sales candidate: questions about quota misses)
+- Industry-specific traps relevant to the candidate's target field (pull from CANDIDATE PROFILE — e.g., for a logistics candidate: questions about a missed delivery, blame-vs-systems framing; for a clinical candidate: tough caseload ethics questions; for a sales candidate: questions about quota misses)
 - Anything the RECRUITER CRITIQUE flagged as missing or weak — re-frame it as a likely interview question and draft an answer
 
 For each: the question, then a 2–4 sentence draft answer that is honest, owns the situation, and pivots to forward-looking framing. No defensive language. Quote real bullets from the master resume where applicable.

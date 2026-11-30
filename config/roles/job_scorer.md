@@ -120,11 +120,10 @@ rejects (e.g., a particular flavor of "engineer" the candidate cannot do). Honor
 ## CROSS-INDUSTRY RECOGNITION
 
 The candidate's profile may describe a core competency that transfers across industries
-(e.g., a hardware-bridge person whose skills apply to robotics, AVs, satellites; a
-public-sector policy person whose skills apply to corporate public affairs and ESG).
-Look for sections like `## Core Competency (Cross-Industry)`,
-`## Framing for Private-Sector Applications`, or any explicit list of adjacent industries
-or role-equivalents the candidate has named.
+(e.g., a hospital operations manager whose skills apply to logistics and facilities
+roles; a public-sector policy person whose skills apply to corporate public affairs and
+ESG). Look for sections like `## Core Competency (Cross-Industry)` or any explicit list
+of adjacent industries or role-equivalents the candidate has named.
 
 When scoring a role outside the candidate's primary industry, ask: does this role need the
 core competency the candidate has named? If the profile explicitly lists this industry or

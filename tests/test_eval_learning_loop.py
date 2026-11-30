@@ -8,12 +8,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import runpy
 import sqlite3
 import subprocess
 import sys
 import threading
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -918,15 +920,20 @@ def test_the_printed_minimum_cap_is_accepted_and_a_cent_less_is_refused(
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
     assert ll.main(["--rates", "0.30", "0.45"], base_dir=scratch) == 0
     text = capsys.readouterr().out
-    # the real worst case for three passes at these rates is $13.602024: printed up, never down
-    assert "or $13.61 with --repeat-arm1." in text and "at least $9.07 for this run" in text
+    # The worst case depends on the size of config/roles/job_scorer.md, so read the printed
+    # minimum rather than pinning a figure that every role-prompt edit would move.
+    found = re.search(r"at least \$(\d+\.\d\d) for this run, or \$(\d+\.\d\d) with --repeat-arm1\.", text)
+    assert found, text
+    two, three = (Decimal(g) for g in found.groups())
+    assert Decimal("1") < two < three
+    below = f"{three - Decimal('0.01'):.2f}"
     base = ["--run", "--rates", "0.30", "0.45", "--repeat-arm1", "--workers", "1"]
-    assert ll.main([*base, "--max-usd", "13.60"], base_dir=scratch) == 2
+    assert ll.main([*base, "--max-usd", below], base_dir=scratch) == 2
     err = capsys.readouterr().err
-    assert "--max-usd $13.60 is below the worst case for this run, $13.61" in err
+    assert f"--max-usd ${below} is below the worst case for this run, ${three}" in err
     assert not scratch.exists()
-    assert ll.main([*base, "--max-usd", "13.61"], base_dir=scratch, results_dir=tmp_path / "r") == 0
-    assert "Spending cap: $13.61 (worst case for this run: $13.61)." in capsys.readouterr().out
+    assert ll.main([*base, "--max-usd", str(three)], base_dir=scratch, results_dir=tmp_path / "r") == 0
+    assert f"Spending cap: ${three} (worst case for this run: ${three})." in capsys.readouterr().out
 
 
 def test_the_cap_reserves_the_request_output_limit(tmp_path: Path, data: m.MadeUpData) -> None:
