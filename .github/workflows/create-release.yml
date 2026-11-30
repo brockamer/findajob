@@ -44,8 +44,12 @@ jobs:
             NOTES="First release of the containerized pipeline. See the commit history for design decisions."
           fi
 
-          # Surface migration-required PRs at the top, if any
-          MIG_PRS=$(gh pr list --state merged --label migration-required --search "merged:>$(git log -1 --format=%cI ${PREV:-HEAD~1}) " --json number,title --jq '.[] | "- #\(.number) \(.title)"' || true)
+          # Surface migration-required PRs at the top, if any. Only PRs whose
+          # squash commit is in PREV..CURRENT count: a tag on a maintenance
+          # branch must not list PRs merged to main after PREV.
+          IN_RANGE=$(git log --format=%s "${PREV:-HEAD~1}..${CURRENT}" | grep -oE '\(#[0-9]+\)' | tr -d '(#)' | sort -u || true)
+          MIG_PRS=$(gh pr list --state merged --label migration-required --limit 200 --search "merged:>$(git log -1 --format=%cI ${PREV:-HEAD~1}) " --json number,title --jq '.[] | "\(.number)\t\(.title)"' \
+            | while IFS=$'\t' read -r n t; do grep -qx "$n" <<<"$IN_RANGE" && printf -- '- #%s %s\n' "$n" "$t"; done || true)
           if [ -n "$MIG_PRS" ]; then
             NOTES=$(printf "### ⚠️ Action required before upgrade\n\nThe following changes need a manual step (DB migration, config change, or similar). Read each linked PR before running \`docker compose pull\`.\n\n%s\n\n---\n\n%s\n" "$MIG_PRS" "$NOTES")
           fi
