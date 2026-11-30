@@ -22,7 +22,7 @@ The file is re-read whenever its ``(mtime, size)`` changes, so the web process a
 the triage subprocess agree after an edit without a restart.
 
 ``JSearchAdapter`` (``fetchers/adapters/jsearch.py``) does not read this file: it is
-due to be retired (#1095). If it is ever re-registered, its ``_params`` should read
+retired (#1095) and no stack runs it. If it is ever re-registered, its ``_params`` should read
 ``load().country`` the same way the jobs-api14 Indeed and Bing adapters do.
 
 This module imports only ``yaml``, ``findajob.audit`` and ``findajob.paths``. It must

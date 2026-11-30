@@ -1,7 +1,7 @@
 """Shared RapidAPI key resolver (#414).
 
-Both `JobsApi14Adapter` and `JSearchAdapter` (and any future RapidAPI-flavored
-adapter) accept the SAME account-level X-RapidAPI-Key — the per-adapter env
+Both `JobsApi14Adapter` and `JSearchAdapter` (retired in #1095; and any future
+RapidAPI-flavored adapter) accept the SAME account-level X-RapidAPI-Key — the per-adapter env
 var separation in #408 was based on a wrong premise (that each API has its
 own credential). This helper looks up a list of candidate env vars and
 returns the first non-empty value, treating whitespace-only as unset.

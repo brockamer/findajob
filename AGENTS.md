@@ -103,8 +103,8 @@ Every RapidAPI-flavored job source implements `JobSourceAdapter`
 (`src/findajob/fetchers/adapters/base.py`). Adding a new feed = one new
 adapter file + one entry in `REGISTERED_ADAPTERS`. `triage.py` iterates
 the registry; no per-source code paths in triage. Adapters share a canonical
-`RAPIDAPI_KEY` env var (#414); per-adapter env vars (`JOBS_API14_KEY`,
-`JSEARCH_API_KEY`) remain valid as fallbacks. Active adapters are selected via
+`RAPIDAPI_KEY` env var (#414); the per-adapter env var `JOBS_API14_KEY`
+remains valid as a fallback. Active adapters are selected via
 `config/active_sources.txt` (default: `['jobs-api14']` if missing). The
 `JobSourceAdapter` Protocol is source-agnostic
 by design — direct fetchers (Workday CXS #248, Gem GraphQL #249) implement

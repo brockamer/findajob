@@ -19,7 +19,7 @@ A run the free-model limit stops (#1355) is not a failure. `discover_companies.p
 Fetches jobs from all sources, deduplicates, enriches with JD text, then scores with LLM in parallel (6 concurrent threads), writes to SQLite.
 
 **Sources:**
-- LinkedIn / Indeed via RapidAPI jobs-api14 + JSearch (per `config/active_sources.txt`).
+- LinkedIn / Indeed via RapidAPI jobs-api14 (per `config/active_sources.txt`).
 - Gmail IMAP (LinkedIn job alerts, Indeed digests, recruiter messages — config at `/config/gmail/`).
 - Greenhouse / Lever / Ashby JSON APIs (slugs / URLs in `config/feed_urls.txt`).
 

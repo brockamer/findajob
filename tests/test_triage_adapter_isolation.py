@@ -130,3 +130,40 @@ def test_adapter_that_raises_during_setup_is_skipped(monkeypatch) -> None:
             },
         )
     ]
+
+
+class _EmptyAdapter:
+    name = "empty"
+
+    def fetch(self, queries: list[str]) -> list[dict]:
+        return []
+
+
+def test_retired_source_skip_is_logged_once_per_run_across_fetch_retries(tmp_path: Path, monkeypatch) -> None:
+    """#1095: a zero-job run with the network down retries the fetch three
+    times; the skip line for a stale active_sources.txt name appears once."""
+    import json
+    import types
+    from unittest.mock import patch
+
+    from findajob import audit
+    from findajob.triage import orchestrator
+
+    log = tmp_path / "logs" / "pipeline.jsonl"
+    monkeypatch.setattr(audit, "LOG_PATH", str(log))
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        orchestrator.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout="000", returncode=0)
+    )
+    active = tmp_path / "active_sources.txt"
+    active.write_text("jsearch\n")
+
+    with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
+        events = _run_triage(tmp_path, monkeypatch, [_EmptyAdapter()])
+
+    assert len([kw for name, kw in events if name == "fetch_retry"]) == 2
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    skipped = [r for r in rows if r["event"] == "adapter_unknown"]
+    assert [(r["adapter"], r["message"]) for r in skipped] == [
+        ("jsearch", "Skipped jsearch: findajob no longer supports this source.")
+    ]

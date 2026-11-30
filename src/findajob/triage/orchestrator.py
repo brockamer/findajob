@@ -39,7 +39,7 @@ from findajob.fetchers import (
     get_linkedin_rate_limit_stats,
     reset_linkedin_rate_limit_stats,
 )
-from findajob.fetchers.adapters import iter_configured_adapters
+from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources
 from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
@@ -211,6 +211,10 @@ def main(gmail_since_days: int | None = None):
     # with 2-minute gaps (well within the default 7200s triage timeout).
     MAX_FETCH_ATTEMPTS = 3
     FETCH_RETRY_DELAY = 120  # seconds
+
+    # A stale name in active_sources.txt (a retired source, a typo) gets one
+    # log line per run, not one per fetch attempt (#1095).
+    log_unknown_sources()
 
     for attempt in range(1, MAX_FETCH_ATTEMPTS + 1):
         # Single fetch path: registry iteration only (#410.5). Every adapter
