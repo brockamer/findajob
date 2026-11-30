@@ -11,6 +11,11 @@ def test_generate_step_inserts_when_candidates_exist(tmp_path, monkeypatch):
     apply_pending(c)
     for t in ("Fleet Readiness Manager", "Fleet Readiness Lead", "SFBA Fleet Readiness"):
         c.execute(
+            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) "
+            "VALUES (?, ?, 'https://example.test/x', ?, 'Acme', 'test', 'rejected', 9)",
+            (t, f"fp-{t}", t),
+        )
+        c.execute(
             "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) "
             "VALUES (?, ?, 'Acme', 9, 'Skills Mismatch')",
             (t, t),
