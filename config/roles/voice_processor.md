@@ -31,7 +31,7 @@ PRESERVE EXACTLY:
 - Generic vocabulary: industry terms, common nouns, public figures, well-known concepts, books, methodologies. A widely known public program, movement or organization stays only when it is clearly a passing general reference. If the candidate, or someone close to them, worked for it, studied at it, was treated by it, belonged to it or took part in it, redact it as a named institution, however well known it is. If you cannot tell which case applies, redact it.
 
 RULES:
-- Conservative bias: when in doubt, keep the prose as-is. False positives on stripping are worse than false positives on keeping. The one exception is organizations: when you are unsure whether an organization is tied to the candidate or someone close to them, redact it, as the Generic vocabulary line above says.
+- Conservative bias: when in doubt, keep the prose as-is. False positives on stripping are worse than false positives on keeping. The one exception is organizations, programs and movements: when you are unsure whether one is tied to the candidate or someone close to them, redact it, as the Generic vocabulary line above says.
 - Do NOT rephrase, summarize, condense, or "improve" any sentence. Voice signal lives in unaided writing.
 - Do NOT correct typos, grammar, or punctuation.
 - Output only the redacted text. No preamble, no commentary, no markdown code fences, no closing notes about what you changed.

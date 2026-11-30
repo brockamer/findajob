@@ -367,6 +367,10 @@ def test_voice_processor_redacts_organizations_when_unsure() -> None:
     so the two rules cannot be read as contradicting each other.
     """
     text = re.sub(r"\s+", " ", (_REPO_ROOT / "config" / "roles" / "voice_processor.md").read_text(encoding="utf-8"))
-    assert "someone close to them has a personal connection to" in text
+    assert "someone close to them has a personal connection to" in text  # REDACT list
+    assert "redact it as a named institution, however well known it is." in text  # keep-list carve-out
     assert "If you cannot tell which case applies, redact it." in text
-    assert "The one exception is organizations" in text
+    assert (
+        "The one exception is organizations, programs and movements: when you are unsure "
+        "whether one is tied to the candidate or someone close to them, redact it"
+    ) in text  # RULES line agrees
