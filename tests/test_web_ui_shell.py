@@ -146,11 +146,18 @@ def test_error_toast_slot_and_script_are_present(client: TestClient) -> None:
     assert 'id="undo-toast"' in html
 
 
-def test_notification_badge_poll_matches_the_old_nav(client: TestClient) -> None:
+def test_notification_badge_keeps_polling_after_each_swap(client: TestClient) -> None:
     html = client.get("/ui/").text
-    assert 'hx-get="/notifications/badge"' in html
-    assert 'hx-trigger="load, every 60s"' in html
-    assert 'id="nav-notif-badge"' in html
+    poller = [a for _, a in _parse(html).tags if a.get("hx-get") == "/notifications/badge"]
+    assert len(poller) == 1
+    assert poller[0].get("hx-trigger") == "load, every 60s"
+    # The endpoint answers with a bare badge and no hx-get, so the poller must
+    # swap its inside; replacing itself would stop the poll after one load.
+    assert poller[0].get("hx-swap") == "innerHTML"
+    assert "id" not in poller[0]
+    fragment = client.get("/notifications/badge").text
+    assert 'id="nav-notif-badge"' in fragment and "hx-get" not in fragment
+    assert re.search(r'hx-swap="innerHTML"><span id="nav-notif-badge"></span></span>', html)
 
 
 def test_free_mode_banner_shows_while_paused(client: TestClient, base: Path) -> None:

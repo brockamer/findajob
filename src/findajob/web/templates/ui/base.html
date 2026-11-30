@@ -59,7 +59,9 @@
       {% if onboarding_complete(request) %}
       <a class="ui-bell" href="/notifications/" aria-label="Notifications" title="Notifications">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-        <span hx-get="/notifications/badge" hx-trigger="load, every 60s" hx-swap="outerHTML" id="nav-notif-badge"></span>
+        {# The poll sits on a wrapper and swaps its inside: the endpoint answers with a
+           bare <span id="nav-notif-badge">, so an outerHTML swap would drop the poll. #}
+        <span hx-get="/notifications/badge" hx-trigger="load, every 60s" hx-swap="innerHTML"><span id="nav-notif-badge"></span></span>
       </a>
       {% endif %}
       <details class="menu" x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
