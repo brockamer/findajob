@@ -149,8 +149,9 @@ def resolve_pick(text: str, models: ModelList) -> str | None:
     Exact match only, after the caller's ``strip()``: the text is an id in the
     list, or it is exactly one of :func:`display_names`. No case folding, no
     prefix or fuzzy matching: an unmatched value is never mapped to a nearby model.
+    A listed id the resolver would not accept (it fails the id parse) is no pick.
     """
-    if text in models:
+    if text in models and reject_reason(text) is None:
         return text
     for mid, name in display_names(models).items():
         if name == text:

@@ -1100,6 +1100,18 @@ def test_text_that_matches_no_option_exactly_is_refused_never_mapped_to_a_near_m
     assert len(env.lever_rows()) == 1
 
 
+def test_a_listed_id_that_fails_the_id_shape_is_refused_not_saved(env: Env) -> None:
+    models = _fixture_models()
+    models["Vendor/Model-X"] = _info("Vendor/Model-X", "Vendor: Odd", 1.0, 2.0)
+    env.set_list(models)
+    resp = env.post(action="save", role="cover_letter_writer", model="", model_advanced="Vendor/Model-X")
+    assert resp.status_code == 200
+    assert NOT_AN_ID in _flat(resp.text)
+    assert "Saved." not in _flat(resp.text)
+    assert not env.overrides_file.exists()
+    assert env.lever_rows() == []
+
+
 def test_a_friendly_name_while_the_list_is_unavailable_is_refused_with_the_list_message(env: Env) -> None:
     env.set_list(None)
     resp = env.post(action="save", role="cover_letter_writer", model="Claude Sonnet 5.5")
