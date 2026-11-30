@@ -43,7 +43,7 @@ Some transitions also spawn detached generator subprocesses:
 | Promote | `POST /board/jobs/{fp}/promote` | Review button |
 | Reactivate | `POST /board/jobs/{fp}/reactivate` | Waitlist button |
 | Reactivate and prep | `POST /board/jobs/{fp}/reactivate-and-prep` | Waitlist tab "Flag for Prep" button (#702). Same spend-ceiling + queue-cap gates as `/prep`. Atomically claims the job straight from `waitlisted → prep_in_progress` (the prep claim is the first mutation, #957), relocating the prep folder inline — a single audit row. |
-| Change reject reason | `POST /board/jobs/{fp}/change-reject-reason` | Rejected tab inline dropdown (#697) |
+| Change reject reason | `POST /board/jobs/{fp}/change-reject-reason` | Rejected tab inline dropdown (#697). Calls `findajob.actions.change_reject_reason`, which updates `jobs.reject_reason`, the job's `feedback_log.reject_reason` rows and the audit row in one transaction (#1337). |
 | Un-not-selected | `POST /board/jobs/{fp}/un-not-selected` | Not Selected tab button (#698) |
 | Change not-selected reason | `POST /board/jobs/{fp}/change-not-selected-reason` | Not Selected tab inline dropdown (#698) |
 | Mark as Fallback | `POST /board/jobs/{fp}/mark-as-fallback` | Archive actions cell (#358). Converts withdrawn → withdrawn_fallback. No folder move. |
@@ -67,6 +67,8 @@ The rejections-review row is keyed by `rejection_suggestions.id` rather than `jo
 **REJECT_REASON dropdown**: vocabulary is per-stack configurable via `config/reject_reasons.yaml`; defaults to a field-agnostic list in `findajob.config_loader._DEFAULT_REJECT_REASONS`, hot-reloaded per request. A "title-signal" subset (declared in the same YAML, defaults in `_DEFAULT_TITLE_SIGNAL_REASONS`) feeds `analyze_feedback._prefilter_candidates` so the scorer learns from rejections where the title alone was a tell. Behavior depends on STATUS:
 - If STATUS = `Not Selected`: company rejection → `stage=not_selected`, NO `feedback_log`, folder stays in `_applied/` with `NOT_SELECTED_` marker file
 - Otherwise: user rejection → `stage=rejected`, writes `feedback_log`, moves folder to `_rejected/`
+
+**Operator-set scores (#1337).** An operator act that puts a job back in play sets `jobs.scored_by='operator'`: promote, un-reject, reactivate-from-ingest, and refresh, which sets it on every call. `rescore_all.py` and `backfill_scored_by.py` leave these rows alone (see [`scripts.md`](scripts.md)). Editing a reject reason changes what the scorer's prompt hint sees, because the hint reads `feedback_log`.
 
 ## Stages
 

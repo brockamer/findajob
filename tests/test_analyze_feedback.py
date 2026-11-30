@@ -40,7 +40,8 @@ def conn(monkeypatch):
             url TEXT,
             stage TEXT,
             dupe_of TEXT DEFAULT '',
-            relevance_score INTEGER
+            relevance_score INTEGER,
+            synthetic INTEGER NOT NULL DEFAULT 0
         );
         """
     )
@@ -57,6 +58,19 @@ def conn(monkeypatch):
     return conn
 
 
+def _seed_feedback(conn, job_id, title, company, score, reason, *, synthetic=0):
+    """Insert a rejected ``jobs`` row and its matching ``feedback_log`` row."""
+    conn.execute(
+        "INSERT INTO jobs (id, title, company, source, url, stage, relevance_score, dupe_of, synthetic) "
+        "VALUES (?, ?, ?, 'test', 'http://x', 'rejected', ?, '', ?)",
+        (job_id, title, company, score, synthetic),
+    )
+    conn.execute(
+        "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) VALUES (?, ?, ?, ?, ?)",
+        (job_id, title, company, score, reason),
+    )
+
+
 def test_analyze_returns_no_feedback_error_when_empty(conn):
     """Empty feedback_log → ``error`` field set, early-return shape."""
     result = analyze(conn)
@@ -67,12 +81,9 @@ def test_analyze_returns_no_feedback_error_when_empty(conn):
 def test_analyze_with_rejections_returns_documented_shape(conn):
     """Populated DB → all 8 documented fields present in output."""
     # 3 rejections, mix of reasons + scores
-    conn.execute(
-        "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) VALUES "
-        "('j1', 'Senior Data Center Manager', 'Acme', 9, 'Low Fit Score'),"
-        "('j2', 'Junior DevOps Engineer', 'Beta Corp', 8, 'Low Fit Score'),"
-        "('j3', 'Software Engineer III', 'Gamma', 4, 'Already Applied')"
-    )
+    _seed_feedback(conn, "j1", "Senior Data Center Manager", "Acme", 9, "Low Fit Score")
+    _seed_feedback(conn, "j2", "Junior DevOps Engineer", "Beta Corp", 8, "Low Fit Score")
+    _seed_feedback(conn, "j3", "Software Engineer III", "Gamma", 4, "Already Applied")
     # 1 applied job + 1 rejected high-score job for keyword-signal computation
     conn.execute(
         "INSERT INTO jobs (id, title, company, source, url, stage, relevance_score, dupe_of) VALUES "
@@ -105,10 +116,7 @@ def test_format_report_renders_without_error(conn):
     empty_report = format_report(analyze(conn))
     assert "No feedback entries yet" in empty_report
 
-    conn.execute(
-        "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) VALUES "
-        "('j1', 'Senior Data Center Manager', 'Acme', 9, 'Low Fit Score')"
-    )
+    _seed_feedback(conn, "j1", "Senior Data Center Manager", "Acme", 9, "Low Fit Score")
     conn.commit()
 
     populated_report = format_report(analyze(conn))
@@ -160,8 +168,11 @@ def test_main_notify_calls_ntfy_send_with_feedback_review_kind(tmp_path, monkeyp
         );
         CREATE TABLE jobs (
             id TEXT PRIMARY KEY, title TEXT, company TEXT, source TEXT,
-            url TEXT, stage TEXT, dupe_of TEXT DEFAULT '', relevance_score INTEGER
+            url TEXT, stage TEXT, dupe_of TEXT DEFAULT '', relevance_score INTEGER,
+            synthetic INTEGER NOT NULL DEFAULT 0
         );
+        INSERT INTO jobs (id, title, company, source, url, stage, relevance_score)
+            VALUES ('j1', 'Engineer', 'Acme', 'test', 'http://x', 'rejected', 7);
         INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason)
             VALUES ('j1', 'Engineer', 'Acme', 7, 'Low Fit Score');
         """
@@ -202,10 +213,7 @@ def test_section3_keywords_come_from_loader_not_hardcoded(conn, monkeypatch):
     import findajob.analyze_feedback as af
 
     monkeypatch.setattr(af, "load_title_signal_keywords", lambda: ("widget", "gadget"))
-    conn.execute(
-        "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) VALUES "
-        "('r1', 'Sprocket Analyst', 'R', 8, 'Low Fit Score')"
-    )
+    _seed_feedback(conn, "r1", "Sprocket Analyst", "R", 8, "Low Fit Score")
     conn.execute(
         "INSERT INTO jobs (id, title, company, source, url, stage, relevance_score, dupe_of) VALUES "
         "('a1', 'Widget Manager', 'A', 'jsearch', 'http://a', 'applied', 8, ''),"
@@ -223,13 +231,33 @@ def test_section6_fp_word_freq_not_field_locked(conn):
     """False-positive word frequency no longer hardcodes domain words
     (data/center/operations) in its exclusion list; universal title noise
     (manager/lead) stays suppressed."""
-    conn.execute(
-        "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) VALUES "
-        "('f1', 'Data Platform Lead', 'Acme', 9, 'Low Fit Score'),"
-        "('f2', 'Operations Manager', 'Beta', 8, 'Low Fit Score')"
-    )
+    _seed_feedback(conn, "f1", "Data Platform Lead", "Acme", 9, "Low Fit Score")
+    _seed_feedback(conn, "f2", "Operations Manager", "Beta", 8, "Low Fit Score")
     conn.commit()
 
     freq = dict(analyze(conn)["fp_title_word_freq"])
     assert "data" in freq and "operations" in freq  # field words no longer excluded
     assert "manager" not in freq and "lead" not in freq  # universal noise still suppressed
+
+
+def test_analyze_excludes_synthetic_feedback(conn):
+    """Synthetic (speculative) rejections never count toward the analysis (#1337)."""
+    _seed_feedback(conn, "s0", "Grant Writer", "Riverbend Clinic", 9, "Low Fit Score")
+    _seed_feedback(conn, "s1", "[SPEC] Charge Nurse", "Maple Grove Schools", 9, "Low Fit Score", synthetic=1)
+    conn.commit()
+
+    result = analyze(conn)
+
+    assert result["total_feedback"] == 1
+    assert result["false_positives"] == 1
+
+
+def test_analyze_excludes_orphan_feedback(conn):
+    """A feedback row whose job no longer exists is not counted (#1337)."""
+    conn.execute(
+        "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) "
+        "VALUES ('gone', 'Data Analyst', 'Northwind Analytics', 9, 'Low Fit Score')"
+    )
+    conn.commit()
+
+    assert analyze(conn)["total_feedback"] == 0

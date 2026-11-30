@@ -75,9 +75,11 @@ def analyze(conn: sqlite3.Connection) -> dict[str, Any]:
     # ── 1. Rejection breakdown ────────────────────────────────────────────────
     rows = conn.execute(
         """
-        SELECT reject_reason, COUNT(*) as n
-        FROM feedback_log
-        GROUP BY reject_reason
+        SELECT f.reject_reason AS reject_reason, COUNT(*) AS n
+        FROM feedback_log f
+        JOIN jobs j ON j.id = f.job_id
+        WHERE j.synthetic = 0
+        GROUP BY f.reject_reason
         ORDER BY n DESC
         """
     ).fetchall()
@@ -95,8 +97,9 @@ def analyze(conn: sqlite3.Connection) -> dict[str, Any]:
         SELECT f.title, f.company, f.relevance_score, f.reject_reason,
                j.source, j.url
         FROM feedback_log f
-        LEFT JOIN jobs j ON j.id = f.job_id
-        WHERE f.relevance_score >= 8
+        JOIN jobs j ON j.id = f.job_id
+        WHERE j.synthetic = 0
+          AND f.relevance_score >= 8
         ORDER BY f.relevance_score DESC, f.reject_reason
         """
     ).fetchall()
@@ -109,11 +112,13 @@ def analyze(conn: sqlite3.Connection) -> dict[str, Any]:
     # Score distribution in feedback_log
     score_dist = conn.execute(
         """
-        SELECT relevance_score, COUNT(*) as n
-        FROM feedback_log
-        WHERE relevance_score IS NOT NULL
-        GROUP BY relevance_score
-        ORDER BY relevance_score DESC
+        SELECT f.relevance_score AS relevance_score, COUNT(*) AS n
+        FROM feedback_log f
+        JOIN jobs j ON j.id = f.job_id
+        WHERE j.synthetic = 0
+          AND f.relevance_score IS NOT NULL
+        GROUP BY f.relevance_score
+        ORDER BY f.relevance_score DESC
         """
     ).fetchall()
     out["score_distribution"] = [(r["relevance_score"], r["n"]) for r in score_dist]

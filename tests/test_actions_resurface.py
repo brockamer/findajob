@@ -28,6 +28,7 @@ CREATE TABLE jobs (
     apply_flag INTEGER DEFAULT 0,
     reject_reason TEXT DEFAULT '',
     prep_folder_path TEXT,
+    scored_by TEXT DEFAULT '',
     updated_at TEXT DEFAULT (datetime('now')),
     synthetic INTEGER NOT NULL DEFAULT 0
 );
@@ -187,6 +188,15 @@ class TestReactivateFromIngest:
         assert row["stage"] == "scored"
         assert row["relevance_score"] == 8
 
+    def test_sets_scored_by_operator(self, db, companies_dir):
+        job = _insert_job(db, stage="waitlisted", score=7)
+        db.execute("UPDATE jobs SET scored_by='llm' WHERE id=?", (job["id"],))
+        db.commit()
+        job = db.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        actions_mod.reactivate_from_ingest(db, job, {})
+        row = db.execute("SELECT scored_by FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        assert row["scored_by"] == "operator"
+
     def test_folder_moved_from_waitlisted(self, db, companies_dir):
         waitlisted_folder = companies_dir / "_waitlisted" / "Acme_Corp_Data_Center"
         waitlisted_folder.mkdir()
@@ -232,6 +242,16 @@ class TestRefreshActiveJob:
         actions_mod.refresh_active_job(db, job, {})
         row = db.execute("SELECT relevance_score FROM jobs WHERE id=?", (job["id"],)).fetchone()
         assert row["relevance_score"] == 8
+
+    def test_sets_scored_by_operator_even_without_score_change(self, db, companies_dir):
+        job = _insert_job(db, stage="scored", score=9)
+        db.execute("UPDATE jobs SET scored_by='llm' WHERE id=?", (job["id"],))
+        db.commit()
+        job = db.execute("SELECT * FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        actions_mod.refresh_active_job(db, job, {})
+        row = db.execute("SELECT scored_by, relevance_score FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        assert row["scored_by"] == "operator"
+        assert row["relevance_score"] == 9
 
     def test_score_8_not_changed(self, db, companies_dir):
         job = _insert_job(db, stage="scored", score=8)

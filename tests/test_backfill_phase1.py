@@ -58,6 +58,12 @@ def seeded_db(tmp_path):
             ),
         ],
     )
+    # An operator-set score: no pre-filter text, so an unguarded backfill would relabel it 'llm'.
+    conn.execute(
+        """INSERT INTO jobs (id, fingerprint, url, title, company, source, ai_notes, relevance_score, scored_by)
+           VALUES ('j4', 'fp4', 'u', 'Charge Nurse', 'Riverbend Clinic', 'manual', 'Operator set this score.', 8,
+                   'operator')"""
+    )
     conn.commit()
     conn.close()
     return base, env
@@ -99,6 +105,7 @@ def test_backfill_scored_by(seeded_db):
     assert rows["j1"] == "llm"
     assert rows["j2"] == "prefilter_stage1"
     assert rows["j3"] == "prefilter_stage2"
+    assert rows["j4"] == "operator"
 
 
 def test_backfill_idempotent(seeded_db):

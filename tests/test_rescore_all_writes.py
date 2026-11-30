@@ -54,3 +54,71 @@ def test_rescore_writes_scored_by_and_company_tier(tmp_path, monkeypatch):
         .fetchone()
     )
     assert row == (2, "prefilter_location", "tier_1")
+
+
+def _seed_operator_and_llm_rows(tmp_path, monkeypatch):
+    """Two scored jobs: j_op carries an operator-set score of 8, j_llm an LLM score of 6."""
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    conn = sqlite3.connect(db)
+    conn.executemany(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, location, source, raw_jd_text, stage, "
+        "relevance_score, scored_by, company_tier) VALUES (?, ?, ?, ?, ?, 'Remote', 'manual', "
+        "'A usable job description.', 'scored', ?, ?, 'unknown')",
+        [
+            ("j_op", "fp_op", "https://example.com/op", "Charge Nurse", "Riverbend Clinic", 8, "operator"),
+            ("j_llm", "fp_llm", "https://example.com/llm", "Grant Writer", "Maple Grove Schools", 6, "llm"),
+        ],
+    )
+    conn.commit()
+    conn.close()
+    profile = tmp_path / "profile.md"
+    profile.write_text("Test profile.\n")
+    scored = {
+        "score_status": "scored",
+        "relevance_score": 2,
+        "interview_likelihood": 1,
+        "strengths_alignment": "x",
+        "industry_sector": None,
+        "comp_estimate": None,
+        "ai_notes": "weak fit",
+        "score_flag_reason": "",
+        "remote_status": "Unknown",
+        "scored_by": "llm",
+        "company_tier": "unknown",
+    }
+    monkeypatch.setattr(rescore_all, "DB_PATH", str(db))
+    monkeypatch.setattr(rescore_all, "PROFILE_PATH", str(profile))
+    monkeypatch.setattr(rescore_all, "score_job", lambda *a, **kw: (scored, 0, None))
+    return db
+
+
+def _scores(db):
+    return dict(sqlite3.connect(db).execute("SELECT id, relevance_score FROM jobs").fetchall())
+
+
+def test_rescore_skips_operator_rows(tmp_path, monkeypatch):
+    db = _seed_operator_and_llm_rows(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["rescore_all.py"])
+
+    rescore_all.main()
+
+    assert _scores(db) == {"j_op": 8, "j_llm": 2}
+
+
+def test_rescore_skips_operator_rows_with_stage_filter(tmp_path, monkeypatch):
+    db = _seed_operator_and_llm_rows(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["rescore_all.py", "--stage", "scored", "--min-score", "5", "--limit", "10"])
+
+    rescore_all.main()
+
+    assert _scores(db) == {"j_op": 8, "j_llm": 2}
+
+
+def test_rescore_include_operator_rescores_them(tmp_path, monkeypatch):
+    db = _seed_operator_and_llm_rows(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["rescore_all.py", "--include-operator"])
+
+    rescore_all.main()
+
+    assert _scores(db) == {"j_op": 2, "j_llm": 2}

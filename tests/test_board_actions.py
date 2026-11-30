@@ -409,6 +409,25 @@ class TestReject:
         fb = _fetch_feedback(client, "fp_scored")
         assert fb == [("Wrong Level", "Senior Ops")]
 
+    def test_synthetic_reject_writes_no_feedback_log(self, client: TestClient):
+        conn = sqlite3.connect(client._db_path)
+        _insert_job(
+            conn,
+            fingerprint="fp_spec_teacher",
+            stage="scored",
+            title="[SPEC] Special Education Teacher",
+            company="Maple Grove Schools",
+        )
+        conn.execute("UPDATE jobs SET synthetic=1, source='web_speculative' WHERE fingerprint='fp_spec_teacher'")
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_spec_teacher/reject", data={"reason": "Skills Mismatch"})
+
+        assert response.status_code == 200
+        assert _fetch_stage(client, "fp_spec_teacher") == "rejected"
+        assert _fetch_feedback(client, "fp_spec_teacher") == []
+
     def test_empty_reason_defaults_to_other(self, client: TestClient):
         response = client.post("/board/jobs/fp_scored/reject", data={"reason": ""})
 
@@ -1225,6 +1244,20 @@ class TestPromote:
         audit = _fetch_audit(client, "fp_manual")
         assert any(a == ("stage", "manual_review", "scored") for a in audit)
 
+    def test_promote_sets_scored_by_operator(self, client: TestClient):
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET scored_by='llm' WHERE fingerprint='fp_manual'")
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_manual/promote")
+
+        assert response.status_code == 200
+        conn = sqlite3.connect(client._db_path)
+        row = conn.execute("SELECT scored_by FROM jobs WHERE fingerprint='fp_manual'").fetchone()
+        conn.close()
+        assert row[0] == "operator"
+
     def test_happy_path_from_archive_scored(self, client: TestClient):
         """Archive-tab Promote on a score-6 stage='scored' row bumps to score=7."""
         conn = sqlite3.connect(client._db_path)
@@ -1314,6 +1347,21 @@ class TestUnReject:
 
         audit = _fetch_audit(client, "fp_user_rej")
         assert any(a == ("stage", "rejected", "scored") for a in audit)
+
+    def test_un_reject_sets_scored_by_operator(self, client: TestClient):
+        _seed_user_rejected_job(client, "fp_user_rej_sb")
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET scored_by='llm' WHERE fingerprint='fp_user_rej_sb'")
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_user_rej_sb/un-reject")
+
+        assert response.status_code == 200
+        conn = sqlite3.connect(client._db_path)
+        row = conn.execute("SELECT scored_by FROM jobs WHERE fingerprint='fp_user_rej_sb'").fetchone()
+        conn.close()
+        assert row[0] == "operator"
 
     def test_happy_path_restores_folder(self, client: TestClient):
         """Folder under companies/_rejected/ is moved back to companies/."""
@@ -1952,6 +2000,33 @@ class TestChangeRejectReason:
         conn.close()
         assert row is not None
         assert row[0] == "user"
+
+    def test_feedback_log_follows_reason_edit(self, client: TestClient):
+        """The scorer hint reads feedback_log, so an edit must update it too (#1337)."""
+        _seed_user_rejected_job(client, "fp_user_rej")
+
+        response = client.post(
+            "/board/jobs/fp_user_rej/change-reject-reason",
+            data={"reason": "Skills Mismatch"},
+        )
+
+        assert response.status_code == 200
+        assert _fetch_feedback(client, "fp_user_rej") == [("Skills Mismatch", "Senior Ops")]
+
+    def test_reason_edit_without_feedback_row_succeeds(self, client: TestClient):
+        _seed_user_rejected_job(client, "fp_user_rej", with_feedback=False)
+
+        response = client.post(
+            "/board/jobs/fp_user_rej/change-reject-reason",
+            data={"reason": "Skills Mismatch"},
+        )
+
+        assert response.status_code == 200
+        conn = sqlite3.connect(client._db_path)
+        new_reason = conn.execute("SELECT reject_reason FROM jobs WHERE fingerprint=?", ("fp_user_rej",)).fetchone()[0]
+        conn.close()
+        assert new_reason == "Skills Mismatch"
+        assert _fetch_feedback(client, "fp_user_rej") == []
 
     def test_blank_reason_defaults_to_other(self, client: TestClient):
         """Matches /reject's `(reason or '').strip() or 'Other'` convention."""
