@@ -102,17 +102,11 @@ def _feedback_clusters(conn: sqlite3.Connection) -> dict[str, list[str]]:
     return clusters
 
 
-def _build_feedback_block() -> str:
-    """Query feedback_log and return a compact rejection-history block for the scorer prompt.
-    Returns empty string if no feedback exists."""
-    try:
-        conn = connect(DB_PATH, timeout=30)
-        conn.row_factory = sqlite3.Row
-        clusters = _feedback_clusters(conn)
-        conn.close()
-    except Exception:
-        return ""
+def format_feedback_block(clusters: dict[str, list[str]]) -> str:
+    """Format raw ``{reject_reason: [titles]}`` clusters as the scorer-prompt hint.
 
+    Pure: no database access. An empty dict returns an empty string.
+    """
     if not clusters:
         return ""
 
@@ -129,6 +123,22 @@ def _build_feedback_block() -> str:
         "The user has explicitly rejected similar jobs. Minimum score is always 1."
     )
     return "\n".join(lines)
+
+
+def _build_feedback_block() -> str:
+    """Query feedback_log and return a compact rejection-history block for the scorer prompt.
+    Returns empty string if no feedback exists or the read fails (logged as
+    ``feedback_block_unavailable``)."""
+    try:
+        conn = connect(DB_PATH, timeout=30)
+        conn.row_factory = sqlite3.Row
+        clusters = _feedback_clusters(conn)
+        conn.close()
+    except Exception as e:
+        log_event("feedback_block_unavailable", error=f"{type(e).__name__}: {e}")
+        return ""
+
+    return format_feedback_block(clusters)
 
 
 def _manual_review(reason: str, ai_notes: str) -> dict[str, object]:
@@ -162,7 +172,8 @@ def score_job(
         location: Location string.
         jd_text: Job description text.
         candidate_profile: Contents of profile.md for the LLM prompt.
-        feedback_block: Pre-built feedback history string (from _build_feedback_block).
+        feedback_block: Pre-built feedback history string (from _build_feedback_block,
+            which wraps format_feedback_block).
 
     Returns:
         Tuple of ``(score_dict, latency_ms, completion_result)``.
