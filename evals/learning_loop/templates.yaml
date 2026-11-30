@@ -10,11 +10,11 @@
 
 companies:
   stems: [
-    Zorvane, Quillith, Brenvara, Tolmeric, Vantrel, Mirrowe, Dunthara, Eskimar, Falquen, Gorvani,
+    Zorvane, Quillith, Brenvara, Tolmeric, Vantrel, Mirrowe, Dunthara, Elvoquin, Falquen, Gorvani,
     Halvenir, Ixmora, Kelmaris, Lunthor, Morquell, Nivrena, Pelvarin, Quendro, Rasmuthe, Tarnoveth,
-    Ulmerin, Vexalor, Wyntharo, Xandrel, Yorbane, Zeltrix, Ambrelle, Bolvaren, Cravonne, Drovane,
+    Ulmerin, Vexalor, Wyntharo, Wuldaren, Yorbane, Drumquel, Quosmeril, Bolvaren, Cravonne, Drovane,
     Elmoryn, Fenthel, Garnolith, Iskarel, Jovenar, Kyrmont, Lorvandy, Myrcalo, Norvessa, Ophrenic,
-    Pyrsinth, Quorvale, Rhenlock, Sovrane, Thessarin, Umbravel, Valkoren, Wrenvick, Xylomar, Yvenor,
+    Pyrsinth, Quorvale, Rhenlock, Torvanth, Thessarin, Umbravel, Valkoren, Wrenvick, Xylomar, Yvenor,
     Zanthera, Aldrenne, Brisanth, Corvethan, Delvorrin, Evandrel, Fyrnoth, Galvarine, Hestrovia, Istrenne,
   ]
   # The two companies the history turns down as "Company Not a Fit". Only company_pattern jobs use them.
@@ -41,8 +41,8 @@ companies:
 cities: [
   Marnoway, Tessellby, Quarnbridge, Dellowick, Harrowmend, Pellimont, Wexbarrow, Strandelle, Zennowick, Velmarsh,
   Orrinmoor, Kestrowe, Lunnerby, Brannowick, Ostrelle, Fenmarrow, Gladdowick, Ysmarrow, Tolverrin, Murrelby,
-  Aldenmoor, Quimburry, Sheldrowe, Pembrelle, Wrenmarsh, Dunvarrow, Calderwynn, Hartlemoor, Isendale, Jarravick,
-  Kellenmere, Lorrimont, Mossenby, Nettlewyck, Oxhallow, Prenwick, Rillmoor, Sandrowe, Thornavy, Ulverwick,
+  Aldenmoor, Quimburry, Sheldrowe, Pembrelle, Wrenmarsh, Dunvarrow, Calderwynn, Orvelmark, Mervanta, Jarravick,
+  Kellenmere, Lorrimont, Mossenby, Nettlewyck, Oxhallow, Zarnelby, Rillmoor, Sandrowe, Thornavy, Kaldrowen,
 ]
 states: [OH, TX, GA, WA, CO, NC, AZ, MN, MI, PA, TN, OR, VA, WI, MO]
 remote_share: 0.15

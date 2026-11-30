@@ -140,6 +140,7 @@ def test_outcome_rates(data: m.MadeUpData) -> None:
     offers = [j for j in data.jobs if j.outcome == "offer"]
     interviews = [j for j in data.jobs if j.outcome in ("interview", "offer")]
     assert 0 < len(offers) < len(interviews)
+    assert 0.12 <= len(offers) / len(interviews) <= 0.32
     assert {j.outcome for j in data.jobs} == {"offer", "interview", "no_interview"}
 
 
@@ -242,13 +243,14 @@ def _share(values: list[int], pred) -> float:
 def test_code_arm_reaches_the_pattern_jobs(data: m.MadeUpData, loop_history: scoring_loop.FeedbackHistory) -> None:
     d8 = _deltas(data, loop_history, 8)
     d7 = _deltas(data, loop_history, 7)
-    assert _share(d8["role_pattern"], lambda v: v == -2) >= 0.75
-    assert _share(d8["company_pattern"], lambda v: v == -2) >= 0.75
+    assert _share(d8["role_pattern"], lambda v: v == -2) >= 0.95
+    assert _share(d8["company_pattern"], lambda v: v == -2) >= 0.95
     assert set(d8["target"]) == {0} and set(d7["target"]) == {0}
     assert _share(d8["decoy"], lambda v: v == 0) >= 0.90
     assert _share(d8["counter"], lambda v: v == 0) >= 0.90
     assert _share(d8["profile_fit"], lambda v: v == 0) >= 0.95
-    assert _share(d8["near_miss"], lambda v: v != 0) >= 0.25
+    assert _share(d8["near_miss"], lambda v: v != 0) >= 0.90
+    assert set(d8["near_miss"]) <= {-1, -2}
     # A segment the code should leave alone is left alone at both ends of the pool.
     assert _share(d7["profile_fit"], lambda v: v == 0) >= 0.95
 
@@ -350,14 +352,14 @@ def test_reserved_companies_stay_in_their_segments(data: m.MadeUpData, templates
     assert max(others.values()) == 1, "a family lists one company twice"
 
 
-def test_jd_lengths(data: m.MadeUpData) -> None:
+def test_jd_lengths(data: m.MadeUpData, templates: dict) -> None:
     for job in data.jobs:
         assert 1200 <= len(job.jd) <= 6000, (job.id, len(job.jd))
         assert job.title in job.jd and job.company in job.jd, job.id
-    others = {j.company for j in data.jobs}
-    for job in data.jobs[:200]:
-        rest = job.jd.replace(job.company, "")  # "Alder Health" is a prefix of "Alder Health System"
-        mentioned = [c for c in others if c != job.company and c in rest]
+    all_stems = set(templates["companies"]["stems"]) | set(templates["companies"]["history_stems"])
+    for job in data.jobs:
+        own = job.company.partition(" ")[0]
+        mentioned = [stem for stem in all_stems - {own} if stem in job.jd]
         assert not mentioned, (job.id, mentioned)
 
 
