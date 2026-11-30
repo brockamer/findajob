@@ -122,3 +122,22 @@ def test_rescore_include_operator_rescores_them(tmp_path, monkeypatch):
     rescore_all.main()
 
     assert _scores(db) == {"j_op": 2, "j_llm": 2}
+
+
+def test_rescore_skips_operator_acted_rows(tmp_path, monkeypatch):
+    """An llm-scored row the operator moved past scored keeps its frozen shadow values."""
+    db = _seed_operator_and_llm_rows(tmp_path, monkeypatch)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO audit_log (job_id, field_changed, new_value) VALUES ('j_llm', 'stage', 'prep_in_progress')"
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(sys, "argv", ["rescore_all.py"])
+    rescore_all.main()
+    assert _scores(db) == {"j_op": 8, "j_llm": 6}
+
+    monkeypatch.setattr(sys, "argv", ["rescore_all.py", "--include-operator"])
+    rescore_all.main()
+    assert _scores(db) == {"j_op": 2, "j_llm": 2}

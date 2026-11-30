@@ -68,6 +68,19 @@ def test_jobs_has_user_notes_column(fresh_db):
     assert "user_notes" in cols
 
 
+def test_jobs_has_shadow_columns(fresh_db):
+    """Migration 0018 (#1337): the scorer's shadow-loop columns exist and the adjustment defaults to 0."""
+    cols = _columns(fresh_db, "jobs")
+    assert {"llm_relevance_score", "shadow_adjustment", "shadow_evidence"} <= cols
+    conn = sqlite3.connect(str(fresh_db))
+    try:
+        info = {r[1]: r for r in conn.execute("PRAGMA table_info(jobs)")}
+    finally:
+        conn.close()
+    assert info["shadow_adjustment"][4] == "0"  # dflt_value
+    assert info["shadow_adjustment"][3] == 1  # NOT NULL
+
+
 def test_config_changes_table_exists(fresh_db):
     """Migration 0007: config_changes table must have all required columns."""
     cols = _columns(fresh_db, "config_changes")

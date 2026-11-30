@@ -1,0 +1,155 @@
+"""The end-of-triage shadow pass through orchestrator.main() (#1337 Task 16)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import init_test_db
+
+
+class _FakeAdapter:
+    name = "fake"
+
+    def fetch(self, queries: list[str]) -> list[dict]:
+        return [
+            {
+                "title": "Software Engineer",  # matches the fixture hard-reject regex
+                "company": "Acme",
+                "location": "Remote",
+                "url": "https://example.com/job1",
+                "source": "manual",
+            }
+        ]
+
+
+class _EmptyAdapter:
+    name = "fake"
+
+    def fetch(self, queries: list[str]) -> list[dict]:
+        return []
+
+
+def _seed(db: Path) -> None:
+    conn = sqlite3.connect(db)
+    cols = (
+        "(id, fingerprint, url, title, company, source, stage, score_status, scored_by, "
+        "relevance_score, llm_relevance_score, reject_reason)"
+    )
+    conn.execute(
+        f"INSERT INTO jobs {cols} VALUES ('j1', 'fp-j1', 'https://example.com/j1', 'Grant Writer', "
+        "'Northwind Analytics', 'manual', 'scored', 'scored', 'llm', 8, 8, '')"
+    )
+    for jid, company in (("r1", "Riverbend Clinic"), ("r2", "Copperline Utilities"), ("r3", "Maple Grove Schools")):
+        conn.execute(
+            f"INSERT INTO jobs {cols} VALUES (?, ?, ?, 'Grant Writer', ?, 'manual', 'rejected', 'scored', 'llm', "
+            "3, 3, 'Skills Mismatch')",
+            (jid, f"fp-{jid}", f"https://example.com/{jid}", company),
+        )
+        conn.execute(
+            "INSERT INTO feedback_log (job_id, title, company, reject_reason, created_at) "
+            "VALUES (?, 'Grant Writer', ?, 'Skills Mismatch', datetime('now', '-5 days'))",
+            (jid, company),
+        )
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def harness(tmp_path: Path, monkeypatch):
+    from findajob import audit, config_loader
+    from findajob.triage import orchestrator
+
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / ".onboarding-complete").write_text("2026-01-01T00:00:00Z\n")
+    profile = tmp_path / "profile.md"
+    profile.write_text("Test candidate profile.\n")
+    log = tmp_path / "events.jsonl"
+
+    monkeypatch.setattr(audit, "LOG_PATH", str(log))
+    reasons = tmp_path / "reject_reasons.yaml"
+    reasons.write_text('reasons:\n  - Skills Mismatch\nscorer_scope:\n  "Skills Mismatch": role\n')
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", reasons)
+    monkeypatch.setattr(orchestrator, "BASE", str(tmp_path))
+    monkeypatch.setattr(orchestrator, "DB_PATH", str(db))
+    monkeypatch.setattr(orchestrator, "PROFILE_PATH", str(profile))
+    monkeypatch.setattr(orchestrator, "iter_configured_adapters", lambda: iter([_FakeAdapter()]))
+    monkeypatch.setattr(orchestrator, "fetch_jd", lambda job: "A usable job description. " * 10)
+    monkeypatch.setattr(orchestrator, "find_contacts", lambda company: [])
+    _seed(db)
+
+    def events() -> list[str]:
+        return [json.loads(line)["event"] for line in log.read_text().splitlines() if line.strip()]
+
+    def row():
+        c = sqlite3.connect(db)
+        try:
+            return c.execute(
+                "SELECT shadow_adjustment, shadow_evidence, relevance_score FROM jobs WHERE id = 'j1'"
+            ).fetchone()
+        finally:
+            c.close()
+
+    return orchestrator, events, row
+
+
+def test_triage_writes_shadow_columns_before_pipeline_complete(harness) -> None:
+    orchestrator, events, row = harness
+    orchestrator.main()
+    delta, raw, relevance = row()
+    assert delta == -2
+    assert json.loads(raw)["status"] == "would_lower"
+    assert relevance == 8
+    seen = events()
+    assert "shadow_pass_complete" in seen
+    assert seen.index("shadow_pass_complete") < seen.index("pipeline_complete")
+
+
+def test_mode_off_leaves_columns_untouched(harness, monkeypatch) -> None:
+    orchestrator, events, row = harness
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
+    orchestrator.main()
+    assert row() == (0, None, 8)
+    assert "shadow_pass_complete" not in events()
+
+
+def test_shadow_failure_never_crashes_triage(harness, monkeypatch) -> None:
+    orchestrator, events, row = harness
+
+    def boom(conn, history):
+        raise RuntimeError("shadow exploded")
+
+    monkeypatch.setattr(orchestrator, "run_shadow_pass", boom)
+    orchestrator.main()
+    seen = events()
+    assert "shadow_pass_failed" in seen
+    assert "pipeline_complete" in seen
+    assert row() == (0, None, 8)
+
+
+def test_history_read_error_never_crashes_triage(harness, monkeypatch) -> None:
+    orchestrator, events, row = harness
+
+    def unavailable(conn, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(orchestrator, "load_history", unavailable)
+    orchestrator.main()
+    seen = events()
+    assert "shadow_pass_failed" in seen
+    assert "pipeline_complete" in seen
+    assert row() == (0, None, 8)
+
+
+def test_no_new_jobs_early_return_skips_the_pass(harness, monkeypatch) -> None:
+    orchestrator, events, row = harness
+    monkeypatch.setattr(orchestrator, "iter_configured_adapters", lambda: iter([_EmptyAdapter()]))
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: None)
+    orchestrator.main()
+    assert "shadow_pass_complete" not in events()
+    assert row() == (0, None, 8)

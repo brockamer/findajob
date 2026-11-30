@@ -28,6 +28,7 @@
     <span class="inline-block px-2 py-0.5 rounded font-medium uppercase tracking-wide {{ stage_class }}">{{ stage or 'unknown' }}</span>
     <span class="text-slate-400 font-mono truncate">{{ folder_name }}</span>
   </div>
+  {% include "materials/_learned_note.html" %}
 </header>
 
 {# #1098: a tailored resume holds text from a master-resume section marked

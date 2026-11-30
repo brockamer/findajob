@@ -33,6 +33,7 @@ from findajob.prep.briefing import find_briefing, read_briefing
 from findajob.prep.docx_postprocess import _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
 from findajob.prep.resume_markers import find_marked_text, split_marked_sections
+from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.markdown import render_markdown
@@ -480,7 +481,8 @@ def folder_view(
             return RedirectResponse(url=f"/jobs/{fingerprint}/jd", status_code=303)
         raise HTTPException(status_code=404, detail="folder not found")
     row = db.execute(
-        "SELECT id, title, company, stage, stage_updated, prep_folder_path FROM jobs WHERE fingerprint = ?",
+        "SELECT id, title, company, stage, stage_updated, prep_folder_path, shadow_evidence "
+        "FROM jobs WHERE fingerprint = ?",
         (fingerprint,),
     ).fetchone()
     title = row["title"] if row else ""
@@ -558,6 +560,13 @@ def folder_view(
     # operator studies between rounds.
     study_materials = _build_study_materials_context(folder, db=db, job_id=job_id) if is_interview_stage else None
 
+    # What findajob has learned from jobs the operator turned down (#1337).
+    learned = (
+        turned_down_summary(read_evidence(row["shadow_evidence"]))
+        if row is not None and learned_adjustment_mode() == "shadow"
+        else None
+    )
+
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
@@ -586,6 +595,7 @@ def folder_view(
             "podcast_error": request.query_params.get("podcast_error", ""),
             "study_materials": study_materials,
             "study_materials_error": request.query_params.get("study_materials_error", ""),
+            "learned": learned,
         },
     )
 

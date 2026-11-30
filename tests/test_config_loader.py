@@ -568,6 +568,148 @@ class TestSaveRejectReasons:
         assert title_signal == frozenset({"Padded"})
 
 
+class TestScorerScope:
+    """#1337: `scorer_scope` maps each reject reason to role, company or none."""
+
+    @staticmethod
+    def _point(monkeypatch, tmp_path, text=None):
+        f = tmp_path / "reject_reasons.yaml"
+        if text is not None:
+            f.write_text(text)
+        monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", f)
+        return f
+
+    def test_scopes_constant(self):
+        assert config_loader.SCORER_SCOPES == ("role", "company", "none")
+
+    def test_shipped_default_table(self):
+        d = config_loader._DEFAULT_SCORER_SCOPE
+        for label in ("Not relevant", "Skills Mismatch", "Low Fit Score"):
+            assert d[label] == "role"
+        assert d["Company Not a Fit"] == "company"
+        for label in ("Geography", "Compensation", "Company passed", "Stale/Closed", "Already Applied", "Other"):
+            assert d[label] == "none"
+
+    def test_missing_file_returns_defaults(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        scopes = config_loader.load_scorer_scopes()
+        assert set(scopes) == set(config_loader._DEFAULT_REJECT_REASONS)
+        assert scopes["Skills Mismatch"] == "role"
+        assert scopes["Company Not a Fit"] == "company"
+        assert scopes["Geography"] == "none"
+        assert scopes["Other"] == "none"
+
+    def test_explicit_entry_overrides_default_and_unknown_is_none(self, monkeypatch, tmp_path):
+        self._point(
+            monkeypatch,
+            tmp_path,
+            "reasons:\n  - Skills Mismatch\n  - Too Senior\n  - Wrong Employer\n"
+            'scorer_scope:\n  "Skills Mismatch": none\n  "Wrong Employer": company\n',
+        )
+        scopes = config_loader.load_scorer_scopes()
+        assert scopes == {"Skills Mismatch": "none", "Too Senior": "none", "Wrong Employer": "company"}
+
+    def test_entry_for_label_not_in_reasons_is_ignored_by_load(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\nscorer_scope:\n  Ghost: role\n")
+        assert config_loader.load_scorer_scopes() == {"Alpha": "none"}
+
+    def test_bad_value_raises(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\nscorer_scope:\n  Alpha: sideways\n")
+        with pytest.raises(ConfigError, match="scorer_scope"):
+            config_loader.load_scorer_scopes()
+
+    def test_non_mapping_scorer_scope_raises(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\nscorer_scope:\n  - role\n")
+        with pytest.raises(ConfigError, match="scorer_scope"):
+            config_loader.load_scorer_scopes()
+
+    def test_unscoped_lists_only_custom_labels_without_entry(self, monkeypatch, tmp_path):
+        self._point(
+            monkeypatch,
+            tmp_path,
+            "reasons:\n  - Skills Mismatch\n  - Geography\n  - Too Senior\n  - Shift Wrong\n  - Pay Band Wrong\n"
+            "scorer_scope:\n  Shift Wrong: none\n",
+        )
+        assert config_loader.unscoped_reject_reasons() == ("Too Senior", "Pay Band Wrong")
+
+    def test_unscoped_empty_for_shipped_defaults(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        assert config_loader.unscoped_reject_reasons() == ()
+
+    def test_load_reject_reasons_stays_two_tuple(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\nscorer_scope:\n  Alpha: role\n")
+        assert len(config_loader.load_reject_reasons()) == 2
+
+    def test_save_roundtrip_with_scorer_scope(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        tricky = 'Pay "Band" Wrong'
+        config_loader.save_reject_reasons(
+            ("Alpha", tricky, "Gamma"),
+            frozenset({"Alpha"}),
+            scorer_scope={"Alpha": "role", tricky: "company", "Gamma": "none"},
+        )
+        assert config_loader.load_scorer_scopes() == {"Alpha": "role", tricky: "company", "Gamma": "none"}
+        assert config_loader.unscoped_reject_reasons() == ()
+
+    def test_save_without_scorer_scope_keeps_surviving_entries_and_drops_removed(self, monkeypatch, tmp_path):
+        f = self._point(
+            monkeypatch,
+            tmp_path,
+            "reasons:\n  - Alpha\n  - Beta\n  - Gamma\nscorer_scope:\n  Alpha: role\n  Beta: company\n  Gamma: none\n",
+        )
+        config_loader.save_reject_reasons(("Alpha", "Gamma", "Delta"), frozenset())
+        assert "Beta" not in f.read_text()
+        assert config_loader.load_scorer_scopes() == {"Alpha": "role", "Gamma": "none", "Delta": "none"}
+        assert config_loader.unscoped_reject_reasons() == ("Delta",)
+
+    def test_save_without_scorer_scope_and_no_file_writes_no_scope_block(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        config_loader.save_reject_reasons(("Alpha",), frozenset())
+        assert "scorer_scope" not in f.read_text()
+
+    def test_save_replaces_scope_when_given(self, monkeypatch, tmp_path):
+        self._point(
+            monkeypatch,
+            tmp_path,
+            "reasons:\n  - Alpha\n  - Beta\nscorer_scope:\n  Alpha: role\n  Beta: role\n",
+        )
+        config_loader.save_reject_reasons(("Alpha", "Beta"), frozenset(), scorer_scope={"Beta": "company"})
+        assert config_loader.load_scorer_scopes() == {"Alpha": "none", "Beta": "company"}
+
+    def test_save_rejects_scope_key_not_in_reasons_and_leaves_file(self, monkeypatch, tmp_path):
+        original = "reasons:\n  - Alpha\n"
+        f = self._point(monkeypatch, tmp_path, original)
+        with pytest.raises(ConfigError, match="scorer_scope"):
+            config_loader.save_reject_reasons(("Alpha",), frozenset(), scorer_scope={"Ghost": "role"})
+        assert f.read_text() == original
+
+    def test_save_rejects_bad_scope_value_and_leaves_file(self, monkeypatch, tmp_path):
+        original = "reasons:\n  - Alpha\n"
+        f = self._point(monkeypatch, tmp_path, original)
+        with pytest.raises(ConfigError, match="scorer_scope"):
+            config_loader.save_reject_reasons(("Alpha",), frozenset(), scorer_scope={"Alpha": "sideways"})
+        assert f.read_text() == original
+
+    def test_save_without_scope_over_malformed_scope_raises_and_leaves_file(self, monkeypatch, tmp_path):
+        """Dropping a broken block would revert the operator's answers to defaults."""
+        original = "reasons:\n  - Alpha\nscorer_scope:\n  Alpha: sideways\n"
+        f = self._point(monkeypatch, tmp_path, original)
+        with pytest.raises(ConfigError, match="scorer_scope"):
+            config_loader.save_reject_reasons(("Alpha",), frozenset())
+        assert f.read_bytes() == original.encode()
+
+    def test_explicit_scope_save_over_malformed_file_fixes_it(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\nscorer_scope:\n  Alpha: sideways\n")
+        config_loader.save_reject_reasons(("Alpha",), frozenset(), scorer_scope={"Alpha": "role"})
+        assert "sideways" not in f.read_text()
+        assert config_loader.load_scorer_scopes() == {"Alpha": "role"}
+
+    def test_save_strips_scorer_scope_keys(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        config_loader.save_reject_reasons(("Alpha",), frozenset(), scorer_scope={" Alpha ": "company"})
+        assert config_loader.load_scorer_scopes() == {"Alpha": "company"}
+
+
 class TestAddPrefilterTitlePattern:
     """#653 — append a single title regex to `config/prefilter_rules.yaml`.
 
