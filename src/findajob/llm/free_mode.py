@@ -18,15 +18,20 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from findajob import paths
+from findajob import openrouter_credits, paths
 from findajob.audit import log_event
 from findajob.env_file import write_private
-from findajob.llm.openrouter import FreeModelsPaused
+from findajob.llm.model_resolver import FREE_MODE_REQUIRED_ROLES, parse_model_id
+from findajob.llm.openrouter import FreeModelsPaused, OpenRouterError
 from findajob.timeutil import local_zoneinfo
 
 PAUSE_RELPATH = "data/free_mode_pause.json"
 
 REASONS = ("daily_cap", "model_unavailable", "busy", "no_credit")
+
+# Without an answer from /api/v1/key, a 429 is the daily cap only when its reset
+# is further away than this: the per-minute window resets within 60 s.
+CAP_MIN_RESET_S = 120
 
 # User-facing sentences, verbatim from the spec. Callers import these constants
 # instead of repeating the text.
@@ -41,14 +46,18 @@ D6_SENTENCE = "This step needs paid models. Add credit on OpenRouter to use it."
 
 __all__ = [
     "BUSY_SENTENCE",
+    "CAP_MIN_RESET_S",
     "D6_SENTENCE",
     "DAILY_CAP_SENTENCE",
+    "FREE_MODE_REQUIRED_ROLES",
     "MODEL_UNAVAILABLE_SENTENCE",
     "PAUSE_RELPATH",
     "REASONS",
     "FreeModelsPaused",
     "Pause",
     "active_pause",
+    "check_call_gate",
+    "classify_free_429",
     "clear_pause",
     "message_for",
     "next_utc_midnight",
@@ -141,6 +150,64 @@ def active_pause(now: datetime | None = None, *, base: Path | str | None = None)
     if resume_at <= moment:
         return None
     return Pause(resume_at=resume_at, role=role)
+
+
+def check_call_gate(role: str, api_id: str, *, now: datetime | None = None) -> None:
+    """Raise ``FreeModelsPaused("daily_cap")`` for a ``:free`` call while a pause is on.
+
+    Only a ``:free`` id reads the pause file, so a paid call costs nothing here.
+    """
+    parsed = parse_model_id(api_id)
+    if parsed is None or not parsed.free:
+        return
+    pause = active_pause(now)
+    if pause is not None:
+        raise FreeModelsPaused(reason="daily_cap", role=role, resume_at=pause.resume_at)
+
+
+def _reset_moment(raw: str | None) -> datetime | None:
+    """``X-RateLimit-Reset`` (epoch milliseconds) as an aware UTC datetime, or None when unusable."""
+    if raw is None:
+        return None
+    try:
+        return datetime.fromtimestamp(int(raw.strip()) / 1000, UTC)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def classify_free_429(
+    err: OpenRouterError, api_key: str, role: str, *, now: datetime | None = None
+) -> FreeModelsPaused:
+    """The pause for a ``:free`` call still rate-limited after the retry: the daily cap or busy.
+
+    Cap when ``/api/v1/key`` reports ``free_model_daily_requests.remaining == 0``.
+    When ``/key`` gives no remaining count, cap when the 429 says
+    ``X-RateLimit-Remaining: 0`` and its reset is more than
+    :data:`CAP_MIN_RESET_S` away. Anything else is busy. A cap records the
+    pause, to last until the reset (the header, when it is in the future) or
+    else the next 00:00 UTC. Busy records nothing. Never raises.
+    """
+    moment = _aware_utc(now) if now is not None else datetime.now(UTC)
+    reset = _reset_moment(err.rate_limit_reset)
+    check = openrouter_credits.check_key(api_key)
+    remaining = check.info.free_daily_remaining if check.status == "ok" and check.info is not None else None
+    if remaining is not None:
+        cap = remaining == 0
+    else:
+        cap = (
+            (err.rate_limit_remaining or "").strip() == "0"
+            and reset is not None
+            and (reset - moment).total_seconds() > CAP_MIN_RESET_S
+        )
+    if not cap:
+        return FreeModelsPaused(reason="busy", role=role)
+    resume_at = reset if reset is not None and reset > moment else next_utc_midnight(moment)
+    try:
+        record_pause(resume_at, role)
+    except OSError as exc:
+        # The work still pauses; the launch gate just cannot see it.
+        log_event("free_mode_pause_write_failed", role=role, error=type(exc).__name__)
+    return FreeModelsPaused(reason="daily_cap", role=role, resume_at=resume_at)
 
 
 def _report_unreadable(key: str) -> None:
