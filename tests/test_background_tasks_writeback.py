@@ -341,3 +341,17 @@ def test_pause_message_bare_exit_four_uses_active_pause(tmp_path: Path, monkeypa
     )
     text = pause_message(SystemExit(4))
     assert text.startswith("findajob has used today's free requests and will continue ")
+
+
+def test_pause_reason_round_trips_through_stderr() -> None:
+    from findajob.background_tasks import pause_reason_from_stderr, pause_reason_line
+
+    assert pause_reason_from_stderr(("log noise\n" + pause_reason_line("no_credit") + "\n").encode()) == "no_credit"
+    assert pause_reason_from_stderr(pause_reason_line("busy")) == "busy"
+
+
+@pytest.mark.parametrize("stderr", [None, b"", b"no marker here", b"findajob-pause-reason: made_up"])
+def test_pause_reason_is_none_when_stderr_names_no_known_reason(stderr) -> None:
+    from findajob.background_tasks import pause_reason_from_stderr
+
+    assert pause_reason_from_stderr(stderr) is None

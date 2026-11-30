@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 
 from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
 from findajob.audit import log_event, write_audit
-from findajob.background_tasks import PAUSED_EXIT_CODE, prep_run_guard, writeback_subprocess
+from findajob.background_tasks import PAUSED_EXIT_CODE, pause_reason_from_stderr, prep_run_guard, writeback_subprocess
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.llm import free_mode
@@ -1003,8 +1003,11 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             if contacts_exc.returncode != PAUSED_EXIT_CODE:
                 raise
             pause = free_mode.active_pause()
+            # The child names its reason on stderr (``no_credit`` has no pause file); an older
+            # child or a bare exit 4 falls back to what the pause file shows.
+            reason = pause_reason_from_stderr(contacts_exc.stderr) or ("daily_cap" if pause else "busy")
             raise FreeModelsPaused(
-                reason="daily_cap" if pause else "busy",
+                reason=reason,
                 role="outreach_drafter",
                 resume_at=pause.resume_at if pause else None,
             ) from contacts_exc

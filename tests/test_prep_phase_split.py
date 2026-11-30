@@ -2162,3 +2162,74 @@ def test_main_records_a_free_pause_as_paused_not_failed(
     conn.close()
     assert message == free_mode.message_for(exc)
     _assert_no_failure_record(isolated_base, ntfy_calls, _events(isolate_event_log))
+
+
+@pytest.mark.parametrize("reason", ["no_credit", "model_unavailable"])
+def test_contacts_pause_reason_crosses_the_subprocess_boundary(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, reason
+) -> None:
+    """#1409: a contacts child that pauses for a reason with no pause file (no_credit) must
+    reach the task row and the notification as that reason, not as ``busy``."""
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import PAUSED_EXIT_CODE, pause_reason_line
+    from findajob.llm import free_mode
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    claim = sqlite3.connect(db_path)
+    claim.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
+    claim.commit()
+    claim.close()
+    real_run = orch.subprocess.run
+
+    def _contacts_pauses(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and len(cmd) > 1 and "find_contacts.py" in str(cmd[1]):
+            raise subprocess.CalledProcessError(
+                returncode=PAUSED_EXIT_CODE, cmd=cmd, stderr=("noise\n" + pause_reason_line(reason) + "\n").encode()
+            )
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(orch.subprocess, "run", _contacts_pauses)
+    monkeypatch.setattr(free_mode, "active_pause", lambda *a, **k: None)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert excinfo.value.code == PAUSED_EXIT_CODE
+    assert [(k, b) for _t, b, k in ntfy_calls] == [("prep_paused", free_mode.message_for(_free_pause(reason)))]
+    assert [e for e in _events(isolate_event_log) if e.get("event") == "prep_paused"][0]["reason"] == reason
+
+
+def test_contacts_pause_without_a_reason_line_keeps_the_old_fallback(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import PAUSED_EXIT_CODE
+    from findajob.llm import free_mode
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    assert _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID) is True
+    claim = sqlite3.connect(db_path)
+    claim.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
+    claim.commit()
+    claim.close()
+    real_run = orch.subprocess.run
+
+    def _contacts_pauses(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and len(cmd) > 1 and "find_contacts.py" in str(cmd[1]):
+            raise subprocess.CalledProcessError(returncode=PAUSED_EXIT_CODE, cmd=cmd, stderr=b"")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(orch.subprocess, "run", _contacts_pauses)
+    monkeypatch.setattr(free_mode, "active_pause", lambda *a, **k: None)
+    _capture_ntfy_calls(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    assert [e for e in _events(isolate_event_log) if e.get("event") == "prep_paused"][0]["reason"] == "busy"
