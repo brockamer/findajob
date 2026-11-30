@@ -130,8 +130,9 @@ gosu "$PUID:$PGID" python3 /app/scripts/seed_runtime_config.py >/dev/null
 # surfaces the problem loudly instead of silently falling back.
 # Crontab is image-internal (not state), so the path stays at /app/crontab
 # regardless of JSP_BASE.
-# Through env_exec so FINDAJOB_<JOB>_SCHEDULE / _ENABLED set in data/.env still
-# apply now that Compose no longer reads that file (#1393).
+# Through env_exec, so FINDAJOB_<JOB>_SCHEDULE / _ENABLED in data/.env apply when
+# compose does not set them, as under env_file: before (#1393). The template sets
+# them from the stack's .env, and a compose value wins, even an empty one.
 python3 -m findajob.env_exec -- python3 /app/scripts/render_crontab.py \
     --input /app/scheduled-jobs.yaml \
     --output /app/crontab
