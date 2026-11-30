@@ -11,14 +11,25 @@ the only word list is the generic ``_STOPWORDS`` from ``analyze_feedback``.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
 
 __all__ = [
+    "LOOP_VERSION",
+    "AdvanceRecord",
+    "FeedbackHistory",
+    "LoopParams",
+    "Neighbor",
+    "RejectRecord",
+    "ShadowResult",
     "build_idf",
     "company_matches",
     "cosine",
@@ -26,8 +37,11 @@ __all__ = [
     "is_target_title",
     "normalize_key",
     "parse_utc",
+    "shadow_adjustment",
     "tokenize_title",
 ]
+
+LOOP_VERSION = "reject-v1"
 
 
 def tokenize_title(title: str) -> frozenset[str]:
@@ -145,3 +159,312 @@ def parse_utc(value: str | None) -> datetime | None:
         return parsed.astimezone(UTC)
     except (ValueError, OverflowError):
         return None
+
+
+# --------------------------------------------------------------------------
+# Evidence and the would-score (pure: no database, config or LLM access)
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LoopParams:
+    """Tunable constants of the shadow loop (spec section 3.5)."""
+
+    theta: float = 0.6
+    half_life_days: float = 180.0
+    k: float = 4.0
+    strong_n: int = 3
+    strong_share: float = 0.85
+    strong_r: float = 2.5  # role delta -2
+    mild_n: int = 2
+    mild_share: float = 0.75
+    mild_r: float = 1.2  # role delta -1
+    company_mild_c: float = 0.75
+    company_strong_c: float = 1.5  # company delta -1 / -2
+    max_total_drop: int = 2
+    floor_score: int = 2
+    high_base: int = 9
+    high_floor: int = 7
+    max_neighbors: int = 5
+
+
+@dataclass(frozen=True)
+class RejectRecord:
+    job_id: str
+    title: str
+    company: str
+    reason: str
+    at: datetime | None
+
+
+@dataclass(frozen=True)
+class AdvanceRecord:
+    job_id: str
+    title: str
+    company: str
+    at: datetime | None
+
+
+@dataclass(frozen=True)
+class FeedbackHistory:
+    """Everything ``shadow_adjustment`` reads, already loaded and normalised."""
+
+    rejects: tuple[RejectRecord, ...]
+    advances: tuple[AdvanceRecord, ...]
+    idf: Mapping[str, float]
+    corpus_size: int
+    scopes: Mapping[str, str]
+    target_lines: tuple[frozenset[str], ...]
+    now: datetime
+
+    @classmethod
+    def from_records(
+        cls,
+        rejects: Iterable[RejectRecord],
+        advances: Iterable[AdvanceRecord],
+        corpus_titles: Iterable[str],
+        scopes: Mapping[str, str],
+        target_role_text: str,
+        now: datetime,
+    ) -> FeedbackHistory:
+        """Build a history from plain records. Reads no database and no config."""
+        idf, corpus_size = build_idf(corpus_titles)
+        lines = (tokenize_title(line) for line in (target_role_text or "").splitlines() if line.strip())
+        return cls(
+            rejects=tuple(rejects),
+            advances=tuple(advances),
+            idf=idf,
+            corpus_size=corpus_size,
+            scopes=dict(scopes),
+            target_lines=tuple(t for t in lines if t),
+            now=now,
+        )
+
+
+@dataclass(frozen=True)
+class Neighbor:
+    title: str
+    company: str
+    reason: str | None
+    kind: Literal["reject", "advance"]
+    age_days: int
+
+
+@dataclass(frozen=True)
+class ShadowResult:
+    base: int
+    would_score: int
+    delta: int
+    status: Literal["no_history", "no_match", "below_threshold", "would_lower"]
+    role_r: float = 0.0
+    role_a: float = 0.0
+    share: float = 0.0
+    n: int = 0
+    target_role_cap: bool = False
+    company_c: float = 0.0
+    company_n: int = 0
+    neighbors: tuple[Neighbor, ...] = field(default=())
+    corpus_size: int = 0
+    key_digest: str = ""
+
+    def evidence(self, computed_at: datetime) -> dict[str, Any]:
+        """The JSON-ready evidence record, floats rounded to 3 places."""
+        return {
+            "v": LOOP_VERSION,
+            "mode": "shadow",
+            "status": self.status,
+            "base": self.base,
+            "would_score": self.would_score,
+            "delta": self.delta,
+            "role": {
+                "R": round(self.role_r, 3),
+                "A": round(self.role_a, 3),
+                "share": round(self.share, 3),
+                "n": self.n,
+                "target_role_cap": self.target_role_cap,
+            },
+            "company": {"C": round(self.company_c, 3), "n": self.company_n},
+            "neighbors": [
+                {
+                    "title": nb.title,
+                    "company": nb.company,
+                    "reason": nb.reason,
+                    "kind": nb.kind,
+                    "age_days": nb.age_days,
+                }
+                for nb in self.neighbors
+            ],
+            "corpus_size": self.corpus_size,
+            "key_digest": self.key_digest,
+            "computed_at": computed_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
+class _Act:
+    """One operator act on a (title, company) key."""
+
+    kind: Literal["reject", "advance"]
+    title_key: str
+    company_key: str
+    title: str
+    company: str
+    reason: str | None
+    at: datetime
+    age_days: float
+
+
+def _latest_per_key(acts: Iterable[_Act]) -> list[_Act]:
+    """Keep the latest act per (title_key, company_key).
+
+    A tie on time goes to the advance, then to the later reason, so the result
+    never depends on record order.
+    """
+    best: dict[tuple[str, str], _Act] = {}
+    for act in acts:
+        key = (act.title_key, act.company_key)
+        cur = best.get(key)
+        if cur is None or _act_order(act) > _act_order(cur):
+            best[key] = act
+    return list(best.values())
+
+
+def _act_order(act: _Act) -> tuple[datetime, bool, str]:
+    return (act.at, act.kind == "advance", act.reason or "")
+
+
+def shadow_adjustment(
+    title: str,
+    company: str,
+    base_score: int,
+    history: FeedbackHistory,
+    *,
+    exclude_job_id: str | None = None,
+    params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+) -> ShadowResult:
+    """Compute the score the scorer would give a job, with its evidence.
+
+    Pure: never changes ``relevance_score``. Records with no timestamp and
+    records of ``exclude_job_id`` are ignored.
+    """
+    p = params
+    now = history.now
+    j_tokens = tokenize_title(title)
+    j_company = normalize_key(company or "")
+
+    def make_act(
+        kind: Literal["reject", "advance"], rec_title: str, rec_company: str, reason: str | None, at: datetime
+    ) -> _Act:
+        age = max(0.0, (now - at).total_seconds() / 86400.0)
+        return _Act(kind, normalize_key(rec_title), normalize_key(rec_company), rec_title, rec_company, reason, at, age)
+
+    def decay(act: _Act) -> float:
+        return 0.5 ** (act.age_days / p.half_life_days)
+
+    role_rejects: list[_Act] = []
+    company_rejects: list[_Act] = []
+    any_reject = False
+    for r in history.rejects:
+        if r.at is None or r.job_id == exclude_job_id:
+            continue
+        scope = history.scopes.get(r.reason, "none")
+        if scope not in ("role", "company"):
+            continue
+        any_reject = True
+        act = make_act("reject", r.title, r.company, r.reason, r.at)
+        if scope == "role":
+            role_rejects.append(act)
+        elif company_matches(r.company, company):
+            company_rejects.append(act)
+
+    advances = [
+        make_act("advance", a.title, a.company, None, a.at)
+        for a in history.advances
+        if a.at is not None and a.job_id != exclude_job_id
+    ]
+
+    # Role evidence: role rejects and advances on neighbouring titles.
+    role_acts = _latest_per_key(
+        act
+        for act in (*role_rejects, *advances)
+        if is_neighbor(j_tokens, tokenize_title(act.title), history.idf, p.theta, corpus_size=history.corpus_size)
+    )
+    role_reject_keys = [a for a in role_acts if a.kind == "reject"]
+    role_advance_keys = [a for a in role_acts if a.kind == "advance"]
+    role_r = sum(decay(a) for a in role_reject_keys)
+    role_a = sum(decay(a) for a in role_advance_keys)
+    n = len(role_reject_keys)
+    denom = role_r + p.k * role_a
+    share = role_r / denom if denom > 0 else 0.0
+
+    if n >= p.strong_n and share >= p.strong_share and role_r >= p.strong_r:
+        role_delta = -2
+    elif n >= p.mild_n and share >= p.mild_share and role_r >= p.mild_r:
+        role_delta = -1
+    else:
+        role_delta = 0
+
+    target_cap = is_target_title(j_tokens, history.target_lines)
+    if target_cap:
+        role_delta = max(role_delta, -1)
+        if role_a > 0:
+            role_delta = 0
+
+    # Company evidence: company-scope rejects and advances at J's company.
+    company_acts = _latest_per_key(
+        act for act in (*company_rejects, *(a for a in advances if a.company_key == j_company and j_company))
+    )
+    company_reject_keys = [a for a in company_acts if a.kind == "reject"]
+    company_advance_keys = [a for a in company_acts if a.kind == "advance"]
+    company_c = max(0.0, sum(decay(a) for a in company_reject_keys) - p.k * sum(decay(a) for a in company_advance_keys))
+    company_n = len(company_reject_keys)
+    if company_c >= p.company_strong_c:
+        company_delta = -2
+    elif company_c >= p.company_mild_c:
+        company_delta = -1
+    else:
+        company_delta = 0
+
+    total = max(-p.max_total_drop, role_delta + company_delta)
+    would = max(base_score + total, min(base_score, p.floor_score))
+    if base_score >= p.high_base:
+        would = max(would, p.high_floor)
+    delta = would - base_score
+
+    status: Literal["no_history", "no_match", "below_threshold", "would_lower"]
+    if not any_reject:
+        status = "no_history"
+    elif n == 0 and company_n == 0 and role_a == 0 and not company_advance_keys:
+        status = "no_match"
+    elif delta == 0:
+        status = "below_threshold"
+    else:
+        status = "would_lower"
+
+    contributing: dict[tuple[str, str, str], _Act] = {}
+    for act in (*role_acts, *company_acts):
+        contributing.setdefault((act.kind, act.title_key, act.company_key), act)
+    key_digest = hashlib.sha256(
+        json.dumps(sorted(f"{kind}|{tk}|{ck}" for kind, tk, ck in contributing)).encode()
+    ).hexdigest()[:16]
+    ordered = sorted(contributing.values(), key=lambda a: (a.age_days, a.kind, a.title_key, a.company_key))
+    neighbors = tuple(
+        Neighbor(a.title, a.company, a.reason, a.kind, int(a.age_days)) for a in ordered[: p.max_neighbors]
+    )
+
+    return ShadowResult(
+        base=base_score,
+        would_score=would,
+        delta=delta,
+        status=status,
+        role_r=role_r,
+        role_a=role_a,
+        share=share,
+        n=n,
+        target_role_cap=target_cap,
+        company_c=company_c,
+        company_n=company_n,
+        neighbors=neighbors,
+        corpus_size=history.corpus_size,
+        key_digest=key_digest,
+    )
