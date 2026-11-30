@@ -56,8 +56,8 @@
    the operator to decide whether to spend ~$0.63–1.80 on Phase B, surface
    the decision affordances inline: Continue prep (POST /continue-prep)
    or reject from the briefing with a substantive reason (POST /reject —
-   handle_rejection writes feedback_log so the scorer still learns from
-   the decision). The reject_reasons dropdown is the same one the board
+   handle_rejection writes feedback_log, which feeds filter proposals and
+   the shadow loop). The reject_reasons dropdown is the same one the board
    tabs use; an "Other" option falls back to free text via the input. #}
 {% if is_briefing_gate %}
 <aside class="mb-5 border-2 border-teal-300 bg-teal-50 rounded-md px-4 py-4"
@@ -70,8 +70,7 @@
         Phase A is complete (company research, briefing, fit analysis).
         Read the briefing below, then continue to Phase B (resume tailor,
         cover, recruiter critique, outreach) — typical cost ~$0.63–$1.80 —
-        or reject with a substantive reason so the scorer learns from your
-        signal.
+        or reject with a reason so findajob learns what you don't want.
       </p>
       <div class="mt-3 flex flex-wrap items-center gap-2">
         {# POSTs to the materials-flow wrapper (not /board/jobs/.../continue-prep)
