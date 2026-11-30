@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import random
+import time
 from pathlib import Path
 
 import pytest
@@ -157,3 +158,53 @@ def test_calibration_imports_stay_low():
 
     assert findajob_imports(SRC / "calibration.py") <= {"findajob.outcomes", "findajob.timeutil"}
     assert "findajob.calibration" not in findajob_imports(SRC / "outcomes.py")
+
+
+# --- the null error rate and a power check, on made-up data ---
+
+MIX = (0.10, 0.30, 0.35, 0.25)
+SCORES = (5, 7, 8, 9)
+TRIALS = 300
+SEED = 1339
+
+
+def _trial(rng, n_jobs, rates):
+    rows = []
+    for _ in range(n_jobs):
+        b = rng.choices(range(4), MIX)[0]
+        rows.append((SCORES[b], "interview" if rng.random() < rates[b] else "no_interview"))
+    return rows
+
+
+def _verdicts(rates, n_jobs):
+    rng = random.Random(SEED)
+    counts = {"yes": 0, "no_clear_difference": 0, "opposite": 0, "not_enough": 0}
+    for _ in range(TRIALS):
+        counts[calibration_bands(_trial(rng, n_jobs, rates)).verdict] += 1
+    return counts
+
+
+@pytest.mark.parametrize("rate", [0.10, 0.20])
+@pytest.mark.parametrize("n_jobs", [80, 150])
+def test_flat_rate_wrong_verdicts_stay_rare(rate, n_jobs):
+    """With no real trend, "yes" or "opposite" is rare among the verdicts given.
+
+    The bound is close to the limit (the worst of 40 seeds measured 9.0% against
+    10%) and the seed is fixed on purpose. Do not "fix" a flaky run by changing
+    the seed: a failure means the verdict logic changed.
+    """
+    started = time.perf_counter()
+    counts = _verdicts((rate,) * 4, n_jobs)
+    shown = TRIALS - counts["not_enough"]
+    assert shown >= 250  # never vacuous
+    assert (counts["yes"] + counts["opposite"]) / shown <= 0.10
+    assert time.perf_counter() - started < 10
+
+
+def test_strong_trend_is_found():
+    """A real trend is found most of the time, so the null test is not passing because the rule never answers."""
+    started = time.perf_counter()
+    counts = _verdicts((0.03, 0.08, 0.15, 0.30), 150)
+    assert counts["yes"] / TRIALS >= 0.75
+    assert counts["opposite"] == 0
+    assert time.perf_counter() - started < 10
