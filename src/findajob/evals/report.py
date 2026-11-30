@@ -102,6 +102,10 @@ POWER_WEAK = (
     "movement, or fewer groups of similar jobs, than the sample-size check allowed for, so a real gain is more "
     "likely to be missed here."
 )
+POWER_LITTLE_ROOM = (
+    "Only {mid:,} of the {n:,} jobs that past rejections should catch started at 7 or 8. The test assumed most "
+    "would, so it is less likely than planned to catch a real improvement."
+)
 POWER_NO_REPEAT = (
     "This run did not score the jobs twice, so how much a score moves from one run to the next was not measured. "
     "The sample-size check assumed that no more than 1 job in 10 changes sides."
@@ -127,6 +131,7 @@ class ArmSummary:
     good_hidden: int
     target_below: int  # target-title jobs this arm scored 6 or less
     target_pushed: int | None  # of those, scored 7 or more by the base arm (None: no base arm)
+    target_lowered: int | None  # target-title jobs this arm scored below the base arm, by any amount (None: no base)
 
 
 @dataclass(frozen=True)
@@ -212,6 +217,7 @@ def summarize(results: Mapping[str, Any], *, split: str = "test") -> Summary:
             good_hidden=sum(j["good_fit"] and j[arm] < _LINE for j in jobs),
             target_below=len(below),
             target_pushed=None if base is None else sum(j[base] >= _LINE for j in below),
+            target_lowered=None if base is None else sum(j[arm] < j[base] for j in targets),
         )
 
     comparisons = [
@@ -268,6 +274,10 @@ def latest_results(results_dir: Path) -> Path | None:
 
 
 def _power_sentence(results: Mapping[str, Any], summary: Summary) -> str:
+    spread = summary.spread
+    if spread is not None and spread.n > 0 and 2 * spread.mid < spread.n:
+        # The sample-size check assumed most pattern jobs start at 7 or 8; here most did not.
+        return POWER_LITTLE_ROOM.format(mid=spread.mid, n=spread.n)
     if summary.noise is None:
         return POWER_NO_REPEAT
     flips, n = summary.noise.changed, summary.n
@@ -365,7 +375,7 @@ def render_page(results: Mapping[str, Any], summary: Summary) -> str:
         "findajob learns from the jobs you turn down and from what happened with the ones you applied to. This page "
         "checks whether that makes its scores better. It uses only made-up jobs, a made-up candidate and a made-up "
         "history: no real person's search, and no data from any findajob instance. There is one made-up candidate, "
-        "a nurse moving into nurse leadership or clinical education. So this page shows whether the learning can "
+        f"{results['candidate']}. So this page shows whether the learning can "
         "help when a pattern is there, not that it helps every user.",
         "",
         "## The short answer",
@@ -453,12 +463,18 @@ def render_page(results: Mapping[str, Any], summary: Summary) -> str:
         "once a similar job has moved forward; a reason about the employer can still lower it.",
         "",
         *_table(
-            ("Way", "Target-title jobs scored 6 or less", "Of those, 7 or more before this way"),
+            (
+                "Way",
+                "Target-title jobs scored 6 or less",
+                "Of those, 7 or more before this way",
+                "Scored lower (by any amount)",
+            ),
             [
                 (
                     WAYS[a],
                     f"{s.arms[a].target_below:,} of {s.target_total:,}",
                     "—" if s.arms[a].target_pushed is None else f"{s.arms[a].target_pushed:,}",
+                    "—" if s.arms[a].target_lowered is None else f"{s.arms[a].target_lowered:,}",
                 )
                 for a in ARMS
             ],
@@ -499,11 +515,12 @@ def render_page(results: Mapping[str, Any], summary: Summary) -> str:
         "`evals/learning_loop/results/`.",
         "",
         "To see the cost first, run `uv run python scripts/eval_learning_loop.py` from a findajob checkout. It "
-        "prints an estimate and calls nothing. To run it, add `--run --max-usd <dollars>`, with "
-        "`OPENROUTER_API_KEY` set in your shell; it stops starting new calls before the spend would pass that "
-        "amount. It uses only the made-up data in `evals/learning_loop/` and a scratch folder it deletes "
-        "afterwards, and it records no cost in any findajob instance. The spend shows on your OpenRouter account, "
-        "not on findajob's spend chip.",
+        "prints an estimate and makes no AI call. To run it, add `--run --max-usd <dollars>`, with "
+        "`OPENROUTER_API_KEY` set in your shell; it stops starting new calls before the spend, as the AI provider "
+        "reports it, would pass that amount. It uses only the made-up data in `evals/learning_loop/` and a scratch "
+        "folder it deletes after a run it publishes; a run it cannot publish keeps the folder and prints where it "
+        "is. It records no cost in any findajob instance. The spend shows on your OpenRouter account, not on "
+        "findajob's spend chip.",
         "",
         "Changing only the learning trial's settings needs no new AI calls: "
         "`uv run python scripts/eval_learning_loop.py --replay evals/learning_loop/results/<date>.json` "

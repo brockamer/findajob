@@ -2,7 +2,7 @@
 # scripts/eval_learning_loop.py
 """
 Score a made-up job set without the learning loop, with today's hint and with the replayed code arm (#1331).
-Run manually from a checkout; the pipeline never launches it. Prints a cost estimate and calls nothing
+Run manually from a checkout; the pipeline never launches it. Prints a cost estimate and makes no AI call
 unless --run --max-usd <dollars> is given.
 
 This shim sets JSP_BASE to a new scratch folder before it imports anything from findajob, because

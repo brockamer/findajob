@@ -145,6 +145,7 @@ class MadeUpData:
     jobs: tuple[EvalJob, ...]
     history: ScriptedHistory
     profile_text: str
+    candidate: str  # one phrase naming the made-up candidate, from ``templates.yaml``; the page quotes it
 
 
 def data_dir() -> Path:
@@ -615,7 +616,13 @@ def load_data(src_dir: Path | None = None) -> MadeUpData:
         scopes=raw["scopes"],
         titles=tuple(raw["titles"]),
     )
-    return MadeUpData(jobs=jobs, history=history, profile_text=(src / _PROFILE_REL).read_text(encoding="utf-8"))
+    templates = yaml.safe_load((src / _TEMPLATES_FILE).read_text(encoding="utf-8"))
+    return MadeUpData(
+        jobs=jobs,
+        history=history,
+        profile_text=(src / _PROFILE_REL).read_text(encoding="utf-8"),
+        candidate=str(templates["candidate"]).strip(),
+    )
 
 
 def history_for_loop(data: MadeUpData) -> FeedbackHistory:

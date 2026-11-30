@@ -34,13 +34,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from findajob import db, openrouter_models, paths, scoring
+from findajob import audit, db, openrouter_models, paths, scoring, spend_ceiling
 from findajob.classification import jd_is_usable
 from findajob.db import migrate
 from findajob.evals import report
 from findajob.llm import model_resolver
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS, CompletionResult, _read_role_file
 from findajob.location_gate import target_lines
+from findajob.notifications import ntfy
 from findajob.scorer_prefilter import prefilter_score
 from findajob.scoring import _feedback_clusters, format_feedback_block, score_job
 from findajob.scoring_loop import LOOP_VERSION, FeedbackHistory, LoopParams, shadow_adjustment
@@ -242,9 +243,11 @@ class PassResult:
     """One pass. A job that was never submitted has no entry in ``scores`` (``never_submitted`` counts them);
     a job whose call ran and gave no score has ``None``.
 
-    ``stopped``: the spending cap ended the pass. ``aborted``: ``MAX_CONSECUTIVE_FAILURES`` calls failed in
-    a row. ``errors`` maps a job id to the exception type name of a raised error, or ``no_score``; it never
-    holds message text, which may carry a key or a URL.
+    ``stopped``: the spending cap ended the pass. ``aborted``: the pass submitted nothing more, either because
+    ``MAX_CONSECUTIVE_FAILURES`` calls failed in a row or because ``too_many_failures`` is set: the failures
+    so far passed ``failure_limit``, so the run can no longer be published. ``errors`` maps a job id to the
+    exception type name of a raised error, or ``no_score``; it never holds message text, which may carry a key
+    or a URL.
     """
 
     scores: dict[str, int | None]
@@ -256,6 +259,7 @@ class PassResult:
     aborted: bool = False
     never_submitted: int = 0
     errors: dict[str, str] = dataclasses.field(default_factory=dict)
+    too_many_failures: bool = False
 
 
 def _score_of(score_dict: Mapping[str, object]) -> int | None:
@@ -280,6 +284,8 @@ def run_llm_pass(
     scorer: Scorer = score_job,
     workers: int = 4,
     on_abort: Callable[[PassResult], None] | None = None,
+    failure_limit: int | None = None,
+    prior_failures: int = 0,
 ) -> PassResult:
     """Score ``jobs`` once with ``feedback_block``, within ``budget``.
 
@@ -290,8 +296,10 @@ def run_llm_pass(
     the scorer returns no completion). Once the cap refuses, nothing more is submitted and ``stopped``
     is True. A score that is not an int (manual review, a failure, a raised error) is recorded as None
     and counted in ``failures``; after ``MAX_CONSECUTIVE_FAILURES`` in a row the pass sets ``aborted``
-    and submits nothing more. Scores are keyed by job id, so the outcome does not depend on completion
-    order.
+    and submits nothing more. With ``failure_limit`` set, the pass also stops submitting once
+    ``prior_failures`` (failures of earlier passes) plus its own failures exceed that limit, and sets
+    ``too_many_failures``; the calls already in flight finish and are kept. Scores are keyed by job id, so the
+    outcome does not depend on completion order.
 
     On any exit through an exception (a KeyboardInterrupt included) the queued calls are cancelled, the
     calls already in flight are waited for, ``on_abort`` is given what was paid for, and the exception is
@@ -303,6 +311,8 @@ def run_llm_pass(
     streak = [0]
     abort = threading.Event()
     over_cap = threading.Event()
+    over_limit = threading.Event()
+    failed = [prior_failures]
 
     def work(job: EvalJob) -> _Outcome:
         completion: CompletionResult | None = None
@@ -332,6 +342,11 @@ def run_llm_pass(
                 streak[0] = 0 if score is not None else streak[0] + 1
                 if streak[0] >= MAX_CONSECUTIVE_FAILURES:
                     abort.set()
+                if score is None:
+                    failed[0] += 1
+                    if failure_limit is not None and failed[0] > failure_limit:
+                        over_limit.set()
+                        abort.set()
             return _Outcome(ran=True, score=score, completion=completion, error=error)
         finally:
             budget.settle(completion.cost_usd if completion is not None else None)
@@ -361,6 +376,7 @@ def run_llm_pass(
             aborted=abort.is_set(),
             never_submitted=len(jobs) - len(scores),
             errors=dict(sorted(errors.items())),
+            too_many_failures=over_limit.is_set(),
         )
 
     pool = ThreadPoolExecutor(max_workers=max(1, workers))
@@ -500,6 +516,14 @@ def estimate(
 _NO_PRICE = "no price is available for this model"
 
 
+def _cap_minimum(worst_total: float) -> float:
+    """The smallest ``--max-usd`` that can be typed and is not below ``worst_total``: rounded up to the cent.
+
+    The cents are rounded to six places before the ceiling, so float noise (880.0000000000001) cannot add one.
+    """
+    return math.ceil(round(worst_total * 100, 6)) / 100
+
+
 def estimate_text(e: Estimate, repeat: Estimate | None = None) -> str:
     """The estimate as printed: the two-pass line, the three-pass line (when given) and the way to run it."""
     price = _NO_PRICE if e.usd is None else f"about ${e.usd:.2f} at {e.price_source}"
@@ -507,19 +531,19 @@ def estimate_text(e: Estimate, repeat: Estimate | None = None) -> str:
         f"Estimate only, not a quote: {e.calls:,} calls to {e.model} ({e.passes} passes over {e.jobs:,} made-up "
         f"jobs), about {e.input_tokens:,} input and {e.output_tokens:,} output tokens, {price}. "
         f"Output is assumed at {ASSUMED_OUTPUT_TOKENS} tokens a call, and prompt caching is not counted. "
-        "Nothing has been called."
+        "No AI call has been made."
     ]
     if repeat is not None:
         cost3 = _NO_PRICE if repeat.usd is None else f"about ${repeat.usd:.2f}"
         lines.append(f"With the extra no-history pass (--repeat-arm1): {repeat.calls:,} calls, {cost3}.")
     if e.worst_call_usd is not None and e.max_output_tokens is not None:
-        total2 = e.calls * e.worst_call_usd
+        total2 = _cap_minimum(e.calls * e.worst_call_usd)
         line = (
             f"Worst case: the spending cap reserves up to ${e.worst_call_usd:.4f} a call (the model may answer up to "
             f"{e.max_output_tokens:,} tokens), so --max-usd must be at least ${total2:.2f} for this run"
         )
         if repeat is not None and repeat.worst_call_usd is not None:
-            line += f", or ${repeat.calls * repeat.worst_call_usd:.2f} with --repeat-arm1"
+            line += f", or ${_cap_minimum(repeat.calls * repeat.worst_call_usd):.2f} with --repeat-arm1"
         lines.append(line + ".")
     lines.append("To run it, add --run --max-usd <dollars>.")
     return "\n".join(lines)
@@ -565,8 +589,8 @@ def _sample(jobs: Sequence[EvalJob], families: int, per_family: int | None) -> l
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="eval_learning_loop.py",
-        description="Score a made-up job set without and with the learning loop. Prints an estimate and calls "
-        "nothing unless --run is given.",
+        description="Score a made-up job set without and with the learning loop. Prints an estimate and makes no "
+        "AI call unless --run is given.",
     )
     parser.add_argument("--rates", nargs=2, type=float, metavar=("IN", "OUT"), help="USD per million tokens, offline")
     parser.add_argument("--repeat-arm1", action="store_true", help="add a third pass: arm 1 scored again")
@@ -591,12 +615,20 @@ def _refuse(message: str, code: int) -> int:
 
 
 def _guard_ok(base_dir: Path) -> bool:
-    """findajob really points at ``base_dir``: BASE, the image root and the database path, all resolved."""
+    """findajob really points at ``base_dir``, all paths resolved.
+
+    BASE and the image root, then the five paths a scoring run could write to: the scoring database, the
+    spend-ceiling and notification databases (the same file), and the audit log.
+    """
     base = Path(paths.BASE).resolve()
+    db_path = (base_dir / "data" / "pipeline.db").resolve()
     return (
         base == base_dir.resolve()
         and base != Path(paths.IMAGE_ROOT).resolve()
-        and Path(scoring.DB_PATH).resolve() == (base_dir / "data" / "pipeline.db").resolve()
+        and Path(scoring.DB_PATH).resolve() == db_path
+        and Path(spend_ceiling._DB_PATH).resolve() == db_path
+        and Path(ntfy.DB_PATH).resolve() == db_path
+        and Path(audit.LOG_PATH).resolve() == (base_dir / "logs" / "pipeline.jsonl").resolve()
     )
 
 
@@ -672,6 +704,13 @@ def main(
             conn.close()
         if not hint.strip():
             return _refuse("the hint block is empty, so arm 2 would equal arm 1", EXIT_PRECHECK)
+        tracked_hint = src / "hint_block.txt"
+        if not tracked_hint.is_file() or tracked_hint.read_text(encoding="utf-8") != hint:
+            return _refuse(
+                "the hint built from the history is not the text in hint_block.txt, which the page cites; "
+                "run python -m findajob.evals.made_up_data",
+                EXIT_PRECHECK,
+            )
         hits = [
             j.id
             for j in data.jobs
@@ -725,7 +764,7 @@ def main(
         per_call_usd = planned.worst_call_usd or 0.0
         if per_call_usd <= 0:
             return _refuse("the worst-case cost of a call is not above zero; the cap cannot be applied", EXIT_PRECHECK)
-        worst_total = planned.calls * per_call_usd
+        worst_total = _cap_minimum(planned.calls * per_call_usd)
         if args.max_usd < worst_total:
             return _refuse(
                 f"--max-usd ${args.max_usd:.2f} is below the worst case for this run, ${worst_total:.2f} "
@@ -862,6 +901,7 @@ def build_results(
         "loop_params": dataclasses.asdict(params),
         "corpus_size": history.corpus_size,
         "data_counts": data_counts(data),
+        "candidate": data.candidate,
         "jobs": rows,
     }
 
@@ -875,7 +915,7 @@ def _write_page(text: str, page_path: Path) -> None:
     page_path.write_text(text, encoding="utf-8")
 
 
-_REPLAY_REBUILT = frozenset({"loop_version", "loop_params", "corpus_size", "data_counts", "jobs"})
+_REPLAY_REBUILT = frozenset({"loop_version", "loop_params", "corpus_size", "data_counts", "candidate", "jobs"})
 
 
 def _replay(path: Path, *, src: Path, out_dir: Path, page_path: Path, today: str) -> int:
@@ -948,6 +988,9 @@ def _run(
     budget = Budget(max_usd=args.max_usd, per_call_usd=per_call_usd)
     plan = [(name, hint if hinted else "") for name, hinted in _PASS_PLAN if name != "arm1_repeat" or args.repeat_arm1]
     done: dict[str, PassResult] = {}
+    planned_calls = len(plan) * len(jobs)
+    # The publish gate allows this many no-score calls. A probe is never published and reports its own rate.
+    failure_limit = None if sampling else planned_calls * _MAX_FAILURE_PERCENT // 100
     for name, block in plan:
         partial: list[PassResult] = []
         try:
@@ -959,6 +1002,8 @@ def _run(
                 scorer=score_job,
                 workers=args.workers,
                 on_abort=partial.append,
+                failure_limit=failure_limit,
+                prior_failures=sum(r.failures for r in done.values()),
             )
         except BaseException as exc:
             # An interrupt or an error: keep what was paid for before it propagates.
@@ -972,7 +1017,6 @@ def _run(
     calls = sum(r.calls for r in done.values())
     failures = sum(r.failures for r in done.values())
     actual = sum(r.cost_usd for r in done.values())
-    planned_calls = len(plan) * len(jobs)
     never_submitted = sum(done[n].never_submitted if n in done else len(jobs) for n, _ in plan)
     ran_fully = len(done) == len(plan) and all(
         not r.stopped and not r.aborted and r.never_submitted == 0 for r in done.values()
@@ -1006,22 +1050,26 @@ def _run(
     }
     results = build_results(header, jobs=jobs, data=data, history=history, arm1=arm1, arm2=arm2, repeat=repeat)
     text = json.dumps(results, sort_keys=True, indent=1) + "\n"
+    # Kept before anything else can fail, so a paid run's assembled results survive a render error. It goes
+    # with the scratch folder after a published run.
     scratch_results = base_dir / "results.json"
-    if not publishable:
-        scratch_results.write_text(text, encoding="utf-8")
+    scratch_results.write_text(text, encoding="utf-8")
     if not ran_fully:
-        why = (
-            f"Aborted: {MAX_CONSECUTIVE_FAILURES} calls failed in a row."
-            if any(r.aborted for r in done.values())
-            else f"Stopped at the spending cap: ${actual:.4f} reported of ${args.max_usd:.2f}."
-        )
+        if any(r.too_many_failures for r in done.values()):
+            why = (
+                f"Stopped: more than {_MAX_FAILURE_PERCENT}% of the planned calls gave no score "
+                f"({failures:,} of {planned_calls:,}), so the results could not be published."
+            )
+        elif any(r.aborted for r in done.values()):
+            why = f"Aborted: {MAX_CONSECUTIVE_FAILURES} calls failed in a row."
+        else:
+            why = f"Stopped at the spending cap: ${actual:.4f} reported of ${args.max_usd:.2f}."
         print(
             f"{why} {never_submitted:,} of {planned_calls:,} calls were never submitted. "
             f"Partial results (not published): {scratch_results}"
         )
         return EXIT_CAP, True
     if sampling:
-        scratch_results.write_text(text, encoding="utf-8")
         per_call = actual / calls if calls else 0.0
         print(f"Probe: {calls} calls, ${actual:.4f} reported by the provider (${per_call:.5f} a call).")
         both = [

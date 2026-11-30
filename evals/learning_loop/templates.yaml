@@ -1,12 +1,16 @@
 # Made-up inputs for the learning-loop eval (#1331). Everything here is invented:
 # the companies, the cities and the candidate. The generator in
 # src/findajob/evals/made_up_data.py turns this file into jobs.jsonl and history.json.
-# Editing this file changes the data hash, so it needs a fresh paid run.
+# Editing this file so that the generated data changes also changes the data hash, so it needs a fresh paid run.
 #
 # Neighbour design: whether a history title counts as a "neighbour" of a scored
 # title is decided by findajob.scoring_loop (token containment plus IDF cosine).
 # A family's `short` title keeps the distinctive words and drops a common one,
 # so it is a neighbour of that family alone.
+
+# One phrase for the made-up candidate. The results page quotes it; the generator does not read it, so
+# changing it does not change jobs.jsonl, history.json or the data hash.
+candidate: "a nurse moving into nurse leadership or clinical education"
 
 companies:
   stems: [

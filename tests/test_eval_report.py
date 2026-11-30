@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,6 +69,7 @@ def _results(jobs: list[dict], **over) -> dict:
         "loop_version": "outcome-v1",
         "loop_params": {"theta": 0.6, "k": 4.0},
         "corpus_size": 1755,
+        "candidate": "a nurse moving into nurse leadership or clinical education",
         "estimate_usd": 3.456,
         "actual_usd": 2.5,
         "calls": 0,
@@ -145,6 +147,10 @@ def test_sentence_sets_are_the_agreed_text() -> None:
         "movement, or fewer groups of similar jobs, than the sample-size check allowed for, so a real gain is more "
         "likely to be missed here."
     )
+    assert report.POWER_LITTLE_ROOM == (
+        "Only {mid:,} of the {n:,} jobs that past rejections should catch started at 7 or 8. The test assumed most "
+        "would, so it is less likely than planned to catch a real improvement."
+    )
     assert report.POWER_NO_REPEAT == (
         "This run did not score the jobs twice, so how much a score moves from one run to the next was not measured. "
         "The sample-size check assumed that no more than 1 job in 10 changes sides."
@@ -217,7 +223,8 @@ FIXED_PARAGRAPHS = [
     "jobs down and moves others forward, which is the hardest case for any learning: a title the candidate wants "
     "but has also passed on. The learning trial's rules never lower such a job for its title once a similar job has "
     "moved forward; a reason about the employer can still lower it.",
-    "| Way | Target-title jobs scored 6 or less | Of those, 7 or more before this way |\n|---|---|---|",
+    "| Way | Target-title jobs scored 6 or less | Of those, 7 or more before this way | Scored lower (by any amount) "
+    "|\n|---|---|---|---|",
     "Each made-up job was also given a made-up outcome, drawn from its label before any scoring: a good fit had a "
     "1 in 4 chance of an interview, a poor fit a 1 in 25 chance, and 1 in 5 interviews became an offer. This runs "
     "findajob's \"Do higher scores lead to interviews?\" check on each way's scores. It shows whether each way's "
@@ -251,9 +258,10 @@ FIXED_PARAGRAPHS = [
     "and before anyone decides whether the learning trial should change real scores. Each run replaces this page "
     "and is dated at the top; the results of every run stay in `evals/learning_loop/results/`.\n\n"
     "To see the cost first, run `uv run python scripts/eval_learning_loop.py` from a findajob checkout. It prints "
-    "an estimate and calls nothing. To run it, add `--run --max-usd <dollars>`, with `OPENROUTER_API_KEY` set in "
-    "your shell; it stops starting new calls before the spend would pass that amount. It uses only the made-up "
-    "data in `evals/learning_loop/` and a scratch folder it deletes afterwards, and it records no cost in any "
+    "an estimate and makes no AI call. To run it, add `--run --max-usd <dollars>`, with `OPENROUTER_API_KEY` set in "
+    "your shell; it stops starting new calls before the spend, as the AI provider reports it, would pass that "
+    "amount. It uses only the made-up data in `evals/learning_loop/` and a scratch folder it deletes after a run it "
+    "publishes; a run it cannot publish keeps the folder and prints where it is. It records no cost in any "
     "findajob instance. The spend shows on your OpenRouter account, not on findajob's spend chip.\n\n"
     "Changing only the learning trial's settings needs no new AI calls: "
     "`uv run python scripts/eval_learning_loop.py --replay evals/learning_loop/results/<date>.json` recomputes the "
@@ -268,6 +276,51 @@ def test_page_fixed_copy() -> None:
         assert paragraph in page, paragraph
     assert not re.search(r"shadow|would-score|evidence", page, re.I)
     assert page.endswith("\n") and not page.endswith("\n\n")
+
+
+def _one_in(p: float) -> int:
+    """The page's 'N in M' for a probability: whole numbers, tens above 100."""
+    value = 1 / p
+    return round(value) if value < 100 else int(round(value, -1))
+
+
+def test_page_figures_are_the_constants_they_state() -> None:
+    page = _page(_results([_job("a", "f1")]))
+    assert f"in groups of {made_up_data.JOBS_PER_FAMILY}. A difference" in page
+    assert f"at least {stats.MIN_FAMILIES} groups that differ" in page
+    two_sided = math.erfc(stats.Z_CRITICAL / math.sqrt(2))
+    one_sided = math.erfc(stats.CONTROL_Z_CRITICAL / math.sqrt(2)) / 2
+    assert f"less than 1 time in {_one_in(two_sided)}." in page and _one_in(two_sided) == 20
+    assert f"less than 1 time in {_one_in(one_sided)}." in page and _one_in(one_sided) == 200
+    fit, poor = (_one_in(p) for p in (made_up_data.P_INTERVIEW_FIT, made_up_data.P_INTERVIEW_POOR))
+    assert (fit, poor) == (4, 25)
+    assert f"a good fit had a 1 in {fit} chance of an interview, a poor fit a 1 in {poor} chance" in page
+    assert f"and 1 in {_one_in(made_up_data.P_OFFER_GIVEN_INTERVIEW)} interviews became an offer" in page
+
+
+def test_about_two_thirds_is_the_candidates_own_field_share() -> None:
+    data = made_up_data.load_data()
+    own = sum(j.field == "nursing" for j in data.jobs) / len(data.jobs)
+    assert "About two thirds are in the made-up candidate's own field" in _page(_results([_job("a", "f1")]))
+    assert abs(own - 2 / 3) < 0.05, own
+
+
+def test_the_candidate_line_comes_from_the_results_not_from_python() -> None:
+    page = _page(_results([_job("a", "f1")], candidate="a pilot moving into flight instruction"))
+    assert "There is one made-up candidate, a pilot moving into flight instruction. So this page" in page
+    assert "nurse" not in page
+    assert not re.search(r"nurs|clinical", Path(report.__file__).read_text(encoding="utf-8"), re.I)
+
+
+def test_the_candidate_line_is_tracked_data_and_reaches_the_results() -> None:
+    data = made_up_data.load_data()
+    assert data.candidate == "a nurse moving into nurse leadership or clinical education"
+    assert (
+        ll.build_results(
+            {}, jobs=[], data=data, history=made_up_data.history_for_loop(data), arm1={}, arm2={}, repeat={}
+        )["candidate"]
+        == data.candidate
+    )
 
 
 def test_replay_line_only_on_a_replayed_page() -> None:
@@ -328,7 +381,7 @@ def test_dropped_sentence_only_when_jobs_were_dropped() -> None:
 
 
 def _power_line(page: str) -> str:
-    (line,) = [ln for ln in page.splitlines() if ln.startswith("- Scored twice") or ln.startswith("- This run did not")]
+    (line,) = [ln for ln in page.splitlines() if ln.startswith(("- Scored twice", "- This run did not", "- Only "))]
     return line[2:]
 
 
@@ -346,6 +399,44 @@ def test_power_sentence_variants() -> None:
     assert _power_line(page_for(150, 16)) == report.POWER_WEAK.format(flips=16, n=150, pct=11, groups=150)
     # no repeat pass
     assert _power_line(_page(_results(_many(150)))) == report.POWER_NO_REPEAT
+
+
+def _pattern_jobs(n: int, mid: int, *, flips: int = 0) -> list[dict]:
+    """``n`` one-job pattern families; ``mid`` of them scored 8 with no history, the rest 5."""
+    return [
+        _job(
+            f"p{i:04d}",
+            f"fp{i:04d}",
+            segment="role_pattern",
+            arm1=8 if i < mid else 5,
+            arm2=8 if i < mid else 5,
+            repeat=(5 if i < flips else 8) if i < mid else 5,
+        )
+        for i in range(n)
+    ]
+
+
+def test_power_sentence_gives_way_when_the_trial_had_little_room() -> None:
+    def power(jobs: list[dict], **over) -> str:
+        return _power_line(_page(_results(jobs, **over)))
+
+    # exactly half of the pattern jobs at 7 or 8: the usual rules still apply (here: too few groups)
+    half = _pattern_jobs(10, 5)
+    assert power(half, repeat_arm1=True) == report.POWER_WEAK.format(flips=0, n=10, pct=0, groups=10)
+    assert power(half) == report.POWER_NO_REPEAT
+    # one fewer than half: the new sentence, whichever of the existing forms would have applied
+    short = _pattern_jobs(10, 4)
+    little = report.POWER_LITTLE_ROOM.format(mid=4, n=10)
+    assert power(short, repeat_arm1=True) == little
+    assert power(short) == little
+    # and with enough groups and steady scores, which would have been the first form
+    many = _pattern_jobs(300, 149)
+    assert power(many, repeat_arm1=True) == report.POWER_LITTLE_ROOM.format(mid=149, n=300)
+    assert power(_pattern_jobs(300, 150), repeat_arm1=True) == report.POWER_ENOUGH.format(
+        flips=0, n=300, pct=0, groups=300
+    )
+    # no pattern jobs at all: nothing to compare, so the old rules apply
+    assert power(_many(150), repeat_arm1=True) == report.POWER_ENOUGH.format(flips=0, n=150, pct=0, groups=150)
 
 
 def test_power_sentence_counts_carry_thousands_separators() -> None:
@@ -399,8 +490,27 @@ def test_target_table_counts_pushed_against_the_base_arm() -> None:
     # the derived arm is measured against arm 2, not arm 1
     assert (s.arms["derived"].target_below, s.arms["derived"].target_pushed) == (2, 1)
     page = _page(_results(jobs))
-    assert "| No history | 1 of 3 | — |" in page
-    assert "| The learning trial | 2 of 3 | 1 |" in page
+    assert "| No history | 1 of 3 | — | — |" in page
+    assert "| The learning trial | 2 of 3 | 1 | 1 |" in page
+    assert "| Today's hint | 1 of 3 | 0 | 1 |" in page
+
+
+def test_target_table_counts_jobs_lowered_by_any_amount() -> None:
+    jobs = [
+        _job("a", "f1", target=True, arm1=9, arm2=9, arm3=8, derived=9),  # 9 to 8: lowered, still above 7
+        _job("b", "f2", target=True, arm1=8, arm2=8, arm3=8, derived=7),  # derived lowered from arm 2
+        _job("c", "f3", target=True, arm1=7, arm2=8, arm3=6, derived=9),  # arm 2 raised: not lowered
+        _job("d", "f4", target=False, arm1=9, arm2=9, arm3=5, derived=5),  # not a target title
+    ]
+    s = summarize(_results(jobs))
+    assert s.arms["arm1"].target_lowered is None
+    assert s.arms["arm2"].target_lowered == 0
+    assert s.arms["arm3"].target_lowered == 2
+    assert s.arms["derived"].target_lowered == 1  # measured against arm 2, like "pushed below 7"
+    # nothing crosses 7, so the headline stays "did not push" while the table shows the lowering
+    held = _headline(_page(_results(jobs[:2])))
+    assert report.TARGET_NONE in held
+    assert "| The learning trial | 0 of 2 | 0 | 1 |" in _page(_results(jobs[:2]))
 
 
 def test_summary_uses_test_split_only() -> None:
@@ -444,7 +554,8 @@ def test_arm1_spread_of_pattern_families() -> None:
     bullet = report.SPREAD.format(low=2, n=5, mid=2, high=1)
     page = _page(_results(jobs))
     assert f"- {bullet}\n- " in page
-    assert page.index(f"- {bullet}") < page.index("- This run did not score the jobs twice")
+    # 2 of 5 started at 7 or 8: the power bullet gives way to the little-room sentence
+    assert page.index(f"- {bullet}") < page.index("- Only 2 of the 5 jobs")
     assert "Some poor fits can only be spotted" not in _page(_results([_job("a", "f1")]))
 
 
@@ -594,7 +705,11 @@ def saved_run() -> dict:
     arm1 = {j.id: 5 + i % 5 for i, j in enumerate(jobs)}
     arm2 = {j.id: 5 + (i * 3) % 5 for i, j in enumerate(jobs)}
     repeat = {j.id: 5 + (i * 7) % 5 for i, j in enumerate(jobs)}
-    header = {k: v for k, v in _results([]).items() if k not in ("jobs", "loop_params", "corpus_size", "data_counts")}
+    header = {
+        k: v
+        for k, v in _results([]).items()
+        if k not in ("jobs", "loop_params", "corpus_size", "data_counts", "candidate")
+    }
     header.update(
         data_sha256=made_up_data.data_sha256(),
         repeat_arm1=True,

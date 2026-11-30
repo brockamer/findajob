@@ -22,11 +22,12 @@ import findajob.llm.openrouter
 import findajob.openrouter_models
 import findajob.paths
 import findajob.scoring
-from findajob import config_loader, location_gate
+from findajob import audit, config_loader, location_gate, spend_ceiling
 from findajob.evals import learning_loop as ll
 from findajob.evals import made_up_data as m
 from findajob.evals import report
 from findajob.llm.openrouter import CompletionResult
+from findajob.notifications import ntfy
 from findajob.scoring_loop import LoopParams
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -385,7 +386,7 @@ def test_estimate_text_exact() -> None:
     assert ll.estimate_text(e2, e3).splitlines() == [
         "Estimate only, not a quote: 3,040 calls to openrouter:vendor/model (2 passes over 1,520 made-up jobs), "
         "about 5,200,000 input and 1,216,000 output tokens, about $12.35 at the rates given with --rates. "
-        "Output is assumed at 400 tokens a call, and prompt caching is not counted. Nothing has been called.",
+        "Output is assumed at 400 tokens a call, and prompt caching is not counted. No AI call has been made.",
         "With the extra no-history pass (--repeat-arm1): 4,560 calls, about $17.50.",
         "To run it, add --run --max-usd <dollars>.",
     ]
@@ -398,7 +399,7 @@ def test_estimate_text_without_a_price() -> None:
     assert lines[0] == (
         "Estimate only, not a quote: 3,040 calls to openrouter:vendor/model (2 passes over 1,520 made-up jobs), "
         "about 5,200,000 input and 1,216,000 output tokens, no price is available for this model. "
-        "Output is assumed at 400 tokens a call, and prompt caching is not counted. Nothing has been called."
+        "Output is assumed at 400 tokens a call, and prompt caching is not counted. No AI call has been made."
     )
     assert (
         lines[1] == "With the extra no-history pass (--repeat-arm1): 4,560 calls, no price is available for this model."
@@ -445,12 +446,20 @@ def test_estimate_counts_the_pieces_of_one_call(data: m.MadeUpData) -> None:
 # ------------------------------------------------------------------ the command
 
 
+def _point_findajob_at(monkeypatch: pytest.MonkeyPatch, base: Path) -> None:
+    """Point every path the guard compares at ``base``, as the shim's JSP_BASE does at import."""
+    monkeypatch.setattr(findajob.paths, "BASE", str(base))
+    monkeypatch.setattr(findajob.scoring, "DB_PATH", f"{base}/data/pipeline.db")
+    monkeypatch.setattr(audit, "LOG_PATH", f"{base}/logs/pipeline.jsonl")
+    monkeypatch.setattr(spend_ceiling, "_DB_PATH", base / "data" / "pipeline.db")
+    monkeypatch.setattr(ntfy, "DB_PATH", f"{base}/data/pipeline.db")
+
+
 @pytest.fixture
 def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A base dir that satisfies the guard: findajob is 'pointed at' it."""
     base = tmp_path / "scratch"
-    monkeypatch.setattr(findajob.paths, "BASE", str(base))
-    monkeypatch.setattr(findajob.scoring, "DB_PATH", f"{base}/data/pipeline.db")
+    _point_findajob_at(monkeypatch, base)
     # The suite points the config readers at its own fixtures. Point them at the scratch base, as the shim does.
     config = base / "config"
     monkeypatch.setattr(config_loader, "_RULES_PATH", config / "prefilter_rules.yaml")
@@ -584,6 +593,30 @@ def test_run_refuses_empty_hint(scratch: Path, monkeypatch: pytest.MonkeyPatch) 
     assert ll.main(["--run", "--max-usd", "1", "--rates", "1", "2"], base_dir=scratch) == 3
 
 
+def test_run_refuses_a_hint_that_differs_from_the_tracked_file(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(ll, "hint_block", lambda conn: "A different hint.\n")
+    assert ll.main(["--run", "--max-usd", "100", "--rates", "1", "2"], base_dir=scratch) == 3
+    assert "hint_block.txt" in capsys.readouterr().err
+    assert not scratch.exists()  # refused before any call, and the scratch folder is gone
+
+
+def test_run_refuses_when_the_tracked_hint_file_is_missing(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import shutil
+
+    _no_calls(monkeypatch)
+    copy = tmp_path / "data"
+    shutil.copytree(DATA_DIR, copy)
+    (copy / "hint_block.txt").unlink()
+    assert ll.main(["--rates", "1", "2"], base_dir=scratch, data_dir=copy) == 3
+    assert "hint_block.txt" in capsys.readouterr().err
+
+
 def test_run_refuses_a_prefilter_hit(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     _no_calls(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
@@ -616,11 +649,30 @@ def test_guard_refuses_the_image_root_and_a_foreign_db(scratch: Path, monkeypatc
     assert ll.main([], base_dir=scratch) == 2
     assert not scratch.exists()
     image_root = Path(findajob.paths.IMAGE_ROOT)
-    monkeypatch.setattr(findajob.paths, "BASE", str(image_root))
-    monkeypatch.setattr(findajob.scoring, "DB_PATH", f"{image_root}/data/pipeline.db")
+    _point_findajob_at(monkeypatch, image_root)
     before = _snapshot(image_root / "evals")
     assert ll.main([], base_dir=image_root) == 2
     assert _snapshot(image_root / "evals") == before
+
+
+@pytest.mark.parametrize(
+    "name, target, wrong",
+    [
+        ("audit log", audit, ("LOG_PATH", "/somewhere/else/logs/pipeline.jsonl")),
+        ("spend ceiling database", spend_ceiling, ("_DB_PATH", Path("/somewhere/else/data/pipeline.db"))),
+        ("notifications database", ntfy, ("DB_PATH", "/somewhere/else/data/pipeline.db")),
+    ],
+)
+def test_guard_refuses_when_another_path_points_elsewhere(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys, name: str, target, wrong: tuple[str, object]
+) -> None:
+    _no_calls(monkeypatch)
+    assert ll._guard_ok(scratch), "the fixture must satisfy the guard before one path is moved"
+    monkeypatch.setattr(target, *wrong)
+    assert not ll._guard_ok(scratch), name
+    assert ll.main(["--rates", "1", "2"], base_dir=scratch) == 2
+    assert "not pointed at the scratch folder" in capsys.readouterr().err
+    assert not scratch.exists()
 
 
 def test_sample_run_never_writes_tracked_files(
@@ -728,6 +780,10 @@ def test_a_page_that_cannot_be_rendered_leaves_no_results_file(
     assert not results_dir.exists() or not list(results_dir.glob("*.json"))
     assert not page_path.exists()
     assert scratch.is_dir()  # paid scores stay in the scratch folder
+    # the assembled results survive too, so the paid scores need no second run to be looked at
+    kept = json.loads((scratch / "results.json").read_text())
+    assert kept["complete"] is True and len(kept["jobs"]) == 1520
+    assert all(r["arm1"] == 7 and r["arm2"] == 7 for r in kept["jobs"])
 
 
 def test_cap_stop_exits_4(scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -843,9 +899,34 @@ def test_the_estimate_states_the_worst_case_the_cap_reserves() -> None:
     assert len(lines) == 4
     assert lines[2] == (
         "Worst case: the spending cap reserves up to $0.0029 a call (the model may answer up to 4,096 tokens), "
-        "so --max-usd must be at least $8.82 for this run, or $13.22 with --repeat-arm1."
+        "so --max-usd must be at least $8.82 for this run, or $13.23 with --repeat-arm1."
     )
     assert lines[3] == "To run it, add --run --max-usd <dollars>."
+
+
+def test_the_printed_minimum_cap_rounds_up_to_the_cent() -> None:
+    assert [ll._cap_minimum(x) for x in (8.816, 13.224, 13.602024, 5.0, 8.8)] == [8.82, 13.23, 13.61, 5.0, 8.8]
+    e2 = _estimate(worst_call_usd=0.0044746, max_output_tokens=4096)  # 3,040 x = 13.603...
+    assert "at least $13.61 for this run" in ll.estimate_text(e2)
+
+
+def test_the_printed_minimum_cap_is_accepted_and_a_cent_less_is_refused(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.0001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert ll.main(["--rates", "0.30", "0.45"], base_dir=scratch) == 0
+    text = capsys.readouterr().out
+    # the real worst case for three passes at these rates is $13.602024: printed up, never down
+    assert "or $13.61 with --repeat-arm1." in text and "at least $9.07 for this run" in text
+    base = ["--run", "--rates", "0.30", "0.45", "--repeat-arm1", "--workers", "1"]
+    assert ll.main([*base, "--max-usd", "13.60"], base_dir=scratch) == 2
+    err = capsys.readouterr().err
+    assert "--max-usd $13.60 is below the worst case for this run, $13.61" in err
+    assert not scratch.exists()
+    assert ll.main([*base, "--max-usd", "13.61"], base_dir=scratch, results_dir=tmp_path / "r") == 0
+    assert "Spending cap: $13.61 (worst case for this run: $13.61)." in capsys.readouterr().out
 
 
 def test_the_cap_reserves_the_request_output_limit(tmp_path: Path, data: m.MadeUpData) -> None:
@@ -883,8 +964,7 @@ def test_guard_compares_resolved_paths(tmp_path: Path, monkeypatch: pytest.Monke
     link = tmp_path / "link"
     link.symlink_to(real, target_is_directory=True)
     real.mkdir()
-    monkeypatch.setattr(findajob.paths, "BASE", str(real))
-    monkeypatch.setattr(findajob.scoring, "DB_PATH", f"{real}/data/pipeline.db")
+    _point_findajob_at(monkeypatch, real)
     assert ll._guard_ok(link)
 
 
@@ -1045,6 +1125,7 @@ def test_two_percent_failures_do_not_publish(
     assert not results_dir.exists() and not (tmp_path / "evals.md").exists()
     out = capsys.readouterr().out
     assert "not published" in out and str(scratch) in out
+    assert "more than 1% of the planned calls gave no score" in out
     assert json.loads((scratch / "results.json").read_text())["complete"] is False
 
 
@@ -1060,6 +1141,102 @@ def test_half_a_percent_failures_publish(scratch: Path, tmp_path: Path, monkeypa
     assert results["complete"] is True and results["failures"] == 15
     assert {k: v["never_submitted"] for k, v in results["passes"].items()} == {"arm1": 0, "arm2": 0}
     assert not scratch.exists()
+
+
+def test_a_failure_limit_stops_new_calls_once_it_is_passed(data: m.MadeUpData) -> None:
+    def every_third_fails(title, company, location, jd_text, candidate_profile="", feedback_block=""):
+        every_third_fails.n += 1
+        return ({} if every_third_fails.n % 3 == 0 else {"relevance_score": 7}), 1, _result(0.001)
+
+    every_third_fails.n = 0
+    result = ll.run_llm_pass(
+        _jobs(data, 100),
+        profile_text="",
+        feedback_block="",
+        budget=ll.Budget(max_usd=10.0, per_call_usd=0.01),
+        scorer=every_third_fails,
+        workers=1,
+        failure_limit=5,
+    )
+    # the 6th failure is call 18: nothing more is started, and the reason is not "10 in a row"
+    assert result.too_many_failures and result.aborted and not result.stopped
+    assert (result.calls, result.failures, result.never_submitted) == (18, 6, 82)
+    # failures of earlier passes count toward the same limit
+    every_third_fails.n = 0
+    later = ll.run_llm_pass(
+        _jobs(data, 100),
+        profile_text="",
+        feedback_block="",
+        budget=ll.Budget(max_usd=10.0, per_call_usd=0.01),
+        scorer=every_third_fails,
+        workers=1,
+        failure_limit=5,
+        prior_failures=3,
+    )
+    assert later.too_many_failures and (later.calls, later.failures) == (9, 3)
+    # a failure count at the limit is still within it
+    every_third_fails.n = 0
+    within = ll.run_llm_pass(
+        _jobs(data, 17),
+        profile_text="",
+        feedback_block="",
+        budget=ll.Budget(max_usd=10.0, per_call_usd=0.01),
+        scorer=every_third_fails,
+        workers=1,
+        failure_limit=5,
+    )
+    assert not within.too_many_failures and not within.aborted and (within.calls, within.failures) == (17, 5)
+
+
+def test_a_steady_failure_rate_stops_the_paid_run_early(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    made = []
+    inner = _every_nth_fails(20)  # 5% of calls fail: never 10 in a row, but far past the 1% the gate allows
+
+    def counted(*a, **k):
+        made.append(1)
+        return inner(*a, **k)
+
+    monkeypatch.setattr(ll, "score_job", counted)
+    results_dir = tmp_path / "results"
+    argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45", "--workers", "1"]
+    assert ll.main(argv, base_dir=scratch, results_dir=results_dir) == 4
+    # 3,040 planned calls allow 30 failures; the 31st (call 620) ends the run
+    assert len(made) == 620
+    out = capsys.readouterr().out
+    assert "more than 1% of the planned calls gave no score" in out and "10 calls failed in a row" not in out
+    assert "2,420 of 3,040 calls were never submitted" in out and str(scratch / "results.json") in out
+    assert not results_dir.exists() and not (tmp_path / "evals.md").exists()
+    kept = json.loads((scratch / "results.json").read_text())
+    assert kept["complete"] is False and kept["failures"] == 31
+    assert json.loads((scratch / "pass-arm1.json").read_text())["failures"] == 31
+
+
+def test_the_failure_limit_is_exactly_the_publish_gate(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    argv = ["--run", "--max-usd", "100", "--rates", "0.30", "0.45", "--workers", "1"]
+    # every 100th call fails: 30 of 3,040, which the gate allows
+    monkeypatch.setattr(ll, "score_job", _every_nth_fails(100))
+    assert ll.main(argv, base_dir=scratch, results_dir=tmp_path / "r100") == 0
+    # every 98th: 31 of 3,040, one too many; the run ends at call 3,038
+    monkeypatch.setattr(ll, "score_job", _every_nth_fails(98))
+    assert ll.main(argv, base_dir=scratch, results_dir=tmp_path / "r98") == 4
+    assert not (tmp_path / "r98").exists()
+
+
+def test_a_probe_does_not_stop_on_failures(scratch: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    _no_calls(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(ll, "score_job", _every_nth_fails(3))  # a probe reports its failure rate; it never publishes
+    argv = ["--run", "--max-usd", "10", "--sample-families", "2", "--rates", "0.30", "0.45", "--workers", "1"]
+    assert ll.main(argv, base_dir=scratch) == 0
+    assert "10 calls gave no score" in capsys.readouterr().out
 
 
 def test_main_gives_the_hint_to_arm2_only(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
