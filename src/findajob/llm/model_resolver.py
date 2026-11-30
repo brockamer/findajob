@@ -35,7 +35,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import yaml
 
@@ -397,16 +397,28 @@ def write_overrides(mapping: dict[str, str], *, config_dir: Path) -> None:
         _write_unlocked(dict(mapping), config_dir)
 
 
-def set_override(role: str, api_id: str | None, *, config_dir: Path) -> None:
+class OverrideChange(NamedTuple):
+    """What :func:`set_override` found in the file before it wrote."""
+
+    previous: str | None  # the role's override before the change
+    replaced_unreadable: bool  # the file could not be read and was replaced
+
+
+def set_override(role: str, api_id: str | None, *, config_dir: Path) -> OverrideChange:
     """Set one role's override (``None`` clears it), keeping every other entry.
 
     The read-modify-write runs under the write lock, so two concurrent saves
-    for different roles lose neither. An unreadable file is replaced.
+    for different roles lose neither. An unreadable file is replaced. The
+    returned :class:`OverrideChange` was read under the same lock, so the
+    caller's provenance row names the true previous value.
     """
     with _write_lock:
+        unreadable = _read_section(config_dir)[2] is not None
         current = _load(config_dir)
+        previous = current.get(role)
         if api_id is None:
             current.pop(role, None)
         else:
             current[role] = api_id
         _write_unlocked(current, config_dir)
+        return OverrideChange(previous=previous, replaced_unreadable=unreadable)

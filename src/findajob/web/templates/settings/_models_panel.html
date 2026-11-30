@@ -12,7 +12,7 @@
            autocomplete="off" placeholder="Start typing a model name"
            class="mt-1 w-full rounded border-slate-300 text-sm focus:border-slate-500 focus:ring-slate-500" />
     <datalist id="models-{{ panel.role }}">
-      {% for option in panel.options %}<option value="{{ option.id }}" label="{{ option.label }}"></option>
+      {% for option in panel.options %}<option value="{{ option.name }}" label="{{ option.label }}"></option>
       {% endfor %}
     </datalist>
   </div>

@@ -247,8 +247,16 @@ def _row_html(page: str, role: str) -> str:
 
 
 def _outside_details(markup: str) -> str:
-    markup = re.sub(r"<details\b.*?</details>", "", markup, flags=re.S)
-    return re.sub(r"<datalist\b.*?</datalist>", "", markup, flags=re.S)
+    """The markup outside every ``<details>``; the datalist stays in, so the picker is checked too."""
+    return re.sub(r"<details\b.*?</details>", "", markup, flags=re.S)
+
+
+def _options(html: str) -> dict[str, str]:
+    """``{option value (what the box shows): label}`` of the panel's datalist, unescaped."""
+    return {
+        htmllib.unescape(v): htmllib.unescape(label)
+        for v, label in re.findall(r'<option value="([^"]+)" label="([^"]+)"', html)
+    }
 
 
 def _details_text(markup: str) -> str:
@@ -268,6 +276,8 @@ def test_format_cost_cases() -> None:
     assert format_cost(0.996) == "$1.00"
     assert format_cost(1.1) == "$1.10"
     assert format_cost(12.345) == "$12.35"
+    assert format_cost(0.995) == "$1.00"  # 99.5¢ rounds to a dollar, never "$0.99"
+    assert format_cost(0.9949) == "99¢"
 
 
 def _info(model_id: str, name: str, p_in: float, p_out: float) -> ModelInfo:
@@ -388,7 +398,7 @@ def test_row_shows_friendly_name_summary_and_default_tag(env: Env) -> None:
     assert "Writes your cover letter." in row
     assert "Claude Opus 5.5" in row
     assert "Anthropic:" not in row
-    assert "Shipped default" in row
+    assert re.search(r"\bDefault\b", row)
     assert "Your choice" not in row
     assert "Undo" not in row
     assert "Change" in row
@@ -400,7 +410,7 @@ def test_row_for_an_override_shows_your_choice_and_undo(env: Env) -> None:
     assert "Claude Sonnet 5.5" in row
     assert "Your choice" in row
     assert "Undo" in row
-    assert "Shipped default" not in row
+    assert not re.search(r"\bDefault\b", row)
 
 
 def test_unknown_id_shows_the_bare_id(
@@ -518,7 +528,9 @@ def test_raw_ids_and_per_million_prices_stay_inside_details_and_advanced(env: En
             assert model_id not in row, (role, model_id)
     panel = env.client.get("/settings/models/cover_letter_writer/panel").text
     outside = _outside_details(panel)
-    assert SONNET not in outside
+    for model_id in (OPUS, SONNET, DEEPSEEK, SONAR, HAIKU, FREE, "anthropic/", "perplexity/"):
+        assert model_id not in outside, model_id  # the datalist is outside Details: no raw id in it either
+    assert "<datalist" in outside
     assert "per million tokens" not in outside
     assert "data_collection" not in panel
     assert SONNET in _details_text(panel)
@@ -600,16 +612,15 @@ def test_panel_has_search_options_cost_words_and_details(env: Env) -> None:
     html = resp.text
     assert re.search(r'<input[^>]*\blist="models-cover_letter_writer"', html)
     assert '<datalist id="models-cover_letter_writer">' in html
-    options = {
-        htmllib.unescape(v): htmllib.unescape(label)
-        for v, label in re.findall(r'<option value="([^"]+)" label="([^"]+)"', html)
-    }
+    options = _options(html)
+    # Each option's value is the friendly name; its label adds the cost word and the estimate.
     # Haiku has no history: 2000 in at $0.10/M plus 1000 out at $0.50/M is $0.0007 (rates basis).
-    assert options[HAIKU] == "Claude Haiku 5.5 · Low cost · about 0.1¢ per prep"
+    assert options["Claude Haiku 5.5"] == "Claude Haiku 5.5 · Low cost · about 0.1¢ per prep"
     # Opus has its own history: the median of its logged calls.
-    assert options[OPUS] == "Claude Opus 5.5 · High cost · about 40¢ per prep"
-    assert options[FREE] == "LFM3-1.7B (free) · Free · about 0.0¢ per prep"
-    assert "openrouter/auto" not in options  # a router is not offered: a save of it is refused
+    assert options["Claude Opus 5.5"] == "Claude Opus 5.5 · High cost · about 40¢ per prep"
+    assert options["LFM3-1.7B (free)"] == "LFM3-1.7B (free) · Free · about 0.0¢ per prep"
+    assert not any("/" in value for value in options)  # no raw id is a value
+    assert "Auto Router" not in " ".join(options)  # a router is not offered: a save of it is refused
     text = _flat(html)
     for phrase in ("Details", "Advanced: paste a model id", "Use this model", "Cancel"):
         assert phrase in text
@@ -618,9 +629,9 @@ def test_panel_has_search_options_cost_words_and_details(env: Env) -> None:
 
 def test_panel_option_has_no_cost_when_the_role_has_no_token_history(env: Env) -> None:
     html = env.client.get("/settings/models/cover_letter_writer/panel").text
-    options = {v: label for v, label in re.findall(r'<option value="([^"]+)" label="([^"]+)"', html)}
-    assert options[HAIKU] == "Claude Haiku 5.5 · Low cost"
-    assert options[FREE] == "LFM3-1.7B (free) · Free"
+    options = _options(html)
+    assert options["Claude Haiku 5.5"] == "Claude Haiku 5.5 · Low cost"
+    assert options["LFM3-1.7B (free)"] == "LFM3-1.7B (free) · Free"
 
 
 def test_panel_details_show_id_prices_context_and_the_search_surcharge_note(env: Env) -> None:
@@ -771,7 +782,6 @@ def test_an_id_not_in_the_list_is_refused_and_nothing_is_written(env: Env) -> No
         ("~anthropic/claude-latest", CHANGES_EACH_TIME),
         ("openrouter/auto", CHANGES_EACH_TIME),
         (f"{SONNET}:thinking", CHANGES_EACH_TIME),
-        ("not a model id", NOT_AN_ID),
         ("", NOT_AN_ID),
     ],
 )
@@ -799,14 +809,14 @@ def test_clear_works_while_the_list_is_unavailable_and_writes_an_empty_mapping(e
     assert resp.status_code == 200
     assert yaml.safe_load(env.overrides_file.read_text())["overrides"] == {}
     assert model_resolver.resolve("cover_letter_writer", config_dir=env.config).source == "default"
-    assert f"Saved. The next cover letter will use the shipped default, {OPUS}." in _flat(resp.text)
-    assert "Shipped default" in _text(resp.text)
+    assert f"Saved. The next cover letter will use the default, {OPUS}." in _flat(resp.text)
+    assert re.search(r"\bDefault\b", _text(resp.text))
 
 
 def test_clear_message_names_the_friendly_default_when_the_list_is_available(env: Env) -> None:
     env.post(action="save", role="cover_letter_writer", model=SONNET)
     resp = env.post(action="clear", role="cover_letter_writer")
-    assert "Saved. The next cover letter will use the shipped default, Claude Opus 5.5." in _flat(resp.text)
+    assert "Saved. The next cover letter will use the default, Claude Opus 5.5." in _flat(resp.text)
 
 
 def test_undo_in_the_row_posts_a_clear_for_that_role(env: Env) -> None:
@@ -822,7 +832,7 @@ def test_saving_the_shipped_default_is_stored_as_a_clear(env: Env) -> None:
     resp = env.post(action="save", role="cover_letter_writer", model=OPUS)
     assert resp.status_code == 200
     assert yaml.safe_load(env.overrides_file.read_text())["overrides"] == {}
-    assert "Shipped default" in _text(resp.text)
+    assert re.search(r"\bDefault\b", _text(resp.text))
     assert env.lever_rows()[-1][2] == f"cover_letter_writer: {SONNET} → default"
 
 
@@ -850,6 +860,7 @@ def test_a_role_that_is_not_on_openrouter_is_not_choosable(
 def test_an_unknown_action_is_refused_without_a_write(env: Env) -> None:
     resp = env.post(action="frobnicate", role="cover_letter_writer", model=SONNET)
     assert resp.status_code == 400
+    assert "That step doesn't exist." in _flat(resp.text)
     assert not env.overrides_file.exists()
 
 
@@ -899,13 +910,20 @@ def test_a_clear_over_an_unreadable_file_also_emits_the_event(env: Env, monkeypa
 
 
 def test_a_write_failure_is_reported_and_leaves_no_provenance_row(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(settings_models, "log_event", lambda name, **kw: events.append((name, kw)))
+
     def boom(*a: object, **k: object) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(settings_models, "set_override", boom)
     resp = env.post(action="save", role="cover_letter_writer", model=SONNET)
     assert resp.status_code == 200
-    assert "Couldn't save your choice." in _flat(resp.text)
+    assert "Couldn't save your choice, so nothing changed. Please try again later." in _flat(resp.text)
+    assert "disk full" not in resp.text  # the detail goes to the log, not the page
+    assert [(n, kw["detail"]) for n, kw in events if n == "model_override_write_failed"] == [
+        ("model_override_write_failed", "disk full")
+    ]
     assert env.lever_rows() == []
 
 
@@ -930,3 +948,148 @@ def test_routes_are_sync_and_carry_the_htmx_gate() -> None:
         and any(d.dependency is require_htmx for d in r.dependencies)
     ]
     assert gated
+
+
+# ── the picker speaks in names: a submitted name maps back to an id ──────────
+
+
+def _named(model_id: str, name: str, p_in: float = 1.0, p_out: float = 2.0) -> ModelInfo:
+    return _info(model_id, name, p_in, p_out)
+
+
+def _two_same_name_models() -> ModelList:
+    lst = _fixture_models()
+    lst["acme/shared-one"] = _named("acme/shared-one", "Acme: Shared Name")
+    lst["globex/shared-two"] = _named("globex/shared-two", "Globex: Shared Name")
+    return lst
+
+
+def test_picking_an_option_by_its_friendly_name_saves_that_models_id(env: Env) -> None:
+    resp = env.post(action="save", role="cover_letter_writer", model="Claude Sonnet 5.5")
+    assert resp.status_code == 200
+    assert env.overrides() == {"cover_letter_writer": SONNET}
+    assert "Saved. The next cover letter will use Claude Sonnet 5.5." in _flat(resp.text)
+    assert env.lever_rows()[-1][2] == f"cover_letter_writer: default → {SONNET}"
+
+
+def test_the_name_is_trimmed_but_matched_exactly(env: Env) -> None:
+    env.post(action="save", role="cover_letter_writer", model="  Claude Sonnet 5.5  ")
+    assert env.overrides() == {"cover_letter_writer": SONNET}
+
+
+def test_two_models_with_one_name_get_the_vendor_added_and_each_saves_its_own_id(env: Env) -> None:
+    env.set_list(_two_same_name_models())
+    options = _options(env.client.get("/settings/models/cover_letter_writer/panel").text)
+    assert "Shared Name (Acme)" in options
+    assert "Shared Name (Globex)" in options
+    assert "Shared Name" not in options  # the bare, ambiguous name is not offered
+    env.post(action="save", role="cover_letter_writer", model="Shared Name (Acme)")
+    assert env.overrides() == {"cover_letter_writer": "acme/shared-one"}
+    env.post(action="save", role="interview_prep", model="Shared Name (Globex)")
+    assert env.overrides() == {"cover_letter_writer": "acme/shared-one", "interview_prep": "globex/shared-two"}
+
+
+def test_the_ambiguous_bare_name_is_refused_not_guessed(env: Env) -> None:
+    env.set_list(_two_same_name_models())
+    resp = env.post(action="save", role="cover_letter_writer", model="Shared Name")
+    assert NOT_AN_ID in _flat(resp.text)
+    assert not env.overrides_file.exists()
+
+
+def test_a_same_name_and_same_vendor_pair_is_numbered_in_list_order(env: Env) -> None:
+    lst = _fixture_models()
+    lst["acme/twin-a"] = _named("acme/twin-a", "Acme: Twin")
+    lst["acme/twin-b"] = _named("acme/twin-b", "Acme: Twin")
+    env.set_list(lst)
+    options = _options(env.client.get("/settings/models/cover_letter_writer/panel").text)
+    assert "Twin (Acme) (1)" in options and "Twin (Acme) (2)" in options
+    env.post(action="save", role="cover_letter_writer", model="Twin (Acme) (2)")
+    assert env.overrides() == {"cover_letter_writer": "acme/twin-b"}
+
+
+def test_a_pasted_id_still_saves_from_the_search_box_and_from_advanced(env: Env) -> None:
+    env.post(action="save", role="cover_letter_writer", model=HAIKU)
+    assert env.overrides() == {"cover_letter_writer": HAIKU}
+    env.post(action="save", role="interview_prep", model="", model_advanced=SONAR)
+    assert env.overrides()["interview_prep"] == SONAR
+
+
+@pytest.mark.parametrize(
+    ("typed", "message"),
+    [
+        ("Claude Opus", NOT_AN_ID),  # a prefix of a real name
+        ("claude sonnet 5.5", NOT_AN_ID),  # right name, wrong case
+        ("Claude Sonnet 5.5 (Anthropic)", NOT_AN_ID),  # a vendor suffix nobody added
+        ("Sonnet", NOT_AN_ID),
+        ("anthropic/claude-sonnet", "OpenRouter doesn't offer a model with that id."),  # a prefix of a real id
+        ("ANTHROPIC/CLAUDE-SONNET-5.5", NOT_AN_ID),  # a case-folded id is not an id (ids are lower-case)
+    ],
+)
+def test_text_that_matches_no_option_exactly_is_refused_never_mapped_to_a_near_match(
+    env: Env, typed: str, message: str
+) -> None:
+    env.post(action="save", role="interview_prep", model=HAIKU)  # an existing choice must survive
+    before = env.overrides_file.read_bytes()
+    resp = env.post(action="save", role="cover_letter_writer", model=typed)
+    assert resp.status_code == 200
+    assert message in _flat(resp.text)
+    assert env.overrides_file.read_bytes() == before
+    assert len(env.lever_rows()) == 1
+
+
+def test_a_friendly_name_while_the_list_is_unavailable_is_refused_with_the_list_message(env: Env) -> None:
+    env.set_list(None)
+    resp = env.post(action="save", role="cover_letter_writer", model="Claude Sonnet 5.5")
+    assert UNAVAILABLE in _flat(resp.text)
+    assert not env.overrides_file.exists()
+
+
+def test_a_router_or_variant_name_never_resolves_to_its_id(env: Env) -> None:
+    lst = _fixture_models()
+    lst["openrouter/auto"] = _named("openrouter/auto", "OpenRouter: Auto Router")
+    env.set_list(lst)
+    assert "Auto Router" not in " ".join(_options(env.client.get("/settings/models/cover_letter_writer/panel").text))
+    env.post(action="save", role="cover_letter_writer", model="Auto Router")
+    assert not env.overrides_file.exists()
+
+
+# ── hostile names, the banner, and the clear-the-banner swap ─────────────────
+
+HOSTILE = "<img src=x onerror=alert(1)> \"q\" 'a' & <script>x</script>"
+
+
+def test_a_hostile_model_name_is_escaped_everywhere_it_is_shown(env: Env) -> None:
+    lst = _fixture_models()
+    lst[OPUS] = _named(OPUS, f"Anthropic: {HOSTILE}")
+    lst["evil/model"] = _named("evil/model", f"Evil: {HOSTILE} two")
+    env.set_list(lst)
+    page = env.page()  # the default model's name shows in the row
+    panel = env.client.get("/settings/models/cover_letter_writer/panel").text
+    saved = env.post(action="save", role="interview_prep", model="evil/model").text
+    for markup in (page, panel, saved):
+        assert "<img" not in markup
+        assert "<script>x" not in markup
+        assert "onerror=alert(1)>" not in markup
+    assert "&lt;img src=x onerror=alert(1)&gt;" in page
+    assert "&lt;img" in panel
+    assert any(HOSTILE in v for v in _options(panel))  # unescaping the attribute gives the name back intact
+
+
+def _banner_is_empty(markup: str) -> bool:
+    m = re.search(r'<div id="models-unreadable" hx-swap-oob="true">\s*</div>', markup)
+    return m is not None
+
+
+def test_a_successful_save_asks_the_page_to_drop_the_unreadable_banner(env: Env) -> None:
+    env.config.mkdir(exist_ok=True)
+    env.overrides_file.write_text("overrides: [not, a, mapping]\n")
+    page = env.page()
+    assert '<div id="models-unreadable">' in page
+    assert UNREADABLE_BANNER in _flat(page)
+    assert _banner_is_empty(env.post(action="save", role="cover_letter_writer", model=SONNET).text)
+    assert _banner_is_empty(env.post(action="clear", role="cover_letter_writer").text)
+
+
+def test_a_refused_save_and_a_cancel_leave_the_banner_alone(env: Env) -> None:
+    assert not _banner_is_empty(env.post(action="save", role="cover_letter_writer", model="nobody/x").text)
+    assert "models-unreadable" not in env.client.get("/settings/models/cover_letter_writer/row").text

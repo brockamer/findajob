@@ -29,7 +29,7 @@ _EXPECTED: dict[str, tuple[str, str, str]] = {
     "flashcard_generator": ("interview", "Flashcards", "flashcard set"),
     "podcast_scriptwriter": ("interview", "Podcast script", "podcast script"),
     "onboarding_interviewer": ("other", "Setup interview", "setup answer"),
-    "voice_processor": ("other", "Voice notes", "voice note"),
+    "voice_processor": ("other", "Writing style", "writing-style update"),
     "company_discoverer": ("other", "Company discovery", "company discovery run"),
     "speculative_roles_synth": ("other", "Speculative roles", "speculative role list"),
     "candidate_led_briefing": ("other", "Candidate-led briefing", "candidate-led briefing"),

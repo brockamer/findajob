@@ -369,3 +369,19 @@ def test_role_max_tokens(cfg: Path) -> None:
     assert mr.role_max_tokens("missing", config_dir=cfg) is None
     (cfg / "roles" / "gamma.md").write_text("---\nmodel: openrouter:v/m\nmax_tokens: lots\n---\nB\n")
     assert mr.role_max_tokens("gamma", config_dir=cfg) is None
+
+
+# ── set_override reports what it found under the lock (provenance) ───────
+
+
+def test_set_override_returns_the_previous_value_and_the_unreadable_flag(cfg: Path, events) -> None:
+    first = set_override("alpha", "vendor-a/model-x", config_dir=cfg)
+    assert (first.previous, first.replaced_unreadable) == (None, False)
+    second = set_override("alpha", "vendor-a/model-y", config_dir=cfg)
+    assert (second.previous, second.replaced_unreadable) == ("vendor-a/model-x", False)
+    third = set_override("alpha", None, config_dir=cfg)
+    assert (third.previous, third.replaced_unreadable) == ("vendor-a/model-y", False)
+    _write(cfg, "overrides: [a, b]\n")
+    fourth = set_override("alpha", "vendor-a/model-z", config_dir=cfg)
+    assert (fourth.previous, fourth.replaced_unreadable) == (None, True)
+    assert set_override("beta", None, config_dir=cfg).replaced_unreadable is False

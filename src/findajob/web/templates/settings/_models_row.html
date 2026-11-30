@@ -15,7 +15,7 @@
               hx-target="#row-{{ row.role }}"
               hx-swap="outerHTML">Undo</button>
     {% else %}
-      <span class="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">Shipped default</span>
+      <span class="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">Default</span>
     {% endif %}
   </div>
   <div class="text-sm text-slate-600">{{ row.cost_text }}</div>
@@ -40,3 +40,6 @@
     {% if row.panel %}{% set panel = row.panel %}{% include "settings/_models_panel.html" %}{% endif %}
   </div>
 </li>
+{% if clear_banner %}{# a successful save leaves a readable file: drop the "couldn't be read" banner #}
+<div id="models-unreadable" hx-swap-oob="true"></div>
+{% endif %}

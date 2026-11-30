@@ -15,7 +15,7 @@ Rules the handlers keep:
   closed); Clear still works then, because it needs no guess.
 - Warnings (a ``:free`` model, a research role on a model that cannot search,
   a ``max_tokens`` above the model's limit) never refuse a save.
-- A save equal to the shipped default is stored as a clear.
+- A save equal to the default is stored as a clear.
 - Every save or clear adds one ``config_changes`` row; a failure to write it
   emits ``config_change_record_failed`` and does not fail the save.
 - Raw ids, per-million prices and context sizes appear only under "Details" and
@@ -25,6 +25,7 @@ Rules the handlers keep:
 from __future__ import annotations
 
 import re
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,7 +42,6 @@ from findajob.llm.model_resolver import (
     RoleInfo,
     choosable_roles,
     default_model,
-    load_overrides,
     overrides_unreadable,
     parse_model_id,
     reject_reason,
@@ -91,7 +91,7 @@ MSG_UNREADABLE = (
     "Your saved choices couldn't be read, so findajob is using the shipped defaults. Save a choice to fix this."
 )
 MSG_NO_SUCH_ROLE = "That step doesn't exist."
-MSG_WRITE_FAILED = "Couldn't save your choice. Check that findajob can write to its config folder."
+MSG_WRITE_FAILED = "Couldn't save your choice, so nothing changed. Please try again later."
 MSG_PRICE_UNAVAILABLE = "Price unavailable right now"
 MSG_NO_HISTORY = "New, no cost history yet"
 
@@ -108,7 +108,7 @@ def format_cost(usd: float) -> str:
     cents = round(usd * 100)
     if cents < 100:
         return f"{cents}¢"
-    return f"${usd:.2f}"
+    return f"${max(usd, 1.0):.2f}"  # 99.5¢ and up rounds to a dollar, never "$0.99"
 
 
 def friendly_name(api_id: str, models: ModelList | None) -> str:
@@ -118,6 +118,48 @@ def friendly_name(api_id: str, models: ModelList | None) -> str:
         return api_id
     stripped = _VENDOR_PREFIX.sub("", info.name, count=1)
     return stripped or info.name
+
+
+def _vendor_label(api_id: str, models: ModelList) -> str:
+    """The vendor as the list names it ("Anthropic"), else the id's vendor part, capitalised."""
+    m = re.match(r"^([^:]+):\s+", models[api_id].name)
+    return m.group(1).strip() if m else api_id.split("/", 1)[0].replace("-", " ").title()
+
+
+def display_names(models: ModelList) -> dict[str, str]:
+    """``{id: the name the picker shows and a save accepts}`` for every model a save could pick.
+
+    The friendly name; when two offered models share one, each gets its vendor
+    added ("Claude Opus 5.5 (Anthropic)"); a pair still equal after that is
+    numbered in list order. Models a save would refuse (routers, aliases,
+    variants) are left out, so a name can never resolve to one of them.
+    """
+    offered = [mid for mid in models if reject_reason(mid) is None]
+    base = {mid: friendly_name(mid, models) for mid in offered}
+    counts = Counter(base.values())
+    names = {mid: f"{n} ({_vendor_label(mid, models)})" if counts[n] > 1 else n for mid, n in base.items()}
+    again = Counter(names.values())
+    seen: Counter[str] = Counter()
+    for mid in offered:
+        if again[names[mid]] > 1:
+            seen[names[mid]] += 1
+            names[mid] = f"{names[mid]} ({seen[names[mid]]})"
+    return names
+
+
+def resolve_pick(text: str, models: ModelList) -> str | None:
+    """The model id a submitted picker or Advanced value means, or ``None``.
+
+    Exact match only, after the caller's ``strip()``: the text is an id in the
+    list, or it is exactly one of :func:`display_names`. No case folding, no
+    prefix or fuzzy matching: an unmatched value is never mapped to a nearby model.
+    """
+    if text in models:
+        return text
+    for mid, name in display_names(models).items():
+        if name == text:
+            return mid
+    return None
 
 
 def cost_words(models: ModelList) -> dict[str, str]:
@@ -271,14 +313,12 @@ def _build_panel(conn: Any, info: RoleInfo, api_id: str, log_id: str, models: Mo
     words = cost_words(models)
     estimates = role_use_estimates(conn, operations=info.cost_operations, models=models)
     options: list[dict[str, str]] = []
-    for mid in models:
-        if reject_reason(mid) is not None:
-            continue  # a save of it would be refused
-        label = f"{friendly_name(mid, models)} · {words[mid]}"
+    for mid, name in display_names(models).items():
+        label = f"{name} · {words[mid]}"
         est = estimates[mid]
         if est.usd is not None:
             label += f" · about {format_cost(est.usd)} {unit}"
-        options.append({"id": mid, "label": label})
+        options.append({"name": name, "label": label})
     panel["options"] = options
     return panel
 
@@ -354,23 +394,15 @@ def get_row(request: Request, role: str) -> HTMLResponse:
     return _render_row(request, row)
 
 
-def _render_row(request: Request, row: Row) -> HTMLResponse:
+def _render_row(request: Request, row: Row, *, clear_banner: bool = False) -> HTMLResponse:
     return _render(
         request,
         "settings/_models_row.html",
-        {"row": row, "unavailable_message": MSG_LIST_UNAVAILABLE},
+        {"row": row, "unavailable_message": MSG_LIST_UNAVAILABLE, "clear_banner": clear_banner},
     )
 
 
 # ── POST ─────────────────────────────────────────────────────────────────────
-
-
-def _refusal(model_id: str) -> str | None:
-    """The message for an id that is not a concrete ``vendor/model`` (N1), or ``None``."""
-    reason = reject_reason(model_id)
-    if reason is None:
-        return None
-    return MSG_NOT_AN_ID if reason == "shape" else MSG_MOVING_TARGET
 
 
 def _record(request: Request, role: str, old: str | None, new: str | None) -> None:
@@ -401,11 +433,14 @@ def post_models(
     if role not in choosable_roles(config_dir=config_dir):
         return _no_such_role(request)
     if action not in ("save", "clear"):
-        return _render(request, "settings/_models_error.html", {"message": MSG_NOT_AN_ID}, 400)
+        return _render(request, "settings/_models_error.html", {"message": MSG_NO_SUCH_ROLE}, 400)
 
-    def show(models: ModelList | None, message: tuple[str, str], *, open_panel: bool) -> HTMLResponse:
+    def show(
+        models: ModelList | None, message: tuple[str, str], *, open_panel: bool, clear_banner: bool = False
+    ) -> HTMLResponse:
         with _open_db(request) as conn:
-            return _render_row(request, _build_row(request, conn, role, models, message=message, open_panel=open_panel))
+            row = _build_row(request, conn, role, models, message=message, open_panel=open_panel)
+        return _render_row(request, row, clear_banner=clear_banner)
 
     info = role_info(role, config_dir=config_dir)
     default_id = default_model(role, config_dir=config_dir)
@@ -414,31 +449,35 @@ def post_models(
     if action == "clear":
         models = fetch_models()
     else:
-        chosen = (model_advanced or "").strip() or (model or "").strip()
-        problem = _refusal(chosen)
-        if problem is not None:
-            return show(fetch_models(), ("error", problem), open_panel=True)
+        text = (model_advanced or "").strip() or (model or "").strip()
+        reason = reject_reason(text)
+        if not text:
+            return show(fetch_models(), ("error", MSG_NOT_AN_ID), open_panel=True)
+        if reason in ("alias", "router", "variant"):
+            return show(fetch_models(), ("error", MSG_MOVING_TARGET), open_panel=True)
         # Fetched with no lock held: set_override takes the resolver's write lock itself.
         models = fetch_models(fresh=True)
         if models is None:
             return show(None, ("error", MSG_LIST_UNAVAILABLE), open_panel=True)
-        if chosen not in models:
-            return show(models, ("error", MSG_NOT_OFFERED), open_panel=True)
+        chosen = resolve_pick(text, models)
+        if chosen is None:
+            # Neither a listed id nor exactly a shown name. Text that is not id-shaped was no id at all.
+            problem = MSG_NOT_AN_ID if reason == "shape" else MSG_NOT_OFFERED
+            return show(models, ("error", problem), open_panel=True)
         new_id = None if chosen == default_id else chosen
 
-    old_id = load_overrides(config_dir=config_dir).get(role)
-    was_unreadable = overrides_unreadable(config_dir=config_dir)
     try:
-        set_override(role, new_id, config_dir=config_dir)
-    except OSError:
+        change = set_override(role, new_id, config_dir=config_dir)
+    except OSError as exc:
+        log_event("model_override_write_failed", role=role, error=type(exc).__name__, detail=str(exc)[:200])
         return show(models, ("error", MSG_WRITE_FAILED), open_panel=action == "save")
-    if was_unreadable:
+    if change.replaced_unreadable:
         log_event("model_overrides_replaced_unreadable", role=role)
-    _record(request, role, old_id, new_id)
+    _record(request, role, change.previous, new_id)
 
     if new_id is None:
         shown = friendly_name(default_id or "", models)
-        text = f"Saved. The next {info.use_noun} will use the shipped default, {shown}."
+        text = f"Saved. The next {info.use_noun} will use the default, {shown}."
     else:
         text = f"Saved. The next {info.use_noun} will use {friendly_name(new_id, models)}."
-    return show(models, ("ok", text), open_panel=False)
+    return show(models, ("ok", text), open_panel=False, clear_banner=True)

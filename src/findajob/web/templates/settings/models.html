@@ -9,11 +9,13 @@
     A change applies to the next job or prep.
   </p>
 
-  {% if unreadable %}
-  <div class="rounded border border-amber-300 bg-amber-50 px-4 py-3 mb-4 text-sm text-amber-900" role="alert">
-    {{ unreadable_message }}
+  <div id="models-unreadable">
+    {% if unreadable %}
+    <div class="rounded border border-amber-300 bg-amber-50 px-4 py-3 mb-4 text-sm text-amber-900" role="alert">
+      {{ unreadable_message }}
+    </div>
+    {% endif %}
   </div>
-  {% endif %}
   {% if list_unavailable %}
   <div class="rounded border border-amber-300 bg-amber-50 px-4 py-3 mb-4 text-sm text-amber-900">
     {{ unavailable_message }}
