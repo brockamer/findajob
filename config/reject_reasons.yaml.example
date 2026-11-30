@@ -9,11 +9,16 @@
 #                             `scripts/analyze_feedback.py` to identify
 #                             prefilter candidates)
 #     - "<label>"
+#   scorer_scope:            (optional; maps a label to what the scorer may learn
+#                             from it: role, company or none)
+#     "<label>": role | company | none
 #
 # WHO READS THIS:
 #   - `src/findajob/web/templates/board/_reject_cell.html` — dropdown options
 #   - `src/findajob/web/filters/registry.py` — dashboard filter chip values
 #   - `scripts/analyze_feedback.py` — subset that signals scorer-miss
+#   - `findajob.scoring_loop` — `scorer_scope`, which says what each reason teaches
+#                               the scorer
 #
 # Missing file → field-agnostic defaults (defined in
 # `src/findajob/config_loader.py:_DEFAULT_REJECT_REASONS`). Loader returns
@@ -57,3 +62,24 @@ title_signal_reasons:
   # "Already Applied" or "Stale/Closed" don't indicate a scorer miss).
   - "Skills Mismatch"
   - "Low Fit Score"
+
+scorer_scope:
+  # What the scorer may learn from a rejection with each reason:
+  #   role     the ROLE is wrong for you (title, duties, skills) — the scorer
+  #            learns to score similar roles lower.
+  #   company  the EMPLOYER is wrong for you — the scorer learns to score that
+  #            company lower.
+  #   none     the reason says nothing about role or employer (location, pay,
+  #            a stale posting) — the scorer learns nothing from it.
+  #
+  # A label with no entry here counts as `none`. A reason about level, such as
+  # "Too Senior", should be `none`: seniority is not a judgement about the role
+  # itself. Keys are quoted strings and must match a label in `reasons`.
+  "Skills Mismatch": role
+  "Low Fit Score": role
+  "Company Not a Fit": company
+  "Geography": none
+  "Compensation": none
+  "Stale/Closed": none
+  "Already Applied": none
+  "Other": none

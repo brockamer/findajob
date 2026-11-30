@@ -11,8 +11,10 @@ degrades gracefully on a fresh install. Malformed files raise ConfigError.
 
 from __future__ import annotations
 
+import json
 import re
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
@@ -464,6 +466,72 @@ def load_reject_reasons() -> tuple[tuple[str, ...], frozenset[str]]:
     return (tuple(raw_reasons), frozenset(raw_title))
 
 
+# #1337: what a reject reason teaches the scorer. "role" = the posting's role is
+# wrong for the operator, "company" = the employer is, "none" = the reason says
+# nothing the scorer can learn from (geography, pay, stale posting, ...).
+SCORER_SCOPES: tuple[str, ...] = ("role", "company", "none")
+_DEFAULT_SCORER_SCOPE: dict[str, str] = {
+    "Not relevant": "role",
+    "Skills Mismatch": "role",
+    "Low Fit Score": "role",
+    "Company Not a Fit": "company",
+    "Geography": "none",
+    "Compensation": "none",
+    "Company passed": "none",
+    "Stale/Closed": "none",
+    "Already Applied": "none",
+    "Other": "none",
+}
+
+
+def _explicit_scorer_scope() -> dict[str, str]:
+    """The `scorer_scope:` entries written in `config/reject_reasons.yaml`.
+
+    Empty when the file or the key is absent. Raises `ConfigError` when the key
+    is not a mapping of string labels to one of `SCORER_SCOPES`.
+    """
+    data = _safe_load_yaml(_REJECT_REASONS_PATH, "reject_reasons.yaml")
+    if data is None:
+        return {}
+    raw = data.get("scorer_scope")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"reject_reasons.yaml: 'scorer_scope' must be a mapping, got {type(raw).__name__}")
+    out: dict[str, str] = {}
+    for label, scope in raw.items():
+        if not isinstance(label, str):
+            raise ConfigError(f"reject_reasons.yaml: scorer_scope key is not a string: {label!r}")
+        if scope not in SCORER_SCOPES:
+            raise ConfigError(
+                f"reject_reasons.yaml: scorer_scope[{label!r}] must be one of {list(SCORER_SCOPES)}, got {scope!r}"
+            )
+        out[label] = scope
+    return out
+
+
+def load_scorer_scopes() -> dict[str, str]:
+    """`{label: scope}` for every reject reason in `load_reject_reasons()`.
+
+    The explicit `scorer_scope:` entry wins, then the shipped default for the
+    label, then `"none"`. Read per call, like `load_reject_reasons`.
+    """
+    reasons, _ = load_reject_reasons()
+    explicit = _explicit_scorer_scope()
+    return {r: explicit.get(r, _DEFAULT_SCORER_SCOPE.get(r, "none")) for r in reasons}
+
+
+def unscoped_reject_reasons() -> tuple[str, ...]:
+    """Reasons with neither an explicit `scorer_scope:` entry nor a shipped default.
+
+    The scorer ignores these (they count as `"none"`); the settings page asks
+    the operator to answer them.
+    """
+    reasons, _ = load_reject_reasons()
+    explicit = _explicit_scorer_scope()
+    return tuple(r for r in reasons if r not in explicit and r not in _DEFAULT_SCORER_SCOPE)
+
+
 def load_ranking_boost_terms() -> frozenset[str]:
     """Lowercased domain-vocabulary terms that boost a contact in the outreach
     ranker (`find_contacts.rank_contacts`), from `config/ranking_boost_terms.yaml`.
@@ -623,6 +691,7 @@ def load_spend_ceiling() -> float | None:
 def save_reject_reasons(
     reasons: tuple[str, ...],
     title_signal_reasons: frozenset[str],
+    scorer_scope: Mapping[str, str] | None = None,
 ) -> None:
     """Atomically write `config/reject_reasons.yaml` (#490).
 
@@ -635,6 +704,10 @@ def save_reject_reasons(
       - Each reason: non-empty after strip, no comma (URL filter contract)
       - No duplicate reasons (post-strip)
       - `title_signal_reasons` ⊆ set(reasons) (post-strip)
+      - `scorer_scope` (#1337): each value in `SCORER_SCOPES`, each key in
+        `reasons`. `None` keeps the file's existing explicit entries for the
+        reasons that remain (entries for removed reasons are dropped); a given
+        mapping replaces them.
     """
     import os
     import tempfile
@@ -655,6 +728,27 @@ def save_reject_reasons(
     if extra:
         raise ConfigError(f"reject_reasons: title_signal entries not in reasons: {sorted(extra)}")
 
+    if scorer_scope is None:
+        # Keep what the file already says. A file too broken to read must stay
+        # fixable from the settings page, so unreadable entries are dropped.
+        kept: Mapping[str, str] = {}
+        if _REJECT_REASONS_PATH.exists():
+            try:
+                kept = _explicit_scorer_scope()
+            except ConfigError:
+                kept = {}
+        cleaned_scope = {r: kept[r] for r in cleaned_reasons if r in kept}
+    else:
+        stray = sorted(set(scorer_scope) - set(cleaned_reasons))
+        if stray:
+            raise ConfigError(f"reject_reasons: scorer_scope entries not in reasons: {stray}")
+        for label, scope in scorer_scope.items():
+            if scope not in SCORER_SCOPES:
+                raise ConfigError(
+                    f"reject_reasons: scorer_scope[{label!r}] must be one of {list(SCORER_SCOPES)}, got {scope!r}"
+                )
+        cleaned_scope = {r: scorer_scope[r] for r in cleaned_reasons if r in scorer_scope}
+
     lines = ["reasons:"]
     for r in cleaned_reasons:
         lines.append(f"  - {r}")
@@ -663,6 +757,11 @@ def save_reject_reasons(
         for r in cleaned_reasons:
             if r in cleaned_title:
                 lines.append(f"  - {r}")
+    if cleaned_scope:
+        lines.append("scorer_scope:")
+        for r, scope in cleaned_scope.items():
+            # A JSON string is a valid YAML double-quoted key, so any label round-trips.
+            lines.append(f"  {json.dumps(r)}: {scope}")
     body = "\n".join(lines) + "\n"
 
     _REJECT_REASONS_PATH.parent.mkdir(parents=True, exist_ok=True)
