@@ -44,6 +44,7 @@ from findajob.web.routes import (
     tools_actions,
     tools_critique,
     tools_logs,
+    ui,
     update,
 )
 
@@ -101,3 +102,4 @@ router.include_router(onboarding_spend_ceiling.router)
 router.include_router(onboarding_timezone.router)
 router.include_router(docs.router)
 router.include_router(notifications.router, dependencies=_guard)
+router.include_router(ui.router, dependencies=_guard)

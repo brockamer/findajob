@@ -1,0 +1,82 @@
+{% extends "ui/base.html" %}
+{% from "ui/_components.html" import button, card, pill, chip, match_mark, step, sheet, sheet_trigger, toast %}
+{% block title %}Component sample{% endblock %}
+{% block content %}
+<h1>Component sample</h1>
+<p class="ink2">Every piece of the new look, in every state. All names and sentences here are made up.</p>
+
+<div class="label">Buttons</div>
+<div class="sample-row">
+  {{ button("Open it", "primary", href="/ui/") }}
+  {{ button("Not now") }}
+  {{ button("Skip", "ghost") }}
+  {{ button("Remove", "danger") }}
+  {{ button("Small button", size="sm") }}
+  {{ button("Small and quiet", "ghost", size="sm") }}
+</div>
+
+<div class="label">Status words</div>
+<div class="sample-row">
+  {{ pill("Waiting") }}
+  {{ pill("In progress", "accent") }}
+  {{ pill("Done", "good") }}
+  {{ pill("Needs a look", "warn") }}
+  {{ pill("Did not work", "bad") }}
+  {{ pill("New", "violet") }}
+</div>
+
+<div class="label">Filter chips</div>
+<div class="sample-row">
+  {{ chip("Everything", 12, on=true) }}
+  {{ chip("Waiting for you", 4) }}
+  {{ chip("Sent", 3) }}
+  {{ chip("No count") }}
+</div>
+
+<div class="label">Match marks</div>
+<div class="sample-row">
+  {{ match_mark(9) }}
+  {{ match_mark(7) }}
+  {{ match_mark(5) }}
+  {{ match_mark(2) }}
+  {{ match_mark(none) }}
+  <span class="muted small">Mark only:</span> {{ match_mark(9, show_label=false) }}
+</div>
+
+<div class="label">Next-step cards</div>
+<div class="steps">
+  {% call step("★", "", "Look at the new matches", "Three jobs for Example Co are ready for a decision.") %}
+    {{ button("Start", "primary", href="/ui/") }}
+    {{ button("Later", "ghost") }}
+  {% endcall %}
+  {% call step("✉", "violet", "Send your drafts", "Your cover letter for the Operations Lead role is ready to read.") %}
+    {{ button("Open drafts", "primary", href="/ui/") }}
+  {% endcall %}
+  {% call step("!", "warn", "Set a monthly budget", "Nothing limits spending yet.") %}
+    {{ button("Set up", "ghost") }}
+  {% endcall %}
+  {% call step("✓", "good", "All caught up", "Nothing else needs you today.") %}{% endcall %}
+  {{ step("·", "neutral", "A quiet step", "This card passes its buttons as ready-made text.", actions="") }}
+</div>
+
+<div class="label">Card, keys and a field</div>
+{% call card("pad") %}
+  <h3>Example Co</h3>
+  <p class="ink2" style="margin:4px 0 12px">Operations Lead. Press <span class="kbd">J</span> for the next job and <span class="kbd">K</span> for the one before.</p>
+  <input class="input" type="text" placeholder="A field" aria-label="A field">
+{% endcall %}
+
+<div class="label">Sheet</div>
+<div class="sample-row">
+  {{ sheet_trigger("sample-sheet", "Open the sheet") }}
+</div>
+{% call sheet("sample-sheet", "Why this job?") %}
+  <p class="ink2">It asks for the kind of work you have done most, in a place you are happy to work.</p>
+  {{ match_mark(8) }}
+{% endcall %}
+
+<div class="label">Toasts</div>
+<div class="sample-row">{{ toast("Marked as sent.", preview=true) }}</div>
+<div class="sample-row">{{ toast("Marked as sent.", undo_url="/ui/", preview=true) }}</div>
+<p class="muted small">The Undo button is only drawn on this page; it does nothing here.</p>
+{% endblock %}

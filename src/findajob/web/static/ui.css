@@ -1,0 +1,640 @@
+/* Visual system for the redesigned pages (#1395, #1399).
+
+   Loaded only by templates/ui/base.html. The old pages keep Tailwind and
+   app.css; nothing here touches them. Class names are plain (.btn, .card,
+   .pill) because no page loads this file next to Tailwind.
+
+   Every text/background token pair used below is at least 4.5:1, in both
+   themes (checked with a script; the numbers are in the #1399 PR).
+
+   Dark values are defined for :root[data-theme="dark"] only. Nothing sets
+   that attribute yet, and there is no prefers-color-scheme rule: #1408 adds
+   the switch. */
+
+:root {
+  --canvas: #f5f4f0;
+  --surface: #ffffff;
+  --sunk: #efede8;
+  --line: #e3e0d9;
+  --line-strong: #cfcbc2;
+  --ink: #1d2127;
+  --ink-2: #4a505a;
+  --ink-3: #5e656f;
+  --accent: #0f6b63;
+  --accent-ink: #ffffff;
+  --accent-soft: #dcefeb;
+  --good: #2a7344;
+  --good-soft: #e1f1e5;
+  --warn: #a15c07;
+  --warn-soft: #fbefd9;
+  --bad: #b23a3a;
+  --bad-soft: #f8e2e0;
+  --violet: #5b4bb7;
+  --violet-soft: #e9e6f8;
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 16px;
+  --sh-1: 0 1px 2px rgba(20, 22, 26, 0.06), 0 1px 1px rgba(20, 22, 26, 0.04);
+  --sh-2: 0 8px 24px rgba(20, 22, 26, 0.1), 0 2px 6px rgba(20, 22, 26, 0.06);
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  --canvas: #14171b;
+  --surface: #1c2026;
+  --sunk: #252a32;
+  --line: #2e343d;
+  --line-strong: #434a55;
+  --ink: #e8e9ec;
+  --ink-2: #b6bcc6;
+  --ink-3: #9aa2ae;
+  --accent: #4fb8ab;
+  --accent-ink: #0d1f1c;
+  --accent-soft: #17332f;
+  --good: #6fcf8c;
+  --good-soft: #1b3324;
+  --warn: #e5a24a;
+  --warn-soft: #3a2a12;
+  --bad: #f08a85;
+  --bad-soft: #3b1d1d;
+  --violet: #a99cf0;
+  --violet-soft: #2a2550;
+  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --sh-2: 0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+/* --- base --- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 15px/1.45 var(--font);
+}
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.2;
+}
+h1 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+h3 {
+  font-size: 14px;
+  font-weight: 650;
+}
+[x-cloak] {
+  display: none !important;
+}
+.hidden {
+  display: none !important;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.muted {
+  color: var(--ink-3);
+}
+.ink2 {
+  color: var(--ink-2);
+}
+.small {
+  font-size: 13px;
+}
+.tiny {
+  font-size: 12px;
+}
+.label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  font-weight: 650;
+  margin: 26px 0 10px;
+}
+.inline-form {
+  display: inline;
+  margin: 0;
+}
+
+/* --- buttons --- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--r-s);
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--sunk);
+  text-decoration: none;
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.btn.primary:hover {
+  background: var(--accent);
+  filter: brightness(1.07);
+}
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+.btn.ghost:hover {
+  background: var(--sunk);
+}
+.btn.sm {
+  padding: 4px 9px;
+  font-size: 13px;
+}
+.btn.danger {
+  color: var(--bad);
+}
+
+/* --- pills (status words) and chips (filters) --- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--sunk);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.pill.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pill.good {
+  background: var(--good-soft);
+  color: var(--good);
+}
+.pill.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.pill.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.pill.violet {
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 13px;
+  background: var(--surface);
+  color: var(--ink-2);
+}
+a.chip:hover,
+button.chip:hover {
+  background: var(--sunk);
+  text-decoration: none;
+}
+.chip.on {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+.chip .n {
+  font-weight: 650;
+}
+
+/* --- cards, keys, inputs --- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--sh-1);
+}
+.card.pad { padding: 16px; }
+.kbd {
+  font: 12px var(--mono);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+  background: var(--surface);
+  color: var(--ink-2);
+}
+.input {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--r-s);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 14px;
+  min-width: 0;
+}
+
+/* --- match mark: three bars, lit from the left --- */
+.mm {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: middle;
+}
+.mm i {
+  display: inline-block;
+  width: 5px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.mm i:nth-child(1) {
+  height: 8px;
+}
+.mm i:nth-child(2) {
+  height: 11px;
+}
+.mm3 i.on {
+  background: var(--good);
+}
+.mm2 i.on {
+  background: var(--accent);
+}
+.mm1 i.on {
+  background: var(--ink-3);
+}
+.mm-l {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-weight: 550;
+}
+
+/* --- step card: one thing that needs you, one sentence, its buttons --- */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.step {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  gap: 14px;
+  align-items: center;
+  padding: 16px 18px;
+}
+.step .ic {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.step .ic.violet {
+  background: var(--violet-soft);
+}
+.step .ic.warn {
+  background: var(--warn-soft);
+}
+.step .ic.good {
+  background: var(--good-soft);
+}
+.step .ic.neutral {
+  background: var(--sunk);
+}
+.step h3 {
+  font-size: 16px;
+}
+.step p {
+  margin: 3px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.step .acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* --- sheet: a dialog; a panel from the bottom edge on a phone --- */
+.sheet {
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0;
+  width: min(520px, calc(100vw - 32px));
+  box-shadow: var(--sh-2);
+}
+.sheet::backdrop {
+  background: rgba(20, 22, 26, 0.45);
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet-head form {
+  margin: 0;
+}
+.sheet-body {
+  padding: 16px 18px 20px;
+}
+
+/* --- toasts --- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: var(--r-m);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 14px;
+  box-shadow: var(--sh-2);
+}
+.toast .btn {
+  background: transparent;
+  border-color: var(--surface);
+  color: var(--surface);
+}
+.toast .btn:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.toast.static {
+  position: static;
+  transform: none;
+  display: inline-flex;
+}
+#htmx-error-toast {
+  /* The error toast keeps its id: static/htmx_errors.js finds it by id and
+     toggles the hidden class. */
+  top: 16px;
+  right: 16px;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  background: var(--bad-soft);
+  color: var(--bad);
+  border: 1px solid var(--bad);
+}
+
+/* --- banner (the free-mode pause) --- */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid var(--warn);
+}
+.banner p {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+}
+
+/* --- layout: top bar, main column, footer --- */
+.ui-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 22px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+.brand {
+  font-weight: 750;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin-right: auto;
+  color: var(--ink);
+}
+.brand:hover {
+  text-decoration: none;
+}
+.brand i {
+  font-style: normal;
+  color: var(--accent);
+}
+.seg {
+  display: inline-flex;
+  background: var(--sunk);
+  border-radius: 999px;
+  padding: 3px;
+}
+.seg a {
+  white-space: nowrap;
+  padding: 6px 14px;
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-weight: 600;
+  font-size: 14px;
+}
+.seg a.on {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--sh-1);
+}
+.seg a:hover {
+  text-decoration: none;
+}
+.ui-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ui-bell {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--r-s);
+  color: var(--ink-2);
+}
+.ui-bell:hover {
+  background: var(--sunk);
+  text-decoration: none;
+}
+/* The unread count comes from /notifications/badge, a fragment shared with
+   the old nav that carries Tailwind classes. Style it by its id here. */
+#nav-notif-badge:not(:empty) {
+  margin-left: 4px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.menu {
+  position: relative;
+}
+.menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+.menu:not([open]) > .menu-list {
+  display: none;
+}
+.menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 240px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--sh-2);
+}
+.menu-list a {
+  display: block;
+  padding: 8px 10px;
+  border-radius: var(--r-s);
+  color: var(--ink);
+  font-size: 14px;
+}
+.menu-list a:hover {
+  background: var(--sunk);
+  text-decoration: none;
+}
+.ui-main {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 6px 22px 80px;
+}
+.ui-foot {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 0 22px 24px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* --- sample page helpers (templates/ui/sample.html) --- */
+.sample-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+
+/* --- phone --- */
+@media (max-width: 760px) {
+  .ui-top {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+  }
+  .brand {
+    font-size: 16px;
+  }
+  .seg {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .seg a {
+    padding: 5px 8px;
+    font-size: 13px;
+    flex: 1;
+    text-align: center;
+  }
+  .ui-main {
+    padding: 4px 14px 80px;
+  }
+  .ui-foot {
+    padding: 0 14px 24px;
+  }
+  .step {
+    grid-template-columns: 40px 1fr;
+  }
+  .step .acts {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .sheet {
+    margin: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: var(--r-l) var(--r-l) 0 0;
+  }
+  .toast {
+    bottom: 12px;
+  }
+}

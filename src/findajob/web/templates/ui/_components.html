@@ -1,0 +1,139 @@
+{#
+  Component macros for the redesigned pages (#1395, #1399). Import what a page
+  needs:
+
+    {% from "ui/_components.html" import button, card, pill, chip, match_mark, step, sheet, sheet_trigger, toast %}
+
+  Styles are in static/ui.css. Visible words are plain: say what a thing means
+  for the user. Never print a number that stands for a judgement (see
+  match_mark).
+
+  Every macro takes a label or message that is escaped like any other value.
+  Only `card`, `step` and `sheet` take HTML from a caller block.
+#}
+
+{# A button. `href` makes it a link, `form` makes it a one-button POST form to
+   that URL, and neither makes a plain button for the page's own hx-* or Alpine
+   attributes (pass them in `attrs`, e.g. {"hx-post": url}).
+   kind: "", "primary", "ghost", "danger" (more than one allowed: "ghost danger").
+   size: "" or "sm". #}
+{% macro button(label, kind="", href=none, form=none, size="", attrs=none) -%}
+  {%- set cls = ["btn", kind, size] | select | join(" ") -%}
+  {%- if href -%}
+    <a class="{{ cls }}" href="{{ href }}" {{ (attrs or {}) | xmlattr }}>{{ label }}</a>
+  {%- elif form -%}
+    <form class="inline-form" method="post" action="{{ form }}"><button class="{{ cls }}" type="submit" {{ (attrs or {}) | xmlattr }}>{{ label }}</button></form>
+  {%- else -%}
+    <button class="{{ cls }}" type="button" {{ (attrs or {}) | xmlattr }}>{{ label }}</button>
+  {%- endif -%}
+{%- endmacro %}
+
+{# A small status word. tone: "", "accent", "good", "warn", "bad", "violet". #}
+{% macro pill(label, tone="") -%}
+  <span class="pill {{ tone }}">{{ label }}</span>
+{%- endmacro %}
+
+{# A filter chip with an optional count. `on` marks it as the current filter.
+   With `href` it is a link, otherwise a button for the page's own handler. #}
+{% macro chip(label, count=none, on=false, href=none) -%}
+  {%- set cls = "chip on" if on else "chip" -%}
+  {%- if href -%}
+    <a class="{{ cls }}" href="{{ href }}" {% if on %}aria-current="true"{% endif %}>{{ label }}{% if count is not none %} <span class="n">{{ count }}</span>{% endif %}</a>
+  {%- else -%}
+    <button class="{{ cls }}" type="button" aria-pressed="{{ 'true' if on else 'false' }}">{{ label }}{% if count is not none %} <span class="n">{{ count }}</span>{% endif %}</button>
+  {%- endif -%}
+{%- endmacro %}
+
+{# How well a job fits, as three bars and a word. The relevance score goes in;
+   only the word comes out, never the number:
+
+     8 to 10     Strong match  (3 bars)
+     7           Good match    (2 bars)
+     5 or 6      Fair match    (1 bar)
+     1 to 4, or no score   Weak match (no bars)
+
+   With show_label=false the word moves to the mark's accessible name. #}
+{% macro match_mark(score=none, show_label=true) -%}
+  {%- if score is string -%}{%- set s = score | trim | float(0) -%}
+  {%- elif score is number and score is not sameas true and score is not sameas false -%}{%- set s = score -%}
+  {%- else -%}{%- set s = 0 -%}{%- endif -%}
+  {%- if s >= 8 -%}{%- set level = 3 -%}{%- set word = "Strong match" -%}
+  {%- elif s >= 7 -%}{%- set level = 2 -%}{%- set word = "Good match" -%}
+  {%- elif s >= 5 -%}{%- set level = 1 -%}{%- set word = "Fair match" -%}
+  {%- else -%}{%- set level = 0 -%}{%- set word = "Weak match" -%}
+  {%- endif -%}
+  <span class="mm mm{{ level }}"{% if show_label %} aria-hidden="true"{% else %} role="img" aria-label="{{ word }}"{% endif %}>
+    <i{% if level >= 1 %} class="on"{% endif %}></i><i{% if level >= 2 %} class="on"{% endif %}></i><i{% if level >= 3 %} class="on"{% endif %}></i>
+  </span>
+  {%- if show_label %}<span class="mm-l">{{ word }}</span>{% endif -%}
+{%- endmacro %}
+
+{# A white panel. The body is the call block; `cls` adds classes. #}
+{% macro card(cls="") -%}
+  <div class="{{ ['card', cls] | select | join(' ') }}">{{ caller() }}</div>
+{%- endmacro %}
+
+{# One thing that needs the user: an icon, a title, one sentence and its
+   buttons. Put the buttons in a call block:
+
+     {% call step("✉", "accent", "Send your drafts", "Two drafts are ready.") %}
+       {{ button("Open drafts", "primary", href="/materials/") }}
+     {% endcall %}
+
+   or pass already-safe HTML as `actions`. tone: "", "violet", "warn", "good",
+   "neutral" (the icon tile's colour). #}
+{% macro step(icon, tone, title, text, actions=none) -%}
+  <div class="card step">
+    <div class="ic {{ tone }}" aria-hidden="true">{{ icon }}</div>
+    <div>
+      <h3>{{ title }}</h3>
+      <p>{{ text }}</p>
+    </div>
+    <div class="acts">{% if caller is defined %}{{ caller() }}{% elif actions %}{{ actions }}{% endif %}</div>
+  </div>
+{%- endmacro %}
+
+{# A dialog for a short task; a panel from the bottom edge on a phone. The body
+   is the call block. Open it with sheet_trigger(id, ...) or
+   document.getElementById(id).showModal(). #}
+{% macro sheet(id, title) -%}
+  <dialog class="sheet" id="{{ id }}" aria-labelledby="{{ id }}-title">
+    <div class="sheet-head">
+      <h2 id="{{ id }}-title">{{ title }}</h2>
+      <form method="dialog"><button class="btn ghost sm" type="submit">Close</button></form>
+    </div>
+    <div class="sheet-body">{{ caller() }}</div>
+  </dialog>
+{%- endmacro %}
+
+{# The button that opens the sheet with this id. #}
+{% macro sheet_trigger(id, label, kind="") -%}
+  <button class="{{ ['btn', kind] | select | join(' ') }}" type="button" x-data data-sheet="{{ id }}" @click="document.getElementById($el.dataset.sheet).showModal()">{{ label }}</button>
+{%- endmacro %}
+
+{# A short message after something happened, with an optional Undo that posts
+   to `undo_url` and replaces the toast with the response. It hides itself after
+   30 seconds. oob=true makes it an htmx out-of-band swap into the layout's
+   #undo-toast slot; only an oob toast takes that id, so an inline toast never
+   duplicates the slot. Undo replaces the toast it sits in, so an undo endpoint
+   answering an oob toast returns an empty <div id="undo-toast"></div>: an empty
+   body would remove the slot and lose the next toast on that page. preview=true draws it in place with no timer and an Undo
+   that does nothing: for the sample page only. #}
+{% macro toast(message, undo_url=none, preview=false, oob=false, id=none) -%}
+  {%- set tid = id or ("undo-toast" if oob else none) -%}
+  {%- if preview -%}
+    <div class="toast static" role="status">
+      <span>{{ message }}</span>
+      {%- if undo_url %}<button class="btn sm" type="button">Undo</button>{% endif %}
+    </div>
+  {%- else -%}
+    <div{% if tid %} id="{{ tid }}"{% endif %} class="toast" role="status"{% if oob %} hx-swap-oob="true"{% endif %}
+         x-data="{ visible: true }" x-init="setTimeout(() => visible = false, 30000)" x-show="visible" x-transition.opacity.duration.300ms>
+      <span>{{ message }}</span>
+      {%- if undo_url %}
+      <button class="btn sm" type="button" hx-post="{{ undo_url }}" hx-target="closest .toast" hx-swap="outerHTML">Undo</button>
+      {%- endif %}
+      <button class="btn ghost sm" type="button" aria-label="Dismiss" @click="visible = false">Dismiss</button>
+    </div>
+  {%- endif -%}
+{%- endmacro %}
