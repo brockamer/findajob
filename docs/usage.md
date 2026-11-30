@@ -166,12 +166,35 @@ Sort is sticky with filters — changing the sort column preserves all active fi
 | **Likelihood** (`interview_likelihood`, 1–10) | If you applied, how likely is an interview? |
 | **Fit** (`fit_score`, 0–100) | How well the role maps to what's on your resume. The average of the fit-analysis dimensions in the briefing, so it stays empty until Phase A has run |
 | **Prob** (`probability_score`, 0–100) | How likely you are to get through the whole process: the average of the briefing's resume-screen, interview and offer estimates, empty until Phase A has run |
+| **History** | Your earlier applications at the same company, such as "2 pending · 1 not selected", or a dash when there are none. Pending means Applied, Interviewing or Offer; the job in the row and any job you rejected yourself are left out. Click the count to list each application with its stage. The count is highlighted green when another of your jobs there is at Offer, or yellow when the company turned you down in the last 90 days. Two names that start with the same word count as one company (a company and its subsidiary). Not sortable or filterable |
 | **Contacts** | The people in your LinkedIn connections list who work at this company, as "name (title)" |
 | **Comp** | Published compensation range (empty if the posting doesn't list one). Hidden by default; open **Columns ▾** to show it |
 | **Remote** | Onsite / hybrid / remote / unclear |
 | **AI notes** | One-sentence AI-generated comment on anything unusual about the listing |
 
 Rel and Likelihood come from the scorer at triage. Fit and Prob come from the fit analysis in the briefing, so they reflect your resume against the full posting.
+
+The last column of each Dashboard row, **Rule**, holds a 🚫 button for blocking more jobs like that one. It opens a small form in the cell with two choices:
+
+- **Title only** — block a title pattern before the AI scores anything. The form suggests a pattern from the job's title; edit it, then save. A new job whose title matches scores 1 with no AI call. The rule is saved to `config/prefilter_rules.yaml`.
+- **Content in the JD** — write a short sentence, such as "Reject roles requiring on-call rotation.", that is added to the *Excluded Categories* section of your profile. The AI scorer reads it for every job.
+
+**Save** closes the form; **Cancel** closes it without saving. If the rule can't be saved (an invalid pattern, or one already in the list), the reason shows in the cell. A saved rule applies to jobs scored from then on; it doesn't re-score this row or the jobs already on the board.
+
+### Do higher scores lead to interviews? (`/board/score-check/`)
+
+A link under the board tabs on the Dashboard, **Do higher scores lead to interviews?**, opens a read-only page that compares your Rel scores with what happened to your applications. It uses only findajob's own records, makes no AI calls and sends nothing anywhere.
+
+It counts the jobs you applied to that have an answer: an interview, an offer, a rejection, or no reply after 30 days. The page opens with one sentence:
+
+- **Yes** — your higher-scored jobs have led to more interviews.
+- **No clear difference yet** — higher-scored jobs haven't clearly led to more interviews than lower-scored ones.
+- **Not so far** — your lower-scored jobs have led to more interviews.
+- **Not enough answers yet** — there isn't enough to say.
+
+Under **Details**, one line per score range (6 or lower, 7, 8, and 9–10) gives the jobs with an answer, and the interviews and offers among them, with percentages. An offer also counts as an interview. A range with fewer than five answered jobs reads "Not enough decided jobs yet". When any are waiting, a last line says how many applications are still waiting to hear back.
+
+**When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two score ranges with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
 
 ### STATUS dropdown
 
@@ -207,13 +230,15 @@ If the reason you want isn't here, use *Other* and put the detail in the notes c
 
 The list is editable. Open **Settings → Reject reasons** in the top nav (`/settings/reject-reasons/`) to add, remove, or rename entries. Changes apply on the next page load — no container restart needed. Tick **title-signal** for reasons that mean the scorer misread the job title (e.g., "Skills Mismatch", "Wrong Domain") — those reasons feed the prefilter-tuning analysis and tell the scorer's feedback loop that the underlying job title was a false positive.
 
+Under each reason the page asks: *When you pick "…", what are you saying no to?* Answer **The kind of job** when similar jobs should score lower, **The company** when it is that employer you don't want, or **Just this posting** when the reason says nothing about the role or the employer — location, pay, or a posting that had closed. The answer tells the learning trial (see *The Materials viewer*) what it may learn from that reason. The ten default reasons come with answers already filled in. A reason you add has none until you pick one; until then the page shows "Answer this so findajob knows what to learn from it." and findajob learns nothing from that reason.
+
 A reason you remove from the taxonomy doesn't break older rejections that used it — `/board/rejected/` renders historical entries even if the reason no longer appears in the current dropdown.
 
 ---
 
 ## What happens when you Flag for Prep
 
-Prep is the heaviest AI step — it uses Claude Opus to write a tailored resume and cover letter, Perplexity Sonar Pro for company research, and a few lighter-weight models for the outreach drafts. It costs roughly $1.50–$3.00 per job.
+Prep is the heaviest AI step: it researches the company, writes a tailored resume and cover letter, and drafts the outreach messages, each with an AI model chosen for that step. You pick the model for each step at **Settings → Models** (`/settings/models/`), where each step shows an estimated cost per use when one is available, and a change applies to the next prep. For what prep adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
 
 Prep runs in two phases in the background. **Flag for Prep** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's materials page, then click **Continue prep** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or reject the job. **Regenerate** and **Flag for Prep** on the Waitlist tab run both phases in one go. If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your dashboard, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
 
@@ -262,7 +287,7 @@ A filter row sits under each column header: substring inputs for Title, Company,
 |---|---|
 | **Interviewing** | Got a reply, scheduled something. Row turns purple. findajob also generates interview-prep materials in your folder for that job. |
 | **Offer** | Got the offer. Row turns gold. |
-| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`) — company rejections don't feed the scorer the way your own reject-with-reason calls do. |
+| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`). The reason you record there doesn't feed the scorer the way your own rejections do, so it doesn't teach it to score similar jobs lower. |
 | **Withdrew** | You pulled out. |
 
 ### Row color coding (silent = likely ghosted)
@@ -291,6 +316,8 @@ The notes field saves on 800 ms debounce. Type, pause, it's written. Useful for 
 Waitlisted jobs are jobs you didn't want to reject — maybe the role is good but you're interviewing somewhere else, maybe the comp wasn't disclosed and you want to see if a similar listing surfaces, maybe the company is a "yes but only if another option falls through."
 
 The tab has the same per-column filter row: substring inputs for Title, Company, and Location; min/max range inputs for Rel, Likelihood, Fit, and Prob; a popover (▾) for Remote and Date. Active-filter chips and the 🔗 Copy link button work the same way as on the Dashboard.
+
+Two columns tell you whether the company is already in play. **History** works as it does on the Dashboard. **Blocking app** names another job at a company with exactly the same name that is already moving, written as "Title (stage)", for example "Project Lead (applied)". The stage shows as findajob's internal stage name, such as `interview` or `materials_drafted`. It looks at your jobs at Applied, Interviewing or Offer, and at jobs with materials drafted or prep running, and shows the most recently changed one. It is empty when there is none, and it can't be sorted or filtered.
 
 **Waitlist is not rejection.** Your waitlisted jobs never feed back into the scorer's training.
 
@@ -375,6 +402,13 @@ Three ways to get here:
 Each folder renders its Markdown files inline and offers `.docx` downloads. The JD is linked back to the original posting URL. All served locally.
 
 **Briefing gate:** a job waiting at Briefing ready (Phase A done) shows a banner at the top of its folder with two choices. **Continue prep** runs Phase B. **Reject…** asks for a reason, then removes the job the same way the Dashboard reject does, so the scorer still learns from it. A job the decision window returned to the Dashboard with its briefing kept shows the same banner.
+
+**Similar to jobs you turned down:** under a job's header, a line such as "Similar to 3 jobs you turned down." can appear. It means findajob found this job resembles jobs you rejected, or comes from a company you rejected. Click **Why?** to see up to three of them, by title and company; the list names only jobs you turned down. Interviews and offers count the other way:
+
+- An interview or an offer on a similar job counts in this job's favour, an offer more than an interview, so a job that resembles both rejected jobs and jobs that led to interviews is less likely to carry the line.
+- A company's no after an interview still counts in the job's favour, a little less than an interview without one. A company's no before any interview changes nothing.
+
+This is still a trial. It changes no score and moves no job; the line is only a note. The weekly feedback message may say how many new jobs the trial would have ranked lower, and for which reason; these outcomes can change both.
 
 **Interview prep:** when you mark a job as Interviewing, findajob generates an interview-prep document in the folder — company background, likely question themes, and talking-point prompts tailored to the role. If a recruiter sends updated panel details or you want a fresh pass, click **Re-run interview prep** on the materials page to regenerate it. The button appears whenever the job is at the Interviewing stage.
 
