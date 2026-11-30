@@ -29,6 +29,7 @@ from findajob.paths import BASE, IMAGE_ROOT
 from findajob.speculative.approver import approve_request
 from findajob.speculative.parser import parse_role_cards
 from findajob.spend_ceiling import check_launch_gate
+from findajob.web.launch_refusal import free_mode_refusal
 from findajob.web.markdown import render_markdown
 
 router = APIRouter()
@@ -123,7 +124,7 @@ def post_speculative(
             )
         free_refusal = launch_refusal("speculative_research")
         if free_refusal is not None:
-            raise HTTPException(status_code=409, detail=free_refusal)
+            raise free_mode_refusal(free_refusal)
         cur = conn.execute(
             """INSERT INTO speculative_requests (company, hint, personal_notes, status)
                VALUES (?, ?, ?, 'researching')""",
@@ -228,7 +229,7 @@ def post_regenerate(request_id: int) -> RedirectResponse:
             )
         free_refusal = launch_refusal("speculative_research")
         if free_refusal is not None:
-            raise HTTPException(status_code=409, detail=free_refusal)
+            raise free_mode_refusal(free_refusal)
 
         row = conn.execute("SELECT status FROM speculative_requests WHERE id=?", (request_id,)).fetchone()
         if row is None:

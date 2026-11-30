@@ -23,7 +23,7 @@
 
 {% if continue_prep_error == 'free_mode_refused' %}
 <aside class="mb-4 border border-amber-300 bg-amber-50 text-amber-900 rounded-md px-3 py-2 text-sm">
-  {{ free_mode_notice or "Nothing was started. Try again." }}
+  {{ free_mode_notice }}
 </aside>
 {% endif %}
 
@@ -238,7 +238,7 @@
   </div>
   {% elif interview_rerun_error == 'free_mode_refused' %}
   <div class="mb-3 border border-amber-300 bg-amber-50 text-amber-900 rounded px-3 py-2 text-sm">
-    {{ free_mode_notice or "Nothing was started. Try again." }}
+    {{ free_mode_notice }}
   </div>
   {% endif %}
   <div class="flex items-center justify-between gap-4">
@@ -590,7 +590,7 @@ function flashcardViewer(cards) {
   <div class="px-4 py-2 bg-amber-50 border-b border-amber-200 text-sm text-amber-800">
     {% if study_materials_error == 'already_generating' %}This artifact is already being generated for this job. Please wait for it to finish.
     {% elif study_materials_error == 'spend_ceiling' %}Generation blocked — monthly spend ceiling reached.
-    {% elif study_materials_error == 'free_mode_refused' %}{{ free_mode_notice or "Nothing was started. Try again." }}
+    {% elif study_materials_error == 'free_mode_refused' %}{{ free_mode_notice }}
     {% elif study_materials_error == 'generation_failed' %}Generation failed. Check logs for details.
     {% elif study_materials_error == 'missing_artifacts' %}The briefing and interview-prep materials aren't ready yet — if interview prep is still generating, try again in a minute.
     {% else %}{{ study_materials_error }}{% endif %}
@@ -652,7 +652,7 @@ function flashcardViewer(cards) {
   <div class="px-4 py-2 bg-amber-50 border-b border-amber-200 text-sm text-amber-800">
     {% if podcast_error == 'already_generating' %}A podcast is already being generated for this job. Please wait for it to finish.
     {% elif podcast_error == 'spend_ceiling' %}Podcast generation blocked — monthly spend ceiling reached.
-    {% elif podcast_error == 'free_mode_refused' %}{{ free_mode_notice or "Nothing was started. Try again." }}
+    {% elif podcast_error == 'free_mode_refused' %}{{ free_mode_notice }}
     {% elif podcast_error == 'generation_failed' %}Podcast generation failed. Check logs for details.
     {% elif podcast_error == 'podcasts_unavailable' %}Podcasts aren't available right now.
     {% elif podcast_error == 'missing_artifacts' %}The briefing and interview-prep materials aren't ready yet — if interview prep is still generating, try again in a minute.

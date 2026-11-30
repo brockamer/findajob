@@ -405,7 +405,6 @@ BOARD_ROUTES = [
     ("/board/jobs/fp_scored/prep", "fp_scored", "scored"),
     ("/board/jobs/fp_scored/regenerate", "fp_scored", "scored"),
     ("/board/jobs/fp_briefing/continue-prep", "fp_briefing", "briefing_ready"),
-    ("/board/jobs/fp_applied/interview", "fp_applied", "applied"),
     ("/board/jobs/fp_wait/reactivate-and-prep", "fp_wait", "waitlisted"),
 ]
 
@@ -431,12 +430,85 @@ def test_board_launches_pass_once_the_pause_is_cleared(client, tmp_path, cfg, pa
 
 
 def test_board_d6_refusal_is_a_409_with_the_sentence(client, tmp_path, cfg, monkeypatch):
+    _free_on(cfg, roles=["job_scorer"])  # prep roles stay paid
+    _credit(monkeypatch, no_credit=True)
+    resp = client.post("/board/jobs/fp_scored/prep")
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "This step needs paid models. Add credit on OpenRouter to use it."
+    assert _stage(tmp_path, "fp_scored") == "scored"
+    assert _Popen.calls == []
+
+
+def test_interview_click_during_a_pause_records_the_stage_and_says_why(client, tmp_path, cfg):
+    sentence = _pause_everything(tmp_path, cfg)
+    resp = client.post("/board/jobs/fp_applied/interview")
+    assert resp.status_code == 200
+    assert _stage(tmp_path, "fp_applied") == "interview"  # the record is kept
+    assert _Popen.calls == []  # no interview prep ran
+    assert html_escape(f"Stage changed to Interviewing. {sentence}") in resp.text
+
+
+def test_interview_click_with_d6_records_the_stage_and_says_why(client, tmp_path, cfg, monkeypatch):
     _free_on(cfg)
     _credit(monkeypatch, no_credit=True)
     resp = client.post("/board/jobs/fp_applied/interview")
+    assert resp.status_code == 200
+    assert _stage(tmp_path, "fp_applied") == "interview"
+    assert _Popen.calls == []
+    assert html_escape(f"Stage changed to Interviewing. {D6_SENTENCE}") in resp.text
+
+
+def test_interview_reclick_during_a_pause_shows_the_sentence_alone(client, tmp_path, cfg):
+    sentence = _pause_everything(tmp_path, cfg)
+    resp = client.post("/board/jobs/fp_interview/interview")
+    assert resp.status_code == 200
+    assert _stage(tmp_path, "fp_interview") == "interview"
+    assert _Popen.calls == []
+    assert html_escape(sentence) in resp.text
+    assert "Stage changed to Interviewing" not in resp.text
+
+
+def test_interview_click_still_launches_when_nothing_refuses(client, tmp_path):
+    resp = client.post("/board/jobs/fp_applied/interview")
+    assert resp.status_code == 200
+    assert _stage(tmp_path, "fp_applied") == "interview"
+    assert len(_Popen.calls) == 1  # interview prep launched
+
+
+def test_free_mode_409_carries_the_toast_header(client, tmp_path, cfg):
+    _pause_everything(tmp_path, cfg)
+    for path in ("/board/jobs/fp_scored/prep", "/speculative/regenerate/1"):
+        resp = client.post(path)
+        assert resp.status_code == 409
+        assert resp.headers["X-Findajob-Toast-Detail"] == "1"
+
+
+def test_cron_free_mode_409_carries_the_toast_header(tmp_path, cfg, monkeypatch):
+    from findajob.web import cron_dispatch
+    from tests.conftest import init_test_db
+
+    (tmp_path / "logs").mkdir()
+    init_test_db(tmp_path / "pipeline.db")
+    db = sqlite3.connect(tmp_path / "pipeline.db")
+    monkeypatch.setattr(cron_dispatch, "is_currently_running", lambda slug, root: False)
+    _pause_everything(tmp_path, cfg)
+    with pytest.raises(HTTPException) as exc:
+        cron_dispatch.dispatch_cron("triage", db, tmp_path)
+    assert exc.value.headers == {"X-Findajob-Toast-Detail": "1"}
+
+
+def test_an_unrelated_409_carries_no_toast_header(client):
+    resp = client.post("/board/jobs/fp_scored/continue-prep")  # not at briefing_ready
     assert resp.status_code == 409
-    assert resp.json()["detail"] == "This step needs paid models. Add credit on OpenRouter to use it."
-    assert _stage(tmp_path, "fp_applied") == "applied"
+    assert "stage='briefing_ready'" in resp.json()["detail"]
+    assert "X-Findajob-Toast-Detail" not in resp.headers
+
+
+def test_the_toast_script_reads_the_same_header():
+    from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+    script = (Path(__file__).parent.parent / "src/findajob/web/static/htmx_errors.js").read_text()
+    assert TOAST_DETAIL_HEADER in script
 
 
 def test_board_d6_with_credit_passes(client, cfg, monkeypatch):
@@ -592,3 +664,23 @@ def test_materials_continue_prep_refusal_runs_before_the_resurface(client, tmp_p
     model_resolver.set_free_mode(False, config_dir=cfg)
     client.post("/materials/fp_scored_brief/continue-prep")
     assert _stage(tmp_path, "fp_scored_brief") != "scored"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "interview_rerun_error",
+        "podcast_error",
+        "study_materials_error",
+        "continue_prep_error",
+    ],
+)
+def test_a_lifted_refusal_shows_no_banner(client, query):
+    """The gate lifted between the redirect and the render: the page is as if no error was sent."""
+    plain = client.get("/materials/fp_interview")
+    lifted = client.get(f"/materials/fp_interview?{query}=free_mode_refused")
+    assert plain.status_code == lifted.status_code == 200
+    assert plain.text == lifted.text
+    index_plain = client.get("/materials/")
+    index_lifted = client.get("/materials/?regen_error=free_mode_refused")
+    assert index_plain.text == index_lifted.text

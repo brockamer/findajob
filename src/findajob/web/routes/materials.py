@@ -442,6 +442,13 @@ def _folder_free_mode_notice(request: Request) -> str:
     return ""
 
 
+def _folder_error(request: Request, param: str, notice: str) -> str:
+    """The folder page's ``?<param>=`` value. A free-mode refusal whose gate has lifted since the
+    redirect reads as no error, so the page shows no banner."""
+    value = request.query_params.get(param, "")
+    return "" if value == _FREE_REFUSED and not notice else value
+
+
 @router.get("/materials/", response_class=HTMLResponse)
 def materials_index(
     request: Request,
@@ -453,6 +460,7 @@ def materials_index(
         sections.append(_index_section(name, _fetch_section(db, where, order)))
     # The rejected list sorts by created_at, so its date column shows that.
     rejected = _index_section("Rejected", _fetch_section(db, _REJECTED_CLAUSE, "created_at DESC"), by_created=True)
+    regen_notice = _free_mode_notice(regen_error, ("prep",))
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
@@ -460,8 +468,8 @@ def materials_index(
         context={
             "sections": sections,
             "rejected": rejected,
-            "regen_error": regen_error,
-            "free_mode_notice": _free_mode_notice(regen_error, ("prep",)) if regen_error == _FREE_REFUSED else "",
+            "regen_error": "" if regen_error == _FREE_REFUSED and not regen_notice else regen_error,
+            "free_mode_notice": regen_notice,
         },
     )
 
@@ -607,6 +615,7 @@ def folder_view(
         else None
     )
 
+    free_mode_notice = _folder_free_mode_notice(request)
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
@@ -628,15 +637,15 @@ def folder_view(
             "reject_reasons": reject_reasons,
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,
-            "free_mode_notice": _folder_free_mode_notice(request),
-            "interview_rerun_error": request.query_params.get("interview_rerun_error", ""),
-            "continue_prep_error": request.query_params.get("continue_prep_error", ""),
+            "free_mode_notice": free_mode_notice,
+            "interview_rerun_error": _folder_error(request, "interview_rerun_error", free_mode_notice),
+            "continue_prep_error": _folder_error(request, "continue_prep_error", free_mode_notice),
             "flashcards_data": flashcards_data,
             "gemini_configured": gemini_configured,
             "podcast_formats": podcast_formats,
-            "podcast_error": request.query_params.get("podcast_error", ""),
+            "podcast_error": _folder_error(request, "podcast_error", free_mode_notice),
             "study_materials": study_materials,
-            "study_materials_error": request.query_params.get("study_materials_error", ""),
+            "study_materials_error": _folder_error(request, "study_materials_error", free_mode_notice),
             "learned": learned,
         },
     )

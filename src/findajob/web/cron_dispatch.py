@@ -26,6 +26,7 @@ from findajob.web.cron_registry import (
     CRON_TILES_BY_SLUG,
     is_currently_running,
 )
+from findajob.web.launch_refusal import free_mode_refusal
 
 # The launch kind (``free_mode.KIND_ROLES``) of each spend-gated cron that calls
 # models. A slug with no entry has nothing for free mode to refuse.
@@ -68,7 +69,7 @@ def dispatch_cron(
         free_kind = _FREE_MODE_KIND_BY_SLUG.get(slug)
         free_refusal = launch_refusal(free_kind) if free_kind is not None else None
         if free_refusal is not None:
-            raise HTTPException(status_code=409, detail=free_refusal)
+            raise free_mode_refusal(free_refusal)
 
     # Per T3 reviewer follow-up: CronTile has separate script_path + args (tuple).
     # No string-splitting needed.
