@@ -119,9 +119,9 @@ class TestNormalizeLlmOutput:
         assert result["interview_likelihood"] is None
 
 
-def test_build_feedback_block_excludes_synthetic(tmp_path, monkeypatch):
-    """The scorer's feedback block must not include rejection history from
-    synthetic jobs. Even if a synthetic-job rejection bypassed the write-time
+def test_feedback_clusters_exclude_synthetic(tmp_path):
+    """The rejection-history hint (built only by the #1331 eval since #1391) must
+    not include rejection history from synthetic jobs. Even if a synthetic-job rejection bypassed the write-time
     guard (data already in feedback_log from before the guard landed), the
     read-time filter excludes it."""
     import sqlite3
@@ -129,7 +129,6 @@ def test_build_feedback_block_excludes_synthetic(tmp_path, monkeypatch):
     from findajob import scoring
 
     db_path = tmp_path / "test_pipeline.db"
-    monkeypatch.setattr(scoring, "DB_PATH", str(db_path))
 
     conn = sqlite3.connect(str(db_path))
     conn.executescript("""
@@ -169,9 +168,8 @@ def test_build_feedback_block_excludes_synthetic(tmp_path, monkeypatch):
         ("real1", "Real X Eng", "RealCo", 7, "Fit Mismatch"),
     )
     conn.commit()
+    block = scoring.format_feedback_block(scoring._feedback_clusters(conn))
     conn.close()
-
-    block = scoring._build_feedback_block()
     assert "Real X Eng" in block
     assert "[SPEC]" not in block, "synthetic rejection title leaked into feedback block"
     # Should report "1x" (the real one), not "2x"
@@ -386,50 +384,6 @@ class TestFormatFeedbackBlock:
         assert titles[0][:40] in line
         assert titles[0][:41] not in line
         assert titles[6][:40] not in line
-
-    def test_build_feedback_block_equals_format_of_clusters(self, tmp_path, monkeypatch):
-        from tests.conftest import init_test_db
-
-        db = tmp_path / "pipeline.db"
-        init_test_db(db)
-        conn = sqlite3.connect(db)
-        for i, (title, company, reason) in enumerate(
-            [
-                ("Grant Writer", "Riverbend Clinic", "Skills Mismatch"),
-                ("Charge Nurse", "Northwind Analytics", "Not relevant"),
-            ]
-        ):
-            conn.execute(
-                "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, synthetic) "
-                "VALUES (?, ?, ?, ?, ?, 'greenhouse', 'rejected', 7, 0)",
-                (f"id{i}", f"fp{i}", f"http://x/{i}", title, company),
-            )
-            conn.execute(
-                "INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason) "
-                "VALUES (?, ?, ?, 7, ?)",
-                (f"id{i}", title, company, reason),
-            )
-        conn.commit()
-        conn.row_factory = sqlite3.Row
-        expected = scoring.format_feedback_block(scoring._feedback_clusters(conn))
-        conn.close()
-        assert expected != ""
-        monkeypatch.setattr(scoring, "DB_PATH", str(db))
-        assert scoring._build_feedback_block() == expected
-
-    def test_build_feedback_block_logs_unavailable(self, tmp_path, monkeypatch):
-        import findajob.audit
-
-        log = tmp_path / "pipeline.jsonl"
-        monkeypatch.setattr(findajob.audit, "LOG_PATH", str(log))
-        db = tmp_path / "empty.db"
-        sqlite3.connect(db).close()
-        monkeypatch.setattr(scoring, "DB_PATH", str(db))
-        assert scoring._build_feedback_block() == ""
-        events = [json.loads(line) for line in log.read_text().splitlines()]
-        matching = [e for e in events if e.get("event") == "feedback_block_unavailable"]
-        assert len(matching) == 1
-        assert "error" in matching[0]
 
 
 def _enriched_job_conn(tmp_path):

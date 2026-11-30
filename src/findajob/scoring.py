@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from findajob.audit import log_event
 from findajob.classification import jd_is_usable
 from findajob.cost_tracking import billed_error_model
-from findajob.db import connect
 from findajob.llm.openrouter import CompletionResult, OpenRouterError, complete
 from findajob.llm_parsing import extract_json_payload, validate_llm_json
 from findajob.location_gate import target_lines
@@ -20,6 +19,7 @@ from findajob.paths import BASE
 from findajob.scorer_prefilter import _hard_reject_match, prefilter_score
 from findajob.tiers import resolve_tier
 
+# Not read here since #1391; the eval's scratch-base guard (evals.learning_loop) checks it.
 DB_PATH: str = f"{BASE}/data/pipeline.db"
 SCHEMA_PATH: str = f"{BASE}/config/scoring_schema.json"
 
@@ -127,22 +127,6 @@ def format_feedback_block(clusters: dict[str, list[str]]) -> str:
     return "\n".join(lines)
 
 
-def _build_feedback_block() -> str:
-    """Query feedback_log and return a compact rejection-history block for the scorer prompt.
-    Returns empty string if no feedback exists or the read fails (logged as
-    ``feedback_block_unavailable``)."""
-    try:
-        conn = connect(DB_PATH, timeout=30)
-        conn.row_factory = sqlite3.Row
-        clusters = _feedback_clusters(conn)
-        conn.close()
-    except Exception as e:
-        log_event("feedback_block_unavailable", error=f"{type(e).__name__}: {e}")
-        return ""
-
-    return format_feedback_block(clusters)
-
-
 def _manual_review(reason: str, ai_notes: str) -> dict[str, object]:
     """Build a manual_review score dict with the standard skeleton."""
     return {
@@ -174,8 +158,8 @@ def score_job(
         location: Location string.
         jd_text: Job description text.
         candidate_profile: Contents of profile.md for the LLM prompt.
-        feedback_block: Pre-built feedback history string (from _build_feedback_block,
-            which wraps format_feedback_block).
+        feedback_block: A rejection-history block for the prompt. No live caller sends one
+            (#1391); the #1331 eval passes ``format_feedback_block`` output to measure it.
 
     Returns:
         Tuple of ``(score_dict, latency_ms, completion_result)``.

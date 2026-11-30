@@ -6,7 +6,7 @@ findajob learns from the jobs you turn down and from what happened with the ones
 
 ## The short answer
 
-Today's hint scored fewer of the made-up jobs right than no history did. The learning trial scored more jobs right than no history did, and more than lowering the same number of jobs at random would have. The learning trial scored more jobs right than today's hint. The learning trial did not push any of the candidate's own target-title jobs below 7. 1 of the 1,256 jobs got no score from the AI in at least one run and are left out of every comparison.
+The old hint scored fewer of the made-up jobs right than no history did. The learning trial scored more jobs right than no history did, and more than lowering the same number of jobs at random would have. The learning trial scored more jobs right than the old hint. The learning trial did not push any of the candidate's own target-title jobs below 7. 1 of the 1,256 jobs got no score from the AI in at least one run and are left out of every comparison.
 
 These results come from made-up data. They switch nothing on: whether the learning trial should ever change real scores is the operator's decision.
 
@@ -17,9 +17,9 @@ findajob scored the same made-up jobs in four ways.
 | Way | What findajob knew |
 |---|---|
 | No history | Nothing about past choices. |
-| Today's hint | The list of turned-down jobs that findajob gives the AI today. |
+| The old hint | The list of turned-down jobs that findajob gave the AI until 2026-11-30, when it was dropped (#1391). |
 | The learning trial | The no-history scores, then lowered by code that compares each job with similar past jobs. findajob runs this alongside its real scores today without changing any of them. |
-| Hint plus trial | Today's hint's scores, lowered by the same code. |
+| Hint plus trial | The old hint's scores, lowered by the same code. |
 
 Hint plus trial counts the history twice: once in the hint the AI read, and again in the code. Its numbers are shown because they help decide whether the hint should stay if the trial is ever switched on, but they are not a fair comparison with the other three ways.
 
@@ -32,7 +32,7 @@ Each made-up job has a label written in advance: a good fit for the made-up cand
 | Way | Jobs scored right | Poor fits shown (7 or more) | Good fits hidden (6 or less) |
 |---|---|---|---|
 | No history | 1,118 of 1,255 (89%) | 58 | 79 |
-| Today's hint | 1,027 of 1,255 (82%) | 52 | 176 |
+| The old hint | 1,027 of 1,255 (82%) | 52 | 176 |
 | The learning trial | 1,157 of 1,255 (92%) | 16 | 82 |
 | Hint plus trial | 1,063 of 1,255 (85%) | 2 | 190 |
 
@@ -40,10 +40,10 @@ Each made-up job has a label written in advance: a good fit for the made-up cand
 
 | Comparison | Jobs that changed sides | Net change in jobs scored right | Verdict |
 |---|---|---|---|
-| Today's hint against no history | 105 | -91 | Worse |
+| The old hint against no history | 105 | -91 | Worse |
 | The learning trial against no history | 45 | +39 | Better |
-| The learning trial against today's hint | 138 | +130 | Better |
-| Hint plus trial against today's hint | 64 | +36 | No clear difference |
+| The learning trial against the old hint | 138 | +130 | Better |
+| Hint plus trial against the old hint | 64 | +36 | No clear difference |
 | No history, scored a second time, against the first time | 26 | +0 | No clear difference |
 
 - The same jobs go through every way, so each comparison looks only at the jobs that land on different sides of 7.
@@ -60,7 +60,7 @@ The made-up candidate's profile names the jobs they are looking for. The made-up
 | Way | Target-title jobs scored 6 or less | Of those, 7 or more before this way | Scored lower (by any amount) |
 |---|---|---|---|
 | No history | 0 of 96 | — | — |
-| Today's hint | 2 of 96 | 2 | 55 |
+| The old hint | 2 of 96 | 2 | 55 |
 | The learning trial | 0 of 96 | 0 | 0 |
 | Hint plus trial | 2 of 96 | 0 | 0 |
 
@@ -71,7 +71,7 @@ Each made-up job was also given a made-up outcome, drawn from its label before a
 | Way | 6 or lower | 7 | 8 | 9–10 | Answer |
 |---|---|---|---|---|---|
 | No history | 764 jobs, 7% interviews | 56 jobs, 30% interviews | 295 jobs, 22% interviews | 140 jobs, 26% interviews | Higher scores led to more interviews. |
-| Today's hint | 867 jobs, 9% interviews | 162 jobs, 25% interviews | 202 jobs, 25% interviews | 24 jobs, 21% interviews | Higher scores led to more interviews. |
+| The old hint | 867 jobs, 9% interviews | 162 jobs, 25% interviews | 202 jobs, 25% interviews | 24 jobs, 21% interviews | Higher scores led to more interviews. |
 | The learning trial | 809 jobs, 7% interviews | 95 jobs, 29% interviews | 230 jobs, 22% interviews | 121 jobs, 30% interviews | Higher scores led to more interviews. |
 | Hint plus trial | 931 jobs, 9% interviews | 140 jobs, 31% interviews | 161 jobs, 26% interviews | 23 jobs, 22% interviews | Higher scores led to more interviews. |
 
@@ -82,7 +82,7 @@ Each made-up job was also given a made-up outcome, drawn from its label before a
 - Some poor fits look right on paper and are only shown up by the history, for example a kind of job the candidate keeps turning down. How large any difference is depends on how many such jobs the set holds, so the numbers say whether each way can use a pattern that is there, not how often real searches have one.
 - Some good fits sit next to jobs the history turned down once or twice. If a way pushes one of them below 7, this page counts it as a good fit hidden.
 - The history was written so that the learning trial's rules pick up most of those patterns. The run measures what that is worth next to what the AI does with the same history.
-- Today's hint shows the AI up to six turned-down titles for each reason, sorted alphabetically, so the AI saw only part of the history. The exact text is in `evals/learning_loop/hint_block.txt`.
+- The old hint showed the AI up to six turned-down titles for each reason, sorted alphabetically, so the AI saw only part of the history. The exact text is in `evals/learning_loop/hint_block.txt`.
 - All names, employers, places and postings are invented. The files are in `evals/learning_loop/`.
 
 ## Versions
@@ -90,6 +90,7 @@ Each made-up job was also given a made-up outcome, drawn from its label before a
 - Date of this run: 2026-11-30
 - Scorer model: openrouter:deepseek/deepseek-v3.2, as reported by the AI provider for each call
 - Scorer instructions: `config/roles/job_scorer.md`, SHA-256 `cc060e29a4d62957f73d4c4ed504b1d412081a41fa48da413b67a653410e24af`
+- A later change to the scorer's model or instructions shows on this page only after the next run.
 - Learning trial: version `outcome-v1`, settings: company_mild_c 0.75, company_strong_c 1.5, date_by_outcome True, floor_score 2, half_life_days 180.0, high_base 9, high_floor 7, k 4.0, max_neighbors 5, max_total_drop 2, mild_n 2, mild_r 1.2, mild_share 0.75, strong_n 3, strong_r 2.5, strong_share 0.85, theta 0.6, w_interview 2.0, w_interview_rejected 1.5, w_offer 3.0
 - Made-up data: 1,755 titles in all; data SHA-256 `5322595900bc0178d898610d2a6dc7736a073285b84aa752488f5b159c55b5a6`
 - findajob version: 0.39.0

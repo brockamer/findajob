@@ -286,7 +286,7 @@ A filter row sits under each column header: substring inputs for Title, Company,
 |---|---|
 | **Interviewing** | Got a reply, scheduled something. Row turns purple. findajob also generates interview-prep materials in your folder for that job. |
 | **Offer** | Got the offer. Row turns gold. |
-| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`). The reason you record there doesn't feed the scorer the way your own rejections do, so it doesn't teach it to score similar jobs lower. |
+| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`). The reason you record there doesn't count the way your own rejections do: it never feeds filter proposals or counts as a turned-down job. |
 | **Withdrew** | You pulled out. |
 
 ### Row color coding (silent = likely ghosted)
@@ -341,7 +341,7 @@ Jobs you withdrew from but might revisit if your other opportunities fall throug
 
 **Actions:**
 - **Promote** — restores the job to its prior stage (usually Applied or Interviewing). The row leaves the Fallback tab.
-- **Reject** — rejects the job normally (reasons feed the scorer).
+- **Reject** — rejects the job normally (the reason is recorded for filter proposals and the learning trial).
 
 **Fallback is not rejection.** Your fallback jobs never feed back into the scorer's training.
 
@@ -400,7 +400,7 @@ Three ways to get here:
 
 Each folder renders its Markdown files inline and offers `.docx` downloads. The JD is linked back to the original posting URL. All served locally.
 
-**Briefing gate:** a job waiting at Briefing ready (Phase A done) shows a banner at the top of its folder with two choices. **Continue prep** runs Phase B. **Reject…** asks for a reason, then removes the job the same way the Dashboard reject does, so the scorer still learns from it. A job the decision window returned to the Dashboard with its briefing kept shows the same banner.
+**Briefing gate:** a job waiting at Briefing ready (Phase A done) shows a banner at the top of its folder with two choices. **Continue prep** runs Phase B. **Reject…** asks for a reason, then removes the job the same way the Dashboard reject does, so it still counts as a job you turned down. A job the decision window returned to the Dashboard with its briefing kept shows the same banner.
 
 **Similar to jobs you turned down:** under a job's header, a line such as "Similar to 3 jobs you turned down." can appear. It means findajob found this job resembles jobs you rejected, or comes from a company you rejected. Click **Why?** to see up to three of them, by title and company; the list names only jobs you turned down. Interviews and offers count the other way:
 
@@ -443,4 +443,4 @@ When you want to reach out to a company that isn't currently posting a matching 
 - If research fails (AI error, rate limit), the status page shows the error with **Retry** and **Trash** buttons. Retry skips the briefing call if it already succeeded; only the cheaper synthesis step re-runs.
 - If the process stops unexpectedly (server restart), the watchdog surfaces a retry option within 10 minutes instead of leaving the status page polling forever.
 
-**Speculative rejections don't affect your scorer:** rejecting a `[SPEC]` row never feeds the scorer's training history, so synthesizer guesses can't distort your future recommendations.
+**Speculative rejections don't affect your scorer:** rejecting a `[SPEC]` row never feeds filter proposals or the learning trial, so synthesizer guesses can't distort your future recommendations.

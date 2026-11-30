@@ -84,7 +84,7 @@ class _Harness:
         monkeypatch.setattr(orchestrator, "log_event", self._log)
         self.null_retry_calls = 0
 
-        def fake_null_retry(conn, profile, feedback):
+        def fake_null_retry(conn, profile):
             self.null_retry_calls += 1
             return 0
 

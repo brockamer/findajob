@@ -105,10 +105,10 @@ def _many(n_families: int, *, flips: int = 0, **kw) -> list[dict]:
 
 def test_sentence_sets_are_the_agreed_text() -> None:
     assert report.HINT == {
-        "better": "Today's hint scored more of the made-up jobs right than no history did.",
-        "worse": "Today's hint scored fewer of the made-up jobs right than no history did.",
-        "no_clear_difference": "Today's hint made no clear difference compared with no history.",
-        "not_enough": "Today's hint changed too few jobs to say whether it helps.",
+        "better": "The old hint scored more of the made-up jobs right than no history did.",
+        "worse": "The old hint scored fewer of the made-up jobs right than no history did.",
+        "no_clear_difference": "The old hint made no clear difference compared with no history.",
+        "not_enough": "The old hint changed too few jobs to say whether it helps.",
     }
     assert report.TRIAL_VS_NONE == {
         "better": "The learning trial scored more jobs right than no history did, and more than lowering the same "
@@ -120,11 +120,11 @@ def test_sentence_sets_are_the_agreed_text() -> None:
         "not_enough": "The learning trial changed too few jobs to say whether it helps.",
     }
     assert report.TRIAL_VS_HINT == {
-        "better": "The learning trial scored more jobs right than today's hint.",
-        "worse": "Today's hint scored more jobs right than the learning trial.",
-        "no_clear_difference": "Compared with today's hint, the learning trial made no clear difference.",
-        "not_beyond_random": "Against today's hint, the learning trial did no better than lowering jobs at random.",
-        "not_enough": "Too few jobs differ between the learning trial and today's hint to compare them.",
+        "better": "The learning trial scored more jobs right than the old hint.",
+        "worse": "The old hint scored more jobs right than the learning trial.",
+        "no_clear_difference": "Compared with the old hint, the learning trial made no clear difference.",
+        "not_beyond_random": "Against the old hint, the learning trial did no better than lowering jobs at random.",
+        "not_enough": "Too few jobs differ between the learning trial and the old hint to compare them.",
     }
     assert report.TARGET_NONE == "The learning trial did not push any of the candidate's own target-title jobs below 7."
     assert report.TARGET_SOME == "The learning trial pushed {n} of the candidate's {total} target-title jobs below 7."
@@ -156,10 +156,10 @@ def test_sentence_sets_are_the_agreed_text() -> None:
         "The sample-size check assumed that no more than 1 job in 10 changes sides."
     )
     assert report.COMPARISON_LABELS == {
-        ("arm2", "arm1"): "Today's hint against no history",
+        ("arm2", "arm1"): "The old hint against no history",
         ("arm3", "arm1"): "The learning trial against no history",
-        ("arm3", "arm2"): "The learning trial against today's hint",
-        ("derived", "arm2"): "Hint plus trial against today's hint",
+        ("arm3", "arm2"): "The learning trial against the old hint",
+        ("derived", "arm2"): "Hint plus trial against the old hint",
         ("arm1_repeat", "arm1"): "No history, scored a second time, against the first time",
     }
     assert report.VERDICT_WORDS == {
@@ -177,7 +177,7 @@ def test_sentence_sets_are_the_agreed_text() -> None:
     }
     assert report.WAYS == {
         "arm1": "No history",
-        "arm2": "Today's hint",
+        "arm2": "The old hint",
         "arm3": "The learning trial",
         "derived": "Hint plus trial",
     }
@@ -196,10 +196,11 @@ FIXED_PARAGRAPHS = [
     "real scores is the operator's decision.",
     "findajob scored the same made-up jobs in four ways.",
     "| Way | What findajob knew |\n|---|---|\n| No history | Nothing about past choices. |\n"
-    "| Today's hint | The list of turned-down jobs that findajob gives the AI today. |\n"
+    "| The old hint | The list of turned-down jobs that findajob gave the AI until 2026-11-30, when it was dropped "
+    "(#1391). |\n"
     "| The learning trial | The no-history scores, then lowered by code that compares each job with similar past "
     "jobs. findajob runs this alongside its real scores today without changing any of them. |\n"
-    "| Hint plus trial | Today's hint's scores, lowered by the same code. |",
+    "| Hint plus trial | The old hint's scores, lowered by the same code. |",
     "Hint plus trial counts the history twice: once in the hint the AI read, and again in the code. Its numbers are "
     "shown because they help decide whether the hint should stay if the trial is ever switched on, but they are not "
     "a fair comparison with the other three ways.",
@@ -242,12 +243,13 @@ FIXED_PARAGRAPHS = [
     "this page counts it as a good fit hidden.",
     "- The history was written so that the learning trial's rules pick up most of those patterns. The run measures "
     "what that is worth next to what the AI does with the same history.",
-    "- Today's hint shows the AI up to six turned-down titles for each reason, sorted alphabetically, so the AI saw "
+    "- The old hint showed the AI up to six turned-down titles for each reason, sorted alphabetically, so the AI saw "
     "only part of the history. The exact text is in `evals/learning_loop/hint_block.txt`.",
     "- All names, employers, places and postings are invented. The files are in `evals/learning_loop/`.",
     "- Date of this run: 2026-11-30",
     "- Scorer model: openrouter:vendor/model, as reported by the AI provider for each call",
     f"- Scorer instructions: `config/roles/job_scorer.md`, SHA-256 `{'a' * 64}`",
+    "- A later change to the scorer's model or instructions shows on this page only after the next run.",
     "- Learning trial: version `outcome-v1`, settings: k 4.0, theta 0.6",
     f"- Made-up data: 1,755 titles in all; data SHA-256 `{'c' * 64}`",
     "- findajob version: 9.9.9",
@@ -468,7 +470,7 @@ def test_arm_summary_counts() -> None:
     assert (arm2.right, arm2.poor_shown, arm2.good_hidden) == (7, 0, 1)
     page = _page(_results(jobs))
     assert "| No history | 1 of 8 (13%) | 3 | 4 |" in page  # 12.5% rounds half up
-    assert "| Today's hint | 7 of 8 (88%) | 0 | 1 |" in page
+    assert "| The old hint | 7 of 8 (88%) | 0 | 1 |" in page
 
 
 def test_percent_rounds_half_up() -> None:
@@ -492,7 +494,7 @@ def test_target_table_counts_pushed_against_the_base_arm() -> None:
     page = _page(_results(jobs))
     assert "| No history | 1 of 3 | — | — |" in page
     assert "| The learning trial | 2 of 3 | 1 | 1 |" in page
-    assert "| Today's hint | 1 of 3 | 0 | 1 |" in page
+    assert "| The old hint | 1 of 3 | 0 | 1 |" in page
 
 
 def test_target_table_counts_jobs_lowered_by_any_amount() -> None:
@@ -615,7 +617,7 @@ def test_changed_sides_and_net_change() -> None:
     assert (c.changed, c.net) == (3, 1)
     page = _page(_results(jobs))
     assert "| The learning trial against no history | 3 | +1 | Too few differences to say |" in page
-    assert "| Today's hint against no history | 0 | +0 | Too few differences to say |" in page
+    assert "| The old hint against no history | 0 | +0 | Too few differences to say |" in page
 
 
 def test_noise_row_only_with_a_repeat() -> None:

@@ -25,15 +25,13 @@ from findajob.db import connect
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
 from findajob.paths import BASE, load_env
-from findajob.scoring import _build_feedback_block, score_job, write_score
+from findajob.scoring import score_job, write_score
 from findajob.scoring_loop import no_operator_stage_clause
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
 
 load_env()
-
-_FEEDBACK_BLOCK = _build_feedback_block()
 
 
 def main():
@@ -140,9 +138,7 @@ def main():
         print(f"[{i}/{total}] {title} @ {company}", flush=True)
 
         try:
-            scored, latency_ms, completion = score_job(
-                title, company, location, jd_text, candidate_profile, _FEEDBACK_BLOCK
-            )
+            scored, latency_ms, completion = score_job(title, company, location, jd_text, candidate_profile)
         except FreeModelsPaused as e:
             # Not a failure (#1355): the job keeps its stage and score. A busy
             # model skips this job; any other pause ends the run with exit code 0.
@@ -171,7 +167,7 @@ def main():
         # hit (prefilter reject, pre-response scorer error) logs an explicit
         # zero rather than a heuristic estimate (#1145) — log_call requires a
         # real value and can never fall back silently.
-        scoring_input = (jd_text or "") + candidate_profile + (_FEEDBACK_BLOCK or "")
+        scoring_input = (jd_text or "") + candidate_profile
         scoring_output = str(scored)
         log_call(
             conn,

@@ -82,6 +82,9 @@ def test_gate_panel_renders_at_briefing_ready(folder_client):
     assert resp.status_code == 200
     assert "Briefing ready" in resp.text
     assert "decide before continuing prep" in resp.text
+    # The scorer no longer reads rejection history (#1391), so the banner promises no scorer learning.
+    assert "so findajob learns what you don't want" in resp.text
+    assert "scorer learns" not in resp.text
 
 
 def test_gate_panel_absent_for_materials_drafted(folder_client):
