@@ -132,23 +132,32 @@ def _read_active_sources(
     return list(_DEFAULT_ACTIVE_SOURCES)
 
 
-def iter_configured_adapters() -> Iterator[JobSourceAdapter]:
-    """Yield adapter instances active for this stack and properly configured.
+def log_unknown_sources() -> None:
+    """Log one `adapter_unknown` event per active name that no registered adapter has.
 
-    A name in the active list that matches no registered adapter is skipped and
-    logged once as `adapter_unknown` (`retired` says whether it is a retired
-    source or just unknown). Nothing raises.
+    `retired` says whether the name is a retired source (in `RETIRED_ADAPTERS`)
+    or just unknown, such as a typo. Triage calls this once per run, before its
+    fetch retries, so a skipped name gives one line however often the fetch is
+    retried or the file repeats the name. Nothing raises.
     """
-    active_names = _read_active_sources()
     registered_names = {cls.name for cls in REGISTERED_ADAPTERS}
     retired_names = {cls.name for cls in RETIRED_ADAPTERS}
-    # One event per unknown name per call, however often the file repeats it.
-    for name in dict.fromkeys(active_names):
+    for name in dict.fromkeys(_read_active_sources()):
         if name in registered_names:
             continue
         retired = name in retired_names
         reason = "findajob no longer supports this source." if retired else "findajob has no source with this name."
         log_event("adapter_unknown", adapter=name, retired=retired, message=f"Skipped {name}: {reason}")
+
+
+def iter_configured_adapters() -> Iterator[JobSourceAdapter]:
+    """Yield adapter instances active for this stack and properly configured.
+
+    A name in the active list that matches no registered adapter is skipped
+    without a log line; `log_unknown_sources()` reports those names, once per
+    triage run.
+    """
+    active_names = _read_active_sources()
     for cls in REGISTERED_ADAPTERS:
         if cls.name not in active_names:
             continue

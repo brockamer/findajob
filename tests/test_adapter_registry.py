@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from findajob import audit
-from findajob.fetchers.adapters import iter_configured_adapters
+from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources
 from findajob.fetchers.adapters.jsearch import JSearchAdapter
 from findajob.fetchers.adapters.registry import (
     _DEFAULT_ACTIVE_SOURCES,
@@ -46,6 +46,8 @@ def test_retired_name_is_logged_once_and_skipped(tmp_path: Path, monkeypatch: py
     active.write_text("jobs-api14\njsearch\n")
     with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
         names = [a.name for a in iter_configured_adapters()]
+        assert _unknown_events(log) == []  # iterating alone logs nothing
+        log_unknown_sources()
     assert names == ["jobs-api14"]
     events = _unknown_events(log)
     assert len(events) == 1
@@ -62,6 +64,8 @@ def test_unknown_name_is_logged_as_not_retired(tmp_path: Path, monkeypatch: pyte
     active.write_text("jobs-api14\njobs-apl4\n")
     with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
         names = [a.name for a in iter_configured_adapters()]
+        assert _unknown_events(log) == []  # iterating alone logs nothing
+        log_unknown_sources()
     assert names == ["jobs-api14"]
     events = _unknown_events(log)
     assert len(events) == 1
@@ -77,6 +81,7 @@ def test_duplicated_unknown_name_is_logged_once(tmp_path: Path, monkeypatch: pyt
     active.write_text("jsearch\njsearch\nnope\nnope\n")
     with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
         assert list(iter_configured_adapters()) == []
+        log_unknown_sources()
     events = _unknown_events(log)
     assert sorted(e["adapter"] for e in events) == ["jsearch", "nope"]
 

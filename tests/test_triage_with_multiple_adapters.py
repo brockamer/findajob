@@ -65,6 +65,7 @@ def test_triage_skips_retired_source_in_active_sources(tmp_path, monkeypatch: py
 
     with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
         names = [a.name for a in orchestrator.iter_configured_adapters()]
+        orchestrator.log_unknown_sources()
 
     assert names == ["jobs-api14"]
     rows = [json.loads(line) for line in log.read_text().splitlines()]
