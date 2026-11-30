@@ -1,0 +1,18 @@
+{#
+  A document opened from the job page (#1400). Shown when a file is opened
+  with next=job; the folder view keeps its own page.
+  Context: label, title, company, back_url, and body_html (markdown) or body_text (plain text).
+#}
+{% extends "ui/base.html" %}
+{% from "ui/_components.html" import button %}
+{% block title %}{{ label }} - findajob{% endblock %}
+{% block content %}
+<p>{{ button("Back to the job", "ghost", href=back_url) }}</p>
+<h1>{{ label }}</h1>
+<p class="muted">{{ title }} at {{ company }}</p>
+{% if body_html is defined and body_html %}
+<div class="card pad doc-body">{{ body_html | safe }}</div>
+{% else %}
+<div class="card pad"><pre class="doc-text">{{ body_text }}</pre></div>
+{% endif %}
+{% endblock %}

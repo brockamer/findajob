@@ -1377,6 +1377,7 @@ def file_serve(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     raw: int = 0,
+    next: str = "",
 ):
     root: Path = request.app.state.companies_root
     folder = _resolve_folder_with_speculative_fallback(fingerprint, db, root)
@@ -1396,6 +1397,28 @@ def file_serve(
     # round-trip via the rendered prose view).
     if raw and ext in (".md", ".txt"):
         return PlainTextResponse(content=candidate.read_text(encoding="utf-8", errors="replace"))
+    if wants_job_page(next) and ext in (".md", ".txt"):
+        # Opened from the job page (#1400): a plain read view with a way back.
+        # Imported here: job_documents is shared with the job page, and a
+        # top-level import would make materials and that module cycle.
+        from findajob.web.job_documents import document_label
+
+        text = candidate.read_text(encoding="utf-8", errors="replace")
+        job = db.execute("SELECT title, company, synthetic FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+        title = (job["title"] or "") if job else ""
+        if job and job["synthetic"]:
+            title = title.removeprefix("[SPEC] ")
+        context: dict[str, Any] = {
+            "label": document_label(candidate.name),
+            "title": title,
+            "company": (job["company"] or "") if job else "",
+            "back_url": job_page_url(fingerprint),
+        }
+        if ext == ".md":
+            context["body_html"] = render_markdown(text)
+        else:
+            context["body_text"] = text
+        return request.app.state.templates.TemplateResponse(request=request, name="jobs/read.html", context=context)
     if ext == ".md":
         body = candidate.read_text(encoding="utf-8", errors="replace")
         templates = request.app.state.templates
@@ -1421,6 +1444,7 @@ def edit_save(
     filename: str,
     request: Request,
     content: str = Form(...),
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     """Save an edited markdown file and refresh the .docx sibling (#210).
@@ -1507,6 +1531,22 @@ def edit_save(
         except OSError as exc:
             # Catch-all for other subprocess infra failures (permission denied, etc).
             pandoc_error = f"pandoc invocation failed: {exc.strerror or type(exc).__name__}"
+
+    if wants_job_page(next):
+        # Opened from the job page (#1400): one plain sentence, no filename,
+        # clock or tool name.
+        if pandoc_error:
+            outcome, message = (
+                "error",
+                "Saved. The Word copy could not be updated, so save again to try once more.",
+            )
+        else:
+            outcome, message = "success", "Saved."
+        return request.app.state.templates.TemplateResponse(
+            request=request,
+            name="jobs/_save_result.html",
+            context={"outcome": outcome, "message": message},
+        )
 
     saved_at = datetime.now(UTC).strftime("%H:%M UTC")
     if pandoc_error:

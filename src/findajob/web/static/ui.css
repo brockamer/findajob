@@ -638,3 +638,71 @@ button.chip:hover {
     bottom: 12px;
   }
 }
+
+/* --- job page --- */
+.doc-body {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.doc-body h1,
+.doc-body h2,
+.doc-body h3 {
+  margin: 1.2em 0 0.4em;
+}
+.doc-body p,
+.doc-body ul,
+.doc-body ol,
+.doc-body pre,
+.doc-body blockquote,
+.doc-body table {
+  margin: 0 0 0.9em;
+}
+.doc-body ul,
+.doc-body ol {
+  padding-left: 1.4em;
+}
+.doc-body a {
+  color: var(--accent);
+}
+.doc-body blockquote {
+  border-left: 3px solid var(--line-strong);
+  padding-left: 12px;
+  color: var(--ink-2);
+}
+.doc-body code,
+.doc-body pre {
+  font-family: var(--mono);
+  font-size: 13px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.doc-body code {
+  padding: 1px 4px;
+}
+.doc-body pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.doc-body table {
+  border-collapse: collapse;
+}
+.doc-body th,
+.doc-body td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+}
+.doc-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-family: var(--font);
+  line-height: 1.6;
+}
+.save-ok {
+  font-size: 13px;
+  color: var(--good);
+}
+.save-err {
+  font-size: 13px;
+  color: var(--bad);
+}
