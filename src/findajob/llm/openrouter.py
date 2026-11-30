@@ -185,6 +185,24 @@ class LLMSpendCeilingExceeded(Exception):
         self.current_sum_usd = current_sum_usd
 
 
+class FreeModelsPaused(Exception):
+    """Raised when free-mode work must stop without failing (#1355).
+
+    NOT a subclass of :class:`OpenRouterError` (same reasoning as
+    :class:`LLMSpendCeilingExceeded`): a caller that swallows normal LLM errors
+    must not swallow this. ``reason`` is one of ``"daily_cap"``,
+    ``"model_unavailable"``, ``"busy"`` or ``"no_credit"``. ``resume_at`` is an
+    aware datetime, set for ``"daily_cap"``. The user-facing sentence for each
+    reason is :func:`findajob.llm.free_mode.message_for`.
+    """
+
+    def __init__(self, *, reason: str, role: str, resume_at: datetime | None = None) -> None:
+        super().__init__(f"Free models paused ({reason}) for role {role}")
+        self.reason = reason
+        self.role = role
+        self.resume_at = resume_at
+
+
 def complete(
     role: str,
     prompt: str,
