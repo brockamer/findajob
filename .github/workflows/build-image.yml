@@ -111,9 +111,11 @@ jobs:
       # `:latest` follows the newest release, never main (#1378). It moves only
       # for a plain vX.Y.Z that is the highest release; a pre-release or an
       # older-series patch leaves it where it is. The decision runs after the
-      # long multi-arch build, so a higher tag pushed meanwhile wins, and the
-      # move copies the pushed image by digest. The tag list comes from the
-      # remote, so a shallow checkout does not matter.
+      # long multi-arch build, so a higher tag pushed meanwhile wins. The move
+      # copies the pushed `:vX.Y.Z` index by tag (no rebuild; both architectures
+      # follow); this run's concurrency group keeps that tag from changing in
+      # between. The tag list comes from the remote, so a shallow checkout does
+      # not matter.
       - name: Move :latest
         if: steps.tags.outputs.version != '' && env.IS_FORK_PR != 'true'
         env:
@@ -130,4 +132,5 @@ jobs:
           echo ":latest decision: ${DECISION}"
           if [[ "${DECISION}" == yes:* ]]; then
             docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${VERSION}"
+            docker buildx imagetools inspect "${IMAGE}:latest"
           fi
