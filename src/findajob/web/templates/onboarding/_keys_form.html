@@ -16,6 +16,26 @@ Two render branches:
 <section class="bg-white border-2 border-blue-300 rounded p-4 space-y-3">
   <h2 class="font-semibold text-blue-900">Step 1 — API keys</h2>
 
+  {% if connect_message %}
+  {# Outcome of a Connect OpenRouter sign-in. Fixed sentences chosen by routes/onboarding.py;
+     success reaches here only with a saved key (summary branch), a refusal in either branch. #}
+  {% if not connect_failed %}
+  <div class="border border-emerald-300 bg-emerald-50 text-emerald-900 px-4 py-3 rounded text-sm" role="status">
+    <p class="font-medium">{{ connect_message }}</p>
+    {% if connect_no_credit %}
+    <p class="mt-1">
+      Your OpenRouter account has no credit yet, so add credit there or turn on free models to try findajob first.
+      <a class="underline" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener">Add credit on OpenRouter</a>
+    </p>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="border border-red-300 bg-red-50 text-red-900 px-4 py-3 rounded text-sm" role="alert">
+    <p>{{ connect_message }}</p>
+  </div>
+  {% endif %}
+  {% endif %}
+
   {% if keys_collected %}
   <div class="space-y-2 text-sm">
     <p class="text-slate-700">
@@ -45,6 +65,10 @@ Two render branches:
     <p class="mt-1">{{ keys_error|urlize(target="_blank", rel="noopener") }}</p>
   </div>
   {% endif %}
+
+  {% include "onboarding/_connect_openrouter.html" %}
+
+  <h3 class="text-sm font-semibold text-slate-800 pt-2">Or paste a key you already have</h3>
 
   <p class="text-sm text-slate-700">
     Provide your own API keys so your findajob runs on your accounts, not someone
