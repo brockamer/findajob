@@ -458,9 +458,10 @@ technical jargon (no "X-RapidAPI-Key", no "subscription endpoint").
 #### Capture and emit
 
 - If the candidate confirms → emit `<<<FILE: rapidapi_feed.txt>>>` with
-  `jobs-api14` on a single line. If the candidate asks for another
-  RapidAPI feed by its registry name (for example `jobs-api14-indeed`),
-  emit that name instead. Do not list other options yourself.
+  `jobs-api14` on a single line. Always emit `jobs-api14`, even if the
+  candidate asks for a different feed: tell them they can add or switch
+  feeds later at `/settings/active-sources/`. If they ask for JSearch,
+  say it is no longer available and offer jobs-api14.
 - If the candidate says "skip" or otherwise declines → do **not** emit
   `rapidapi_feed.txt`. The 3g selection effectively collapses from
   `a, ...` to whatever else they picked. The pipeline will run without
@@ -818,7 +819,7 @@ Group 2 — **Targeting** (emit applicable files back-to-back, then pause):
 7. `business_sector_employers_reference.md` — always emitted
 8. `jsearch_queries.txt` — **conditional**, emit only if 3g selection includes `a` (paid service) OR `c` (Gmail alerts). Skip if user picked only `b` or "none".
 9. `target_locations.txt` — always emitted. Content derived from 3b geography answer. The paid feeds search these places, and the scorer filters out postings in a US state or country that is not listed.
-10. `rapidapi_feed.txt` — **conditional**, emit only if 3g selection includes `a` AND 3h confirmed (candidate confirmed the feed rather than "skip"). Single-line content: `jobs-api14`, or another registry name the candidate asked for by name. Skip otherwise.
+10. `rapidapi_feed.txt` — **conditional**, emit only if 3g selection includes `a` AND 3h confirmed (candidate confirmed the feed rather than "skip"). Single-line content: `jobs-api14`. Skip otherwise.
 11. `feed-urls.txt` — **conditional**, emit only if 3g selection includes `b` (company career-page feeds). Skip otherwise.
 12. `linkedin-alerts.md` — **conditional**, emit only if 3g selection includes `c` (Gmail alerts). Skip otherwise.
 

@@ -1,11 +1,11 @@
-# config/rapidapi_feeds.yaml — operator-curated feed recommendations per
-# candidate class. Read by the onboarding interviewer at Section 3h
-# (when the candidate picks 'a' in 3g) and by the feed-config form's
-# signup walkthrough copy.
+# config/rapidapi_feeds.yaml — RapidAPI feed catalog and per-class
+# recommendations. The `/onboarding/feed-config/` form reads each
+# adapter's entry for its sign-up walkthrough copy. The onboarding
+# interviewer does not read this file: Section 3h always recommends
+# jobs-api14. The `classes:` table is validated on load but nothing
+# acts on it yet.
 #
-# Ships as .yaml.example; gitignored real file. Operators can edit
-# without touching the prompt — the prompt references this file by
-# name and trusts its content.
+# Ships as .yaml.example; gitignored real file.
 #
 # Replace each class's recommended_adapter as you learn from
 # production hit-rate data. #411 (Sonar live recommender) will

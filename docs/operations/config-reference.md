@@ -353,10 +353,10 @@ Linux defaults are already built into `src/findajob/paths.py`. If everything is 
 
 ## Choosing your job-search service
 
-During onboarding, **Section 3h** of the interview reads `config/rapidapi_feeds.yaml`
-(the operator-curated feed table) and recommends the best RapidAPI feed for the
-candidate's field. The recommendation is based on the field classification established
-in Section 3g.
+During onboarding, **Section 3h** of the interview recommends jobs-api14 (LinkedIn) as
+the RapidAPI feed. Other feeds are added or switched later at `/settings/active-sources/`.
+`config/rapidapi_feeds.yaml` supplies the sign-up copy that the feed-config form shows
+for each feed; its `classes:` table is validated on load but nothing acts on it.
 
 At the end of the interview, the injector writes `config/active_sources.txt` with the
 chosen adapter slug (e.g. `jobs-api14` or `jobs-api14-indeed`). The feed-config form at

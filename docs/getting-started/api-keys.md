@@ -154,8 +154,8 @@ supports — you don't need separate keys per feed.
 
 ### Supported feeds
 
-findajob ships with three RapidAPI feed options, all from jobs-api14. The onboarding picker
-recommends one or more based on your interview answers:
+findajob ships with three RapidAPI feed options, all from jobs-api14. Onboarding sets up
+jobs-api14 (LinkedIn); add the others at `/settings/active-sources/`:
 
 | Feed | What it searches | Free plan quota |
 |---|---|---|
