@@ -24,7 +24,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/fetchers/feed_probe.py  # shared ATS feed-URL liveness probe (#984) — probe_feed_line/probe_feed_urls/is_plausible_company_name + FeedProbeResult; reuses each adapter's _SLUG_RE/_ENDPOINT_TEMPLATE/User-Agent (no drift), never raises; reused by onboarding validation (#984) + verify-feed-urls button (#985); the #983 404 health-check is a separate path that reads logged *_fetch_skip outcomes, not this helper
 <repo>/src/findajob/scoring.py              # score_job(), _build_feedback_block() — calls findajob.llm.openrouter (#470)
 <repo>/src/findajob/scoring_loop.py         # shadow learning loop (#1337) — run_shadow_pass writes shadow_adjustment/shadow_evidence for eligible jobs and never changes relevance_score; shadow_adjustment (pure would-score), load_history, ELIGIBLE_SQL, learned_adjustment_mode (FINDAJOB_LEARNED_ADJUSTMENT), LOOP_VERSION (`outcome-v1`)
-<repo>/src/findajob/outcomes.py             # job_outcomes(conn): interview/offer/employer-rejection records from jobs.stage + audit_log, reversals cancelled, synthetic and dupes excluded (#1338); read by scoring_loop.load_history and #1339
+<repo>/src/findajob/outcomes.py             # job_outcomes(conn): interview/offer/employer-rejection records from jobs.stage + audit_log, reversals cancelled, synthetic and dupes excluded (#1338); read by `scoring_loop.load_history` and `findajob.calibration`
+<repo>/src/findajob/calibration.py          # do higher scores lead to interviews? (#1339) — pure `calibration_bands(rows, params)` over (score, outcome) pairs + `CalibrationParams`/`DEFAULT_PARAMS` (shared with #1331; trend-test verdict, no DB or config read); reader `decided_jobs`/`score_check(conn)` bands decided applications by `relevance_score`, `llm_relevance_score` and the frozen would-score; read-only; imports only `outcomes` and `timeutil`
 <repo>/src/findajob/scorer_prefilter.py     # deterministic pre-filter (Stage 1, location gate, Stage 2)
 <repo>/src/findajob/location_gate.py        # location gate (#1217) — load_targets/location_mismatch over config/target_locations.txt; compares US states + countries only, unplaceable locations pass
 <repo>/src/findajob/llm/openrouter.py       # canonical OpenRouter HTTP wrapper (#470) — complete(), CompletionResult, OpenRouterError; cache_control on cached_prefix + cache_system axes
@@ -73,6 +74,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/discoverer/                # company discovery library — prompt (fills the template in config/roles/user_prompts/company_discoverer.md), parser, runner, writer
 <repo>/src/findajob/web/routes/healthz.py    # GET /healthz
 <repo>/src/findajob/web/routes/tools_critique.py # GET /tools/critique-review/ — live recruiter-critique aggregate view (#933)
+<repo>/src/findajob/web/routes/score_check.py # GET /board/score-check/ — read-only "Do higher scores lead to interviews?" page over `findajob.calibration.score_check`; relevance score only, nothing of the learning trial (#1339); linked from `/board/dashboard`
+<repo>/src/findajob/web/templates/board/score_check.html # the score-check page — title, one headline, scope line, collapsed Details with one row per score band (#1339)
 <repo>/src/findajob/web/routes/materials.py  # GET /materials/ — candidate materials viewer; POST /materials/{fp}/files/{name} — in-browser .md editor w/ .docx auto-regen (#210); uses folder_resolver
 <repo>/src/findajob/web/folder_resolver.py   # stage→filesystem resolver with path-traversal guards
 <repo>/src/findajob/web/templates/           # Jinja2 templates — base.html + one subdir per route group + shared _*.html partials

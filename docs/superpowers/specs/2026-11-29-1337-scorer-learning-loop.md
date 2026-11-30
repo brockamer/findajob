@@ -364,6 +364,19 @@ Cost:
 
 Banding the would-score next to the live score is in-instance evidence for the switch-on decision. That data never leaves the instance.
 
+**Built (#1339).** Module `findajob.calibration`; experiments doc [`2026-11-29-1339-calibration-stability.md`](../experiments/2026-11-29-1339-calibration-stability.md).
+
+- **Denominator.** The decided applications: a job with a standing outcome (any stage), or a job still in `applied` with no reply 30 days or more after it was applied to. Every other stage with no outcome is left out; synthetic rows and duplicates never count.
+- **Bands.** `<7`, `7`, `8`, `9–10`, labelled "6 or lower", "7", "8" and "9–10". The edges, labels and gates live in `CalibrationParams` (`DEFAULT_PARAMS`), shared with #1331. A band is readable at 5 jobs or more.
+- **Outcome.** One per job, the highest: offer, then interview, then no interview. An offer counts as an interview. A company rejection after an interview counts as an interview; one before any interview, and no reply after 30 days, count as no interview.
+- **Verdict.** A Cochran-Armitage trend test over the readable bands, "yes" at z of 1.96 or more and "opposite" at -1.96 or less. It gives "not enough" unless at least two bands are readable, the decided jobs total 30 or more and the interviews total 5 or more (the totals are over all four bands). The null error rate and the rule it replaced are in the experiments doc.
+- **Page.** `GET /board/score-check/` bands by `relevance_score` only. The LLM score and the would-score are banded by the same reader and never shown.
+- **D1, applied date.** Rows replay in `(changed_at, id)` order. The first row into `applied` dates the job. A row into any other pre-interview stage clears the date, whatever the old stage was, so a job withdrawn or turned down, rebuilt with Regenerate, then applied to again counts from the re-apply. A restore straight back into `applied` never re-dates. `changed_by` is not read.
+- **D2, no `→applied` row.** The date is `jobs.stage_updated`, else `jobs.updated_at`. An unparseable `→applied` timestamp falls back the same way. Each is a latest-possible time, so it can only keep a job waiting longer. If neither parses, the job is still waiting.
+- **D3, which jobs.** Only a job whose current stage is `applied` can be decided as "no reply".
+- **D4, one outcome.** The highest outcome wins (see Outcome above).
+- **D5, trend weights.** Weights run 0..m-1 over the readable bands only, so an unreadable middle band leaves no gap. The "30 decided" and "5 interviews" gates sum all four bands.
+
 ## 6. Invariants
 
 | Invariant | How the design keeps it |
@@ -426,7 +439,7 @@ Banding the would-score next to the live score is in-instance evidence for the s
 | Issue | Builds |
 |---|---|
 | #1338 | Outcome records; `findajob.outcomes.job_outcomes`; outcome evidence in shadow; the AGENTS.md bullet on how outcomes reach the scorer. |
-| #1339 | `calibration_bands` and the web report over `llm_relevance_score`, `relevance_score` and the shadow would-score, with a sample-size floor per band. |
+| #1339 | `calibration_bands` and the web report over `llm_relevance_score`, `relevance_score` and the shadow would-score, with a sample-size floor per band. Built. |
 | #1331 | The made-up set, labels, scripted history and realistic corpus; one command for arms 1 to 3 plus the derived arm; the dated results page. |
 
 ## 8. Decisions and open questions
@@ -535,6 +548,8 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - (j) The neighbour cap keeps rejects first (youngest first), then advances (youngest first).
 - (k) Repeated `(job_id, kind)` outcome records keep the earliest dated one; an undated record loses to a dated one.
 - (l) `_latest_per_key` carries the max `(weight, level)` among a key's advance acts onto the winning advance.
+- (m) The applied date for a job with no outcome (#1339) is the first `→applied` stage row, replayed in `(changed_at, id)` order. A row into any other pre-interview stage clears it, whatever the old stage was, so a re-apply after a withdrawal, a rejection or a Regenerate dates from the re-apply. A restore straight back into `applied` (for example `not_selected→applied`) never re-dates.
+- (n) The trend test (#1339) gives weights 0..m-1 over the readable bands only, so a too-small middle band leaves no gap. The published error rates hold for this rule only; the "30 decided" and "5 interviews" gates are summed over all four bands.
 
 ## 11. Outcomes (#1338)
 
@@ -664,5 +679,5 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - §3.5 closing line: `LOOP_VERSION` is now `"outcome-v1"`.
 - §4.3: the neighbour `outcome` field.
 - §5.3: "built; see §11".
-- Decisions made during implementation: items (h) to (l), added when #1338 was built.
+- Decisions made during implementation: items (h) to (l), added when #1338 was built; items (m) and (n), added when #1339 was built.
 

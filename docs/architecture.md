@@ -132,6 +132,8 @@ counts as off. The pass never raises into triage. It logs `shadow_pass_complete`
 `corpus_size`, `outcome_records`, `duration_ms`) when it finishes, `shadow_history_unavailable` when it cannot read
 its history, and `shadow_pass_failed` when it fails.
 
+The read-only `/board/score-check/` page compares interview rates across score bands for decided applications, using `findajob.outcomes` (#1339). The same reader (`findajob.calibration`) also bands `llm_relevance_score` and the frozen would-score as measurement data for #1331 and the switch-on check; that data is never shown on the board.
+
 ---
 
 ## Prep Workflow
