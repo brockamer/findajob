@@ -5,7 +5,7 @@ Drafts written, Applied or Outreach, Interviewing, Offer or a closing step),
 the posting, the details and the notes. Everything comes from the ``jobs`` row,
 its stage history and, when the job has one, its prep folder. A job with no
 folder still renders: the posting is read from ``jobs.raw_jd_text`` and nothing
-on disk is touched. The page is read-only and shows no cost figure.
+on disk is touched. It shows no cost figure.
 
 The existing ``GET /jobs/{fingerprint}/jd`` stays in ``routes.materials``; the two
 cannot collide because ``{fingerprint}`` never matches a ``/``.
@@ -14,6 +14,7 @@ cannot collide because ``{fingerprint}`` never matches a ``/``.
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,13 @@ from findajob.web import job_documents, job_story
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.return_to import job_page_url
-from findajob.web.routes.materials import _resolve_folder_with_speculative_fallback, get_db
+from findajob.web.routes.materials import (
+    POST_APPLIED_STAGES,
+    _latest_applied_date,
+    _marked_content_warnings,
+    _resolve_folder_with_speculative_fallback,
+    get_db,
+)
 
 router = APIRouter()
 
@@ -58,6 +65,29 @@ def _documents(row: sqlite3.Row, db: sqlite3.Connection, root: Path) -> tuple[Pa
     except OSError:
         return folder, _NO_DOCS
     return folder, job_documents.documents_by_step(files)
+
+
+def _sent_on(folder: Path | None, stage: str) -> date | None:
+    """The day of the newest applied snapshot, for a job past the applied step."""
+    if folder is None or stage not in POST_APPLIED_STAGES:
+        return None
+    try:
+        day = _latest_applied_date(folder)
+        return date.fromisoformat(day) if day else None
+    except (OSError, ValueError):
+        return None
+
+
+def _marked_text(folder: Path | None, base_root: Path) -> list[dict[str, Any]]:
+    """Resumes that hold text from a master-resume section marked "not for submitted
+    resumes", each with the document's plain label instead of its file name."""
+    if folder is None:
+        return []
+    try:
+        found = _marked_content_warnings(folder, base_root)
+    except OSError:
+        return []
+    return [{"label": job_documents.document_label(w["file"]), "lines": w["lines"]} for w in found]
 
 
 def _earlier_notes(db: sqlite3.Connection, job_id: str, current: str) -> list[tuple[str, str]]:
@@ -125,20 +155,26 @@ def job_page(
         reject_reason=row["reject_reason"],
     )
     why = job_story.why_it_matched(row["strengths_alignment"], row["ai_notes"], synthetic=synthetic)
+    # The posting from the database wins over the folder's JD file: the JD file
+    # only gives the posting its Download (or its Read, when the database has no text).
+    researched_docs = docs.get("researched", [])
+    posting_doc = next((d for d in researched_docs if d.key == "posting"), None)
+    step_docs = {**docs, "researched": [d for d in researched_docs if d.key != "posting"]}
     steps = job_story.build_steps(
         created_at=row["created_at"],
         why=why,
         milestones=milestones,
         end=end,
         synthetic=synthetic,
-        sent_on=None,
+        sent_on=_sent_on(folder, stage),
+        docs_by_step=step_docs,
     )
 
-    # The posting comes from the database. It sits on the Researched step when
-    # there is one, else on Found.
+    # The posting sits on the Researched step when there is one, else on Found.
     posting = (row["raw_jd_text"] or "").strip()
     target = next((s for s in steps if s.key == "researched"), steps[0])
     target.extra["posting"] = posting
+    target.extra["posting_doc"] = posting_doc
 
     pill_label, pill_tone = job_story.status_pill(
         stage, synthetic=synthetic, dupe=dupe, has_briefing=has_briefing, drafting=drafting
@@ -168,5 +204,9 @@ def job_page(
         "earlier_notes": _earlier_notes(db, row["id"], notes),
         "folder": folder,
         "prep_folder": prep_folder,
+        "can_edit": prep_folder is not None and stage != "prep_in_progress",
+        "marked": _marked_text(folder, request.app.state.base_root),
+        "no_documents": folder is not None and not any(docs.values()),
+        "other_files": docs.get("other", []),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)

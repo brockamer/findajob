@@ -822,3 +822,58 @@ button.chip:hover {
     grid-template-columns: 1fr;
   }
 }
+.doc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.doc-msg {
+  font-size: 13px;
+  color: var(--bad);
+}
+.doc-editor {
+  flex: 1 1 100%;
+  order: 4;
+}
+.doc-editor textarea {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+}
+.doc-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.earlier {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.job-alert {
+  margin: 16px 0;
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+.job-alert h2 {
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+.other-files {
+  margin: 0 0 16px;
+}
+.other-files h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
