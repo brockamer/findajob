@@ -14,11 +14,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
@@ -32,18 +34,26 @@ __all__ = [
     "LoopParams",
     "Neighbor",
     "RejectRecord",
+    "ShadowPassSummary",
     "ShadowResult",
+    "TurnedDown",
+    "WeeklySummary",
     "build_idf",
     "company_matches",
     "cosine",
     "is_neighbor",
     "is_target_title",
+    "learned_adjustment_mode",
     "load_history",
     "no_operator_stage_clause",
     "normalize_key",
     "parse_utc",
+    "read_evidence",
+    "run_shadow_pass",
     "shadow_adjustment",
     "tokenize_title",
+    "turned_down_summary",
+    "weekly_summary",
 ]
 
 LOOP_VERSION = "reject-v1"
@@ -562,3 +572,196 @@ def load_history(
         target_role_text=profile_text,
         now=now,
     )
+
+
+# --------------------------------------------------------------------------
+# The shadow pass, its switch and the read helpers
+# --------------------------------------------------------------------------
+
+_PASS_COMMIT_EVERY = 100
+_MODE_ENV = "FINDAJOB_LEARNED_ADJUSTMENT"
+
+
+def learned_adjustment_mode() -> str:
+    """``"shadow"`` or ``"off"``, read from ``FINDAJOB_LEARNED_ADJUSTMENT`` on every call.
+
+    Unset or empty means shadow. An unknown value, including ``on``, logs
+    ``learned_adjustment_invalid`` and counts as off: there is no mode that
+    changes a score.
+    """
+    raw = os.environ.get(_MODE_ENV, "").strip().lower()
+    if raw in ("", "shadow"):
+        return "shadow"
+    if raw == "off":
+        return "off"
+    log_event("learned_adjustment_invalid", value=raw)
+    return "off"
+
+
+@dataclass(frozen=True)
+class ShadowPassSummary:
+    eligible: int
+    would_lower: int
+    would_drop_below_7: int
+    written: int
+
+
+def _evidence_changed(stored_raw: str | None, new: Mapping[str, Any]) -> bool:
+    """True when the stored evidence is missing, unreadable or differs in a compared field.
+
+    ``age_days`` and ``computed_at`` move with the clock and are not compared.
+    """
+    stored = read_evidence(stored_raw)
+    if stored is None:
+        return True
+    return any(stored.get(k) != new.get(k) for k in ("delta", "status", "key_digest", "v"))
+
+
+def run_shadow_pass(
+    conn: sqlite3.Connection,
+    history: FeedbackHistory,
+    *,
+    params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+) -> ShadowPassSummary:
+    """Store the would-score evidence on every eligible job. Never changes a score.
+
+    Every row is computed in memory before the first write. A write happens only
+    when the evidence changed, and only if the row is still an LLM-scored
+    ``scored`` row with the base score read here: a row that moved on in the
+    meantime is left alone. Writes ``shadow_adjustment`` and ``shadow_evidence``
+    and nothing else: no audit entry, no feedback entry, no LLM call.
+    """
+    rows = conn.execute(
+        "SELECT j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence "
+        f"FROM jobs j WHERE {ELIGIBLE_SQL}"
+    ).fetchall()
+
+    would_lower = 0
+    would_drop_below_7 = 0
+    pending: list[tuple[int, str, str, int]] = []
+    for row in rows:
+        job_id, title, company, base = row[0], row[1] or "", row[2] or "", int(row[3])
+        result = shadow_adjustment(title, company, base, history, exclude_job_id=job_id, params=params)
+        if result.status == "would_lower":
+            would_lower += 1
+        if base >= 7 and result.would_score < 7:
+            would_drop_below_7 += 1
+        evidence = result.evidence(history.now)
+        if _evidence_changed(row[5], evidence):
+            pending.append((result.delta, json.dumps(evidence), job_id, base))
+
+    written = 0
+    for delta, evidence_json, job_id, base in pending:
+        cur = conn.execute(
+            "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
+            "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
+            (delta, evidence_json, job_id, base),
+        )
+        written += cur.rowcount
+        if written and written % _PASS_COMMIT_EVERY == 0:
+            conn.commit()
+    conn.commit()
+
+    summary = ShadowPassSummary(
+        eligible=len(rows),
+        would_lower=would_lower,
+        would_drop_below_7=would_drop_below_7,
+        written=written,
+    )
+    log_event(
+        "shadow_pass_complete",
+        eligible=summary.eligible,
+        would_lower=summary.would_lower,
+        would_drop_below_7=summary.would_drop_below_7,
+        written=summary.written,
+        loop_version=LOOP_VERSION,
+        corpus_size=history.corpus_size,
+    )
+    return summary
+
+
+def read_evidence(raw: str | None) -> dict[str, Any] | None:
+    """Parse stored ``shadow_evidence``; None for NULL, invalid JSON or a non-object."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+@dataclass(frozen=True)
+class TurnedDown:
+    """How often, and by which jobs, the operator turned down this kind of job."""
+
+    count: int
+    examples: tuple[tuple[str, str], ...]
+
+
+def _neighbor_list(evidence: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    raw = evidence.get("neighbors")
+    return [nb for nb in raw if isinstance(nb, dict)] if isinstance(raw, list) else []
+
+
+def _evidence_count(evidence: Mapping[str, Any], section: str) -> int:
+    value = evidence.get(section)
+    n = value.get("n", 0) if isinstance(value, dict) else 0
+    return n if isinstance(n, int) else 0
+
+
+def turned_down_summary(evidence: dict[str, Any] | None) -> TurnedDown | None:
+    """Data for the "turned down before" sentence; None unless the loop would lower the job."""
+    if evidence is None or evidence.get("status") != "would_lower":
+        return None
+    count = _evidence_count(evidence, "role") + _evidence_count(evidence, "company")
+    examples = tuple(
+        (str(nb.get("title") or ""), str(nb.get("company") or ""))
+        for nb in _neighbor_list(evidence)
+        if nb.get("kind") == "reject"
+    )[:3]
+    return TurnedDown(count=count, examples=examples)
+
+
+@dataclass(frozen=True)
+class WeeklySummary:
+    """New jobs of the last days that the loop would lower, and the commonest reason."""
+
+    count: int
+    top_reason: str | None
+
+
+def _most_common(items: Iterable[str]) -> str | None:
+    counts = Counter(items)
+    if not counts:
+        return None
+    return min(counts, key=lambda k: (-counts[k], k))
+
+
+def weekly_summary(conn: sqlite3.Connection, *, now: datetime, days: int = 7) -> WeeklySummary | None:
+    """Count eligible jobs created in the last ``days`` days whose evidence says would_lower."""
+    cutoff = now - timedelta(days=days)
+    rows = conn.execute(
+        f"SELECT j.created_at, j.shadow_evidence FROM jobs j WHERE {ELIGIBLE_SQL} AND j.shadow_evidence IS NOT NULL"
+    ).fetchall()
+    count = 0
+    per_row: list[str] = []
+    for created_at, raw in rows:
+        evidence = read_evidence(raw)
+        if evidence is None or evidence.get("status") != "would_lower":
+            continue
+        created = parse_utc(created_at)
+        if created is None or created < cutoff:
+            continue
+        count += 1
+        reasons = [
+            nb["reason"]
+            for nb in _neighbor_list(evidence)
+            if nb.get("kind") == "reject" and isinstance(nb.get("reason"), str) and nb["reason"]
+        ]
+        top = _most_common(reasons)
+        if top is not None:
+            per_row.append(top)
+    if count == 0:
+        return None
+    return WeeklySummary(count=count, top_reason=_most_common(per_row))
