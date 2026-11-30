@@ -292,6 +292,17 @@ def _notifications(db: Path) -> list[sqlite3.Row]:
         conn.close()
 
 
+# The two bodies OpenRouter really sent (captured 2026-11-29), verbatim apart from the account id.
+_REAL_INVALID_ID_400 = (
+    '{"error": {"message": "findajob-probe/no-such-model-1169 is not a valid model ID", "code": 400}, '
+    '"user_id": "<redacted>"}'
+)
+_REAL_DATA_POLICY_404 = (
+    '{"error": {"message": "No endpoints found matching your data policy (Free model training). '
+    'Configure: https://openrouter.ai/settings/privacy", "code": 404, "metadata": {"routing_funnel": '
+    '[{"step": "Initial Endpoints", "endpoint_count": 1}], "failed_routing_step": "Filter by Data Policy"}}}'
+)
+
 _NO_ENDPOINTS = '{"error":{"message":"No endpoints found matching your data policy","code":404}}'
 
 
@@ -318,7 +329,6 @@ def test_model_unavailable_event_fires_once_per_call_not_per_attempt(cfg: Path, 
         (404, _NO_ENDPOINTS),
         (404, '{"error":{"message":"No endpoints found for vendor/model"}}'),
         (400, '{"error":{"message":"vendor/model is not a valid model ID"}}'),
-        (400, '{"error":{"message":"The requested model is not available"}}'),
     ],
 )
 def test_unavailable_bodies_are_recognised(cfg: Path, events, notify_db: Path, code: int, body: str) -> None:
@@ -328,6 +338,43 @@ def test_unavailable_bodies_are_recognised(cfg: Path, events, notify_db: Path, c
         with pytest.raises(OpenRouterError):
             complete(role="r", prompt="hi", roles_dir=cfg / "roles")
     assert [n for n, _ in events].count("model_unavailable") == 1
+
+
+@pytest.mark.parametrize(
+    "code,body", [(400, _REAL_INVALID_ID_400), (404, _REAL_DATA_POLICY_404)], ids=["invalid_id", "data_policy"]
+)
+def test_the_two_real_openrouter_bodies_set_model_unavailable(
+    cfg: Path, events, notify_db: Path, code: int, body: str
+) -> None:
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen", side_effect=lambda r, timeout=None: _raise(code, body)
+    ):
+        with pytest.raises(OpenRouterError) as ei:
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert ei.value.status_code == code
+    assert ei.value.model_unavailable is True
+    assert [n for n, _ in events].count("model_unavailable") == 1
+
+
+@pytest.mark.parametrize(
+    "code,body",
+    [
+        (404, "Not Found"),
+        (404, '{"error": {"message": "Not Found", "code": 404}}'),
+        (400, '{"error": {"message": "The requested model is not available in your region"}}'),  # no loose match
+    ],
+)
+def test_other_404s_and_400s_are_not_flagged_unavailable(
+    cfg: Path, events, notify_db: Path, code: int, body: str
+) -> None:
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen", side_effect=lambda r, timeout=None: _raise(code, body)
+    ):
+        with pytest.raises(OpenRouterError) as ei:
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert ei.value.model_unavailable is False
+    assert not [n for n, _ in events if n == "model_unavailable"]
+    assert _notifications(notify_db) == []
 
 
 def _raise(code: int, body: str):

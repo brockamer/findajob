@@ -922,9 +922,7 @@ _UNAVAILABLE_PHRASES = (
 
 def _body_says_model_unavailable(body: str) -> bool:
     low = body.lower()
-    if any(p in low for p in _UNAVAILABLE_PHRASES):
-        return True
-    return "not available" in low and ("model" in low or "endpoint" in low)
+    return any(p in low for p in _UNAVAILABLE_PHRASES)
 
 
 # Roles already notified today in this process, keyed "<role>:<UTC date>". The
