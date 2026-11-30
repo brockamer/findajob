@@ -13,7 +13,7 @@
 3. **Existing bug, outside #1338.** `un_interview_job` restores the `old_value` of the latest `→interview` row (`actions.py:838-844`). After un-not-selected, un-withdraw or promote-from-fallback has restored a job into interview, that row's `old_value` is `not_selected`, `withdrawn` or `withdrawn_fallback`. A later un-interview therefore puts the job back there instead of on its pre-interview stage. The outcome replay below handles it safely. I suggest filing a separate issue: the restore lookup should skip restore rows.
 4. **The interview/offer/employer-rejection path has no `un_offer`.** The only way back from offer is clicking Interviewing again, which writes `offer→interview`. The `/interview` route checks only `stage != 'interview'`. Rule 10 below treats that row as cancelling the offer.
 5. **Minor.** `_transition_stage` is at line 388, not about 396. `scoring.py:88`'s comment is about the prompt hint and stays accurate, so it needs no change.
-6. **The version bump hits no released instance.** Migration 0018 is still under CHANGELOG `[Unreleased]` (latest tag v0.38.3), so no release has `reject-v1` rows. Only instances running main will see the one-time rewrite.
+6. **The version bump reaches released instances.** v0.39.0 ships migration 0018 and `reject-v1` evidence, so on an instance upgrading from it the first shadow pass rewrites every eligible row's shadow columns once (batches of 100).
 
 ## Goal and scope
 
@@ -232,8 +232,8 @@ Files as in Documentation Impact. Verify with the repo's doc and PII checks per 
 - **No personal names, hosts, employers or field-locked titles** in any example.
 
 ### Critical Files for Implementation
-- /home/brockamer/Code/findajob-1338/src/findajob/scoring_loop.py
-- /home/brockamer/Code/findajob-1338/src/findajob/outcomes.py (new)
-- /home/brockamer/Code/findajob-1338/src/findajob/actions.py (reversal semantics; docstring)
-- /home/brockamer/Code/findajob-1338/tests/test_scoring_loop_evidence.py (pinned version and neighbour keys)
-- /home/brockamer/Code/findajob-1338/docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md
+- `src/findajob/scoring_loop.py`
+- `src/findajob/outcomes.py` (new)
+- `src/findajob/actions.py` (reversal semantics; docstring)
+- `tests/test_scoring_loop_evidence.py` (pinned version and neighbour keys)
+- `docs/superpowers/specs/2026-11-29-1337-scorer-learning-loop.md`

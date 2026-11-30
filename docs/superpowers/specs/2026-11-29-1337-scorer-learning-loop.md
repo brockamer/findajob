@@ -643,10 +643,10 @@ Banding the would-score next to the live score is in-instance evidence for the s
    - Frozen (ineligible) rows keep `reject-v1` forever. Mixed versions are expected, and #1339 reads the would-score, not `v`.
 6. **Neighbour kind:** stays {"reject", "advance"}, with no new user text.
    - Each neighbour in the evidence JSON gains `"outcome"`: `null`, `"interview"`, `"offer"` or `"interview_rejected"`. This is measurement data only (§3.8).
-   - The stored neighbour list puts rejects first (youngest first), then advances (youngest first), before the `max_neighbors` cap. An advance, which an outcome may re-date to a young age, never displaces a reject, so the job-page and weekly sentences stay as in reject-v1. The digest still covers every contributing act.
+   - The stored neighbour list puts rejects first (youngest first), then advances (youngest first), before the `max_neighbors` cap. An advance, which an outcome may re-date to a young age, never displaces a reject. This also applies with no outcomes, so against reject-v1 the "Why?" list can show more turned-down examples and the weekly sentence can name a different reason; the strings are unchanged. With five or more contributing rejects no advance is stored, so measurement reads `role.A`, not the neighbours. The digest still covers every contributing act.
    - For a weighted advance, `Neighbor.age_days` is the age of its re-dated outcome date, not of the first advance row. Measurement readers (#1339) must not read it as the application date (§4.3).
    - The job-page sentence and the weekly sentence read only reject neighbours, so they are unchanged.
-   - Flagged, not designed: telling the user "jobs like this one got you interviews" would need new copy and foreman approval first.
+   - Flagged, not designed: telling the user "jobs like this one got you interviews" would need new copy and maintainer approval first.
 7. **`job_outcomes`:** §11.4.
 8. **API:**
    - `FeedbackHistory` gains `outcomes: tuple[OutcomeRecord, ...] = ()` as its last field.
