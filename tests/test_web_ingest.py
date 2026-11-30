@@ -34,6 +34,7 @@ CREATE TABLE jobs (
     apply_flag INTEGER DEFAULT 0,
     reject_reason TEXT DEFAULT '',
     prep_folder_path TEXT,
+    scored_by TEXT DEFAULT '',
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')),
     dupe_of TEXT DEFAULT '',
@@ -263,3 +264,19 @@ def test_duplicate_low_scored_returns_resurfaced_and_bumps_score(client: TestCli
     row = conn.execute("SELECT relevance_score FROM jobs").fetchone()
     conn.close()
     assert row["relevance_score"] == 8
+
+
+def test_duplicate_low_scored_marks_operator(client: TestClient) -> None:
+    _insert_existing_job(client._db_path, stage="scored", score=3)  # type: ignore[attr-defined]
+    conn = sqlite3.connect(client._db_path)  # type: ignore[attr-defined]
+    conn.execute("UPDATE jobs SET scored_by='llm'")
+    conn.commit()
+    conn.close()
+    data = dict(_VALID_FORM)
+    data["location"] = "San Francisco, CA"
+    resp = client.post("/ingest/manual", data=data)
+    assert resp.status_code == 200
+    conn = sqlite3.connect(client._db_path)  # type: ignore[attr-defined]
+    row = conn.execute("SELECT scored_by FROM jobs").fetchone()
+    conn.close()
+    assert row[0] == "operator"

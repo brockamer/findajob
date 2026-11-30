@@ -583,13 +583,16 @@ def promote_to_scored(
     Bumps the score so it lands on the Dashboard's score>=7 filter for a
     Flag for Prep decision. The caller (web handler) is responsible for
     verifying the source stage is in the promotable set.
+
+    The operator's act makes the score operator-set (``scored_by='operator'``),
+    so ``rescore_all`` and the shadow loop leave the row alone.
     """
     now = datetime.now(UTC).isoformat()
     old_stage = job["stage"]
     conn.execute(
         """UPDATE jobs SET relevance_score=7, stage='scored',
                 score_status='scored', score_flag_reason=?,
-                stage_updated=?, updated_at=?
+                stage_updated=?, updated_at=?, scored_by='operator'
            WHERE id=?""",
         (reason, now, now, job["id"]),
     )
@@ -628,6 +631,8 @@ def un_reject_job(
     Clears reject_reason, sets relevance_score=8, overwrites non-blank
     submitted fields, moves prep folder from _rejected/ back to companies/.
     Deletes feedback_log rows so the scorer's feedback loop stays clean.
+    The operator's act makes the score operator-set (``scored_by='operator'``),
+    so ``rescore_all`` and the shadow loop leave the row alone.
 
     Args:
         deferred_fs: See module docstring.
@@ -637,7 +642,7 @@ def un_reject_job(
 
     now = datetime.now(UTC).isoformat()
 
-    set_parts = ["stage='scored'", "reject_reason=''", "relevance_score=8", "updated_at=?"]
+    set_parts = ["stage='scored'", "reject_reason=''", "relevance_score=8", "updated_at=?", "scored_by='operator'"]
     params: list = [now]
     _apply_overwrite_fields(set_parts, params, overwrite_fields)
     params.append(job["id"])
@@ -1069,6 +1074,8 @@ def reactivate_from_ingest(
 
     Sets stage=scored, relevance_score=8, overwrites non-blank submitted
     fields, moves prep folder from _waitlisted/ back to companies/.
+    The operator's act makes the score operator-set (``scored_by='operator'``),
+    so ``rescore_all`` and the shadow loop leave the row alone.
 
     Args:
         deferred_fs: See module docstring.
@@ -1078,7 +1085,7 @@ def reactivate_from_ingest(
 
     now = datetime.now(UTC).isoformat()
 
-    set_parts = ["stage='scored'", "relevance_score=8", "updated_at=?"]
+    set_parts = ["stage='scored'", "relevance_score=8", "updated_at=?", "scored_by='operator'"]
     params: list = [now]
     _apply_overwrite_fields(set_parts, params, overwrite_fields)
     params.append(job["id"])
@@ -1121,12 +1128,16 @@ def refresh_active_job(conn: sqlite3.Connection, job: Any, overwrite_fields: dic
 
     Bumps relevance_score to 8 if below 8. Promotes manual_review → scored.
     Overwrites non-blank submitted fields. No folder moves.
+
+    Every call sets ``scored_by='operator'``, even when the score does not
+    change: the operator's act makes the score operator-set, so ``rescore_all``
+    and the shadow loop leave the row alone.
     """
     now = datetime.now(UTC).isoformat()
     old_stage = job["stage"]
     new_stage = "scored" if old_stage == "manual_review" else old_stage
 
-    set_parts = ["updated_at=?"]
+    set_parts = ["updated_at=?", "scored_by='operator'"]
     params: list = [now]
 
     if (job["relevance_score"] or 0) < 8:
