@@ -165,6 +165,8 @@ def test_ntfy_topic_section_references_opaque_token_rule() -> None:
 # that field to a candidate outside it). The terms are stored base64-encoded so
 # this file does not itself contain them: the repo's domain-neutrality hooks stay
 # quiet and a grep for the words finds only real hits in the role file.
+# If a term false-positives (a healthcare meaning, a startup accelerator), reword the
+# prompt text rather than removing the term from this list.
 _FIELD_LOCKED_TERMS_B64 = (
     "ZGF0YSBjZW50ZXI=",
     "ZGF0YSBjZW50cmU=",
@@ -183,6 +185,19 @@ def _field_locked_terms() -> list[str]:
     return [base64.b64decode(t).decode("ascii") for t in _FIELD_LOCKED_TERMS_B64]
 
 
+def _term_regex(term: str) -> re.Pattern[str]:
+    """Word-boundary match; words of a multi-word term may be joined by space, hyphen or nothing."""
+    return re.compile(r"\b" + r"[\s-]*".join(re.escape(w) for w in term.split()) + r"s?\b", re.IGNORECASE)
+
+
+def _phase_4_framing_and_pass_a() -> str:
+    """The text from the `## Phase 4` heading to the `### Pass B` heading (framing + Pass A)."""
+    text = _read_role()
+    match = re.search(r"^## Phase 4\b.*?(?=^### Pass B)", text, re.DOTALL | re.MULTILINE)
+    assert match is not None, "could not locate '## Phase 4' .. '### Pass B'; prompt structure changed?"
+    return match.group(0)
+
+
 def _pass_a_section() -> str:
     """The text from the `### Pass A` heading to the next `### ` heading."""
     text = _read_role()
@@ -191,13 +206,20 @@ def _pass_a_section() -> str:
     return match.group(0)
 
 
+def test_term_regex_matches_spacing_variants() -> None:
+    """The vocabulary matcher must catch spaced, hyphenated and joined spellings (and a plural)."""
+    rx = _term_regex("data center")
+    for variant in ("data center", "data-center", "datacenter", "Data  Centers"):
+        assert rx.search(variant), variant
+    assert not _term_regex("rack").search("track")
+
+
 def test_role_file_has_no_field_locked_vocabulary() -> None:
     """No line of the role file may carry one field's vocabulary (#1128)."""
     hits: list[str] = []
     for lineno, line in enumerate(_read_role().splitlines(), start=1):
         for term in _field_locked_terms():
-            pattern = r"\b" + r"\s+".join(re.escape(w) for w in term.split()) + r"s?\b"
-            if re.search(pattern, line, re.IGNORECASE):
+            if _term_regex(term).search(line):
                 hits.append(f"L{lineno}: {term}")
     assert not hits, (
         "role file carries field-locked vocabulary; use field-neutral wording or "
@@ -213,6 +235,7 @@ def test_pass_a_requires_named_source_for_each_suggestion() -> None:
     assert "something they said earlier" in flat or "prior answer" in flat, (
         "Pass A must name the candidate's earlier answers as a source"
     )
+    assert "traceable" in flat, "Pass A must require each suggestion to be traceable to a source"
     assert "each suggested category" in flat and "each example title" in flat, (
         "Pass A grounding rule must cover both suggested categories and example titles"
     )
@@ -238,3 +261,13 @@ def test_pass_a_polarity_asks_what_to_hide() -> None:
     assert "I will not filter that one" in flat, "the interviewer must confirm a title the user wants to see"
     assert not re.search(r"\*\*Yes\*\*", section), "no Pass A option may be a bare **Yes**; see #1129"
     assert not re.search(r"\*\*Skip\*\*", section), "no Pass A option may be a bare **Skip**; see #1129"
+
+
+def test_phase_4_framing_and_pass_a_have_no_yes_no_polarity() -> None:
+    """The Phase 4 framing copy shows the same hide-oriented options as Pass A (#1129)."""
+    block = _phase_4_framing_and_pass_a()
+    assert not re.search(r"\*\*Yes\*\*", block), "Phase 4 framing offers a bare **Yes**; see #1129"
+    assert not re.search(r"\*\*Skip\*\*", block), "Phase 4 framing offers a bare **Skip**; see #1129"
+    assert not re.search(r"yes\s*/\s*no", block, re.IGNORECASE), "Phase 4 framing uses yes/no polarity; see #1129"
+    assert "**Hide all of these**" in block
+    assert not re.search(r"\bkeep\b", block, re.IGNORECASE), "Phase 4 framing uses 'keep'; see #1129"

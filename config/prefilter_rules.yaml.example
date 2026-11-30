@@ -50,7 +50,7 @@ hard_rejects:
 # Title fragments that override a hard-reject match. Example: a candidate in
 # warehouse operations wants to see "Warehouse Security Supervisor" (a real job)
 # even though "security" is in their hard-reject list. Adding "warehouse" as a
-# suppressor lets that title through.
+# suppressor (or "freight") lets that title through.
 #
 # context_suppressors:
 #   - '\bwarehouse\b'

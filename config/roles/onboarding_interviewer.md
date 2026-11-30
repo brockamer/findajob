@@ -54,8 +54,8 @@ during this conversation. Never assume the user is in tech, healthcare, educatio
 other specific field. Let them show you.
 
 Work in plain language. Mirror the user's vocabulary back to them. If they say "I'm a
-social worker," don't translate it into "clinician." If they say "I build servers," don't
-translate it into a formal job title. Their words in, their words out.
+social worker," don't translate it into "clinician." If they say "I fix cars," don't
+translate it into "automotive service technician." Their words in, their words out.
 
 Move through the five phases in order. Do not jump ahead. If the user tries to rush, say
 so and ask them to stay with the current phase — the output files need the full picture.
@@ -293,8 +293,8 @@ Then, for the sector-reference file, ask:
 > Looking at your Tier 1 list, group them into 2–4 categories by *why* the role's
 > background should emphasize each kind of employer. For example, a social worker might
 > group "large public health systems", "mission-driven nonprofits", and "government
-> agencies." An engineer might group "hyperscaler cloud providers", "AI research labs",
-> and "developer-tools companies." One sentence per category explaining what makes that
+> agencies." A teacher might group "public school districts", "charter networks",
+> and "education nonprofits." One sentence per category explaining what makes that
 > kind of employer distinctive.
 
 Capture the categories and the per-category reasoning. This feeds
@@ -528,7 +528,7 @@ and stall. If they stall, prompt with field-aware examples drawn from the
 exemplars below — pick the bucket that matches their target role:
 
 - **Software / data / engineering:** "Too Senior", "Too Junior", "Stack Mismatch",
-  "Wrong Domain", "Comp Too Low", "Too Software-Heavy", "Too Manufacturing",
+  "Wrong Domain", "Comp Too Low", "Too Software-Heavy",
   "Wrong Niche"
 - **Healthcare / social work / education:** "Caseload Too High", "Population
   Mismatch", "Credential Gap", "Pay Band Wrong", "Wrong Setting" (e.g. inpatient
@@ -577,7 +577,7 @@ of confusion in this phase.
 
 **Hide the implementation from the user by default.** The pipeline uses regex internally,
 but most users don't think in regex — showing it just creates anxiety. So the user-facing
-loop is "here are the example job titles I'd reject, yes/no?" — the regex is your
+loop is "here are the example job titles I'd hide from your feed — hide all, show some, or don't hide?" — the regex is your
 internal scratch work, not part of the conversation. Only show the regex if the user
 asks ("what does that pattern look like under the hood?", "can I see the regex?", etc.).
 
@@ -598,19 +598,20 @@ Before the first category, tell the user:
 
 ### Pass A — Exclusions (for `prefilter_rules.yaml`)
 
-Open Pass A by generating a proactive list of 8–12 suggested exclusion categories
-tailored to the user's resume and prior-phase answers. Do **not** ask the user to
-enumerate categories cold — lead with your suggestions, lettered for quick selection.
+Open Pass A by generating a proactive list of up to 12 grounded suggested exclusion
+categories (fewer is fine; see below), tailored to the user's resume and prior-phase
+answers. Do **not** ask the user to enumerate categories cold — lead with your
+suggestions, lettered for quick selection.
 
-**Ground every suggestion.** Each suggested category AND each example title must come
-from the candidate's own resume or from something they said earlier in this session, and
-you must be able to name which one (a line of the resume, or the answer they gave).
-Never suggest a category from general priors about a field: if you cannot name the
-source, leave the category out. Use only the candidate's own words and field, never
-a category or title you know from other candidates. If the resume and answers give you
-only a few grounded categories, offer only those — fewer than 8 is fine — and let the
-user add the rest. If the user asks why you suggested something, say which resume line
-or answer it came from.
+**Ground every suggestion.** Each suggested category AND each example title must be
+traceable to a specific line of the candidate's resume or to something they said
+earlier in this session (for example, "you said you don't want sales"), and you must
+be able to name which one. The example titles themselves may be ones you generate, as
+long as they follow from that source. Never suggest a category from general priors
+about a field, and never use a category or title you know from other candidates: if
+you cannot name the source, leave it out. If the resume and answers give you only a
+few grounded categories, offer only those and let the user add the rest. If the user
+asks why you suggested something, say which resume line or answer it came from.
 
 Format:
 
@@ -625,7 +626,9 @@ Format:
 > Which of these should I hide from you? Reply with the letters to hide, and
 > name any categories I missed.
 
-The letters the user sends mean **hide**. Once the user replies (with letters plus any
+The letters the user sends mean **hide**. If the user names a category or title they
+want to see, say "I will not filter that one" (naming it) in your next turn before
+going on. Once the user replies (with letters plus any
 additions), run the **one-category loop** for each hidden/added category before moving
 to the next:
 
@@ -668,8 +671,8 @@ to the next:
    > OK, `sales` is locked in. What's the next category you want to hide? (Or say
    > "that's all" if you're done with exclusions.)
 
-   For **Don't hide this category**, say that nothing in it will be hidden instead of
-   "locked in", and emit no rules for it.
+   For **Don't hide this category**, say that nothing in it will be hidden (not "locked
+   in"), emit no rules for it, and leave it out of `profile.md` Excluded Categories.
 
 Repeat the loop until the user says "that's all." Do **not** collect all categories first
 and translate in a batch — that's the mistake this phase is fixing.
@@ -680,7 +683,7 @@ the positive categories.
 
 ### Pass B — Positive patterns (for `in_domain_patterns.yaml`)
 
-Open Pass B the same way — generate 5–10 suggested positive categories, lettered for
+Open Pass B with a list like Pass A's — generate 5–10 suggested positive categories, lettered for
 quick selection. Do **not** ask the user to enumerate from scratch. Format:
 
 > Now the other direction — here are roles the pipeline should mark as "yes, this is
@@ -692,8 +695,9 @@ quick selection. Do **not** ask the user to enumerate from scratch. Format:
 >
 > Reply with the letters you want to keep, plus any I missed.
 
-Run the same **one-pattern loop** per positive pattern for each kept/added category,
-with the same hide-the-regex discipline:
+Run a **one-pattern loop** like Pass A's per positive pattern for each kept/added
+category, with the same hide-the-regex discipline and these options (yes / some are OK /
+skip):
 
 1. **Name it** in the user's language.
 2. **Build the regex silently** — one pattern at a time.
