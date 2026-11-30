@@ -32,6 +32,7 @@ human-verification layer (the ``/config/`` editor allows hand-editing
 from __future__ import annotations
 
 import re
+import string
 from pathlib import Path
 
 from findajob.llm.model_resolver import default_config_dir
@@ -40,8 +41,28 @@ from findajob.profile import extract_section
 TEMPLATE_RELPATH = Path("roles") / "user_prompts" / "company_discoverer.md"
 
 
+# Without these the prompt is useless: no profile, or a search opener with no anchor.
+_REQUIRED_PLACEHOLDERS = ("role_headline", "profile")
+
+
 class PromptTemplateError(RuntimeError):
-    """The user-prompt template file is missing or unreadable."""
+    """The user-prompt template file is missing, unreadable, empty or unusable."""
+
+
+def _check_template(text: str, path: Path) -> None:
+    """Refuse a template that would send an empty or profile-less prompt."""
+    if not text.strip():
+        raise PromptTemplateError(f"company_discoverer user-prompt template is empty: {path}")
+    try:
+        fields = {name.split(".", 1)[0].split("[", 1)[0] for _, name, _, _ in string.Formatter().parse(text) if name}
+    except ValueError as e:
+        raise PromptTemplateError(f"company_discoverer user-prompt template does not parse ({e}): {path}") from e
+    missing = [f for f in _REQUIRED_PLACEHOLDERS if f not in fields]
+    if missing:
+        raise PromptTemplateError(
+            f"company_discoverer user-prompt template lacks the required placeholder(s) "
+            f"{', '.join('{' + f + '}' for f in missing)}: {path}"
+        )
 
 
 def _load_template(config_dir: Path | None) -> str:
@@ -49,9 +70,11 @@ def _load_template(config_dir: Path | None) -> str:
     cfg = config_dir if config_dir is not None else default_config_dir()
     path = cfg / TEMPLATE_RELPATH
     try:
-        return path.read_bytes().decode("utf-8")
+        text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as e:
         raise PromptTemplateError(f"company_discoverer user-prompt template unreadable at {path}: {e}") from e
+    _check_template(text, path)
+    return text
 
 
 # Match the first bullet line that has a bold-marked headline. Captures the
@@ -142,7 +165,7 @@ def build_prompt(profile_text: str, *, config_dir: Path | None = None) -> str:
             core_competencies=_placeholder_or(core_competencies, "(not specified in profile)"),
             profile=profile_text.strip(),
         )
-    except (KeyError, IndexError, ValueError) as e:
+    except (KeyError, IndexError, ValueError, AttributeError, TypeError) as e:
         raise PromptTemplateError(
             f"company_discoverer user-prompt template does not format ({type(e).__name__}: {e}); "
             "it may use only the placeholders role_headline, role_descriptor_clause, exclusion_list, "

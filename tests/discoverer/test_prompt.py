@@ -1,3 +1,5 @@
+import pytest
+
 from findajob.discoverer.prompt import build_prompt
 
 
@@ -103,7 +105,7 @@ def test_build_prompt_is_field_agnostic() -> None:
         assert tok.lower() not in scaffolding.lower(), f"scaffolding contains field-locked token: {tok!r}"
 
 
-def test_build_prompt_is_pure_and_deterministic() -> None:
+def test_build_prompt_is_deterministic() -> None:
     profile = _profile_a()
     assert build_prompt(profile) == build_prompt(profile)
 
@@ -352,7 +354,9 @@ def _config_with_template(tmp_path, text: str):
 def test_build_prompt_reads_the_template_file_at_call_time(tmp_path) -> None:
     cfg = _config_with_template(tmp_path, "FIRST {role_headline}|{profile}")
     assert build_prompt("## Target Roles\n- **Role One**\n", config_dir=cfg).startswith("FIRST Role One|")
-    (cfg / "roles" / "user_prompts" / "company_discoverer.md").write_text("SECOND {profile}", encoding="utf-8")
+    (cfg / "roles" / "user_prompts" / "company_discoverer.md").write_text(
+        "SECOND {role_headline}|{profile}", encoding="utf-8"
+    )
     assert build_prompt("## Target Roles\n- **Role One**\n", config_dir=cfg).startswith("SECOND ")
 
 
@@ -370,7 +374,7 @@ def test_template_with_an_unknown_placeholder_raises_a_clear_error(tmp_path) -> 
 
     from findajob.discoverer.prompt import PromptTemplateError
 
-    cfg = _config_with_template(tmp_path, "oops {no_such_field}")
+    cfg = _config_with_template(tmp_path, "{role_headline} {profile} {no_such_field}")
     with pytest.raises(PromptTemplateError, match="placeholders"):
         build_prompt(_profile_a(), config_dir=cfg)
 
@@ -392,3 +396,50 @@ def test_shipped_template_uses_exactly_the_known_placeholders() -> None:
         "core_competencies",
         "profile",
     }
+
+
+@pytest.mark.parametrize("text", ["", "\n", "   \n\t\n"])
+def test_empty_or_blank_template_raises(tmp_path, text: str) -> None:
+    from findajob.discoverer.prompt import PromptTemplateError
+
+    cfg = _config_with_template(tmp_path, text)
+    with pytest.raises(PromptTemplateError, match="empty"):
+        build_prompt(_profile_a(), config_dir=cfg)
+
+
+@pytest.mark.parametrize(
+    ("template", "missing"),
+    [
+        ("Find {role_headline}{role_descriptor_clause} {exclusion_list} {target_roles}", "profile"),
+        ("Find {profile} {exclusion_list}", "role_headline"),
+        ("static text with no placeholders at all", "profile"),
+        # A literal-brace escape is not a placeholder, and neither is a substring of one.
+        ("{{profile}} {{role_headline}} profile role_headline", "profile"),
+    ],
+)
+def test_template_missing_a_required_placeholder_raises(tmp_path, template: str, missing: str) -> None:
+    from findajob.discoverer.prompt import PromptTemplateError
+
+    cfg = _config_with_template(tmp_path, template)
+    with pytest.raises(PromptTemplateError, match=missing):
+        build_prompt(_profile_a(), config_dir=cfg)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{role_headline} {profile.foo}",  # AttributeError
+        "{role_headline} {profile[x]}",  # TypeError (string indices must be integers)
+        "{role_headline} {profile[99999]}",  # IndexError
+        "{role_headline} {profile} {nope}",  # KeyError
+        "{role_headline} {profile} {",  # ValueError
+        "{role_headline} {profile} {0}",  # IndexError (positional)
+        "{role_headline} {profile:%}",  # ValueError (bad format spec)
+    ],
+)
+def test_every_kind_of_format_error_is_a_prompt_template_error(tmp_path, template: str) -> None:
+    from findajob.discoverer.prompt import PromptTemplateError
+
+    cfg = _config_with_template(tmp_path, template)
+    with pytest.raises(PromptTemplateError):
+        build_prompt(_profile_a(), config_dir=cfg)

@@ -626,3 +626,23 @@ def test_run_reports_a_missing_prompt_template_as_a_logged_failure(tmp_path: Pat
     complete_mock.assert_not_called()
     assert ("discovery_failed", "prompt_template_unavailable") in [(n, kw.get("reason")) for n, kw in events]
     assert not (tmp_path / "candidate_context" / "discovered_companies.md").exists()
+
+
+def test_run_with_an_empty_template_file_never_calls_the_model(tmp_path: Path) -> None:
+    """#1169 review I1: an emptied template must not become a paid, empty prompt."""
+    _setup_profile(tmp_path)
+    cfg = tmp_path / "config" / "roles" / "user_prompts"
+    cfg.mkdir(parents=True)
+    (cfg / "company_discoverer.md").write_text("\n", encoding="utf-8")
+    events: list[tuple[str, dict]] = []
+    with (
+        patch("findajob.discoverer.prompt.default_config_dir", return_value=tmp_path / "config"),
+        patch("findajob.discoverer.runner.complete") as complete_mock,
+        patch("findajob.discoverer.runner.log_event", side_effect=lambda name, **kw: events.append((name, kw))),
+    ):
+        result = run(tmp_path, ntfy_enabled=False)
+    assert result.success is False
+    assert result.error and "empty" in result.error
+    complete_mock.assert_not_called()
+    assert ("discovery_failed", "prompt_template_unavailable") in [(n, kw.get("reason")) for n, kw in events]
+    assert not (tmp_path / "candidate_context" / "discovered_companies.md").exists()

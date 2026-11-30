@@ -96,3 +96,39 @@ def test_the_config_editor_does_not_list_the_subdirectory_files() -> None:
         assert not config_files.is_editable(f"config/roles/podcast_formats/{fmt}.md")
     assert not config_files.is_editable("config/roles/user_prompts/company_discoverer.md")
     assert config_files.is_editable("config/roles/job_scorer.md")
+
+
+@pytest.mark.parametrize("fmt", ["brief", "qa_drill", "critical_analysis"])
+def test_generate_podcast_for_job_sends_the_requested_formats_text(fmt: str, monkeypatch) -> None:
+    """#1169 review M1: the text in the scriptwriter prompt is the REQUESTED
+    format's file, not a hardcoded default and not an empty string."""
+    from findajob.interview import orchestrator
+
+    seen: dict[str, str] = {}
+
+    def _fake_run_role(role: str, prompt: str, **_kw: object) -> str:
+        seen["role"], seen["prompt"] = role, prompt
+        return ""  # too short: stops before any TTS call
+
+    monkeypatch.setattr(orchestrator, "run_role", _fake_run_role)
+    monkeypatch.setattr(orchestrator, "ntfy_send", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="empty or too short"):
+        orchestrator.generate_podcast_for_job(
+            prep_folder="/nonexistent-prep-folder",
+            company="Acme",
+            title="Role",
+            job_id="j1",
+            jd_text="jd",
+            briefing="b",
+            resume="r",
+            cover="",
+            critique="",
+            interview_prep="ip",
+            cached_prefix="",
+            podcast_format=fmt,
+        )
+    assert seen["role"] == "podcast_scriptwriter"
+    wanted = load_format_instructions(fmt, config_dir=_REPO / "config")
+    assert f"FORMAT INSTRUCTIONS:\n{wanted}\n" in seen["prompt"]
+    for other in set(PODCAST_FORMATS) - {fmt}:
+        assert load_format_instructions(other, config_dir=_REPO / "config") not in seen["prompt"]
