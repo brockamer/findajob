@@ -27,7 +27,10 @@ def cmd_feedback_review() -> None:
     THRESHOLD = 10
 
     conn = db_connect()
-    count = conn.execute("SELECT COUNT(*) FROM feedback_log").fetchone()[0]
+    # Same rows analyze_feedback counts, so the message's numbers agree.
+    count = conn.execute(
+        "SELECT COUNT(*) FROM feedback_log f JOIN jobs j ON j.id = f.job_id WHERE j.synthetic = 0"
+    ).fetchone()[0]
     conn.close()
 
     if count < THRESHOLD:

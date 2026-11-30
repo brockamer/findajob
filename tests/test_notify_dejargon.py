@@ -148,20 +148,56 @@ def test_feedback_review_is_branded_and_plain_english(fixtured_db, monkeypatch):
     monkeypatch.setattr(feedback_review, "send", fake_send)
 
     # cmd_feedback_review only sends when feedback_log has >= 10 entries.
-    conn = sqlite3.connect(db)
-    for i in range(15):
-        conn.execute(
-            "INSERT INTO feedback_log (job_id, reason) VALUES (?, ?)",
-            (f"j{i}", "too senior"),
-        )
-    conn.commit()
-    conn.close()
+    _seed_rejects(db, real=15)
 
     feedback_review.cmd_feedback_review()
     assert sent, "send() not called for >=10 feedback entries"
     msg = sent[0]
     assert msg["title"].startswith(BRAND), f"title not branded: {msg['title']!r}"
     _assert_no_jargon(msg["body"], "feedback-review")
+
+
+def _seed_rejects(db, *, real=0, synthetic=0, orphan=0):
+    """Seed rejected jobs and their feedback_log rows (#1337)."""
+    conn = sqlite3.connect(db)
+    for kind, n, synth in (("r", real, 0), ("s", synthetic, 1)):
+        for i in range(n):
+            job_id = f"fb-{kind}{i}"
+            conn.execute(
+                "INSERT INTO jobs (id, title, stage, synthetic) VALUES (?, 'Grant Writer', 'rejected', ?)",
+                (job_id, synth),
+            )
+            conn.execute("INSERT INTO feedback_log (job_id, reason) VALUES (?, 'too senior')", (job_id,))
+    for i in range(orphan):
+        conn.execute("INSERT INTO feedback_log (job_id, reason) VALUES (?, 'too senior')", (f"gone{i}",))
+    conn.commit()
+    conn.close()
+
+
+def test_feedback_review_count_skips_synthetic_and_orphan_rows(fixtured_db, monkeypatch):
+    """The 'passed on N jobs' count matches analyze_feedback: no synthetic or orphan rows (#1337)."""
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, real=12, synthetic=3, orphan=2)
+
+    feedback_review.cmd_feedback_review()
+    assert sent, "send() not called for 12 real rejects"
+    assert "passed on 12 jobs" in sent[0]["body"]
+    assert "passed on 17 jobs" not in sent[0]["body"]
+
+
+def test_feedback_review_synthetic_only_sends_nothing(fixtured_db, monkeypatch):
+    """Synthetic rejects never count toward the send threshold (#1337)."""
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, synthetic=10)
+
+    feedback_review.cmd_feedback_review()
+    assert not sent
 
 
 def test_all_send_titles_are_branded():
