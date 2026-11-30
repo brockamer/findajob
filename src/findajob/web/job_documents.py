@@ -62,7 +62,7 @@ class Document:
     download_name: str | None
     editable_md: bool
     recipient: str | None
-    earlier: tuple[str, ...]
+    earlier: tuple[tuple[str, float], ...]
     extra_downloads: tuple[tuple[str, str], ...]
 
 
@@ -121,11 +121,11 @@ def _document_for_group(
     else:
         docx = top.get(".docx")
         download_name = docx[0] if docx else read_name
-    earlier: list[str] = []
+    earlier: list[tuple[str, float]] = []
     for stem in ordered[1:]:
         old = stems[stem].get(".md") or stems[stem].get(".txt")
         if old:
-            earlier.append(old[0])
+            earlier.append(old)
     return Document(
         key=key,
         label=label,

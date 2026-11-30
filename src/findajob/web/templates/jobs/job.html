@@ -2,7 +2,9 @@
   The job page (#1400): the job's story as steps, with its posting, details and notes.
   Context: fp, title, where, status (label, tone), score, posting_url, steps, learned,
   pay, people, applied_before, found_on, notes, earlier_notes, can_edit, marked,
-  no_documents, other_files.
+  no_documents, other_files, day_of.
+  The Interviewing step shows the interview prep pack (_pack.html) in place of its document
+  list; the current step shows Listen (_listen.html) when it has episodes or can make them.
   Each document sits on the step that produced it (see _doc.html). It shows no cost figure.
 #}
 {% extends "ui/base.html" %}
@@ -40,7 +42,7 @@
 
 <ol class="story">
   {% for step in steps %}
-  <li class="story-step"{% if step.current %} aria-current="step"{% endif %}>
+  <li class="story-step"{% if step.key == "interviewing" %} id="interview"{% endif %}{% if step.current %} aria-current="step"{% endif %}>
     <h2>{{ step.title }}</h2>
     {% if step.text %}<p>{{ step.text }}</p>{% endif %}
     {% if step.extra.posting is defined %}
@@ -76,9 +78,16 @@
       {% endif %}
     </div>
     {% endif %}
+    {% if step.extra.pack is defined %}
+    {% include "jobs/_pack.html" %}
+    {% else %}
     {% for doc in step.documents %}
-    {{ doc_row(doc, fp, can_edit) }}
+    {{ doc_row(doc, fp, can_edit, day_of) }}
     {% endfor %}
+    {% endif %}
+    {% if step.extra.listen is defined %}
+    {% include "jobs/_listen.html" %}
+    {% endif %}
   </li>
   {% endfor %}
 </ol>

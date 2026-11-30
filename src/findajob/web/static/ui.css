@@ -877,3 +877,102 @@ button.chip:hover {
   font-size: 16px;
   margin: 0 0 8px;
 }
+
+/* Job page: interview prep pack, flashcard viewer and Listen (#1400) */
+.prep-pack,
+.listen {
+  margin: 8px 0 0;
+}
+.listen h3 {
+  font-size: 15px;
+  margin: 12px 0 4px;
+}
+.job-notice {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.pack-action {
+  padding: 0 0 8px;
+}
+.doc-actions audio {
+  max-width: 100%;
+}
+.fc-study {
+  padding: 4px 0 8px;
+}
+.fc-viewer {
+  margin: 8px 0 0;
+  max-width: 640px;
+}
+.fc-bar,
+.fc-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.fc-nav {
+  margin: 8px 0 0;
+}
+.fc-card {
+  min-height: 200px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+  border-radius: var(--r-s);
+}
+.fc-card.flipped {
+  background: var(--sunk);
+  border-color: var(--accent);
+}
+.fc-side {
+  margin: 0 0 12px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+.fc-text {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.fc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  margin: 12px 0 0;
+}
+.fc-tag {
+  padding: 2px 8px;
+  font-size: 11px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.fc-viewer.fc-full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  max-width: none;
+  margin: 0;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--surface);
+}
+.fc-viewer.fc-full .fc-card {
+  min-height: 320px;
+}

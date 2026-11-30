@@ -47,3 +47,62 @@ window.jobPage = {
       .catch(function () { return "Download didn't work."; });
   },
 };
+
+// The flashcard viewer on the job page (#1400), a copy of the one inline in
+// templates/materials/folder.html. A global function, because Alpine evaluates
+// x-data="flashcardViewer(...)" in the global scope.
+function flashcardViewer(cards) {
+  return {
+    allCards: cards,
+    filteredCards: cards,
+    currentIndex: 0,
+    flipped: false,
+    activeTag: 'all',
+    isFullscreen: false,
+    allTags: [...new Set(cards.flatMap(function (c) { return c.tags || []; }))].sort(),
+    get currentCard() {
+      return this.filteredCards[this.currentIndex] || { front: '', back: '', tags: [] };
+    },
+    filterCards() {
+      if (this.activeTag === 'all') {
+        this.filteredCards = this.allCards;
+      } else {
+        const tag = this.activeTag;
+        this.filteredCards = this.allCards.filter(function (c) { return (c.tags || []).includes(tag); });
+      }
+      this.currentIndex = 0;
+      this.flipped = false;
+    },
+    shuffle() {
+      const arr = [...this.filteredCards];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      this.filteredCards = arr;
+      this.currentIndex = 0;
+      this.flipped = false;
+    },
+    flip() { this.flipped = !this.flipped; },
+    next() {
+      if (this.currentIndex < this.filteredCards.length - 1) {
+        this.currentIndex++;
+        this.flipped = false;
+      }
+    },
+    prev() {
+      if (this.currentIndex > 0) {
+        this.currentIndex--;
+        this.flipped = false;
+      }
+    },
+    toggleFullscreen() { this.isFullscreen = !this.isFullscreen; },
+    handleKey(e) {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if (e.key === 'ArrowRight') this.next();
+      else if (e.key === 'ArrowLeft') this.prev();
+      else if (e.key === ' ') { e.preventDefault(); this.flip(); }
+      else if (e.key === 'Escape' && this.isFullscreen) this.toggleFullscreen();
+    }
+  };
+}

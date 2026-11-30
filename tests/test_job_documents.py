@@ -91,7 +91,7 @@ def test_read_and_download_names(tmp_path: Path) -> None:
     resume = by_key["resume"]
     assert resume.read_name == _n("Resume", NEW, "md")
     assert resume.download_name == _n("Resume", NEW, "docx")
-    assert resume.earlier == (_n("Resume", OLD, "md"),)
+    assert [n for n, _m in resume.earlier] == [_n("Resume", OLD, "md")]
     assert resume.editable_md is True
     # no .docx: the download is the readable file
     changes = by_key["resume_changes"]
@@ -114,7 +114,7 @@ def test_hidden_files_absent(tmp_path: Path) -> None:
         n
         for ds in docs.values()
         for d in ds
-        for n in (d.read_name, d.download_name, *d.earlier, *(x[1] for x in d.extra_downloads))
+        for n in (d.read_name, d.download_name, *(e[0] for e in d.earlier), *(x[1] for x in d.extra_downloads))
         if n
     }
     for hidden in (
@@ -167,7 +167,7 @@ def test_newest_stem_wins_by_mtime_and_earlier_is_newest_first() -> None:
     ]
     resume = jd.documents_by_step(files)["drafts"][0]
     assert resume.read_name == _n("Resume", "20260102", "md")
-    assert resume.earlier == (_n("Resume", "20260103", "md"), _n("Resume", "20260101", "md"))
+    assert resume.earlier == ((_n("Resume", "20260103", "md"), 20.0), (_n("Resume", "20260101", "md"), 10.0))
 
 
 def test_txt_is_the_read_name_when_no_md() -> None:

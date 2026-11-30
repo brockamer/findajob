@@ -628,3 +628,283 @@ def test_notes_heading_and_copy_label(base: Path) -> None:
     text = visible_text(_page(base))
     assert "Your notes" in text
     assert "Copy — paste into Google Docs" in text
+
+
+# ── interview prep pack and Listen (Task 7) ────────────────────────────────────
+
+CARDS = [
+    {"front": "Why this role?", "back": "It fits my work.", "tags": ["fit"]},
+    {"front": "Biggest win?", "back": "Cut delivery time.", "tags": ["wins"]},
+]
+MP3 = "interview_prep_podcast_brief.mp3"
+
+
+@pytest.fixture(autouse=True)
+def _no_gemini_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+
+def _pack_files(*, notes: bool = True, study: bool = True, cards: bool = True) -> dict[str, str]:
+    files = {
+        f"JD - {CO} - {TITLE}.md": "posting file text",
+        _n("Briefing", "md"): "# Briefing\nText",
+    }
+    if notes:
+        files[_n("Interview Prep", "md")] = "# Notes\nAsk about deliveries."
+    if study:
+        files[_n("Study Guide", "md")] = "# Guide\nKey themes."
+    if cards:
+        files[_n("Flashcards", "apkg")] = "x"
+        files[_n("Flashcards", "csv")] = "q,a"
+        files[_n("Flashcards", "json")] = json.dumps(CARDS)
+    return files
+
+
+def _interview_job(base: Path, files: dict[str, str] | None = None, stage: str = "interview") -> str:
+    folder = make_folder(base, "lakeside", _pack_files() if files is None else files)
+    job_id = seed_job(base, stage=stage, prep_folder_path=str(folder), stage_updated="2026-03-15 15:00:00")
+    add_stage(base, job_id, "briefing_ready", at="2026-03-11 10:00:00")
+    add_stage(base, job_id, "interview", at="2026-03-15 15:00:00")
+    return job_id
+
+
+def test_interviewing_pack_with_listen(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    _interview_job(base)
+    (base / "companies" / "lakeside" / MP3).write_bytes(b"ID3")
+    html = _page(base)
+    text = visible_text(html)
+
+    assert 'id="interview"' in html
+    assert 'id="listen"' in html
+    interview = text.index("Interviewing Mar 15")
+    positions = [text.index(w, interview) for w in ("Interview notes", "Study guide", "Flashcards", "Listen")]
+    assert positions == sorted(positions)
+    for label in ("Interview notes", "Study guide", "Flashcards"):
+        assert text.count(label) == 1, label
+    # generate forms: plain POST with a hidden next=job
+    for action in ("/materials/fp/study-guide", "/materials/fp/flashcards", "/materials/fp/podcast/brief"):
+        assert re.search(
+            rf'<form method="post" action="{re.escape(action)}"[^>]*>\s*<input type="hidden" name="next" value="job">',
+            html,
+        ), action
+    assert "Write it again" in text
+    assert "Make them again" in text
+    assert "Make it again" in text  # the brief episode exists
+    assert "Make this episode" in text  # the others do not
+    assert "Write the study guide" not in text
+    assert "Make flashcards" not in text
+    # the flashcard viewer
+    assert "Study here" in text
+    for word in ("Question", "Answer", "Shuffle", "Full screen", "Back", "Next", "All topics"):
+        assert word in text, word
+    assert "flashcardViewer(" in html
+    assert "Why this role?" in html
+    # Listen: audio and a download; one row per format
+    assert re.search(r'<audio controls preload="metadata"[^>]*src="/materials/fp/' + MP3, html)
+    assert "Deep Dive" in text and "The Brief" in text and "Q&A Drill" in text
+    assert "Download" in text
+    assert not re.search(r"\bmin\b|minute|~\d", text)
+    assert not re.search(r"MB|KB|UTC", text)
+    assert_plain(html)
+
+
+def test_pack_is_in_place_of_the_generic_document_list(base: Path) -> None:
+    _interview_job(base)
+    text = visible_text(_page(base))
+    for label in ("Interview notes", "Study guide", "Flashcards", "Briefing"):
+        assert text.count(label) == 1, label
+
+
+def test_pack_without_key_has_no_generate_podcast_and_no_listen(base: Path) -> None:
+    _interview_job(base)
+    html = _page(base)
+    assert "Listen" not in visible_text(html)
+    assert 'id="listen"' not in html
+    assert "/podcast/" not in html
+    assert "<audio" not in html
+
+
+def test_generating_labels_replace_the_forms(base: Path) -> None:
+    job_id = _interview_job(base)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO background_tasks (kind, job_id, status) VALUES ('study_guide', ?, 'running')", (job_id,)
+        )
+        conn.execute(
+            "INSERT INTO background_tasks (kind, job_id, status) VALUES ('interview_prep', ?, 'running')",
+            (job_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    html = _page(base)
+    text = visible_text(html)
+    assert "findajob is writing your interview notes." in text
+    assert "Being made…" in text
+    assert "/materials/fp/study-guide" not in html
+    assert "/materials/fp/flashcards" in html
+    assert '<span class="muted">Being made…</span>' in html
+
+
+def test_podcast_being_made_replaces_its_forms(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    job_id = _interview_job(base)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO background_tasks (kind, job_id, status) VALUES ('podcast', ?, 'running')", (job_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    html = _page(base)
+    assert "/materials/fp/podcast/" not in html
+    assert html.count('<span class="muted">Being made…</span>') == 5
+
+
+def test_first_time_labels_when_nothing_exists(base: Path) -> None:
+    _interview_job(base, _pack_files(study=False, cards=False))
+    text = visible_text(_page(base))
+    assert "Write the study guide" in text
+    assert "Make flashcards" in text
+    assert "Study here" not in text
+    assert text.count("Study guide") == 1
+    assert text.count("Flashcards") == 1
+
+
+def test_no_forms_when_the_job_is_past_interviewing(base: Path) -> None:
+    _interview_job(base, stage="offer")
+    html = _page(base)
+    assert "/materials/fp/study-guide" not in html
+    assert "/materials/fp/flashcards" not in html
+
+
+@pytest.mark.parametrize(
+    ("code", "sentence"),
+    [
+        ("already_generating", "This is already being made. Give it a minute."),
+        ("spend_ceiling", "Your monthly budget is used up."),
+        ("generation_failed", "That didn't work. Try again later."),
+        (
+            "missing_artifacts",
+            "Your briefing and interview notes need to be ready first. If the notes are still being written, "
+            "try again in a minute.",
+        ),
+    ],
+)
+@pytest.mark.parametrize("param", ["study_materials_error", "podcast_error"])
+def test_each_fixed_code_renders_its_sentence(
+    base: Path, monkeypatch: pytest.MonkeyPatch, param: str, code: str, sentence: str
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    _interview_job(base)
+    r = client_for(base).get(f"/jobs/fp/?{param}={code}")
+    assert r.status_code == 200
+    assert sentence in visible_text(r.text)
+    assert_plain(r.text)
+
+
+def test_podcasts_unavailable_renders_its_sentence_without_a_key(base: Path) -> None:
+    _interview_job(base)
+    r = client_for(base).get("/jobs/fp/?podcast_error=podcasts_unavailable")
+    assert "Listening isn't available right now." in visible_text(r.text)
+    assert "Make this episode" not in r.text
+
+
+@pytest.mark.parametrize("param", ["study_materials_error", "podcast_error"])
+def test_unknown_error_values_are_never_echoed(base: Path, monkeypatch: pytest.MonkeyPatch, param: str) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    _interview_job(base)
+    for value in ("<b>zzz</b>", "zzz", "free_paused_zzz"):
+        r = client_for(base).get(f"/jobs/fp/?{param}={value}")
+        assert r.status_code == 200
+        assert "zzz" not in r.text
+        assert 'role="alert"' not in r.text.split('id="interview"', 1)[1].split("</ol>", 1)[0]
+
+
+def test_free_mode_notice_shows_only_while_it_is_on(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob.web.routes import materials
+
+    _interview_job(base)
+    url = "/jobs/fp/?study_materials_error=free_mode_refused"
+    monkeypatch.setattr(materials, "launch_refusal", lambda kind, **k: "The free limit is used up for today.")
+    assert "The free limit is used up for today." in visible_text(client_for(base).get(url).text)
+    monkeypatch.setattr(materials, "launch_refusal", lambda kind, **k: None)
+    assert "free limit" not in visible_text(client_for(base).get(url).text)
+
+
+def test_free_paused_reason_renders_its_sentence(base: Path) -> None:
+    from findajob.llm import free_mode
+    from findajob.llm.openrouter import FreeModelsPaused
+
+    _interview_job(base)
+    sentence = free_mode.message_for(FreeModelsPaused(reason="daily_cap", role=""))
+    r = client_for(base).get("/jobs/fp/?study_materials_error=free_paused_daily_cap")
+    assert sentence in visible_text(r.text)
+
+
+def test_post_with_next_job_lands_on_the_job_page(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _interview_job(base, _pack_files(notes=False))
+    client = client_for(base)
+    r = client.post("/materials/fp/study-guide", data={"next": "job"})
+    assert r.history, "expected a redirect"
+    assert str(r.url).endswith("/jobs/fp/?study_materials_error=missing_artifacts#interview")
+    assert r.status_code == 200
+    assert "Your briefing and interview notes need to be ready first." in visible_text(r.text)
+
+
+def test_listen_needs_a_key_or_an_episode(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _interview_job(base)
+    assert "Listen" not in visible_text(_page(base))
+    (base / "companies" / "lakeside" / MP3).write_bytes(b"ID3")
+    html = _page(base)
+    assert "Listen" in visible_text(html)
+    assert "<audio" in html
+    assert "Make this episode" not in html and "Make it again" not in html
+
+
+def test_listen_sits_on_the_current_step(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    # A drafts job: the current step is "Drafts written".
+    _drafts_job(base)
+    html = _page(base)
+    text = visible_text(html)
+    assert html.count('id="listen"') == 1
+    assert text.index("Drafts written") < text.index("Listen")
+    assert "Make this episode" in text
+
+
+def test_listen_on_the_closing_step_of_a_closed_job(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts_job(base, stage="rejected", reject_reason="Not for me")
+    (base / "companies" / "lakeside" / MP3).write_bytes(b"ID3")
+    html = _page(base)
+    text = visible_text(html)
+    assert html.count('id="listen"') == 1
+    assert text.index("You passed") < text.index("Listen")
+    assert "<audio" in html
+
+
+def test_no_listen_on_a_found_only_job(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    folder = make_folder(base, "lakeside", {f"JD - {CO} - {TITLE}.md": "x"})
+    seed_job(base, stage="scored", prep_folder_path=str(folder))
+    html = _page(base)
+    assert "Listen" not in visible_text(html)
+    assert 'id="listen"' not in html
+
+
+def test_no_listen_for_a_job_with_no_folder(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    seed_job(base, stage="materials_drafted")
+    assert "Listen" not in visible_text(_page(base))
+
+
+def test_earlier_versions_carry_their_saved_day(base: Path) -> None:
+    import os
+
+    _drafts_job(base, extra_files={_n("Resume", "md", "20260301"): "old resume"})
+    folder = base / "companies" / "lakeside"
+    # 2026-03-01 12:00 UTC
+    os.utime(folder / _n("Resume", "md", "20260301"), (1772366400, 1772366400))
+    html = _page(base)
+    assert re.search(r"Mar 1\s*·\s*<a[^>]*>Read</a>", html) or "Mar 1 · " in visible_text(html)

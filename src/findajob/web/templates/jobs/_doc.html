@@ -1,13 +1,13 @@
 {#
   One document on the job page (#1400): its name, then Read, Edit, Copy and Download.
-  doc is a job_documents.Document. The Edit button shows only when can_edit is true and
+  doc is a job_documents.Document; day_of turns a file's mtime into its saved day ("Mar 10"). The Edit button shows only when can_edit is true and
   the document is a markdown file. Each row holds its own Alpine state.
 
   Values placed inside Alpine expressions go through |tojson in single-quoted
   attributes: tojson turns a quote into an escape, so a file name cannot end the string.
 #}
 {% from "ui/_components.html" import button %}
-{% macro doc_row(doc, fingerprint, can_edit) -%}
+{% macro doc_row(doc, fingerprint, can_edit, day_of) -%}
   {%- set base = "/materials/" ~ (fingerprint | urlencode) -%}
   {%- set label = ("Outreach notes for " ~ doc.recipient) if doc.recipient else doc.label -%}
   {%- set raw_url = (base ~ "/" ~ (doc.read_name | urlencode) ~ "?raw=1") if doc.read_name else none -%}
@@ -38,7 +38,7 @@
       <summary>Earlier versions</summary>
       <ul class="earlier">
         {% for old in doc.earlier %}
-        <li>{{ button("Read", "ghost sm", href=base ~ "/" ~ (old | urlencode) ~ "?next=job") }}</li>
+        <li>{{ day_of(old[1]) }} · {{ button("Read", "ghost sm", href=base ~ "/" ~ (old[0] | urlencode) ~ "?next=job") }}</li>
         {% endfor %}
       </ul>
     </details>

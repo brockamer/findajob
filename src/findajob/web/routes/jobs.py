@@ -13,8 +13,9 @@ cannot collide because ``{fingerprint}`` never matches a ``/``.
 
 from __future__ import annotations
 
+import os
 import sqlite3
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,9 @@ from findajob.web.folder_resolver import resolve_folder
 from findajob.web.return_to import job_page_url
 from findajob.web.routes.materials import (
     POST_APPLIED_STAGES,
+    _build_podcast_context,
+    _build_study_materials_context,
+    _free_mode_notice,
     _latest_applied_date,
     _marked_content_warnings,
     _resolve_folder_with_speculative_fallback,
@@ -48,23 +52,99 @@ _COLUMNS = (
 
 _NO_DOCS: dict[str, list[job_documents.Document]] = {}
 
+# The words for each fixed error code a generate route sends back. Only these codes map to
+# text; any other value shows nothing and is never echoed. The free-mode codes
+# (``free_mode_refused``, ``free_paused_<reason>``) come from ``materials._free_mode_notice``.
+_COMMON_ERRORS = {
+    "already_generating": "This is already being made. Give it a minute.",
+    "spend_ceiling": "Your monthly budget is used up.",
+    "generation_failed": "That didn't work. Try again later.",
+    "missing_artifacts": (
+        "Your briefing and interview notes need to be ready first. "
+        "If the notes are still being written, try again in a minute."
+    ),
+}
+_STUDY_ERRORS = _COMMON_ERRORS
+_PODCAST_ERRORS = {**_COMMON_ERRORS, "podcasts_unavailable": "Listening isn't available right now."}
+_STUDY_KINDS = ("study_guide", "flashcards")
+_PODCAST_KINDS = ("podcast",)
+# Steps from Researched on: a job that reached one of these can have an episode.
+_LISTEN_STEPS = frozenset({"researched", "drafts", "applied", "interviewing", "offer"})
 
-def _documents(row: sqlite3.Row, db: sqlite3.Connection, root: Path) -> tuple[Path | None, dict[str, list[Any]]]:
-    """The job's folder (or None) and its documents per step.
+
+def _error_notice(code: str, table: dict[str, str], kinds: tuple[str, ...]) -> str:
+    """The sentence for a fixed error code, or "" for anything else."""
+    return table.get(code) or _free_mode_notice(code, kinds)
+
+
+def _documents(
+    row: sqlite3.Row, db: sqlite3.Connection, root: Path
+) -> tuple[Path | None, list[tuple[str, float]], dict[str, list[Any]]]:
+    """The job's folder (or None), its files and its documents per step.
 
     Only a row that names a folder is looked up; with neither column set no
     filesystem call is made.
     """
     if not (row["prep_folder_path"] or (row["synthetic"] and row["speculative_briefing_folder"])):
-        return None, _NO_DOCS
+        return None, [], _NO_DOCS
     folder = _resolve_folder_with_speculative_fallback(row["fingerprint"], db, root)
     if folder is None:
-        return None, _NO_DOCS
+        return None, [], _NO_DOCS
     try:
         files = job_documents.list_folder(folder)
     except OSError:
-        return folder, _NO_DOCS
-    return folder, job_documents.documents_by_step(files)
+        return folder, [], _NO_DOCS
+    return folder, files, job_documents.documents_by_step(files)
+
+
+def _prep_pack(
+    folder: Path | None,
+    files: list[tuple[str, float]],
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    notice: str,
+) -> dict[str, Any]:
+    """What the Interviewing step shows instead of its plain document list."""
+    study = None
+    cards: list[Any] = []
+    if folder is not None:
+        if row["stage"] == "interview":
+            try:
+                study = _build_study_materials_context(folder, db=db, job_id=row["id"])
+            except OSError:
+                study = None
+        cards = job_documents.latest_flashcards(files, folder) or []
+    return {
+        "writing_notes": find_active_for_subject(db, row["id"], "interview_prep") is not None,
+        "study": study,
+        "cards": [c for c in cards if isinstance(c, dict)],
+        "error": notice,
+    }
+
+
+def _listen(folder: Path, db: sqlite3.Connection, job_id: str, notice: str) -> dict[str, Any] | None:
+    """The Listen block, or None when there is nothing to show.
+
+    One row per podcast format. Only the label, file name, whether the episode exists
+    and whether one is being made are read: no length, size or time.
+    """
+    can_make = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    try:
+        entries = _build_podcast_context(folder, db=db, job_id=job_id)
+    except OSError:
+        entries = []
+    rows = [
+        {k: e[k] for k in ("format_key", "format_label", "filename", "exists", "generating")}
+        for e in entries
+        if e["exists"] or can_make
+    ]
+    if not rows and not notice:
+        return None
+    return {"rows": rows, "can_make": can_make, "error": notice}
+
+
+def _saved_day(mtime: float) -> str:
+    return job_story.format_day(datetime.fromtimestamp(mtime, UTC))
 
 
 def _sent_on(folder: Path | None, stage: str) -> date | None:
@@ -128,7 +208,7 @@ def job_page(
         raise HTTPException(status_code=404, detail="job not found")
 
     root: Path = request.app.state.companies_root
-    folder, docs = _documents(row, db, root)
+    folder, files, docs = _documents(row, db, root)
     prep_folder = resolve_folder(fingerprint, db, root) if folder is not None else None
     has_briefing = any(d.key == "briefing" for d in docs.get("researched", []))
 
@@ -176,6 +256,18 @@ def job_page(
     target.extra["posting"] = posting
     target.extra["posting_doc"] = posting_doc
 
+    # The interview prep pack sits on the Interviewing step, in place of its document list.
+    interviewing = next((s for s in steps if s.key == "interviewing"), None)
+    if interviewing is not None:
+        study_notice = _error_notice(request.query_params.get("study_materials_error", ""), _STUDY_ERRORS, _STUDY_KINDS)
+        interviewing.extra["pack"] = _prep_pack(folder, files, db, row, study_notice)
+    # Listen is one block on the current step, from Researched on.
+    if folder is not None and any(s.key in _LISTEN_STEPS for s in steps):
+        podcast_notice = _error_notice(request.query_params.get("podcast_error", ""), _PODCAST_ERRORS, _PODCAST_KINDS)
+        listen = _listen(folder, db, row["id"], podcast_notice)
+        if listen is not None:
+            steps[-1].extra["listen"] = listen
+
     pill_label, pill_tone = job_story.status_pill(
         stage, synthetic=synthetic, dupe=dupe, has_briefing=has_briefing, drafting=drafting
     )
@@ -208,5 +300,6 @@ def job_page(
         "marked": _marked_text(folder, request.app.state.base_root),
         "no_documents": folder is not None and not any(docs.values()),
         "other_files": docs.get("other", []),
+        "day_of": _saved_day,
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
