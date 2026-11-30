@@ -100,14 +100,18 @@ def _parse_entry(raw: object) -> ModelInfo | None:
             return None
     top = raw.get("top_provider")
     max_completion = _int_or_none(top.get("max_completion_tokens")) if isinstance(top, dict) else None
+    input_per_mtok = prompt * _PER_MTOK
+    output_per_mtok = completion * _PER_MTOK
+    if not (math.isfinite(input_per_mtok) and math.isfinite(output_per_mtok)):
+        return None  # e.g. "1e305" per token overflows once scaled to per-million
     web = _price(pricing.get("web_search"))
     params = raw.get("supported_parameters")
     name = raw.get("name")
     return ModelInfo(
         id=model_id,
         name=name if isinstance(name, str) else model_id,
-        input_per_mtok=prompt * _PER_MTOK,
-        output_per_mtok=completion * _PER_MTOK,
+        input_per_mtok=input_per_mtok,
+        output_per_mtok=output_per_mtok,
         context_length=_int_or_none(raw.get("context_length")),
         max_completion_tokens=max_completion,
         has_web_search=isinstance(params, list) and "web_search_options" in params,
@@ -141,7 +145,10 @@ def _fetch() -> ModelList | None:
         return None
     try:
         body = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+    except (
+        ValueError,
+        RecursionError,
+    ):  # JSONDecodeError and UnicodeDecodeError are ValueErrors; so is an int over 4300 digits
         return None
     if not isinstance(body, dict):
         return None

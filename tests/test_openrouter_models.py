@@ -24,6 +24,7 @@ import copy
 import http.client
 import io
 import json
+import math
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -357,6 +358,39 @@ def test_overflowing_web_search_price_is_none(monkeypatch: pytest.MonkeyPatch) -
     models = fetch_models()
     assert models is not None
     assert models["deepseek/deepseek-v3.2"].web_search_price_per_request is None
+
+
+def test_integer_over_the_int_string_limit_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """json.loads raises a plain ValueError for an int of more than 4300 digits, anywhere in the body."""
+    entry = json.dumps(_entry("deepseek/deepseek-v3.2")).encode()
+    body = b'{"junk": ' + b"9" * 5000 + b', "data": [' + entry + b"]}"
+    _serve(monkeypatch, body)
+    assert fetch_models() is None
+
+
+@pytest.mark.parametrize("field", ["prompt", "completion"])
+def test_price_that_overflows_when_scaled_to_per_million_drops_the_entry(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """float("1e305") is finite, but times 1e6 it is infinity."""
+    bad = _entry("anthropic/claude-haiku-5.5")
+    bad["pricing"][field] = "1e305"
+    good = _entry("deepseek/deepseek-v3.2")
+    _serve(monkeypatch, _body(bad, good))
+    models = fetch_models()
+    assert models is not None
+    assert list(models) == ["deepseek/deepseek-v3.2"]
+
+
+def test_huge_finite_web_search_price_is_kept_finite(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The per-request price is not scaled, so a finite value stays finite and never becomes inf."""
+    e = _entry("deepseek/deepseek-v3.2")
+    e["pricing"]["web_search"] = "1e305"
+    _serve(monkeypatch, _body(e))
+    models = fetch_models()
+    assert models is not None
+    price = models["deepseek/deepseek-v3.2"].web_search_price_per_request
+    assert price is not None and math.isfinite(price)
 
 
 def test_over_cap_body_returns_none_and_the_read_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
