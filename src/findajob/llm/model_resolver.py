@@ -224,6 +224,15 @@ def role_info(role: str, *, config_dir: Path | None = None) -> RoleInfo:
     )
 
 
+def role_max_tokens(role: str, *, config_dir: Path | None = None) -> int | None:
+    """The role file's ``max_tokens:`` as an int, or ``None`` when absent or not a whole number."""
+    raw = _frontmatter_fields(_locate(config_dir, None)[0], role).get("max_tokens", "")
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
 def _strip_prefix(raw: str) -> str:
     return raw[len(_OPENROUTER_PREFIX) :] if raw.startswith(_OPENROUTER_PREFIX) else raw
 
@@ -260,36 +269,55 @@ def _reset_event_memory() -> None:
         _reported.clear()
 
 
-def _load(cfg: Path) -> dict[str, str]:
+def _read_section(cfg: Path) -> tuple[dict[object, object] | None, int, str | None]:
+    """Read the override file: ``(overrides mapping or None, mtime_ns, error)``.
+
+    ``error`` is ``None`` for a readable file (absent, empty, ``overrides:``
+    left blank and ``overrides: {}`` all read as no overrides), else why the
+    file cannot be used. The one place that decides "unreadable".
+    """
     path = overrides_path(cfg)
     try:
         mtime_ns = path.stat().st_mtime_ns
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return {}
+        return None, 0, None
     except (OSError, UnicodeDecodeError) as exc:
         # Any read or decode failure is "unreadable": defaults, one event per file version.
         try:
             mtime_ns = path.stat().st_mtime_ns
         except OSError:
             mtime_ns = 0
-        _report_once("model_overrides_unreadable", path, mtime_ns, error=type(exc).__name__)
-        return {}
+        return None, mtime_ns, type(exc).__name__
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError:
-        _report_once("model_overrides_unreadable", path, mtime_ns, error="yaml")
-        return {}
+        return None, mtime_ns, "yaml"
     if data is None:
-        return {}
+        return None, mtime_ns, None
     if not isinstance(data, dict):
-        _report_once("model_overrides_unreadable", path, mtime_ns, error="not_a_mapping")
-        return {}
+        return None, mtime_ns, "not_a_mapping"
     section = data.get("overrides")
     if section is None:
-        return {}
+        return None, mtime_ns, None
     if not isinstance(section, dict):
-        _report_once("model_overrides_unreadable", path, mtime_ns, error="overrides_not_a_mapping")
+        return None, mtime_ns, "overrides_not_a_mapping"
+    return section, mtime_ns, None
+
+
+def overrides_unreadable(*, config_dir: Path | None = None) -> bool:
+    """True when the override file exists but cannot be used (the Models page shows a banner)."""
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    return _read_section(cfg)[2] is not None
+
+
+def _load(cfg: Path) -> dict[str, str]:
+    path = overrides_path(cfg)
+    section, mtime_ns, error = _read_section(cfg)
+    if error is not None:
+        _report_once("model_overrides_unreadable", path, mtime_ns, error=error)
+        return {}
+    if section is None:
         return {}
 
     choosable = set(choosable_roles(config_dir=cfg))

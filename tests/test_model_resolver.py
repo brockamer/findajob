@@ -327,3 +327,45 @@ def test_every_shipped_role_resolves_to_its_default() -> None:
         r = resolve(p.stem, roles_dir=_REPO / "config" / "roles")
         assert r.source == "default", p.stem
         assert parse_model_id(r.api_id) is not None, f"{p.stem}: shipped default {r.api_id!r} fails the id parse"
+
+
+# ── overrides_unreadable / role_max_tokens (the Models page) ─────────────
+
+
+@pytest.mark.parametrize(
+    ("content", "unreadable"),
+    [
+        (None, False),  # no file
+        ("", False),
+        ("overrides:\n", False),
+        ("overrides: {}\n", False),
+        ("overrides:\n  alpha: vendor-a/model-one\n", False),
+        ("overrides:\n  nobody: vendor-a/x\n", False),  # unknown role is skipped, the file is readable
+        ("overrides: [a, b]\n", True),
+        ("- just\n- a list\n", True),
+        ("overrides: {unclosed\n", True),
+        (b"\xff\xfe\x00", True),
+    ],
+)
+def test_overrides_unreadable(cfg: Path, events, content: str | bytes | None, unreadable: bool) -> None:
+    if isinstance(content, bytes):
+        (cfg / "model_overrides.yaml").write_bytes(content)
+    elif content is not None:
+        _write(cfg, content)
+    assert mr.overrides_unreadable(config_dir=cfg) is unreadable
+    assert events == []  # a question about the file reports no event
+
+
+def test_overrides_unreadable_agrees_with_the_loader_event(cfg: Path, events) -> None:
+    _write(cfg, "overrides: [a, b]\n")
+    assert mr.overrides_unreadable(config_dir=cfg) is True
+    assert load_overrides(config_dir=cfg) == {}
+    assert [n for n, _ in events] == ["model_overrides_unreadable"]
+
+
+def test_role_max_tokens(cfg: Path) -> None:
+    assert mr.role_max_tokens("alpha", config_dir=cfg) == 100
+    assert mr.role_max_tokens("beta", config_dir=cfg) is None  # absent
+    assert mr.role_max_tokens("missing", config_dir=cfg) is None
+    (cfg / "roles" / "gamma.md").write_text("---\nmodel: openrouter:v/m\nmax_tokens: lots\n---\nB\n")
+    assert mr.role_max_tokens("gamma", config_dir=cfg) is None

@@ -1,0 +1,51 @@
+{# The inline "Change" panel for one role (#1169). `panel` comes from the route. #}
+<form hx-post="/settings/models/"
+      hx-target="#row-{{ panel.role }}"
+      hx-swap="outerHTML"
+      class="mt-2 space-y-3 rounded border border-slate-200 bg-slate-50 p-3">
+  <input type="hidden" name="role" value="{{ panel.role }}" />
+  <input type="hidden" name="action" value="save" />
+  {% if panel.list_ok %}
+  <div>
+    <label for="model-{{ panel.role }}" class="block text-sm font-medium text-slate-700">Search for a model</label>
+    <input id="model-{{ panel.role }}" name="model" type="text" list="models-{{ panel.role }}"
+           autocomplete="off" placeholder="Start typing a model name"
+           class="mt-1 w-full rounded border-slate-300 text-sm focus:border-slate-500 focus:ring-slate-500" />
+    <datalist id="models-{{ panel.role }}">
+      {% for option in panel.options %}<option value="{{ option.id }}" label="{{ option.label }}"></option>
+      {% endfor %}
+    </datalist>
+  </div>
+  {% else %}
+  <p class="text-sm text-amber-900">{{ unavailable_message }}</p>
+  {% endif %}
+
+  <details class="text-sm text-slate-700">
+    <summary class="cursor-pointer">Details</summary>
+    <div class="mt-1 space-y-1">
+      <div>Model id: <span class="font-mono">{{ panel.details.id }}</span></div>
+      {% if panel.details.prices %}<div>{{ panel.details.prices }}</div>{% endif %}
+      {% if panel.details.context %}<div>Context size: {{ "{:,}".format(panel.details.context) }} tokens</div>{% endif %}
+      {% if panel.details.web_search_extra %}<div>Web searches cost extra and aren't included above.</div>{% endif %}
+    </div>
+  </details>
+
+  <details class="text-sm text-slate-700">
+    <summary class="cursor-pointer">Advanced: paste a model id</summary>
+    <input name="model_advanced" type="text" autocomplete="off" placeholder="vendor/model"
+           class="mt-1 w-full rounded border-slate-300 font-mono text-sm focus:border-slate-500 focus:ring-slate-500" />
+  </details>
+
+  <div class="flex gap-2">
+    <button type="submit"
+            {% if not panel.list_ok %}disabled{% endif %}
+            class="rounded bg-slate-800 px-3 py-1 text-sm text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
+      Use this model
+    </button>
+    <button type="button"
+            class="rounded border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-50"
+            hx-get="/settings/models/{{ panel.role }}/row"
+            hx-target="#row-{{ panel.role }}"
+            hx-swap="outerHTML">Cancel</button>
+  </div>
+</form>

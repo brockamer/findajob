@@ -1,0 +1,42 @@
+{# One role on the Models page (#1169). Swapped whole (outerHTML) by every save, clear and cancel. #}
+<li id="row-{{ row.role }}" class="px-4 py-4 space-y-2">
+  <div>
+    <div class="font-medium text-slate-900">{{ row.label }}</div>
+    {% if row.summary %}<div class="text-sm text-slate-600">{{ row.summary }}</div>{% endif %}
+  </div>
+  <div class="text-sm text-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <span>Model: <span class="font-medium">{{ row.model_name }}</span></span>
+    {% if row.is_override %}
+      <span class="rounded bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-900">Your choice</span>
+      <button type="button"
+              class="text-xs text-slate-600 underline hover:text-slate-900"
+              hx-post="/settings/models/"
+              hx-vals='{{ {"role": row.role, "action": "clear"} | tojson }}'
+              hx-target="#row-{{ row.role }}"
+              hx-swap="outerHTML">Undo</button>
+    {% else %}
+      <span class="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">Shipped default</span>
+    {% endif %}
+  </div>
+  <div class="text-sm text-slate-600">{{ row.cost_text }}</div>
+  {% for warning in row.warnings %}
+  <p class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{{ warning }}</p>
+  {% endfor %}
+  {% if row.message %}
+    {% if row.message[0] == "ok" %}
+    <p role="status" class="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{{ row.message[1] }}</p>
+    {% else %}
+    <p role="alert" class="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">{{ row.message[1] }}</p>
+    {% endif %}
+  {% endif %}
+  <div>
+    <button type="button"
+            class="rounded border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-50"
+            hx-get="/settings/models/{{ row.role }}/panel"
+            hx-target="#panel-{{ row.role }}"
+            hx-swap="innerHTML">Change</button>
+  </div>
+  <div id="panel-{{ row.role }}">
+    {% if row.panel %}{% set panel = row.panel %}{% include "settings/_models_panel.html" %}{% endif %}
+  </div>
+</li>

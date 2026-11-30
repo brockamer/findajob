@@ -345,3 +345,56 @@ def role_use_estimate(
     tokens_out = statistics.median(float(r[1]) for r in rows)
     usd = tokens_in * info.input_per_mtok / 1e6 + tokens_out * info.output_per_mtok / 1e6
     return UseEstimate(usd=usd, basis="rates", n_samples=len(rows))
+
+
+def role_use_estimates(
+    conn: sqlite3.Connection,
+    *,
+    operations: Sequence[str],
+    models: ModelList,
+) -> dict[str, UseEstimate]:
+    """:func:`role_use_estimate` for every id in ``models`` in two queries.
+
+    The Models page prices a role on every model OpenRouter lists, which with one
+    call per model is hundreds of scans of ``cost_log``. This reads the role's
+    last 30 days once and answers each model from memory; each value equals what
+    :func:`role_use_estimate` returns for that model (a test pins the equality).
+    """
+    if not operations:
+        return {mid: UseEstimate(usd=None, basis="none") for mid in models}
+    marks = _placeholders(operations)
+    costs: dict[str, list[float]] = {}
+    for model, cost in conn.execute(
+        f"""SELECT model, cost_usd
+            FROM cost_log
+            WHERE operation IN ({marks})
+              AND cost_usd IS NOT NULL
+              AND logged_at IS NOT NULL
+              AND logged_at >= datetime('now', '-30 days')""",
+        tuple(operations),
+    ):
+        costs.setdefault(model, []).append(float(cost))
+    token_rows = conn.execute(
+        f"""SELECT input_tokens, output_tokens
+            FROM cost_log
+            WHERE operation IN ({marks})
+              AND input_tokens IS NOT NULL
+              AND output_tokens IS NOT NULL
+              AND logged_at IS NOT NULL
+              AND logged_at >= datetime('now', '-30 days')""",
+        tuple(operations),
+    ).fetchall()
+    tokens_in = statistics.median(float(r[0]) for r in token_rows) if token_rows else 0.0
+    tokens_out = statistics.median(float(r[1]) for r in token_rows) if token_rows else 0.0
+
+    out: dict[str, UseEstimate] = {}
+    for mid, info in models.items():
+        own = costs.get(f"openrouter:{mid}")
+        if own:
+            out[mid] = UseEstimate(usd=float(statistics.median(own)), basis="history", n_samples=len(own))
+        elif token_rows:
+            usd = tokens_in * info.input_per_mtok / 1e6 + tokens_out * info.output_per_mtok / 1e6
+            out[mid] = UseEstimate(usd=usd, basis="rates", n_samples=len(token_rows))
+        else:
+            out[mid] = UseEstimate(usd=None, basis="none")
+    return out

@@ -1,0 +1,444 @@
+"""GET + POST /settings/models/ — the operator picks each role's AI model (#1169).
+
+The page lists every choosable role grouped by what it does, with the model in
+use and a cost per use. "Change" opens an inline panel (an HTMX GET) with a
+search box over OpenRouter's model list. A save validates the id, then checks it
+against a fresh copy of the list, then writes ``config/model_overrides.yaml``
+through :func:`findajob.llm.model_resolver.set_override`: the page writes where
+the resolver reads, and the next LLM call in any process uses the new model.
+
+Rules the handlers keep:
+
+- Sync ``def`` routes. The list is fetched BEFORE the resolver's write lock is
+  taken (``set_override`` takes it), so a slow fetch never blocks other saves.
+- A save that sets a model is refused when the list is unavailable (fail
+  closed); Clear still works then, because it needs no guess.
+- Warnings (a ``:free`` model, a research role on a model that cannot search,
+  a ``max_tokens`` above the model's limit) never refuse a save.
+- A save equal to the shipped default is stored as a clear.
+- Every save or clear adds one ``config_changes`` row; a failure to write it
+  emits ``config_change_record_failed`` and does not fail the save.
+- Raw ids, per-million prices and context sizes appear only under "Details" and
+  "Advanced"; the rest of the page speaks in names and cost per use.
+"""
+
+from __future__ import annotations
+
+import re
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, Response
+
+from findajob.audit import log_event
+from findajob.cost_rollups import UseEstimate, role_use_estimate, role_use_estimates
+from findajob.db import connect
+from findajob.llm.model_resolver import (
+    GROUPS,
+    RoleInfo,
+    choosable_roles,
+    default_model,
+    load_overrides,
+    overrides_unreadable,
+    parse_model_id,
+    reject_reason,
+    resolve,
+    role_info,
+    role_max_tokens,
+    set_override,
+)
+from findajob.llm.openrouter import DEFAULT_MAX_TOKENS
+from findajob.metrics.config_changes import record_lever
+from findajob.openrouter_models import ModelInfo, ModelList, fetch_models
+
+router = APIRouter(prefix="/settings/models", tags=["settings"])
+
+CHANGED_BY = "settings_models"
+
+# ── user-facing text (approved wording) ──────────────────────────────────────
+
+GROUP_HEADINGS = {
+    "scoring": "Scoring new jobs (every job found)",
+    "research": "Researching a company (each prep)",
+    "application": "Writing your application (each prep)",
+    "interview": "Interview prep (each interview)",
+    "other": "Other",
+}
+GROUP_UNITS = {
+    "scoring": "per job",
+    "research": "per prep",
+    "application": "per prep",
+    "interview": "per interview",
+    "other": "per use",
+}
+_PREP_GROUPS = ("research", "application")
+
+MSG_NO_ESTIMATE = "Cost estimates appear after your first few jobs."
+MSG_NOT_OFFERED = "OpenRouter doesn't offer a model with that id. Check the spelling, or pick from the list."
+MSG_MOVING_TARGET = "That id picks a different model each time. Choose one specific model."
+MSG_NOT_AN_ID = "That isn't a model id. Pick one from the list, or paste an id like vendor/model."
+MSG_LIST_UNAVAILABLE = (
+    "Can't reach OpenRouter's model list right now, so you can't pick a new model. "
+    "You can still go back to the shipped default."
+)
+MSG_FREE = "Free models may keep or learn from what you send them, and they stop after a daily limit."
+MSG_NO_SEARCH = "This model can't search the web, so company research will be weaker."
+MSG_CUT_OFF = "This model may cut off long answers for this step."
+MSG_UNREADABLE = (
+    "Your saved choices couldn't be read, so findajob is using the shipped defaults. Save a choice to fix this."
+)
+MSG_NO_SUCH_ROLE = "That step doesn't exist."
+MSG_WRITE_FAILED = "Couldn't save your choice. Check that findajob can write to its config folder."
+MSG_PRICE_UNAVAILABLE = "Price unavailable right now"
+MSG_NO_HISTORY = "New, no cost history yet"
+
+_VENDOR_PREFIX = re.compile(r"^[^:]+:\s+")
+
+
+# ── small helpers (unit-tested) ──────────────────────────────────────────────
+
+
+def format_cost(usd: float) -> str:
+    """A cost in the page's words: ``0.2¢`` below a cent, whole cents below a dollar, else ``$1.10``."""
+    if usd < 0.01:
+        return f"{usd * 100:.1f}¢"
+    cents = round(usd * 100)
+    if cents < 100:
+        return f"{cents}¢"
+    return f"${usd:.2f}"
+
+
+def friendly_name(api_id: str, models: ModelList | None) -> str:
+    """The list's name for ``api_id`` without its leading ``Vendor: `` prefix; the bare id when unknown."""
+    info = models.get(api_id) if models is not None else None
+    if info is None:
+        return api_id
+    stripped = _VENDOR_PREFIX.sub("", info.name, count=1)
+    return stripped or info.name
+
+
+def cost_words(models: ModelList) -> dict[str, str]:
+    """``{model id: "Free" | "Low cost" | "Medium cost" | "High cost"}`` from the live prices.
+
+    The blended price is input plus output per million tokens. A model at 0 is
+    ``Free``; the rest are split into thirds by how many priced models are
+    strictly cheaper, so equal prices always get the same word. No quality
+    judgement, no curated list.
+    """
+    blended = {mid: m.input_per_mtok + m.output_per_mtok for mid, m in models.items()}
+    priced = sorted(p for p in blended.values() if p > 0)
+    n = len(priced)
+    words: dict[str, str] = {}
+    for mid, price in blended.items():
+        if price <= 0:
+            words[mid] = "Free"
+            continue
+        cheaper = sum(1 for p in priced if p < price)
+        share = cheaper / n
+        words[mid] = "Low cost" if share < 1 / 3 else "Medium cost" if share < 2 / 3 else "High cost"
+    return words
+
+
+def _unit(group: str) -> str:
+    return GROUP_UNITS.get(group, "per use")
+
+
+def _cost_text(estimate: UseEstimate, models: ModelList | None, unit: str) -> str:
+    if estimate.usd is not None and estimate.basis in ("history", "rates"):
+        return f"about {format_cost(estimate.usd)} {unit}"
+    if models is None:
+        return MSG_PRICE_UNAVAILABLE
+    return MSG_NO_HISTORY
+
+
+def _total_sentence(rows: list[Row]) -> str:
+    """The sentence above the list; a role with no estimate is left out of its sum."""
+    prep = [r.estimate.usd for r in rows if r.group in _PREP_GROUPS and r.estimate.usd is not None]
+    job = next((r.estimate.usd for r in rows if r.role == "job_scorer"), None)
+    parts: list[str] = []
+    if prep:
+        parts.append(f"{format_cost(sum(prep))} per prep")
+    if job is not None:
+        parts.append(f"{format_cost(job)} per job scored")
+    if not parts:
+        return MSG_NO_ESTIMATE
+    return "Your models cost about " + " and ".join(parts) + "."
+
+
+def _warnings(
+    info: RoleInfo, api_id: str, default_id: str | None, models: ModelList | None, max_tokens: int
+) -> list[str]:
+    """Warnings for an operator's choice. Never refusals; none for the shipped default."""
+    out: list[str] = []
+    parsed = parse_model_id(api_id)
+    if parsed is not None and parsed.free:
+        out.append(MSG_FREE)
+    chosen = models.get(api_id) if models is not None else None
+    if chosen is None:
+        return out
+    default_info = models.get(default_id) if models is not None and default_id is not None else None
+    searches = info.group == "research" or (default_info is not None and default_info.has_web_search)
+    if searches and not chosen.has_web_search:
+        out.append(MSG_NO_SEARCH)
+    if chosen.max_completion_tokens is not None and max_tokens > chosen.max_completion_tokens:
+        out.append(MSG_CUT_OFF)
+    return out
+
+
+# ── view data ────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Row:
+    role: str
+    group: str
+    estimate: UseEstimate
+    label: str
+    summary: str
+    model_name: str
+    is_override: bool
+    cost_text: str
+    warnings: list[str]
+    message: tuple[str, str] | None  # ("ok" | "error", text)
+    panel: dict[str, Any] | None
+
+
+def _config_dir(request: Request) -> Path:
+    return Path(request.app.state.base_root) / "config"
+
+
+def _estimate(conn: Any, info: RoleInfo, log_id: str, api_id: str, models: ModelList | None) -> UseEstimate:
+    return role_use_estimate(conn, operations=info.cost_operations, log_model=log_id, api_id=api_id, models=models)
+
+
+def _build_row(
+    request: Request,
+    conn: Any,
+    role: str,
+    models: ModelList | None,
+    *,
+    message: tuple[str, str] | None = None,
+    open_panel: bool = False,
+) -> Row:
+    config_dir = _config_dir(request)
+    info = role_info(role, config_dir=config_dir)
+    resolved = resolve(role, config_dir=config_dir)
+    default_id = default_model(role, config_dir=config_dir)
+    estimate = _estimate(conn, info, resolved.log_id, resolved.api_id, models)
+    is_override = resolved.source == "override"
+    max_tokens = role_max_tokens(role, config_dir=config_dir) or DEFAULT_MAX_TOKENS
+    warnings = _warnings(info, resolved.api_id, default_id, models, max_tokens) if is_override else []
+    return Row(
+        role=role,
+        group=info.group,
+        estimate=estimate,
+        label=info.label,
+        summary=info.summary,
+        model_name=friendly_name(resolved.api_id, models),
+        is_override=is_override,
+        cost_text=_cost_text(estimate, models, _unit(info.group)),
+        warnings=warnings,
+        message=message,
+        panel=_build_panel(conn, info, resolved.api_id, resolved.log_id, models) if open_panel else None,
+    )
+
+
+def _details(api_id: str, models: ModelList | None) -> dict[str, Any]:
+    """What goes under "Details": the exact id, the price per million tokens, the context size."""
+    info: ModelInfo | None = models.get(api_id) if models is not None else None
+    out: dict[str, Any] = {"id": api_id, "prices": None, "context": None, "web_search_extra": False}
+    if info is not None:
+        out["prices"] = f"{_dollars(info.input_per_mtok)} in / {_dollars(info.output_per_mtok)} out per million tokens"
+        out["context"] = info.context_length
+        out["web_search_extra"] = info.web_search_price_per_request is not None
+    return out
+
+
+def _dollars(value: float) -> str:
+    text = f"{value:.2f}".rstrip("0").rstrip(".") if value >= 1 else f"{value:.3f}".rstrip("0").rstrip(".")
+    return f"${text or '0'}"
+
+
+def _build_panel(conn: Any, info: RoleInfo, api_id: str, log_id: str, models: ModelList | None) -> dict[str, Any]:
+    panel: dict[str, Any] = {"role": info.role, "list_ok": models is not None, "options": [], "details": None}
+    panel["details"] = _details(api_id, models)
+    if models is None:
+        return panel
+    unit = _unit(info.group)
+    words = cost_words(models)
+    estimates = role_use_estimates(conn, operations=info.cost_operations, models=models)
+    options: list[dict[str, str]] = []
+    for mid in models:
+        if reject_reason(mid) is not None:
+            continue  # a save of it would be refused
+        label = f"{friendly_name(mid, models)} · {words[mid]}"
+        est = estimates[mid]
+        if est.usd is not None:
+            label += f" · about {format_cost(est.usd)} {unit}"
+        options.append({"id": mid, "label": label})
+    panel["options"] = options
+    return panel
+
+
+def _render(request: Request, name: str, context: dict[str, Any], status_code: int = 200) -> HTMLResponse:
+    return request.app.state.templates.TemplateResponse(
+        request=request, name=name, context=context, status_code=status_code
+    )
+
+
+def _no_such_role(request: Request) -> HTMLResponse:
+    return _render(request, "settings/_models_error.html", {"message": MSG_NO_SUCH_ROLE}, 400)
+
+
+def _open_db(request: Request) -> Any:
+    return closing(connect(request.app.state.db_path, timeout=30))
+
+
+# ── GET ──────────────────────────────────────────────────────────────────────
+
+
+@router.get("/", response_class=HTMLResponse)
+def get_models(request: Request) -> HTMLResponse:
+    config_dir = _config_dir(request)
+    models = fetch_models()
+    roles = choosable_roles(config_dir=config_dir)
+    with _open_db(request) as conn:
+        rows = [_build_row(request, conn, r, models) for r in roles]
+    groups = [
+        {"heading": GROUP_HEADINGS[g], "rows": [r for r in rows if r.group == g]}
+        for g in GROUPS
+        if any(r.group == g for r in rows)
+    ]
+    return _render(
+        request,
+        "settings/models.html",
+        {
+            "groups": groups,
+            "total": _total_sentence(rows),
+            "list_unavailable": models is None,
+            "unavailable_message": MSG_LIST_UNAVAILABLE,
+            "unreadable": overrides_unreadable(config_dir=config_dir),
+            "unreadable_message": MSG_UNREADABLE,
+        },
+    )
+
+
+@router.get("/{role}/panel", response_class=HTMLResponse)
+def get_panel(request: Request, role: str) -> HTMLResponse:
+    config_dir = _config_dir(request)
+    if role not in choosable_roles(config_dir=config_dir):
+        return _no_such_role(request)
+    models = fetch_models()
+    info = role_info(role, config_dir=config_dir)
+    resolved = resolve(role, config_dir=config_dir)
+    with _open_db(request) as conn:
+        panel = _build_panel(conn, info, resolved.api_id, resolved.log_id, models)
+    return _render(
+        request,
+        "settings/_models_panel.html",
+        {"panel": panel, "unavailable_message": MSG_LIST_UNAVAILABLE},
+    )
+
+
+@router.get("/{role}/row", response_class=HTMLResponse)
+def get_row(request: Request, role: str) -> HTMLResponse:
+    config_dir = _config_dir(request)
+    if role not in choosable_roles(config_dir=config_dir):
+        return _no_such_role(request)
+    models = fetch_models()
+    with _open_db(request) as conn:
+        row = _build_row(request, conn, role, models)
+    return _render_row(request, row)
+
+
+def _render_row(request: Request, row: Row) -> HTMLResponse:
+    return _render(
+        request,
+        "settings/_models_row.html",
+        {"row": row, "unavailable_message": MSG_LIST_UNAVAILABLE},
+    )
+
+
+# ── POST ─────────────────────────────────────────────────────────────────────
+
+
+def _refusal(model_id: str) -> str | None:
+    """The message for an id that is not a concrete ``vendor/model`` (N1), or ``None``."""
+    reason = reject_reason(model_id)
+    if reason is None:
+        return None
+    return MSG_NOT_AN_ID if reason == "shape" else MSG_MOVING_TARGET
+
+
+def _record(request: Request, role: str, old: str | None, new: str | None) -> None:
+    summary = f"{role}: {old or 'default'} → {new or 'default'}"
+    try:
+        with _open_db(request) as conn:
+            record_lever(
+                conn,
+                "model_overrides",
+                changed_by=CHANGED_BY,
+                change_summary=summary,
+                base=Path(request.app.state.base_root),
+            )
+    except Exception as exc:  # provenance must never fail the save
+        log_event("config_change_record_failed", lever="model_overrides", role=role, error=type(exc).__name__)
+
+
+@router.post("/", response_class=HTMLResponse)
+def post_models(
+    request: Request,
+    action: str = Form(default="save"),
+    role: str = Form(default=""),
+    model: str = Form(default=""),
+    model_advanced: str = Form(default=""),
+) -> Response:
+    """Save one role's model (``action=save``) or return it to the shipped default (``action=clear``)."""
+    config_dir = _config_dir(request)
+    if role not in choosable_roles(config_dir=config_dir):
+        return _no_such_role(request)
+    if action not in ("save", "clear"):
+        return _render(request, "settings/_models_error.html", {"message": MSG_NOT_AN_ID}, 400)
+
+    def show(models: ModelList | None, message: tuple[str, str], *, open_panel: bool) -> HTMLResponse:
+        with _open_db(request) as conn:
+            return _render_row(request, _build_row(request, conn, role, models, message=message, open_panel=open_panel))
+
+    info = role_info(role, config_dir=config_dir)
+    default_id = default_model(role, config_dir=config_dir)
+    new_id: str | None = None
+    models: ModelList | None
+    if action == "clear":
+        models = fetch_models()
+    else:
+        chosen = (model_advanced or "").strip() or (model or "").strip()
+        problem = _refusal(chosen)
+        if problem is not None:
+            return show(fetch_models(), ("error", problem), open_panel=True)
+        # Fetched with no lock held: set_override takes the resolver's write lock itself.
+        models = fetch_models(fresh=True)
+        if models is None:
+            return show(None, ("error", MSG_LIST_UNAVAILABLE), open_panel=True)
+        if chosen not in models:
+            return show(models, ("error", MSG_NOT_OFFERED), open_panel=True)
+        new_id = None if chosen == default_id else chosen
+
+    old_id = load_overrides(config_dir=config_dir).get(role)
+    was_unreadable = overrides_unreadable(config_dir=config_dir)
+    try:
+        set_override(role, new_id, config_dir=config_dir)
+    except OSError:
+        return show(models, ("error", MSG_WRITE_FAILED), open_panel=action == "save")
+    if was_unreadable:
+        log_event("model_overrides_replaced_unreadable", role=role)
+    _record(request, role, old_id, new_id)
+
+    if new_id is None:
+        shown = friendly_name(default_id or "", models)
+        text = f"Saved. The next {info.use_noun} will use the shipped default, {shown}."
+    else:
+        text = f"Saved. The next {info.use_noun} will use {friendly_name(new_id, models)}."
+    return show(models, ("ok", text), open_panel=False)

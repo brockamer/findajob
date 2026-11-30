@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Models — Settings{% endblock %}
+{% block content %}
+<div class="max-w-3xl">
+  {% include "settings/_settings_nav.html" %}
+  <h1 class="text-2xl font-semibold mb-1">Models</h1>
+  <p class="text-sm text-slate-600 mb-4">
+    Each step of findajob uses an AI model. You can keep the one findajob ships with, or pick another.
+    A change applies to the next job or prep.
+  </p>
+
+  {% if unreadable %}
+  <div class="rounded border border-amber-300 bg-amber-50 px-4 py-3 mb-4 text-sm text-amber-900" role="alert">
+    {{ unreadable_message }}
+  </div>
+  {% endif %}
+  {% if list_unavailable %}
+  <div class="rounded border border-amber-300 bg-amber-50 px-4 py-3 mb-4 text-sm text-amber-900">
+    {{ unavailable_message }}
+  </div>
+  {% endif %}
+
+  <p class="rounded border border-slate-200 bg-slate-50 px-4 py-3 mb-6 text-sm text-slate-800">{{ total }}</p>
+
+  {% for group in groups %}
+  <section class="mb-8">
+    <h2 class="text-lg font-semibold mb-2">{{ group.heading }}</h2>
+    <ul class="divide-y divide-slate-200 rounded border border-slate-200 bg-white">
+      {% for row in group.rows %}
+        {% include "settings/_models_row.html" %}
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

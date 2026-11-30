@@ -152,3 +152,39 @@ def test_none_when_the_model_is_not_in_the_list(db: sqlite3.Connection) -> None:
     _row(db, tin=1000, tout=1000)
     est = _estimate(db, _models(model_id="vendor-z/something-else"))
     assert (est.usd, est.basis) == (None, "none")
+
+
+# ── role_use_estimates: the same answers for a whole list at once ─────────
+
+
+def test_batch_matches_the_single_estimate_for_every_model(db: sqlite3.Connection) -> None:
+    from findajob.cost_rollups import role_use_estimates
+
+    _row(db, operation="alpha", model=_LOG, cost=0.20)
+    _row(db, operation="alpha", model=_LOG, cost=0.40)
+    _row(db, operation="alpha", model=_LOG, cost=None, tin=100, tout=100)
+    _row(db, operation="alpha", model="openrouter:vendor-b/old-model", cost=0.10, tin=3000, tout=1500)
+    _row(db, operation="alpha", model="openrouter:vendor-b/old-model", cost=0.12, tin=1000, tout=500)
+    _row(db, operation="beta", model="openrouter:vendor-c/other", cost=9.0, tin=9, tout=9)  # another role
+    _row(db, operation="alpha", model="openrouter:vendor-c/stale", cost=7.0, tin=9, tout=9, days_ago=45)
+    models = {
+        **_models(),
+        **_models(1.0, 4.0, model_id="vendor-b/old-model"),
+        **_models(0.0, 0.0, model_id="vendor-c/free"),
+    }
+    batch = role_use_estimates(db, operations=("alpha",), models=models)
+    assert set(batch) == set(models)
+    for mid in models:
+        assert batch[mid] == role_use_estimate(
+            db, operations=("alpha",), log_model=f"openrouter:{mid}", api_id=mid, models=models
+        ), mid
+    assert batch[_API].basis == "history"
+    assert batch["vendor-c/free"].basis == "rates"
+
+
+def test_batch_with_no_rows_or_no_operations_is_none_for_every_model(db: sqlite3.Connection) -> None:
+    from findajob.cost_rollups import role_use_estimates
+
+    models = _models()
+    assert role_use_estimates(db, operations=("alpha",), models=models) == {_API: UseEstimate(usd=None, basis="none")}
+    assert role_use_estimates(db, operations=(), models=models) == {_API: UseEstimate(usd=None, basis="none")}

@@ -32,6 +32,7 @@ from findajob.web.routes import (
     settings_excluded_employers,
     settings_feed_urls,
     settings_gemini,
+    settings_models,
     settings_reject_reasons,
     settings_spend_ceiling,
     settings_timezone,
@@ -72,6 +73,7 @@ router.include_router(settings_connections.router, dependencies=_guard)
 router.include_router(settings_excluded_employers.router, dependencies=_guard + _htmx)
 router.include_router(settings_feed_urls.router, dependencies=_guard + _htmx)
 router.include_router(settings_gemini.router, dependencies=_guard)
+router.include_router(settings_models.router, dependencies=_guard + _htmx)
 router.include_router(settings_spend_ceiling.router, dependencies=_guard + _htmx)
 router.include_router(settings_timezone.router, dependencies=_guard + _htmx)
 router.include_router(rejections_review.router, dependencies=_guard)
