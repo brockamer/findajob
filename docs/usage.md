@@ -406,7 +406,7 @@ Each folder renders its Markdown files inline and offers `.docx` downloads. The 
 - An interview or an offer on a similar job counts in this job's favour, an offer more than an interview, so a job that resembles both rejected jobs and jobs that led to interviews is less likely to carry the line.
 - A company's no after an interview still counts in the job's favour, a little less than an interview without one. A company's no before any interview changes nothing.
 
-This is still a trial. It changes no score and moves no job; the line is only a note. The weekly feedback message says how many new jobs the trial would have ranked lower, and for which reason; these outcomes can change both.
+This is still a trial. It changes no score and moves no job; the line is only a note. The weekly feedback message may say how many new jobs the trial would have ranked lower, and for which reason; these outcomes can change both.
 
 **Interview prep:** when you mark a job as Interviewing, findajob generates an interview-prep document in the folder — company background, likely question themes, and talking-point prompts tailored to the role. If a recruiter sends updated panel details or you want a fresh pass, click **Re-run interview prep** on the materials page to regenerate it. The button appears whenever the job is at the Interviewing stage.
 
