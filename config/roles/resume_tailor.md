@@ -177,3 +177,4 @@ Return the full tailored resume in clean Markdown only.
 - Do NOT include Professional Values unless the JD explicitly asks for culture/values language
 - Do NOT include a change log, notes, or commentary; just the resume
 - Do NOT include `[VERIFY: ...]` flags anywhere in the output
+- If the master resume does not meet a basic qualification in the JD, still produce the resume from real content only, framing the transferable experience. Do not add a note about the gap, and never replace the resume with a message to the operator.

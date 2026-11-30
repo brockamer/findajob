@@ -53,6 +53,7 @@ A JSON array of 15-20 flashcard objects. Each object has exactly three keys:
 4. No duplicate fronts. Each card tests a distinct piece of knowledge.
 5. Draw examples about the candidate from the MASTER RESUME only, and company facts from the COMPANY BRIEFING. Never invent.
 6. Balance: roughly 5-6 behavioral, 3-4 technical, 2-3 company, 2-3 role, 1-2 elevator, 2-3 closing.
+7. Every card prepares the candidate for this role's interview; if the master resume lacks a basic qualification, include cards that answer that gap honestly, and never write cards about whether to apply.
 
 ## Critical
 

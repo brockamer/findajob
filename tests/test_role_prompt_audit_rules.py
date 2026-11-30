@@ -64,3 +64,62 @@ def test_the_source_of_fact_sentence_sits_in_what_you_receive() -> None:
         assert text.index(_SOURCE_OF_FACT) < text.index(
             "## Your output" if role != "interview_prep" else "## ANTI-DRIFT"
         )
+
+
+# ── Medium ────────────────────────────────────────────────────────────────────
+
+_GAP_INTERVIEW = "If the master resume does not meet a basic qualification, prepare them honestly"
+
+_PRESENT_MEDIUM = [
+    ("cover_letter_writer", "Do not reuse the\n      wording of this instruction or of any example"),
+    ("cover_letter_writer", "Do not raise work authorization or visa sponsorship, compensation"),
+    ("cover_letter_writer", "Mention one of them only if the CANDIDATE PROFILE says to put it in cover letters."),
+    ("cover_letter_writer", "Use at most one number, only where it carries the story"),
+    ("cover_letter_writer", "put one `[MISSING: <unmet qualification>]` line at the top"),
+    ("recruiter_critic", "never tell the candidate to remove the qualifier"),
+    ("recruiter_critic", "output one line saying so and nothing else"),
+    ("study_guide_generator", "only when the briefing or JD states it"),
+    ("study_guide_generator", "give one honest bridge sentence instead of writing expertise for them"),
+    ("study_guide_generator", _GAP_INTERVIEW),
+    ("interview_prep", _GAP_INTERVIEW),
+    ("flashcard_generator", "never write cards about whether to apply"),
+    ("resume_tailor", "never replace the resume with a message to the operator"),
+]
+
+_ABSENT_MEDIUM = [
+    ("cover_letter_writer", "Example pattern:"),
+    ("cover_letter_writer", "Include specific numbers (team size, budget, scale metrics, program volume)"),
+    ("study_guide_generator", "Include the\ndate or quarter for each."),
+]
+
+
+@pytest.mark.parametrize(("role", "phrase"), _PRESENT_MEDIUM)
+def test_medium_rule_is_in_the_prompt(role: str, phrase: str) -> None:
+    assert phrase in _text(role)
+
+
+@pytest.mark.parametrize(("role", "phrase"), _ABSENT_MEDIUM)
+def test_medium_wrong_wording_is_gone(role: str, phrase: str) -> None:
+    assert phrase not in _text(role)
+
+
+def test_a_resume_is_never_marked_for_the_gap() -> None:
+    """The submitted resume carries no [MISSING] line; only the cover letter may."""
+    assert "[MISSING" not in _text("resume_tailor").split("## OUTPUT FORMAT", 1)[1]
+
+
+_RULE_HEADINGS = {
+    "cover_letter_writer": "## CRITICAL RULES",
+    "flashcard_generator": "## Card design rules",
+    "interview_prep": "## Critical rules",
+}
+
+
+@pytest.mark.parametrize("role", sorted(_RULE_HEADINGS))
+def test_numbered_rules_stay_in_order(role: str) -> None:
+    import re
+
+    block = _text(role).split(_RULE_HEADINGS[role], 1)[1].split("\n## ", 1)[0]
+    nums = [int(m) for m in re.findall(r"^(\d+)\.\s", block, re.MULTILINE)]
+    assert nums == sorted(nums), (role, nums)
+    assert len(set(nums)) == len(nums), (role, nums)
