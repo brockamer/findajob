@@ -38,9 +38,9 @@ def _run(argv: list[str], env_path: Path) -> list[list[str]]:
 
 def test_sets_variables_the_environment_does_not_have(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env_path = _env_file(tmp_path, "FJ_TEST_KEY=from-file\n# FJ_TEST_COMMENT=no\nFJ_TEST_QUOTED='q'\n")
-    monkeypatch.delenv("FJ_TEST_KEY", raising=False)
-    monkeypatch.delenv("FJ_TEST_COMMENT", raising=False)
-    monkeypatch.delenv("FJ_TEST_QUOTED", raising=False)
+    for name in ("FJ_TEST_KEY", "FJ_TEST_COMMENT", "FJ_TEST_QUOTED"):
+        monkeypatch.setenv(name, "x")  # registers the undo, so main()'s writes are rolled back
+        monkeypatch.delenv(name)
     calls = _run(["--", "true"], env_path)
     assert calls == [["true"]]
     assert os.environ["FJ_TEST_KEY"] == "from-file"
@@ -60,7 +60,8 @@ def test_never_overrides_a_variable_already_set_even_empty(tmp_path: Path, monke
 
 def test_an_empty_value_in_the_file_is_set_as_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env_path = _env_file(tmp_path, "FJ_TEST_BLANK=\n")
-    monkeypatch.delenv("FJ_TEST_BLANK", raising=False)
+    monkeypatch.setenv("FJ_TEST_BLANK", "x")
+    monkeypatch.delenv("FJ_TEST_BLANK")
     _run(["--", "true"], env_path)
     assert os.environ["FJ_TEST_BLANK"] == ""
 
@@ -91,6 +92,29 @@ def test_an_unreadable_file_fails_loudly_without_printing_contents(
     err = capsys.readouterr().err
     assert str(env_path) in err
     assert "hunter2" not in err
+
+
+def test_a_directory_at_the_path_fails_loudly(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    env_path = tmp_path / "data" / ".env"
+    env_path.mkdir(parents=True)
+    with patch("findajob.env_exec.os.execvp", side_effect=AssertionError("must not exec")):
+        assert env_exec.main(["--", "true"], env_path=env_path) == 1
+    assert str(env_path) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content", [b"=value\n", b"FJ_TEST_OK=1\nFJ_TEST_BAD=\xff\xfe\n"])
+def test_a_malformed_file_fails_loudly_without_printing_contents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], content: bytes
+) -> None:
+    monkeypatch.setenv("FJ_TEST_OK", "x")
+    monkeypatch.delenv("FJ_TEST_OK")
+    env_path = tmp_path / ".env"
+    env_path.write_bytes(content)
+    with patch("findajob.env_exec.os.execvp", side_effect=AssertionError("must not exec")):
+        assert env_exec.main(["--", "true"], env_path=env_path) == 1
+    err = capsys.readouterr().err
+    assert str(env_path) in err
+    assert "value" not in err.replace(".env", "").replace("KEY=value", "")
 
 
 def test_exec_keeps_the_pid_and_passes_the_variables(tmp_path: Path) -> None:
@@ -127,6 +151,9 @@ def test_entrypoint_starts_uvicorn_and_the_command_through_env_exec() -> None:
     text = (REPO / "ops" / "entrypoint.sh").read_text()
     uvicorn_lines = [ln for ln in text.splitlines() if "uvicorn" in ln and not ln.lstrip().startswith("#")]
     assert uvicorn_lines and all("-m findajob.env_exec --" in ln for ln in uvicorn_lines)
+    assert any("-m findajob.env_exec -- python3 /app/scripts/render_crontab.py" in ln for ln in text.splitlines())
+    (uvicorn_line,) = [ln for ln in uvicorn_lines if ln.startswith("gosu")]
+    assert "sh -c 'exec python3 -m uvicorn" in uvicorn_line  # port expanded after data/.env is loaded
     exec_lines = [ln for ln in text.splitlines() if ln.startswith("exec gosu")]
     assert exec_lines == ['exec gosu "$PUID:$PGID" python3 -m findajob.env_exec -- "$@"']
 

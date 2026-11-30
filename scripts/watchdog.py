@@ -41,7 +41,7 @@ from findajob.actions import (
 from findajob.audit import cron_event_span, log_event
 from findajob.background_tasks import KIND_TIMEOUT_MINUTES, find_stuck, record_failed
 from findajob.db import connect
-from findajob.paths import BASE
+from findajob.paths import BASE, load_env
 from findajob.prep.quarantine import tracked_top_level_folder_names
 from findajob.restore_lock import state_job
 
@@ -164,8 +164,9 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
 def briefing_ready_window_days() -> int:
     """The decision window from ``FINDAJOB_BRIEFING_READY_WINDOW_DAYS``.
 
-    Read from the process environment on every run (Docker stacks get it
-    from ``data/.env`` through compose ``env_file``). A value that is not a
+    Read from the process environment on every run; ``main()`` loads
+    ``data/.env`` first, so a value set there applies to a manual
+    ``docker exec`` run too (#1393). A value that is not a
     whole number >= 0 falls back to the default and logs
     ``briefing_ready_window_invalid``.
     """
@@ -391,6 +392,7 @@ def sweep_orphan_folders(conn: sqlite3.Connection) -> int:
 
 
 def main() -> None:
+    load_env()  # tunables such as FINDAJOB_BRIEFING_READY_WINDOW_DAYS when run by `docker exec` (#1393)
     with cron_event_span("watchdog"):
         conn = connect(DB_PATH, timeout=30)
         conn.row_factory = sqlite3.Row

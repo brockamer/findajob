@@ -97,9 +97,10 @@ def load_env(path: str | None = None) -> dict[str, str]:
 def parse_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
     """The ``KEY=value`` pairs of an env file, parsed the way :func:`load_env` reads them.
 
-    Blank lines and ``#`` comments are skipped; one layer of surrounding quotes is
-    stripped from a value. Raises ``OSError`` (``FileNotFoundError`` included) when the
-    file cannot be read.
+    Blank lines and ``#`` comments are skipped; every leading and trailing ``'`` or
+    ``"`` is stripped from a value. Unlike Docker Compose's ``env_file`` parser, there
+    is no ``export`` prefix, inline-comment, escape or ``$VAR`` handling. Raises
+    ``OSError`` (``FileNotFoundError`` included) when the file cannot be read.
     """
     env: dict[str, str] = {}
     with open(os.path.expanduser(os.fspath(path))) as f:

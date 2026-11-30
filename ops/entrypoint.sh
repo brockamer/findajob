@@ -130,7 +130,9 @@ gosu "$PUID:$PGID" python3 /app/scripts/seed_runtime_config.py >/dev/null
 # surfaces the problem loudly instead of silently falling back.
 # Crontab is image-internal (not state), so the path stays at /app/crontab
 # regardless of JSP_BASE.
-python3 /app/scripts/render_crontab.py \
+# Through env_exec so FINDAJOB_<JOB>_SCHEDULE / _ENABLED set in data/.env still
+# apply now that Compose no longer reads that file (#1393).
+python3 -m findajob.env_exec -- python3 /app/scripts/render_crontab.py \
     --input /app/scheduled-jobs.yaml \
     --output /app/crontab
 chmod 0644 /app/crontab
@@ -157,7 +159,7 @@ fi
 # findajob.paths.load_env().
 
 # --- 8. Launch materials viewer (uvicorn) in background -------------------
-# Supercronic stays PID 1 for compose restart tracking. Uvicorn runs as a
+# Supercronic stays the main process (under tini, PID 1) for compose restart tracking. Uvicorn runs as a
 # child process. If it crashes, supercronic keeps running — /healthz is the
 # outside signal. Operator restarts the container if needed.
 #
@@ -165,7 +167,10 @@ fi
 # FINDAJOB_INTERNAL_PORT overrides it for a host that expects another port
 # (a Fly web launch defaults to 8080, #1010). Keep the default in sync with
 # the compose port mapping and the Dockerfile EXPOSE.
-gosu "$PUID:$PGID" python3 -m findajob.env_exec -- python3 -m uvicorn findajob.web.app:default_app --factory --host 0.0.0.0 --port "${FINDAJOB_INTERNAL_PORT:-8090}" --log-level info --proxy-headers --forwarded-allow-ips='*' &
+# The port is expanded inside env_exec's environment (single quotes), so a
+# FINDAJOB_INTERNAL_PORT set in data/.env still applies (#1393). `sh -c 'exec …'`
+# keeps the one PID.
+gosu "$PUID:$PGID" python3 -m findajob.env_exec -- sh -c 'exec python3 -m uvicorn findajob.web.app:default_app --factory --host 0.0.0.0 --port "${FINDAJOB_INTERNAL_PORT:-8090}" --log-level info --proxy-headers --forwarded-allow-ips="*"' &
 UVICORN_PID=$!
 
 # Forward SIGTERM / SIGINT to uvicorn so docker compose down shuts it down cleanly.

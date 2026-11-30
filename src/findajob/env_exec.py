@@ -12,7 +12,8 @@ container's environment config (``docker inspect``).
 - A missing file is fine: the command runs with the environment it has.
 - A file that exists but cannot be read stops here with exit 1 and a message that
   names the path, never its contents, as Compose refuses to start on an unreadable
-  ``env_file:``.
+  ``env_file:``. So does a file that is not UTF-8 or holds a line that cannot be a
+  variable (``=value``).
 - The command replaces this process (``os.execvp``), so it keeps the PID the
   entrypoint tracks for signals.
 
@@ -42,11 +43,17 @@ def main(argv: list[str], *, env_path: Path | None = None) -> int:
         values = parse_env_file(path)
     except FileNotFoundError:
         values = {}
-    except OSError as exc:
-        print(f"env_exec: cannot read {path}: {exc.strerror or type(exc).__name__}", file=sys.stderr)
+    except (OSError, ValueError) as exc:
+        reason = getattr(exc, "strerror", None) or type(exc).__name__
+        print(f"env_exec: cannot read {path}: {reason}", file=sys.stderr)
         return 1
-    for key, value in values.items():
-        os.environ.setdefault(key, value)
+    try:
+        for key, value in values.items():
+            os.environ.setdefault(key, value)
+    except (OSError, ValueError) as exc:
+        # An empty key ("=value") or a NUL cannot be an environment variable.
+        print(f"env_exec: {path} has a line that is not a valid KEY=value: {type(exc).__name__}", file=sys.stderr)
+        return 1
     os.execvp(args[0], args)
     return 0  # pragma: no cover - execvp does not return
 

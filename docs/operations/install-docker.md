@@ -97,8 +97,17 @@ loader, which reads the file first:
 docker compose exec -u 1000 scheduler python3 -m findajob.env_exec -- <command>   # your PUID for 1000
 ```
 
-The pipeline scripts under `/app/scripts/` and `python -m findajob.web.verify_auth`
-read the file themselves and need no wrapper.
+The pipeline scripts under `/app/scripts/` that use keys or tunables (triage,
+prep, interview prep, find-contacts, rescore, the JD and title backfills, company discovery,
+speculative research, the watchdog and `notify.py`) and
+`python -m findajob.web.verify_auth` read the file themselves and need no
+wrapper.
+
+`PUID` and `PGID` belong in `compose.yaml` or the stack's `.env`, not in
+`state/data/.env`: the entrypoint uses them before it reads that file. After
+editing `state/data/.env` by hand, restart with `docker compose up -d
+--force-recreate`; a plain `up -d` does not notice a change to a file Compose
+does not read.
 
 ```bash
 # Seed state/data/.env from the documented template:
