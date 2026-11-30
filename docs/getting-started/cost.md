@@ -76,6 +76,19 @@ Sprint mode is sustainable for a few weeks during active search; not a steady-st
 
 ---
 
+## Free mode
+
+Free mode runs part of findajob on OpenRouter's free models, which bill $0. It is off by default and it is a trade, not a free lunch:
+
+- **Privacy.** Free models may keep or learn from what you send them. findajob shows that label before it turns free mode on, and sends no `data_collection: deny` request setting to them. Paid calls keep the setting.
+- **A daily limit.** OpenRouter caps free requests per day, and sets the cap itself: at the time of writing, 50 a day for an account that has never bought credit, and 1,000 a day once it has bought at least $10 (check OpenRouter's current terms). A day's triage scores 200–400 jobs, so on the free limit alone it scores part of them and the rest wait for the next run. When the limit is used up, findajob pauses the work and says when it continues; nothing is marked failed. The top of every page shows the pause with **Switch back to paid models**.
+- **Not every step is free.** Only the steps in the shipped list (job scoring, the briefing, the fit analysis, the tailored resume, its change review, the recruiter critique, the onboarding interview and voice-sample redaction) use a free model. Company research, outreach drafts, the cover letter, interview prep, the study guide, flashcards, the podcast script, company discovery and speculative research stay on paid models. With no credit on the account, a step that needs one of those is refused with "This step needs paid models. Add credit on OpenRouter to use it." and nothing starts; with credit, it runs and bills as in the tables above. So a full prep still costs money while free mode is on.
+- **Quality.** A free model can be weaker than the default for the same step. Compare a few results before you rely on it.
+
+The monthly spend ceiling counts only what OpenRouter bills, so free calls do not move it. To go back, click **Switch back to paid models** on `/settings/models/` or in the pause banner. Your own model choices on that page are kept while free mode is on and apply again afterwards.
+
+---
+
 ## Capping the spend
 
 findajob has a built-in **monthly spend ceiling** you can configure in the web UI at `/settings/spend-ceiling/`. The dashboard nudges you to set one on first visit if it's unset.

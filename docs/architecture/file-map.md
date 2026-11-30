@@ -10,7 +10,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 # ── Package (uv sync --extra dev installs findajob editable + dev deps; uv sync --locked builds /app/.venv in the Docker image) ──
 <repo>/src/findajob/restore_lock.py         # flock on data/.restore-lock: an in-app restore holds it exclusive, every state-touching entry script holds it shared via state_job() and skips its run (exit 0) while a restore holds it
 <repo>/src/findajob/db/migrate.py           # versioned migration runner — apply_pending() applies numbered files from migrations/ in one transaction each, turns foreign_keys off around the pass, refuses a jobs rebuild while any row has score_status='needs_info', then runs the API-key clearing hook (VACUUM); reads no SQL out of the files
-<repo>/src/findajob/migrations/             # NNNN_slug.sql schema migrations, append-only (a SHA-256 pin in tests/test_migrations_append_only.py fails on any edit); 0014-0017 rebuild background_tasks, view_prefs, notes_history and jobs
+<repo>/src/findajob/migrations/             # NNNN_slug.sql schema migrations, append-only (a SHA-256 pin in tests/test_migrations_append_only.py fails on any edit); 0014-0017 rebuild background_tasks, view_prefs, notes_history and jobs; 0018 adds the scorer-loop columns; 0019 lets background_tasks and speculative_requests be `paused`
 <repo>/src/findajob/migrations/README.md    # migration policy, the rebuild recipe for a CHECK / type / column-order change, and the comment-only-edit procedure
 <repo>/src/findajob/paths.py                # central path resolver — from findajob.paths import BASE, PANDOC; load_env() (.env reader)
 <repo>/src/findajob/audit.py                # log_event() → pipeline.jsonl, write_audit() → audit_log, cron_event_span()
@@ -28,8 +28,9 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/calibration.py          # do higher scores lead to interviews? (#1339) — pure `calibration_bands(rows, params)` over (score, outcome) pairs + `CalibrationParams`/`DEFAULT_PARAMS` (shared with #1331; trend-test verdict, no DB or config read); reader `decided_jobs`/`score_check(conn)` bands decided applications by `relevance_score`, `llm_relevance_score` and the frozen would-score; read-only; imports only `outcomes` and `timeutil`
 <repo>/src/findajob/scorer_prefilter.py     # deterministic pre-filter (Stage 1, location gate, Stage 2)
 <repo>/src/findajob/location_gate.py        # location gate (#1217) — load_targets/location_mismatch over config/target_locations.txt; compares US states + countries only, unplaceable locations pass
-<repo>/src/findajob/llm/openrouter.py       # canonical OpenRouter HTTP wrapper (#470) — complete(), CompletionResult, OpenRouterError; cache_control on cached_prefix + cache_system axes
-<repo>/src/findajob/llm/model_resolver.py # resolve(role) — the model a role calls: config/model_overrides.yaml, else the role file's `model:`; parse_model_id/reject_reason (concrete `vendor/model[:free]` ids), set_override/write_overrides (atomic, locked), role_info (frontmatter label/summary/group/use_noun/cost_operations), direct_model() (the entry for a model called outside OpenRouter in config/model_pricing.yaml; raises DirectModelUnavailable) (#1169)
+<repo>/src/findajob/llm/openrouter.py       # canonical OpenRouter HTTP wrapper (#470) — complete(), CompletionResult, OpenRouterError; cache_control on cached_prefix + cache_system axes; `FreeModelsPaused` (not an OpenRouterError) and the free-mode handling of a final error (cap/busy/unavailable/no-credit, one fallback id, reasoning off) (#1355)
+<repo>/src/findajob/llm/model_resolver.py # resolve(role) — the model a role calls: free mode's vetted id (config/free_mode.yaml on, role in config/free_models.yaml), else config/model_overrides.yaml, else the role file's `model:`; free_mode_enabled/set_free_mode and load_free_models/load_free_fallbacks/load_paid_only/load_reasoning_off (#1355); parse_model_id/reject_reason (concrete `vendor/model[:free]` ids), set_override/write_overrides (atomic, locked), role_info (frontmatter label/summary/group/use_noun/cost_operations), direct_model() (the entry for a model called outside OpenRouter in config/model_pricing.yaml; raises DirectModelUnavailable) (#1169)
+<repo>/src/findajob/llm/free_mode.py        # free-mode pause state and sentences (#1355) — data/free_mode_pause.json (record_pause/active_pause/clear_pause), check_call_gate, classify_free_429 (cap or busy), message_for, KIND_ROLES + launch_refusal(kind) (the launch gate and the paid-models refusal)
 <repo>/src/findajob/openrouter_models.py    # fetch_models() — OpenRouter's public model list (keyless GET, in-process cache, returns None on any failure); validation and prices for the Models page and the prep cost projection (#1169)
 <repo>/src/findajob/llm/tts.py              # Gemini TTS wrapper (#870) — generate_audio(), pcm_to_mp3(), generate_podcast(); MultiSpeakerVoiceConfig two-speaker rendering via Google AI API. The one direct (non-OpenRouter) call: model id and rates come from config/model_pricing.yaml (model_resolver.direct_model), cost from Gemini's token counts (#1169)
 <repo>/src/findajob/interview/podcast_formats.py # load_format_instructions(fmt) — reads config/roles/podcast_formats/<fmt>.md; the file set equals llm.tts.PODCAST_FORMATS (#1169)
@@ -45,6 +46,9 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/routes/config.py     # GET /config/, GET/POST /config/files/{path} — in-browser config editor
 <repo>/src/findajob/web/routes/settings_models.py # GET /settings/models/ (+ /{role}/panel, /{role}/row), POST /settings/models/ — choose each role's model; writes config/model_overrides.yaml through model_resolver.set_override (#1169)
 <repo>/src/findajob/web/templates/settings/models.html # the Models page; `_models_row.html` (one role), `_models_panel.html` (the Change panel), `_models_error.html` (a refused request)
+<repo>/src/findajob/web/routes/settings_free_mode.py # GET /settings/free-mode/, POST /settings/free-mode/on (needs confirm=1) and /off — the free-mode switch; writes config/free_mode.yaml through model_resolver.set_free_mode, `off` also clears the pause (#1355)
+<repo>/src/findajob/web/templates/settings/free_mode.html # the label and the Use free models / Switch back to paid models button (#1355); the pause banner is a block in `base.html` fed by the `free_mode_banner` Jinja global from `create_app`
+<repo>/src/findajob/web/launch_refusal.py   # free_mode_refusal(sentence) — the 409 a refused free-mode launch answers with, plus the `X-Findajob-Toast-Detail` header `static/htmx_errors.js` reads to show the sentence in the toast (#1355)
 <repo>/src/findajob/web/routes/settings_excluded_employers.py # GET/POST /settings/excluded-employers/ — structured editor for config/excluded_employers.yaml; per-section exact + regex with validation. /config/ raw editor remains as fallback. (#729)
 <repo>/src/findajob/web/routes/gmail_config.py # GET/POST /config/gmail/ — IMAP/app-password integration setup (#330)
 <repo>/src/findajob/web/routes/tools.py      # GET /tools/ — guided LLM prompts + config/onboarding links (#150)
@@ -116,6 +120,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/config/roles/user_prompts/           # company_discoverer.md — the discoverer's user-prompt template; must keep {role_headline} and {profile} (#1169)
 <repo>/config/model_pricing.yaml            # direct_models: model id, name and per-million-token rates of the models called outside OpenRouter (podcast_tts); shipped config, re-seeded on every start and after a restore (#1169)
 <repo>/config/free_models.yaml             # free mode's vetted ids (#1355): free_models (role -> vendor/model:free), paid_only (required roles with no free id), fallbacks (second free id), reasoning_off (roles whose free call turns reasoning off); loaded by model_resolver.load_free_models/load_paid_only/load_free_fallbacks/load_reasoning_off; shipped config, re-seeded on every start; the flag file config/free_mode.yaml is gitignored and never in the image
+<repo>/config/free_mode.yaml                # the free-mode switch (`enabled: true|false`), written by /settings/free-mode/ (gitignored, not in the image; absent until the first switch) (#1355)
 <repo>/config/model_overrides.yaml           # the operator's per-role model choices, written by /settings/models/ (gitignored, not in the image; absent until the first save)
 <repo>/config/scoring_schema.json           # JSON schema for LLM scorer output validation
 <repo>/config/rapidapi_feeds.yaml            # operator-curated feed table (gitignored; see rapidapi_feeds.yaml.example)
@@ -127,6 +132,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/config/gmail_state.json              # Gmail IMAP UID + auth-failure tracker (gitignored)
 <repo>/data/.env                            # API keys (chmod 600; gitignored)
 <repo>/data/pipeline.db                     # SQLite — source of truth
+<repo>/data/free_mode_pause.json            # the free daily-limit pause (`resume_at`, `role`), written when the cap is confirmed and cleared by the switch-off (#1355)
 <repo>/data/connections.csv                 # LinkedIn connections export (gitignored)
 
 # ── Output & logs ───────────────────────────────────────────────────────────
@@ -158,6 +164,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 # ── Quality ─────────────────────────────────────────────────────────────────
 <repo>/pyproject.toml                       # deps, pytest, ruff, mypy config
 <repo>/tests/                               # ~4,600 tests (pytest)
+<repo>/tests/test_free_*.py, test_openrouter_free_mode.py, test_routes_free_mode_switch.py, test_triage_free_mode.py, test_interview_prep_free_mode.py, test_speculative_script_free_mode.py, test_discover_companies_script_free_mode.py, test_role_runner_free_mode.py, test_interview_runner_free_mode.py # free mode (#1355): the vetted list, flag and resolver, pause state and call gate, the launch gate, the switch and banner, and `test_free_mode_callers.py`, the guard that lists every caller of a free-mode role so a new one cannot skip the pause
 <repo>/tests/fixtures/llm/openrouter_models_list.json # trimmed recording of OpenRouter's model list (field shapes as served) for the model-list client and Models page tests (#1169)
 <repo>/.github/workflows/ci.yml            # CI on push and PR to main: jobs lint-and-test (ruff, mypy, pytest) and docker-build-smoke (image build, no push)
 ```

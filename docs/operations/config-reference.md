@@ -203,6 +203,41 @@ A role not listed uses the `model:` line in its role file. `overrides: {}` means
 
 ---
 
+## config/free_models.yaml
+
+Shipped config: the vetted free models that free mode uses, one id per role. The image carries the file, and the entrypoint re-seeds it on every start and an in-app restore re-seeds it after the restore, so a local edit does not last and a new release brings an updated list. It is not in the raw `/config/` editor and not a place for your own choices; use `/settings/models/` for those.
+
+```yaml
+free_models:      # role -> the free model that role calls while free mode is on
+  some_role: vendor/model-id:free
+paid_only: [some_role]      # required roles with no usable free model
+fallbacks:        # role -> a second free model, tried when the first is unavailable
+  some_role: vendor/other-model-id:free
+reasoning_off: [some_role]  # roles whose free call is sent with reasoning turned off
+```
+
+Every id must be a concrete `vendor/model:free` id. A router or alias id (`openrouter/free`, a `~` alias), a variant other than `:free` and a non-free id are refused when the file is read: that entry is skipped and `pipeline.jsonl` gets `free_model_refused`. A missing or unreadable file reads as an empty list, so no role resolves to a free id (`free_models_unreadable`). The file is read only while free mode is on. Which roles a launch needs, what happens to those with no free model and the rest of the rules: [`docs/architecture/models-and-paths.md`](../architecture/models-and-paths.md#free-mode).
+
+---
+
+## config/free_mode.yaml
+
+The free-mode switch. `/settings/free-mode/` writes it; do not edit it by hand, and it is not in the raw `/config/` editor. The file does not exist until the first switch.
+
+```yaml
+enabled: false
+```
+
+`enabled: true` is on and anything else, including a missing, unreadable or malformed file, is off. While it is on, each role in `free_models.yaml` calls its free model ahead of your own choices in `config/model_overrides.yaml`, which free mode never changes. **Switch back to paid models** writes `enabled: false` and clears the daily-limit pause (`data/free_mode_pause.json`); the file is never deleted. Every call reads the file fresh, so a switch applies to the next call without a restart.
+
+- **Written by the page.** Each switch writes a temporary file in the same directory and renames it over the real file, so a failed write leaves the old file whole. The file is mode `0600`, and the directory must be writable by the user the container runs as.
+- **Gitignored and not in the image.** The image carries no copy and the entrypoint seeds none, so a container start or an image upgrade never resets your setting.
+- **Travels in backups.** `/settings/backup/` includes it with the rest of `config/`. A restore replaces `config/` with the backup's, so restoring a backup that holds no such file turns free mode off.
+- **Rolling back the image.** An image from before free mode does not read the file and runs every role on its paid model. The file stays on disk and applies again after you upgrade.
+- **Provenance.** Each switch adds a `config_changes` row for the lever `free_mode`.
+
+---
+
 ## config/model_pricing.yaml
 
 Shipped config: the rates of the models findajob calls outside OpenRouter. Today that is one, podcast audio (`findajob.llm.tts`, which calls Gemini directly). OpenRouter models have no entry: their prices come from OpenRouter's response and its public model list. The image carries the file, and the entrypoint re-seeds it on every start and an in-app restore re-seeds it after the restore, so a local edit does not last and a backup's older copy does not outlive the restore.
