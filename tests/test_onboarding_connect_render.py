@@ -129,6 +129,35 @@ def test_summary_branch_has_no_connect_button(client: TestClient, saved_key: Non
     assert "/onboarding/openrouter/start" not in html
 
 
+def _connect_forms(html: str) -> list[str]:
+    return re.findall(r'<form[^>]*action="/onboarding/openrouter/start"[^>]*>', html)
+
+
+def test_ok_and_no_param_in_the_summary_branch_have_no_connect_form(client: TestClient, saved_key: None) -> None:
+    for connect in (None, "ok", "no_credit", "bogus"):
+        assert _connect_forms(_get(client, connect)) == [], connect
+
+
+@pytest.mark.parametrize("connect", ["refused", "failed"])
+def test_refusal_in_the_summary_branch_offers_the_connect_button_it_names(
+    client: TestClient, saved_key: None, connect: str
+) -> None:
+    # The message says "Click Connect OpenRouter to try again", so the button must be on the page.
+    html = _get(client, connect)
+    forms = _connect_forms(html)
+    assert len(forms) == 1
+    assert 'method="post"' in forms[0] and 'hx-boost="false"' in forms[0]
+    text = _visible(html)
+    assert BUTTON in text and FALLBACK in text
+    assert 'href="/onboarding/openrouter/paste"' in html
+    assert "Change keys" in html  # still the summary branch
+
+
+@pytest.mark.parametrize("connect", ["refused", "failed"])
+def test_refusal_in_the_form_branch_has_exactly_one_connect_form(client: TestClient, connect: str) -> None:
+    assert len(_connect_forms(_get(client, connect))) == 1
+
+
 # --- the result of a sign-in ----------------------------------------------------------------
 
 
@@ -213,7 +242,7 @@ def _assert_plain(text: str, where: str) -> None:
         assert word not in low, f"{where} contains {word!r}"
 
 
-def test_connect_surfaces_use_no_jargon(client: TestClient) -> None:
+def test_connect_surfaces_use_no_jargon(client: TestClient, saved_key: None) -> None:
     partial = client.app.state.templates.get_template("onboarding/_connect_openrouter.html").render()
     _assert_plain(_visible(partial), "_connect_openrouter.html")
     # the partial must carry the approved strings on its own
@@ -222,6 +251,11 @@ def test_connect_surfaces_use_no_jargon(client: TestClient) -> None:
     paste = client.get("/onboarding/openrouter/paste")
     assert paste.status_code == 200
     _assert_plain(_visible(paste.text), "openrouter_paste.html")
+
+    box = re.search(r'<div[^>]*role="status"[^>]*>.*?</div>', _get(client, "no_credit"), re.S)
+    assert box is not None
+    assert "Add credit on OpenRouter" in _visible(box.group(0))
+    _assert_plain(_visible(box.group(0)), "no_credit result box")
 
     messages = [m for m, _no_credit, _failure in onboarding_routes._CONNECT_RESULTS.values()]
     assert messages

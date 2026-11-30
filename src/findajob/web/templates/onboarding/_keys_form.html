@@ -32,6 +32,13 @@ Two render branches:
   {% else %}
   <div class="border border-red-300 bg-red-50 text-red-900 px-4 py-3 rounded text-sm" role="alert">
     <p>{{ connect_message }}</p>
+    {% if keys_collected %}
+    {# The message tells the person to click Connect OpenRouter; the summary branch has no such
+       button otherwise (the form branch below already includes it). #}
+    <div class="mt-3">
+      {% include "onboarding/_connect_openrouter.html" %}
+    </div>
+    {% endif %}
   </div>
   {% endif %}
   {% endif %}
