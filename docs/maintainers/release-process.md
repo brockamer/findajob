@@ -131,6 +131,12 @@ That push triggers both workflows: `build-image.yml` pushes the image tags,
 
 ---
 
+## Maintenance branches
+
+Use a maintenance branch only for a security fix while `main` is under a release hold (it carries changes that cannot ship yet). Branch `release/X.Y.x` from the last tag `vX.Y.Z`, make the smallest fix there (for a dependency alert, a lock-only `uv lock --upgrade-package`), add a `## [X.Y.Z+1]` CHANGELOG entry, and open a PR into the branch: `ci.yml` and `pii-scan.yml` run on `release/**` as they do on `main`. After merge, tag `vX.Y.Z+1` on the branch tip. The tag push builds `:vX.Y.Z+1`, `:vX.Y` and `:latest` like any tag; the next `main` push moves `:latest` back to `main`. Land the same fix on `main` in its own PR, and copy the `[X.Y.Z+1]` entry into `main`'s CHANGELOG there.
+
+---
+
 ## Post-tag verification
 
 Within ~10 minutes of the tag push:

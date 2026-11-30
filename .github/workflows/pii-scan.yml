@@ -25,7 +25,7 @@ name: PII Scan
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
 
 # Least-privilege default token: this workflow only reads the PR diff to scan
 # for PII. It needs no write scope. #962
