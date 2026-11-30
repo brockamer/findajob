@@ -42,7 +42,14 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from findajob.audit import log_event
-from findajob.llm.model_resolver import ModelConfigError, ResolvedModel, parse_model_id, resolve, roles_dir_for
+from findajob.llm.model_resolver import (
+    ModelConfigError,
+    ResolvedModel,
+    parse_model_id,
+    resolve,
+    role_label,
+    roles_dir_for,
+)
 
 
 # Deferred import to break the import cycle:
@@ -133,6 +140,9 @@ class OpenRouterError(Exception):
     model (or any endpoint that satisfies the request's data policy) is not
     available. The transport emits ``model_unavailable`` and sends a once-a-day
     ntfy when the final attempt fails this way. ``kind`` stays ``upstream``.
+    ``data_policy`` is True when that refusal is the data-policy filter (no
+    provider that keeps requests private serves the model); it is read from the
+    response body where the error is built, so the notifier never re-parses.
     """
 
     def __init__(
@@ -147,6 +157,7 @@ class OpenRouterError(Exception):
         cost_usd: float | None = None,
         model: str | None = None,
         model_unavailable: bool = False,
+        data_policy: bool = False,
     ) -> None:
         super().__init__(message)
         self.kind = kind
@@ -157,6 +168,7 @@ class OpenRouterError(Exception):
         self.cost_usd = cost_usd
         self.model = model
         self.model_unavailable = model_unavailable
+        self.data_policy = data_policy
 
 
 class LLMSpendCeilingExceeded(Exception):
@@ -411,13 +423,13 @@ def complete(
 
         assert last_err is not None  # set in every except branch above
         if last_err.kind not in RETRY_KINDS:
-            _note_model_unavailable(role, last_err)
+            _note_model_unavailable(role, last_err, roles_dir=roles_dir)
             raise last_err
         if attempt < DEFAULT_MAX_ATTEMPTS - 1:
             delay = _compute_backoff_delay(attempt)
             time.sleep(delay)
     assert last_err is not None
-    _note_model_unavailable(role, last_err)
+    _note_model_unavailable(role, last_err, roles_dir=roles_dir)
     raise last_err
 
 
@@ -652,7 +664,7 @@ def complete_stream(
 
         assert last_err is not None
         if last_err.kind not in RETRY_KINDS:
-            _note_model_unavailable(role, last_err)
+            _note_model_unavailable(role, last_err, roles_dir=roles_dir)
             yield StreamError(type="error", kind=last_err.kind, message=str(last_err))
             return
         if attempt < DEFAULT_MAX_ATTEMPTS - 1:
@@ -668,7 +680,7 @@ def complete_stream(
         else:
             # Final attempt failed
             assert last_err is not None
-            _note_model_unavailable(role, last_err)
+            _note_model_unavailable(role, last_err, roles_dir=roles_dir)
             yield StreamError(type="error", kind=last_err.kind, message=str(last_err))
             return
 
@@ -967,6 +979,19 @@ def _body_says_model_unavailable(body: str) -> bool:
     return any(p in low for p in _UNAVAILABLE_PHRASES)
 
 
+def _body_says_data_policy(body: str) -> bool:
+    """The refusal is OpenRouter's data-policy filter: its routing step, else the message phrase."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        data = None
+    if isinstance(data, dict) and isinstance(data.get("error"), dict):
+        meta = data["error"].get("metadata")
+        if isinstance(meta, dict) and meta.get("failed_routing_step") == "Filter by Data Policy":
+            return True
+    return "matching your data policy" in body.lower()
+
+
 # Roles already notified today in this process, keyed "<role>:<UTC date>". The
 # notifications table is the cross-process memory (the same two-layer dedup as
 # spend_ceiling._maybe_fire_threshold_alerts).
@@ -980,12 +1005,15 @@ def _reset_unavailable_memory() -> None:
         _unavailable_notified.clear()
 
 
-def _note_model_unavailable(role: str, err: OpenRouterError) -> None:
+def _note_model_unavailable(role: str, err: OpenRouterError, *, roles_dir: Path | None = None) -> None:
     """After a call's final failure: when the model was unavailable, say so once.
 
     Emits ``model_unavailable`` (role, model) and sends at most one ntfy per
-    role per UTC day. Observability, never safety: a failure here is logged and
-    swallowed so it cannot mask the API error the caller is about to see.
+    role per UTC day. The notice names the role as the Models page does and
+    never the model id (the event keeps it). Dedupe is by title, which is the
+    role's label: stable per role, so one notice per role per day holds.
+    Observability, never safety: a failure here is logged and swallowed so it
+    cannot mask the API error the caller is about to see.
     """
     if not err.model_unavailable:
         return
@@ -999,7 +1027,7 @@ def _note_model_unavailable(role: str, err: OpenRouterError) -> None:
                 return
         from findajob.notifications.ntfy import db_connect, send  # noqa: PLC0415
 
-        words = role.replace("_", " ")
+        words = role_label(role, roles_dir=roles_dir)
         title = f"Model unavailable: {words}"
         conn = db_connect()
         try:
@@ -1016,9 +1044,11 @@ def _note_model_unavailable(role: str, err: OpenRouterError) -> None:
         send(
             title=title,
             body=(
-                f"The model chosen for the {words} role is unavailable ({model.removeprefix('openrouter:')}). "
-                "Pick another in Settings › Models."
-            ),
+                f"The model chosen for {words} won't keep what you send private, so findajob won't use it. "
+                if err.data_policy
+                else f"The model chosen for {words} can't be used right now. "
+            )
+            + "Pick another in Settings › Models.",
             priority="high",
             tags="warning",
             kind="model_unavailable",
@@ -1103,12 +1133,14 @@ def _raise_for_http_error(e: urllib.error.HTTPError, *, model: str | None = None
             status_code=e.code,
             model=model,
         ) from e
+    unavailable = e.code in (400, 404) and _body_says_model_unavailable(body)
     raise OpenRouterError(
         f"OpenRouter returned HTTP {e.code}: {error_excerpt(body)}",
         kind="upstream",
         status_code=e.code,
         model=model,
-        model_unavailable=e.code in (400, 404) and _body_says_model_unavailable(body),
+        model_unavailable=unavailable,
+        data_policy=unavailable and _body_says_data_policy(body),
     ) from e
 
 

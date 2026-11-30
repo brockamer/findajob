@@ -530,6 +530,78 @@ def test_ntfy_text_names_the_role_and_points_to_settings(cfg: Path, notify_db: P
     assert "a job title" not in text
 
 
+_GENERIC_TEXT = "The model chosen for {name} can't be used right now. Pick another in Settings › Models."
+_PRIVACY_TEXT = (
+    "The model chosen for {name} won't keep what you send private, so findajob won't use it. "
+    "Pick another in Settings › Models."
+)
+
+
+@pytest.mark.parametrize(
+    "code,body,template,data_policy",
+    [
+        (400, _REAL_INVALID_ID_400, _GENERIC_TEXT, False),
+        (404, _REAL_DATA_POLICY_404, _PRIVACY_TEXT, True),
+        # The message phrase alone also marks the data-policy case (no metadata in the body).
+        (404, _NO_ENDPOINTS, _PRIVACY_TEXT, True),
+        # A 404 about no endpoints for another reason is the generic case.
+        (404, '{"error":{"message":"No endpoints found for vendor/model"}}', _GENERIC_TEXT, False),
+    ],
+    ids=["invalid_id", "data_policy_real", "data_policy_phrase", "no_endpoints_other"],
+)
+def test_ntfy_text_by_case_uses_the_label_and_never_the_model_id(
+    cfg: Path, events, notify_db: Path, code: int, body: str, template: str, data_policy: bool
+) -> None:
+    (cfg / "roles" / "r.md").write_text(
+        "---\nmodel: openrouter:anthropic/claude-test-one\nlabel: Résumé helper\n---\nSYS\n"
+    )
+    err = _failure(cfg, code, body)
+    assert err.data_policy is data_policy
+    row = _notifications(notify_db)[0]
+    assert row["title"] == "Model unavailable: Résumé helper"
+    assert row["body"] == template.format(name="Résumé helper")
+    for text in (row["title"], row["body"]):
+        assert "claude-test-one" not in text
+        assert "anthropic" not in text
+    # The event keeps the model.
+    assert [kw for n, kw in events if n == "model_unavailable"] == [
+        {"role": "r", "model": "openrouter:anthropic/claude-test-one"}
+    ]
+
+
+def test_ntfy_text_falls_back_to_the_role_name_without_a_label(cfg: Path, notify_db: Path) -> None:
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen",
+        side_effect=lambda r, timeout=None: _raise(404, _REAL_DATA_POLICY_404),
+    ):
+        with pytest.raises(OpenRouterError):
+            complete(role="resume_tailor", prompt="hi", roles_dir=cfg / "roles")
+    row = _notifications(notify_db)[0]
+    assert row["title"] == "Model unavailable: resume tailor"
+    assert row["body"] == _PRIVACY_TEXT.format(name="resume tailor")
+
+
+def test_ntfy_dedupe_is_per_role_per_day_when_the_title_is_the_label(cfg: Path, notify_db: Path) -> None:
+    (cfg / "roles" / "r.md").write_text(
+        "---\nmodel: openrouter:anthropic/claude-test-one\nlabel: Helper one\n---\nSYS\n"
+    )
+    (cfg / "roles" / "other.md").write_text("---\nmodel: openrouter:vendor-b/model-two\nlabel: Helper two\n---\nSYS\n")
+    with patch(
+        "findajob.llm.openrouter.urllib.request.urlopen",
+        side_effect=lambda r, timeout=None: _raise(404, _REAL_DATA_POLICY_404),
+    ):
+        for role in ("r", "r", "other"):
+            with pytest.raises(OpenRouterError):
+                complete(role=role, prompt="hi", roles_dir=cfg / "roles")
+        openrouter._reset_unavailable_memory()  # a new process: the table is the memory
+        with pytest.raises(OpenRouterError):
+            complete(role="r", prompt="hi", roles_dir=cfg / "roles")
+    assert [r["title"] for r in _notifications(notify_db)] == [
+        "Model unavailable: Helper one",
+        "Model unavailable: Helper two",
+    ]
+
+
 def test_a_notification_failure_never_masks_the_api_error(cfg: Path, events, monkeypatch) -> None:
     monkeypatch.setattr("findajob.notifications.ntfy.DB_PATH", "/nonexistent-dir/x.db")
     openrouter._reset_unavailable_memory()

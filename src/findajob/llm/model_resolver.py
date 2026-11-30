@@ -224,6 +224,16 @@ def role_info(role: str, *, config_dir: Path | None = None) -> RoleInfo:
     )
 
 
+def role_label(role: str, *, roles_dir: Path | None = None) -> str:
+    """The role's ``label:`` as the Models page shows it, else the role name with ``_`` as a space.
+
+    Reads the same frontmatter field as :func:`role_info`. For text that names a
+    role to the operator (a notification) where the transport already holds a
+    roles directory.
+    """
+    return _frontmatter_fields(roles_dir_for(roles_dir=roles_dir), role).get("label") or role.replace("_", " ")
+
+
 def role_max_tokens(role: str, *, config_dir: Path | None = None) -> int | None:
     """The role file's ``max_tokens:`` as an int, or ``None`` when absent or not a whole number."""
     raw = _frontmatter_fields(_locate(config_dir, None)[0], role).get("max_tokens", "")
