@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from findajob import cost_rollups
-from findajob.web import job_documents, job_story
+from findajob.web import job_actions, job_documents, job_story
 from findajob.web.routes import jobs as jobs_route
 from tests.job_page_seed import (
     add_note_version,
@@ -1101,3 +1101,72 @@ def test_briefing_ready_without_a_running_task_offers_the_decision(base: Path) -
 
     for label in ("I applied", "Later", "Pass", "Write my application"):
         assert label in text
+
+
+# ── the Hide sheet macro (#1402, Task 4) ───────────────────────────────────────
+
+_HIDE_SHEET_MARKUP = (
+    '<dialog class="sheet" id="hide-like-this" aria-labelledby="hide-like-this-title">\n'
+    '    <div class="sheet-head">\n'
+    '      <h2 id="hide-like-this-title">Hide jobs like this…</h2>\n'
+    '      <form method="dialog"><button class="btn ghost sm" type="submit">Close</button></form>\n'
+    "    </div>\n"
+    '    <div class="sheet-body">\n'
+    "\n"
+    '<form method="post" action="/jobs/fp/hide-like-this">\n'
+    '  <p><button id="hide-title" class="btn primary" type="submit" name="choice" value="title">'
+    "Hide titles like 'operations coordinator'</button></p>\n"
+    '  <details><summary>Advanced</summary><textarea name="pattern" rows="2" spellcheck="false" '
+    'aria-labelledby="hide-title">\\boperations\\s+coordinator\\b</textarea></details>\n'
+    "</form>\n"
+    "\n"
+    '<form method="post" action="/jobs/fp/hide-like-this">\n'
+    '  <p class="label"><label for="hide-sentence">Describe what to avoid</label></p>\n'
+    '  <p><textarea id="hide-sentence" name="sentence" rows="3"></textarea></p>\n'
+    '  <p><button id="hide-describe" class="btn" type="submit" name="choice" value="describe">'
+    "Describe what to avoid</button></p>\n"
+    "</form>\n"
+    "</div>\n"
+    "  </dialog>"
+)
+
+
+def test_hide_sheet_markup_on_the_job_page_is_pinned(base: Path) -> None:
+    """Pins the exact <dialog id="hide-like-this"> markup of a scored job's page, so the
+    macro refactor changes nothing a user or a script can see. No return path: the job page
+    sends the user back to the job page."""
+    seed_job(base, stage="scored")
+    html = _page(base)
+
+    found = re.search(r'<dialog class="sheet" id="hide-like-this".*?</dialog>', html, re.S)
+    assert found is not None
+    assert found.group(0) == _HIDE_SHEET_MARKUP
+    assert 'name="next"' not in found.group(0)
+    assert 'type="hidden"' not in found.group(0)
+
+
+def test_hide_sheet_macro_renders_return_fields_in_both_forms_escaped(base: Path) -> None:
+    env = client_for(base).app.state.templates.env
+    tmpl = env.from_string(
+        '{% from "jobs/_hide_sheet.html" import hide_sheet %}'
+        "{{ hide_sheet(fp, labels, phrase, pattern, return_fields=fields) }}"
+    )
+    html = tmpl.render(
+        fp="s9",
+        labels=job_actions,
+        phrase="operations coordinator",
+        pattern=r"\boperations\s+coordinator\b",
+        fields=[("next", "decide"), ("n", "0"), ("skip", "aa11"), ("skip", '"><x')],
+    )
+
+    forms = re.findall(r"<form method=\"post\".*?</form>", html, re.S)
+    assert len(forms) == 2
+    for form in forms:
+        assert 'action="/jobs/s9/hide-like-this"' in form
+        assert '<input type="hidden" name="next" value="decide">' in form
+        assert '<input type="hidden" name="n" value="0">' in form
+        assert '<input type="hidden" name="skip" value="aa11">' in form
+        assert '<input type="hidden" name="skip" value="&#34;&gt;&lt;x">' in form
+        assert '"><x' not in form
+        assert "<x" not in form
+    assert 'id="hide-like-this"' in html
