@@ -377,7 +377,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | `speculative_requests` | Cold-outreach research requests and their async lifecycle (`researching → ready_for_review → approved`) |
 | `rejection_suggestions` | Gmail-detected rejection emails awaiting operator confirmation |
 | `notes_history` | Audit trail of edits to a job's `user_notes` |
-| `view_prefs` | Per-board-tab persisted filter / column / sort state |
+| `view_prefs` | Per-board-tab persisted filter / column / sort state, and the All jobs list's row choices per chip (`tab='jobs'`) |
 | `duplicate_groups` | Maps duplicate job ids to their canonical fingerprint |
 | `onboarding_sessions` | First-run chat-interview state, captured profile blocks, cumulative cost (API keys live in `data/.env`, not here) |
 | `config_changes` | Ledger of scorer-config edits; the filter-proposals audit log (`changed_by='auto_tuner'`) |
