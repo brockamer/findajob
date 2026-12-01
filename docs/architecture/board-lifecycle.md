@@ -95,6 +95,8 @@ The board's order is pinned at route level by `tests/test_board_gate_order_route
 
 The job page (`GET /jobs/{fp}/`, #1400) offers every transition the board does, each as a plain `<form method="post">` to a route below. Each route calls the one function in the second column, adds no gate, and answers 303 to `/jobs/{fp}/#actions` (with `?done=` or `?action_error=`, see [`web-frontend.md`](web-frontend.md) § Job page). An unknown fingerprint is 404. `undo-applied` is the one HTMX route (it carries `require_htmx` and answers 200 with `HX-Redirect`); `hide-like-this` calls `config_loader` directly because it changes configuration, not a job.
 
+The decide deck (`GET /decide/`, #1402) posts to `research`, `later`, `pass` and `hide-like-this` with `next=decide`, and its Search now posts to `POST /board/trigger-triage` with `next=decide`. The routes call the same functions and add no transition; only the redirect differs (303 to `/decide/`, see [`web-frontend.md`](web-frontend.md) § Decide mode).
+
 | `POST /jobs/{fp}/…` | Function | Board route it mirrors |
 |---|---|---|
 | `research` | `request_prep` | `/prep` |
