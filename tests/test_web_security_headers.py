@@ -192,6 +192,7 @@ def test_non_http_scopes_pass_through() -> None:
 _ALLOWED_SAFE_OUTPUTS = {
     ("base.html", "_rendered_md"),
     ("docs/page.html", "rendered_md"),
+    ("jobs/read.html", "body_html"),
     ("onboarding/_turn_bubble.html", "turn.rendered_content"),
     ("speculative/review.html", "briefing_html"),
 }
