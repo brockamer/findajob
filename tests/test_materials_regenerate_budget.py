@@ -78,6 +78,12 @@ def test_budget_used_up_redirects_with_the_error_and_changes_nothing(client, tmp
     assert _stage(tmp_path) == "materials_drafted"
     assert popen_calls == []
     assert (tmp_path / "companies" / "Acme_Eng_2026-05-13_120000").is_dir()  # the drafts are still there
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM background_tasks").fetchone()[0] == 0  # nothing claimed
+        assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0  # nothing written
+    finally:
+        conn.close()
 
 
 def test_index_banner_says_the_budget_is_used_up(client):

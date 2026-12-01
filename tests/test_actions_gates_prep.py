@@ -69,6 +69,10 @@ def free_refuses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return asked
 
 
+# (apply_flag, prep_folder_path) as ``_job`` left each row, keyed by (connection, fingerprint).
+_AS_INSERTED: dict[tuple[int, str], tuple[int | None, str | None]] = {}
+
+
 def _job(
     db: sqlite3.Connection,
     stage: str,
@@ -87,6 +91,7 @@ def _job(
         (f"id_{fp}", fp, stage, str(folder) if folder is not None else None),
     )
     db.commit()
+    _AS_INSERTED[(id(db), fp)] = _flag_and_folder(db, fp)
     return f"id_{fp}"
 
 
@@ -117,9 +122,15 @@ def _audit_rows(db: sqlite3.Connection, job_id: str) -> int:
     return db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=?", (job_id,)).fetchone()[0]
 
 
+def _flag_and_folder(db: sqlite3.Connection, fp: str = "fp") -> tuple[int | None, str | None]:
+    row = db.execute("SELECT apply_flag, prep_folder_path FROM jobs WHERE fingerprint=?", (fp,)).fetchone()
+    return row["apply_flag"], row["prep_folder_path"]
+
+
 def _assert_untouched(db: sqlite3.Connection, popen_calls: list, *, stage: str, fp: str = "fp") -> None:
-    """A refusal changes nothing: same stage, no task row, no process, no audit row."""
+    """A refusal changes nothing: same stage, apply_flag and prep_folder_path, no task row, no process, no audit row."""
     assert _stage(db, fp) == stage
+    assert _flag_and_folder(db, fp) == _AS_INSERTED[(id(db), fp)]
     assert _tasks(db, fp) == []
     assert popen_calls == []
     assert _audit_rows(db, f"id_{fp}") == 0
@@ -291,6 +302,23 @@ class TestRequestContinuePrep:
         assert (r.outcome, r.sentence) == ("free_refused", FREE_SENTENCE)
         assert free_refuses == ["prep_phase_b"]
         _assert_untouched(db, popen_calls, stage="briefing_ready")
+
+    def test_spend_refusal_after_a_kept_briefing_resurface_keeps_the_resurface(
+        self, db, popen_calls, tmp_path, spend_refuses
+    ):
+        """Deliberate (#1401): the default order runs the no-spend resurface (#1222) before the
+        spend gate, so a refused click on a kept briefing leaves the row at ``briefing_ready``
+        with its folder. The briefing is on disk and costs nothing, so showing it is not
+        spend. Nothing is claimed or launched."""
+        folder = tmp_path / "companies" / "Acme_1"
+        _job(db, "scored", folder=folder, briefing=True)
+        r = actions.request_continue_prep(db, "fp", resurface_kept_briefing=True)
+        assert (r.outcome, r.spend) == ("spend_ceiling", SPEND)
+        assert _stage(db) == "briefing_ready"
+        assert _flag_and_folder(db)[1] == str(folder)  # the folder is kept
+        assert _tasks(db) == []
+        assert db.execute("SELECT COUNT(*) FROM background_tasks").fetchone()[0] == 0
+        assert popen_calls == []
 
     def test_free_refusal_leaves_a_kept_briefing_at_scored(self, db, popen_calls, tmp_path, free_refuses):
         """The free gate runs before the resurface, which writes a stage change."""
