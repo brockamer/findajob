@@ -36,6 +36,7 @@ for a few hours around midnight.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
@@ -280,8 +281,8 @@ class ListState:
         """The sort in use: the one the URL names, else the view's default (D2)."""
         return self.sort or _DEFAULT_SORT[self.view]
 
-    def url(self) -> str:
-        """The canonical link: ``view`` always, then each set param in a fixed order."""
+    def pairs(self) -> list[tuple[str, str]]:
+        """The params in canonical order: ``view`` always, then each set one. :meth:`url` joins them."""
         pairs: list[tuple[str, str]] = [("view", self.view)]
         if self.q:
             pairs.append(("q", self.q))
@@ -300,7 +301,29 @@ class ListState:
             pairs.append(("show", ",".join(self.show)))
         if self.rows:
             pairs.append(("rows", self.rows))
-        return "/jobs/?" + "&".join(f"{k}={quote(v, safe=',')}" for k, v in pairs)
+        return pairs
+
+    def url(self) -> str:
+        """The canonical link: ``view`` always, then each set param in a fixed order."""
+        return "/jobs/?" + "&".join(f"{k}={quote(v, safe=',')}" for k, v in self.pairs())
+
+    def with_(self, **changes: object) -> ListState:
+        """A copy with the named fields changed (the state is frozen)."""
+        return dataclasses.replace(self, **changes)  # type: ignore[arg-type]
+
+    def without(self, key: str, value: str | None = None) -> ListState:
+        """A copy lacking one filter: ``key`` back to its empty value.
+
+        For ``match`` and ``remote`` a ``value`` drops that one pick and keeps the others.
+        """
+        current = getattr(self, key)
+        if value is not None and isinstance(current, tuple):
+            return self.with_(**{key: tuple(v for v in current if v != value)})
+        return self.with_(**{key: type(current)() if current is not None else None})
+
+    def cleared(self) -> ListState:
+        """The same view and row choices with the search and every filter removed (Clear all)."""
+        return ListState(view=self.view, show=self.show, rows=self.rows)
 
     def filters(self) -> ParsedFilters:
         """The four framework filters as ``ParsedFilters``, for ``build_filter_clauses``."""
@@ -318,6 +341,48 @@ class ListState:
 
 def _in_enum_order(name: str, picks: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(v for v in _ENUM_ORDER[name] if v in picks)
+
+
+MATCH_LABELS = {"strong": "Strong match", "good": "Good match", "fair": "Fair match", "weak": "Weak match"}
+# The "Show on each row" choices and their words in the sheet (D5), in the order the extras render.
+SHOW_LABELS = {
+    "place": "Location",
+    "pay": "Pay",
+    "people": "People you know",
+    "found": "Found date",
+    "history": "Applied here before",
+    "notes": "Your notes",
+}
+REMOTE_CHOICES = tuple(_ENUM_ORDER["remote"])
+_DATE_LABELS = (
+    ("found_from", "Found from"),
+    ("found_to", "Found until"),
+    ("applied_from", "Applied from"),
+    ("applied_to", "Applied until"),
+)
+
+
+def active_filters(state: ListState, *, today: date) -> list[tuple[str, ListState]]:
+    """Each filter the state holds as ``(words, state without just that filter)`` (D2).
+
+    The words are the chip's label; the state is where its ✕ link goes. A match or remote pick
+    is its own chip, and removing it keeps the other picks. Sort, row choices and view stay.
+    """
+    out: list[tuple[str, ListState]] = []
+    if state.q:
+        out.append((f"Search: {state.q}", state.without("q")))
+    out.extend((MATCH_LABELS[m], state.without("match", m)) for m in state.match)
+    out.extend((r, state.without("remote", r)) for r in state.remote)
+    for key, prefix in _DATE_LABELS:
+        value = getattr(state, key)
+        if value:
+            day = job_story.format_day(date.fromisoformat(value), today=today)
+            out.append((f"{prefix} {day}", state.without(key)))
+    if state.people:
+        out.append((decide.PEOPLE_YOU_KNOW, state.without("people")))
+    if state.docs:
+        out.append(("Has documents", state.without("docs")))
+    return out
 
 
 def _like_escape(text: str) -> str:
@@ -468,7 +533,9 @@ def _step_and_when(row: sqlite3.Row, stage: str, synthetic: bool, pill: str) -> 
     return _STEP_WORDS.get(stage, "Found"), row["stage_updated"]
 
 
-def _detail(row: sqlite3.Row, stage: str, *, kept_briefing: bool, dupe: bool, reasons: Sequence[str]) -> str:
+def _detail(
+    row: sqlite3.Row, stage: str, *, kept_briefing: bool, dupe: bool, set_aside: bool, reasons: Sequence[str]
+) -> str:
     if stage == "scored":
         if kept_briefing:
             return ""
@@ -478,7 +545,9 @@ def _detail(row: sqlite3.Row, stage: str, *, kept_briefing: bool, dupe: bool, re
     if stage == "waitlisted":
         return OPEN_APPLICATION if row["blocked"] else ""
     if stage in _REASON_STAGES:
-        return "" if dupe else job_actions.display_reason(row["reject_reason"], reasons)
+        # A duplicate and a job findajob set aside itself show no reason: triage stores "Other" on
+        # the second, and the first was never the user's choice.
+        return "" if dupe or set_aside else job_actions.display_reason(row["reject_reason"], reasons)
     return ""
 
 
@@ -519,7 +588,9 @@ def row_view(
     step, when = _step_and_when(row, stage, synthetic, pill)
     ago = job_story.days_ago(when, today=today, tz=tz)
     story = f"{step} {ago}" if ago else step
-    detail = _detail(row, stage, kept_briefing=kept_briefing, dupe=dupe, reasons=reasons)
+    detail = _detail(
+        row, stage, kept_briefing=kept_briefing, dupe=dupe, set_aside=bool(row["set_aside"]), reasons=reasons
+    )
     if detail:
         story = f"{story} · {detail}"
 

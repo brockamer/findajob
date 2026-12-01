@@ -1,0 +1,19 @@
+{#
+  One job. Context: r (RowView), compact. The full row is title and company, the status, the
+  story and the chosen extras; the compact row is one line.
+#}
+{% from "ui/_components.html" import pill, match_mark %}
+<div class="jrow{% if compact %} compact{% endif %}" role="listitem">
+  <div class="jmain"><a class="jtitle" href="{{ r.href }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
+  <div class="jstatus">
+    {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% endif %}
+    {{ pill(r.pill, r.tone) }}
+    {% if compact and r.ago %}<span class="jago muted small">{{ r.ago }}</span>{% endif %}
+  </div>
+  {% if not compact %}
+  <p class="story">{{ r.story }}</p>
+  {% if r.extras %}
+  <p class="extras">{% for e in r.extras %}{{ pill(e) }} {% endfor %}</p>
+  {% endif %}
+  {% endif %}
+</div>

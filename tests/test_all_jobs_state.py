@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -398,3 +399,118 @@ def test_counts_without_a_state_are_unchanged(base: Path) -> None:
         assert all_jobs.counts(conn, _parse())["all"] == 1
     finally:
         conn.close()
+
+
+# ── Editing a state: the links the page builds (#1403, Task 5) ─────────────────
+
+_FULL = {
+    "view": "applied",
+    "q": "dock",
+    "sort": "company",
+    "match": "strong,fair",
+    "remote": "Remote,Hybrid",
+    "found_from": "2026-11-02",
+    "found_to": "2026-11-29",
+    "applied_from": "2026-11-01",
+    "applied_to": "2026-11-30",
+    "people": "1",
+    "docs": "1",
+    "show": "pay,people",
+    "rows": "compact",
+}
+
+
+def test_pairs_are_the_urls_params_in_canonical_order() -> None:
+    state = ListState.parse(_FULL)
+    assert [k for k, _ in state.pairs()] == list(_FULL)
+    assert dict(state.pairs()) == {**_FULL, "people": "1", "docs": "1"}
+    assert ListState().pairs() == [("view", "all")]
+
+
+def test_with_changes_only_the_named_fields() -> None:
+    state = ListState.parse({"view": "all", "q": "dock", "show": "pay"})
+    moved = state.with_(view="new")
+    assert moved.url() == "/jobs/?view=new&q=dock&show=pay"
+    assert state.view == "all"  # frozen: the original is untouched
+    assert state.with_(sort="company").url() == "/jobs/?view=all&q=dock&sort=company&show=pay"
+
+
+@pytest.mark.parametrize(
+    ("key", "gone"),
+    [
+        ("q", "q=dock"),
+        ("match", "match=strong,fair"),
+        ("remote", "remote=Remote,Hybrid"),
+        ("found_from", "found_from=2026-11-02"),
+        ("found_to", "found_to=2026-11-29"),
+        ("applied_from", "applied_from=2026-11-01"),
+        ("applied_to", "applied_to=2026-11-30"),
+        ("people", "people=1"),
+        ("docs", "docs=1"),
+    ],
+)
+def test_without_drops_only_its_own_key(key: str, gone: str) -> None:
+    state = ListState.parse(_FULL)
+    other = {p for p in state.url().split("?", 1)[1].split("&")} - {gone}
+    result = state.without(key)
+    assert gone not in result.url()
+    assert set(result.url().split("?", 1)[1].split("&")) == other
+
+
+def test_without_one_pick_keeps_the_other_picks() -> None:
+    state = ListState.parse({"match": "strong,good,weak", "remote": "Remote,Hybrid"})
+    assert state.without("match", "good").match == ("strong", "weak")
+    assert state.without("match", "good").remote == ("Remote", "Hybrid")
+    assert state.without("remote", "Remote").remote == ("Hybrid",)
+    assert state.without("match", "strong").without("match", "good").without("match", "weak").match == ()
+
+
+def test_cleared_drops_the_search_and_filters_and_keeps_the_view_the_row_choices_and_nothing_else() -> None:
+    state = ListState.parse(_FULL)
+    assert state.cleared().url() == "/jobs/?view=applied&show=pay,people&rows=compact"
+    # A show the URL never named stays unnamed (the saved choice still applies).
+    assert ListState.parse({"view": "new", "q": "x"}).cleared().url() == "/jobs/?view=new"
+    assert ListState.parse({"view": "new", "q": "x", "show": ""}).cleared().url() == "/jobs/?view=new&show="
+
+
+def test_active_filters_name_each_filter_in_words_with_its_removal() -> None:
+    state = ListState.parse(
+        {
+            "q": "dock",
+            "match": "strong,weak",
+            "remote": "Hybrid",
+            "found_from": "2026-03-03",
+            "found_to": "2026-03-09",
+            "applied_from": "2026-03-04",
+            "applied_to": "2026-03-10",
+            "people": "1",
+            "docs": "1",
+            "sort": "company",
+            "show": "pay",
+        }
+    )
+    active = all_jobs.active_filters(state, today=date(2026, 3, 12))
+    assert [label for label, _ in active] == [
+        "Search: dock",
+        "Strong match",
+        "Weak match",
+        "Hybrid",
+        "Found from Mar 3",
+        "Found until Mar 9",
+        "Applied from Mar 4",
+        "Applied until Mar 10",
+        "People you know",
+        "Has documents",
+    ]
+    by_label = dict(active)
+    # Each removal link lacks only its own filter; sort and show stay.
+    assert "q=dock" not in by_label["Search: dock"].url()
+    assert "match=weak" in by_label["Strong match"].url()
+    assert "strong" not in by_label["Strong match"].url()
+    assert "sort=company" in by_label["Strong match"].url()
+    assert "show=pay" in by_label["Strong match"].url()
+    assert ListState().with_(view="all").url() == "/jobs/?view=all"
+    assert all_jobs.active_filters(ListState(), today=date(2026, 3, 12)) == []
+    # A date from another year names the year, as everywhere else.
+    old = all_jobs.active_filters(ListState.parse({"found_from": "2025-12-30"}), today=date(2026, 3, 12))
+    assert [label for label, _ in old] == ["Found from Dec 30, 2025"]

@@ -597,3 +597,18 @@ def test_the_waitlist_blocking_stages_are_one_constant_shared_with_the_board(bas
     sql, _ = board._waitlist_query(ParsedFilters())
     assert f"j2.stage IN {all_jobs.BLOCKING_APP_STAGES_SQL}" in sql
     assert "j2.stage IN ('applied','interview','offer','materials_drafted','prep_in_progress')" in sql
+
+
+def test_a_set_aside_row_shows_no_reason_even_when_triage_stored_other(base: Path) -> None:
+    """Triage stores ``Other`` on the jobs it closes itself. The row says findajob set it aside, nothing more."""
+    job = seed_job(base, fingerprint="so", stage="rejected", reject_reason="Other", stage_updated="2026-03-09 09:00:00")
+    add_stage(base, job, "rejected", at="2026-03-09 09:00:00", old="discovered")
+    v = _rv(base, "so", reasons=("Not a good fit", "Geography"))
+    assert v.story == "findajob set this one aside 3 days ago"
+    assert "Other" not in v.story
+    # The same reason on a job the user passed on still shows.
+    user = seed_job(
+        base, fingerprint="up", stage="rejected", reject_reason="Other", stage_updated="2026-03-09 09:00:00"
+    )
+    add_stage(base, user, "rejected", at="2026-03-09 09:00:00", old="scored")
+    assert _rv(base, "up").story == "You passed 3 days ago · Other"

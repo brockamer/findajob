@@ -188,7 +188,8 @@ def end_step(
     """The closing step for a closed stage: (label, when, reason), else ``None``.
 
     ``when`` is the latest history row into the current stage, else ``stage_updated``.
-    The reason is the words stored with the pass or withdrawal; a duplicate has none.
+    The reason is the words stored with the pass or withdrawal. A duplicate and a job findajob
+    set aside itself have none.
     """
     if current_stage not in _CLOSED_STAGES:
         return None
@@ -199,7 +200,7 @@ def end_step(
             when = change.at  # latest wins (history is in order)
     if when is None:
         when = parse_utc(stage_updated)
-    reason = "" if dupe else (reject_reason or "").strip()
+    reason = "" if dupe or set_aside else (reject_reason or "").strip()
     return (label, when, reason)
 
 
