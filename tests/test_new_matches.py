@@ -208,3 +208,25 @@ def test_queue_stages_are_what_load_queue_returns(base: Path) -> None:
     assert new_matches.QUEUE_STAGES == ("scored", "manual_review")
     assert items
     assert {i.stage for i in items} == set(new_matches.QUEUE_STAGES)
+
+
+def test_load_queue_with_kept_given_skips_the_disk_check(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed_mixed(base)
+    conn = _conn(base)
+    try:
+        kept = new_matches.kept_briefing_fingerprints(conn)
+        expected = new_matches.load_queue(conn)
+
+        def boom(db: sqlite3.Connection) -> frozenset[str]:
+            raise AssertionError("kept_briefing_fingerprints must not run when kept is given")
+
+        monkeypatch.setattr(new_matches, "kept_briefing_fingerprints", boom)
+        assert new_matches.load_queue(conn, kept=kept) == expected
+        with pytest.raises(AssertionError):
+            new_matches.load_queue(conn)  # without kept it still reads it
+        # An empty set is a given value: nothing is dropped as kept, and nothing is read from disk.
+        everything = new_matches.load_queue(conn, kept=frozenset())
+    finally:
+        conn.close()
+    assert "brief8" not in {i.fingerprint for i in expected}
+    assert "brief8" in {i.fingerprint for i in everything}

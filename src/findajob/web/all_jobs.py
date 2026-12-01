@@ -215,6 +215,14 @@ _ENUM_ORDER = {s.name: s.resolved_enum_values for s in ALL_JOBS_FILTERS if s.res
 _BY_ID = {v.id: v for v in VIEWS}
 
 
+def view_where(view_id: str, kept: frozenset[str]) -> Where:
+    """One chip's stored condition and its params, for a caller that counts by the chip's rule (#1404).
+
+    Raises ``KeyError`` on an unknown id.
+    """
+    return _BY_ID[view_id].where(kept)
+
+
 def _valid_date(raw: str | None) -> str:
     """``raw`` when it is a real ``YYYY-MM-DD`` day, else ``""``."""
     value = (raw or "").strip()
