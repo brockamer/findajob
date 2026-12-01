@@ -1,0 +1,51 @@
+{#
+  The job page's actions (#1401): what the user can do with this job, as plain forms.
+  Context: fp, panel (job_actions.ActionPanel), action_notice, toast_message, labels (job_actions).
+  Every button is a one-button form to /jobs/{fp}/<route>. Pass and Change reason are menus of
+  reason chips (one form each); the buttons that confirm first open a sheet (_sheets.html).
+  The block always renders so the #actions anchor works after a redirect.
+#}
+{% from "ui/_components.html" import button, sheet_trigger, toast %}
+{% set base = "/jobs/" ~ (fp | urlencode) %}
+<section id="actions" class="job-actions">
+  {% if action_notice %}<p class="job-notice" role="status">{{ action_notice }}</p>{% endif %}
+  {% if toast_message %}{{ toast(toast_message, base ~ "/undo-applied") }}{% endif %}
+  {% if panel.heading %}<h2>{{ panel.heading }}</h2>{% endif %}
+  {% if panel.line %}<p>{{ panel.line }}</p>{% endif %}
+  {% if not panel.empty %}
+  <div class="job-buttons">
+    {% for b in panel.buttons %}
+    {% if b.sheet %}
+    {{ sheet_trigger(b.sheet, b.label, b.kind) }}
+    {% elif b.route == "pass" %}
+    <details class="menu">
+      <summary class="btn {{ b.kind }}">{{ b.label }}</summary>
+      <div class="menu-list chips">
+        {% for r in panel.pass_reasons %}
+        <form class="inline-form" method="post" action="{{ base }}/pass"><input type="hidden" name="reason" value="{{ r }}"><button class="chip" type="submit">{{ r }}</button></form>
+        {% endfor %}
+      </div>
+    </details>
+    {% else %}
+    {{ button(b.label, b.kind, form=base ~ "/" ~ b.route) }}
+    {% endif %}
+    {% endfor %}
+    {% if panel.change_reasons %}
+    <details class="menu">
+      <summary class="btn ghost">Change reason</summary>
+      <div class="menu-list chips">
+        {% for r in panel.change_reasons %}
+        <form class="inline-form" method="post" action="{{ base }}/{{ panel.change_route }}"><input type="hidden" name="reason" value="{{ r }}"><button class="chip{% if r == panel.current_reason %} on{% endif %}" type="submit"{% if r == panel.current_reason %} aria-pressed="true"{% endif %}>{{ r }}</button></form>
+        {% endfor %}
+        {% if panel.current_reason and panel.current_reason not in panel.change_reasons %}
+        <span class="chip on">{{ panel.current_reason }}</span>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+    {% if panel.hide_like_this %}{{ sheet_trigger("hide-like-this", labels.HIDE_LABEL, "ghost") }}{% endif %}
+    {% if panel.different_job %}{{ sheet_trigger("different-job", labels.DIFFERENT_JOB_LABEL, "ghost") }}{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% include "jobs/_sheets.html" %}

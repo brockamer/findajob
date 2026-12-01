@@ -2,7 +2,8 @@
   The job page (#1400): the job's story as steps, with its posting, details and notes.
   Context: fp, title, where, status (label, tone), score, posting_url, steps, learned,
   pay, people, applied_before, found_on, notes, earlier_notes, can_edit, marked,
-  no_documents, other_files, day_of.
+  no_documents, other_files, day_of, and for the actions block (_actions.html, #1401):
+  panel, action_notice, toast_message, hide_phrase, hide_pattern, labels.
   The Interviewing step shows the interview prep pack (_pack.html) in place of its document
   list; the current step shows Listen (_listen.html) when it has episodes or can make them.
   Each document sits on the step that produced it (see _doc.html). It shows no cost figure.
@@ -25,6 +26,8 @@
   {% endif %}
   {% include "jobs/_learned.html" %}
 </header>
+
+{% include "jobs/_actions.html" %}
 
 {% if marked %}
 <aside role="alert" class="card pad job-alert">

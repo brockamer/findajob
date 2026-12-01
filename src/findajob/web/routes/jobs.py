@@ -13,7 +13,9 @@ cannot collide because ``{fingerprint}`` never matches a ``/``.
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -23,7 +25,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, urlcheck
+from findajob import actions, config_loader, urlcheck
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, load_reject_reasons
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
@@ -33,6 +35,7 @@ from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.return_to import job_page_url
+from findajob.web.routes.exclusion_rule import _draft_title_pattern
 from findajob.web.routes.materials import (
     POST_APPLIED_STAGES,
     _build_podcast_context,
@@ -45,6 +48,7 @@ from findajob.web.routes.materials import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
@@ -236,7 +240,10 @@ def job_page(
     try:
         reasons = load_reject_reasons()[0]
     except ConfigError:
-        reasons = ()  # a broken reasons file must not take the page down; the stored words show as written
+        # A broken reasons file must not take the page down. The built-in reasons keep Pass and
+        # Change reason working; the log line names no file content.
+        logger.warning("job_page_reject_reasons_unreadable: using the built-in reasons")
+        reasons = config_loader._DEFAULT_REJECT_REASONS
     reject_reason = job_actions.display_reason(row["reject_reason"], reasons)
 
     history = job_story.load_stage_history(db, row["id"])
@@ -303,10 +310,33 @@ def job_page(
         if learned is not None and learned.count <= 0:
             learned = None
 
+    panel = job_actions.build_panel(
+        stage=stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        has_briefing=has_briefing,
+        interrupted=job_actions.interrupted_prep(db, row["id"], stage, has_briefing),
+        set_aside=set_aside,
+        prep_running=actions.prep_is_running(db, row["id"], stage),
+        reasons=reasons,
+        current_reason=row["reject_reason"] or "",
+        short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
+        weak_match=actions.is_weak_match(row["relevance_score"]),
+    )
+    query = request.query_params
+    action_notice = _action_notice(query.get("action_error", "")) or job_actions.done_notice(query.get("done", ""))
+    # "Marked as applied" shows only while the undo window is open, so a reload after it shows nothing.
+    toast_message = (
+        job_actions.applied_toast(synthetic)
+        if query.get("done") == "applied" and stage == "applied" and actions.undo_apply_open(db, row["id"])
+        else None
+    )
+    shown_title = job_story.display_title(row["title"], synthetic)
+
     notes = (row["user_notes"] or "").strip()
     context: dict[str, Any] = {
         "fp": fingerprint,
-        "title": job_story.display_title(row["title"], synthetic),
+        "title": shown_title,
         "where": job_story.where_line(row["company"], row["location"], row["remote_status"]),
         "status": (pill_label, pill_tone),
         "score": row["relevance_score"],
@@ -326,6 +356,12 @@ def job_page(
         "no_documents": folder is not None and not any(docs.values()),
         "other_files": docs.get("other", []),
         "day_of": _saved_day,
+        "panel": panel,
+        "action_notice": action_notice,
+        "toast_message": toast_message,
+        "hide_phrase": job_actions.hide_phrase(shown_title),
+        "hide_pattern": _draft_title_pattern(shown_title),
+        "labels": job_actions,
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
 
@@ -353,6 +389,16 @@ _OUTCOME_CODES = {
 }
 
 
+def _action_notice(code: str) -> str:
+    """The sentence for a fixed ``?action_error=`` code, or "" for anything else (never echoed).
+
+    A free-mode code carries the live sentence, and reads as nothing once the refusal has lifted.
+    """
+    if code in job_actions.FREE_KINDS:
+        return _free_mode_notice("free_mode_refused", job_actions.FREE_KINDS[code])
+    return job_actions.notice(code)
+
+
 def _back_url(fingerprint: str, *, done: str | None = None, error: str | None = None) -> str:
     query = {k: v for k, v in (("done", done), ("action_error", error)) if v}
     return f"{job_page_url(fingerprint)}{'?' + urlencode(query) if query else ''}{_ACTIONS_ANCHOR}"
@@ -376,7 +422,8 @@ def _error_code(result: actions.ActionResult, free: str | None = None) -> str | 
             return "missing_target"
         raise HTTPException(status_code=404, detail="job not found")
     if outcome == "free_refused":
-        assert free is not None, "a free-mode refusal from an action with no free-mode code"
+        if free is None:
+            raise RuntimeError("a free-mode refusal from an action with no free-mode code")
         return free
     return _OUTCOME_CODES.get(outcome)
 
@@ -533,15 +580,31 @@ def other_jobs(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     """The "different job" sheet's search: up to 10 jobs this rejection could belong to."""
-    rows = [
-        {
-            "fingerprint": r["fingerprint"],
-            "title": r["title"] or "",
-            "company": r["company"] or "",
-            "status": job_story.status_pill(r["stage"] or "")[0],
+    found = actions.reattribute_candidates(db, q, fingerprint)
+    # The shared search selects no ``synthetic`` or ``dupe_of``; an outreach row reads plainly only with them.
+    extra: dict[str, sqlite3.Row] = {}
+    if found:
+        marks = ", ".join("?" for _ in found)
+        extra = {
+            r["fingerprint"]: r
+            for r in db.execute(
+                f"SELECT fingerprint, synthetic, dupe_of FROM jobs WHERE fingerprint IN ({marks})",
+                [r["fingerprint"] for r in found],
+            ).fetchall()
         }
-        for r in actions.reattribute_candidates(db, q, fingerprint)
-    ]
+    rows = []
+    for r in found:
+        more = extra.get(r["fingerprint"])
+        synthetic = bool(more["synthetic"]) if more else False
+        dupe = bool(more["dupe_of"]) if more else False
+        rows.append(
+            {
+                "fingerprint": r["fingerprint"],
+                "title": job_story.display_title(r["title"], synthetic),
+                "company": r["company"] or "",
+                "status": job_story.status_pill(r["stage"] or "", synthetic=synthetic, dupe=dupe)[0],
+            }
+        )
     return request.app.state.templates.TemplateResponse(
         request=request, name="jobs/_other_jobs.html", context={"rows": rows, "query": q.strip()}
     )
@@ -560,3 +623,42 @@ def keep_as_backup(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -
 @router.post("/jobs/{fingerprint}/keep")
 def keep(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
     return _back(fingerprint, error=_error_code(actions.request_promote(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/hide-like-this")
+def hide_like_this(
+    fingerprint: str,
+    choice: str = Form(""),
+    pattern: str = Form(""),
+    sentence: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """ "Hide jobs like this…": the per-job exclusion path of #653, as a plain form post.
+
+    ``choice=title`` adds the (possibly edited) title pattern to ``prefilter_rules.yaml``;
+    ``choice=describe`` adds the sentence to the profile's excluded categories. Both call the
+    ``config_loader`` functions ``exclusion_rule.exclude_apply`` calls. The rule is the user's own
+    and affects only jobs found from now on. The route checks an empty value and compiles the
+    pattern first, so ``ConfigError`` text never reaches the page: a failure is a fixed code.
+    """
+    if db.execute("SELECT 1 FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone() is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if choice not in ("title", "describe"):
+        return _back(fingerprint, error="hide_failed")
+    value = (pattern if choice == "title" else sentence).strip()
+    if not value:
+        return _back(fingerprint, error="hide_empty")
+    if choice == "title":
+        try:
+            re.compile(value)
+        except re.error:
+            return _back(fingerprint, error="hide_pattern")
+    try:
+        if choice == "title":
+            config_loader.add_prefilter_title_pattern(value)
+        else:
+            config_loader.append_profile_excluded_category(value)
+    except (ConfigError, OSError) as exc:
+        logger.warning("job_page_hide_failed: %s", type(exc).__name__)  # never the message: it can quote a file
+        return _back(fingerprint, error="hide_failed")
+    return _back(fingerprint, done="hidden")

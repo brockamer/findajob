@@ -17,7 +17,7 @@
       {% if doc.read_name %}{{ button("Read", "ghost sm", href=base ~ "/" ~ (doc.read_name | urlencode) ~ "?next=job") }}{% endif %}
       {% if can_edit and doc.editable_md %}
       <button class="btn ghost sm" type="button"
-              @click='fetch({{ raw_url | tojson }}, { credentials: "same-origin" }).then(r => { if (!r.ok) throw new Error(r.status); return r.text() }).then(t => { content = t; editing = true; msg = "" }).catch(() => {})'>Edit</button>
+              @click='fetch({{ raw_url | tojson }}, { credentials: "same-origin" }).then(r => { if (!r.ok) throw new Error(r.status); return r.text() }).then(t => { content = t; editing = true; msg = "" }).catch(() => { msg = jobPage.LOAD_FAILED })'>Edit</button>
       {% endif %}
       {% if raw_url %}
       <button class="btn ghost sm" type="button"

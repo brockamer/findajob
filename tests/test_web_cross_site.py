@@ -262,6 +262,7 @@ JOB_ROUTE_STAGES: dict[str, str] = {
     "undo-withdrew": "withdrawn",
     "keep-as-backup": "withdrawn",
     "keep": "manual_review",
+    "hide-like-this": "scored",
 }
 EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -289,6 +290,7 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/undo-withdrew"),
         ("POST", "/jobs/{fingerprint}/keep-as-backup"),
         ("POST", "/jobs/{fingerprint}/keep"),
+        ("POST", "/jobs/{fingerprint}/hide-like-this"),
     }
 )
 _HTMX_JOB_ROUTES = frozenset({"undo-applied"})
@@ -367,7 +369,7 @@ def test_every_job_page_post_rejects_cross_site(route: str, tmp_path: Path, monk
     profile = base / "candidate_context" / "profile.md"
     profile.parent.mkdir(exist_ok=True)
     rules.write_text("hard_rejects:\n  operator_added: []\n")
-    profile.write_text("## Target Role(s)\nOperations\n")
+    profile.write_text("## Target Role(s)\nOperations\n\n## Excluded Categories\nNone yet.\n")
     monkeypatch.setattr(config_loader, "_RULES_PATH", rules)
     monkeypatch.setattr(config_loader, "_PROFILE_PATH", profile)
 
@@ -386,7 +388,13 @@ def test_every_job_page_post_rejects_cross_site(route: str, tmp_path: Path, monk
     headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
     if route in _HTMX_JOB_ROUTES:
         headers["HX-Request"] = "true"  # so the 403 is the middleware's, not the HTMX gate's
-    data = {"target_fingerprint": "other", "reason": "Not a good fit"}
+    data = {
+        "target_fingerprint": "other",
+        "reason": "Not a good fit",
+        "choice": "title",
+        "pattern": r"\bdock\s+supervisor\b",
+        "sentence": "Night shifts",
+    }
     with patch("subprocess.Popen") as popen:
         resp = TestClient(_job_app(base), follow_redirects=False).post(f"/jobs/fp/{route}", data=data, headers=headers)
 

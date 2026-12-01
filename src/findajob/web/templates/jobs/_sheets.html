@@ -1,0 +1,40 @@
+{#
+  The sheets the actions open (#1401): the confirm sheets for Redo my drafts and Undo pass,
+  "This rejection was for a different job…", and "Hide jobs like this…".
+  Context: fp, panel, labels, hide_phrase, hide_pattern. Built with the sheet macro; each sheet
+  is a dialog the trigger in _actions.html opens.
+#}
+{% from "ui/_components.html" import sheet %}
+{% set base = "/jobs/" ~ (fp | urlencode) %}
+{% for b in panel.buttons if b.sheet %}
+{% call sheet(b.sheet, b.label) %}
+<p>{{ b.confirm }}</p>
+<div class="sheet-actions">
+  <form class="inline-form" method="post" action="{{ base }}/{{ b.route }}"><button class="btn primary" type="submit">{{ b.label | replace("…", "") }}</button></form>
+  <form class="inline-form" method="dialog"><button class="btn ghost" type="submit">Cancel</button></form>
+</div>
+{% endcall %}
+{% endfor %}
+{% if panel.different_job %}
+{% call sheet("different-job", labels.DIFFERENT_JOB_LABEL) %}
+<form method="post" action="{{ base }}/different-job">
+  <p><input type="search" name="q" placeholder="Search your jobs" autocomplete="off"
+            hx-get="{{ base }}/other-jobs" hx-trigger="input changed delay:300ms" hx-target="#other-jobs-results"
+            onkeydown="if (event.key === 'Enter') event.preventDefault()"></p>
+  <div id="other-jobs-results" aria-live="polite"></div>
+  <p><button class="btn primary" type="submit">Move it</button></p>
+</form>
+{% endcall %}
+{% endif %}
+{% if panel.hide_like_this %}
+{% call sheet("hide-like-this", labels.HIDE_LABEL) %}
+<form method="post" action="{{ base }}/hide-like-this">
+  {% if hide_phrase %}
+  <p><button id="hide-title" class="btn primary" type="submit" name="choice" value="title">Hide titles like '{{ hide_phrase }}'</button></p>
+  <details><summary>Advanced</summary><textarea name="pattern" rows="2" spellcheck="false" aria-labelledby="hide-title">{{ hide_pattern }}</textarea></details>
+  {% endif %}
+  <p><textarea name="sentence" rows="3" aria-labelledby="hide-describe"></textarea></p>
+  <p><button id="hide-describe" class="btn" type="submit" name="choice" value="describe">Describe what to avoid</button></p>
+</form>
+{% endcall %}
+{% endif %}

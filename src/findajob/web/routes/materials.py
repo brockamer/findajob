@@ -484,6 +484,7 @@ def materials_index(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     regen_error: str = "",
+    continue_prep_error: str = "",
 ) -> HTMLResponse:
     sections = [_index_section("Briefing ready", _fetch_briefing_ready_rows(db))]
     for name, where, order in _INDEX_QUERY_SECTIONS:
@@ -500,6 +501,7 @@ def materials_index(
             "rejected": rejected,
             "regen_error": "" if regen_error == _FREE_REFUSED and not regen_notice else regen_error,
             "free_mode_notice": regen_notice,
+            "continue_prep_error": continue_prep_error,
         },
     )
 
