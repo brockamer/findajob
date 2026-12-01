@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from findajob import actions, classification
+from findajob.web import decide, new_matches
 from findajob.web import job_actions as ja
 from tests.job_page_seed import add_stage, make_base, seed_job
 from tests.plain_copy import plain_copy_problems
@@ -1139,3 +1140,20 @@ def test_every_job_page_button_is_a_stage_its_action_accepts(stage: str, has_bri
     for button in panel.buttons:
         if button.route in _BUTTON_ACTION_STAGES:
             assert stage in _BUTTON_ACTION_STAGES[button.route], (stage, button.route)
+
+
+# The stages the decide deck's queue holds (new_matches.QUEUE_STAGES), checked against the
+# same action map: a card button must never lead to a ``wrong_stage`` refusal (#1413).
+_DECIDE_STAGES = ("scored", "manual_review")
+
+
+@pytest.mark.parametrize("stage", _DECIDE_STAGES)
+def test_every_decide_button_is_a_stage_its_action_accepts(stage: str) -> None:
+    buttons = decide.card_buttons(_panel(stage, has_briefing=False, prep_running=False))
+    assert buttons
+    for b in buttons:
+        assert stage in _BUTTON_ACTION_STAGES[b.route], (stage, b.route)
+
+
+def test_the_decide_stages_are_the_queue_stages() -> None:
+    assert set(_DECIDE_STAGES) == set(new_matches.QUEUE_STAGES)

@@ -5,8 +5,8 @@ queue (``new_matches``) and a ``jobs`` row into the words and facts the page sho
 route module, so the page and its tests share one source of wording.
 
 The card's Research it, Later and Pass buttons come from ``job_actions.build_panel``, as the job
-page's do; the held ``card_buttons`` helper that filters the panel is added with the ruling on
-"Looks fine, keep it" (Open question 3).
+page's do; ``card_buttons`` filters the panel to those three and never offers "Looks fine, keep
+it" (Open question 3).
 
 No score, stage code or raw flag reason reaches a string here.
 """
@@ -73,8 +73,8 @@ def progress(passed: int | None, unskipped: int) -> tuple[int, int]:
     """``(position, total)`` for "2 of 6".
 
     ``passed`` is how many cards the user has already moved past in this session (every choice
-    and every skip adds one; ``None`` on a fresh visit) and ``unskipped`` is how many unskipped
-    jobs are left in the queue, the current card included. The position is ``passed + 1`` and
+    that moves on, and every skip, adds one; ``None`` on a fresh visit) and ``unskipped`` is how
+    many unskipped jobs are left in the queue, the current card included. The position is ``passed + 1`` and
     the total is ``passed + unskipped``, so a new arrival raises only the total and the position
     never goes back. The position never passes the total, and the total is at least 1.
     """
@@ -125,6 +125,46 @@ def end_text(when: str | None) -> str:
 def first_run_text(when: str | None) -> str:
     """The first-run sentence, with the time of the first search when one is scheduled."""
     return f"{FIRST_RUN} It runs {when}." if when else FIRST_RUN
+
+
+# ── the card's buttons (D4) ────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class CardButton:
+    """One of the card's choices. ``route`` is the last segment of ``/jobs/{fp}/<route>``.
+
+    ``kind`` is the panel button's style (``primary``, ``ghost``, ``danger`` or ``""``).
+    """
+
+    label: str
+    subtitle: str
+    route: str
+    kind: str = ""
+
+
+# route -> (label, subtitle); the order here is the order on the card.
+_CARD_CHOICES = (
+    ("research", RESEARCH, RESEARCH_SUB),
+    ("later", LATER, LATER_SUB),
+    ("pass", PASS, PASS_SUB),
+)
+
+
+def card_buttons(panel: job_actions.ActionPanel) -> tuple[CardButton, ...]:
+    """The card's choices: the panel's ``research``, ``later`` and ``pass`` buttons, in that order.
+
+    Returns a tuple of ``CardButton`` (label, subtitle, route, kind) that the card template loops
+    over, with the decide words. A route the panel does not offer is left out, so the card never
+    shows a button the job page would not. ``keep`` and every other route is dropped for every
+    panel, a Check-this-one or weak-match one included (Open question 3).
+    """
+    by_route = {b.route: b for b in panel.buttons}
+    return tuple(
+        CardButton(label, subtitle, route, by_route[route].kind)
+        for route, label, subtitle in _CARD_CHOICES
+        if route in by_route
+    )
 
 
 # ── why a job needs a check (D6) ───────────────────────────────────────────────

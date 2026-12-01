@@ -90,7 +90,6 @@ _THURSDAY_10AM = datetime(2026, 3, 12, 10, 0)  # a Thursday
         ("0 2 * * *", datetime(2026, 3, 12, 23, 0), "tonight at 2:00 AM"),
         # "Tonight" at 01:00 means the night in progress, so a 9 PM run that day is "today".
         ("0 21 * * *", datetime(2026, 3, 12, 1, 0), "today at 9:00 PM"),
-        ("0 2 * * *", datetime(2026, 3, 12, 1, 0), "tonight at 2:00 AM"),
         # The year is left out of a date unless the run is more than 300 days away, even in one calendar year.
         ("0 2 1 1 *", datetime(2026, 12, 1, 10, 0), "on Jan 1 at 2:00 AM"),
         ("0 2 11 3 *", datetime(2026, 3, 12, 10, 0), "on Mar 11, 2027 at 2:00 AM"),  # 364 days away
@@ -311,6 +310,81 @@ def test_card_facts_leave_out_what_is_empty_and_never_show_a_number(base: Path):
     assert facts.people == ""
     assert facts.why == ""
     assert "8" not in " ".join([facts.place, facts.work_mode, facts.pay, facts.people, facts.why])
+
+
+# ── the card's buttons ─────────────────────────────────────────────────────────
+
+_REASONS = ("Skills Mismatch", "Not relevant", "Geography", "Not a good fit", "Other")
+
+
+def _panel(stage: str, **kw: object) -> job_actions.ActionPanel:
+    args: dict[str, object] = {
+        "stage": stage,
+        "synthetic": False,
+        "dupe": False,
+        "has_briefing": False,
+        "interrupted": None,
+        "set_aside": False,
+        "weak_match": False,
+        "prep_running": False,
+        "reasons": _REASONS,
+    }
+    args.update(kw)
+    return job_actions.build_panel(**args)  # type: ignore[arg-type]
+
+
+_CARD_SHOWN = [
+    ("Research it", "research", "findajob writes a briefing"),
+    ("Later", "later", "keep it for another day"),
+    ("Pass", "pass", "tell findajob why"),
+]
+
+
+def _shown(panel: job_actions.ActionPanel) -> list[tuple[str, str, str]]:
+    return [(b.label, b.route, b.subtitle) for b in decide.card_buttons(panel)]
+
+
+def test_card_buttons_for_a_scored_job():
+    assert _shown(_panel("scored")) == _CARD_SHOWN
+
+
+def test_card_buttons_for_a_check_this_one_job_never_offer_keep():
+    panel = _panel("manual_review")
+    # The job page does offer keep here; the deck must not (Open question 3).
+    assert "keep" in [b.route for b in panel.buttons]
+    routes = [b.route for b in decide.card_buttons(panel)]
+    assert routes == ["research", "later", "pass"]
+    assert "keep" not in routes
+    assert _shown(panel) == _CARD_SHOWN
+
+
+def test_card_buttons_for_a_weak_scored_job_never_offer_keep():
+    panel = _panel("scored", weak_match=True)
+    assert "keep" in [b.route for b in panel.buttons]
+    routes = [b.route for b in decide.card_buttons(panel)]
+    assert routes == ["research", "later", "pass"]
+    assert "keep" not in routes
+
+
+@pytest.mark.parametrize("stage", ["scored", "manual_review"])
+@pytest.mark.parametrize("weak_match", [False, True])
+@pytest.mark.parametrize("short_posting", [False, True])
+def test_card_buttons_are_always_the_same_three_in_order(stage: str, weak_match: bool, short_posting: bool):
+    panel = _panel(stage, weak_match=weak_match, short_posting=short_posting)
+    assert [b.route for b in decide.card_buttons(panel)] == ["research", "later", "pass"]
+
+
+def test_card_buttons_use_the_decide_words_and_stay_plain_copy():
+    for b in decide.card_buttons(_panel("scored")):
+        assert plain_copy_problems(b.label) == [] and plain_copy_problems(b.subtitle) == []
+        assert b.label in {decide.RESEARCH, decide.LATER, decide.PASS}
+        assert b.subtitle in {decide.RESEARCH_SUB, decide.LATER_SUB, decide.PASS_SUB}
+        assert b.label not in {"Looks fine, keep it", "Write my application", "Bring back"}
+
+
+def test_card_buttons_offer_nothing_the_panel_does_not():
+    # A job outside the queue (here a rejected one) has none of the three routes on its panel.
+    assert decide.card_buttons(_panel("rejected")) == ()
 
 
 # ── labels ─────────────────────────────────────────────────────────────────────

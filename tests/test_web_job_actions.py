@@ -1544,6 +1544,35 @@ class TestDecideReturn:
         assert "prep_running" not in _loc(r)
         assert _stage(base) == "scored"
 
+    @pytest.mark.parametrize(
+        ("route", "stage", "running_prep", "data"),
+        [
+            ("research", "scored", True, {}),  # a prep task is running: the deck moves on
+            ("pass", "applied", False, {"reason": "Not relevant"}),  # outside REJECT_FROM
+            ("pass", "scored", True, {"reason": "Not relevant"}),
+        ],
+    )
+    def test_a_refusal_that_moves_on_adds_one(
+        self,
+        client: TestClient,
+        base: Path,
+        popen_calls: list[list[str]],
+        route: str,
+        stage: str,
+        running_prep: bool,
+        data: dict[str, str],
+    ) -> None:
+        job_id = seed_job(base, stage=stage)
+        if running_prep:
+            _seed_task(base, job_id, kind="prep")
+        if route == "pass" and not running_prep:
+            assert stage not in actions.REJECT_FROM  # the case is a stage the action refuses
+        r = _post(client, route, next="decide", n="2", **data)
+        loc = _loc(r)
+        assert (r.status_code, loc) == (303, "/decide/?n=3&action_error=moved")
+        assert "stale" not in loc and "prep_running" not in loc
+        assert _stage(base) == stage and popen_calls == [] and _feedback_rows(base) == 0
+
     def test_queue_full_keeps_n(self, client: TestClient, base: Path, popen_calls: list[list[str]]) -> None:
         seed_job(base, stage="scored")
         for i in range(actions.MAX_CONCURRENT_PREPS):
