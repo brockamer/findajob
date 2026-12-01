@@ -17,7 +17,7 @@ from findajob.config_loader import load_spend_ceiling
 from findajob.fetchers.adapters import registry as _adapter_registry
 from findajob.timeutil import pending_timezone
 from findajob.triage.schedule import next_triage_time
-from findajob.web import new_matches, update_check, view_prefs
+from findajob.web import all_jobs, new_matches, update_check, view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.filters import (
@@ -543,7 +543,7 @@ def _waitlist_query(parsed: ParsedFilters) -> tuple[str, list[object]]:
               FROM jobs j2
              WHERE j2.company = w.company
                AND j2.fingerprint != w.fingerprint
-               AND j2.stage IN ('applied','interview','offer','materials_drafted','prep_in_progress')
+               AND j2.stage IN {all_jobs.BLOCKING_APP_STAGES_SQL}
              ORDER BY j2.stage_updated DESC
              LIMIT 1) AS blocking_app
     FROM jobs w

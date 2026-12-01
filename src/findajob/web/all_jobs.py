@@ -26,18 +26,25 @@ The list state (D2, D6): :class:`ListState` is the URL's params as a frozen valu
 ``url`` are inverse (``url`` is canonical: fixed order, names only when set). :func:`list_query`
 runs one chip's condition plus the search and filters; :func:`counts` takes the same state but not
 its view, so the chips show where the matches are. Every user value is a bound parameter.
+
+The rows (D5): :func:`row_view` turns one ``list_query`` row into a :class:`RowView`, the words
+the page shows (the status pill, the match mark, the two-line story and the chosen extras).
+Stored timestamps are naive UTC. The date filters compare the UTC date, while a row's
+"N days ago" counts in the stack's local zone (``job_story.days_ago``), so the two can disagree
+for a few hours around midnight.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import quote
 
 from findajob.actions import DASHBOARD_SCORE_MIN
+from findajob.web import decide, job_actions, job_story
 from findajob.web.filters.query import build_filter_clauses
 from findajob.web.filters.registry import ALL_JOBS_FILTERS, APPLIED_AT_SQL
 from findajob.web.filters.url import ParsedFilters, parse_filter_params
@@ -48,8 +55,13 @@ from findajob.web.new_matches import (
     REVIEW_BASE_WHERE,
     kept_briefing_fingerprints,
 )
+from findajob.web.return_to import job_page_url
 
 Where = tuple[str, tuple[object, ...]]
+
+# The stages that make a waitlisted job's company "busy": the Waitlist tab's blocking rule, and
+# the Later row's "You have an application open at this company." The board query uses it too.
+BLOCKING_APP_STAGES_SQL = "('applied','interview','offer','materials_drafted','prep_in_progress')"
 
 _DUPE_SQL = NOT_DUPLICATE_SQL
 
@@ -334,13 +346,21 @@ def _state_clauses(state: ListState) -> Where:
 
 
 # What a row needs, and not the posting itself (``raw_jd_text`` is large): ``jd_len`` is enough for
-# ``check_reason``. ``applied_at`` and ``set_aside`` are computed per row.
+# ``check_reason`` (D6). It is the length of the trimmed text, as ``is_short_posting`` counts it.
+# ``applied_at``, ``set_aside`` and ``blocked`` are computed per row, ``blocked`` only for a
+# waitlisted one.
 _LIST_COLUMNS = (
     "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.location, jobs.remote_status, "
     "jobs.relevance_score, jobs.stage, jobs.stage_updated, jobs.created_at, jobs.synthetic, jobs.dupe_of, "
     "jobs.comp_estimate, jobs.known_contacts, jobs.user_notes, jobs.strengths_alignment, jobs.ai_notes, "
     "jobs.score_flag_reason, jobs.reject_reason, jobs.prep_folder_path, jobs.speculative_briefing_folder, "
-    "length(jobs.raw_jd_text) AS jd_len"
+    "length(trim(jobs.raw_jd_text, ' ' || char(9, 10, 11, 12, 13))) AS jd_len"
+)
+
+_BLOCKED_SQL = (
+    "CASE WHEN jobs.stage = 'waitlisted' THEN EXISTS (SELECT 1 FROM jobs j2 "
+    "WHERE j2.company = jobs.company AND j2.fingerprint != jobs.fingerprint "
+    f"AND j2.stage IN {BLOCKING_APP_STAGES_SQL}) ELSE 0 END"
 )
 
 
@@ -355,7 +375,8 @@ def list_query(
     view_sql, view_params = _BY_ID[state.view].where(kept)
     extra_sql, extra_params = _state_clauses(state)
     query = (
-        f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside "
+        f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
+        f"{_BLOCKED_SQL} AS blocked "
         f"FROM jobs WHERE ({view_sql}){extra_sql} "
         f"ORDER BY {SORTS[state.effective_sort].order_by} LIMIT ? OFFSET ?"
     )
@@ -392,3 +413,160 @@ def counts(db: sqlite3.Connection, state: ListState | None = None) -> dict[str, 
             result[group] = n
     result["all"] = total
     return result
+
+
+# ── Rows (D5) ─────────────────────────────────────────────────────────────────
+
+# The stages where the match mark shows. It never shows on ``manual_review`` (a null score would
+# read "Weak match"), nor on applied or closed rows.
+_MARK_STAGES = frozenset({"scored", "waitlisted", "prep_in_progress", "briefing_ready", "materials_drafted"})
+_FOUND_STAGES = frozenset({"discovered", "enriched", "scored", "manual_review"})
+_APPLIED_STAGES = frozenset({"applied", "response_received", "interview", "offer"})
+_STEP_WORDS = {
+    "prep_in_progress": "Research started",
+    "briefing_ready": "Researched",
+    "materials_drafted": "Drafts written",
+    "waitlisted": "Saved for later",
+    "withdrawn_fallback": "Withdrew",
+    "withdrawn": "Withdrew",
+    "not_selected": "They passed",
+}
+# The step and the detail come from the row; these stages show the stored reason as their detail.
+_REASON_STAGES = frozenset({"withdrawn_fallback", "withdrawn", "rejected", "not_selected"})
+OPEN_APPLICATION = "You have an application open at this company."
+
+
+@dataclass(frozen=True)
+class RowView:
+    """One list row as the page shows it.
+
+    ``story`` is ``"<step> <ago>"`` plus ``" · <detail>"``; ``ago`` is its date part alone (the
+    compact row shows only that). ``score_for_mark`` is ``None`` when the row shows no match mark.
+    ``extras`` are the chosen "Show on each row" pills, in the D5 order.
+    """
+
+    fp: str
+    href: str
+    title: str
+    company: str
+    pill: str
+    tone: str
+    score_for_mark: int | float | None
+    story: str
+    ago: str
+    extras: tuple[str, ...]
+
+
+def _step_and_when(row: sqlite3.Row, stage: str, synthetic: bool, pill: str) -> tuple[str, str | None]:
+    """The story's step words and the stored stamp they are dated by (D5)."""
+    if stage in _FOUND_STAGES:
+        return "Found", row["created_at"]
+    if stage in _APPLIED_STAGES:
+        return ("Sent" if synthetic else "Applied"), row["applied_at"] or row["stage_updated"]
+    if stage == "rejected":
+        return pill, row["stage_updated"]  # "You passed", "findajob set this one aside" or "Already listed"
+    return _STEP_WORDS.get(stage, "Found"), row["stage_updated"]
+
+
+def _detail(row: sqlite3.Row, stage: str, *, kept_briefing: bool, dupe: bool, reasons: Sequence[str]) -> str:
+    if stage == "scored":
+        if kept_briefing:
+            return ""
+        return job_story.why_it_matched(row["strengths_alignment"], row["ai_notes"], synthetic=bool(row["synthetic"]))
+    if stage == "manual_review":
+        return decide.check_reason(row["score_flag_reason"], None, row["relevance_score"], jd_len=row["jd_len"] or 0)
+    if stage == "waitlisted":
+        return OPEN_APPLICATION if row["blocked"] else ""
+    if stage in _REASON_STAGES:
+        return "" if dupe else job_actions.display_reason(row["reject_reason"], reasons)
+    return ""
+
+
+def row_view(
+    row: sqlite3.Row,
+    *,
+    db: sqlite3.Connection,
+    kept: frozenset[str],
+    today: date,
+    show: Sequence[str],
+    company_history: dict[str, dict] | None,
+    drafting: bool,
+    reasons: Sequence[str] = (),
+    tz: str | None = None,
+) -> RowView:
+    """Turn one ``list_query`` row into what the page shows (D5).
+
+    ``kept`` is ``new_matches.kept_briefing_fingerprints``; ``drafting`` says a ``prep_in_progress``
+    row has a running ``prep_phase_b`` task (the route looks it up for those rows only);
+    ``show`` names the chosen extras; ``company_history`` is one ``fetch_company_history`` for the
+    request (``db`` is read only for the "Applied here before" extra); ``reasons`` is the current
+    reject-reason list, so a renamed reason shows in its new words. No score, stage code or money
+    reaches the story: the only numbers are days.
+    """
+    fp = row["fingerprint"]
+    stage = row["stage"] or ""
+    synthetic = bool(row["synthetic"])
+    dupe = bool(row["dupe_of"])
+    kept_briefing = stage == "scored" and fp in kept
+    pill, tone = job_story.status_pill(
+        stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        has_briefing=kept_briefing,
+        drafting=drafting,
+        set_aside=bool(row["set_aside"]),
+    )
+    step, when = _step_and_when(row, stage, synthetic, pill)
+    ago = job_story.days_ago(when, today=today, tz=tz)
+    story = f"{step} {ago}" if ago else step
+    detail = _detail(row, stage, kept_briefing=kept_briefing, dupe=dupe, reasons=reasons)
+    if detail:
+        story = f"{story} · {detail}"
+
+    chosen = set(show)
+    extras: list[str] = []
+    for name in SHOW_CHOICES:
+        if name not in chosen:
+            continue
+        text = _extra(db, row, name, today=today, tz=tz, found=step == "Found", history=company_history)
+        if text:
+            extras.append(text)
+
+    score = row["relevance_score"]
+    return RowView(
+        fp=fp,
+        href=job_page_url(fp),
+        title=job_story.display_title(row["title"], synthetic),
+        company=row["company"] or "",
+        pill=pill,
+        tone=tone,
+        score_for_mark=score if stage in _MARK_STAGES and score is not None else None,
+        story=story,
+        ago=ago,
+        extras=tuple(extras),
+    )
+
+
+def _extra(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    name: str,
+    *,
+    today: date,
+    tz: str | None,
+    found: bool,
+    history: dict[str, dict] | None,
+) -> str:
+    if name == "place":
+        place = (row["location"] or "").strip()
+        mode = job_story.work_mode(row["remote_status"], row["location"])
+        return " · ".join(p for p in (place, mode) if p)
+    if name == "pay":
+        return (row["comp_estimate"] or "").strip()
+    if name == "people":
+        return decide.PEOPLE_YOU_KNOW if (row["known_contacts"] or "").strip() else ""
+    if name == "found":
+        return "" if found else job_story.found_ago(row["created_at"], today=today, tz=tz)
+    if name == "history":
+        return decide.applied_before_line(db, row, today=today, tz=tz, company_history=history)
+    return (row["user_notes"] or "").strip()  # notes

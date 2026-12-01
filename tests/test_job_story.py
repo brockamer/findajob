@@ -639,6 +639,37 @@ def test_found_ago(created_at, want, monkeypatch):
     assert js.found_ago(created_at, today=TODAY) == want
 
 
+@pytest.mark.parametrize(
+    ("moment", "want"),
+    [
+        ("2026-03-20T09:00:00+00:00", "today"),
+        ("2026-03-19T23:59:00+00:00", "yesterday"),
+        ("2026-03-08 09:00:00", "12 days ago"),  # the audit log's own format
+        ("2026-03-25T09:00:00+00:00", "today"),  # a future stamp clamps to today
+        (datetime(2026, 3, 18, 9, 0, tzinfo=UTC), "2 days ago"),
+        (None, ""),
+        ("", ""),
+        ("not a date", ""),
+    ],
+)
+def test_days_ago(moment, want, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    assert js.days_ago(moment, today=TODAY) == want
+
+
+def test_days_ago_counts_days_in_the_stacks_zone(monkeypatch):
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    assert js.days_ago("2026-03-20T02:00:00+00:00", today=TODAY) == "yesterday"
+    assert js.days_ago("2026-03-20T02:00:00+00:00", today=TODAY, tz="UTC") == "today"
+
+
+def test_found_ago_is_found_plus_days_ago(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    for moment in ("2026-03-20T09:00:00+00:00", "2026-03-19T09:00:00+00:00", "2026-03-08T09:00:00+00:00", "x"):
+        ago = js.days_ago(moment, today=TODAY)
+        assert js.found_ago(moment, today=TODAY) == (f"Found {ago}" if ago else "")
+
+
 def test_found_ago_counts_days_in_the_stacks_zone(monkeypatch):
     monkeypatch.setenv("TZ", "America/Los_Angeles")
     # 02:00 UTC on the 20th is the evening of the 19th in Los Angeles: yesterday, not today.

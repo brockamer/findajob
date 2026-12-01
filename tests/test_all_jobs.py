@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 import pytest
 
-from findajob.web import all_jobs, job_actions, job_story, new_matches
+from findajob.web import all_jobs, decide, job_actions, job_story, new_matches
+from findajob.web.company_history import fetch_company_history
+from findajob.web.filters.url import ParsedFilters
+from findajob.web.routes import board
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
+from tests.plain_copy import plain_copy_problems
 
 STATUS_VIEWS = [v.id for v in all_jobs.VIEWS[1:]]
 
@@ -257,3 +263,337 @@ def test_a_duplicate_is_in_no_chip_in_any_stage(base: Path) -> None:
         assert all_jobs.counts(conn)["all"] == 1
     finally:
         conn.close()
+
+
+# ── The row model (D5) ────────────────────────────────────────────────────────
+
+TODAY = date(2026, 3, 12)  # the default seeded ``created_at`` is 2026-03-10: "2 days ago"
+
+
+@pytest.fixture(autouse=True)
+def _utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the stack's zone: ``local_zoneinfo`` reads ``TZ`` from the environment on each call."""
+    monkeypatch.setenv("TZ", "UTC")
+
+
+def _rv(
+    base: Path,
+    fp: str,
+    *,
+    show: tuple[str, ...] = (),
+    drafting: bool = False,
+    reasons: tuple[str, ...] = (),
+    history: dict | None = None,
+) -> all_jobs.RowView:
+    """The row model for one seeded job, built from the list's own query row (what the page uses)."""
+    conn = _conn(base)
+    try:
+        kept = new_matches.kept_briefing_fingerprints(conn)
+        state = all_jobs.ListState()
+        rows, _ = all_jobs.list_query(conn, state, kept, 0)
+        row = next(r for r in rows if r["fingerprint"] == fp)
+        return all_jobs.row_view(
+            row,
+            db=conn,
+            kept=kept,
+            today=TODAY,
+            show=show,
+            company_history=history,
+            drafting=drafting,
+            reasons=reasons,
+        )
+    finally:
+        conn.close()
+
+
+def test_a_scored_row_tells_when_it_was_found_and_why_it_matched(base: Path) -> None:
+    seed_job(base, fingerprint="s7", relevance_score=7, strengths_alignment="Ran shipping for two sites.")
+    v = _rv(base, "s7")
+    assert v.story == "Found 2 days ago · Ran shipping for two sites."
+    assert v.pill == "New"
+    assert "Check this one" not in v.story
+    assert "manual" not in v.story and "scored" not in v.story
+
+
+def test_a_prefilter_row_shows_no_detail(base: Path) -> None:
+    seed_job(base, fingerprint="hr", relevance_score=1, strengths_alignment="Hard reject: title matched a rule.")
+    v = _rv(base, "hr")
+    assert v.story == "Found 2 days ago"
+    assert "Hard reject" not in v.story
+    assert "·" not in v.story
+
+
+def test_a_kept_briefing_adds_no_detail_and_reads_briefing_ready(base: Path) -> None:
+    folder = make_folder(base, "kept-b", {"briefing.md": "# Briefing\n"})
+    seed_job(base, fingerprint="kb", relevance_score=8, prep_folder_path=str(folder))
+    v = _rv(base, "kb")
+    assert v.pill == "Briefing ready"
+    assert v.story == "Found 2 days ago"
+    assert "Ran shipping" not in v.story
+
+
+def test_manual_review_says_why_it_needs_a_check(base: Path) -> None:
+    seed_job(base, fingerprint="mr", stage="manual_review", relevance_score=None, raw_jd_text="short")
+    v = _rv(base, "mr")
+    assert v.story == "Found 2 days ago · The posting was too short to judge."
+    assert "manual_review" not in v.story
+
+
+def test_a_long_posting_is_judged_from_its_length_without_the_text(base: Path) -> None:
+    """D6: ``check_reason`` takes ``jd_len``; the list never reads the posting."""
+    long_jd = "Coordinate deliveries. " * 40
+    seed_job(
+        base,
+        fingerprint="lg",
+        stage="manual_review",
+        relevance_score=None,
+        raw_jd_text=long_jd,
+        score_flag_reason="Scorer returned no JSON",
+    )
+    seed_job(base, fingerprint="sh", stage="manual_review", relevance_score=None, raw_jd_text="x" * 10)
+    seed_job(base, fingerprint="nojd", stage="manual_review", relevance_score=None, raw_jd_text=None)
+    assert _rv(base, "lg").story.endswith(decide.CHECK_FAILED)
+    assert job_actions.LINE_TOO_SHORT not in _rv(base, "lg").story
+    assert _rv(base, "sh").story.endswith(job_actions.LINE_TOO_SHORT)
+    assert _rv(base, "nojd").story.endswith(job_actions.LINE_TOO_SHORT)
+    conn = _conn(base)
+    try:
+        row = next(r for r in all_jobs.list_query(conn, all_jobs.ListState(), frozenset(), 0)[0])
+        assert "raw_jd_text" not in row.keys()
+    finally:
+        conn.close()
+
+
+def test_check_reason_with_a_length_agrees_with_the_posting_text() -> None:
+    for text in ("", "x" * 10, "x" * 1000, "  " + "x" * 5 + "   "):
+        by_text = decide.check_reason(None, text, 5)
+        by_len = decide.check_reason(None, None, 5, jd_len=len(text.strip()))
+        assert by_len == by_text
+    assert decide.check_reason(None, None, 5, jd_len=None) == job_actions.LINE_TOO_SHORT
+
+
+def test_the_length_the_list_selects_ignores_surrounding_whitespace(base: Path) -> None:
+    seed_job(base, fingerprint="pad", stage="manual_review", relevance_score=None, raw_jd_text="short" + " \n\t" * 400)
+    assert _rv(base, "pad").story.endswith(job_actions.LINE_TOO_SHORT)
+
+
+def test_a_synthetic_applied_row_says_sent(base: Path) -> None:
+    job = seed_job(base, fingerprint="sy", stage="applied", synthetic=1, title="[SPEC] Dock Lead")
+    add_stage(base, job, "applied", at="2026-03-09 10:00:00", old="scored")
+    v = _rv(base, "sy")
+    assert v.story == "Sent 3 days ago"
+    assert v.title == "Dock Lead"
+    assert "Applied" not in v.story
+
+
+def test_an_interview_row_dates_the_application_from_the_audit_row(base: Path) -> None:
+    job = seed_job(base, fingerprint="iv", stage="interview", stage_updated="2026-03-11 08:00:00")
+    add_stage(base, job, "applied", at="2026-03-03 10:00:00", old="scored")
+    add_stage(base, job, "interview", at="2026-03-11 08:00:00", old="applied")
+    v = _rv(base, "iv")
+    assert v.story == "Applied 9 days ago"
+    assert v.pill == "Interviewing"
+    assert "1 day" not in v.story and "yesterday" not in v.story
+
+
+def test_an_applied_row_with_no_audit_row_uses_the_stage_date(base: Path) -> None:
+    seed_job(base, fingerprint="ia", stage="interview", stage_updated="2026-03-07 08:00:00")
+    assert _rv(base, "ia").story == "Applied 5 days ago"
+
+
+def test_a_renamed_reason_shows_in_its_current_words(base: Path) -> None:
+    job = seed_job(
+        base, fingerprint="rn", stage="rejected", reject_reason="Low Fit Score", stage_updated="2026-03-08 09:00:00"
+    )
+    add_stage(base, job, "rejected", at="2026-03-08 09:00:00", old="scored")
+    v = _rv(base, "rn", reasons=("Not a good fit", "Geography"))
+    assert v.story == "You passed 4 days ago · Not a good fit"
+    assert v.pill == "You passed"
+    assert "Low Fit Score" not in v.story
+
+
+def test_a_reason_with_no_rename_shows_as_stored(base: Path) -> None:
+    job = seed_job(
+        base, fingerprint="pa", stage="rejected", reject_reason="Geography", stage_updated="2026-03-08 09:00:00"
+    )
+    add_stage(base, job, "rejected", at="2026-03-08 09:00:00", old="scored")
+    assert _rv(base, "pa", reasons=("Not a good fit", "Geography")).story == "You passed 4 days ago · Geography"
+
+
+def test_a_set_aside_row_says_findajob_set_it_aside(base: Path) -> None:
+    job = seed_job(base, fingerprint="sa", stage="rejected", reject_reason="", stage_updated="2026-03-11 09:00:00")
+    add_stage(base, job, "rejected", at="2026-03-11 09:00:00", old="discovered")
+    v = _rv(base, "sa")
+    assert v.story == "findajob set this one aside yesterday"
+    assert v.pill == "findajob set this one aside"
+    assert "You passed" not in v.story
+
+
+def test_the_other_closing_steps(base: Path) -> None:
+    seed_job(
+        base,
+        fingerprint="np",
+        stage="not_selected",
+        reject_reason="Position filled",
+        stage_updated="2026-03-12 01:00:00",
+    )
+    seed_job(
+        base, fingerprint="wd", stage="withdrawn", reject_reason="Took another job", stage_updated="2026-03-02 01:00:00"
+    )
+    seed_job(base, fingerprint="bk", stage="withdrawn_fallback", reject_reason="", stage_updated="2026-03-10 01:00:00")
+    assert _rv(base, "np").story == "They passed today · Position filled"
+    assert _rv(base, "wd").story == "Withdrew 10 days ago · Took another job"
+    assert _rv(base, "bk").story == "Withdrew 2 days ago"
+
+
+def test_the_prep_steps(base: Path) -> None:
+    seed_job(base, fingerprint="pr", stage="prep_in_progress", stage_updated="2026-03-12 01:00:00")
+    seed_job(base, fingerprint="br", stage="briefing_ready", stage_updated="2026-03-11 01:00:00")
+    seed_job(base, fingerprint="dr", stage="materials_drafted", stage_updated="2026-03-09 01:00:00")
+    assert _rv(base, "pr").story == "Research started today"
+    assert _rv(base, "br").story == "Researched yesterday"
+    assert _rv(base, "dr").story == "Drafts written 3 days ago"
+
+
+def test_drafting_changes_the_pill_of_a_prep_row(base: Path) -> None:
+    seed_job(base, fingerprint="pd", stage="prep_in_progress", stage_updated="2026-03-12 01:00:00")
+    assert _rv(base, "pd", drafting=True).pill == "Writing drafts…"
+    assert _rv(base, "pd", drafting=False).pill == "Researching…"
+
+
+def test_a_waitlisted_row_notes_an_open_application_at_the_same_company(base: Path) -> None:
+    seed_job(base, fingerprint="wl", stage="waitlisted", company="Lakeside Supply", stage_updated="2026-03-09 01:00:00")
+    seed_job(
+        base,
+        fingerprint="wl_free",
+        stage="waitlisted",
+        company="Other Co",
+        title="T2",
+        stage_updated="2026-03-09 01:00:00",
+    )
+    seed_job(
+        base,
+        fingerprint="wl_rej",
+        stage="waitlisted",
+        company="Third Co",
+        title="T3",
+        stage_updated="2026-03-09 01:00:00",
+    )
+    seed_job(base, fingerprint="open", stage="materials_drafted", company="Lakeside Supply", title="T4")
+    seed_job(base, fingerprint="closed", stage="not_selected", company="Third Co", title="T5")
+    open_line = "You have an application open at this company."
+    assert _rv(base, "wl").story == f"Saved for later 3 days ago · {open_line}"
+    assert _rv(base, "wl_free").story == "Saved for later 3 days ago"
+    assert open_line not in _rv(base, "wl_free").story
+    assert open_line not in _rv(base, "wl_rej").story  # a closed job at the company does not block
+
+
+def test_the_match_mark_shows_on_scored_and_hides_on_review_applied_and_closed(base: Path) -> None:
+    seed_job(base, fingerprint="m7", relevance_score=7)
+    seed_job(base, fingerprint="m_mr", stage="manual_review", relevance_score=7)
+    seed_job(base, fingerprint="m_ap", stage="applied", relevance_score=9)
+    seed_job(base, fingerprint="m_rj", stage="rejected", relevance_score=9)
+    seed_job(base, fingerprint="m_null", relevance_score=None)
+    seed_job(base, fingerprint="m_wl", stage="waitlisted", relevance_score=6)
+    assert _rv(base, "m7").score_for_mark == 7
+    assert _rv(base, "m_wl").score_for_mark == 6
+    assert _rv(base, "m_mr").score_for_mark is None
+    assert _rv(base, "m_ap").score_for_mark is None
+    assert _rv(base, "m_rj").score_for_mark is None
+    assert _rv(base, "m_null").score_for_mark is None
+
+
+def test_the_row_links_to_the_job_page(base: Path) -> None:
+    seed_job(base, fingerprint="lnk", company="Lakeside Supply", title="Operations Coordinator")
+    v = _rv(base, "lnk")
+    assert (v.fp, v.href, v.title, v.company) == ("lnk", "/jobs/lnk/", "Operations Coordinator", "Lakeside Supply")
+
+
+def test_extras_come_in_the_d5_order_whatever_order_show_names_them(base: Path) -> None:
+    job = seed_job(
+        base,
+        fingerprint="ex",
+        stage="applied",
+        location="Springfield",
+        remote_status="Hybrid",
+        comp_estimate="$50k to $60k",
+        known_contacts="Jo Park",
+        user_notes="Call on Monday.",
+    )
+    add_stage(base, job, "applied", at="2026-03-10 10:00:00")
+    seed_job(base, fingerprint="prev", company="Lakeside Supply", stage="applied", title="Dock Supervisor")
+    show = ("pay", "people", "history", "notes", "place", "found")
+    v = _rv(base, "ex", show=show)
+    assert v.extras == (
+        "Springfield · Hybrid",
+        "$50k to $60k",
+        "People you know",
+        "Found 2 days ago",
+        "You applied here before: Dock Supervisor.",
+        "Call on Monday.",
+    )
+
+
+def test_found_is_skipped_when_the_story_already_says_found(base: Path) -> None:
+    seed_job(base, fingerprint="fs", relevance_score=7, location="Springfield", remote_status="Hybrid")
+    v = _rv(base, "fs", show=("place", "found"))
+    assert v.story.startswith("Found 2 days ago")
+    assert v.extras == ("Springfield · Hybrid",)
+    assert "Found" not in " ".join(v.extras)
+
+
+def test_an_unset_extra_gives_no_pill_and_an_unchosen_one_is_absent(base: Path) -> None:
+    seed_job(base, fingerprint="ne", comp_estimate="", known_contacts="", user_notes="", location="", remote_status="")
+    assert _rv(base, "ne", show=("pay", "people", "notes", "place", "history")).extras == ()
+    seed_job(base, fingerprint="hasall", company="Co 2", title="T9", comp_estimate="$40k", user_notes="Note")
+    assert _rv(base, "hasall").extras == ()  # the default shows none
+    assert _rv(base, "hasall", show=("pay",)).extras == ("$40k",)
+    assert "Note" not in " ".join(_rv(base, "hasall", show=("pay",)).extras)
+
+
+def test_an_unknown_show_name_is_ignored(base: Path) -> None:
+    seed_job(base, fingerprint="uk", comp_estimate="$40k")
+    assert _rv(base, "uk", show=("pay", "score", "stage")).extras == ("$40k",)
+
+
+def test_history_uses_the_history_given_and_does_not_fetch_it_again(
+    base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, fingerprint="hx", company="Lakeside Supply", relevance_score=7)
+    seed_job(base, fingerprint="hprev", company="Lakeside Supply", stage="applied", title="Dock Supervisor")
+    conn = _conn(base)
+    try:
+        hist = fetch_company_history(conn)
+    finally:
+        conn.close()
+
+    def boom(db: sqlite3.Connection) -> None:
+        raise AssertionError("fetch_company_history was called")
+
+    monkeypatch.setattr(decide, "fetch_company_history", boom)
+    v = _rv(base, "hx", show=("history",), history=hist)
+    assert v.extras == ("You applied here before: Dock Supervisor.",)
+
+
+def test_the_view_is_frozen(base: Path) -> None:
+    seed_job(base, fingerprint="fz")
+    v = _rv(base, "fz")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        v.story = "x"  # type: ignore[misc]
+
+
+def test_no_row_text_carries_a_score_a_stage_code_or_a_money_sign_from_the_model(base: Path) -> None:
+    seed_job(base, fingerprint="pl", stage="manual_review", relevance_score=None, raw_jd_text="short")
+    seed_job(base, fingerprint="pl2", relevance_score=8, strengths_alignment="Ran shipping for two sites.")
+    for fp in ("pl", "pl2"):
+        v = _rv(base, fp)
+        text = f"{v.pill} {v.story}"
+        assert plain_copy_problems(text) == []
+        assert "manual_review" not in text and "scored" not in text and "8" not in text
+
+
+def test_the_waitlist_blocking_stages_are_one_constant_shared_with_the_board(base: Path) -> None:
+    assert all_jobs.BLOCKING_APP_STAGES_SQL == "('applied','interview','offer','materials_drafted','prep_in_progress')"
+    sql, _ = board._waitlist_query(ParsedFilters())
+    assert f"j2.stage IN {all_jobs.BLOCKING_APP_STAGES_SQL}" in sql
+    assert "j2.stage IN ('applied','interview','offer','materials_drafted','prep_in_progress')" in sql

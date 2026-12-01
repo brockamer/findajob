@@ -265,23 +265,32 @@ def where_line(company: str | None, location: str | None, remote_status: str | N
     return " · ".join(p for p in parts if p)
 
 
+def days_ago(moment: datetime | str | None, *, today: date | None = None, tz: str | None = None) -> str:
+    """ "today", "yesterday" or "N days ago", counted in the stack's zone.
+
+    A stamp that is missing or unreadable gives ""; one in the future counts as today.
+    """
+    parsed = _to_datetime(moment)
+    if parsed is None:
+        return ""
+    aware = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    day = aware.astimezone(local_zoneinfo(tz)).date()
+    current = today if today is not None else today_local(tz)
+    days = max((current - day).days, 0)
+    if days == 0:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    return f"{days} days ago"
+
+
 def found_ago(created_at: datetime | str | None, *, today: date | None = None, tz: str | None = None) -> str:
     """ "Found today", "Found yesterday" or "Found N days ago", counted in the stack's zone.
 
     A stamp that is missing or unreadable gives ""; one in the future counts as today.
     """
-    moment = _to_datetime(created_at)
-    if moment is None:
-        return ""
-    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    found_day = aware.astimezone(local_zoneinfo(tz)).date()
-    current = today if today is not None else today_local(tz)
-    days = max((current - found_day).days, 0)
-    if days == 0:
-        return "Found today"
-    if days == 1:
-        return "Found yesterday"
-    return f"Found {days} days ago"
+    ago = days_ago(created_at, today=today, tz=tz)
+    return f"Found {ago}" if ago else ""
 
 
 # The first words of the fixed sentences the pre-filter and the scorer write in place of

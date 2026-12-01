@@ -194,6 +194,35 @@ def test_applied_before_line_with_a_date(base: Path):
     assert "applied_before" not in line
 
 
+def test_applied_before_line_with_the_history_given_is_the_same_and_does_not_fetch_it(
+    base: Path, monkeypatch: pytest.MonkeyPatch
+):
+    seed_job(base, fingerprint="new", relevance_score=8)
+    old = seed_job(base, fingerprint="old", stage="applied", title="Dock Supervisor")
+    add_stage(base, old, "applied", at="2026-03-01 12:00:00")
+    seed_job(base, fingerprint="solo", company="Harbor Freight Co-op", title="Yard Lead")
+    conn = _db(base)
+    try:
+        plain = {
+            fp: decide.applied_before_line(conn, _row(conn, fp), today=date(2026, 3, 13)) for fp in ("new", "solo")
+        }
+        history = decide.fetch_company_history(conn)
+
+        def boom(db):
+            raise AssertionError("fetch_company_history was called")
+
+        monkeypatch.setattr(decide, "fetch_company_history", boom)
+        given = {
+            fp: decide.applied_before_line(conn, _row(conn, fp), today=date(2026, 3, 13), company_history=history)
+            for fp in ("new", "solo")
+        }
+    finally:
+        conn.close()
+    assert plain["new"] == "You applied here before: Dock Supervisor, 12 days ago."
+    assert plain["solo"] == ""
+    assert given == plain
+
+
 def test_applied_before_line_today_yesterday_and_future(base: Path):
     seed_job(base, fingerprint="new")
     old = seed_job(base, fingerprint="old", stage="applied", title="Dock Supervisor")
