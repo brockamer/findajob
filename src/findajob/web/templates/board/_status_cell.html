@@ -7,6 +7,10 @@
 #}
 {% set fp = row.fingerprint %}
 {% set stage = row.stage %}
+{# A prep run owns the job at prep_in_progress and also while Phase B writes
+   drafts at briefing_ready; the server refuses Waitlist, Applied, Reject and
+   Flag for Prep for as long as it runs, so the row does not offer them. #}
+{% set prep_busy = stage == 'prep_in_progress' or row.prep_running %}
 <td class="px-3 py-1 align-top text-sm whitespace-nowrap">
   {% if tab == 'dashboard' %}
     {# #1222: age from the briefing file. A scored row whose folder still holds a
@@ -14,7 +18,7 @@
        so it never looks like a bare scored row. #}
     {% set briefing_age = briefing_age_days(row.prep_folder_path) if stage in ('briefing_ready', 'scored') and row.prep_folder_path else none %}
     <div class="flex items-center gap-2">
-      {% if stage == 'prep_in_progress' %}
+      {% if prep_busy %}
         <span class="text-xs text-slate-500" title="Prep subprocess running">Prep…</span>
       {% elif stage == 'briefing_ready' or (stage == 'scored' and briefing_age is not none) %}
         {# #691: Phase A complete — briefing awaits operator review on /materials/.
@@ -25,6 +29,8 @@
       {% elif stage == 'materials_drafted' %}
         <span class="text-xs font-medium text-emerald-700" title="Materials drafted — ready to apply">Ready</span>
       {% endif %}
+      {# While prep runs no status is offered, so the dropdown would be empty. #}
+      {% if not prep_busy %}
       <select
         class="block rounded border-slate-300 bg-white px-2 py-1 text-xs"
         aria-label="Change status"
@@ -34,20 +40,21 @@
           if(v==='regenerate'){htmx.ajax('GET',`/board/jobs/{{ fp }}/regenerate/confirm`,{target:this.closest('td'),swap:'outerHTML'});}
           else{htmx.ajax('POST',`/board/jobs/{{ fp }}/${v}`,{target:this.closest('tr'),swap:'outerHTML'});}">
         <option value="">— Change status —</option>
-        {% if stage in ('scored', 'manual_review') %}
+        {% if stage in ('scored', 'manual_review') and not prep_busy %}
           <option value="prep">Flag for Prep</option>
         {% endif %}
-        {% if stage in ('prep_in_progress', 'materials_drafted') %}
+        {# The server refuses Regenerate while a prep run owns the job. #}
+        {% if stage == 'materials_drafted' and not prep_busy %}
           <option value="regenerate">Regenerate</option>
         {% endif %}
-        {# #1141: no Waitlist while prep runs — the route returns 409, because
-           the move would strand the running prep's folder writes. #}
-        {% if stage != 'prep_in_progress' %}
+        {# No Waitlist while prep runs: the move would strand the running prep's
+           folder writes, so the server refuses it. #}
+        {% if not prep_busy %}
           <option value="waitlist">Waitlist</option>
         {% endif %}
         {# Apply is offered only once prep has finished (briefing_ready or
-           materials_drafted), never while it runs. #}
-        {% if stage in ('briefing_ready', 'materials_drafted') %}
+           materials_drafted), never while a prep run owns the job. #}
+        {% if stage in ('briefing_ready', 'materials_drafted') and not prep_busy %}
           {% if row.title and row.title.startswith('[SPEC]') %}
             <option value="apply">Sent Outreach</option>
           {% else %}
@@ -55,6 +62,7 @@
           {% endif %}
         {% endif %}
       </select>
+      {% endif %}
     </div>
   {% elif tab == 'applied' %}
     {% if stage == 'not_selected' %}

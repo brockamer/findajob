@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
+from findajob.background_tasks import running_prep_sql
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
@@ -27,7 +28,7 @@ from findajob.web.cron_dispatch import dispatch_cron
 from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
-from findajob.web.job_actions import SENT_KEPT
+from findajob.web.job_actions import NOTICES, SENT_KEPT
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, free_mode_refusal
 from findajob.web.routes.materials import get_db
 
@@ -99,6 +100,10 @@ def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
 # board toast shows the sentence instead of the generic failure text.
 _APPLIED_ONWARD_DETAIL = "Not available after the job is marked applied"
 
+# A stage action that finds the job no longer where the page said it was (a stale page or
+# a direct POST). Sent with TOAST_DETAIL_HEADER, so the toast shows this sentence.
+WRONG_STAGE_TOAST = "This job has changed since the page loaded. Reload the page to see what you can do now."
+
 
 def _raise_for(
     result: actions_module.ActionResult,
@@ -106,11 +111,14 @@ def _raise_for(
     wrong_stage: str | None = None,
     prep_running: str | None = None,
     undo_expired: str | None = None,
+    toast: tuple[str, ...] = (),
 ) -> None:
     """Raise the board's error for a transition gate function's refusal; return on any other outcome.
 
     ``not_found`` is the 404 "Job not found". ``wrong_stage``, ``prep_running`` and
     ``undo_expired`` are the 409s, each with the detail the route has always sent.
+    ``toast`` names the outcomes whose 409 detail is approved user copy: those carry
+    ``TOAST_DETAIL_HEADER``, so the board's toast shows the sentence.
     ``already`` and ``done`` return: the route decides what an idempotent hit answers.
     """
     if result.outcome == "not_found":
@@ -120,13 +128,15 @@ def _raise_for(
         detail = details[result.outcome]
         if detail is None:
             raise RuntimeError(f"the route maps no 409 detail for {result.outcome}")
-        raise HTTPException(status_code=409, detail=detail)
+        headers = {TOAST_DETAIL_HEADER: "1"} if result.outcome in toast else None
+        raise HTTPException(status_code=409, detail=detail, headers=headers)
 
 
 _DASHBOARD_ROW_SQL = (
     "SELECT fingerprint, title, company, location, remote_status, known_contacts, "
     "comp_estimate, ai_notes, relevance_score, fit_score, probability_score, "
-    "interview_likelihood, stage, created_at, stage_updated, url, prep_folder_path "
+    "interview_likelihood, stage, created_at, stage_updated, url, prep_folder_path, "
+    f"{running_prep_sql('jobs.id')} AS prep_running "
     "FROM jobs WHERE fingerprint=?"
 )
 
@@ -269,10 +279,12 @@ def prep(
     if error is not None:
         raise error
     if result.outcome == "wrong_stage":
-        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL, headers={TOAST_DETAIL_HEADER: "1"})
+        # Applied onward keeps its own sentence; any other stage is a stale page.
+        detail = _APPLIED_ONWARD_DETAIL if result.stage in actions_module.APPLIED_ONWARD_STAGES else WRONG_STAGE_TOAST
+        raise HTTPException(status_code=409, detail=detail, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
-    # done, already (in flight or prepped) or lost_race: the current row.
+    # done, already (in flight or prepped), lost_race or prep_running (a run owns the job): the current row.
     return _render_current_dashboard_row(request, db, fingerprint)
 
 
@@ -286,6 +298,7 @@ def regenerate(
 
     The refusals (402, 409) come before the 404, as they always did here
     (``refusals_first=True``); see :func:`findajob.actions.request_regenerate`.
+    A prep run of the job that is still going is a 409 with the job page's sentence.
     """
     result = actions_module.request_regenerate(db, fingerprint, refusals_first=True)
     error = _refusal_error(result)
@@ -295,6 +308,8 @@ def regenerate(
         raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "sent_kept":
         raise HTTPException(status_code=409, detail=SENT_KEPT, headers={TOAST_DETAIL_HEADER: "1"})
+    if result.outcome == "prep_running":
+        raise HTTPException(status_code=409, detail=NOTICES["prep_running"], headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (a live run), or lost_race (a concurrent claim): the current row.
@@ -311,9 +326,9 @@ def regenerate_confirm(
 
     Triggered by the Dashboard dropdown's Regenerate option (#700). Confirm
     posts to /regenerate; Cancel restores the status cell via /regenerate/cell.
-    Returns 404 for unknown fingerprint, 409 for stages outside the dropdown's
-    Regenerate-visible set (matches _status_cell.html's `{% if stage in
-    ('prep_in_progress', 'materials_drafted') %}` gate).
+    Returns 404 for unknown fingerprint, 409 for stages other than
+    materials_drafted and prep_in_progress. The cell hides Regenerate while a prep
+    run owns the job, and the confirm POST is refused then.
     """
     row = db.execute(
         "SELECT id, fingerprint, stage FROM jobs WHERE fingerprint=?",
@@ -392,7 +407,9 @@ def continue_prep(
     briefing and decided to spend the Phase B budget. The gates live in
     :func:`findajob.actions.request_continue_prep`. This route keeps its own
     order (``refusals_first=True``): 402 (spend ceiling) -> 409 (free mode) ->
-    404 -> idempotent on already-advanced rows -> 409 (stage) -> 429 (queue cap).
+    404 -> idempotent on already-advanced rows -> 409 (a prep run of the job is
+    still going; the job page's sentence, shown as a toast) -> 409 (stage) ->
+    429 (queue cap).
 
     The stage change (``briefing_ready -> prep_in_progress``) happens BEFORE the
     subprocess spawn, so the watchdog and the concurrency cap see a consistent
@@ -408,6 +425,8 @@ def continue_prep(
             status_code=409,
             detail="Continue-prep only valid for jobs at stage='briefing_ready'",
         )
+    if result.outcome == "prep_running":
+        raise HTTPException(status_code=409, detail=NOTICES["prep_running"], headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (in flight or finished), or lost_race: the current row.
@@ -429,7 +448,12 @@ def apply(
     — the 30s window has either already passed or is being handled by an
     earlier in-flight toast."""
     result = actions_module.request_apply(db, fingerprint)
-    _raise_for(result, prep_running="Apply is not available while prep is running")
+    _raise_for(
+        result,
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
+    )
     if result.outcome == "already":
         return HTMLResponse("")
 
@@ -476,6 +500,12 @@ def interview(
     error = _refusal_error(result)
     if error is not None:
         raise error
+    _raise_for(
+        result,
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
+    )
     # A free-mode refusal (a daily-limit pause, or a step with no free model) stops only the
     # interview-prep launch: the stage change is a record, not LLM work. The toast says why.
     # Re-clicking "Interviewing" regenerates the interview-prep artifact,
@@ -499,7 +529,12 @@ def offer(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    _raise_for(actions_module.request_offer(db, fingerprint))
+    _raise_for(
+        actions_module.request_offer(db, fingerprint),
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
+    )
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
     return _applied_row_with_stage_toast(request, updated, "offer", db)
@@ -531,7 +566,12 @@ def withdraw(
     """Withdraw from the application. Row drops off Applied; OOB stage-change
     toast confirms the transition (#830)."""
     result = actions_module.request_withdraw(db, fingerprint)
-    _raise_for(result)
+    _raise_for(
+        result,
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
+    )
     if result.outcome == "already":
         return HTMLResponse("")
     return HTMLResponse(_stage_change_toast_html(request, "withdrawn"))
@@ -545,7 +585,12 @@ def waitlist(
 ) -> HTMLResponse:
     """Defer a job to the Waitlist tab. Returns empty — row leaves the source tab."""
     result = actions_module.request_waitlist(db, fingerprint)
-    _raise_for(result, prep_running="Waitlist is not available while prep is running")
+    _raise_for(
+        result,
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
+    )
     if result.outcome == "already":
         return HTMLResponse("")
     return _row_leaves("waitlisted")
@@ -585,6 +630,8 @@ def reactivate_and_prep(
         return _prep_queue_full_response()
     if result.outcome == "done":
         return _row_leaves("flagged")
+    if result.outcome == "prep_running":
+        return HTMLResponse("")
     # already (in flight or prepped) or lost_race (a concurrent claim): idempotent no-op.
     return HTMLResponse("")
 
@@ -751,7 +798,12 @@ def reject(
     """Reject a job. Writes feedback_log, moves prep folder to _rejected/, fires
     notify_waitlist_resurface. Returns empty — row drops off its source tab."""
     result = actions_module.request_reject(db, fingerprint, reason)
-    _raise_for(result, prep_running="Reject is not available while prep is running")
+    _raise_for(
+        result,
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
+    )
     if result.outcome == "already":
         return HTMLResponse("")
     return _row_leaves("rejected")

@@ -55,6 +55,11 @@ KIND_TIMEOUT_MINUTES: dict[str, int] = {
     "flashcards": 10,
 }
 
+# A live ``--phase=all`` run in its Phase B (``kind='prep'`` task, job at
+# ``briefing_ready``) may run past ``KIND_TIMEOUT_MINUTES["prep"]``: the watchdog
+# leaves it running until it is this old, then stops it like any other stuck run.
+PREP_PHASE_ALL_HARD_CAP_MINUTES: int = 120
+
 # Task kinds that represent one prep run of a job. A run's own task id is its
 # run token (#1319): a newer task of these kinds for the same job means a newer
 # run owns the job.
@@ -109,6 +114,19 @@ def task_id_from_env() -> int | None:
         return None
 
 
+def running_prep_sql(job_ref: str) -> str:
+    """SQL boolean: a prep-kind task of the job named by ``job_ref`` is ``running``.
+
+    ``job_ref`` is a SQL fragment: ``'?'`` for a bound id, ``'jobs.id'`` inside a
+    statement on ``jobs``. A guarded stage write ANDs ``NOT`` of this into its
+    ``UPDATE``, so the check and the write share one statement and one writer lock.
+    """
+    kinds = ", ".join(f"'{k}'" for k in PREP_TASK_KINDS)
+    return (
+        f"EXISTS (SELECT 1 FROM background_tasks WHERE job_id = {job_ref} AND status = 'running' AND kind IN ({kinds}))"
+    )
+
+
 def prep_run_guard(task_id: int | None, *, require_running: bool) -> tuple[str, tuple[int, ...]]:
     """SQL fragment + params to AND into an ``UPDATE jobs ... WHERE id=? AND stage=?``.
 
@@ -124,8 +142,8 @@ def prep_run_guard(task_id: int | None, *, require_running: bool) -> tuple[str, 
     * when ``require_running``, ``EXISTS`` this task still ``running``: the
       watchdog fails a reaped run's task before it resets the job, so a reaped
       run is blocked even in the window before the newer run's row exists.
-      Phase B of a ``--phase=all`` run passes ``False``, because the watchdog
-      deliberately leaves that run alive after failing its task.
+      Every orchestrator write passes ``True``; the watchdog's own resets pass
+      ``False``, because they run after it has failed the task.
     """
     if task_id is None:
         return "", ()
@@ -215,19 +233,23 @@ def record_succeeded(conn: sqlite3.Connection, task_id: int) -> None:
     conn.commit()
 
 
-def record_failed(conn: sqlite3.Connection, task_id: int, error_message: str) -> None:
+def record_failed(conn: sqlite3.Connection, task_id: int, error_message: str) -> bool:
     """Mark ``task_id`` as failed with the given error message.
+
+    Only a ``running`` row changes. Returns True when this call failed the
+    task, False when it had already finished.
 
     Truncates ``error_message`` to 4000 characters defensively — the
     column has no length constraint but a 50 KB Python traceback in a
     DB row helps no one and makes the audit page slow.
     """
     truncated = (error_message or "")[:4000]
-    conn.execute(
+    cur = conn.execute(
         "UPDATE background_tasks SET status='failed', finished_at=?, error_message=? WHERE id=? AND status='running'",
         (_utcnow_iso(), truncated, task_id),
     )
     conn.commit()
+    return cur.rowcount == 1
 
 
 def record_paused(conn: sqlite3.Connection, task_id: int, message: str) -> None:

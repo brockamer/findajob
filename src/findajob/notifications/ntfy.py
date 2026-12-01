@@ -24,7 +24,7 @@ import requests
 
 from findajob.audit import log_event
 from findajob.db import connect
-from findajob.paths import BASE, load_env
+from findajob.paths import BASE, configured_web_url, load_env
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 LOG_PATH = f"{BASE}/logs/pipeline.jsonl"
@@ -58,7 +58,7 @@ def _runtime() -> dict[str, str]:
     template placeholder (`_PLACEHOLDER_TOPICS`) is read as unset.
     """
     env = load_env()
-    web_url = env.get("FINDAJOB_WEB_URL") or os.environ.get("FINDAJOB_WEB_URL")
+    web_url = configured_web_url()
     if not web_url:
         fly_app = os.environ.get("FLY_APP_NAME")
         web_url = f"https://{fly_app}.fly.dev" if fly_app else "http://localhost:8090"

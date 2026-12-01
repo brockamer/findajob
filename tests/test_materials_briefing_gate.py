@@ -422,6 +422,30 @@ class TestRejectFromMaterials:
         assert resp.status_code == 409
         assert _stage_from_tmp(tmp_path) == "prep_in_progress"
 
+    def test_a_job_that_moved_after_the_check_redirects_to_its_page(self, folder_client, tmp_path, monkeypatch):
+        """A stale tab: the job moved elsewhere between the check and the write. Nothing is rejected."""
+        from findajob import actions
+
+        client = folder_client(stage="briefing_ready")
+        real = actions.prep_is_running
+
+        def racing(conn, job_id, stage):
+            answer = real(conn, job_id, stage)
+            conn.execute("UPDATE jobs SET stage='withdrawn_fallback' WHERE id=?", (job_id,))
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        resp = client.post("/materials/fp/reject", data={"reason": "Wrong fit"}, follow_redirects=False)
+
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/materials/fp"
+        assert _stage_from_tmp(tmp_path) == "withdrawn_fallback"
+        conn = sqlite3.connect(str(tmp_path / "pipeline.db"))
+        assert conn.execute("SELECT COUNT(*) FROM feedback_log").fetchone()[0] == 0
+        conn.close()
+
     def test_404_on_unknown_fingerprint(self, folder_client):
         client = folder_client(stage="briefing_ready")
         resp = client.post("/materials/fp_nonexistent/reject", data={"reason": "x"}, follow_redirects=False)
@@ -446,3 +470,53 @@ class TestRejectFromMaterials:
         after = conn.execute("SELECT COUNT(*) FROM feedback_log").fetchone()[0]
         conn.close()
         assert before == after, "second submit must not duplicate feedback_log"
+
+
+# ── #1413: a running prep task of the job hides what the server refuses ────
+
+
+def _start_phase_b(client: TestClient) -> None:
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('jid', 'prep_phase_b', 'running')")
+    conn.commit()
+    conn.close()
+
+
+def test_briefing_ready_with_a_running_phase_b_shows_prep_in_progress_and_no_decision_forms(folder_client):
+    client = folder_client(stage="briefing_ready")
+    _start_phase_b(client)
+
+    resp = client.get("/materials/fp")
+
+    assert resp.status_code == 200
+    assert "⟳ Prep in progress…" in resp.text
+    assert "⟳ Regenerate" not in resp.text
+    assert 'action="/materials/fp/continue-prep"' not in resp.text
+    assert 'action="/materials/fp/reject"' not in resp.text
+    assert 'action="/materials/fp/regenerate"' not in resp.text
+    assert "decide before continuing prep" not in resp.text
+
+
+def test_materials_drafted_with_a_running_task_shows_prep_in_progress_not_regenerate(folder_client):
+    client = folder_client(stage="materials_drafted")
+    _start_phase_b(client)
+
+    resp = client.get("/materials/fp")
+
+    assert "⟳ Prep in progress…" in resp.text
+    assert "⟳ Regenerate" not in resp.text
+    assert 'action="/materials/fp/regenerate"' not in resp.text
+
+
+def test_briefing_ready_with_a_finished_task_keeps_the_gate_and_regenerate(folder_client):
+    client = folder_client(stage="briefing_ready")
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('jid', 'prep_phase_b', 'succeeded')")
+    conn.commit()
+    conn.close()
+
+    resp = client.get("/materials/fp")
+
+    assert 'action="/materials/fp/continue-prep"' in resp.text
+    assert 'action="/materials/fp/reject"' in resp.text
+    assert "⟳ Prep in progress…" not in resp.text

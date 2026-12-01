@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.audit import log_event
+from findajob.background_tasks import running_prep_sql
 from findajob.config_loader import load_spend_ceiling
 from findajob.fetchers.adapters import registry as _adapter_registry
 from findajob.timeutil import pending_timezone
@@ -157,7 +158,8 @@ def _dashboard_query(parsed: ParsedFilters) -> tuple[str, list[object]]:
     sql = (
         "SELECT fingerprint, title, company, location, remote_status, known_contacts, "
         "comp_estimate, ai_notes, user_notes, relevance_score, fit_score, probability_score, "
-        "interview_likelihood, stage, created_at, stage_updated, url, prep_folder_path "
+        "interview_likelihood, stage, created_at, stage_updated, url, prep_folder_path, "
+        f"{running_prep_sql('jobs.id')} AS prep_running "
         f"FROM jobs WHERE ({_DASHBOARD_BASE_WHERE}){clauses} ORDER BY {sort} {order}"
     )
     return sql, params

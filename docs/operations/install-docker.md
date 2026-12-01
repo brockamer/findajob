@@ -55,7 +55,7 @@ curl -fsSL -o .env https://raw.githubusercontent.com/brockamer/findajob/main/ops
 
 Edit `.env` to taste — at minimum set `FINDAJOB_TZ` and `FINDAJOB_MATERIALS_PORT`. `FINDAJOB_IMAGE_TAG` defaults to `latest`, the newest release. The template also carries:
 
-- `FINDAJOB_WEB_URL` and `FINDAJOB_MATERIALS_BASE_URL`: the URL you type into a browser to reach this stack. Notification links use `FINDAJOB_WEB_URL`; with it unset they point at `http://localhost:8090`. The template ships `https://findajob-handle.example.com`, so replace that value. Set both to the same URL.
+- `FINDAJOB_WEB_URL` and `FINDAJOB_MATERIALS_BASE_URL`: the URL you type into a browser to reach this stack. Notification links use `FINDAJOB_WEB_URL`; unset, set to the shipped placeholder or set to an invalid value, they point at `http://localhost:8090`. Connect OpenRouter sends the browser back to this address, so it must be the one you type; with it unset or invalid, the return address comes from the request. The template ships `https://findajob-handle.example.com`, so replace that value. Set both to the same URL.
 - `FINDAJOB_TRIAGE_TIMEOUT`: seconds before a triage run is stopped (default `7200`).
 - `FINDAJOB_TRIAGE_SCHEDULE`, commented out: replaces the triage cron expression. See [Multi-tenant hosts](#multi-tenant-hosts-staggering-scheduled-jobs).
 

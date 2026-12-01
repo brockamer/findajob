@@ -1508,6 +1508,55 @@ class TestApply:
         response = client.post("/board/jobs/fp_nonexistent/apply")
         assert response.status_code == 404
 
+    def test_a_prep_run_that_starts_after_the_check_is_a_409_without_an_undo_toast(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        from findajob import actions
+
+        real = actions.prep_is_running
+
+        def racing(conn, job_id, stage):
+            answer = real(conn, job_id, stage)
+            conn.execute(
+                "INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep_phase_b', 'running')", (job_id,)
+            )
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        response = client.post("/board/jobs/fp_drafted/apply")
+
+        assert response.status_code == 409
+        assert 'id="undo-toast"' not in response.text
+        assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
+        assert _fetch_audit(client, "fp_drafted") == []
+
+    def test_a_job_that_moved_after_the_check_is_a_409_with_the_toast_sentence(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        from findajob import actions
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+        from findajob.web.routes.board_actions import WRONG_STAGE_TOAST
+
+        real = actions.prep_is_running
+
+        def racing(conn, job_id, stage):
+            answer = real(conn, job_id, stage)
+            conn.execute("UPDATE jobs SET stage='withdrawn_fallback' WHERE id=?", (job_id,))
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        response = client.post("/board/jobs/fp_drafted/apply")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == WRONG_STAGE_TOAST
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert 'id="undo-toast"' not in response.text
+        assert _fetch_stage(client, "fp_drafted") == "withdrawn_fallback"
+
 
 # ── /interview handler ────────────────────────────────────────────────────
 
@@ -2854,8 +2903,9 @@ class TestRegenerateCell:
     def test_returns_status_cell_for_prep_in_progress(self, client: TestClient):
         response = client.get("/board/jobs/fp_prep/regenerate/cell")
         assert response.status_code == 200
-        # Stage label surfaces; dropdown still shows Regenerate per _status_cell.html
-        assert "Regenerate" in response.text
+        # The server refuses Regenerate while prep runs, so the cell shows the busy label instead.
+        assert "Prep…" in response.text
+        assert "Regenerate" not in response.text
 
     def test_404_unknown_fingerprint(self, client: TestClient):
         response = client.get("/board/jobs/fp_nonexistent/regenerate/cell")
@@ -3630,3 +3680,200 @@ def test_prep_launch_still_fails_the_task_when_popen_fails(tmp_path, monkeypatch
     row = conn.execute("SELECT status, error_message FROM background_tasks").fetchone()
     assert row["status"] == "failed"
     assert "Popen failed" in row["error_message"]
+
+
+# ── a running prep task of the job (#1413) ────────────────────────────────
+
+
+class TestPrepRunningRefusals:
+    """Phase B under ``--phase=all`` leaves the row at ``briefing_ready``; the task row says a run owns it."""
+
+    def _running_job(self, client: TestClient) -> Path:
+        _seed_briefing_ready(client)
+        folder = client._tmp_path / "companies" / "Acme_briefing_run"
+        folder.mkdir(parents=True)
+        (folder / "briefing.md").write_text("# Briefing")
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET prep_folder_path=? WHERE fingerprint='fp_briefing'", (str(folder),))
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_briefing', 'prep', 'running')")
+        conn.commit()
+        conn.close()
+        return folder
+
+    @pytest.mark.parametrize("action", ["continue-prep", "regenerate"])
+    def test_board_answers_409_with_the_job_page_sentence(self, client: TestClient, popen_calls, action: str):
+        from findajob.web.job_actions import NOTICES
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+        folder = self._running_job(client)
+
+        response = client.post(f"/board/jobs/fp_briefing/{action}")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == NOTICES["prep_running"]
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert (folder / "briefing.md").is_file()
+        assert _fetch_background_tasks(client, "id_briefing") == [("prep", "running")]
+        assert _fetch_audit(client, "fp_briefing") == []
+        assert popen_calls == []
+
+    def test_materials_continue_prep_returns_to_the_job(self, client: TestClient, popen_calls):
+        self._running_job(client)
+
+        response = client.post("/materials/fp_briefing/continue-prep", follow_redirects=False)
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/materials/fp_briefing"
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert popen_calls == []
+
+    def test_materials_regenerate_returns_to_the_job_and_keeps_the_folder(self, client: TestClient, popen_calls):
+        folder = self._running_job(client)
+
+        response = client.post("/materials/fp_briefing/regenerate", follow_redirects=False)
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/materials/fp_briefing"
+        assert (folder / "briefing.md").is_file()
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert popen_calls == []
+
+    def test_board_prep_renders_the_current_row(self, client: TestClient, popen_calls):
+        self._running_job(client)
+
+        response = client.post("/board/jobs/fp_briefing/prep")
+
+        assert response.status_code == 200
+        assert 'data-fingerprint="fp_briefing"' in response.text
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert popen_calls == []
+
+    def test_board_reactivate_and_prep_is_an_empty_no_op(self, client: TestClient, popen_calls):
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET stage='waitlisted' WHERE fingerprint='fp_scored'")
+        conn.execute(
+            "INSERT INTO background_tasks (job_id, kind, status) "
+            "SELECT id, 'prep', 'running' FROM jobs WHERE fingerprint='fp_scored'"
+        )
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_scored/reactivate-and-prep")
+
+        assert response.status_code == 200
+        assert response.text == ""
+        assert _fetch_stage(client, "fp_scored") == "waitlisted"
+        assert popen_calls == []
+
+    @pytest.mark.parametrize("action", ["continue-prep", "regenerate"])
+    def test_a_finished_task_does_not_refuse(self, client: TestClient, popen_calls, action: str):
+        self._running_job(client)
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE background_tasks SET status='failed' WHERE job_id='id_briefing'")
+        conn.commit()
+        conn.close()
+
+        response = client.post(f"/board/jobs/fp_briefing/{action}")
+
+        assert response.status_code == 200
+        assert _fetch_stage(client, "fp_briefing") == "prep_in_progress"
+
+
+# ── a stage the page did not offer the action from (#1413) ───────────────
+
+
+_WRONG_STAGE_POSTS = [
+    pytest.param("fp_waitlisted", "apply", id="apply"),
+    pytest.param("fp_applied", "waitlist", id="waitlist"),
+    pytest.param("fp_applied", "reject", id="reject"),
+    pytest.param("fp_scored", "offer", id="offer"),
+    pytest.param("fp_scored", "withdraw", id="withdraw"),
+    pytest.param("fp_scored", "interview", id="interview"),
+    pytest.param("fp_waitlisted", "prep", id="prep"),
+]
+
+
+class TestWrongStageToast:
+    @pytest.mark.parametrize(("fingerprint", "action"), _WRONG_STAGE_POSTS)
+    def test_a_stale_post_is_a_409_with_the_toast_sentence(
+        self, client: TestClient, popen_calls, fingerprint: str, action: str
+    ):
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+        from findajob.web.routes.board_actions import WRONG_STAGE_TOAST
+
+        before = _fetch_stage(client, fingerprint)
+
+        response = client.post(f"/board/jobs/{fingerprint}/{action}")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == WRONG_STAGE_TOAST
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert _fetch_stage(client, fingerprint) == before
+        assert _fetch_audit(client, fingerprint) == []
+        assert _fetch_feedback(client, fingerprint) == []
+        assert popen_calls == []
+
+    def test_prep_after_applying_keeps_its_own_sentence(self, client: TestClient):
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+        from findajob.web.routes.board_actions import _APPLIED_ONWARD_DETAIL
+
+        response = client.post("/board/jobs/fp_applied/prep")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == _APPLIED_ONWARD_DETAIL
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+
+    def test_every_wrong_stage_site_sends_the_toast_header(self):
+        """A ``_raise_for`` mapping ``wrong_stage`` to the toast sentence, or any ``prep_running``, sends the header."""
+        import ast
+        import inspect
+
+        from findajob.web.routes import board_actions
+
+        tree = ast.parse(inspect.getsource(board_actions))
+        sites = 0
+        prep_sites = 0
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_raise_for"):
+                continue
+            keywords = {k.arg: k.value for k in node.keywords}
+            toast = keywords.get("toast")
+            toasted = (
+                [e.value for e in toast.elts if isinstance(e, ast.Constant)] if isinstance(toast, ast.Tuple) else []
+            )
+            detail = keywords.get("wrong_stage")
+            if isinstance(detail, ast.Name) and detail.id == "WRONG_STAGE_TOAST":
+                sites += 1
+                assert "wrong_stage" in toasted, f"line {node.lineno}: toast= omits wrong_stage"
+            if "prep_running" in keywords:
+                prep_sites += 1
+                assert "prep_running" in toasted, f"line {node.lineno}: toast= omits prep_running"
+        assert sites == 6, f"expected 6 wrong_stage=WRONG_STAGE_TOAST sites, found {sites}"
+        assert prep_sites >= 6, "the scan found too few prep_running= sites to be looking at the right call"
+
+
+class TestPrepRunningToast:
+    @pytest.mark.parametrize(
+        ("fingerprint", "action"),
+        [("fp_applied", "offer"), ("fp_applied", "withdraw"), ("fp_applied", "interview")],
+    )
+    def test_a_running_prep_task_is_a_409_with_the_still_working_sentence(
+        self, client: TestClient, popen_calls, fingerprint: str, action: str
+    ):
+        from findajob.web.job_actions import NOTICES
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_applied', 'prep', 'running')")
+        conn.commit()
+        conn.close()
+
+        response = client.post(f"/board/jobs/{fingerprint}/{action}")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == NOTICES["prep_running"]
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert _fetch_stage(client, fingerprint) == "applied"
+        assert _fetch_audit(client, fingerprint) == []
+        assert popen_calls == []

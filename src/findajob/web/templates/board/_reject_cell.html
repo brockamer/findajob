@@ -18,8 +18,8 @@
 <td class="px-3 py-1 align-top text-sm whitespace-nowrap">
   {% if tab == 'applied' %}
     <span class="text-xs text-slate-400" title="On Applied, status changes are one-click — pick from the STATUS column.">—</span>
-  {% elif row.stage == 'prep_in_progress' %}
-    {# #1141: /reject returns 409 while prep runs. #}
+  {% elif row.stage == 'prep_in_progress' or row.prep_running %}
+    {# The server refuses a reject while a prep run owns the job. #}
     <span class="text-xs text-slate-400" title="Prep is running — reject after it finishes.">—</span>
   {% else %}
   <select

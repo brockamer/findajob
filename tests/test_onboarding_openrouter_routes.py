@@ -30,6 +30,11 @@ CODE = "code-" + "c" * 30
 CALLBACK = "http://testserver/onboarding/openrouter/callback"
 
 
+@pytest.fixture(autouse=True)
+def _no_ambient_web_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FINDAJOB_WEB_URL", raising=False)
+
+
 @pytest.fixture()
 def base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("FINDAJOB_AUTH_USER", raising=False)
@@ -443,3 +448,59 @@ def test_a_failing_log_write_does_not_change_the_callback_result(
     resp = client.get("/onboarding/openrouter/callback", params={"code": CODE, "state": state})
     assert resp.status_code == 303
     assert "connect=ok" in _loc(resp)
+
+
+# --- FINDAJOB_WEB_URL decides the return address when it is set ---------------------
+
+
+CONFIGURED_CALLBACK = "https://jobs.example.org/onboarding/openrouter/callback"
+
+
+def _callback_of(resp: Any) -> str:
+    return parse_qs(urlparse(_loc(resp)).query)["callback_url"][0]
+
+
+def test_configured_web_url_in_data_env_is_the_return_address(client: TestClient, base: Path, ok_network) -> None:
+    (base / "data" / ".env").write_text("FINDAJOB_WEB_URL=https://jobs.example.org/\n")
+    resp = client.post("/onboarding/openrouter/start", headers={"X-Forwarded-Host": "other.example.com"})
+    assert _callback_of(resp) == CONFIGURED_CALLBACK
+    (rec,) = json.loads((base / openrouter_connect.STORE_RELPATH).read_text()).values()
+    assert rec["callback_url"] == CONFIGURED_CALLBACK
+    state = parse_qs(urlparse(_loc(resp)).query)["state"][0]
+    back = client.get("/onboarding/openrouter/callback", params={"code": CODE, "state": state})
+    assert _loc(back) == "/onboarding/?connect=ok"
+
+
+def test_configured_web_url_in_the_environment_is_the_return_address(
+    client: TestClient, base: Path, ok_network, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FINDAJOB_WEB_URL", "https://jobs.example.org")
+    resp = client.post("/onboarding/openrouter/start", headers={"X-Forwarded-Host": "other.example.com"})
+    assert _callback_of(resp) == CONFIGURED_CALLBACK
+    state = parse_qs(urlparse(_loc(resp)).query)["state"][0]
+    back = client.get("/onboarding/openrouter/callback", params={"code": CODE, "state": state})
+    assert _loc(back) == "/onboarding/?connect=ok"
+
+
+def test_the_shipped_placeholder_web_url_keeps_the_request_derived_address(client: TestClient, base: Path) -> None:
+    (base / "data" / ".env").write_text("FINDAJOB_WEB_URL=https://findajob-handle.example.com\n")
+    assert _callback_of(client.post("/onboarding/openrouter/start")) == CALLBACK
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not a url",
+        "ftp://jobs.example.org",
+        "javascript:alert(1)",
+        "https://user@jobs.example.org",
+        "https://jobs.example.org/?x=1",
+        "https://jobs.example.org/#frag",
+        "  ",
+    ],
+)
+def test_a_malformed_web_url_keeps_the_request_derived_address(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("FINDAJOB_WEB_URL", value)
+    assert _callback_of(client.post("/onboarding/openrouter/start")) == CALLBACK

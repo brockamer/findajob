@@ -805,19 +805,162 @@ def test_reap_prep_survives_a_process_that_exits_before_the_signal(db, monkeypat
     assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "scored"
 
 
-def test_reap_prep_leaves_a_phase_all_run_in_its_phase_b_running(db, monkeypatch):
-    """A ``--phase=all`` run records ``kind='prep'`` but its Phase B runs with
-    the row at ``briefing_ready``. The watchdog must not stop it."""
+_PHASE_ALL_ARGV = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", "JOB"]
+
+
+def _phase_all_run(db, monkeypatch, *, minutes_ago: int, pid: int | None = 4242, matching_argv: bool = True):
+    """A ``--phase=all`` run in its Phase B: ``kind='prep'`` task, row at ``briefing_ready``."""
+    job_id = _insert_job(db, stage="briefing_ready")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=pid)
+    _backdate_task(db, task_id, minutes_ago=minutes_ago)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV] if matching_argv else ["/usr/bin/python3", "notify.py"]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+    return job_id, task_id, signalled
+
+
+def _task_status(db, task_id: int) -> str:
+    return db.execute("SELECT status FROM background_tasks WHERE id=?", (task_id,)).fetchone()["status"]
+
+
+def _stage(db, job_id: str) -> str:
+    return db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"]
+
+
+def test_reap_prep_leaves_a_phase_all_run_in_its_phase_b_running(db, monkeypatch, _patch_log):
+    """A live ``--phase=all`` run in Phase B, past the 60-minute timeout but
+    under the hard cap, keeps running: the watchdog neither stops nor fails it."""
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=61)
+
+    assert watchdog.reap_prep(db) == 0
+
+    assert signalled == []
+    assert _task_status(db, task_id) == "running"
+    assert _stage(db, job_id) == "briefing_ready"
+    extended = [e for e in _read_events(_patch_log) if e["event"] == "watchdog_prep_extended"]
+    assert len(extended) == 1
+    assert (extended[0]["job_id"], extended[0]["task_id"], extended[0]["pid"]) == (job_id, task_id, 4242)
+    assert extended[0]["age_minutes"] >= 61
+
+
+def test_reap_prep_stops_a_phase_all_run_past_the_hard_cap(db, monkeypatch):
+    import signal
+
+    from findajob.background_tasks import PREP_PHASE_ALL_HARD_CAP_MINUTES
+
+    assert PREP_PHASE_ALL_HARD_CAP_MINUTES == 120
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=121)
+
+    watchdog.reap_prep(db)
+
+    assert signalled == [(4242, signal.SIGTERM, "briefing_ready")]
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "briefing_ready"
+
+
+def test_reap_prep_stops_a_phase_all_run_at_exactly_the_hard_cap(db, monkeypatch):
+    """The cap is inclusive: an age of exactly 120.0 minutes is stopped."""
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=120)
+    monkeypatch.setattr(watchdog, "_task_age_minutes", lambda _started_at: 120.0)
+
+    watchdog.reap_prep(db)
+
+    assert [s[0] for s in signalled] == [4242]
+    assert _task_status(db, task_id) == "failed"
+
+
+def test_reap_prep_extends_a_phase_all_run_just_under_the_hard_cap(db, monkeypatch):
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=120)
+    monkeypatch.setattr(watchdog, "_task_age_minutes", lambda _started_at: 119.9)
+
+    assert watchdog.reap_prep(db) == 0
+
+    assert signalled == []
+    assert _task_status(db, task_id) == "running"
+
+
+@pytest.mark.parametrize(("pid", "matching_argv"), [(4242, False), (None, True)])
+def test_reap_prep_fails_a_phase_all_run_whose_process_is_gone(db, monkeypatch, pid, matching_argv):
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=61, pid=pid, matching_argv=matching_argv)
+
+    watchdog.reap_prep(db)
+
+    assert signalled == []
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "briefing_ready"
+
+
+def test_reap_prep_fails_a_phase_all_run_that_is_not_a_group_leader(db, monkeypatch):
     job_id = _insert_job(db, stage="briefing_ready")
     task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
-    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
-    argv = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", job_id]
+    _backdate_task(db, task_id, minutes_ago=61)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv, pgid=1)
+
+    watchdog.reap_prep(db)
+
+    assert signalled == []
+    assert _task_status(db, task_id) == "failed"
+
+
+def test_reap_prep_extends_only_at_briefing_ready(db, monkeypatch):
+    """A live matching run at ``prep_in_progress`` (Phase A) is stopped and reset."""
+    import signal
+
+    job_id = _insert_job(db, stage="prep_in_progress")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=61)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    assert watchdog.reap_prep(db) == 1
+
+    assert signalled == [(4242, signal.SIGTERM, "prep_in_progress")]
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "scored"
+
+
+def test_reap_prep_does_not_extend_when_a_newer_run_exists(db, monkeypatch):
+    job_id, old_task, signalled = _phase_all_run(db, monkeypatch, minutes_ago=61)
+    newer_task = record_start(db, job_id=job_id, kind="prep_phase_b")
+
+    watchdog.reap_prep(db)
+
+    assert signalled == []
+    assert _task_status(db, old_task) == "failed"
+    assert _task_status(db, newer_task) == "running"
+
+
+def test_reap_prep_phase_b_stops_its_run_at_briefing_ready(db, monkeypatch):
+    """The stop does not depend on the stage. The row stays ``briefing_ready``:
+    the reset only moves a row out of ``prep_in_progress``."""
+    import signal
+
+    job_id = _insert_job(db, stage="briefing_ready")
+    task_id = record_start(db, job_id=job_id, kind="prep_phase_b", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep_phase_b"] + 1)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    watchdog.reap_prep_phase_b(db)
+
+    assert signalled == [(4242, signal.SIGTERM, "briefing_ready")]
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "briefing_ready"
+
+
+def test_reap_prep_never_signals_through_an_old_pid_when_a_newer_run_exists(db, monkeypatch):
+    """A newer prep task means a newer run owns the job; the old PID is never signalled."""
+    job_id = _insert_job(db, stage="prep_in_progress")
+    old_task = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, old_task, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    record_start(db, job_id=job_id, kind="prep_phase_b")
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
     signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
 
     watchdog.reap_prep(db)
 
     assert signalled == []
-    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "briefing_ready"
+    assert _task_status(db, old_task) == "failed"
 
 
 def test_reap_prep_leaves_a_newer_runs_claim(db, monkeypatch):
@@ -871,3 +1014,128 @@ def test_reap_prep_signals_a_manual_run(db, monkeypatch):
 
     assert signalled == [(4242, signal.SIGTERM, "prep_in_progress")]
     assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "scored"
+
+
+# ── a task is reset only when the watchdog failed it ──────────────────────
+
+
+def _finish_before_the_sweep_fails_it(monkeypatch, db, task_id: int) -> None:
+    """``find_stuck`` returns the row as running, then the run records success
+    before the watchdog gets to ``record_failed``."""
+    real_find_stuck = watchdog.find_stuck
+
+    def _find_stuck(conn, kind, max_age_minutes):
+        rows = real_find_stuck(conn, kind=kind, max_age_minutes=max_age_minutes)
+        db.execute("UPDATE background_tasks SET status='succeeded' WHERE id=?", (task_id,))
+        db.commit()
+        return rows
+
+    monkeypatch.setattr(watchdog, "find_stuck", _find_stuck)
+
+
+@pytest.mark.parametrize(
+    ("kind", "reap"),
+    [("prep", "reap_prep"), ("prep_phase_b", "reap_prep_phase_b")],
+)
+def test_reap_does_not_reset_a_job_when_the_task_finished_before_it_was_failed(db, monkeypatch, kind, reap):
+    """The run finished and an operator claim moved the job to prep_in_progress
+    before the sweep's record_failed: nothing changed, so nothing is reset."""
+    job_id = _insert_job_with_folder(db, stage="prep_in_progress", prep_folder_path="Acme/Ops")
+    task_id = record_start(db, job_id=job_id, kind=kind, pid=None)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES[kind] + 1)
+    _finish_before_the_sweep_fails_it(monkeypatch, db, task_id)
+    audit_rows = db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+
+    assert getattr(watchdog, reap)(db) == 0
+
+    row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    assert (row["stage"], row["prep_folder_path"]) == ("prep_in_progress", "Acme/Ops")
+    assert _task_status(db, task_id) == "succeeded"
+    assert db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == audit_rows
+
+
+# ── one bad row does not stop the sweep ──────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("kind", "reap", "reset_to"),
+    [("prep", "reap_prep", "scored"), ("prep_phase_b", "reap_prep_phase_b", "briefing_ready")],
+)
+def test_reap_continues_after_an_error_on_one_row(db, monkeypatch, _patch_log, kind, reap, reset_to):
+    first = _insert_job(db, stage="prep_in_progress")
+    second = _insert_job(db, stage="prep_in_progress")
+    first_task = record_start(db, job_id=first, kind=kind, pid=None)
+    second_task = record_start(db, job_id=second, kind=kind, pid=None)
+    for task_id in (first_task, second_task):
+        _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES[kind] + 1)
+    # The older row is handled first.
+    db.execute("UPDATE background_tasks SET started_at='2020-01-01 00:00:00' WHERE id=?", (first_task,))
+    db.commit()
+    real_stop = watchdog.stop_prep_process
+
+    def _stop(conn, pid, job_id, task_id):
+        if job_id == first:
+            raise RuntimeError("boom")
+        return real_stop(conn, pid, job_id, task_id)
+
+    monkeypatch.setattr(watchdog, "stop_prep_process", _stop)
+
+    assert getattr(watchdog, reap)(db) == 1
+
+    assert _stage(db, second) == reset_to
+    assert _stage(db, first) == "prep_in_progress"
+    errors = [e for e in _read_events(_patch_log) if e["event"] == "watchdog_prep_row_error"]
+    assert len(errors) == 1
+    assert (errors[0]["job_id"], errors[0]["task_id"]) == (first, first_task)
+    assert "boom" in errors[0]["error"]
+
+
+def test_reap_prep_treats_an_unreadable_started_at_as_not_extended(db, monkeypatch):
+    """A started_at the age check cannot parse falls through to the normal stop and fail."""
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=61)
+    db.execute("UPDATE background_tasks SET started_at='2020-01-01T00:00:00' WHERE id=?", (task_id,))
+    db.commit()
+
+    watchdog.reap_prep(db)
+
+    assert [s[0] for s in signalled] == [4242]
+    assert _task_status(db, task_id) == "failed"
+
+
+@pytest.mark.parametrize(
+    ("kind", "reap", "reset_to"),
+    [("prep", "reap_prep", "scored"), ("prep_phase_b", "reap_prep_phase_b", "briefing_ready")],
+)
+def test_reap_rolls_back_a_row_whose_reset_fails_before_the_next_row_commits(
+    db, monkeypatch, _patch_log, kind, reap, reset_to
+):
+    """The first row's stage UPDATE has run when its audit write raises. The next
+    row's commit must not make that half-done reset durable."""
+    first = _insert_job_with_folder(db, stage="prep_in_progress", prep_folder_path="Acme/First")
+    second = _insert_job_with_folder(db, stage="prep_in_progress", prep_folder_path="Acme/Second")
+    first_task = record_start(db, job_id=first, kind=kind, pid=None)
+    second_task = record_start(db, job_id=second, kind=kind, pid=None)
+    for task_id in (first_task, second_task):
+        _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES[kind] + 1)
+    db.execute("UPDATE background_tasks SET started_at='2020-01-01 00:00:00' WHERE id=?", (first_task,))
+    db.commit()
+    real_write_audit = actions.write_audit
+    calls: list[str] = []
+
+    def _write_audit(conn, job_id, *args, **kwargs):
+        calls.append(job_id)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real_write_audit(conn, job_id, *args, **kwargs)
+
+    monkeypatch.setattr(actions, "write_audit", _write_audit)
+
+    assert getattr(watchdog, reap)(db) == 1
+
+    first_row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (first,)).fetchone()
+    assert (first_row["stage"], first_row["prep_folder_path"]) == ("prep_in_progress", "Acme/First")
+    assert db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=?", (first,)).fetchone()[0] == 0
+    assert _stage(db, second) == reset_to
+    assert _task_status(db, second_task) == "failed"
+    errors = [e for e in _read_events(_patch_log) if e["event"] == "watchdog_prep_row_error"]
+    assert [(e["job_id"], e["error_type"]) for e in errors] == [(first, "OperationalError")]

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
+from tests.conftest import init_test_db
 
 
 @pytest.fixture
@@ -31,31 +32,8 @@ def world(tmp_path: Path) -> dict:
     (applied / "notes.txt").write_text("applied on 2026-04-15\n")
 
     db = tmp_path / "pipeline.db"
+    init_test_db(db)
     conn = sqlite3.connect(db)
-    conn.executescript(
-        """
-CREATE TABLE jobs (
-    id TEXT PRIMARY KEY,
-    fingerprint TEXT UNIQUE NOT NULL,
-    url TEXT NOT NULL,
-    title TEXT NOT NULL,
-    company TEXT NOT NULL,
-    location TEXT DEFAULT '',
-    source TEXT NOT NULL,
-    stage TEXT DEFAULT 'discovered',
-    stage_updated TEXT,
-    prep_folder_path TEXT,
-    fit_score REAL,
-    created_at TEXT DEFAULT (datetime('now')),
-    updated_at TEXT DEFAULT (datetime('now')),
-    synthetic INTEGER NOT NULL DEFAULT 0,
-    dupe_of TEXT DEFAULT '',
-    llm_relevance_score INTEGER,
-    shadow_adjustment INTEGER NOT NULL DEFAULT 0,
-    shadow_evidence TEXT
-)
-"""
-    )
     cols = "id, fingerprint, url, title, company, source, stage, prep_folder_path, fit_score, created_at, stage_updated"
     conn.executemany(
         f"INSERT INTO jobs ({cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

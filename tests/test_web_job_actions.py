@@ -169,6 +169,13 @@ def test_write_on_a_new_job_is_stale(client: TestClient, base: Path, popen_calls
     assert _stage(base) == "scored" and popen_calls == []
 
 
+def test_applied_on_a_waitlisted_job_is_stale(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="waitlisted")
+    r = _post(client, "applied")
+    assert (r.status_code, r.headers["location"]) == (303, "/jobs/fp/?action_error=stale#actions")
+    assert _stage(base) == "waitlisted"
+
+
 def test_redo_drafts_runs_prep_again(client: TestClient, base: Path, popen_calls: list[list[str]]) -> None:
     seed_job(base, stage="materials_drafted")
     r = _post(client, "redo-drafts")

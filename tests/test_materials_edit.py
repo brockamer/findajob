@@ -339,6 +339,37 @@ def test_reject_when_stage_prep_in_progress(client_factory, pandoc_calls):
     assert (client._folder / md_name).read_text() == "ORIGINAL"
 
 
+def test_reject_at_briefing_ready_while_a_prep_task_runs(client_factory, pandoc_calls):
+    """Phase B under ``--phase=all`` runs while the row sits at briefing_ready."""
+    name = "Candidate Cover - Acme - Senior Ops - 20260513-120000.md"
+    client = client_factory(stage="briefing_ready", files={name: "ORIGINAL"})
+    conn = sqlite3.connect(client._folder.parent.parent / "pipeline.db")
+    conn.execute(
+        "INSERT INTO background_tasks (job_id, kind, status) "
+        "SELECT id, 'prep_phase_b', 'running' FROM jobs WHERE fingerprint=?",
+        (client._fingerprint,),
+    )
+    conn.commit()
+    conn.close()
+
+    resp = client.post(f"/materials/{client._fingerprint}/files/{name}", data={"content": "RACE"})
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "prep is regenerating this folder; try again in a few minutes"
+    assert (client._folder / name).read_text() == "ORIGINAL"
+    assert pandoc_calls == []
+
+
+def test_save_at_briefing_ready_with_no_prep_task(client_factory, pandoc_calls):
+    name = "Candidate Cover - Acme - Senior Ops - 20260513-120000.md"
+    client = client_factory(stage="briefing_ready", files={name: "ORIGINAL"})
+
+    resp = client.post(f"/materials/{client._fingerprint}/files/{name}", data={"content": "EDITED"})
+
+    assert resp.status_code == 200, resp.text
+    assert (client._folder / name).read_text() == "EDITED"
+
+
 def test_404_on_unknown_fingerprint(client_factory, pandoc_calls):
     client = client_factory(files={"Candidate Cover - Acme - Senior Ops - 20260513-120000.md": "x"})
 

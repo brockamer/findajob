@@ -1075,12 +1075,10 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         # Guarded on the stage Phase B saw at entry (#1141): prep_in_progress for
         # --phase=b, briefing_ready for --phase=all. Anything else means the
         # operator or the watchdog moved the row while the roles ran.
-        # Also guarded on the run token (#1319), in the same statement. Only a
-        # --phase=b run (entry prep_in_progress) must still be ``running``: the
-        # watchdog fails a --phase=all run's task at 60 minutes but leaves its
-        # Phase B alive, and that run keeps its result unless a newer run
-        # has claimed the job.
-        guard, guard_params = prep_run_guard(task_id, require_running=(entry_stage == "prep_in_progress"))
+        # Also guarded on the run token (#1319), in the same statement: the
+        # task must still be ``running`` and no newer run may have claimed the
+        # job. A run the watchdog reaped is stopped and its result is refused.
+        guard, guard_params = prep_run_guard(task_id, require_running=True)
         cur = conn.execute(
             """
             UPDATE jobs SET stage='materials_drafted', stage_updated=?, updated_at=?
@@ -1194,7 +1192,8 @@ def _handle_phase_b_failure(
     failed) keeps the two-stage check below.
 
     ``task_id`` is this run's ``background_tasks`` id (#1319): the reset also
-    refuses a job a newer prep run has claimed, in the same UPDATE.
+    refuses a job a newer prep run has claimed, and a run whose task is no
+    longer ``running`` (the watchdog reaped it), in the same UPDATE.
 
     Does NOT call ``_handle_prep_subprocess_failure`` (which resets to
     ``scored`` and rmtrees the folder). Phase B preserves the briefing
@@ -1225,9 +1224,9 @@ def _handle_phase_b_failure(
         return False  # the row left the stage this run started from (#1141) — not this run's to reset
     now = datetime.now(UTC).isoformat()
     try:
-        # Run-token guard (#1319), as on the success write: only a run that
-        # entered at prep_in_progress (--phase=b) must still be ``running``.
-        guard, guard_params = prep_run_guard(task_id, require_running=(old_stage == "prep_in_progress"))
+        # Run-token guard (#1319), as on the success write: the task must still
+        # be ``running``, so a reaped run's failure reset is refused too.
+        guard, guard_params = prep_run_guard(task_id, require_running=True)
         cur = conn.execute(
             "UPDATE jobs SET stage='briefing_ready', stage_updated=?, updated_at=? WHERE id=? AND stage=?" + guard,
             (now, now, job_id, old_stage, *guard_params),

@@ -382,6 +382,7 @@ NTFY_TOPIC=your-topic-name
 # GEMINI_API_KEY=...   # Google AI API key for podcast generation (optional; enables interview-prep podcasts #870)
 # OPENROUTER_CREDIT_AMBER_USD=5   # nav credit chip turns amber below this (default $5)  #665
 # OPENROUTER_CREDIT_RED_USD=1     # nav credit chip turns red below this (default $1)    #665
+# FINDAJOB_WEB_URL=https://findajob.example   # the address you type into a browser to reach this instance; notification links and the Connect OpenRouter return address use it (an http(s) address with no user info, query or fragment; unset or invalid keeps the request-derived return address) #1413
 # FINDAJOB_WATCHTOWER_HTTP_URL=http://watchtower:8080  # Watchtower HTTP API base URL (optional; enables the dashboard "Update now" button #1017)
 # FINDAJOB_WATCHTOWER_HTTP_TOKEN=...                   # Watchtower HTTP API token (optional; required with FINDAJOB_WATCHTOWER_HTTP_URL)
 # FINDAJOB_BRIEFING_READY_WINDOW_DAYS=14               # days a briefing waits for Continue prep / Reject before the job returns to scored (default 14; 0 = never) #1222

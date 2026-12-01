@@ -1077,3 +1077,27 @@ def _q(base: Path, sql: str) -> object:
         return conn.execute(sql).fetchone()[0]
     finally:
         conn.close()
+
+
+def test_briefing_ready_with_a_running_phase_b_offers_no_decision(base: Path) -> None:
+    """The page's action panel is filtered by the same running-prep rule the routes enforce."""
+    job_id = _drafts_job(base, stage="briefing_ready")
+    from findajob import background_tasks
+
+    conn = sqlite3.connect(base / "pipeline.db")
+    background_tasks.record_start(conn, job_id=job_id, kind="prep_phase_b")
+    conn.close()
+
+    text = visible_text(_page(base))
+
+    for label in ("I applied", "Later", "Pass", "Write my application", "Finish my drafts"):
+        assert label not in text
+
+
+def test_briefing_ready_without_a_running_task_offers_the_decision(base: Path) -> None:
+    _drafts_job(base, stage="briefing_ready")
+
+    text = visible_text(_page(base))
+
+    for label in ("I applied", "Later", "Pass", "Write my application"):
+        assert label in text

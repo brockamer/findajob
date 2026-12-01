@@ -184,7 +184,7 @@
       {% endif %}
     </div>
     <div class="shrink-0">
-      {% if stage == 'prep_in_progress' %}
+      {% if stage == 'prep_in_progress' or prep_running %}
           <button type="button" disabled
                   class="inline-flex items-center px-3 py-1.5 rounded text-sm font-medium bg-slate-300 text-slate-600 cursor-not-allowed">
             ⟳ Prep in progress…
@@ -199,7 +199,7 @@
       {% endif %}
     </div>
   </div>
-  {% if stage != 'prep_in_progress' %}
+  {% if stage != 'prep_in_progress' and not prep_running %}
   <div class="mt-3 pt-3 border-t border-amber-200" x-show="confirming" x-cloak>
     <p class="text-sm text-amber-900 mb-3">
       <span class="font-semibold">This replaces the existing materials.</span>

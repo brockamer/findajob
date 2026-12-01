@@ -685,6 +685,80 @@ class TestUnApplyJob:
         assert stage == "materials_drafted"
 
 
+# ── expect_stage: the guarded stage write (#1413) ────────────────────────────
+
+
+def _no_side_effects(db, job_id: str, folder) -> None:
+    assert db.execute("SELECT COUNT(*) FROM feedback_log WHERE job_id=?", (job_id,)).fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=?", (job_id,)).fetchone()[0] == 0
+    assert folder.is_dir()
+    assert db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()[0] == str(folder)
+
+
+class TestGuardedStageWrites:
+    def test_handle_rejection_with_expect_stage_raises_on_a_moved_row(self, db, tmp_path):
+        folder = tmp_path / "companies" / "Acme_Ops_2026-04-13_120000"
+        folder.mkdir(parents=True)
+        job = insert_job(db, stage="materials_drafted", folder=str(folder))
+        db.execute("UPDATE jobs SET stage='withdrawn_fallback' WHERE id=?", (job["id"],))
+        db.commit()
+
+        with pytest.raises(actions.StageMoved):
+            actions.handle_rejection(db, job, "Low Fit Score", expect_stage="materials_drafted")
+
+        assert db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()[0] == "withdrawn_fallback"
+        _no_side_effects(db, job["id"], folder)
+        assert not db.in_transaction
+
+    def test_handle_waitlist_with_expect_stage_raises_while_a_prep_task_runs(self, db, tmp_path):
+        folder = tmp_path / "companies" / "Acme_Ops_2026-04-13_120000"
+        folder.mkdir(parents=True)
+        job = insert_job(db, stage="briefing_ready", folder=str(folder))
+        db.execute(
+            "INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep_phase_b', 'running')", (job["id"],)
+        )
+        db.commit()
+
+        with pytest.raises(actions.StageMoved):
+            actions.handle_waitlist(db, job, expect_stage="briefing_ready")
+
+        assert db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()[0] == "briefing_ready"
+        _no_side_effects(db, job["id"], folder)
+        assert not db.in_transaction
+
+    def test_handle_reactivate_with_expect_stage_raises_on_a_moved_row(self, db, tmp_path):
+        folder = tmp_path / "companies" / "_waitlisted" / "Acme_Ops_2026-04-13_120000"
+        folder.mkdir(parents=True)
+        job = insert_job(db, stage="waitlisted", folder=str(folder))
+        db.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (job["id"],))
+        db.commit()
+
+        with pytest.raises(actions.StageMoved):
+            actions.handle_reactivate(db, job, expect_stage="waitlisted")
+
+        assert db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()[0] == "prep_in_progress"
+        _no_side_effects(db, job["id"], folder)
+        assert not db.in_transaction
+
+    def test_a_guarded_write_that_matches_goes_through(self, db, tmp_path):
+        job = insert_job(db, stage="scored")
+        assert actions.handle_waitlist(db, job, expect_stage="scored") is False
+        assert db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()[0] == "waitlisted"
+
+        job2 = insert_job(db, stage="scored")
+        actions.handle_rejection(db, job2, "Other", expect_stage="scored")
+        assert db.execute("SELECT stage FROM jobs WHERE id=?", (job2["id"],)).fetchone()[0] == "rejected"
+
+    def test_without_expect_stage_the_write_is_unconditional(self, db):
+        job = insert_job(db, stage="scored")
+        db.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (job["id"],))
+        db.commit()
+
+        actions.handle_waitlist(db, job)
+
+        assert db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()[0] == "waitlisted"
+
+
 # ── handle_waitlist ─────────────────────────────────────────────────────────
 
 
