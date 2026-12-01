@@ -52,8 +52,13 @@ def status_pill(
     dupe: bool = False,
     has_briefing: bool = False,
     drafting: bool = False,
+    set_aside: bool = False,
 ) -> tuple[str, str]:
-    """Return (label, tone) for a stage. Never a raw code; unknown stages read "New"."""
+    """Return (label, tone) for a stage. Never a raw code; unknown stages read "New".
+
+    ``set_aside`` marks a closed job that triage closed itself (a duplicate still reads
+    "Already listed"); it changes only the ``rejected`` stage.
+    """
     if stage == "scored" and has_briefing:
         return ("Briefing ready", "accent")
     if stage == "prep_in_progress":
@@ -69,7 +74,9 @@ def status_pill(
     if stage == "offer":
         return ("Offer", "good")
     if stage == "rejected":
-        return ("Already listed" if dupe else "You passed", "")
+        if dupe:
+            return ("Already listed", "")
+        return ("findajob set this one aside" if set_aside else "You passed", "")
     if stage == "not_selected":
         return ("They passed", "")
     if stage == "withdrawn":
@@ -176,6 +183,7 @@ def end_step(
     synthetic: bool,
     dupe: bool,
     reject_reason: str | None,
+    set_aside: bool = False,
 ) -> tuple[str, datetime | None, str] | None:
     """The closing step for a closed stage: (label, when, reason), else ``None``.
 
@@ -184,7 +192,7 @@ def end_step(
     """
     if current_stage not in _CLOSED_STAGES:
         return None
-    label, _tone = status_pill(current_stage, synthetic=synthetic, dupe=dupe)
+    label, _tone = status_pill(current_stage, synthetic=synthetic, dupe=dupe, set_aside=set_aside)
     when: datetime | None = None
     for change in history:
         if change.stage == current_stage:

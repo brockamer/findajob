@@ -57,6 +57,7 @@ def test_stages_match_the_jobs_table_check(tmp_path):
         {"dupe": True},
         {"has_briefing": True},
         {"drafting": True},
+        {"set_aside": True},
     ],
 )
 def test_pill_is_plain_for_every_stage(stage, kwargs):
@@ -87,6 +88,8 @@ def test_pill_is_plain_for_every_stage(stage, kwargs):
         ("offer", {}, ("Offer", "good")),
         ("rejected", {}, ("You passed", "")),
         ("rejected", {"dupe": True}, ("Already listed", "")),
+        ("rejected", {"set_aside": True}, ("findajob set this one aside", "")),
+        ("rejected", {"set_aside": True, "dupe": True}, ("Already listed", "")),
         ("not_selected", {}, ("They passed", "")),
         ("withdrawn", {}, ("Withdrew", "")),
         ("waitlisted", {}, ("Later", "warn")),
@@ -96,6 +99,29 @@ def test_pill_is_plain_for_every_stage(stage, kwargs):
 )
 def test_pill_exact_values(stage, kwargs, expected):
     assert js.status_pill(stage, **kwargs) == expected
+
+
+@pytest.mark.parametrize("stage", [s for s in js.STAGES if s != "rejected"])
+def test_set_aside_changes_only_the_rejected_pill(stage):
+    assert js.status_pill(stage, set_aside=True) == js.status_pill(stage)
+
+
+def test_end_step_names_a_job_findajob_set_aside():
+    label, _when, _reason = js.end_step(
+        [], "rejected", "2026-03-18 09:00:00", synthetic=False, dupe=False, reject_reason="", set_aside=True
+    )
+    assert label == "findajob set this one aside"
+    assert plain_copy_problems(label) == []
+
+
+def test_end_step_set_aside_is_off_by_default_and_a_duplicate_keeps_its_label():
+    args = ([], "rejected", "2026-03-18 09:00:00")
+    plain = js.end_step(*args, synthetic=False, dupe=False, reject_reason="")
+    assert plain is not None and plain[0] == "You passed"
+    dupe = js.end_step(*args, synthetic=False, dupe=True, reject_reason="", set_aside=True)
+    assert dupe is not None and dupe[0] == "Already listed"
+    open_stage = js.end_step([], "scored", None, synthetic=False, dupe=False, reject_reason="", set_aside=True)
+    assert open_stage is None
 
 
 # ── history from audit_log ─────────────────────────────────────────────────────

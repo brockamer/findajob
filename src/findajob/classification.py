@@ -40,8 +40,13 @@ _JD_WALL_SIGNALS: list[str] = [
 ]
 
 
+# A stored posting shorter than this counts as missing: the scorer works from the title
+# and company alone. The job page uses the same floor to say a posting is too short to judge.
+MIN_USABLE_JD_CHARS = 30
+
+
 def jd_is_usable(jd_text: str | None) -> bool:
-    if not jd_text or len(jd_text.strip()) < 30:
+    if not jd_text or len(jd_text.strip()) < MIN_USABLE_JD_CHARS:
         return False
     lower = jd_text.lower()
     return not any(s in lower for s in _JD_WALL_SIGNALS)

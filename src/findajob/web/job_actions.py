@@ -1,0 +1,382 @@
+"""What the job page offers to do, per state (#1401).
+
+Plain Python, no FastAPI and no templates. The job page route calls this module to
+turn a job's stage and a few facts about it into an :class:`ActionPanel`: the heading
+and line to show, the buttons (each one a plain form post to ``/jobs/{fp}/<route>``),
+the reason chips and the two sheets. The page templates draw the panel; the routes
+that receive the posts are in ``web/routes/jobs.py``.
+
+Stage codes never reach the user. Every label here is plain words.
+
+Button routes are the last path segment: ``Button("Research it", "research")`` posts
+to ``/jobs/{fp}/research``.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Literal
+
+from findajob.actions import POST_APPLICATION_STAGES
+from findajob.background_tasks import PREP_TASK_KINDS
+from findajob.classification import MIN_USABLE_JD_CHARS
+from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels
+from findajob.timeutil import parse_utc
+
+# ── words ──────────────────────────────────────────────────────────────────────
+
+PASS_LABEL = "Pass ▾"
+HIDE_LABEL = "Hide jobs like this…"
+DIFFERENT_JOB_LABEL = "This rejection was for a different job…"
+
+HEADING_CHECK = "Check this one"
+LINE_TOO_SHORT = "The posting was too short to judge."
+LINE_RESEARCH_STOPPED = "Research stopped before it finished."
+LINE_DRAFTS_STOPPED = "Your drafts stopped before they finished."
+
+CONFIRM_REDO = "findajob will delete these drafts and write new ones. Redo them?"
+CONFIRM_UNDO_PASS = "findajob will forget why you passed. Undo?"
+
+# Sheet ids the templates open. A button with ``sheet`` set opens the sheet instead of posting.
+SHEET_REDO = "redo-drafts"
+SHEET_UNDO_PASS = "undo-pass"
+SHEET_DIFFERENT_JOB = "different-job"
+SHEET_HIDE = "hide-like-this"
+
+TOAST_APPLIED = "Marked as applied"
+TOAST_SENT = "Marked as sent."
+
+# Words for a fixed ``?action_error=<code>`` the job page's routes send back. Only these
+# codes turn into text; any other value shows nothing and is never echoed. The free-mode
+# codes (``free_prep``, ``free_drafts``, ``free_interview``) carry a live sentence the
+# route reads through ``FREE_KINDS``; they are not in this table.
+NOTICES: dict[str, str] = {
+    "spend_ceiling": "Your monthly budget is used up.",
+    "queue_full": "findajob is already working on other jobs. Try again in a few minutes.",
+    "prep_running": "findajob is still working on this job. Try again when it finishes.",
+    "undo_expired": "It's too late to undo that here.",
+    "stale": "This job changed since the page loaded. Here's where it is now.",
+    "pick_job": "Choose the job this rejection was for.",
+    "missing_target": "Choose the job this rejection was for.",
+    "hide_empty": "Write what to hide first.",
+    "hide_pattern": "findajob couldn't read that pattern.",
+    "hide_failed": "findajob couldn't save that. Try again.",
+}
+
+# The words for a fixed ``?done=<code>`` that shows a message (``applied`` is the toast).
+DONE_NOTICES: dict[str, str] = {"hidden": "findajob will hide jobs like this from now on."}
+
+# The task kinds each free-mode refusal code speaks for (``materials._free_mode_notice``).
+FREE_KINDS: dict[str, tuple[str, ...]] = {
+    "free_prep": ("prep",),
+    "free_drafts": ("prep_phase_b",),
+    "free_interview": ("interview_prep",),
+}
+
+
+def notice(code: str) -> str:
+    """The sentence for a fixed error code, or ``""`` for anything else (never echoed)."""
+    return NOTICES.get(code, "")
+
+
+def done_notice(code: str) -> str:
+    """The sentence for a fixed ``done`` code, or ``""`` for anything else."""
+    return DONE_NOTICES.get(code, "")
+
+
+def applied_toast(synthetic: bool) -> str:
+    """The toast after "I applied" (or "I sent it" on an outreach job)."""
+    return TOAST_SENT if synthetic else TOAST_APPLIED
+
+
+# ── the posting ────────────────────────────────────────────────────────────────
+
+
+def is_short_posting(text: str | None) -> bool:
+    """True when the stored posting is too short to judge.
+
+    The floor is the scorer's own (``classification.MIN_USABLE_JD_CHARS``): under it the
+    scorer treats the posting as missing and works from the title and company alone.
+    Prep's 50-character floor says whether prep can run, which is another question.
+    The wall-page phrases ``jd_is_usable`` also checks are not about length, so they are
+    left out.
+    """
+    return len((text or "").strip()) < MIN_USABLE_JD_CHARS
+
+
+# ── the panel ──────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Button:
+    """One action. ``route`` is the last path segment of ``/jobs/{fp}/<route>``.
+
+    ``kind`` is the button style (``primary``, ``ghost``, ``danger`` or ``""``).
+    ``sheet`` is the id of the sheet to open instead of posting at once; ``confirm`` is the
+    sentence that sheet asks. The ``pass`` button opens the reason chips in
+    ``ActionPanel.pass_reasons`` instead of a sheet.
+    """
+
+    label: str
+    route: str
+    kind: str = ""
+    confirm: str | None = None
+    sheet: str | None = None
+
+
+@dataclass
+class ActionPanel:
+    """Everything the actions block of the page shows for one job.
+
+    ``heading`` and ``line`` are the words above the buttons. ``pass_reasons`` are the chips
+    behind the ``pass`` button. ``change_reasons`` are the chips that change the reason of a
+    closed job (post to ``change_route``), with ``current_reason`` the one in force, in its
+    current words. ``hide_like_this`` and ``different_job`` ask for those two sheets.
+    """
+
+    heading: str | None = None
+    line: str | None = None
+    buttons: list[Button] = field(default_factory=list)
+    pass_reasons: tuple[str, ...] = ()
+    change_reasons: tuple[str, ...] = ()
+    change_route: str = ""
+    current_reason: str = ""
+    hide_like_this: bool = False
+    different_job: bool = False
+
+    @property
+    def empty(self) -> bool:
+        return not (
+            self.heading
+            or self.line
+            or self.buttons
+            or self.change_reasons
+            or self.hide_like_this
+            or self.different_job
+        )
+
+
+def pass_reason_chips(reasons: Sequence[str]) -> tuple[str, ...]:
+    """The user's reasons in their order, with "Not relevant" (any case) first when present."""
+    listed = [r for r in reasons if r and r.strip()]
+    first = [r for r in listed if r.strip().lower() == "not relevant"]
+    return (*first, *(r for r in listed if r not in first))
+
+
+def display_reason(stored: str | None, reasons: Sequence[str]) -> str:
+    """A stored reason in its current words: an old label that has been renamed shows as the new one.
+
+    Only a label ``config_loader.legacy_reject_labels`` reports as active is mapped (the new
+    label is listed and the old one is not). The row is not rewritten.
+    """
+    text = (stored or "").strip()
+    if text in legacy_reject_labels(reasons):
+        return REJECT_REASON_ALIASES[text]
+    return text
+
+
+# Routes that start a prep run or move the job's folder. While prep runs they are not offered.
+_FOLDER_ROUTES = frozenset({"research", "write", "applied", "later", "pass", "redo-drafts", "bring-back-research"})
+
+_PRE_APPLICATION = frozenset({"scored", "briefing_ready", "materials_drafted", "manual_review", "waitlisted"})
+_APPLIED_GROUP = frozenset({"applied", "response_received", "interview", "offer"})
+
+
+def _applied_button(synthetic: bool, kind: str = "") -> Button:
+    return Button("I sent it" if synthetic else "I applied", "applied", kind)
+
+
+def build_panel(
+    *,
+    stage: str,
+    synthetic: bool,
+    dupe: bool,
+    has_briefing: bool,
+    interrupted: Literal["research", "drafts"] | None,
+    set_aside: bool,
+    prep_running: bool,
+    reasons: Sequence[str],
+    current_reason: str = "",
+    short_posting: bool = False,
+) -> ActionPanel:
+    """The actions for one job, from its stage and a few facts about it.
+
+    ``has_briefing`` is true for a ``scored`` job that kept its briefing. ``interrupted`` comes
+    from :func:`interrupted_prep`, ``set_aside`` from :func:`set_aside_by_findajob`, and
+    ``prep_running`` from ``actions.prep_is_running``. ``reasons`` is the user's reason list
+    (``config_loader.load_reject_reasons()[0]``); ``current_reason`` is the stored reason of
+    a closed job. ``short_posting`` is :func:`is_short_posting` of the stored posting.
+
+    A job findajob is working on gets no buttons that start work or move the folder. A job
+    before research (found but not yet looked at), a job being researched and a duplicate get
+    an empty panel.
+    """
+    chips = pass_reason_chips(reasons)
+
+    if dupe or stage in ("discovered", "enriched", "prep_in_progress"):
+        return ActionPanel()
+
+    panel = ActionPanel()
+    if stage in _PRE_APPLICATION:
+        panel.hide_like_this = True
+        if stage == "scored" and not has_briefing:
+            if interrupted == "research":
+                panel.line = LINE_RESEARCH_STOPPED
+            panel.buttons = [Button("Research it", "research", "primary"), Button("Later", "later")]
+        elif stage in ("scored", "briefing_ready"):
+            if interrupted == "drafts":
+                panel.line = LINE_DRAFTS_STOPPED
+                first = Button("Finish my drafts", "write", "primary")
+            else:
+                first = Button("Write my application", "write", "primary")
+            panel.buttons = [first, _applied_button(synthetic), Button("Later", "later")]
+        elif stage == "materials_drafted":
+            panel.buttons = [
+                _applied_button(synthetic, "primary"),
+                Button("Redo my drafts…", "redo-drafts", confirm=CONFIRM_REDO, sheet=SHEET_REDO),
+                Button("Later", "later"),
+            ]
+        elif stage == "manual_review":
+            panel.heading = HEADING_CHECK
+            if short_posting:
+                panel.line = LINE_TOO_SHORT
+            panel.buttons = [Button("Looks fine — keep it", "keep", "primary"), Button("Research it", "research")]
+        else:  # waitlisted
+            panel.buttons = [
+                Button("Bring back", "bring-back", "primary"),
+                Button("Bring back and research", "bring-back-research"),
+            ]
+        panel.buttons.append(Button(PASS_LABEL, "pass", "ghost"))
+        panel.pass_reasons = chips
+    elif stage in _APPLIED_GROUP:
+        panel.buttons = _applied_group_buttons(stage)
+    elif stage == "rejected":
+        if set_aside:
+            panel.buttons = [Button("Bring it back", "undo-pass", "primary")]
+        else:
+            panel.buttons = [Button("Undo pass", "undo-pass", confirm=CONFIRM_UNDO_PASS, sheet=SHEET_UNDO_PASS)]
+            panel.change_reasons = chips
+            panel.change_route = "pass-reason"
+            panel.current_reason = display_reason(current_reason, reasons)
+            panel.hide_like_this = True
+    elif stage == "not_selected":
+        panel.buttons = [Button("Undo — they didn't pass", "undo-they-passed")]
+        panel.change_reasons = chips
+        panel.change_route = "they-passed-reason"
+        panel.current_reason = display_reason(current_reason, reasons)
+        panel.different_job = True
+    elif stage == "withdrawn":
+        panel.buttons = [Button("Undo withdraw", "undo-withdrew"), Button("Keep as a backup", "keep-as-backup")]
+    elif stage == "withdrawn_fallback":
+        panel.buttons = [Button("Back in play", "back-in-play", "primary"), Button(PASS_LABEL, "pass", "ghost")]
+        panel.pass_reasons = chips
+
+    if prep_running:
+        panel.buttons = [b for b in panel.buttons if b.route not in _FOLDER_ROUTES]
+        panel.pass_reasons = ()
+        if interrupted:
+            panel.line = None
+    return panel
+
+
+def _applied_group_buttons(stage: str) -> list[Button]:
+    """Applied, Interviewing, Offer and a reply received: what the user can record next."""
+    interview = Button("Interview scheduled", "interview", "primary")
+    offer = Button("Got an offer", "offer")
+    passed = Button("They passed", "they-passed")
+    withdrew = Button("I withdrew", "withdrew")
+    backup = Button("I withdrew — keep as a backup", "withdrew-backup")
+    if stage == "offer":
+        return [interview, passed, withdrew, backup]
+    if stage == "interview":
+        return [interview, offer, passed, withdrew, backup, Button("Undo interview", "undo-interview")]
+    if stage == "response_received":  # the handler refuses "They passed" here
+        return [interview, offer, withdrew, backup]
+    assert stage in POST_APPLICATION_STAGES
+    return [interview, offer, passed, withdrew, backup]
+
+
+# ── interrupted prep ───────────────────────────────────────────────────────────
+
+# The task's finish time is read to the second, while the job's stage change is stamped to the
+# microsecond just before it, so a real failure can look a moment older than its own reset.
+_CLOCK_SLACK = timedelta(seconds=2)
+
+
+def interrupted_prep(
+    db: sqlite3.Connection, job_id: str, stage: str, has_briefing: bool
+) -> Literal["research", "drafts"] | None:
+    """Which prep run stopped early, from the newest prep task of the job, else ``None``.
+
+    Only a ``scored`` or ``briefing_ready`` job can read as interrupted, and only when the
+    newest ``prep`` or ``prep_phase_b`` task ``failed`` or was ``paused`` and is newer than
+    the job's last stage change (a job passed on and brought back since has moved on).
+    ``briefing_ready``, or ``scored`` with a kept briefing, gives ``"drafts"``; ``scored``
+    with none gives ``"research"``.
+
+    The times are compared as dates, never as text: the task table stores
+    ``YYYY-MM-DD HH:MM:SS`` and the job stores ISO ``T`` with an offset.
+    """
+    if stage not in ("scored", "briefing_ready"):
+        return None
+    marks = ",".join("?" for _ in PREP_TASK_KINDS)
+    task = db.execute(
+        f"SELECT status, started_at, finished_at FROM background_tasks WHERE job_id=? AND kind IN ({marks}) "
+        "ORDER BY id DESC LIMIT 1",
+        (job_id, *PREP_TASK_KINDS),
+    ).fetchone()
+    if task is None or task[0] not in ("failed", "paused"):
+        return None
+    job = db.execute("SELECT stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()
+    task_at = parse_utc(task[2]) or parse_utc(task[1])
+    changed_at = parse_utc(job[0]) if job is not None else None
+    if task_at is None:
+        return None
+    if changed_at is not None and task_at + _CLOCK_SLACK < changed_at:
+        return None
+    return "drafts" if stage == "briefing_ready" or has_briefing else "research"
+
+
+# ── set aside ──────────────────────────────────────────────────────────────────
+
+
+def set_aside_by_findajob(db: sqlite3.Connection, job_id: str, stage: str, dupe: bool) -> bool:
+    """True when triage closed this job itself, not the user.
+
+    ``changed_by`` cannot tell the two apart, so the rule is this: the newest stage change into
+    ``rejected`` came from ``discovered`` or ``enriched`` (triage writes those rows only from
+    those stages; a user passes from ``scored`` or later), and the job is not a duplicate.
+    """
+    if stage != "rejected" or dupe:
+        return False
+    row = db.execute(
+        "SELECT old_value FROM audit_log WHERE job_id=? AND field_changed='stage' AND new_value='rejected' "
+        "ORDER BY changed_at DESC, id DESC LIMIT 1",
+        (job_id,),
+    ).fetchone()
+    return row is not None and row[0] in ("discovered", "enriched")
+
+
+# ── Hide jobs like this ────────────────────────────────────────────────────────
+
+_PATTERN_SPLIT = re.compile(r"(?<!\\)\\s\+")
+
+
+def hide_phrase(title: str) -> str:
+    """The words the drafted title rule matches, joined by spaces ("" when it drafts nothing).
+
+    The Hide sheet quotes these, not the whole title, because they are what the rule hides.
+    """
+    from findajob.web.routes.exclusion_rule import _draft_title_pattern  # deferred: pulls in FastAPI
+
+    pattern = _draft_title_pattern(title or "")
+    if pattern.startswith(r"\b"):
+        pattern = pattern[2:]
+    if pattern.endswith(r"\b"):
+        pattern = pattern[:-2]
+    words = (re.sub(r"\\(.)", r"\1", part) for part in _PATTERN_SPLIT.split(pattern))
+    return " ".join(w for w in words if w)
