@@ -177,14 +177,15 @@ def _marked_text(folder: Path | None, base_root: Path) -> list[dict[str, Any]]:
 def _earlier_notes(db: sqlite3.Connection, job_id: str, current: str) -> list[tuple[str, str]]:
     """(day, text) of the saved versions of the notes, newest first.
 
-    The newest saved version is the current text, so it is not listed again.
+    The newest saved versions are the current text (one per save with no
+    change), so none of them is listed again.
     """
     rows = db.execute(
         "SELECT notes, updated_at FROM notes_history WHERE job_id=? ORDER BY updated_at DESC, id DESC",
         (job_id,),
     ).fetchall()
     versions = [(r["notes"] or "", r["updated_at"]) for r in rows]
-    if versions and versions[0][0].strip() == current.strip():
+    while versions and versions[0][0].strip() == current.strip():
         versions = versions[1:]
     kept: list[tuple[str, str]] = []
     for text, at in versions:

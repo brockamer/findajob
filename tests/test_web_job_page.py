@@ -279,6 +279,16 @@ def test_earlier_versions_drop_consecutive_identical_texts(base: Path) -> None:
     assert "Mar 12 Same thought." in text and "Mar 11 Same thought." not in text
 
 
+def test_repeated_saves_of_the_current_text_are_not_earlier_versions(base: Path) -> None:
+    job_id = seed_job(base, user_notes="Current text.")
+    add_note_version(base, job_id, "Old thought.", "2026-03-11 10:00:00")
+    add_note_version(base, job_id, "Current text.", "2026-03-12 10:00:00")
+    add_note_version(base, job_id, "Current text.", "2026-03-13 10:00:00")
+    text = visible_text(_page(base))
+    assert text.count("Current text.") == 1
+    assert "Mar 11 Old thought." in text
+
+
 def test_no_notes(base: Path) -> None:
     seed_job(base)
     html = _page(base)
