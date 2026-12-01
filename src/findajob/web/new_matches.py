@@ -106,12 +106,26 @@ def _item(row: tuple[object, ...], group: Literal["match", "check"]) -> QueueIte
     )
 
 
+def kept_briefing_fingerprints(db: sqlite3.Connection) -> frozenset[str]:
+    """The fingerprints of ``scored`` jobs that keep a briefing (#1403, D3).
+
+    A job keeps one when ``prep_folder_path`` is set and ``find_briefing`` finds a file in it:
+    the predicate ``actions.resurface_briefing`` uses. The set holds only scored rows that once
+    had a prep folder, and costs one disk check per such row. The new-match queue and the All
+    jobs chips (``web/all_jobs.py``) both read it, so they cannot disagree.
+    """
+    rows = db.execute(
+        "SELECT fingerprint, prep_folder_path FROM jobs WHERE stage = 'scored' AND COALESCE(prep_folder_path, '') <> ''"
+    ).fetchall()
+    return frozenset(str(r[0]) for r in rows if find_briefing(r[1]) is not None)
+
+
 def load_queue(db: sqlite3.Connection) -> list[QueueItem]:
     """The new matches, best first, then the jobs flagged for a check."""
+    kept = kept_briefing_fingerprints(db)
     items: list[QueueItem] = []
     for row in db.execute(_MATCH_SQL, (DASHBOARD_SCORE_MIN,)).fetchall():
-        folder = row[7]
-        if folder and find_briefing(folder) is not None:
+        if row[0] in kept:
             continue  # a kept briefing: not a new match
         items.append(_item(tuple(row), "match"))
     items.extend(_item(tuple(row), "check") for row in db.execute(_CHECK_SQL).fetchall())
