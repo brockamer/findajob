@@ -1512,7 +1512,11 @@ def undo_apply_open(db: sqlite3.Connection, job_id: str) -> bool:
 # function takes ``(db, fingerprint, ...)``, reads the row columns it needs,
 # runs its gates in a fixed order, does the transition and returns an
 # ``ActionResult``. Each route set turns the result into its own response. A
-# refusal comes before any write, and none of these functions imports FastAPI.
+# refusal comes before any write, with one deliberate exception: on its default
+# path ``request_continue_prep`` resurfaces a kept briefing (``scored`` ->
+# ``briefing_ready``, no spend, #1222) before the spend and claim checks, so a
+# refusal after that leaves the job at ``briefing_ready``. None of these
+# functions imports FastAPI.
 #
 # The spend-ceiling and free-mode gates are imported inside the helpers so that
 # ``findajob.spend_ceiling`` and ``findajob.llm.free_mode`` are read at call

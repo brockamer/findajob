@@ -407,7 +407,7 @@ Each task is one implementer's unit. Every task runs test first, then code, then
   - the docs listed under Documentation Impact.
 - **Steps:**
   - [ ] Each variant passes `assert_plain`. The visible text contains no "Low Fit", no stage code, and no "regex", "pattern" or "prefilter" outside `<details>` Advanced. Advanced may show the pattern, but its label must not say "regex".
-  - [ ] Write the docs.
+  - [ ] Write the docs. Also update the stale location references from the Task 1 review: `docs/architecture/find-prep-learn.md:37` (`_claim_prep_slot` now lives in `findajob.actions` as `claim_prep_slot`), and the comments at `src/findajob/background_tasks.py:192` and `src/findajob/interview/orchestrator.py:120`.
 - **Verification:** `uv run pytest tests/test_web_job_page_copy.py -q -rf`; `git diff --stat` touches only the test and the docs.
 - **Commit:** `docs: job page actions, shared gate functions and the reason rename (#1401)`
 
