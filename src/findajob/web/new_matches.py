@@ -60,8 +60,8 @@ DASHBOARD_BASE_WHERE = (
 
 REVIEW_BASE_WHERE = "stage = 'manual_review'"
 
-# A duplicate (``dupe_of`` set) is the same posting found twice. It is in neither queue group and in
-# no All jobs chip.
+# A duplicate (``dupe_of`` set) is the same posting found twice. It is not in the match group, and
+# it is in no All jobs chip. The check group still deals a duplicate card.
 NOT_DUPLICATE_SQL = "(jobs.dupe_of IS NULL OR jobs.dupe_of = '')"
 
 # The match group's membership, with one bound parameter: the score floor. ``load_queue`` and the
