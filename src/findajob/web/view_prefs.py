@@ -1,6 +1,6 @@
 """Per-tab persistence of filter / sort / cols state.
 
-Keyed by tab in the view_prefs SQLite table (migration 0005). The
+Keyed by tab in the view_prefs SQLite table (migration 0005; 0020 adds ``jobs``). The
 persisted query string is reconstructed from ParsedFilters after parsing
 — never copied verbatim from request.url.query — so unrelated URL
 params (e.g. ?density=, ?dismiss_active_sources_banner=) cannot leak
@@ -22,8 +22,11 @@ from urllib.parse import parse_qsl, urlencode
 from findajob.web.filters.registry import STORAGE_TAB_COLUMNS
 from findajob.web.filters.url import ParsedFilters
 
+# The board's eight tabs plus ``jobs``, the All jobs list's row choices (#1403,
+# migration 0020). ``jobs`` is not a board tab: it has no entry in
+# STORAGE_TAB_COLUMNS or in the board's URL-tab map, so no board route reaches it.
 ALLOWED_TABS: frozenset[str] = frozenset(
-    {"dashboard", "applied", "review", "waitlist", "fallback", "rejected", "not_selected", "archive"}
+    {"dashboard", "applied", "review", "waitlist", "fallback", "rejected", "not_selected", "archive", "jobs"}
 )
 
 
@@ -91,14 +94,15 @@ def load(conn: sqlite3.Connection, tab: str) -> str | None:
 
     A row saved before #1220 (``cols_ordered=0``, migration 0013) holds its
     ``cols`` in the old registry order by accident. Its ``cols`` are put in
-    the current registry order once, here, and the row is marked.
+    the current registry order once, here, and the row is marked. A tab with no
+    column registry (``jobs``) is returned as saved.
     """
     _ensure_tab(tab)
     row = conn.execute("SELECT query_string, cols_ordered FROM view_prefs WHERE tab=?", (tab,)).fetchone()
     if row is None:
         return None
     query_string, cols_ordered = row[0], row[1]
-    if not cols_ordered:
+    if not cols_ordered and tab in STORAGE_TAB_COLUMNS:
         query_string = _registry_ordered_cols(tab, query_string)
         conn.execute(
             "UPDATE view_prefs SET query_string=?, cols_ordered=1 WHERE tab=?",
