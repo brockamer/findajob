@@ -654,9 +654,10 @@ def hide_like_this(
         raise HTTPException(status_code=404, detail="job not found")
     if choice not in ("title", "describe"):
         return _back(fingerprint, error="hide_failed")
-    # The sentence is one line of prose: runs of whitespace and line breaks become one space, so it
-    # cannot start a "## " heading in profile.md. A pattern keeps its inner text; the writer refuses
-    # a line break in it.
+    # The sentence is one line of prose: runs of whitespace and line breaks become one space, so a
+    # line break inside it cannot start a new line in profile.md. (A sentence that itself begins
+    # with "## " is written as typed, as on the board.) A pattern keeps its inner text; the writer
+    # refuses a line break in it.
     value = pattern.strip() if choice == "title" else " ".join(sentence.split())
     if not value:
         return _back(fingerprint, error="hide_empty")

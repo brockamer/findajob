@@ -28,7 +28,7 @@ from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.job_actions import SENT_KEPT
-from findajob.web.launch_refusal import free_mode_refusal
+from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, free_mode_refusal
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -95,6 +95,8 @@ def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
 
 # prep and regenerate refuse a job at or after applied (#1401); the detail is
 # theirs alone, so the other routes keep their own 409 text.
+# Both 409s below are approved user copy, so they carry TOAST_DETAIL_HEADER and the
+# board toast shows the sentence instead of the generic failure text.
 _APPLIED_ONWARD_DETAIL = "Not available after the job is marked applied"
 
 
@@ -267,7 +269,7 @@ def prep(
     if error is not None:
         raise error
     if result.outcome == "wrong_stage":
-        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL)
+        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (in flight or prepped) or lost_race: the current row.
@@ -290,9 +292,9 @@ def regenerate(
     if error is not None:
         raise error
     if result.outcome == "wrong_stage":
-        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL)
+        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "sent_kept":
-        raise HTTPException(status_code=409, detail=SENT_KEPT)
+        raise HTTPException(status_code=409, detail=SENT_KEPT, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (a live run), or lost_race (a concurrent claim): the current row.

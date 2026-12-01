@@ -168,6 +168,8 @@ def test_the_board_answers_409_and_keeps_the_sent_materials(
     folder = _sent_job(base, "applied")
     r = client.post(f"/board/jobs/fp/{route}", headers={"HX-Request": "true"})
     assert r.status_code == 409
+    # Approved copy: the board toast shows it only with this header (static/htmx_errors.js).
+    assert r.headers.get("X-Findajob-Toast-Detail") == "1"
     # Approved copy (foreman, 2026-12-01): pinned word for word.
     assert r.json()["detail"] == "Not available after the job is marked applied"
     assert_plain(r.json()["detail"])
@@ -416,6 +418,8 @@ def test_the_board_redo_answers_409_with_the_approved_sentence(
     before, popen_before = _state(base, folder), len(popen_calls)
     r = client.post("/board/jobs/fp/regenerate", headers={"HX-Request": "true"})
     assert r.status_code == 409
+    # Approved copy: the board toast shows it only with this header (static/htmx_errors.js).
+    assert r.headers.get("X-Findajob-Toast-Detail") == "1"
     # Approved copy (foreman, 2026-12-01): pinned word for word.
     assert r.json()["detail"] == SENT_KEPT
     assert_plain(r.json()["detail"])
@@ -474,3 +478,17 @@ def test_a_job_with_no_snapshots_still_regenerates(base: Path, popen_calls: list
     assert _row(base)["prep_folder_path"] is None
     assert len(popen_calls) == 1
     assert _count(base, "background_tasks") == 1
+
+
+def test_undo_prep_claim_leaves_a_job_that_is_no_longer_in_prep(base: Path) -> None:
+    """The hand-back is guarded: it only restores a job still at prep_in_progress."""
+    seed_job(base, stage="interview")
+    conn = _conn(base)
+    try:
+        job = conn.execute("SELECT * FROM jobs WHERE fingerprint='fp'").fetchone()
+        audit_before = _count(base, "audit_log")
+        actions._undo_prep_claim(conn, job, "materials_drafted")
+    finally:
+        conn.close()
+    assert _row(base)["stage"] == "interview"
+    assert _count(base, "audit_log") == audit_before

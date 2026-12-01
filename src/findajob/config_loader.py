@@ -1198,7 +1198,8 @@ def append_profile_excluded_category(entry: str) -> None:
     import os
     import tempfile
 
-    # One entry is one line: a line break could start a "## " heading and split the section.
+    # One entry is one line: a line break inside it could start a "## " heading and split the
+    # section. An entry that itself begins with "## " is written as typed.
     cleaned = " ".join(entry.split())
     if not cleaned:
         raise ConfigError("profile excluded_categories: entry must be non-empty")

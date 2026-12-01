@@ -1663,7 +1663,8 @@ def request_prep(
     (``wrong_stage``, :data:`APPLIED_ONWARD_STAGES`) -> a kept briefing (#1222: resurface it to
     ``briefing_ready``, flag it, no spend, no launch; ``done`` with
     ``stage='briefing_ready'``) -> spend ceiling -> free mode (``prep``) -> the atomic
-    claim (``queue_full`` or ``lost_race``) -> flag, log, launch ``--phase=a``.
+    claim (``queue_full``, ``lost_race``, or ``wrong_stage`` when a concurrent apply
+    won) -> flag, log, launch ``--phase=a``.
     """
     job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
     if job is None:
