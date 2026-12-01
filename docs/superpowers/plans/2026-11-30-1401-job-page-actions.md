@@ -481,3 +481,29 @@ Each task is one implementer's unit. Every task runs test first, then code, then
 12. **Stale interrupted state.** A job whose last prep failed long ago, and which has since been passed on and brought back, still shows "Research stopped before it finished." Accept, or require the failed task to be newer than the newest stage change?
 13. **New strings.** The table under "New strings" needs sign-off before Task 7.
 
+
+## Rulings on the open questions (2026-11-30)
+
+These override anything above that disagrees.
+
+- **Rename (Task 4):** apply the alias when the files are read, and in `cleanup_reject_reasons.py`. No row is rewritten, there is no migration, and user files are untouched.
+- **Q1:** accepted. The materials-page Redo gains the budget check, with the reused line "Your monthly budget is used up."
+- **Q2:** each board route keeps its **current** gate order inside its shared function. Nothing changes on the old pages. The "Gate order" table above is void except for the materials Redo row (Q1). A shared function that serves routes with different orders takes the order from its caller (for example a keyword argument), or the route keeps its earlier checks before the call. Pick the simpler one per function and state it in the docstring.
+- **Q3:** no stage preconditions here. That work belongs with #1413.
+- **Q4:** keep the narrow meaning (rows triage closed by itself). Rows at `discovered` or `enriched` get **no buttons**, so a user pass cannot start from those stages, and the set-aside signal stays unambiguous.
+- **Q5:** ship "Hide jobs like this…" as #653 does now, with no preview. The PR body says the rule affects new finds only. The preview idea goes in as a comment on the epic, not as scope here.
+- **Q6:** quote the matched words, not the full title.
+- **Q7:** notes editing and "Re-run interview prep" are out of scope. A comment on the epic records them.
+- **Q8:** synthetic jobs: **I sent it**, with the toast "Marked as sent."
+- **Q9:** add every board action the spec left out, with copy that is already approved:
+  - at Briefing ready: I applied, Later;
+  - at Drafts ready: Pass ▾, Later;
+  - at Check this one: Research it, Pass ▾;
+  - at Later and at Backup: Pass ▾;
+  - Offer shows the post-application set.
+  
+  `response_received` reads like Applied, minus They passed (the handler refuses it there). Duplicates get no buttons.
+- **Q10:** "The posting was too short to judge." shows only when the stored posting really is short. Otherwise only the heading shows.
+- **Q11:** a stored "Low Fit Score" shows as "Not a good fit" on the new page only. The row is not rewritten.
+- **Q12:** the interrupted-prep line shows only when the failed or paused task is newer than the job's last stage change (`stage_updated`).
+- **Q13:** every string in the "New strings" table is approved as written.
