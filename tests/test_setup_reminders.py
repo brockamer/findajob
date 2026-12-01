@@ -55,11 +55,30 @@ def test_timezone_reminder_none_when_pick_matches_or_is_absent(tmp_path: Path, m
     assert setup_reminders.timezone_reminder({}, tmp_path) is None  # pick matches the active zone
 
 
-def test_sources_reminder_shows_when_no_file_and_no_cookie(active_path: Path) -> None:
+def _stub_adapter(adapter_name: str, configured: bool) -> type:
+    class _Stub:
+        name = adapter_name
+
+        def is_configured(self) -> bool:
+            return configured
+
+    return _Stub
+
+
+def test_sources_reminder_shows_when_no_file_and_no_cookie(active_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        registry,
+        "REGISTERED_ADAPTERS",
+        [
+            _stub_adapter("stub-default-ready", True),
+            _stub_adapter("stub-default-unready", False),
+            _stub_adapter("stub-ready-not-default", True),
+        ],
+    )
+    monkeypatch.setattr(registry, "_DEFAULT_ACTIVE_SOURCES", ["stub-default-ready", "stub-default-unready"])
     assert not active_path.exists()
-    show, count = setup_reminders.sources_reminder({})
-    assert show is True
-    assert isinstance(count, int) and count >= 0
+    # Only an adapter in the default set that is also configured counts: one of the three.
+    assert setup_reminders.sources_reminder({}) == (True, 1)
 
 
 def test_sources_reminder_off_with_the_file_or_the_cookie(active_path: Path) -> None:
