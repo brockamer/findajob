@@ -954,6 +954,17 @@ def test_each_hide_choice_is_its_own_form_so_a_typed_sentence_is_not_dropped(cli
     assert "Hide titles like" in title_form and "Describe what to avoid" in describe_form
 
 
+def test_the_describe_box_has_a_visible_label(client: TestClient, base: Path) -> None:
+    """The sentence box is labelled by visible text above it, not only for screen readers."""
+    seed_job(base, stage="scored", title="Senior Operations Coordinator")
+    sheet = _hide_sheet(_page(client))
+    label = re.search(r'<label for="hide-sentence"([^>]*)>([^<]*)</label>', sheet)
+    assert label is not None and label.group(2) == "Describe what to avoid"
+    assert "sr-only" not in label.group(1) and "visually-hidden" not in label.group(1)
+    assert sheet.index('<label for="hide-sentence"') < sheet.index('id="hide-sentence"')
+    assert re.search(r'<textarea id="hide-sentence" name="sentence"', sheet)
+
+
 def test_the_hide_sheet_skips_the_title_choice_when_no_words_are_left(client: TestClient, base: Path) -> None:
     seed_job(base, stage="scored", title="Senior")
     html = _page(client)

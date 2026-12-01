@@ -35,7 +35,8 @@
 </form>
 {% endif %}
 <form method="post" action="{{ base }}/hide-like-this">
-  <p><textarea name="sentence" rows="3" aria-labelledby="hide-describe"></textarea></p>
+  <p class="label"><label for="hide-sentence">Describe what to avoid</label></p>
+  <p><textarea id="hide-sentence" name="sentence" rows="3"></textarea></p>
   <p><button id="hide-describe" class="btn" type="submit" name="choice" value="describe">Describe what to avoid</button></p>
 </form>
 {% endcall %}
