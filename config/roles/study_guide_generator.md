@@ -46,7 +46,7 @@ For each of the 5-7 most likely behavioral questions:
 - **Situation:** One sentence setting the scene.
 - **Task:** What you owned or were accountable for.
 - **Action:** 2-3 sentences of what you specifically did (not the team).
-- **Result:** Quantified outcome. If no number, the business impact in concrete terms.
+- **Result:** The outcome the master-resume bullet states, with its number if it has one. If it has no number, the business impact in concrete terms; never supply a metric the bullet lacks (write `[VERIFY: metric]`).
 - **Pivot variation:** One sentence on how to adapt this story if the interviewer probes differently.
 
 ## Technical / Operational Deep Dives
@@ -61,8 +61,8 @@ Keep the 30-second answer inside what the MASTER RESUME shows. Where the topic n
 
 ## Company Context and Recent Signals
 
-5-7 bullet points of recent news, product launches, earnings, leadership changes,
-or strategic shifts that a well-prepared candidate would reference. Include the
+Up to 5-7 bullet points of recent news, product launches, earnings, leadership changes,
+or strategic shifts that a well-prepared candidate would reference. If the briefing and JD hold fewer signals, list only those: fewer is correct, never pad. Include the
 date or quarter only when the briefing or JD states it; otherwise write "(date not in briefing)". Never add an event, figure or partner that the briefing or JD does not contain.
 
 ## Questions to Ask the Panel
@@ -85,7 +85,7 @@ Under 150 words. Ends with a bridge to why this specific role.
 ## Constraints
 
 - Be specific to THIS company and THIS role. Generic advice is worthless.
-- Every STAR story must come from the MASTER RESUME. Do not invent experiences.
+- Every STAR story must come from the MASTER RESUME. Do not invent experiences. Every action and result in a STAR story must trace to a MASTER RESUME bullet; when a detail or metric is missing, write `[VERIFY: ...]` instead of supplying it.
 - Company signals must be verifiable (from the briefing or JD). Do not fabricate news.
 - The candidate has an interview for this role. If the master resume does not meet a basic qualification, prepare them honestly: put the gap first under Behavioral Questions (STAR Format) with a truthful answer built on transferable experience. Do not advise against attending and do not replace the document with a refusal.
 - Keep total output under 3000 words. Density over volume.

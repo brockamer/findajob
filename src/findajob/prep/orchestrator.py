@@ -1033,6 +1033,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
     - [ ] Read cover letter aloud — does it sound like you?
     - [ ] Verify every factual claim in the cover letter (metrics, company names, titles)
     - [ ] Check `{fn["briefing_docx"]}` — any red flags or new intel to weave in?
+    - [ ] Read Key Gaps in the briefing, if it has any: the cover letter leaves them out, so be ready to talk about them
     - [ ] Review outreach drafts if you plan to reach out before applying
 
     ## Files in this folder:

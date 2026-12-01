@@ -905,6 +905,16 @@ def test_clean_resume_logs_no_marked_content_event(
     assert "Fix before sending" not in _checklist_text(isolated_base)
 
 
+def test_checklist_points_to_key_gaps_for_requirements_the_letter_leaves_out(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    _run_both_phases_recording(isolated_base, monkeypatch, master=MARKED_MASTER)
+
+    checklist = _checklist_text(isolated_base)
+    assert "Read Key Gaps in the briefing, if it has any: the cover letter leaves them out" in checklist
+    assert "fill any [MISSING: ...] placeholders" in checklist
+
+
 def _resume_text(base: Path) -> str:
     folder = Path(_read_job(str(base / "data" / "pipeline.db"))["prep_folder_path"])
     return next(p for p in folder.glob("* Resume - *.md") if " Resume Changes - " not in p.name).read_text()

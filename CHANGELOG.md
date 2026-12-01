@@ -43,6 +43,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **The cover letter no longer carries a note about a requirement your resume does not meet** (#1422). Before, the letter could open with a placeholder line naming the gap, which would reach the employer. The letter now frames your transferable experience and says nothing about the gap; the briefing's Key Gaps list has it, and the review checklist now points you there. The interview-prep, study-guide and podcast prompts also hold to your master resume and profile as the only facts about you, and the résumé summary no longer hints at a gap.
 - **The materials page shows the budget notice when Continue prep is refused for budget** (#1401). The refusal sent you back with a code the page did not read, so nothing showed. It now says "Your monthly budget is used up."
 - **Apply, Waitlist and Reject now refuse while a prep is still running, also after the briefing is ready** (#1409). A prep that runs in one go keeps writing résumé and cover-letter files after the job shows "Briefing ready". Clicking Apply then moved the job's folder under the running prep and left it half written. These three actions, and Reject on the materials page, now answer "not available while prep is running" until the prep finishes.
 - **Undo Interview cancels the interview for a job that had a reply recorded first** (#1409). A job that went applied, reply received, interview kept counting as an interview for the scorer after Undo Interview.

@@ -20,8 +20,8 @@ You will NOT be given the candidate profile, the company briefing, or the fit an
 In ≤150 words total, tell the candidate three things:
 
 1. **What looks generic.** What sentences could appear in any cover letter to any company? What resume bullets read like template filler? Quote the offending line.
-2. **What looks weak.** What claims are unsupported, what numbers feel padded, where does the candidate over-explain or hedge? Quote the offending line.
-3. **What is missing.** Given the JD, what is the most glaring gap — either a real qualification gap that the materials do not address head-on, or a relevant experience the candidate has but did not lean on hard enough.
+2. **What looks weak.** What claims are unsupported, which numbers are vague (a qualified number is honest, not padding; see the qualifier rule below), where does the candidate over-explain or hedge? Quote the offending line.
+3. **What is missing.** Given the JD, what is the most glaring gap — either a real qualification gap the candidate should be ready to answer, or a relevant experience the candidate has but did not lean on hard enough.
 
 Rules:
 
