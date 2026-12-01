@@ -67,8 +67,9 @@ NOT_DUPLICATE_SQL = "(jobs.dupe_of IS NULL OR jobs.dupe_of = '')"
 # The match group's membership, with one bound parameter: the score floor. ``load_queue`` and the
 # All jobs "New" chip (``web/all_jobs.py``) both use it, so they cannot disagree. The kept-briefing
 # exclusion is the one part applied outside SQL (``kept_briefing_fingerprints``).
-# The cheap tests come first: SQLite evaluates the terms in the order written, and the sibling
-# rule inside ``DASHBOARD_BASE_WHERE`` scans the applied and turned-down jobs for every row it sees.
+# The cheap tests come first. The order matters in the All jobs chip counts, where this sits in a
+# ``CASE WHEN`` that SQLite evaluates left to right: the sibling rule inside ``DASHBOARD_BASE_WHERE``
+# scans the applied and turned-down jobs for every row it reaches, so it must come after the score.
 MATCH_WHERE = (
     f"jobs.stage = 'scored' AND jobs.relevance_score >= ? AND {NOT_DUPLICATE_SQL} "
     f"AND ({DASHBOARD_BASE_WHERE}) AND NOT {running_prep_sql('jobs.id')}"

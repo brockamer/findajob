@@ -46,9 +46,9 @@
   {% endif %}
 
   {% if rows %}
-  <div class="jlist" role="list">
+  <ul class="jlist">
     {% include "all_jobs/_rows.html" %}
-  </div>
+  </ul>
   {% else %}
   {% if active %}
   <p class="jempty">No jobs match. <a href="{{ clear_all_url }}">Clear filters</a></p>

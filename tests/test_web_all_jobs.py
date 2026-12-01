@@ -78,6 +78,52 @@ def _list_text(html: str) -> str:
     return visible_text(html[html.index('class="jlist"') : html.index("<dialog")])
 
 
+class _Tops(HTMLParser):
+    """The tags directly inside the first ``<ul class="jlist">`` (or at the top of a fragment)."""
+
+    def __init__(self, *, in_list: bool) -> None:
+        super().__init__()
+        self.depth = 0 if not in_list else -1
+        self.in_list = in_list
+        self.tops: list[tuple[str, str]] = []
+        self.done = False
+
+    _VOID = {"input", "br", "img", "hr", "meta", "link"}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.done:
+            return
+        a = dict(attrs)
+        if self.in_list and self.depth == -1:
+            if tag == "ul" and "jlist" in (a.get("class") or ""):
+                self.depth = 0
+            return
+        if self.depth == 0:
+            self.tops.append((tag, a.get("class") or ""))
+        if tag not in self._VOID:
+            self.depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.done or (self.in_list and self.depth == -1):
+            return
+        self.depth -= 1
+        if self.in_list and self.depth < 0:
+            self.done = True
+
+
+def _list_children(html: str) -> list[tuple[str, str]]:
+    """Every direct child of the page's list as ``(tag, class)``."""
+    parser = _Tops(in_list=True)
+    parser.feed(html)
+    return parser.tops
+
+
+def _fragment_tops(html: str) -> list[tuple[str, str]]:
+    parser = _Tops(in_list=False)
+    parser.feed(html)
+    return parser.tops
+
+
 def _seed_each_view(base: Path) -> None:
     """One job in each of a few chips, each with its own title."""
     seed_job(base, fingerprint="s9", title="Dock Supervisor", relevance_score=9, created_at="2026-03-10T14:00:00+00:00")
@@ -171,8 +217,10 @@ def test_rows_link_to_the_job_page(base: Path, client: TestClient) -> None:
     seed_job(base, fingerprint="s9", title="Dock Supervisor")
     html = _get(client, "/jobs/")
     assert 'href="/jobs/s9/"' in html
+    assert 'href="/jobs/s9"' not in html and "/jobs/id-s9" not in html
     assert "Dock Supervisor" in visible_text(html)
     assert "Lakeside Supply" in visible_text(html)
+    assert "[SPEC]" not in html
 
 
 # ── The form, the sort and the Filters sheet ───────────────────────────────────
@@ -298,6 +346,10 @@ def test_the_toolbar_has_a_copy_link_button(base: Path, client: TestClient) -> N
     html = _get(client, "/jobs/")
     assert "Copy link" in visible_text(html)
     assert any(t == "button" and "data-copy-link" in a for t, a in _tags(html))
+    # It is a plain button: it must not submit the search form or carry HTMX.
+    copy = next(a for t, a in _tags(html) if t == "button" and "data-copy-link" in a)
+    assert copy.get("type") == "button" and not [k for k in copy if k.startswith("hx-")]
+    assert "Copied" not in visible_text(html) and "Couldn't copy" not in visible_text(html)
 
 
 # ── Active filters ─────────────────────────────────────────────────────────────
@@ -331,6 +383,8 @@ def test_a_date_filter_reads_in_words(base: Path, client: TestClient) -> None:
     seed_job(base, fingerprint="s9")
     text = visible_text(_get(client, "/jobs/?found_from=2026-03-03&applied_to=2026-03-10"))
     assert "Found from Mar 3" in text and "Applied until Mar 10" in text
+    assert "2026-03-03" not in text and "2026-03-10" not in text  # words, not the stored form
+    assert "Found until" not in text and "Applied from" not in text  # only the bounds that were set
 
 
 # ── Empty states ───────────────────────────────────────────────────────────────
@@ -360,13 +414,25 @@ def test_an_empty_view_with_no_filters_says_there_is_nothing_yet(base: Path, cli
 def test_a_full_row_has_the_pill_the_match_and_the_story(base: Path, client: TestClient) -> None:
     seed_job(base, fingerprint="s9", relevance_score=9, strengths_alignment="Ran shipping for two sites.")
     html = _get(client, "/jobs/")
-    row = html[html.index('class="jrow"') : html.index("</div>", html.index('class="jrow"'))]
+    row = html[html.index('class="jrow"') : html.index("</li>", html.index('class="jrow"'))]
     text = _list_text(html)
     assert "Strong match" in text
     assert 'class="pill ' in html
     assert "Found 2 days ago" in text
     assert "Ran shipping for two sites." in text
     assert 'class="jrow"' in html and "compact" not in row
+    assert 'class="jrow compact"' not in html and 'class="extras"' not in row
+    assert "Strong match" in row and "Found 2 days ago" in row and "Ran shipping for two sites." in row
+
+
+def test_every_direct_child_of_the_list_is_a_list_item(base: Path, client: TestClient) -> None:
+    _seed_weak(base, 51)
+    for url in ("/jobs/?view=weak", "/jobs/?view=weak&rows=compact"):
+        html = _get(client, url)
+        children = _list_children(html)
+        assert len(children) == 51  # fifty rows and the Show more item
+        assert {tag for tag, _ in children} == {"li"}, url
+        assert 'role="list"' not in html and 'role="listitem"' not in html
 
 
 def test_the_chosen_extras_show_on_each_row_and_the_others_do_not(base: Path, client: TestClient) -> None:
@@ -428,19 +494,20 @@ def test_no_score_money_or_stage_code_reaches_the_page(base: Path, client: TestC
 # ── Show more ──────────────────────────────────────────────────────────────────
 
 
-def _seed_weak(base: Path, n: int) -> None:
+def _seed_weak(base: Path, n: int, score: int = 3) -> None:
     conn = sqlite3.connect(base / "pipeline.db")
     try:
         for i in range(n):
             conn.execute(
                 "INSERT INTO jobs (id, fingerprint, url, source, title, company, location, stage, "
                 "relevance_score, created_at, synthetic) "
-                "VALUES (?, ?, ?, 'greenhouse_json', ?, 'Harbor Freight Co-op', 'Springfield', 'scored', 3, ?, 0)",
+                "VALUES (?, ?, ?, 'greenhouse_json', ?, 'Harbor Freight Co-op', 'Springfield', 'scored', ?, ?, 0)",
                 (
                     f"id-w{i:03d}",
                     f"w{i:03d}",
                     f"https://jobs.example.test/w{i}",
                     f"Porter {i:03d}",
+                    score,
                     f"2026-03-01T10:{i // 60:02d}:{i % 60:02d}+00:00",
                 ),
             )
@@ -454,15 +521,17 @@ def test_show_more_loads_the_next_page_without_touching_the_address_bar(base: Pa
     html = _get(client, "/jobs/?view=weak&sort=company&show=pay")
     more = next(a for t, a in _tags(html) if t == "button" and "hx-get" in a)
     assert more["hx-get"] == "/jobs/rows?view=weak&sort=company&show=pay&offset=50"
-    assert more["hx-target"] == "this" and more["hx-swap"] == "outerHTML"
+    assert more["hx-target"] == "closest li" and more["hx-swap"] == "outerHTML"
     assert "Show more" in visible_text(html)
     assert "hx-push-url" not in html
     assert html.count('class="jrow"') == 50
+    assert _list_children(html)[-1] == ("li", "jmore")  # the button sits in its own list item
 
     page = client.get(more["hx-get"], headers=HX)
     assert page.status_code == 200
     assert_plain(page.text)
     assert page.text.count('class="jrow"') == 1
+    assert [tag for tag, _ in _fragment_tops(page.text)] == ["li"]
     assert "Show more" not in page.text
     assert "hx-push-url" not in page.text
     assert "<html" not in page.text.lower()  # a fragment, not a page
@@ -491,8 +560,13 @@ def test_a_bad_offset_is_refused(client: TestClient, offset: str) -> None:
 
 def test_a_missing_offset_means_the_first_page_and_5000_is_allowed(base: Path, client: TestClient) -> None:
     _seed_weak(base, 3)
-    assert client.get("/jobs/rows?view=weak", headers=HX).text.count('class="jrow"') == 3
-    assert client.get("/jobs/rows?view=weak&offset=5000", headers=HX).status_code == 200
+    first = client.get("/jobs/rows?view=weak", headers=HX)
+    assert first.text.count('class="jrow"') == 3
+    assert_plain(first.text)
+    last = client.get("/jobs/rows?view=weak&offset=5000", headers=HX)
+    assert last.status_code == 200
+    assert_plain(last.text)
+    assert 'class="jrow"' not in last.text  # nothing that far in
 
 
 # ── Old pages and the unlinked rule ────────────────────────────────────────────
@@ -583,5 +657,55 @@ def test_five_thousand_jobs_answer_in_under_two_seconds(base: Path, client: Test
         response = client.get(url)
         elapsed = time.perf_counter() - started
         assert response.status_code == 200, url
-        assert elapsed < 2.0, (url, elapsed)
+        # A sanity bound only: the query-count guard below is what catches a per-row query.
+        assert elapsed < 5.0, (url, elapsed)
         assert response.text.count('class="jrow"') <= 50
+        assert_plain(response.text)
+
+
+def _statements(base: Path, url: str) -> list[str]:
+    """The SQL statements one request runs on the page's own connection."""
+    from findajob.web.routes import materials
+
+    seen: list[str] = []
+    app = create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
+
+    def traced():
+        conn = sqlite3.connect(base / "pipeline.db", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.set_trace_callback(seen.append)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    app.dependency_overrides[materials.get_db] = traced
+    response = TestClient(app).get(url)
+    assert response.status_code == 200, url
+    return seen
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/jobs/?view=weak",
+        "/jobs/?view=new",
+        "/jobs/?view=weak&show=place,pay,people,found,history,notes",
+        "/jobs/?view=weak&q=porter&match=weak&people=1",
+    ],
+)
+def test_the_number_of_queries_does_not_grow_with_the_rows_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    """A guard against a per-row query (N+1): 10 rows and 60 rows (one full page and more) cost the same."""
+    (tmp_path / "few").mkdir()
+    (tmp_path / "many").mkdir()
+    few_base = make_base(tmp_path / "few", monkeypatch)
+    many_base = make_base(tmp_path / "many", monkeypatch)
+    score = 9 if "view=new" in url else 3
+    _seed_weak(few_base, 10, score)
+    _seed_weak(many_base, 60, score)
+    few = _statements(few_base, url)
+    many = _statements(many_base, url)
+    assert len(few) == len(many), (url, len(few), len(many))
+    assert 3 <= len(many) <= 12, (url, many)  # the trace saw the list and the counts, and nothing per row

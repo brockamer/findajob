@@ -449,15 +449,19 @@ def list_query(
     return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
 
-def counts(db: sqlite3.Connection, state: ListState | None = None) -> dict[str, int]:
+def counts(
+    db: sqlite3.Connection, state: ListState | None = None, kept: frozenset[str] | None = None
+) -> dict[str, int]:
     """How many jobs each chip holds, in one query. Every id is present, 0 when empty.
 
     One first-match ``CASE`` over the status chips (``VIEWS[1:]``). They are exclusive, so the
     first match is the only match. ``all`` is the sum of every group, including the rows that
     match no chip. With a ``state``, only the jobs its search and filters keep are counted; its
-    view is ignored, so each chip shows how many matches it holds.
+    view is ignored, so each chip shows how many matches it holds. A caller that already has
+    ``kept`` (``new_matches.kept_briefing_fingerprints``) passes it, so the folders are read once.
     """
-    kept = kept_briefing_fingerprints(db)
+    if kept is None:
+        kept = kept_briefing_fingerprints(db)
     whens: list[str] = []
     params: list[object] = []
     for view in VIEWS[1:]:

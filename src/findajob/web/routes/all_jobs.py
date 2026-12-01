@@ -106,7 +106,7 @@ def _more_url(state: ListState, offset: int) -> str:
 def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
     state = ListState.parse(_params(request))
     kept = kept_briefing_fingerprints(db)
-    counts = all_jobs.counts(db, state)
+    counts = all_jobs.counts(db, state, kept)
     rows, has_more = _page_rows(db, state, kept, 0)
     today = job_story.today_local()
     # A chip with no jobs is hidden, except All and the one the page is on (Open question 8).
