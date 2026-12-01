@@ -43,9 +43,10 @@ from findajob.web.title_drafting import draft_title_pattern
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# Where "See all as a list" and "← Done for now" go. Today's pages until #1403 (All jobs) and
-# #1404 (Next steps) land; those PRs repoint these two constants.
-ALL_JOBS_URL = "/board/dashboard"
+# Where "See all as a list" and "← Done for now" go. "See all as a list" opens the All jobs list
+# on its New chip, the same jobs the deck shows (#1403). "← Done for now" stays on today's page
+# until #1404 (Next steps) lands; that PR repoints HOME_URL.
+ALL_JOBS_URL = "/jobs/?view=new"
 HOME_URL = "/"
 # Search now posts here with ``next=decide``; the route answers 303 back to the deck.
 SEARCH_NOW_URL = "/board/trigger-triage"

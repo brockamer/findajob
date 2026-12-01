@@ -354,6 +354,50 @@ def test_the_toolbar_has_a_copy_link_button(base: Path, client: TestClient) -> N
     assert "Copied" not in visible_text(html) and "Couldn't copy" not in visible_text(html)
 
 
+_ALL_JOBS_JS = Path(__file__).resolve().parent.parent / "src" / "findajob" / "web" / "static" / "all_jobs.js"
+
+
+def test_the_page_loads_all_jobs_js_and_the_copy_button_has_a_live_region(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="s9")
+    html = _get(client, "/jobs/")
+    assert html.count('<script src="/static/all_jobs.js" defer></script>') == 1
+    assert "/static/decide.js" not in html and "/static/job_page.js" not in html
+    assert any(t == "button" and "data-copy-link" in a for t, a in _tags(html))
+    status = [a for t, a in _tags(html) if t == "span" and "data-copy-status" in a]
+    assert len(status) == 1 and status[0].get("role") == "status"
+    assert "aria-live" not in status[0] or status[0]["aria-live"] != "off"
+
+
+def test_all_jobs_js_copies_the_address_and_says_so_for_three_seconds() -> None:
+    js = _ALL_JOBS_JS.read_text()
+    assert "navigator.clipboard.writeText(location.href)" in js
+    assert "Link copied." in js
+    assert "Couldn't copy the link. Copy it from the address bar." in js
+    assert "3000" in js and "setTimeout" in js
+    # Each handler does nothing when its element is missing.
+    assert "[data-copy-link]" in js and "[data-copy-status]" in js
+    assert "if (button)" in js and "if (!status) return;" in js and "if (current &&" in js
+    # The chip that is on scrolls into view on load.
+    assert ".chip.on" in js and "scrollIntoView" in js
+    # The address bar keeps its own path: no pushState, no hx-push-url, no history writes at all.
+    assert "pushState" not in js and "hx-push-url" not in js and "history." not in js
+    # No dependency: plain script, no module syntax, no CDN.
+    assert "import " not in js and "http://" not in js and "https://" not in js
+
+
+def test_the_view_new_chip_lists_the_jobs_the_decide_deck_shows(base: Path, client: TestClient) -> None:
+    """Decide's "See all as a list" opens this chip: a Strong, a Good and a Fair match."""
+    seed_job(base, fingerprint="s9", title="Dock Lead", relevance_score=9)
+    seed_job(base, fingerprint="g7", title="Inventory Planner", relevance_score=7)
+    seed_job(base, fingerprint="f6", title="Fleet Clerk", relevance_score=6)
+    text = visible_text(_get(client, "/jobs/?view=new"))
+    assert "Dock Lead" in text and "Inventory Planner" in text
+    assert "Fleet Clerk" not in text
+    deck = client.get("/decide/")
+    assert deck.status_code == 200
+    assert "Dock Lead" in deck.text and "Fleet Clerk" not in deck.text
+
+
 # ── Active filters ─────────────────────────────────────────────────────────────
 
 
