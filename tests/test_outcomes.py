@@ -532,7 +532,9 @@ def test_only_operator_routes_reach_handle_not_selected():
     Since #1401 the board routes reach ``handle_not_selected`` through one gate
     function per action in ``findajob.actions``, so the guard follows the chain:
     the primitive is called only by those gate functions and the rejections
-    review, and the gate functions only by route modules."""
+    review, and the gate functions only by route modules. The job page
+    (``routes/jobs.py``, #1401) is an operator route like the board: each of its
+    posts is one click on a button the operator pressed."""
     assert _callers_of("handle_not_selected") == {
         "src/findajob/actions.py",
         "src/findajob/web/routes/rejections_review.py",
@@ -540,7 +542,10 @@ def test_only_operator_routes_reach_handle_not_selected():
     gates = _functions_calling(_REPO / "src/findajob/actions.py", "handle_not_selected")
     assert gates == {"request_not_selected", "request_reattribute"}
     for gate in sorted(gates):
-        assert _callers_of(gate) == {"src/findajob/web/routes/board_actions.py"}, gate
+        assert _callers_of(gate) == {
+            "src/findajob/web/routes/board_actions.py",
+            "src/findajob/web/routes/jobs.py",
+        }, gate
 
 
 _NOT_SELECTED_JOBS_UPDATE = re.compile(r"UPDATE\s+jobs\b[^;]*not_selected", re.IGNORECASE | re.DOTALL)

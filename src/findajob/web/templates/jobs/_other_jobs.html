@@ -1,0 +1,16 @@
+{# The "different job" sheet's search results (#1401): one radio per job, in plain words.
+   rows: dicts of fingerprint, title, company, status. query: what was typed. #}
+{% if rows %}
+<ul>
+  {% for r in rows %}
+  <li>
+    <label>
+      <input type="radio" name="target_fingerprint" value="{{ r.fingerprint }}">
+      {{ r.title }}{% if r.company %} at {{ r.company }}{% endif %} ({{ r.status }})
+    </label>
+  </li>
+  {% endfor %}
+</ul>
+{% elif query %}
+<p>No jobs match.</p>
+{% endif %}

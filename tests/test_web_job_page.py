@@ -1040,3 +1040,40 @@ def test_earlier_versions_carry_their_saved_day(base: Path) -> None:
     os.utime(folder / _n("Resume", "md", "20260301"), (1772366400, 1772366400))
     html = _page(base)
     assert re.search(r"Mar 1\s*·\s*<a[^>]*>Read</a>", html) or "Mar 1 · " in visible_text(html)
+
+
+def test_a_stored_low_fit_score_reads_as_not_a_good_fit(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Q11 (#1401): the stored words are never rewritten, but the page shows the current label."""
+    from findajob import config_loader
+
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", base / "config" / "no_such_reject_reasons.yaml")
+    job_id = seed_job(base, stage="rejected", reject_reason="Low Fit Score")
+    add_stage(base, job_id, "rejected", old="scored")
+    text = visible_text(_page(base))
+    assert "Not a good fit" in text
+    assert "Low Fit" not in text
+    assert _q(base, "SELECT reject_reason FROM jobs WHERE fingerprint='fp'") == "Low Fit Score"
+
+
+def test_a_job_triage_closed_by_itself_reads_set_aside(base: Path) -> None:
+    job_id = seed_job(base, stage="rejected", reject_reason="Missing company")
+    add_stage(base, job_id, "rejected", old="enriched")
+    text = visible_text(_page(base))
+    assert "findajob set this one aside" in text
+    assert "You passed" not in text
+
+
+def test_a_job_the_user_passed_on_reads_you_passed(base: Path) -> None:
+    job_id = seed_job(base, stage="rejected", reject_reason="Other")
+    add_stage(base, job_id, "rejected", old="scored")
+    text = visible_text(_page(base))
+    assert "You passed" in text
+    assert "set this one aside" not in text
+
+
+def _q(base: Path, sql: str) -> object:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        return conn.execute(sql).fetchone()[0]
+    finally:
+        conn.close()
