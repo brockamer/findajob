@@ -48,7 +48,7 @@
           <template x-for="tag in allTags" :key="tag"><option :value="tag" x-text="tag"></option></template>
         </select>
         <button class="btn ghost sm" type="button" @click="shuffle()">Shuffle</button>
-        <button class="btn ghost sm" type="button" @click="toggleFullscreen()"><span x-show="!isFullscreen">Full screen</span><span x-show="isFullscreen" x-cloak>×</span></button>
+        <button class="btn ghost sm" type="button" @click="toggleFullscreen()"><span x-show="!isFullscreen">Full screen</span><span x-show="isFullscreen" x-cloak><span aria-hidden="true">×</span><span class="sr-only">Close</span></span></button>
       </div>
       <div class="fc-card" :class="flipped ? 'flipped' : ''" @click="flip()">
         <p class="fc-side"><span x-show="!flipped">Question</span><span x-show="flipped" x-cloak>Answer</span></p>

@@ -13,6 +13,7 @@ import pytest
 
 from findajob import cost_rollups
 from findajob.web import job_documents, job_story
+from findajob.web.routes import jobs as jobs_route
 from tests.job_page_seed import (
     add_note_version,
     add_stage,
@@ -53,9 +54,15 @@ def test_job_with_no_folder_and_no_history(base: Path, monkeypatch: pytest.Monke
     def boom(*_a: object, **_k: object) -> None:
         raise AssertionError("the page touched the folder or the network")
 
+    client = client_for(base)
     monkeypatch.setattr(job_documents, "list_folder", boom)
+    monkeypatch.setattr(jobs_route, "_resolve_folder_with_speculative_fallback", boom)
+    monkeypatch.setattr(jobs_route, "_marked_content_warnings", boom)
+    monkeypatch.setattr(Path, "iterdir", boom)
     monkeypatch.setattr(socket.socket, "connect", boom)
-    html = _page(base)
+    r = client.get("/jobs/fp/")
+    assert r.status_code == 200, r.text[:300]
+    html = r.text
     text = visible_text(html)
 
     assert "Found Mar 10" in text
@@ -256,6 +263,20 @@ def test_notes_current_text_and_earlier_versions(base: Path) -> None:
     # The newest saved version is the current text; it is not listed twice.
     assert text.count("Call the hiring manager Friday.") == 1
     assert_plain(html)
+
+
+def test_earlier_versions_drop_consecutive_identical_texts(base: Path) -> None:
+    job_id = seed_job(base, user_notes="Current text.")
+    add_note_version(base, job_id, "Same thought.", "2026-03-11 10:00:00")
+    add_note_version(base, job_id, "Same thought.", "2026-03-12 10:00:00")
+    add_note_version(base, job_id, "Other thought.", "2026-03-13 10:00:00")
+    add_note_version(base, job_id, "Same thought.", "2026-03-14 10:00:00")
+    add_note_version(base, job_id, "Current text.", "2026-03-15 10:00:00")
+    text = visible_text(_page(base))
+    # The two saves in a row with the same text show once; the same text again later still shows.
+    assert text.count("Same thought.") == 2
+    assert text.count("Other thought.") == 1
+    assert "Mar 12 Same thought." in text and "Mar 11 Same thought." not in text
 
 
 def test_no_notes(base: Path) -> None:
@@ -863,15 +884,106 @@ def test_listen_needs_a_key_or_an_episode(base: Path, monkeypatch: pytest.Monkey
     assert "Make this episode" not in html and "Make it again" not in html
 
 
+def _current_title(html: str) -> str:
+    m = re.search(r'aria-current="step">\s*<h2>(.*?)</h2>', html, re.S)
+    assert m, "no current step"
+    return m.group(1).strip()
+
+
 def test_listen_sits_on_the_current_step(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    # A drafts job: the current step is "Drafts written".
+    # A drafts job with an episode: the current step is "Drafts written".
     _drafts_job(base)
+    (base / "companies" / "lakeside" / MP3).write_bytes(b"ID3")
     html = _page(base)
     text = visible_text(html)
     assert html.count('id="listen"') == 1
     assert text.index("Drafts written") < text.index("Listen")
-    assert "Make this episode" in text
+    assert "<audio" in html
+
+
+def test_briefing_only_job_with_a_key_has_no_generate_form(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    _drafts_job(base)  # a briefing, no interview notes: the episode cannot be made
+    html = _page(base)
+    assert "Make this episode" not in html and "Make it again" not in html
+    assert "/podcast/" not in html
+    assert 'id="listen"' not in html
+
+
+def test_interviewing_job_with_notes_has_the_generate_form(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    _interview_job(base)
+    html = _page(base)
+    assert html.count('id="listen"') == 1
+    assert "Make this episode" in visible_text(html)
+    assert "/materials/fp/podcast/brief" in html
+
+
+def test_existing_episode_shows_without_notes_but_cannot_be_remade(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    _drafts_job(base)
+    (base / "companies" / "lakeside" / MP3).write_bytes(b"ID3")
+    html = _page(base)
+    assert "<audio" in html
+    assert "Make this episode" not in html and "Make it again" not in html
+
+
+def test_speculative_only_folder_has_no_generate_form(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    files = {"briefing.md": "# Briefing\nThey run a grants team.", _n("Interview Prep", "md"): "x"}
+    folder = make_folder(base, "spec", files)
+    job_id = seed_job(
+        base,
+        stage="applied",
+        synthetic=1,
+        url="speculative://Lakeside/0/1",
+        title="[SPEC] Grant Writer",
+        source="web_speculative",
+        stage_updated="2026-03-12 15:00:00",
+        speculative_briefing_folder=str(folder),
+    )
+    add_stage(base, job_id, "applied", at="2026-03-12 15:00:00")
+    html = _page(base)
+    assert "Make this episode" not in html and "Make it again" not in html
+    assert "/podcast/" not in html
+
+
+def test_podcast_error_notice_shows_without_any_possible_episode(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _drafts_job(base)
+    r = client_for(base).get("/jobs/fp/?podcast_error=podcasts_unavailable")
+    assert "Listening isn't available right now." in visible_text(r.text)
+
+
+def test_current_step_is_the_stage_step_for_an_unapplied_interview(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    job_id = _interview_job(base, stage="applied")
+    add_stage(base, job_id, "applied", at="2026-03-16 10:00:00")
+    html = _page(base)
+    assert "Interviewing" in visible_text(html)  # the pack is kept
+    assert _current_title(html).startswith("Applied")
+    # Listen follows the current step, so it sits before the Interviewing step.
+    assert html.index("Applied Mar") < html.index('id="listen"') < html.index("Interviewing")
+
+
+def test_current_step_is_researched_while_drafts_are_redone(base: Path) -> None:
+    job_id = _drafts_job(base, stage="prep_in_progress")
+    add_stage(base, job_id, "prep_in_progress", at="2026-03-13 10:00:00")
+    html = _page(base)
+    assert "Drafts written" in visible_text(html)  # the old drafts are still on disk
+    assert _current_title(html).startswith("Researched")
+
+
+def test_flashcard_full_screen_control_has_a_close_name_only_when_full_screen(
+    base: Path,
+) -> None:
+    _interview_job(base)
+    html = _page(base)
+    assert re.search(r'<span x-show="!isFullscreen">Full screen</span>', html)
+    close = (
+        '<span x-show="isFullscreen" x-cloak><span aria-hidden="true">×</span><span class="sr-only">Close</span></span>'
+    )
+    assert close in html
 
 
 def test_listen_on_the_closing_step_of_a_closed_job(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:

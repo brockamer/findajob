@@ -132,11 +132,14 @@ def reached_milestones(
 ) -> dict[str, datetime | None]:
     """Which story steps the job reached, each with the time of its latest entry.
 
-    Replays the stage history. A forward stage at position p drops every milestone
-    above p, then (for p > 0) sets milestone p to that row's time, so the latest
-    entry wins. Un-applying drops the later steps; a Regenerate (``prep_in_progress``)
-    drops the drafts and everything after. Closed stages change nothing. Documents on
-    disk fill gaps without a date. The current stage's own step is always present.
+    Replays the stage history. A stage at position p drops every milestone above p.
+    For p > 0 it sets milestone p to that row's time only on a forward move (p is
+    above the highest step reached so far) or when the step has no date yet, so a
+    re-apply after an un-apply takes the newest date, while a move back (un-interview,
+    un-apply, promote from Backup, a failed Phase B, a Regenerate) does not re-date the
+    step it returns to. A Regenerate (``prep_in_progress``) drops the drafts and
+    everything after. Closed stages change nothing. Documents on disk fill gaps
+    without a date. The current stage's own step is always present.
     """
     reached: dict[int, datetime | None] = {}
     for change in history:
@@ -146,8 +149,9 @@ def reached_milestones(
         pos = _STAGE_POSITION.get(change.stage)
         if pos is None:
             continue  # closed or unknown: no change
+        forward = pos > max(reached, default=0)
         reached = {p: t for p, t in reached.items() if p <= pos}
-        if pos > 0:
+        if pos > 0 and (forward or reached.get(pos) is None):
             reached[pos] = change.at
 
     for present, pos in ((has_briefing, 1), (has_drafts, 2), (has_interview_pack, 4)):
@@ -189,6 +193,20 @@ def end_step(
         when = parse_utc(stage_updated)
     reason = "" if dupe else (reject_reason or "").strip()
     return (label, when, reason)
+
+
+def current_step_key(stage: str) -> str | None:
+    """The key of the step that shows where the job is now, or ``None`` when it has none.
+
+    A closed stage is the ``end`` step. A Regenerate in progress is Researched (the
+    briefing stands, the drafts are being redone). A stage before research has no step.
+    """
+    if stage in _CLOSED_STAGES:
+        return "end"
+    if stage == "prep_in_progress":
+        return "researched"
+    pos = _STAGE_POSITION.get(stage, 0)
+    return _MILESTONE_KEYS[pos - 1] if pos > 0 else None
 
 
 # ── dates ──────────────────────────────────────────────────────────────────────
@@ -324,8 +342,12 @@ def build_steps(
     docs_by_step: Mapping[str, list[Any]] = _NO_DOCS,
     tz: str | None = None,
     today: date | None = None,
+    current_key: str | None = None,
 ) -> list[Step]:
-    """The page's steps in story order. The last one is the current step.
+    """The page's steps in story order.
+
+    The step whose key is ``current_key`` is the current step; with no such step
+    (or no key) the last one is.
 
     Step keys: ``found``, ``researched``, ``drafts``, ``applied``, ``interviewing``,
     ``offer``, ``end``. Documents attach to the step whose key they share.
@@ -364,5 +386,5 @@ def build_steps(
 
     for step in steps:
         step.documents = list(docs_by_step.get(step.key, []))
-    steps[-1].current = True
+    (next((s for s in steps if s.key == current_key), None) or steps[-1]).current = True
     return steps

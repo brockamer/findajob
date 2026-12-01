@@ -164,7 +164,7 @@ def test_c_apply_then_unapply_drops_applied():
     )
     got = _milestones(hist, "materials_drafted", stage_updated="2026-03-13 12:00:00", has_drafts=True)
     assert "applied" not in got
-    assert got["drafts"] == _at(13)
+    assert got["drafts"] == _at(11)  # a move back does not re-date the step it returns to
     assert got["researched"] == _at(10)
 
 
@@ -207,7 +207,7 @@ def test_g_regenerate_drops_drafts():
     )
     got = _milestones(hist, "briefing_ready", stage_updated="2026-03-12 09:00:00")
     assert list(got) == ["researched"]
-    assert got["researched"] == _at(12, 9)
+    assert got["researched"] == _at(10)  # a move back does not re-date the step it returns to
 
 
 def test_h_unapplied_interview_with_pack_keeps_interviewing_undated():
@@ -221,6 +221,25 @@ def test_h_unapplied_interview_with_pack_keeps_interviewing_undated():
     got = _milestones(hist, "applied", stage_updated="2026-03-16 12:00:00", has_interview_pack=True)
     assert list(got) == ["researched", "drafts", "applied", "interviewing"]
     assert got["interviewing"] is None
+    assert got["applied"] == _at(12)  # un-interview is a move back: Applied keeps its own date
+
+
+def test_promote_from_backup_keeps_the_first_applied_date():
+    hist = _hist(
+        ("briefing_ready", _at(10)),
+        ("materials_drafted", _at(11)),
+        ("applied", _at(12)),
+        ("withdrawn_fallback", _at(13)),
+        ("applied", _at(14)),
+    )
+    got = _milestones(hist, "applied", stage_updated="2026-03-14 12:00:00")
+    assert got["applied"] == _at(12)
+
+
+def test_a_step_without_a_date_takes_the_date_of_a_move_back_to_it():
+    # No row ever dated Applied (documents filled it in), so the later row dates it.
+    hist = _hist(("interview", _at(15)), ("applied", _at(16)))
+    got = _milestones(hist, "applied", stage_updated="2026-03-16 12:00:00")
     assert got["applied"] == _at(16)
 
 
@@ -252,6 +271,58 @@ def test_milestones_below_the_current_one_are_not_invented():
 def test_documents_add_researched_and_drafts_without_dates():
     got = _milestones([], "scored", has_briefing=True, has_drafts=True)
     assert got == {"researched": None, "drafts": None}
+
+
+# ── current step ───────────────────────────────────────────────────────────────
+
+
+def _step_keys(**kw):
+    return js.build_steps(
+        created_at="2026-03-10T14:00:00+00:00",
+        why="",
+        milestones=kw.pop("milestones"),
+        end=kw.pop("end", None),
+        synthetic=False,
+        sent_on=None,
+        **kw,
+    )
+
+
+@pytest.mark.parametrize(
+    ("stage", "key"),
+    [
+        ("scored", None),
+        ("briefing_ready", "researched"),
+        ("prep_in_progress", "researched"),
+        ("materials_drafted", "drafts"),
+        ("applied", "applied"),
+        ("response_received", "applied"),
+        ("interview", "interviewing"),
+        ("offer", "offer"),
+        ("rejected", "end"),
+        ("not_selected", "end"),
+        ("withdrawn", "end"),
+        ("withdrawn_fallback", "end"),
+        ("waitlisted", "end"),
+    ],
+)
+def test_current_step_key(stage, key):
+    assert js.current_step_key(stage) == key
+
+
+def test_current_step_is_the_step_for_the_stage_not_the_last_one():
+    steps = _step_keys(
+        milestones={"researched": None, "drafts": None, "applied": None, "interviewing": None},
+        current_key="applied",
+    )
+    assert [s.key for s in steps if s.current] == ["applied"]
+
+
+def test_current_step_falls_back_to_the_last_step():
+    steps = _step_keys(milestones={"researched": None, "drafts": None}, current_key="applied")
+    assert [s.key for s in steps if s.current] == ["drafts"]
+    steps = _step_keys(milestones={"researched": None})
+    assert [s.key for s in steps if s.current] == ["researched"]
 
 
 # ── end step ───────────────────────────────────────────────────────────────────

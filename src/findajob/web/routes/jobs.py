@@ -122,13 +122,17 @@ def _prep_pack(
     }
 
 
-def _listen(folder: Path, db: sqlite3.Connection, job_id: str, notice: str) -> dict[str, Any] | None:
+def _listen(
+    folder: Path, db: sqlite3.Connection, job_id: str, notice: str, *, notes_ready: bool
+) -> dict[str, Any] | None:
     """The Listen block, or None when there is nothing to show.
 
     One row per podcast format. Only the label, file name, whether the episode exists
-    and whether one is being made are read: no length, size or time.
+    and whether one is being made are read: no length, size or time. An episode can be
+    made only when a key is set and the Interview notes exist in a real prep folder
+    (``notes_ready``); an episode that already exists always shows.
     """
-    can_make = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    can_make = notes_ready and bool(os.environ.get("GEMINI_API_KEY", "").strip())
     try:
         entries = _build_podcast_context(folder, db=db, job_id=job_id)
     except OSError:
@@ -182,7 +186,14 @@ def _earlier_notes(db: sqlite3.Connection, job_id: str, current: str) -> list[tu
     versions = [(r["notes"] or "", r["updated_at"]) for r in rows]
     if versions and versions[0][0].strip() == current.strip():
         versions = versions[1:]
-    return [(job_story.format_day(parse_utc(at)), text) for text, at in versions if text.strip()]
+    kept: list[tuple[str, str]] = []
+    for text, at in versions:
+        if not text.strip():
+            continue
+        if kept and kept[-1][1].strip() == text.strip():
+            continue  # a save with no change (a blur) is the same version
+        kept.append((job_story.format_day(parse_utc(at)), text))
+    return kept
 
 
 def _applied_before(db: sqlite3.Connection, row: sqlite3.Row) -> list[dict[str, str]]:
@@ -248,6 +259,7 @@ def job_page(
         synthetic=synthetic,
         sent_on=_sent_on(folder, stage),
         docs_by_step=step_docs,
+        current_key=job_story.current_step_key(stage),
     )
 
     # The posting sits on the Researched step when there is one, else on Found.
@@ -264,9 +276,10 @@ def job_page(
     # Listen is one block on the current step, from Researched on.
     if folder is not None and any(s.key in _LISTEN_STEPS for s in steps):
         podcast_notice = _error_notice(request.query_params.get("podcast_error", ""), _PODCAST_ERRORS, _PODCAST_KINDS)
-        listen = _listen(folder, db, row["id"], podcast_notice)
+        notes_ready = prep_folder is not None and any(d.key == "interview_notes" for d in docs.get("interviewing", []))
+        listen = _listen(folder, db, row["id"], podcast_notice, notes_ready=notes_ready)
         if listen is not None:
-            steps[-1].extra["listen"] = listen
+            next(s for s in steps if s.current).extra["listen"] = listen
 
     pill_label, pill_tone = job_story.status_pill(
         stage, synthetic=synthetic, dupe=dupe, has_briefing=has_briefing, drafting=drafting
