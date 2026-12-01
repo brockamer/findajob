@@ -17,7 +17,7 @@ from findajob.config_loader import load_spend_ceiling
 from findajob.fetchers.adapters import registry as _adapter_registry
 from findajob.timeutil import pending_timezone
 from findajob.triage.schedule import next_triage_time
-from findajob.web import update_check, view_prefs
+from findajob.web import new_matches, update_check, view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.filters import (
@@ -115,21 +115,9 @@ _STORAGE_TAB_SPECS: dict[str, tuple[ColumnSpec, ...]] = filter_registry.STORAGE_
 _DASHBOARD_DEFAULT_SORT = "relevance_score"
 _DASHBOARD_DEFAULT_SCORE_MIN = DASHBOARD_SCORE_MIN  # one rule with ``actions.is_weak_match``
 
-# Stage gate + dedup-sibling exclusion. The score floor is no longer baked in —
-# it's applied as a ROUTE-LEVEL DEFAULT (see _dashboard_query) so that
-# ?relevance_score_min=5 actually surfaces score-5/6 buried gems instead of
-# being clobbered by the base WHERE. The default keeps cold-load behavior
-# unchanged at score >= 7.
-_DASHBOARD_BASE_WHERE = (
-    "stage IN ('scored','manual_review','prep_in_progress','briefing_ready','materials_drafted')"
-    " AND NOT EXISTS ("
-    "  SELECT 1 FROM jobs sib"
-    "  WHERE sib.id != jobs.id"
-    "    AND LOWER(TRIM(sib.company)) = LOWER(TRIM(jobs.company))"
-    "    AND LOWER(TRIM(sib.title)) = LOWER(TRIM(jobs.title))"
-    "    AND sib.stage IN ('applied','interview','offer','not_selected')"
-    " )"
-)
+# The Dashboard's base membership lives in ``web/new_matches.py`` (one copy, shared with
+# the decide queue); the score floor is a route-level default (see _dashboard_query).
+_DASHBOARD_BASE_WHERE = new_matches.DASHBOARD_BASE_WHERE
 
 
 def _apply_dashboard_default_score(parsed: ParsedFilters) -> ParsedFilters:
@@ -487,7 +475,7 @@ def applied(
 
 
 _REVIEW_DEFAULT_SORT = "created_at"
-_REVIEW_BASE_WHERE = "stage = 'manual_review'"
+_REVIEW_BASE_WHERE = new_matches.REVIEW_BASE_WHERE
 
 
 def _review_query(parsed: ParsedFilters) -> tuple[str, list[object]]:
