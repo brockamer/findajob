@@ -33,6 +33,7 @@ from findajob.config_loader import (
     append_profile_excluded_category,
 )
 from findajob.web.routes.materials import get_db
+from findajob.web.title_drafting import draft_title_tokens
 
 router = APIRouter(tags=["board"])
 
@@ -53,25 +54,7 @@ def _draft_title_pattern(title: str) -> str:
     not a finished rule. Word-boundary anchoring satisfies the #497 invariant
     (substring containment is never the right answer for title matching).
     """
-    noise = {
-        "senior",
-        "sr",
-        "sr.",
-        "lead",
-        "principal",
-        "staff",
-        "junior",
-        "jr",
-        "i",
-        "ii",
-        "iii",
-        "iv",
-        "remote",
-        "us",
-        "usa",
-    }
-    tokens = [t for t in re.split(r"[\s,/\-]+", title.lower()) if t and t not in noise]
-    head = tokens[:4] if len(tokens) >= 2 else tokens
+    head = draft_title_tokens(title)
     if not head:
         return ""
     return r"\b" + r"\s+".join(re.escape(t) for t in head) + r"\b"

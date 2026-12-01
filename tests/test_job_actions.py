@@ -24,6 +24,7 @@ def _panel(stage: str, **kw: Any) -> ja.ActionPanel:
         "has_briefing": False,
         "interrupted": None,
         "set_aside": False,
+        "weak_match": False,
         "prep_running": False,
         "reasons": REASONS,
     }
@@ -40,12 +41,21 @@ def _buttons(panel: ja.ActionPanel) -> list[tuple[str, str]]:
 PASS = ("Pass ▾", "pass")
 LATER = ("Later", "later")
 APPLIED = ("I applied", "applied")
+KEEP = ("Looks fine — keep it", "keep")
 
 # (stage, build_panel kwargs, buttons in order, hide sheet, different-job sheet)
 STATE_PANELS: list[tuple[str, dict[str, Any], list[tuple[str, str]], bool, bool]] = [
     ("scored", {}, [("Research it", "research"), LATER, PASS], True, False),
     ("briefing_ready", {}, [("Write my application", "write"), APPLIED, LATER, PASS], True, False),
     ("scored", {"has_briefing": True}, [("Write my application", "write"), APPLIED, LATER, PASS], True, False),
+    ("scored", {"weak_match": True}, [("Research it", "research"), KEEP, LATER, PASS], True, False),
+    (
+        "scored",
+        {"has_briefing": True, "weak_match": True},
+        [("Write my application", "write"), APPLIED, KEEP, LATER, PASS],
+        True,
+        False,
+    ),
     (
         "materials_drafted",
         {},
@@ -56,7 +66,7 @@ STATE_PANELS: list[tuple[str, dict[str, Any], list[tuple[str, str]], bool, bool]
     (
         "manual_review",
         {},
-        [("Looks fine — keep it", "keep"), ("Research it", "research"), PASS],
+        [("Looks fine — keep it", "keep"), ("Research it", "research"), LATER, PASS],
         True,
         False,
     ),
@@ -88,7 +98,6 @@ STATE_PANELS: list[tuple[str, dict[str, Any], list[tuple[str, str]], bool, bool]
             ("Interview scheduled", "interview"),
             ("Got an offer", "offer"),
             ("I withdrew", "withdrew"),
-            ("I withdrew — keep as a backup", "withdrew-backup"),
         ],
         False,
         False,
@@ -97,7 +106,6 @@ STATE_PANELS: list[tuple[str, dict[str, Any], list[tuple[str, str]], bool, bool]
         "interview",
         {},
         [
-            ("Interview scheduled", "interview"),
             ("Got an offer", "offer"),
             ("They passed", "they-passed"),
             ("I withdrew", "withdrew"),
@@ -554,6 +562,94 @@ def test_a_job_with_no_stage_time_still_shows_a_failure(base):
     assert _interrupted(base, jid, "scored") == "research"
 
 
+def _audit_stage(base: Path, job_id: str, at: str, old: str, new: str) -> None:
+    conn = _db(base)
+    try:
+        conn.execute(
+            "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at) VALUES (?,?,?,?,?)",
+            (job_id, "stage", old, new, at),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _seed_failed_phase_a(base: Path) -> str:
+    """A job whose Phase A failed on 2026-03-12 and was reset to scored then (stage_updated = the reset)."""
+    jid = seed_job(base, stage="scored", stage_updated="2026-03-12T15:05:00.500000+00:00")
+    _task(base, jid, "failed", started="2026-03-12 15:00:00", finished="2026-03-12 15:05:00")
+    assert _interrupted(base, jid, "scored") == "research"  # the setup is a real interruption
+    return jid
+
+
+def test_pass_then_undo_pass_is_a_stage_change_since_the_failure(base):
+    """un_reject_job and handle_rejection do not stamp stage_updated; the audit log still has both moves."""
+    jid = _seed_failed_phase_a(base)
+    conn = _db(base)
+    try:
+        assert actions.request_reject(conn, "fp", "Other").outcome == "done"
+        assert actions.request_un_reject(conn, "fp").outcome == "done"
+        stage = conn.execute("SELECT stage FROM jobs WHERE id=?", (jid,)).fetchone()[0]
+        assert stage == "scored"
+        assert ja.interrupted_prep(conn, jid, stage, False) is None
+    finally:
+        conn.close()
+
+
+def test_later_then_bring_back_is_a_stage_change_since_the_failure(base):
+    jid = _seed_failed_phase_a(base)
+    conn = _db(base)
+    try:
+        assert actions.request_waitlist(conn, "fp").outcome == "done"
+        assert actions.request_reactivate(conn, "fp").outcome == "done"
+        stage = conn.execute("SELECT stage FROM jobs WHERE id=?", (jid,)).fetchone()[0]
+        assert stage == "scored"
+        assert ja.interrupted_prep(conn, jid, stage, False) is None
+    finally:
+        conn.close()
+
+
+def test_a_failure_newer_than_every_stage_change_still_shows(base):
+    """The positive case: the stage moves are older than the failure, so the line stays."""
+    jid = seed_job(base, stage="scored", stage_updated="2026-03-10T09:00:00+00:00")
+    _audit_stage(base, jid, "2026-03-11 09:00:00", "scored", "rejected")
+    _audit_stage(base, jid, "2026-03-11 10:00:00", "rejected", "scored")
+    _task(base, jid, "failed", started="2026-03-12 15:00:00", finished="2026-03-12 15:05:00")
+    assert _interrupted(base, jid, "scored") == "research"
+
+
+def test_the_audit_row_of_the_reset_itself_does_not_hide_the_failure(base):
+    """The reset writes its audit row to the second, a moment after the task finished."""
+    jid = seed_job(base, stage="scored", stage_updated="2026-03-10T09:00:00+00:00")
+    _audit_stage(base, jid, "2026-03-12 15:05:01", "prep_in_progress", "scored")
+    _task(base, jid, "failed", started="2026-03-12 15:00:00", finished="2026-03-12 15:05:00")
+    assert _interrupted(base, jid, "scored") == "research"
+
+
+def test_an_audit_row_newer_than_the_failure_hides_it_even_with_an_old_stage_updated(base):
+    jid = seed_job(base, stage="scored", stage_updated="2026-03-10T09:00:00+00:00")
+    _task(base, jid, "failed", started="2026-03-12 15:00:00", finished="2026-03-12 15:05:00")
+    _audit_stage(base, jid, "2026-03-14 08:00:00", "scored", "waitlisted")
+    assert _interrupted(base, jid, "scored") is None
+
+
+def test_the_audit_times_are_compared_as_dates_and_only_for_stage_rows_of_this_job(base):
+    jid = seed_job(base, fingerprint="a", stage="scored", stage_updated="2026-03-10T09:00:00+00:00")
+    other = seed_job(base, fingerprint="b", stage="scored", stage_updated="2026-03-10T09:00:00+00:00")
+    _task(base, jid, "failed", started="2026-03-12 15:00:00", finished="2026-03-12 15:05:00")
+    _audit_stage(base, other, "2026-03-14 08:00:00", "scored", "waitlisted")  # another job
+    conn = _db(base)
+    try:
+        conn.execute(
+            "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at) VALUES (?,?,?,?,?)",
+            (jid, "relevance_score", "6", "7", "2026-03-14 08:00:00"),  # not a stage row
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert _interrupted(base, jid, "scored") == "research"
+
+
 # ── set aside by findajob ──────────────────────────────────────────────────────
 
 
@@ -711,6 +807,8 @@ def test_every_visible_string_in_every_state_is_plain():
         {"interrupted": "drafts", "has_briefing": True},
         {"short_posting": True},
         {"set_aside": True},
+        {"weak_match": True},
+        {"weak_match": True, "has_briefing": True},
         {"current_reason": "Low Fit Score"},
     ]
     from findajob.web.job_story import STAGES
@@ -787,10 +885,194 @@ def test_every_route_a_panel_names_is_in_the_inventory():
     assert used <= INVENTORY_ROUTES
 
 
-def test_the_post_application_buttons_match_the_stages_the_handlers_accept():
-    for stage in actions.POST_APPLICATION_STAGES:
+# ── the buttons the panel offers must be ones the handler accepts ─────────────
+
+POST_APPLICATION = set(actions.POST_APPLICATION_STAGES)
+
+
+def test_they_passed_and_withdrew_backup_are_offered_only_where_the_handler_accepts_them():
+    from findajob.web.job_story import STAGES
+
+    for stage in STAGES:
         routes = {b.route for b in _panel(stage).buttons}
-        assert {"they-passed", "withdrew-backup"} <= routes
+        if stage in POST_APPLICATION:
+            assert {"they-passed", "withdrew-backup"} <= routes, stage
+        else:
+            assert not routes & {"they-passed", "withdrew-backup"}, stage
+
+
+# route -> the gate function behind it, for every route whose gate refuses on the stage alone.
+# The routes not listed here have no stage gate (``applied``, ``later``, ``pass``, ``interview``,
+# ``offer``, ``withdrew``: #1413 owns their preconditions) or start prep (``research``, ``write``,
+# ``redo-drafts``, ``bring-back-research``), which this test must not launch.
+STAGE_GATES = {
+    "they-passed": lambda db, fp: actions.request_not_selected(db, fp, None),
+    "withdrew-backup": actions.request_withdraw_as_fallback,
+    "undo-interview": actions.request_un_interview,
+    "undo-pass": actions.request_un_reject,
+    "pass-reason": lambda db, fp: actions.request_change_reject_reason(db, fp, "Other"),
+    "undo-they-passed": actions.request_un_not_selected,
+    "they-passed-reason": lambda db, fp: actions.request_change_not_selected_reason(db, fp, "Company passed"),
+    "undo-withdrew": actions.request_un_withdraw,
+    "keep-as-backup": actions.request_mark_as_fallback,
+    "back-in-play": actions.request_promote_from_fallback,
+    "bring-back": actions.request_reactivate,
+    "keep": actions.request_promote,
+}
+NO_STAGE_GATE = {"applied", "later", "pass", "interview", "offer", "withdrew"}
+LAUNCHES_PREP = {"research", "write", "redo-drafts", "bring-back-research"}
+PANEL_VARIANTS = [
+    {},
+    {"has_briefing": True},
+    {"weak_match": True},
+    {"has_briefing": True, "weak_match": True},
+    {"set_aside": True},
+    {"synthetic": True},
+]
+
+
+def _all_stages() -> list[str]:
+    from findajob.web.job_story import STAGES
+
+    return list(STAGES)
+
+
+def test_every_route_the_panels_offer_is_classified():
+    seen: set[str] = set()
+    for stage in _all_stages():
+        for kw in PANEL_VARIANTS:
+            seen |= {b.route for b in _panel(stage, **kw).buttons}
+    known = set(STAGE_GATES) | NO_STAGE_GATE | LAUNCHES_PREP
+    assert seen <= known, seen - known
+
+
+@pytest.mark.parametrize("stage", _all_stages())
+def test_the_handler_accepts_the_stage_for_every_gated_button_the_panel_offers(base, stage):
+    conn = _db(base)
+    try:
+        for n, kw in enumerate(PANEL_VARIANTS):
+            for route in [b.route for b in _panel(stage, **kw).buttons if b.route in STAGE_GATES]:
+                fp = f"fp-{n}-{route}"
+                seed_job(base, fingerprint=fp, stage=stage)
+                result = STAGE_GATES[route](conn, fp)
+                assert result.outcome not in ("wrong_stage", "not_found"), (stage, route, result)
+    finally:
+        conn.close()
+
+
+def test_the_gate_test_would_catch_a_refused_button(base):
+    """Validate the instrument on a known case: the handler does refuse these."""
+    conn = _db(base)
+    try:
+        seed_job(base, fingerprint="x1", stage="response_received")
+        assert STAGE_GATES["withdrew-backup"](conn, "x1").outcome == "wrong_stage"
+        seed_job(base, fingerprint="x2", stage="scored")
+        assert STAGE_GATES["they-passed"](conn, "x2").outcome == "wrong_stage"
+    finally:
+        conn.close()
+
+
+# ── folder routes ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("stage", "kw"),
+    [
+        ("waitlisted", {}),
+        ("rejected", {}),
+        ("rejected", {"set_aside": True}),
+        ("withdrawn_fallback", {}),
+    ],
+)
+def test_no_bring_back_undo_pass_or_back_in_play_while_prep_runs(stage, kw):
+    """These move the job's folder too (out of _waitlisted/, _rejected/, back from the backup queue)."""
+    panel = _panel(stage, prep_running=True, **kw)
+    assert not {b.route for b in panel.buttons} & {
+        "bring-back",
+        "bring-back-research",
+        "undo-pass",
+        "back-in-play",
+        "pass",
+    }
+    assert panel.pass_reasons == ()
+
+
+def test_the_folder_route_list_names_every_route_that_moves_a_folder():
+    assert {
+        "research",
+        "write",
+        "applied",
+        "later",
+        "pass",
+        "redo-drafts",
+        "bring-back",
+        "bring-back-research",
+        "undo-pass",
+        "back-in-play",
+    } <= ja._FOLDER_ROUTES
+
+
+# ── weak matches and the interview page ───────────────────────────────────────
+
+
+def test_keep_is_offered_at_scored_only_for_a_weak_match():
+    assert "keep" not in {b.route for b in _panel("scored").buttons}
+    assert "keep" not in {b.route for b in _panel("scored", has_briefing=True).buttons}
+    assert "keep" in {b.route for b in _panel("scored", weak_match=True).buttons}
+    assert "keep" in {b.route for b in _panel("scored", has_briefing=True, weak_match=True).buttons}
+
+
+@pytest.mark.parametrize(
+    "stage", ["briefing_ready", "materials_drafted", "waitlisted", "applied", "rejected", "prep_in_progress"]
+)
+def test_a_weak_match_adds_keep_nowhere_else(stage):
+    assert _buttons(_panel(stage, weak_match=True)) == _buttons(_panel(stage))
+
+
+def test_a_keep_at_scored_is_never_the_primary_button():
+    for kw in ({"weak_match": True}, {"weak_match": True, "has_briefing": True}):
+        keep = next(b for b in _panel("scored", **kw).buttons if b.route == "keep")
+        assert keep.kind == ""
+
+
+def test_a_weak_scored_duplicate_still_gets_an_empty_panel():
+    assert _panel("scored", dupe=True, weak_match=True).empty
+
+
+def test_keep_does_not_move_a_folder_so_it_stays_while_prep_runs():
+    panel = _panel("scored", weak_match=True, has_briefing=True, prep_running=True)
+    assert _buttons(panel) == [("Looks fine — keep it", "keep")]
+
+
+def test_check_this_one_offers_later_and_the_handler_takes_it(base):
+    assert ("Later", "later") in _buttons(_panel("manual_review"))
+    conn = _db(base)
+    try:
+        seed_job(base, fingerprint="mr", stage="manual_review")
+        assert actions.request_waitlist(conn, "mr").outcome == "done"
+    finally:
+        conn.close()
+
+
+def test_the_interview_page_does_not_offer_interview_scheduled_again():
+    """It would silently re-run paid interview prep; the board hides it there too."""
+    assert "interview" not in {b.route for b in _panel("interview").buttons}
+    for stage in ("applied", "response_received", "offer"):
+        assert "interview" in {b.route for b in _panel(stage).buttons}
+
+
+# ── the weak-match rule is the board's ─────────────────────────────────────────
+
+
+def test_the_weak_match_rule_is_the_dashboards_floor():
+    from findajob.web.routes import board
+
+    floor = actions.DASHBOARD_SCORE_MIN
+    assert board._DASHBOARD_DEFAULT_SCORE_MIN == floor
+    assert actions.is_weak_match(floor - 1) is True
+    assert actions.is_weak_match(floor) is False
+    assert actions.is_weak_match(10) is False
+    assert actions.is_weak_match(None) is True  # the Dashboard's ">= floor" filter leaves a null score out
 
 
 # ── hide_phrase ────────────────────────────────────────────────────────────────
@@ -822,3 +1104,9 @@ def test_hide_phrase_matches_the_drafted_pattern_word_for_word():
     phrase = ja.hide_phrase(title)
     assert re.search(_draft_title_pattern(title), phrase)
     assert re.search(_draft_title_pattern(title), title.lower())
+
+
+def test_job_actions_does_not_reach_into_a_route_module():
+    import inspect
+
+    assert "exclusion_rule" not in inspect.getsource(ja)

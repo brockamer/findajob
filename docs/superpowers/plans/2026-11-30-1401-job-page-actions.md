@@ -508,3 +508,12 @@ These override anything above that disagrees.
 - **Q11:** a stored "Low Fit Score" shows as "Not a good fit" on the new page only. The row is not rewritten.
 - **Q12:** the interrupted-prep line shows only when the failed or paused task is newer than the job's last stage change (`stage_updated`).
 - **Q13:** every string in the "New strings" table is approved as written.
+
+### Rulings after the Task 5 review
+
+- **R1:** add "Later" at Check this one (`manual_review`), and "Looks fine — keep it" at `scored`, but only for jobs the board counts as weak matches. Both use the board's own rules and only approved copy.
+- **R2:** no "Interview scheduled" at Interviewing (as on the board). Re-running interview prep stays with #1406.
+- **R3:** a user file that still lists "Low Fit Score" keeps that label; the user's own list wins. The PR body says so.
+- **R4:** the #653 slash-in-title drafting gap is noted on #1406. No fix here.
+- **Q12 detail:** "the last stage change" is the later of `stage_updated` and the job's newest `audit_log` stage row, because pass, undo, later and bring back do not write `stage_updated`.
+- **PR body:** the full-suite result at 579da233 was 7264 passed. 59 failures came from a broken scratch venv in 4 files, which re-ran clean (167/167).

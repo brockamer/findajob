@@ -1857,6 +1857,19 @@ POST_APPLICATION_STAGES = ("applied", "interview", "offer")
 
 PROMOTABLE_STAGES = ("manual_review", "scored")
 """Stages ``request_promote`` accepts: the Review tab and the Archive tab's weak rows."""
+DASHBOARD_SCORE_MIN = 7
+"""The Dashboard's score floor. A ``scored`` job below it is not on the Dashboard, only on the Archive tab."""
+
+
+def is_weak_match(relevance_score: int | None) -> bool:
+    """True for a job the board counts as a weak match: its score is under the Dashboard's floor.
+
+    The Dashboard lists ``relevance_score >= DASHBOARD_SCORE_MIN``, so a null score is below
+    it. Such a ``scored`` job gets "Promote" on the Archive tab, and "Looks fine — keep it" on
+    its job page; both call :func:`request_promote`.
+    """
+    return (relevance_score or 0) < DASHBOARD_SCORE_MIN
+
 
 _REATTRIBUTE_STAGES = ("applied", "interview", "offer", "withdrawn", "rejected", "not_selected")
 

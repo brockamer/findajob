@@ -14,7 +14,6 @@ to ``/jobs/{fp}/research``.
 
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -26,6 +25,7 @@ from findajob.background_tasks import PREP_TASK_KINDS
 from findajob.classification import MIN_USABLE_JD_CHARS
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels
 from findajob.timeutil import parse_utc
+from findajob.web.title_drafting import draft_title_tokens
 
 # ── words ──────────────────────────────────────────────────────────────────────
 
@@ -33,6 +33,7 @@ PASS_LABEL = "Pass ▾"
 HIDE_LABEL = "Hide jobs like this…"
 DIFFERENT_JOB_LABEL = "This rejection was for a different job…"
 
+KEEP_LABEL = "Looks fine — keep it"
 HEADING_CHECK = "Check this one"
 LINE_TOO_SHORT = "The posting was too short to judge."
 LINE_RESEARCH_STOPPED = "Research stopped before it finished."
@@ -179,8 +180,22 @@ def display_reason(stored: str | None, reasons: Sequence[str]) -> str:
     return text
 
 
-# Routes that start a prep run or move the job's folder. While prep runs they are not offered.
-_FOLDER_ROUTES = frozenset({"research", "write", "applied", "later", "pass", "redo-drafts", "bring-back-research"})
+# Routes that start a prep run or move the job's folder (into or out of ``_waitlisted/``,
+# ``_rejected/`` and the other stage folders). While prep runs they are not offered.
+_FOLDER_ROUTES = frozenset(
+    {
+        "research",
+        "write",
+        "applied",
+        "later",
+        "pass",
+        "redo-drafts",
+        "bring-back",
+        "bring-back-research",
+        "undo-pass",
+        "back-in-play",
+    }
+)
 
 _PRE_APPLICATION = frozenset({"scored", "briefing_ready", "materials_drafted", "manual_review", "waitlisted"})
 _APPLIED_GROUP = frozenset({"applied", "response_received", "interview", "offer"})
@@ -202,6 +217,7 @@ def build_panel(
     reasons: Sequence[str],
     current_reason: str = "",
     short_posting: bool = False,
+    weak_match: bool = False,
 ) -> ActionPanel:
     """The actions for one job, from its stage and a few facts about it.
 
@@ -210,6 +226,9 @@ def build_panel(
     ``prep_running`` from ``actions.prep_is_running``. ``reasons`` is the user's reason list
     (``config_loader.load_reject_reasons()[0]``); ``current_reason`` is the stored reason of
     a closed job. ``short_posting`` is :func:`is_short_posting` of the stored posting.
+    ``weak_match`` is ``actions.is_weak_match`` of the job's score: the board counts the job
+    as a weak match, so a ``scored`` job offers "Looks fine — keep it" as the Archive tab's
+    Promote does.
 
     A job findajob is working on gets no buttons that start work or move the folder. A job
     before research (found but not yet looked at), a job being researched and a duplicate get
@@ -223,17 +242,18 @@ def build_panel(
     panel = ActionPanel()
     if stage in _PRE_APPLICATION:
         panel.hide_like_this = True
+        keep = [Button(KEEP_LABEL, "keep")] if stage == "scored" and weak_match else []
         if stage == "scored" and not has_briefing:
             if interrupted == "research":
                 panel.line = LINE_RESEARCH_STOPPED
-            panel.buttons = [Button("Research it", "research", "primary"), Button("Later", "later")]
+            panel.buttons = [Button("Research it", "research", "primary"), *keep, Button("Later", "later")]
         elif stage in ("scored", "briefing_ready"):
             if interrupted == "drafts":
                 panel.line = LINE_DRAFTS_STOPPED
                 first = Button("Finish my drafts", "write", "primary")
             else:
                 first = Button("Write my application", "write", "primary")
-            panel.buttons = [first, _applied_button(synthetic), Button("Later", "later")]
+            panel.buttons = [first, _applied_button(synthetic), *keep, Button("Later", "later")]
         elif stage == "materials_drafted":
             panel.buttons = [
                 _applied_button(synthetic, "primary"),
@@ -244,7 +264,11 @@ def build_panel(
             panel.heading = HEADING_CHECK
             if short_posting:
                 panel.line = LINE_TOO_SHORT
-            panel.buttons = [Button("Looks fine — keep it", "keep", "primary"), Button("Research it", "research")]
+            panel.buttons = [
+                Button(KEEP_LABEL, "keep", "primary"),
+                Button("Research it", "research"),
+                Button("Later", "later"),
+            ]
         else:  # waitlisted
             panel.buttons = [
                 Button("Bring back", "bring-back", "primary"),
@@ -292,10 +316,10 @@ def _applied_group_buttons(stage: str) -> list[Button]:
     backup = Button("I withdrew — keep as a backup", "withdrew-backup")
     if stage == "offer":
         return [interview, passed, withdrew, backup]
-    if stage == "interview":
-        return [interview, offer, passed, withdrew, backup, Button("Undo interview", "undo-interview")]
-    if stage == "response_received":  # the handler refuses "They passed" here
-        return [interview, offer, withdrew, backup]
+    if stage == "interview":  # no "Interview scheduled": a second click re-runs the paid interview prep
+        return [offer, passed, withdrew, backup, Button("Undo interview", "undo-interview")]
+    if stage == "response_received":  # the handlers refuse "They passed" and "keep as a backup" here
+        return [interview, offer, withdrew]
     assert stage in POST_APPLICATION_STAGES
     return [interview, offer, passed, withdrew, backup]
 
@@ -315,6 +339,9 @@ def interrupted_prep(
     Only a ``scored`` or ``briefing_ready`` job can read as interrupted, and only when the
     newest ``prep`` or ``prep_phase_b`` task ``failed`` or was ``paused`` and is newer than
     the job's last stage change (a job passed on and brought back since has moved on).
+    The last stage change is the later of ``jobs.stage_updated`` and the newest ``stage`` row of
+    ``audit_log``: ``handle_rejection``, ``handle_waitlist``, ``un_reject_job`` and
+    ``handle_reactivate`` change the stage without stamping ``stage_updated``.
     ``briefing_ready``, or ``scored`` with a kept briefing, gives ``"drafts"``; ``scored``
     with none gives ``"research"``.
 
@@ -332,8 +359,11 @@ def interrupted_prep(
     if task is None or task[0] not in ("failed", "paused"):
         return None
     job = db.execute("SELECT stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()
+    # Read every stage row and take the latest as a date: the column's text is not ordered across formats.
+    audited = db.execute("SELECT changed_at FROM audit_log WHERE job_id=? AND field_changed='stage'", (job_id,))
     task_at = parse_utc(task[2]) or parse_utc(task[1])
-    changed_at = parse_utc(job[0]) if job is not None else None
+    stamps = [parse_utc(job[0]) if job is not None else None, *(parse_utc(r[0]) for r in audited.fetchall())]
+    changed_at = max((t for t in stamps if t is not None), default=None)
     if task_at is None:
         return None
     if changed_at is not None and task_at + _CLOCK_SLACK < changed_at:
@@ -363,20 +393,10 @@ def set_aside_by_findajob(db: sqlite3.Connection, job_id: str, stage: str, dupe:
 
 # ── Hide jobs like this ────────────────────────────────────────────────────────
 
-_PATTERN_SPLIT = re.compile(r"(?<!\\)\\s\+")
-
 
 def hide_phrase(title: str) -> str:
     """The words the drafted title rule matches, joined by spaces ("" when it drafts nothing).
 
     The Hide sheet quotes these, not the whole title, because they are what the rule hides.
     """
-    from findajob.web.routes.exclusion_rule import _draft_title_pattern  # deferred: pulls in FastAPI
-
-    pattern = _draft_title_pattern(title or "")
-    if pattern.startswith(r"\b"):
-        pattern = pattern[2:]
-    if pattern.endswith(r"\b"):
-        pattern = pattern[:-2]
-    words = (re.sub(r"\\(.)", r"\1", part) for part in _PATTERN_SPLIT.split(pattern))
-    return " ".join(w for w in words if w)
+    return " ".join(draft_title_tokens(title or ""))
