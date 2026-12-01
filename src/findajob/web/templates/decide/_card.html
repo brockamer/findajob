@@ -1,0 +1,64 @@
+{#
+  One decide card (#1402). Context: card (see routes/decide.py `_card`), labels, job_labels,
+  return_fields, skip_url, next_item, all_jobs_url.
+  Every choice is a plain form to /jobs/{fp}/<route> carrying return_fields (next=decide, the
+  current n and every skip). A card can have no choices (a duplicate): Skip and Read the posting
+  always show. Ids for the keys (Task 7): #decide-research and #decide-later (the forms),
+  #decide-pass (the details), #decide-skip (the link).
+#}
+{% from "ui/_components.html" import match_mark, sheet_trigger %}
+{% from "jobs/_hide_sheet.html" import hide_sheet %}
+{% set base = "/jobs/" ~ (card.fp | urlencode) %}
+{% set facts = card.facts %}
+{% macro hidden_fields() -%}
+  {%- for name, value in return_fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
+{%- endmacro %}
+<article class="card big-card" id="decide-card">
+  {% if card.check %}
+  <p class="check-head">{{ labels.HEADING_CHECK }}</p>
+  {% else %}
+  <p class="match">{{ match_mark(card.score) }}</p>
+  {% endif %}
+  <h2>{{ card.title }}</h2>
+  <p class="muted">{{ card.company }}</p>
+  {% if card.line %}<p class="card-line">{{ card.line }}</p>{% endif %}
+  <p class="facts">
+    {%- for fact in (facts.place, facts.work_mode, facts.found, facts.pay, facts.people) if fact %}
+    <span class="pill">{{ fact }}</span>
+    {%- endfor %}
+  </p>
+  {% if facts.why %}<div class="why"><b>{{ labels.WHY_MATCHED }}</b> {{ facts.why }}</div>{% endif %}
+  {% if facts.applied_before %}<p class="applied-before">{{ facts.applied_before }}</p>{% endif %}
+  <p><a href="{{ base }}/">{{ labels.READ_POSTING }}</a></p>
+
+  {% if card.buttons %}
+  <div class="choice">
+    {% for b, kind in card.buttons %}
+    {% if b.route == "pass" %}
+    <details id="decide-pass" class="choice-pass">
+      <summary class="btn{% if kind %} {{ kind }}{% endif %}" aria-keyshortcuts="p">{{ b.label }} <small>{{ b.subtitle }}</small></summary>
+      <div class="reasons" role="group" aria-label="{{ labels.WHY_PASS }}">
+        <p class="label" aria-hidden="true">{{ labels.WHY_PASS }}</p>
+        {% for r in card.pass_reasons %}
+        <form class="inline-form" method="post" action="{{ base }}/pass">{{ hidden_fields() }}<input type="hidden" name="reason" value="{{ r }}"><button class="chip" type="submit">{{ r }}</button></form>
+        {% endfor %}
+      </div>
+    </details>
+    {% else %}
+    <form id="decide-{{ b.route }}" class="inline-form" method="post" action="{{ base }}/{{ b.route }}">{{ hidden_fields() }}<button class="btn{% if kind %} {{ kind }}{% endif %}" type="submit" aria-keyshortcuts="{{ b.route[0] }}">{{ b.label }} <small>{{ b.subtitle }}</small></button></form>
+    {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="under">
+    {% if card.buttons %}<span class="muted deck-keys">{{ labels.KEYS_LINE }}</span>{% endif %}
+    <a id="decide-skip" href="{{ skip_url }}" aria-keyshortcuts="ArrowRight">{{ labels.SKIP }}</a>
+    {% if card.hide_like_this %}{{ sheet_trigger("hide-like-this", job_labels.HIDE_LABEL, "ghost sm") }}{% endif %}
+    <a href="{{ all_jobs_url }}">{{ labels.SEE_ALL }}</a>
+  </div>
+</article>
+{% if next_item %}<p class="next-up muted">{{ labels.NEXT_PREFIX }}{{ next_item[0] }}{% if next_item[1] %} · {{ next_item[1] }}{% endif %}</p>{% endif %}
+{% if card.hide_like_this %}
+{{ hide_sheet(card.fp, job_labels, card.hide_phrase, card.hide_pattern, return_fields=return_fields) }}
+{% endif %}

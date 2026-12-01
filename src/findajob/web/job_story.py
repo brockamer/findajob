@@ -249,14 +249,39 @@ def display_title(title: str | None, synthetic: bool) -> str:
 _REMOTE_WORDS = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "on-site": "On-site"}
 
 
-def where_line(company: str | None, location: str | None, remote_status: str | None) -> str:
+def work_mode(remote_status: str | None, location: str | None) -> str:
+    """ "Remote", "Hybrid" or "On-site", or "" when unknown or when the place already says it."""
     place = (location or "").strip()
     arrangement = _REMOTE_WORDS.get((remote_status or "").strip().lower(), "")
     # Locations such as "Remote" or "Springfield (Hybrid)" already say it; don't repeat it.
     if arrangement and arrangement.lower() in place.lower():
-        arrangement = ""
-    parts = [(company or "").strip(), place, arrangement]
+        return ""
+    return arrangement
+
+
+def where_line(company: str | None, location: str | None, remote_status: str | None) -> str:
+    place = (location or "").strip()
+    parts = [(company or "").strip(), place, work_mode(remote_status, location)]
     return " · ".join(p for p in parts if p)
+
+
+def found_ago(created_at: datetime | str | None, *, today: date | None = None, tz: str | None = None) -> str:
+    """ "Found today", "Found yesterday" or "Found N days ago", counted in the stack's zone.
+
+    A stamp that is missing or unreadable gives ""; one in the future counts as today.
+    """
+    moment = _to_datetime(created_at)
+    if moment is None:
+        return ""
+    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+    found_day = aware.astimezone(local_zoneinfo(tz)).date()
+    current = today if today is not None else today_local(tz)
+    days = max((current - found_day).days, 0)
+    if days == 0:
+        return "Found today"
+    if days == 1:
+        return "Found yesterday"
+    return f"Found {days} days ago"
 
 
 # The first words of the fixed sentences the pre-filter and the scorer write in place of

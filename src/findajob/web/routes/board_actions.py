@@ -14,6 +14,7 @@ import os
 import sqlite3
 import subprocess  # noqa: F401 — tests patch ``board_actions.subprocess.Popen``; it is the shared module object
 from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -25,11 +26,13 @@ from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
 from findajob.web.cron_dispatch import dispatch_cron
+from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.job_actions import NOTICES, SENT_KEPT
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, free_mode_refusal
+from findajob.web.return_to import DECIDE_PATH, decide_url, wants_decide
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -1148,18 +1151,60 @@ def reattribute_from_archive(
 @router.post("/board/trigger-triage")
 def trigger_triage(
     request: Request,
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
     """Manually fire ``scripts/triage.py`` from the dashboard first-triage
     banner (#752). Delegates to the shared ``dispatch_cron`` (#650) so the
     launch path stays single-sourced with ``/tools/trigger-cron/triage``.
     Override ``redirect_url`` to preserve the banner's destination.
+
+    With ``next=decide`` (Search now on the decide deck, #1402) every answer is a
+    303 back to ``/decide/`` with no count, and a refusal becomes a fixed notice
+    code (``_search_refusal_code``) instead of an error page. Any other ``next``
+    keeps the banner's answers exactly.
     """
     base_root = request.app.state.base_root
-    return dispatch_cron(
-        "triage",
-        db,
-        base_root,
-        source="dashboard_banner",
-        redirect_url="/board/dashboard?triage_launched=1",
-    )
+    if not wants_decide(next):
+        return dispatch_cron(
+            "triage",
+            db,
+            base_root,
+            source="dashboard_banner",
+            redirect_url="/board/dashboard?triage_launched=1",
+        )
+    try:
+        dispatch_cron("triage", db, base_root, source="decide", redirect_url=DECIDE_PATH)
+    except HTTPException as exc:
+        return RedirectResponse(
+            decide_url(n=None, skip=(), error=_search_refusal_code(exc, base_root)), status_code=303
+        )
+    return RedirectResponse(DECIDE_PATH, status_code=303)
+
+
+def _search_refusal_code(exc: HTTPException, base_root: Path) -> str | None:
+    """The decide deck's notice for a refused Search now (Open question 1, A).
+
+    Calls no gate. It reads the refusal itself, and for a 409 re-reads the state that caused it.
+    ``dispatch_cron`` checks the tile, then a running search, then the budget, then free mode.
+
+    - 402, the budget used up: ``spend_ceiling``.
+    - A 409 that carries ``TOAST_DETAIL_HEADER``: ``free_search``. Only ``free_mode_refusal`` sets
+      it on this path, so the refusal itself says free mode refused; the deck reads the live
+      sentence. This comes before any re-read, so a state that changed after the refusal cannot
+      turn it into another notice.
+    - Any other 409: the tile turned off (``search_failed``) or a search already running (no
+      code; the deck shows its searching line).
+    - Anything else (the launch failing): ``search_failed``.
+    """
+    if exc.status_code == 402:
+        return "spend_ceiling"
+    if exc.status_code == 409:
+        if TOAST_DETAIL_HEADER in (exc.headers or {}):
+            return "free_search"
+        tile = CRON_TILES_BY_SLUG.get("triage")
+        if tile is None or not tile.enabled:
+            return "search_failed"
+        if is_currently_running("triage", base_root):
+            return None
+    return "search_failed"

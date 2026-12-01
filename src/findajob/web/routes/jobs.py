@@ -30,11 +30,11 @@ from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
-from findajob.web import job_actions, job_documents, job_story
+from findajob.web import decide, job_actions, job_documents, job_story
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
-from findajob.web.return_to import job_page_url
+from findajob.web.return_to import decide_url, job_page_url, parse_n, wants_decide
 from findajob.web.routes.materials import (
     POST_APPLIED_STAGES,
     _build_podcast_context,
@@ -375,6 +375,11 @@ def job_page(
 # the three free-mode codes) turn into text on the page. ``undo-applied`` is the one
 # HTMX route: the toast's Undo swaps into the toast, so it answers 200 with an
 # ``HX-Redirect`` instead of a redirect the toast would swallow.
+#
+# ``research``, ``later``, ``pass`` and ``hide-like-this`` also take ``next``, ``n`` and ``skip``
+# (#1402). Only ``next=decide`` changes the answer: the same action runs, then the route answers
+# 303 to the decide deck (``/decide/?n=…&skip=…``) instead of the job page. ``n`` is the count of
+# cards already passed; ``_answer`` adds one only when the deck moves on to the next card.
 
 _ACTIONS_ANCHOR = "#actions"
 
@@ -410,6 +415,42 @@ def _back(fingerprint: str, *, done: str | None = None, error: str | None = None
     return RedirectResponse(_back_url(fingerprint, done=done, error=error), status_code=303)
 
 
+def _moves_on(error: str | None) -> bool:
+    """True when the deck leaves the card: a done choice (no error), or a job that changed (``moved``).
+
+    ``already`` and ``lost_race`` carry no error, so they count as done. A refusal that keeps the
+    same card (``queue_full``, ``spend_ceiling``, ``free_prep``) and any code this map does not
+    know stay on it.
+    """
+    return error is None or error in decide.DECIDE_CODE_MAP
+
+
+def _answer(
+    fingerprint: str,
+    next_name: str,
+    n: str,
+    skip: list[str],
+    *,
+    moved_on: bool,
+    done: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """The job page's answer, or with ``next=decide`` the deck's (#1402).
+
+    Any other ``next`` is the job page, byte for byte. With ``next=decide``, ``stale`` and
+    ``prep_running`` read as ``moved``, ``n`` rises by one only when ``moved_on`` is true, and
+    ``return_to.decide_url`` validates ``n`` and ``skip`` and builds the URL. A bad ``n`` is dropped,
+    not counted.
+    """
+    if not wants_decide(next_name):
+        return _back(fingerprint, done=done, error=error)
+    passed = parse_n(n)
+    if moved_on and passed is not None:
+        passed += 1
+    code = decide.DECIDE_CODE_MAP.get(error, error) if error else None
+    return RedirectResponse(decide_url(n=passed, skip=skip, done=done, error=code), status_code=303)
+
+
 def _error_code(result: actions.ActionResult, free: str | None = None) -> str | None:
     """The ``?action_error`` code for a refused result; ``None`` for ``done``, ``already`` and ``lost_race``.
 
@@ -430,23 +471,41 @@ def _error_code(result: actions.ActionResult, free: str | None = None) -> str | 
 
 
 @router.post("/jobs/{fingerprint}/research")
-def research(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+def research(
+    fingerprint: str,
+    next: str = Form(""),
+    n: str = Form(""),
+    skip: list[str] = Form([]),  # noqa: B008
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
     result = actions.request_prep(db, fingerprint, source_event="job_page_prep_dispatched")
-    return _back(fingerprint, error=_error_code(result, "free_prep"))
+    error = _error_code(result, "free_prep")
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
 
 
 @router.post("/jobs/{fingerprint}/later")
-def later(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_waitlist(db, fingerprint)))
+def later(
+    fingerprint: str,
+    next: str = Form(""),
+    n: str = Form(""),
+    skip: list[str] = Form([]),  # noqa: B008
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    error = _error_code(actions.request_waitlist(db, fingerprint))
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
 
 
 @router.post("/jobs/{fingerprint}/pass")
 def pass_job(
     fingerprint: str,
     reason: str = Form(""),
+    next: str = Form(""),
+    n: str = Form(""),
+    skip: list[str] = Form([]),  # noqa: B008
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
-    return _back(fingerprint, error=_error_code(actions.request_reject(db, fingerprint, reason)))
+    error = _error_code(actions.request_reject(db, fingerprint, reason))
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
 
 
 @router.post("/jobs/{fingerprint}/write")
@@ -640,6 +699,9 @@ def hide_like_this(
     choice: str = Form(""),
     pattern: str = Form(""),
     sentence: str = Form(""),
+    next: str = Form(""),
+    n: str = Form(""),
+    skip: list[str] = Form([]),  # noqa: B008
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
     """ "Hide jobs like this…": the per-job exclusion path of #653, as a plain form post.
@@ -649,23 +711,30 @@ def hide_like_this(
     ``config_loader`` functions ``exclusion_rule.exclude_apply`` calls. The rule is the user's own
     and affects only jobs found from now on. The route checks an empty value and compiles the
     pattern first, so ``ConfigError`` text never reaches the page: a failure is a fixed code.
+
+    With ``next=decide`` the answer goes to the deck instead, and every outcome keeps the card (and
+    ``n``): the user can still Pass the job after hiding jobs like it.
     """
+
+    def answer(*, done: str | None = None, error: str | None = None) -> RedirectResponse:
+        return _answer(fingerprint, next, n, skip, moved_on=False, done=done, error=error)
+
     if db.execute("SELECT 1 FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone() is None:
         raise HTTPException(status_code=404, detail="job not found")
     if choice not in ("title", "describe"):
-        return _back(fingerprint, error="hide_failed")
+        return answer(error="hide_failed")
     # The sentence is one line of prose: runs of whitespace and line breaks become one space, so a
     # line break inside it cannot start a new line in profile.md. (A sentence that itself begins
     # with "## " is written as typed, as on the board.) A pattern keeps its inner text; the writer
     # refuses a line break in it.
     value = pattern.strip() if choice == "title" else " ".join(sentence.split())
     if not value:
-        return _back(fingerprint, error="hide_empty")
+        return answer(error="hide_empty")
     if choice == "title":
         try:
             re.compile(value)
         except re.error:
-            return _back(fingerprint, error="hide_pattern")
+            return answer(error="hide_pattern")
     try:
         if choice == "title":
             # The rule is already there: the user's goal is met, so it is not an error.
@@ -674,10 +743,10 @@ def hide_like_this(
         elif not config_loader.profile_excluded_category_present(value):
             config_loader.append_profile_excluded_category(value)
     except PatternError:
-        return _back(fingerprint, error="hide_pattern")
+        return answer(error="hide_pattern")
     except ProfileSectionMissing:
-        return _back(fingerprint, error="hide_no_section")
+        return answer(error="hide_no_section")
     except (ConfigError, OSError) as exc:
         logger.warning("job_page_hide_failed: %s", type(exc).__name__)  # never the message: it can quote a file
-        return _back(fingerprint, error="hide_failed")
-    return _back(fingerprint, done="hidden")
+        return answer(error="hide_failed")
+    return answer(done="hidden")

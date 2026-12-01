@@ -1,0 +1,210 @@
+"""The new-match queue (#1402, D1): one membership rule shared with the Dashboard and the Review tab."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from findajob.prep.briefing import find_briefing
+from findajob.web import new_matches
+from findajob.web.app import create_app
+from findajob.web.filters import registry as filter_registry
+from findajob.web.filters.url import parse_filter_params
+from findajob.web.routes import board
+from tests.job_page_seed import make_base, make_folder, seed_job
+
+
+@pytest.fixture
+def base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return make_base(tmp_path, monkeypatch)
+
+
+def _conn(base: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _seed_mixed(base: Path) -> None:
+    """A database that holds every kind of row the queue must sort, keep out or put in a group."""
+
+    # One distinct company and title per job, so no row is another's sibling by accident.
+    def job(fp: str, n: int, **cols: object) -> str:
+        return seed_job(base, fingerprint=fp, company=f"Harbor Freight Co-op {n}", title=f"Coordinator {n}", **cols)
+
+    job("s9", 1, relevance_score=9)
+    job("g7_old", 2, relevance_score=7, created_at="2026-03-05T10:00:00+00:00")
+    job("g7_new", 3, relevance_score=7, created_at="2026-03-12T10:00:00+00:00")
+    job("s6", 4, relevance_score=6)
+    briefing = make_folder(base, "kept-briefing", {"briefing.md": "# Briefing\n"})
+    job("brief8", 5, relevance_score=8, prep_folder_path=str(briefing))
+    run8_id = job("run8", 6, relevance_score=8)
+    # A scored 9 whose company and title match an applied sibling (the Dashboard's sibling rule).
+    seed_job(base, fingerprint="sib9", company="Lakeside Supply", title="Operations Coordinator", relevance_score=9)
+    seed_job(
+        base, fingerprint="sib_applied", company="Lakeside Supply", title="Operations Coordinator", stage="applied"
+    )
+    job("check_old", 7, stage="manual_review", relevance_score=None, created_at="2026-03-01T10:00:00+00:00")
+    job("check_new", 8, stage="manual_review", relevance_score=None, created_at="2026-03-09T10:00:00+00:00")
+    job("wait", 9, stage="waitlisted")
+    job("brief_ready", 10, stage="briefing_ready")
+    job("disc", 11, stage="discovered", relevance_score=None)
+    job("rej", 12, stage="rejected")
+    conn = _conn(base)
+    try:
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep', 'running')", (run8_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_queue_groups_and_order(base: Path) -> None:
+    _seed_mixed(base)
+    conn = _conn(base)
+    try:
+        items = new_matches.load_queue(conn)
+    finally:
+        conn.close()
+    fps = [i.fingerprint for i in items]
+    assert fps == ["s9", "g7_new", "g7_old", "check_new", "check_old"]
+    assert "s6" not in fps  # Fair stays out
+    assert "brief8" not in fps  # kept briefing
+    assert "run8" not in fps  # prep running
+    assert "sib9" not in fps  # Dashboard sibling rule
+    for left_out in ("wait", "brief_ready", "disc", "rej", "sib_applied"):
+        assert left_out not in fps
+    assert [i.group for i in items] == ["match"] * 3 + ["check"] * 2
+    assert items[0].relevance_score == 9
+    assert items[-1].relevance_score is None
+    assert items[0].title == "Coordinator 1"
+    assert items[0].company == "Harbor Freight Co-op 1"
+    assert items[0].stage == "scored"
+    assert items[0].synthetic is False
+    assert items[0].id == "id-s9"
+
+
+def test_kept_briefing_is_decided_by_find_briefing(base: Path) -> None:
+    """A folder that holds no briefing file does not keep the job out of the queue."""
+    empty = make_folder(base, "no-briefing", {"notes.txt": "nothing here"})
+    assert find_briefing(empty) is None
+    seed_job(base, fingerprint="folder_only", relevance_score=8, prep_folder_path=str(empty))
+    kept = make_folder(base, "has-briefing", {"briefing.md": "# Briefing\n"})
+    assert find_briefing(kept) is not None
+    seed_job(base, fingerprint="kept", company="Other Co", relevance_score=8, prep_folder_path=str(kept))
+    conn = _conn(base)
+    try:
+        fps = [i.fingerprint for i in new_matches.load_queue(conn)]
+    finally:
+        conn.close()
+    assert "folder_only" in fps
+    assert "kept" not in fps
+
+
+def test_matches_agree_with_the_dashboard(base: Path) -> None:
+    _seed_mixed(base)
+    conn = _conn(base)
+    try:
+        sql, params = board._dashboard_query(parse_filter_params(filter_registry.DASHBOARD_COLUMNS, {}))
+        dash = [
+            r["fingerprint"]
+            for r in conn.execute(sql, params).fetchall()
+            if r["stage"] == "scored"
+            and r["prep_running"] == 0
+            and not (r["prep_folder_path"] and find_briefing(r["prep_folder_path"]) is not None)
+        ]
+        matches = [i.fingerprint for i in new_matches.load_queue(conn) if i.group == "match"]
+    finally:
+        conn.close()
+    assert matches  # the comparison is not vacuous
+    assert set(matches) == set(dash)
+    # The Dashboard has no tiebreaker, so only the distinct scores must agree: 9 first, both 7s after it.
+    assert matches[0] == dash[0] == "s9"
+    assert set(matches[1:]) == set(dash[1:]) == {"g7_new", "g7_old"}
+
+
+def test_checks_agree_with_the_review_tab(base: Path) -> None:
+    _seed_mixed(base)
+    conn = _conn(base)
+    try:
+        sql, params = board._review_query(parse_filter_params(filter_registry.REVIEW_COLUMNS, {}))
+        review = {r["fingerprint"] for r in conn.execute(sql, params).fetchall()}
+        checks = {i.fingerprint for i in new_matches.load_queue(conn) if i.group == "check"}
+    finally:
+        conn.close()
+    assert checks
+    assert checks == review == {"check_new", "check_old"}
+
+
+def test_board_uses_the_one_copy_of_each_rule() -> None:
+    assert board._DASHBOARD_BASE_WHERE is new_matches.DASHBOARD_BASE_WHERE
+    assert board._REVIEW_BASE_WHERE is new_matches.REVIEW_BASE_WHERE
+
+
+def test_counts(base: Path) -> None:
+    _seed_mixed(base)
+    conn = _conn(base)
+    try:
+        items = new_matches.load_queue(conn)
+    finally:
+        conn.close()
+    assert new_matches.counts(items) == (1, 2, 2)
+    assert new_matches.counts([]) == (0, 0, 0)
+
+
+def _hand_item(fp: str, score: int | None, group: str = "match") -> new_matches.QueueItem:
+    return new_matches.QueueItem(
+        fingerprint=fp,
+        id=f"id-{fp}",
+        title="Coordinator",
+        company="Harbor Freight Co-op",
+        relevance_score=score,
+        stage="scored" if group == "match" else "manual_review",
+        group=group,  # type: ignore[arg-type]
+        synthetic=False,
+    )
+
+
+def test_counts_pin_the_strong_threshold() -> None:
+    """A scored 8 is Strong and a scored 7 is Good (the match mark's own boundary)."""
+    items = [_hand_item("eight", 8), _hand_item("seven", 7)]
+    assert new_matches.counts(items) == (1, 1, 0)
+    assert new_matches.counts([_hand_item("ten", 10)]) == (1, 0, 0)
+    assert new_matches.counts([_hand_item("c", None, "check")]) == (0, 0, 1)
+
+
+def test_strong_and_good_agree_with_the_match_mark(base: Path) -> None:
+    """The queue's Strong and Good words are the ``match_mark`` macro's, at the same score."""
+    app = create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
+
+    def render(score: int) -> str:
+        return app.state.templates.env.from_string(
+            '{% from "ui/_components.html" import match_mark %}{{ match_mark(s) }}'
+        ).render(s=score)
+
+    strong = render(new_matches.STRONG_MIN)
+    assert "Strong match" in strong
+    assert "Good match" not in strong
+    good = render(new_matches.STRONG_MIN - 1)
+    assert "Good match" in good
+    assert "Strong match" not in good
+    # The lowest queue score is a Good match, the floor of the group.
+    assert "Good match" in render(new_matches.DASHBOARD_SCORE_MIN)
+    # counts() splits at the same boundary.
+    at = _hand_item("at", new_matches.STRONG_MIN)
+    below = _hand_item("below", new_matches.STRONG_MIN - 1)
+    assert new_matches.counts([at]) == (1, 0, 0)
+    assert new_matches.counts([below]) == (0, 1, 0)
+
+
+def test_queue_stages_are_what_load_queue_returns(base: Path) -> None:
+    _seed_mixed(base)
+    conn = _conn(base)
+    try:
+        items = new_matches.load_queue(conn)
+    finally:
+        conn.close()
+    assert new_matches.QUEUE_STAGES == ("scored", "manual_review")
+    assert items
+    assert {i.stage for i in items} == set(new_matches.QUEUE_STAGES)

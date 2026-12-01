@@ -607,3 +607,39 @@ def test_every_scenario_step_is_plain_language():
         for step in steps:
             assert plain_copy_problems(step.title) == [], step.title
             assert plain_copy_problems(step.text) == [], step.text
+
+
+def test_work_mode():
+    assert js.work_mode("Remote", "Remote") == ""  # the place already says it
+    assert js.work_mode("hybrid", "Springfield") == "Hybrid"
+    assert js.work_mode("Onsite", "Springfield") == "On-site"
+    assert js.work_mode("On-site", "Springfield") == "On-site"
+    assert js.work_mode("Unknown", "Springfield") == ""
+    assert js.work_mode(None, None) == ""
+    assert js.work_mode("Remote", "Remote, US") == ""
+    assert "Unknown" not in js.work_mode("Unknown", "Springfield")
+
+
+@pytest.mark.parametrize(
+    ("created_at", "want"),
+    [
+        ("2026-03-20T09:00:00+00:00", "Found today"),
+        ("2026-03-19T09:00:00+00:00", "Found yesterday"),
+        ("2026-03-18T09:00:00+00:00", "Found 2 days ago"),
+        ("2026-03-10T09:00:00+00:00", "Found 10 days ago"),
+        ("2026-03-25T09:00:00+00:00", "Found today"),  # a future stamp clamps to today
+        (datetime(2026, 3, 19, 9, 0, tzinfo=UTC), "Found yesterday"),
+        (None, ""),
+        ("", ""),
+        ("not a date", ""),
+    ],
+)
+def test_found_ago(created_at, want, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    assert js.found_ago(created_at, today=TODAY) == want
+
+
+def test_found_ago_counts_days_in_the_stacks_zone(monkeypatch):
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    # 02:00 UTC on the 20th is the evening of the 19th in Los Angeles: yesterday, not today.
+    assert js.found_ago("2026-03-20T02:00:00+00:00", today=TODAY) == "Found yesterday"
