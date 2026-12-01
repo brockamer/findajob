@@ -793,7 +793,6 @@ def test_search_now_refused_by_free_mode_shows_the_live_sentence(
 
     _seed_out_of_queue(base)
     monkeypatch.setattr("findajob.web.cron_dispatch.launch_refusal", refuse)
-    monkeypatch.setattr("findajob.web.routes.board_actions.launch_refusal", refuse)
     monkeypatch.setattr("findajob.web.routes.materials.launch_refusal", refuse)
     location = _refused(client)
     assert location == "/decide/?action_error=free_search"
@@ -823,7 +822,7 @@ def test_search_now_with_a_disabled_tile_says_it_could_not_start(
     from findajob.web.cron_registry import CRON_TILES_BY_SLUG
 
     monkeypatch.setitem(CRON_TILES_BY_SLUG, "triage", dataclasses.replace(CRON_TILES_BY_SLUG["triage"], enabled=False))
-    monkeypatch.setattr("findajob.web.routes.board_actions.launch_refusal", lambda kind, **_kw: "refused")
+    monkeypatch.setattr("findajob.web.cron_dispatch.launch_refusal", lambda kind, **_kw: "refused")
     location = _refused(client)
     assert location == "/decide/?action_error=search_failed"
     assert popen_calls == []
@@ -906,3 +905,45 @@ def test_decide_js_strips_only_the_two_notice_codes() -> None:
     assert lists == ["'action_error', 'done'"]
     for kept in ("'skip'", "'n'"):
         assert kept not in lists[0]
+
+
+# ── a free-mode refusal is read from the refusal itself (M1) ───────────────────
+
+
+def test_a_free_mode_refusal_is_free_search_whatever_the_state_is_now() -> None:
+    """The 409 that carries the toast header is free mode's own; no state re-read can change it."""
+    from fastapi import HTTPException
+
+    from findajob.web.launch_refusal import free_mode_refusal
+    from findajob.web.routes import board_actions
+
+    refusal = free_mode_refusal("The free limit for searching is used up today.")
+    # The search tile is on, none is running and free mode has since lifted: still the free-mode notice.
+    assert board_actions._search_refusal_code(refusal, Path("/nonexistent-base")) == "free_search"
+    # Any other 409 is read from the state: no header means free mode did not refuse.
+    other = HTTPException(status_code=409, detail="'triage' is already running — retry after current run finishes")
+    assert board_actions._search_refusal_code(other, Path("/nonexistent-base")) != "free_search"
+    assert board_actions._search_refusal_code(HTTPException(status_code=402, detail="x"), Path("/x")) == "spend_ceiling"
+    assert board_actions._search_refusal_code(HTTPException(status_code=500, detail="x"), Path("/x")) == "search_failed"
+
+
+def test_a_free_mode_refusal_wins_over_a_search_that_started_since(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Free mode refused the launch; a search that appears right after must not turn it into 'searching'."""
+    from findajob.web.routes import board_actions
+
+    seen: list[str] = []
+
+    def refuse(kind: str, **_kw: object) -> str | None:
+        seen.append(kind)
+        return "The free limit for searching is used up today." if kind == "triage" else None
+
+    monkeypatch.setattr("findajob.web.cron_dispatch.launch_refusal", refuse)
+    # After the refusal, a search is reported as running (a race); the answer must still be free_search.
+    monkeypatch.setattr(board_actions, "is_currently_running", lambda slug, root: True)
+    monkeypatch.setattr("findajob.web.cron_dispatch.is_currently_running", lambda slug, root: False)
+    r = client.post("/board/trigger-triage", data={"next": "decide"})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/decide/?action_error=free_search"
+    assert seen == ["triage"]

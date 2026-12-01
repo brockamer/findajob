@@ -1536,6 +1536,21 @@ class TestDecideReturn:
         assert "stale" not in _loc(r)
         assert _stage(base) == "applied"
 
+    def test_a_refused_later_changes_nothing_and_the_deck_says_so(self, client: TestClient, base: Path) -> None:
+        """Later on a job that has already been applied to is refused: no stage change, no audit row."""
+        seed_job(base, stage="applied")
+        seed_job(base, fingerprint="nxt", stage="scored", title="Dock Lead")
+        audit_before = _q(base, "SELECT COUNT(*) FROM audit_log")[0][0]
+        r = _post(client, "later", next="decide", n="1")
+        assert (r.status_code, _loc(r)) == (303, "/decide/?n=2&action_error=moved")
+        assert _stage(base) == "applied" and _stage(base, "nxt") == "scored"
+        assert _q(base, "SELECT COUNT(*) FROM audit_log")[0][0] == audit_before
+        deck = client.get(_loc(r))
+        assert deck.status_code == 200
+        assert "That job had changed, so findajob moved on to the next one." in deck.text
+        assert "Here&#39;s where it is now" not in deck.text and "Here's where it is now" not in deck.text
+        assert "waitlisted" not in deck.text
+
     def test_a_running_prep_is_moved_and_adds_one(self, client: TestClient, base: Path) -> None:
         job_id = seed_job(base, stage="scored")
         _seed_task(base, job_id, kind="prep")

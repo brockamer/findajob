@@ -382,6 +382,22 @@ def test_card_buttons_use_the_decide_words_and_stay_plain_copy():
         assert b.label not in {"Looks fine, keep it", "Write my application", "Bring back"}
 
 
+def test_card_buttons_for_an_interrupted_research_are_the_same_three():
+    # A stopped research adds a line to the panel, not a button; the deck still offers the three.
+    panel = _panel("scored", interrupted="research")
+    assert panel.line == job_actions.LINE_RESEARCH_STOPPED
+    assert _shown(panel) == _CARD_SHOWN
+    assert "write" not in [b.route for b in decide.card_buttons(panel)]
+
+
+@pytest.mark.parametrize("stage", ["scored", "manual_review"])
+def test_card_buttons_for_a_synthetic_job_are_the_same_three(stage: str):
+    # A synthetic (cold-outreach) job differs only in its "applied" button, which the deck never shows.
+    panel = _panel(stage, synthetic=True)
+    assert _shown(panel) == _CARD_SHOWN
+    assert "applied" not in [b.route for b in decide.card_buttons(panel)]
+
+
 def test_card_buttons_offer_nothing_the_panel_does_not():
     # A job outside the queue (here a rejected one) has none of the three routes on its panel.
     assert decide.card_buttons(_panel("rejected")) == ()
