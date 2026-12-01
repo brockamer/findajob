@@ -39,6 +39,7 @@ SKIP = "Skip"
 READ_POSTING = "Read the posting"
 SEE_ALL = "See all as a list"
 NEXT_PREFIX = "Next: "
+WHY_MATCHED = "Why it matched."
 PEOPLE_YOU_KNOW = "People you know"
 SEARCH_NOW = "Search now"
 GO_BACK = "Go back to them"
@@ -55,6 +56,35 @@ CHECK_UNSURE = "findajob wasn't sure about this one. Have a look yourself."
 # A choice route's refusal code, as the deck says it: the job has changed, so the deck moves on
 # (the job page's "Here's where it is now." would be false on a deck). Every other code passes through.
 DECIDE_CODE_MAP = {"stale": "moved", "prep_running": "moved"}
+
+
+# ── notices (D3) ───────────────────────────────────────────────────────────────
+
+# The allow-list of ``?action_error=`` codes the page shows, with their words. The shared codes
+# reuse the job page's sentences; only ``moved`` is the deck's own. Any other value (``stale``,
+# ``prep_running``, a code from another page, or anything typed) shows nothing and is never echoed.
+_ERROR_NOTICES: dict[str, str] = {
+    "moved": MOVED,
+    **{
+        code: job_actions.NOTICES[code]
+        for code in ("queue_full", "spend_ceiling", "hide_empty", "hide_pattern", "hide_failed", "hide_no_section")
+    },
+}
+# The free-mode codes and the task kinds whose live sentence each one speaks for. The route reads
+# that sentence (``materials._free_mode_notice``): this module imports no route module.
+FREE_KINDS: dict[str, tuple[str, ...]] = {"free_prep": job_actions.FREE_KINDS["free_prep"]}
+NOTICE_CODES: frozenset[str] = frozenset({*_ERROR_NOTICES, *FREE_KINDS})
+_DONE_NOTICES: dict[str, str] = {"hidden": job_actions.DONE_NOTICES["hidden"]}
+
+
+def error_notice(code: str) -> str:
+    """The sentence for a fixed ``?action_error=`` code, or "" (a free-mode code is the route's to read)."""
+    return _ERROR_NOTICES.get(code, "")
+
+
+def done_notice(code: str) -> str:
+    """The sentence for a fixed ``?done=`` code (only ``hidden``), or ""."""
+    return _DONE_NOTICES.get(code, "")
 
 
 def skipped_text(count: int) -> str:

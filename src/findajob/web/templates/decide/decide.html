@@ -1,0 +1,27 @@
+{#
+  The decide deck (#1402): new matches one at a time.
+  Context: labels (findajob.web.decide), job_labels (findajob.web.job_actions), home_url,
+  all_jobs_url, notice, card (dict or none), progress ("2 of 6", "" with no card), position, total,
+  return_fields ((name, value) pairs every form posts back), skip_url, next_item ((title, company)
+  or none). With no card left the deck shows no progress and no card: the end, empty, first-run
+  and searching states go in the `else` below (Task 6, _end.html).
+#}
+{% extends "ui/base.html" %}
+{% block title %}{{ labels.PAGE_TITLE }}{% endblock %}
+{% block content %}
+<div class="deck">
+  <div class="prog">
+    <a href="{{ home_url }}">{{ labels.DONE_FOR_NOW }}</a>
+    {% if card %}
+    <progress class="bar" value="{{ position }}" max="{{ total }}" aria-hidden="true"></progress>
+    <span id="decide-progress">{{ progress }}</span>
+    {% endif %}
+  </div>
+  {% if notice %}<p class="card pad deck-notice job-notice" role="status">{{ notice }}</p>{% endif %}
+  {% if card %}
+  {% include "decide/_card.html" %}
+  {% else %}
+  {# Task 6: decide/_end.html (end, empty, first run, searching). #}
+  {% endif %}
+</div>
+{% endblock %}

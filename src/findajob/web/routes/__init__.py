@@ -8,6 +8,7 @@ from findajob.web.routes import (
     board,
     board_actions,
     config,
+    decide,
     docs,
     exclusion_rule,
     filter_proposals,
@@ -105,3 +106,5 @@ router.include_router(docs.router)
 router.include_router(notifications.router, dependencies=_guard)
 router.include_router(ui.router, dependencies=_guard)
 router.include_router(jobs.router, dependencies=_guard)
+# The decide deck (#1402): one GET page, behind the onboarding guard like the job page.
+router.include_router(decide.router, dependencies=_guard)

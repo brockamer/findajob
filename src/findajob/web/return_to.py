@@ -45,6 +45,14 @@ def parse_n(raw: str | None) -> int | None:
     return value if value <= MAX_N else None
 
 
+def parse_skips(values: Iterable[str]) -> list[str]:
+    """The deck's skipped fingerprints: each kept only when it is 1 to 64 letters, digits, ``_`` or ``-``.
+
+    At most 200 are kept, in their order. The decide page and ``decide_url`` share this rule.
+    """
+    return [s for s in values if _SKIP_RE.fullmatch(s)][:MAX_SKIPS]
+
+
 def decide_url(
     *,
     n: int | None,
@@ -61,8 +69,7 @@ def decide_url(
     params: list[tuple[str, str]] = []
     if n is not None and 0 <= n <= MAX_N:
         params.append(("n", str(n)))
-    kept = [s for s in skip if _SKIP_RE.fullmatch(s)][:MAX_SKIPS]
-    params.extend(("skip", s) for s in kept)
+    params.extend(("skip", s) for s in parse_skips(skip))
     if done:
         params.append(("done", done))
     if error:

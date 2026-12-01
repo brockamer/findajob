@@ -1028,3 +1028,140 @@ button.chip:hover {
 .fc-viewer.fc-full .fc-card {
   min-height: 320px;
 }
+
+/* --- decide mode (#1402) --- */
+.deck {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.prog {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 14px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.prog .bar {
+  flex: 1;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunk);
+  accent-color: var(--accent);
+  appearance: none;
+  overflow: hidden;
+}
+.prog .bar::-webkit-progress-bar {
+  background: var(--sunk);
+}
+.prog .bar::-webkit-progress-value {
+  background: var(--accent);
+}
+.prog .bar::-moz-progress-bar {
+  background: var(--accent);
+}
+.deck-notice {
+  margin: 0 0 12px;
+}
+.big-card {
+  padding: 22px;
+}
+.big-card h2 {
+  font-size: 22px;
+  margin: 4px 0 2px;
+}
+.big-card > .muted {
+  margin: 0 0 10px;
+}
+.big-card .match {
+  margin: 0;
+}
+.check-head {
+  margin: 0;
+  font-weight: 650;
+  color: var(--warn);
+}
+.card-line {
+  margin: 0 0 10px;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.why {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.applied-before {
+  margin: 8px 0;
+  color: var(--ink-2);
+}
+.choice {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 18px 0 8px;
+}
+.choice .inline-form {
+  display: block;
+}
+.choice .btn {
+  width: 100%;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 12px;
+  font-size: 16px;
+  white-space: normal;
+  text-align: center;
+}
+.choice .btn small {
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.9;
+}
+.choice-pass > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.choice-pass > summary::-webkit-details-marker {
+  display: none;
+}
+.choice-pass[open] {
+  grid-column: 1 / -1;
+}
+.reasons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.reasons .label {
+  margin: 0 6px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.next-up {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .choice {
+    grid-template-columns: 1fr;
+  }
+}
