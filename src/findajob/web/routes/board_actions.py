@@ -22,7 +22,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
 from findajob.background_tasks import running_prep_sql
-from findajob.llm.free_mode import launch_refusal
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
@@ -1186,24 +1185,26 @@ def trigger_triage(
 def _search_refusal_code(exc: HTTPException, base_root: Path) -> str | None:
     """The decide deck's notice for a refused Search now (Open question 1, A).
 
-    Calls no gate: it reads the refusal's status and re-reads the state that caused it.
+    Calls no gate. It reads the refusal itself, and for a 409 re-reads the state that caused it.
     ``dispatch_cron`` checks the tile, then a running search, then the budget, then free mode.
 
     - 402, the budget used up: ``spend_ceiling``.
-    - A search already running: no code; the deck shows its searching line.
-    - Free mode refusing a search: ``free_search``; the deck reads the live sentence.
-    - Anything else (the tile turned off, the launch failing): ``search_failed``.
-
-    The tile is read before free mode, so a turned-off search never reads as a free-mode limit.
+    - A 409 that carries ``TOAST_DETAIL_HEADER``: ``free_search``. Only ``free_mode_refusal`` sets
+      it on this path, so the refusal itself says free mode refused; the deck reads the live
+      sentence. This comes before any re-read, so a state that changed after the refusal cannot
+      turn it into another notice.
+    - Any other 409: the tile turned off (``search_failed``) or a search already running (no
+      code; the deck shows its searching line).
+    - Anything else (the launch failing): ``search_failed``.
     """
     if exc.status_code == 402:
         return "spend_ceiling"
     if exc.status_code == 409:
+        if TOAST_DETAIL_HEADER in (exc.headers or {}):
+            return "free_search"
         tile = CRON_TILES_BY_SLUG.get("triage")
         if tile is None or not tile.enabled:
             return "search_failed"
         if is_currently_running("triage", base_root):
             return None
-        if launch_refusal("triage") is not None:
-            return "free_search"
     return "search_failed"
