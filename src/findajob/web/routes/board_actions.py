@@ -11,7 +11,6 @@ prep keeps running after the request finishes.
 from __future__ import annotations
 
 import os
-import shutil
 import sqlite3
 import subprocess  # noqa: F401 — tests patch ``board_actions.subprocess.Popen``; it is the shared module object
 from collections.abc import Callable
@@ -35,7 +34,6 @@ from findajob.actions import (
     notify_waitlist_resurface,
     promote_from_fallback,
     promote_to_scored,
-    resurface_briefing,
     un_apply_job,
     un_interview_job,
     un_not_selected_job,
@@ -44,9 +42,6 @@ from findajob.actions import (
 )
 from findajob.audit import log_event, write_audit
 from findajob.classification import is_synthetic_job
-from findajob.llm.free_mode import launch_refusal
-from findajob.paths import BASE, resolve_prep_folder
-from findajob.spend_ceiling import check_launch_gate
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
@@ -85,10 +80,36 @@ def _row_leaves(outcome: str) -> HTMLResponse:
 
 
 def _prep_queue_full_response() -> HTMLResponse:
+    # Read the cap from findajob.actions, where the claim enforces it, so the message
+    # cannot drift from the number (the module alias above is an import-time copy).
     return HTMLResponse(
-        f"Prep queue full ({MAX_CONCURRENT_PREPS} in flight). Try again in a few minutes.",
+        f"Prep queue full ({actions_module.MAX_CONCURRENT_PREPS} in flight). Try again in a few minutes.",
         status_code=429,
     )
+
+
+def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
+    """The board's error for a gate function's refusal, or ``None`` when it did not refuse.
+
+    404 for an unknown fingerprint, 402 with the amounts for the spend ceiling,
+    and the free-mode 409 for a free-mode refusal. The 429 queue-full response and
+    the 409 stage detail differ per route, so each route maps those itself.
+    """
+    if result.outcome == "not_found":
+        return HTTPException(status_code=404, detail="Job not found")
+    if result.outcome == "spend_ceiling":
+        assert result.spend is not None
+        return HTTPException(
+            status_code=402,
+            detail=(
+                f"Monthly LLM spend ceiling reached: ${result.spend.current_sum_usd:.2f} / "
+                f"${result.spend.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
+            ),
+        )
+    if result.outcome == "free_refused":
+        assert result.sentence is not None
+        return free_mode_refusal(result.sentence)
+    return None
 
 
 _DASHBOARD_ROW_SQL = (
@@ -115,6 +136,13 @@ def _persisted_columns(
     parsed = parse_filter_params(specs, dict(parse_qsl(view_prefs.load(db, tab) or "")))
     visible = set(parsed.cols) if parsed.cols else {s.name for s in specs if s.default_visible}
     return ordered_specs(specs, parsed.cols), visible
+
+
+def _render_current_dashboard_row(request: Request, db: sqlite3.Connection, fingerprint: str) -> HTMLResponse:
+    """Re-read the dashboard row and render it (after a gate function ran)."""
+    row = _fetch_dashboard_row(db, fingerprint)
+    assert row is not None  # the gate function found it a moment ago
+    return _render_dashboard_row(request, row, db)
 
 
 def _render_dashboard_row(request: Request, row: sqlite3.Row, db: sqlite3.Connection) -> HTMLResponse:
@@ -231,81 +259,15 @@ def prep(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    row = _fetch_dashboard_row(db, fingerprint)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    # Idempotency: already in flight or already prepped — return current row unchanged.
-    if row["stage"] in ("prep_in_progress", "materials_drafted"):
-        return _render_dashboard_row(request, row, db)
-
-    job = db.execute(
-        "SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-
-    # #1222: a scored row whose prep folder still holds a briefing (the
-    # decision-window reaper reset it) goes straight back to briefing_ready.
-    # Phase A's work is on disk, so no subprocess and no spend — which is why
-    # this runs before the spend-ceiling gate.
-    if resurface_briefing(db, job["id"]):
-        db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
-        db.commit()
-        updated = _fetch_dashboard_row(db, fingerprint)
-        assert updated is not None  # we just updated this row
-        return _render_dashboard_row(request, updated, db)
-
-    refusal = check_launch_gate(db)
-    if refusal is not None:
-        raise HTTPException(
-            status_code=402,
-            detail=(
-                f"Monthly LLM spend ceiling reached: ${refusal.current_sum_usd:.2f} / "
-                f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
-            ),
-        )
-
-    free_refusal = launch_refusal("prep")
-    if free_refusal is not None:
-        raise free_mode_refusal(free_refusal)
-
-    # Atomic claim: a single conditional UPDATE flips stage to prep_in_progress
-    # only if the job is still claimable and the cap has room, so a double-click /
-    # HTMX retry can win at most one slot (#957). Replaces the old non-atomic
-    # check-then-act (_prep_in_flight read, then a separate UPDATE).
-    claim = _claim_prep_slot(
-        db,
-        job["id"],
-        from_stages=("prep_in_progress", "materials_drafted"),
-        exclude=True,
-        audit_old_value=job["stage"],
-    )
-    if claim == "queue_full":
+    """Research it: Phase A through :func:`findajob.actions.request_prep` (gate order in its docstring)."""
+    result = actions_module.request_prep(db, fingerprint)
+    error = _refusal_error(result)
+    if error is not None:
+        raise error
+    if result.outcome == "queue_full":
         return _prep_queue_full_response()
-    if claim == "invalid_stage":
-        # Lost the race to a concurrent claim — render the current row unchanged.
-        current = _fetch_dashboard_row(db, fingerprint)
-        assert current is not None
-        return _render_dashboard_row(request, current, db)
-
-    # Stage change + its audit row were committed atomically inside the claim (#958).
-    db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
-    db.commit()
-    log_event(
-        "web_prep_dispatched",
-        job_id=job["id"],
-        company=job["company"],
-        title=job["title"],
-    )
-
-    # Phase A only — operator continues from the briefing-first gate at
-    # /materials/{fp}/ by POSTing to /continue-prep (or rejects with a
-    # substantive reason). Spec: the #622 design notes (maintainer-private).
-    _launch_prep_subprocess(db, job, extra_args=("--phase=a",))
-
-    updated = _fetch_dashboard_row(db, fingerprint)
-    assert updated is not None  # we just updated this row
-    return _render_dashboard_row(request, updated, db)
+    # done, already (in flight or prepped) or lost_race: the current row.
+    return _render_current_dashboard_row(request, db, fingerprint)
 
 
 @router.post("/board/jobs/{fingerprint}/regenerate", response_class=HTMLResponse, dependencies=_HTMX)
@@ -314,45 +276,19 @@ def regenerate(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    """Delete the existing prep folder and re-run prep from scratch."""
-    refusal = check_launch_gate(db)
-    if refusal is not None:
-        raise HTTPException(
-            status_code=402,
-            detail=(
-                f"Monthly LLM spend ceiling reached: ${refusal.current_sum_usd:.2f} / "
-                f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
-            ),
-        )
+    """Delete the existing prep folder and re-run prep from scratch.
 
-    free_refusal = launch_refusal("prep")
-    if free_refusal is not None:
-        raise free_mode_refusal(free_refusal)
-
-    row = _fetch_dashboard_row(db, fingerprint)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    # Idempotency: already running — don't clobber a live prep subprocess.
-    if row["stage"] == "prep_in_progress":
-        return _render_dashboard_row(request, row, db)
-
-    job = db.execute(
-        "SELECT id, title, company, url, stage, prep_folder_path FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-
-    # Atomic claim lives inside _execute_regenerate (#957); the cap is enforced
-    # there, so no separate _prep_in_flight pre-check.
-    outcome = _execute_regenerate(db, job, source_event="web_regen_dispatched")
-    if outcome == "queue_full":
+    The refusals (402, 409) come before the 404, as they always did here
+    (``refusals_first=True``); see :func:`findajob.actions.request_regenerate`.
+    """
+    result = actions_module.request_regenerate(db, fingerprint, refusals_first=True)
+    error = _refusal_error(result)
+    if error is not None:
+        raise error
+    if result.outcome == "queue_full":
         return _prep_queue_full_response()
-
-    # claimed, or invalid_stage (a concurrent claim already grabbed it) — either
-    # way render the current row.
-    updated = _fetch_dashboard_row(db, fingerprint)
-    assert updated is not None
-    return _render_dashboard_row(request, updated, db)
+    # done, already (a live run), or lost_race (a concurrent claim): the current row.
+    return _render_current_dashboard_row(request, db, fingerprint)
 
 
 @router.get("/board/jobs/{fingerprint}/regenerate/confirm", response_class=HTMLResponse)
@@ -442,76 +378,30 @@ def continue_prep(
 ) -> HTMLResponse:
     """Promote a briefing_ready job into the Phase B subprocess (#691).
 
-    The briefing-first gate's "continue" half — the operator has read
-    the Phase A briefing on ``/materials/{fp}/`` and decided to spend
-    the Phase B budget (~$0.63–1.80 for tailor → cover → critique →
-    outreach). Gates mirror ``/prep`` exactly: 404 → idempotent on
-    already-advanced → 409 → 402 (spend ceiling) → 429 (queue cap).
+    The briefing-first gate's "continue" half: the operator has read the Phase A
+    briefing and decided to spend the Phase B budget. The gates live in
+    :func:`findajob.actions.request_continue_prep`. This route keeps its own
+    order (``refusals_first=True``): 402 (spend ceiling) -> 409 (free mode) ->
+    404 -> idempotent on already-advanced rows -> 409 (stage) -> 429 (queue cap).
 
-    Stage transition (``briefing_ready → prep_in_progress``) happens
-    BEFORE the subprocess spawn so the watchdog + concurrency cap
-    observe a consistent in-flight state — same invariant as
-    ``/prep``. Failure paths route to ``_handle_phase_b_failure``
-    (inside the orchestrator) which resets to ``briefing_ready`` and
-    preserves the prep folder so the operator can retry without
-    re-paying Phase A.
+    The stage change (``briefing_ready -> prep_in_progress``) happens BEFORE the
+    subprocess spawn, so the watchdog and the concurrency cap see a consistent
+    in-flight state. A Phase B failure resets to ``briefing_ready`` and keeps the
+    prep folder, so the operator can retry without re-paying Phase A.
     """
-    refusal = check_launch_gate(db)
-    if refusal is not None:
-        raise HTTPException(
-            status_code=402,
-            detail=(
-                f"Monthly LLM spend ceiling reached: ${refusal.current_sum_usd:.2f} / "
-                f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
-            ),
-        )
-
-    free_refusal = launch_refusal("prep_phase_b")
-    if free_refusal is not None:
-        raise free_mode_refusal(free_refusal)
-
-    row = _fetch_dashboard_row(db, fingerprint)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    # Idempotency: already in flight or already done — return current row.
-    if row["stage"] in ("prep_in_progress", "materials_drafted"):
-        return _render_dashboard_row(request, row, db)
-
-    if row["stage"] != "briefing_ready":
+    result = actions_module.request_continue_prep(db, fingerprint, refusals_first=True)
+    error = _refusal_error(result)
+    if error is not None:
+        raise error
+    if result.outcome == "wrong_stage":
         raise HTTPException(
             status_code=409,
             detail="Continue-prep only valid for jobs at stage='briefing_ready'",
         )
-
-    job = db.execute(
-        "SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-
-    # Atomic claim from briefing_ready (#957) — the cap is enforced inside the
-    # claim, replacing the old _prep_in_flight read + separate UPDATE.
-    claim = _claim_prep_slot(db, job["id"], from_stages=("briefing_ready",), audit_old_value=job["stage"])
-    if claim == "queue_full":
+    if result.outcome == "queue_full":
         return _prep_queue_full_response()
-    if claim == "invalid_stage":
-        current = _fetch_dashboard_row(db, fingerprint)
-        assert current is not None
-        return _render_dashboard_row(request, current, db)
-
-    # Stage change + its audit row were committed atomically inside the claim (#958).
-    log_event(
-        "web_continue_prep_dispatched",
-        job_id=job["id"],
-        company=job["company"],
-        title=job["title"],
-    )
-
-    _launch_prep_subprocess(db, job, kind="prep_phase_b", extra_args=("--phase=b",))
-
-    updated = _fetch_dashboard_row(db, fingerprint)
-    assert updated is not None
-    return _render_dashboard_row(request, updated, db)
+    # done, already (in flight or finished), or lost_race: the current row.
+    return _render_current_dashboard_row(request, db, fingerprint)
 
 
 @router.post("/board/jobs/{fingerprint}/apply", response_class=HTMLResponse, dependencies=_HTMX)
@@ -584,33 +474,23 @@ def interview(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    refusal = check_launch_gate(db)
-    if refusal is not None:
-        raise HTTPException(
-            status_code=402,
-            detail=(
-                f"Monthly LLM spend ceiling reached: ${refusal.current_sum_usd:.2f} / "
-                f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
-            ),
-        )
-
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    stage_changed = job["stage"] != "interview"
-    if stage_changed:
-        _transition_stage(db, job, "interview", event_name="web_interview")
+    # The spend refusal (402) comes before the 404 here (``refusals_first=True``).
+    result = actions_module.request_interview(db, fingerprint, refusals_first=True)
+    error = _refusal_error(result)
+    if error is not None:
+        raise error
     # A free-mode refusal (a daily-limit pause, or a step with no free model) stops only the
-    # interview-prep launch: the stage change above is a record, not LLM work. The toast says why.
+    # interview-prep launch: the stage change is a record, not LLM work. The toast says why.
     # Re-clicking "Interviewing" regenerates the interview-prep artifact,
     # unless a run is already in flight (#1171); the toast then says so.
-    refused = launch_refusal("interview_prep")
-    if refused is None:
-        launched = _launch_interview_prep_subprocess(db, job) is not None
-        refused = None if launched else "Interview prep is already running; no new run started."
+    refused: str | None = None
+    if result.launch_note == "free_refused":
+        refused = result.sentence
+    elif result.launch_note == "already_running":
+        refused = "Interview prep is already running; no new run started."
     message = None
     if refused is not None:
-        message = f"Stage changed to Interviewing. {refused}" if stage_changed else refused
+        message = f"Stage changed to Interviewing. {refused}" if result.stage_changed else refused
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
     return _applied_row_with_stage_toast(request, updated, "interview", db, message)
@@ -724,82 +604,25 @@ def reactivate_and_prep(
     request: Request,  # noqa: ARG001
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    """Collapse the two-step waitlist→reactivate→prep flow (#702 G9).
+    """Collapse the two-step waitlist -> reactivate -> prep flow (#702 G9).
 
-    Order of gates: 404 → idempotent-success-on-already-advanced → 409 →
-    402 (spend ceiling) → 429 (queue cap). Mutations only run after all
-    gates pass, so a tripped gate leaves the row at stage='waitlisted'.
-
-    Writes two audit rows for traceability — handle_reactivate writes
-    (waitlisted → scored | materials_drafted), then this route writes
-    (* → prep_in_progress).
+    Gates, in :func:`findajob.actions.request_reactivate_and_prep`: 404 ->
+    idempotent success on an already-advanced row -> 409 -> 402 (spend ceiling)
+    -> 409 (free mode) -> 429 (queue cap). A tripped gate leaves the row at
+    ``stage='waitlisted'``.
     """
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    # Idempotency: match /prep's silent-success on already-in-flight rows so
-    # a fast double-click doesn't surface a 409.
-    if job["stage"] in ("prep_in_progress", "materials_drafted"):
-        return HTMLResponse("")
-
-    if job["stage"] != "waitlisted":
+    result = actions_module.request_reactivate_and_prep(db, fingerprint)
+    error = _refusal_error(result)
+    if error is not None:
+        raise error
+    if result.outcome == "wrong_stage":
         raise HTTPException(status_code=409, detail="Job is not waitlisted")
-
-    refusal = check_launch_gate(db)
-    if refusal is not None:
-        raise HTTPException(
-            status_code=402,
-            detail=(
-                f"Monthly LLM spend ceiling reached: ${refusal.current_sum_usd:.2f} / "
-                f"${refusal.ceiling_usd:.2f}. Raise or disable the ceiling in /settings/."
-            ),
-        )
-
-    free_refusal = launch_refusal("prep")
-    if free_refusal is not None:
-        raise free_mode_refusal(free_refusal)
-
-    # Atomic claim from waitlisted (#957) — the first mutation, so a concurrent
-    # double-click can't double-move the folder or double-launch; the cap is
-    # enforced in the same statement. Claiming straight from waitlisted (rather than
-    # the former handle_reactivate-then-UPDATE flow) collapses the audit trail to a
-    # single waitlisted→prep_in_progress row, which the claim now writes atomically
-    # with the stage change (#957 / #958).
-    claim = _claim_prep_slot(db, job["id"], from_stages=("waitlisted",), audit_old_value="waitlisted")
-    if claim == "queue_full":
+    if result.outcome == "queue_full":
         return _prep_queue_full_response()
-    if claim == "invalid_stage":
-        # Lost the race to a concurrent claim — idempotent no-op.
-        return HTMLResponse("")
-
-    # Relocate the prep folder back from companies/_waitlisted/ to companies/.
-    # Minimal duplication of handle_reactivate's folder move, which stays canonical
-    # for the plain /reactivate route (that route still transitions out of
-    # waitlisted and must keep its own audit/log semantics).
-    folder = resolve_prep_folder(
-        db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()[0],
-        os.path.join(BASE, "companies"),
-    )
-    if folder and os.path.isdir(folder):
-        dest = os.path.join(BASE, "companies", os.path.basename(folder))
-        shutil.move(folder, dest)
-        db.execute("UPDATE jobs SET prep_folder_path=? WHERE id=?", (dest, job["id"]))
-
-    db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
-    db.commit()
-    log_event(
-        "web_reactivate_and_prep_dispatched",
-        job_id=job["id"],
-        company=job["company"],
-        title=job["title"],
-    )
-
-    # _launch_prep_subprocess wants the full job row with url
-    full_job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    _launch_prep_subprocess(db, full_job)
-
-    return _row_leaves("flagged")
+    if result.outcome == "done":
+        return _row_leaves("flagged")
+    # already (in flight or prepped) or lost_race (a concurrent claim): idempotent no-op.
+    return HTMLResponse("")
 
 
 _PROMOTABLE_STAGES = ("manual_review", "scored")

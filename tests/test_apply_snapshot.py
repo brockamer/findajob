@@ -113,7 +113,6 @@ def test_move_folder_to_applied_snapshots_md_files(db, tmp_path, monkeypatch):
     """End-to-end: moving a prep folder to _applied snapshots its *.md files."""
     # Lay out a realistic prep folder under a fake BASE/companies/.
     fake_base = tmp_path
-    monkeypatch.setattr("findajob.web.routes.board_actions.BASE", str(fake_base))
     monkeypatch.setattr("findajob.actions.BASE", str(fake_base))
 
     src_folder = fake_base / "companies" / "Acme_Eng_2026-05-13_120000"

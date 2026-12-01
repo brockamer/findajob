@@ -81,13 +81,11 @@ def popen_calls(monkeypatch) -> list[list[str]]:
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch, popen_calls) -> TestClient:
     from findajob import actions
-    from findajob.web.routes import board_actions
 
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
-    # /apply resolves its destination folder via board_actions.BASE; actions.BASE
-    # drives handle_waitlist / handle_reactivate folder moves. Point both at the
-    # test's tmp_path so folder ops don't reach into the real repo.
-    monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
+    # Every folder move (apply, waitlist, reactivate, reactivate-and-prep) reads
+    # actions.BASE (#1401). Point it at the test's tmp_path so folder ops don't
+    # reach into the real repo.
     monkeypatch.setattr(actions, "BASE", str(tmp_path))
 
     db_path = tmp_path / "pipeline.db"
@@ -279,11 +277,12 @@ class TestPrepResurfacesExistingBriefing:
 
     def test_reflag_resurfaces_even_when_spend_ceiling_reached(self, client: TestClient, popen_calls, monkeypatch):
         """Resurfacing spends nothing, so the spend ceiling must not block it."""
+        from findajob import spend_ceiling
         from findajob.spend_ceiling import LaunchGateRefusal
-        from findajob.web.routes import board_actions
 
+        # The gate functions in findajob.actions read check_launch_gate from this module (#1401).
         monkeypatch.setattr(
-            board_actions,
+            spend_ceiling,
             "check_launch_gate",
             lambda _db: LaunchGateRefusal(ceiling_usd=50.0, current_sum_usd=51.23),
         )
@@ -1047,11 +1046,12 @@ class TestContinuePrep:
     def test_402_when_spend_ceiling_reached(self, client: TestClient, popen_calls, monkeypatch):
         """Same spend-ceiling launch gate as /prep. Returns 402 without
         advancing the row's stage so the briefing isn't orphaned."""
+        from findajob import spend_ceiling
         from findajob.spend_ceiling import LaunchGateRefusal
-        from findajob.web.routes import board_actions
 
+        # The gate functions in findajob.actions read check_launch_gate from this module (#1401).
         monkeypatch.setattr(
-            board_actions,
+            spend_ceiling,
             "check_launch_gate",
             lambda _db: LaunchGateRefusal(ceiling_usd=50.0, current_sum_usd=51.23),
         )
@@ -1575,7 +1575,7 @@ class TestInterview:
     def test_pid_backfill_failure_keeps_the_run_marked_running(self, client: TestClient, popen_calls, monkeypatch):
         """The child is already running when the pid backfill fails, so its task
         must stay ``running`` and keep the gate closed (#1171)."""
-        from findajob.web.routes import board_actions
+        from findajob import actions
 
         class _FailingPidUpdate:
             """Proxy a connection, failing only the pid backfill UPDATE."""
@@ -1591,12 +1591,13 @@ class TestInterview:
             def __getattr__(self, name):
                 return getattr(self._conn, name)
 
-        orig_launch = board_actions._launch_interview_prep_subprocess
+        orig_launch = actions._launch_interview_prep_subprocess
 
         def _launch(db, job):
             return orig_launch(_FailingPidUpdate(db), job)
 
-        monkeypatch.setattr(board_actions, "_launch_interview_prep_subprocess", _launch)
+        # request_interview looks the launcher up in findajob.actions (#1401).
+        monkeypatch.setattr(actions, "_launch_interview_prep_subprocess", _launch)
 
         first = client.post("/board/jobs/fp_interview/interview")
         second = client.post("/board/jobs/fp_interview/interview")
@@ -3069,11 +3070,12 @@ class TestReactivateAndPrep:
     def test_402_when_spend_ceiling_reached(self, client: TestClient, popen_calls, monkeypatch):
         """Same spend-ceiling launch gate as /prep and /regenerate. Returns 402
         without advancing the row's stage."""
+        from findajob import spend_ceiling
         from findajob.spend_ceiling import LaunchGateRefusal
-        from findajob.web.routes import board_actions
 
+        # The gate functions in findajob.actions read check_launch_gate from this module (#1401).
         monkeypatch.setattr(
-            board_actions,
+            spend_ceiling,
             "check_launch_gate",
             lambda _db: LaunchGateRefusal(ceiling_usd=50.0, current_sum_usd=51.23),
         )

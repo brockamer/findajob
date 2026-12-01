@@ -364,7 +364,6 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     _Popen.calls = []
     for mod in (board_actions.subprocess, spec_mod.subprocess, cron_dispatch.subprocess):
         monkeypatch.setattr(mod, "Popen", _Popen)
-    monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
     monkeypatch.setattr("findajob.actions.BASE", str(tmp_path))  # the moved prep code reads actions.BASE (#1401)
 
     db_path = tmp_path / "pipeline.db"

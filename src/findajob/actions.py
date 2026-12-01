@@ -36,9 +36,10 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import (
@@ -50,6 +51,9 @@ from findajob.background_tasks import (
     record_start_if_idle,
 )
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
+
+if TYPE_CHECKING:
+    from findajob.spend_ceiling import LaunchGateRefusal
 
 FsOp = Callable[[], None]
 
@@ -1499,3 +1503,331 @@ def undo_apply_open(db: sqlite3.Connection, job_id: str) -> bool:
         ).fetchone()
         is not None
     )
+
+
+# ── gate functions: the prep-launching actions (#1401) ──
+#
+# One function per action. Every route that performs the action calls it: the
+# board handler, the materials handler where one exists, and the job page. A
+# function takes ``(db, fingerprint, ...)``, reads the row columns it needs,
+# runs its gates in a fixed order, does the transition and returns an
+# ``ActionResult``. Each route set turns the result into its own response. A
+# refusal comes before any write, and none of these functions imports FastAPI.
+#
+# The spend-ceiling and free-mode gates are imported inside the helpers so that
+# ``findajob.spend_ceiling`` and ``findajob.llm.free_mode`` are read at call
+# time: a patch of ``findajob.spend_ceiling.check_launch_gate`` or of
+# ``findajob.llm.free_mode.launch_refusal`` reaches every caller.
+
+
+@dataclass(frozen=True)
+class ActionResult:
+    """What a ``request_*`` gate function did, for the caller to turn into a response."""
+
+    outcome: Literal[
+        "done",
+        "already",
+        "not_found",
+        "wrong_stage",
+        "prep_running",
+        "queue_full",
+        "lost_race",
+        "spend_ceiling",
+        "free_refused",
+        "undo_expired",
+        "bad_target",
+    ]
+    stage: str | None = None
+    """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
+    spend: "LaunchGateRefusal | None" = None
+    """The refusal on ``spend_ceiling``: the board's 402 text needs the amounts."""
+    sentence: str | None = None
+    """The free-mode sentence on ``free_refused`` (and on an interview ``launch_note``)."""
+    stage_changed: bool = False
+    """``request_interview`` only: the call moved the job into ``interview``."""
+    launch_note: Literal["free_refused", "already_running"] | None = None
+    """``request_interview`` only: why no interview-prep run was started."""
+
+
+def _spend_refusal(db: sqlite3.Connection) -> ActionResult | None:
+    from findajob.spend_ceiling import check_launch_gate
+
+    refusal = check_launch_gate(db)
+    return None if refusal is None else ActionResult("spend_ceiling", spend=refusal)
+
+
+def _free_refusal(kind: str) -> ActionResult | None:
+    from findajob.llm.free_mode import launch_refusal
+
+    sentence = launch_refusal(kind)
+    return None if sentence is None else ActionResult("free_refused", sentence=sentence)
+
+
+def _claim_outcome(claim: str) -> ActionResult | None:
+    """A missed :func:`claim_prep_slot` as a result; ``None`` when this caller won (``"claimed"``)."""
+    if claim == "queue_full":
+        return ActionResult("queue_full")
+    if claim == "invalid_stage":
+        return ActionResult("lost_race")  # a concurrent caller claimed it first
+    return None
+
+
+def request_prep(
+    db: sqlite3.Connection, fingerprint: str, *, source_event: str = "web_prep_dispatched"
+) -> ActionResult:
+    """Research a job: launch Phase A (the briefing). Board ``/prep``, job page "Research it".
+
+    Gate order: unknown fingerprint (``not_found``) -> ``prep_in_progress`` or
+    ``materials_drafted`` (``already``) -> a kept briefing (#1222: resurface it to
+    ``briefing_ready``, flag it, no spend, no launch; ``done`` with
+    ``stage='briefing_ready'``) -> spend ceiling -> free mode (``prep``) -> the atomic
+    claim (``queue_full`` or ``lost_race``) -> flag, log, launch ``--phase=a``.
+    """
+    job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] in ("prep_in_progress", "materials_drafted"):
+        return ActionResult("already", stage=job["stage"])
+
+    # The resurface runs before the spend gate: Phase A's work is on disk, so
+    # nothing is spent.
+    if resurface_briefing(db, job["id"]):
+        db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
+        db.commit()
+        return ActionResult("done", stage="briefing_ready")
+
+    refused = _spend_refusal(db) or _free_refusal("prep")
+    if refused is not None:
+        return refused
+
+    # The claim is the first mutation (#957): a double-click wins at most one slot.
+    missed = _claim_outcome(
+        claim_prep_slot(
+            db,
+            job["id"],
+            from_stages=("prep_in_progress", "materials_drafted"),
+            exclude=True,
+            audit_old_value=job["stage"],
+        )
+    )
+    if missed is not None:
+        return missed
+
+    # Stage change and its audit row were committed atomically inside the claim (#958).
+    db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
+    db.commit()
+    log_event(source_event, job_id=job["id"], company=job["company"], title=job["title"])
+
+    # Phase A only: the user continues from the briefing through continue-prep.
+    _launch_prep_subprocess(db, job, extra_args=("--phase=a",))
+    return ActionResult("done", stage="prep_in_progress")
+
+
+def request_continue_prep(
+    db: sqlite3.Connection,
+    fingerprint: str,
+    *,
+    resurface_kept_briefing: bool = False,
+    refusals_first: bool = False,
+    source_event: str = "web_continue_prep_dispatched",
+) -> ActionResult:
+    """Write the application: launch Phase B from ``briefing_ready`` (#691).
+
+    Callers: board ``/continue-prep`` (``refusals_first=True``), materials
+    ``/continue-prep`` and the job page "Write my application"
+    (``resurface_kept_briefing=True``).
+
+    Gate order, default (materials, job page): unknown fingerprint
+    (``not_found``) -> ``prep_in_progress`` or ``materials_drafted`` (``already``)
+    -> free mode (``prep_phase_b``) -> with ``resurface_kept_briefing``, a ``scored``
+    row whose folder still holds a briefing goes back to ``briefing_ready`` (#1222)
+    -> stage must be ``briefing_ready`` (``wrong_stage``, with the current stage)
+    -> spend ceiling -> the atomic claim (``queue_full`` or ``lost_race``) -> log,
+    launch ``--phase=b``. The free gate runs before the resurface because the
+    resurface writes a stage change, so a refused click changes nothing.
+
+    With ``refusals_first=True`` (the board's order) the refusals come first:
+    spend ceiling -> free mode -> unknown fingerprint -> already -> stage -> claim.
+    """
+    if refusals_first:
+        refused = _spend_refusal(db) or _free_refusal("prep_phase_b")
+        if refused is not None:
+            return refused
+
+    job = db.execute(
+        "SELECT id, fingerprint, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)
+    ).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] in ("prep_in_progress", "materials_drafted"):
+        return ActionResult("already", stage=job["stage"])
+
+    if not refusals_first:
+        refused = _free_refusal("prep_phase_b")
+        if refused is not None:
+            return refused
+
+    stage = job["stage"]
+    if resurface_kept_briefing and stage == "scored" and resurface_briefing(db, job["id"]):
+        stage = "briefing_ready"
+    if stage != "briefing_ready":
+        return ActionResult("wrong_stage", stage=stage)
+
+    if not refusals_first:
+        refused = _spend_refusal(db)
+        if refused is not None:
+            return refused
+
+    missed = _claim_outcome(claim_prep_slot(db, job["id"], from_stages=("briefing_ready",), audit_old_value=stage))
+    if missed is not None:
+        return missed
+
+    log_event(source_event, job_id=job["id"], company=job["company"], title=job["title"])
+    _launch_prep_subprocess(db, job, kind="prep_phase_b", extra_args=("--phase=b",))
+    return ActionResult("done", stage="prep_in_progress")
+
+
+def request_regenerate(
+    db: sqlite3.Connection,
+    fingerprint: str,
+    *,
+    refusals_first: bool = False,
+    source_event: str = "web_regen_dispatched",
+) -> ActionResult:
+    """Redo the drafts: delete the prep folder and run prep from scratch.
+
+    Callers: board ``/regenerate`` (``refusals_first=True``), materials
+    ``/regenerate`` and the job page "Redo my drafts".
+
+    Gate order, default (materials, job page): unknown fingerprint (``not_found``)
+    -> ``prep_in_progress`` (``already``: never clobber a live run) -> spend
+    ceiling -> free mode (``prep``) -> :func:`_execute_regenerate` (the claim first,
+    then the ``rmtree``, then the launch; ``queue_full`` or ``lost_race``).
+
+    With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
+    unknown fingerprint -> already -> execute.
+    """
+    if refusals_first:
+        refused = _spend_refusal(db) or _free_refusal("prep")
+        if refused is not None:
+            return refused
+
+    job = db.execute(
+        "SELECT id, title, company, url, stage, prep_folder_path FROM jobs WHERE fingerprint=?", (fingerprint,)
+    ).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "prep_in_progress":
+        return ActionResult("already", stage=job["stage"])
+
+    if not refusals_first:
+        refused = _spend_refusal(db) or _free_refusal("prep")
+        if refused is not None:
+            return refused
+
+    missed = _claim_outcome(_execute_regenerate(db, job, source_event=source_event))
+    if missed is not None:
+        return missed
+    return ActionResult("done", stage="prep_in_progress")
+
+
+def request_reactivate_and_prep(
+    db: sqlite3.Connection, fingerprint: str, *, source_event: str = "web_reactivate_and_prep_dispatched"
+) -> ActionResult:
+    """Bring a waitlisted job back and research it in one step (#702 G9).
+
+    Gate order: unknown fingerprint (``not_found``) -> ``prep_in_progress`` or
+    ``materials_drafted`` (``already``) -> stage must be ``waitlisted``
+    (``wrong_stage``) -> spend ceiling -> free mode (``prep``) -> the atomic claim
+    straight from ``waitlisted`` (``queue_full`` or ``lost_race``) -> the folder
+    moves back out of ``companies/_waitlisted/``, flag, log, launch. A tripped
+    gate leaves the row at ``waitlisted``.
+    """
+    job = db.execute(
+        "SELECT id, fingerprint, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)
+    ).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] in ("prep_in_progress", "materials_drafted"):
+        return ActionResult("already", stage=job["stage"])
+    if job["stage"] != "waitlisted":
+        return ActionResult("wrong_stage", stage=job["stage"])
+
+    refused = _spend_refusal(db) or _free_refusal("prep")
+    if refused is not None:
+        return refused
+
+    # Claiming straight from waitlisted (#957) collapses the audit trail to one
+    # waitlisted -> prep_in_progress row, written by the claim (#958).
+    missed = _claim_outcome(claim_prep_slot(db, job["id"], from_stages=("waitlisted",), audit_old_value="waitlisted"))
+    if missed is not None:
+        return missed
+
+    # Minimal duplication of handle_reactivate's folder move, which stays
+    # canonical for the plain reactivate route and keeps its own audit semantics.
+    folder = resolve_prep_folder(
+        db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()[0],
+        os.path.join(BASE, "companies"),
+    )
+    if folder and os.path.isdir(folder):
+        dest = os.path.join(BASE, "companies", os.path.basename(folder))
+        shutil.move(folder, dest)
+        db.execute("UPDATE jobs SET prep_folder_path=? WHERE id=?", (dest, job["id"]))
+
+    db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
+    db.commit()
+    log_event(source_event, job_id=job["id"], company=job["company"], title=job["title"])
+
+    # The launcher wants the full job row with the url.
+    full_job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    _launch_prep_subprocess(db, full_job)
+    return ActionResult("done", stage="prep_in_progress")
+
+
+def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_first: bool = False) -> ActionResult:
+    """Mark a job as Interviewing and start (or refresh) its interview prep.
+
+    Callers: board ``/interview`` (``refusals_first=True``) and the job page
+    "Interview scheduled".
+
+    Gate order, default: unknown fingerprint (``not_found``) -> spend ceiling
+    (refuses everything, so nothing changes) -> the stage moves to ``interview``
+    when it is not there already (a record, not LLM work) -> free mode
+    (``interview_prep``) -> the launch, which is atomic on the running task row
+    (#1171). With ``refusals_first=True`` (the board's order) the spend ceiling
+    comes before the lookup.
+
+    The result is ``done`` with ``stage_changed`` set when the stage moved. A
+    free-mode refusal stops only the launch (``launch_note='free_refused'``, with
+    ``sentence``), and a run already in flight starts nothing
+    (``launch_note='already_running'``): a re-click regenerates the artifact
+    unless a run is live.
+    """
+    if refusals_first:
+        refused = _spend_refusal(db)
+        if refused is not None:
+            return refused
+
+    job = db.execute(
+        "SELECT id, fingerprint, title, company, url, stage, synthetic FROM jobs WHERE fingerprint=?", (fingerprint,)
+    ).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+
+    if not refusals_first:
+        refused = _spend_refusal(db)
+        if refused is not None:
+            return refused
+
+    stage_changed = job["stage"] != "interview"
+    if stage_changed:
+        _transition_stage(db, job, "interview", event_name="web_interview")
+
+    free = _free_refusal("interview_prep")
+    if free is not None:
+        return ActionResult(
+            "done", stage="interview", stage_changed=stage_changed, launch_note="free_refused", sentence=free.sentence
+        )
+    if _launch_interview_prep_subprocess(db, job) is None:
+        return ActionResult("done", stage="interview", stage_changed=stage_changed, launch_note="already_running")
+    return ActionResult("done", stage="interview", stage_changed=stage_changed)

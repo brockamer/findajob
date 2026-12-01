@@ -294,7 +294,6 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     monkeypatch.setattr(board_actions.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(actions.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
-    monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
     monkeypatch.setattr(actions, "BASE", str(tmp_path))
 
     db_path = tmp_path / "pipeline.db"
