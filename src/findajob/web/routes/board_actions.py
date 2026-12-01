@@ -99,6 +99,10 @@ def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
 # board toast shows the sentence instead of the generic failure text.
 _APPLIED_ONWARD_DETAIL = "Not available after the job is marked applied"
 
+# A stage action that finds the job no longer where the page said it was (a stale page or
+# a direct POST). Sent with TOAST_DETAIL_HEADER, so the toast shows this sentence.
+WRONG_STAGE_TOAST = "This job has changed since the page loaded. Reload the page to see what you can do now."
+
 
 def _raise_for(
     result: actions_module.ActionResult,
@@ -110,7 +114,8 @@ def _raise_for(
     """Raise the board's error for a transition gate function's refusal; return on any other outcome.
 
     ``not_found`` is the 404 "Job not found". ``wrong_stage``, ``prep_running`` and
-    ``undo_expired`` are the 409s, each with the detail the route has always sent.
+    ``undo_expired`` are the 409s, each with the detail the route has always sent;
+    a detail that is :data:`WRONG_STAGE_TOAST` also carries ``TOAST_DETAIL_HEADER``.
     ``already`` and ``done`` return: the route decides what an idempotent hit answers.
     """
     if result.outcome == "not_found":
@@ -120,7 +125,8 @@ def _raise_for(
         detail = details[result.outcome]
         if detail is None:
             raise RuntimeError(f"the route maps no 409 detail for {result.outcome}")
-        raise HTTPException(status_code=409, detail=detail)
+        headers = {TOAST_DETAIL_HEADER: "1"} if detail == WRONG_STAGE_TOAST else None
+        raise HTTPException(status_code=409, detail=detail, headers=headers)
 
 
 _DASHBOARD_ROW_SQL = (
@@ -429,7 +435,7 @@ def apply(
     — the 30s window has either already passed or is being handled by an
     earlier in-flight toast."""
     result = actions_module.request_apply(db, fingerprint)
-    _raise_for(result, prep_running="Apply is not available while prep is running")
+    _raise_for(result, wrong_stage=WRONG_STAGE_TOAST, prep_running="Apply is not available while prep is running")
     if result.outcome == "already":
         return HTMLResponse("")
 
@@ -545,7 +551,7 @@ def waitlist(
 ) -> HTMLResponse:
     """Defer a job to the Waitlist tab. Returns empty — row leaves the source tab."""
     result = actions_module.request_waitlist(db, fingerprint)
-    _raise_for(result, prep_running="Waitlist is not available while prep is running")
+    _raise_for(result, wrong_stage=WRONG_STAGE_TOAST, prep_running="Waitlist is not available while prep is running")
     if result.outcome == "already":
         return HTMLResponse("")
     return _row_leaves("waitlisted")
@@ -751,7 +757,7 @@ def reject(
     """Reject a job. Writes feedback_log, moves prep folder to _rejected/, fires
     notify_waitlist_resurface. Returns empty — row drops off its source tab."""
     result = actions_module.request_reject(db, fingerprint, reason)
-    _raise_for(result, prep_running="Reject is not available while prep is running")
+    _raise_for(result, wrong_stage=WRONG_STAGE_TOAST, prep_running="Reject is not available while prep is running")
     if result.outcome == "already":
         return HTMLResponse("")
     return _row_leaves("rejected")

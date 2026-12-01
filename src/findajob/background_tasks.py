@@ -114,6 +114,19 @@ def task_id_from_env() -> int | None:
         return None
 
 
+def running_prep_sql(job_ref: str) -> str:
+    """SQL boolean: a prep-kind task of the job named by ``job_ref`` is ``running``.
+
+    ``job_ref`` is a SQL fragment: ``'?'`` for a bound id, ``'jobs.id'`` inside a
+    statement on ``jobs``. A guarded stage write ANDs ``NOT`` of this into its
+    ``UPDATE``, so the check and the write share one statement and one writer lock.
+    """
+    kinds = ", ".join(f"'{k}'" for k in PREP_TASK_KINDS)
+    return (
+        f"EXISTS (SELECT 1 FROM background_tasks WHERE job_id = {job_ref} AND status = 'running' AND kind IN ({kinds}))"
+    )
+
+
 def prep_run_guard(task_id: int | None, *, require_running: bool) -> tuple[str, tuple[int, ...]]:
     """SQL fragment + params to AND into an ``UPDATE jobs ... WHERE id=? AND stage=?``.
 

@@ -43,12 +43,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import (
-    PREP_TASK_KINDS,
     TASK_ID_ENV_VAR,
     prep_run_guard,
     record_failed,
     record_start,
     record_start_if_idle,
+    running_prep_sql,
 )
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 
@@ -107,12 +107,38 @@ def snapshot_applied_md_files(
     return created
 
 
+class StageMoved(Exception):
+    """A guarded stage write matched no row: the stage changed, or a prep run started, since the caller read the row."""
+
+
+def _stage_guard(expect_stage: str | None) -> tuple[str, tuple[str, ...]]:
+    """SQL + params to AND into a stage ``UPDATE ... WHERE id=?`` on ``jobs``.
+
+    ``None`` leaves the write unconditional. Otherwise the write lands only while the
+    row is still at ``expect_stage`` and no prep task of the job runs.
+    """
+    if expect_stage is None:
+        return "", ()
+    return f" AND stage=? AND NOT {running_prep_sql('jobs.id')}", (expect_stage,)
+
+
+def _require_landed(conn: sqlite3.Connection, cur: sqlite3.Cursor) -> None:
+    """Raise :class:`StageMoved` when a guarded stage ``UPDATE`` matched no row.
+
+    Nothing else has been written yet, so the commit only releases the no-op transaction.
+    """
+    if cur.rowcount == 0:
+        conn.commit()
+        raise StageMoved
+
+
 def handle_rejection(
     conn: sqlite3.Connection,
     job: Any,
     reason: str,
     *,
     deferred_fs: list[FsOp] | None = None,
+    expect_stage: str | None = None,
 ) -> bool:
     """Store rejection in DB, write to feedback_log, and move company folder to _rejected.
 
@@ -125,15 +151,24 @@ def handle_rejection(
             the helper appends fs ops to it as closures and does NOT commit;
             the caller must commit and then execute each closure. See module
             docstring.
+        expect_stage: When given, the stage ``UPDATE`` lands only while the row
+            is still at this stage and no prep task of the job runs; otherwise
+            :class:`StageMoved` is raised before anything else is written. Only
+            valid with ``deferred_fs=None``.
     """
+    assert expect_stage is None or deferred_fs is None
     own_transaction = deferred_fs is None
     fs_ops: list[FsOp] = []
 
     now = datetime.now(UTC).isoformat()
     old_stage = job["stage"]
-    conn.execute(
-        "UPDATE jobs SET stage=?, reject_reason=?, updated_at=? WHERE id=?", ("rejected", reason, now, job["id"])
+    guard, guard_params = _stage_guard(expect_stage)
+    cur = conn.execute(
+        "UPDATE jobs SET stage=?, reject_reason=?, updated_at=? WHERE id=?" + guard,
+        ("rejected", reason, now, job["id"], *guard_params),
     )
+    if expect_stage is not None:
+        _require_landed(conn, cur)
     # jd_excerpt: first 500 chars of raw_jd_text for post-hoc analysis
     jd = conn.execute("SELECT raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE id=?", (job["id"],)).fetchone()
     jd_excerpt = (jd["raw_jd_text"] or "")[:500] if jd and jd["raw_jd_text"] else ""
@@ -273,6 +308,7 @@ def handle_waitlist(
     job: Any,
     *,
     deferred_fs: list[FsOp] | None = None,
+    expect_stage: str | None = None,
 ) -> bool:
     """Move job to waitlisted stage and folder to _waitlisted/.
 
@@ -281,13 +317,20 @@ def handle_waitlist(
 
     Args:
         deferred_fs: See module docstring.
+        expect_stage: See :func:`handle_rejection`. Only valid with ``deferred_fs=None``.
     """
+    assert expect_stage is None or deferred_fs is None
     own_transaction = deferred_fs is None
     fs_ops: list[FsOp] = []
 
     now = datetime.now(UTC).isoformat()
     old_stage = job["stage"]
-    conn.execute("UPDATE jobs SET stage=?, updated_at=? WHERE id=?", ("waitlisted", now, job["id"]))
+    guard, guard_params = _stage_guard(expect_stage)
+    cur = conn.execute(
+        "UPDATE jobs SET stage=?, updated_at=? WHERE id=?" + guard, ("waitlisted", now, job["id"], *guard_params)
+    )
+    if expect_stage is not None:
+        _require_landed(conn, cur)
 
     folder_moved = False
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
@@ -333,6 +376,7 @@ def handle_reactivate(
     job: Any,
     *,
     deferred_fs: list[FsOp] | None = None,
+    expect_stage: str | None = None,
 ) -> bool:
     """Restore a waitlisted job to scored or materials_drafted.
 
@@ -340,7 +384,9 @@ def handle_reactivate(
 
     Args:
         deferred_fs: See module docstring.
+        expect_stage: See :func:`handle_rejection`. Only valid with ``deferred_fs=None``.
     """
+    assert expect_stage is None or deferred_fs is None
     own_transaction = deferred_fs is None
     fs_ops: list[FsOp] = []
 
@@ -348,6 +394,7 @@ def handle_reactivate(
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
     folder = _prep_folder(jd["prep_folder_path"] if jd else None)
     folder_moved = False
+    guard, guard_params = _stage_guard(expect_stage)
 
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
@@ -358,14 +405,20 @@ def handle_reactivate(
             shutil.move(src, d)
 
         fs_ops.append(_move_from_waitlisted)
-        conn.execute(
-            "UPDATE jobs SET stage=?, prep_folder_path=?, updated_at=? WHERE id=?",
-            ("materials_drafted", dest, now, job["id"]),
+        cur = conn.execute(
+            "UPDATE jobs SET stage=?, prep_folder_path=?, updated_at=? WHERE id=?" + guard,
+            ("materials_drafted", dest, now, job["id"], *guard_params),
         )
+        if expect_stage is not None:
+            _require_landed(conn, cur)
         new_stage = "materials_drafted"
         folder_moved = True
     else:
-        conn.execute("UPDATE jobs SET stage=?, updated_at=? WHERE id=?", ("scored", now, job["id"]))
+        cur = conn.execute(
+            "UPDATE jobs SET stage=?, updated_at=? WHERE id=?" + guard, ("scored", now, job["id"], *guard_params)
+        )
+        if expect_stage is not None:
+            _require_landed(conn, cur)
         new_stage = "scored"
 
     # Stage UPDATE + audit row commit as one transaction (#958).
@@ -1380,13 +1433,22 @@ def _transition_stage(
     event_name: str,
     *,
     changed_by: str | None = None,
+    expect_stage: str | None = None,
 ) -> None:
-    """Apply a plain stage transition: UPDATE, audit, log. No folder work."""
+    """Apply a plain stage transition: UPDATE, audit, log. No folder work.
+
+    With ``expect_stage`` the ``UPDATE`` lands only while the row is still at that
+    stage and no prep task of the job runs; otherwise :class:`StageMoved` is raised
+    and nothing is written.
+    """
     now = datetime.now(UTC).isoformat()
-    db.execute(
-        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=? WHERE id=?",
-        (new_stage, now, now, job["id"]),
+    guard, guard_params = _stage_guard(expect_stage)
+    cur = db.execute(
+        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=? WHERE id=?" + guard,
+        (new_stage, now, now, job["id"], *guard_params),
     )
+    if expect_stage is not None:
+        _require_landed(db, cur)
     # Stage UPDATE + audit row commit as one transaction (#958): write_audit's
     # default commit flushes both, so the stage never lands without its audit row.
     write_audit(db, job["id"], "stage", job["stage"], new_stage, changed_by=changed_by)
@@ -1524,14 +1586,7 @@ def prep_is_running(db: sqlite3.Connection, job_id: str, stage: str) -> bool:
     """
     if stage == "prep_in_progress":
         return True
-    return (
-        db.execute(
-            f"SELECT 1 FROM background_tasks WHERE job_id=? AND status='running' "
-            f"AND kind IN ({', '.join('?' * len(PREP_TASK_KINDS))}) LIMIT 1",
-            (job_id, *PREP_TASK_KINDS),
-        ).fetchone()
-        is not None
-    )
+    return bool(db.execute(f"SELECT {running_prep_sql('?')}", (job_id,)).fetchone()[0])
 
 
 def undo_apply_open(db: sqlite3.Connection, job_id: str) -> bool:
@@ -1981,14 +2036,33 @@ def _transition_job(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | N
     return row
 
 
+def _missed_write(db: sqlite3.Connection, job_id: str, target: str) -> ActionResult:
+    """Name why a guarded stage write to ``target`` matched no row (:class:`StageMoved`).
+
+    Re-reads the row: a prep run now owns the job (``prep_running``), another caller
+    already moved it to ``target`` (``already``), or it moved elsewhere (``wrong_stage``).
+    """
+    row = db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if row is None:
+        return ActionResult("not_found")
+    current = row["stage"]
+    if prep_is_running(db, job_id, current):
+        return ActionResult("prep_running", stage=current)
+    if current == target:
+        return ActionResult("already", stage=current)
+    return ActionResult("wrong_stage", stage=current)
+
+
 def request_apply(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Mark a job as applied and move its folder to ``companies/_applied/``. Board ``/apply``.
 
     Gate order: unknown fingerprint (``not_found``) -> already ``applied``
     (``already``, a no-op) -> prep running (``prep_running``: the move would
-    strand a half-written folder, #1141, #1409) -> stage change, audited with
+    strand a half-written folder, #1141, #1409) -> stage change, one conditional
+    ``UPDATE`` that needs the stage read here and no running prep task, audited with
     ``changed_by='outreach_button'`` for a synthetic job and ``'user'`` otherwise
-    -> the folder move and its ``*.md`` snapshots.
+    -> the folder move and its ``*.md`` snapshots, only when that write landed. A
+    write that missed is named by :func:`_missed_write`.
     """
     from findajob.classification import is_synthetic_job  # local import: avoids a cycle at module load
 
@@ -2000,7 +2074,12 @@ def request_apply(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     if prep_is_running(db, job["id"], job["stage"]):
         return ActionResult("prep_running", stage=job["stage"])
     changed_by = "outreach_button" if is_synthetic_job(job) else "user"
-    _transition_stage(db, job, "applied", event_name="web_applied", changed_by=changed_by)
+    try:
+        _transition_stage(
+            db, job, "applied", event_name="web_applied", changed_by=changed_by, expect_stage=job["stage"]
+        )
+    except StageMoved:
+        return _missed_write(db, job["id"], "applied")
     _move_folder_to_applied(db, job)
     return ActionResult("done", stage="applied")
 
@@ -2029,7 +2108,9 @@ def request_waitlist(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Defer a job to the Waitlist and move its folder to ``companies/_waitlisted/``. Board ``/waitlist``.
 
     Gate order: unknown fingerprint (``not_found``) -> already ``waitlisted``
-    (``already``) -> prep running (``prep_running``) -> :func:`handle_waitlist`.
+    (``already``) -> prep running (``prep_running``) -> :func:`handle_waitlist`, whose
+    stage write needs the stage read here and no running prep task (a miss is named by
+    :func:`_missed_write`).
     """
     job = _transition_job(db, fingerprint)
     if job is None:
@@ -2038,7 +2119,10 @@ def request_waitlist(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
         return ActionResult("already", stage="waitlisted")
     if prep_is_running(db, job["id"], job["stage"]):
         return ActionResult("prep_running", stage=job["stage"])
-    handle_waitlist(db, job)
+    try:
+        handle_waitlist(db, job, expect_stage=job["stage"])
+    except StageMoved:
+        return _missed_write(db, job["id"], "waitlisted")
     return ActionResult("done", stage="waitlisted")
 
 
@@ -2050,7 +2134,8 @@ def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None)
     with the stripped reason (``"Other"`` when blank), which moves the folder to
     ``_rejected/`` and writes ``feedback_log`` for a real job but not for a
     synthetic one (it reads ``synthetic`` from its own row) -> the waitlist
-    resurface notice.
+    resurface notice. The stage write needs the stage read here and no running prep
+    task; a miss is named by :func:`_missed_write` and writes nothing else.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
@@ -2059,7 +2144,10 @@ def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None)
         return ActionResult("already", stage="rejected")
     if prep_is_running(db, job["id"], job["stage"]):
         return ActionResult("prep_running", stage=job["stage"])
-    handle_rejection(db, job, (reason or "").strip() or "Other")
+    try:
+        handle_rejection(db, job, (reason or "").strip() or "Other", expect_stage=job["stage"])
+    except StageMoved:
+        return _missed_write(db, job["id"], "rejected")
     notify_waitlist_resurface(db, job["company"])
     return ActionResult("done", stage="rejected")
 
@@ -2246,15 +2334,21 @@ def request_reactivate(db: sqlite3.Connection, fingerprint: str) -> ActionResult
     """Bring a waitlisted job back without researching it. Board ``/reactivate``.
 
     Gate order: unknown fingerprint (``not_found``) -> stage must be ``waitlisted``
-    (``wrong_stage``) -> :func:`handle_reactivate`. ``stage`` on ``done`` is
-    ``materials_drafted`` when a folder came back and ``scored`` otherwise.
+    (``wrong_stage``) -> :func:`handle_reactivate`, whose stage write needs the job
+    still waitlisted with no running prep task (a miss is ``wrong_stage`` with the
+    current stage). ``stage`` on ``done`` is ``materials_drafted`` when a folder came
+    back and ``scored`` otherwise.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
         return ActionResult("not_found")
     if job["stage"] != "waitlisted":
         return ActionResult("wrong_stage", stage=job["stage"])
-    folder_moved = handle_reactivate(db, job)
+    try:
+        folder_moved = handle_reactivate(db, job, expect_stage="waitlisted")
+    except StageMoved:
+        row = db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()
+        return ActionResult("wrong_stage", stage=row["stage"] if row else None)
     return ActionResult("done", stage="materials_drafted" if folder_moved else "scored")
 
 

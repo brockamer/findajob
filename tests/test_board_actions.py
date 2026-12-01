@@ -1508,6 +1508,55 @@ class TestApply:
         response = client.post("/board/jobs/fp_nonexistent/apply")
         assert response.status_code == 404
 
+    def test_a_prep_run_that_starts_after_the_check_is_a_409_without_an_undo_toast(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        from findajob import actions
+
+        real = actions.prep_is_running
+
+        def racing(conn, job_id, stage):
+            answer = real(conn, job_id, stage)
+            conn.execute(
+                "INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep_phase_b', 'running')", (job_id,)
+            )
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        response = client.post("/board/jobs/fp_drafted/apply")
+
+        assert response.status_code == 409
+        assert 'id="undo-toast"' not in response.text
+        assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
+        assert _fetch_audit(client, "fp_drafted") == []
+
+    def test_a_job_that_moved_after_the_check_is_a_409_with_the_toast_sentence(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        from findajob import actions
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+        from findajob.web.routes.board_actions import WRONG_STAGE_TOAST
+
+        real = actions.prep_is_running
+
+        def racing(conn, job_id, stage):
+            answer = real(conn, job_id, stage)
+            conn.execute("UPDATE jobs SET stage='withdrawn_fallback' WHERE id=?", (job_id,))
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        response = client.post("/board/jobs/fp_drafted/apply")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == WRONG_STAGE_TOAST
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert 'id="undo-toast"' not in response.text
+        assert _fetch_stage(client, "fp_drafted") == "withdrawn_fallback"
+
 
 # ── /interview handler ────────────────────────────────────────────────────
 

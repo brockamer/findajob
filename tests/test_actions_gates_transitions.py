@@ -189,6 +189,94 @@ class TestFolderMovingGates:
 
         _assert_untouched(db, stage="prep_in_progress", folder=folder)
 
+    # a prep run or another move lands between the check and the write
+
+    _RACE_CALLS = [
+        ("apply", "applied", lambda db: actions.request_apply(db, "fp")),
+        ("waitlist", "waitlisted", lambda db: actions.request_waitlist(db, "fp")),
+        ("reject", "rejected", lambda db: actions.request_reject(db, "fp", "Not relevant")),
+    ]
+
+    @pytest.mark.parametrize(("name", "target", "call"), _RACE_CALLS)
+    def test_a_prep_run_that_starts_after_the_check_wins(
+        self, db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch, name: str, target: str, call
+    ) -> None:
+        folder = root / "companies" / "Acme_Sr_Ops_2026-05-13_120000"
+        job_id = _job(db, "briefing_ready", folder=folder)
+        real = actions.prep_is_running
+
+        def racing(conn: sqlite3.Connection, jid: str, stage: str) -> bool:
+            answer = real(conn, jid, stage)
+            _seed_running_phase_b(conn, job_id)
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        assert call(db) == ActionResult("prep_running", stage="briefing_ready")
+
+        _assert_untouched(db, stage="briefing_ready", folder=folder)
+
+    @pytest.mark.parametrize(("name", "target", "call"), _RACE_CALLS)
+    def test_a_claim_that_lands_after_the_check_wins(
+        self, db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch, name: str, target: str, call
+    ) -> None:
+        folder = root / "companies" / "Acme_Sr_Ops_2026-05-13_120000"
+        _job(db, "scored", folder=folder)
+        real = actions.prep_is_running
+
+        def racing(conn: sqlite3.Connection, jid: str, stage: str) -> bool:
+            answer = real(conn, jid, stage)
+            conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (jid,))
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        result = call(db)
+
+        assert result.outcome == "prep_running"
+        _assert_untouched(db, stage="prep_in_progress", folder=folder)
+
+    @pytest.mark.parametrize(("name", "target", "call"), _RACE_CALLS)
+    def test_a_concurrent_same_action_is_already(
+        self, db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch, name: str, target: str, call
+    ) -> None:
+        folder = root / "companies" / "Acme_Sr_Ops_2026-05-13_120000"
+        _job(db, "scored", folder=folder)
+        real = actions.prep_is_running
+
+        def racing(conn: sqlite3.Connection, jid: str, stage: str) -> bool:
+            answer = real(conn, jid, stage)
+            conn.execute("UPDATE jobs SET stage=? WHERE id=?", (target, jid))
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        assert call(db) == ActionResult("already", stage=target)
+
+        _assert_untouched(db, stage=target, folder=folder)
+
+    @pytest.mark.parametrize(("name", "target", "call"), _RACE_CALLS)
+    def test_a_concurrent_other_move_is_wrong_stage(
+        self, db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch, name: str, target: str, call
+    ) -> None:
+        folder = root / "companies" / "Acme_Sr_Ops_2026-05-13_120000"
+        _job(db, "scored", folder=folder)
+        real = actions.prep_is_running
+
+        def racing(conn: sqlite3.Connection, jid: str, stage: str) -> bool:
+            answer = real(conn, jid, stage)
+            conn.execute("UPDATE jobs SET stage='withdrawn_fallback' WHERE id=?", (jid,))
+            conn.commit()
+            return answer
+
+        monkeypatch.setattr(actions, "prep_is_running", racing)
+
+        assert call(db) == ActionResult("wrong_stage", stage="withdrawn_fallback")
+
+        _assert_untouched(db, stage="withdrawn_fallback", folder=folder)
+
     # already
 
     @pytest.mark.parametrize(
@@ -557,6 +645,25 @@ class TestPlainTransitions:
 
         assert result == ActionResult("done", stage="materials_drafted")
         assert (root / "companies" / folder.name).is_dir()
+
+    def test_reactivate_loses_to_a_claim_that_lands_after_the_read(
+        self, db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        folder = root / "companies" / "_waitlisted" / "Acme_Sr_Ops_2026-05-13_120000"
+        _job(db, "waitlisted", folder=folder)
+        real = actions._transition_job
+
+        def racing(conn: sqlite3.Connection, fingerprint: str):
+            row = real(conn, fingerprint)
+            conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE fingerprint=?", (fingerprint,))
+            conn.commit()
+            return row
+
+        monkeypatch.setattr(actions, "_transition_job", racing)
+
+        assert actions.request_reactivate(db, "fp") == ActionResult("wrong_stage", stage="prep_in_progress")
+
+        _assert_untouched(db, stage="prep_in_progress", folder=folder)
 
     def test_withdraw_and_not_selected_notify_waitlisted_jobs_at_the_company(
         self, db: sqlite3.Connection, popen_calls: list[list[str]]

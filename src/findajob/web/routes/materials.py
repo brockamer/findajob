@@ -1285,13 +1285,17 @@ def reject_from_materials(
     to ``/materials/`` so the row drops off the In-flight section.
 
     Idempotent on already-rejected rows — second submit is a no-op
-    redirect.
+    redirect. A job that moved elsewhere since the page loaded (``wrong_stage``)
+    redirects to its own page.
     """
     result = actions.request_reject(db, fingerprint, reason)
     if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
     if result.outcome == "prep_running":
         raise HTTPException(status_code=409, detail="Reject is not available while prep is running")
+    if result.outcome == "wrong_stage":
+        # The job moved since the page loaded: show where it is now.
+        return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
     return RedirectResponse(url="/materials/", status_code=303)
 
 
