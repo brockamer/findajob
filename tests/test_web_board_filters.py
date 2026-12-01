@@ -261,34 +261,115 @@ def test_rejected_filter_by_reason(
     assert "fp-rj2" not in r.text
 
 
+def _no_reject_reasons_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from findajob import config_loader
+
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "missing.yaml")
+
+
+def _reason_options(html: str) -> list[str]:
+    """The labels offered as checkboxes in the Reason filter popover."""
+    import re
+
+    return re.findall(r'value="([^"]*)"\s+data-popover-checkbox="reject_reason"', html)
+
+
+def _insert_rejected(db_path: Path, rows: tuple[tuple[str, str], ...], *, stage: str = "rejected") -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    for jid, reason in rows:
+        _insert_job(db_path, id=jid, fingerprint=f"fp-{jid}", stage=stage, reject_reason=reason)
+        _audit_log(db_path, job_id=jid, new_value=stage, changed_at=now)
+
+
 def test_rejected_filter_by_the_old_default_label(
     app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """#1401: a stored "Low Fit Score" row stays filterable after the rename."""
-    from findajob import config_loader
+    """#1401: a stale ?reject_reason=Low+Fit+Score URL still works after the rename.
+
+    The old label is mapped to its target at parse time, so the pick is "Not a
+    good fit" and it matches both the stored old label and the stored new one.
+    """
     from findajob.web.filters.registry import REJECTED_COLUMNS
     from findajob.web.filters.url import parse_filter_params
 
-    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "missing.yaml")
+    _no_reject_reasons_file(monkeypatch, tmp_path)
     state = parse_filter_params(REJECTED_COLUMNS, {"reject_reason": "Low Fit Score"})
-    assert state.enum["reject_reason"] == ("Low Fit Score",)
+    assert state.enum["reject_reason"] == ("Not a good fit",)
+    both = parse_filter_params(REJECTED_COLUMNS, {"reject_reason": "Low Fit Score,Not a good fit"})
+    assert both.enum["reject_reason"] == ("Not a good fit",)
 
     client, db_path = app_with_db
-    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
-    for n, reason in ((1, "Low Fit Score"), (2, "Compensation")):
-        _insert_job(
-            db_path,
-            id=f"lf{n}",
-            fingerprint=f"fp-lf{n}",
-            stage="rejected",
-            reject_reason=reason,
-        )
-        _audit_log(db_path, job_id=f"lf{n}", new_value="rejected", changed_at=now)
+    _insert_rejected(db_path, (("lf1", "Low Fit Score"), ("lf2", "Compensation"), ("lf3", "Not a good fit")))
 
     r = client.get("/board/rejected/rows?reject_reason=Low+Fit+Score", headers={"HX-Request": "true"})
     assert r.status_code == 200
     assert "fp-lf1" in r.text
+    assert "fp-lf3" in r.text
     assert "fp-lf2" not in r.text
+
+
+def test_rejected_new_label_pick_also_matches_the_stored_old_label(
+    app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _no_reject_reasons_file(monkeypatch, tmp_path)
+    client, db_path = app_with_db
+    _insert_rejected(db_path, (("lf1", "Low Fit Score"), ("lf2", "Compensation"), ("lf3", "Not a good fit")))
+
+    r = client.get("/board/rejected/rows?reject_reason=Not+a+good+fit", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert "fp-lf1" in r.text
+    assert "fp-lf3" in r.text
+    assert "fp-lf2" not in r.text
+
+
+@pytest.mark.parametrize("path", ["/board/rejected/", "/board/not-selected/"])
+def test_old_default_label_is_never_offered_as_an_option(
+    app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
+    _no_reject_reasons_file(monkeypatch, tmp_path)
+    client, _ = app_with_db
+    r = client.get(path)
+    assert r.status_code == 200
+    assert 'value="Low Fit Score"' not in r.text
+    options = _reason_options(r.text)
+    assert options.count("Not a good fit") == 1
+    assert "Low Fit Score" not in options
+
+
+def test_mapped_old_label_pick_shows_the_new_label_in_the_active_filter_summary(
+    app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _no_reject_reasons_file(monkeypatch, tmp_path)
+    client, _ = app_with_db
+    r = client.get("/board/rejected/?reject_reason=Low+Fit+Score")
+    assert r.status_code == 200
+    assert "Low Fit Score" not in r.text
+    assert "<span>Not a good fit</span>" in r.text
+
+
+def test_old_label_listed_in_the_file_is_its_own_independent_reason(
+    app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from findajob import config_loader
+
+    f = tmp_path / "reject_reasons.yaml"
+    f.write_text("reasons:\n  - Not a good fit\n  - Low Fit Score\n  - Compensation\n")
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", f)
+    client, db_path = app_with_db
+    _insert_rejected(db_path, (("lf1", "Low Fit Score"), ("lf2", "Compensation"), ("lf3", "Not a good fit")))
+
+    page = client.get("/board/rejected/")
+    options = _reason_options(page.text)
+    assert options == ["Not a good fit", "Low Fit Score", "Compensation"]
+
+    r = client.get("/board/rejected/rows?reject_reason=Not+a+good+fit", headers={"HX-Request": "true"})
+    assert "fp-lf3" in r.text
+    assert "fp-lf1" not in r.text
+    assert "fp-lf2" not in r.text
+
+    r = client.get("/board/rejected/rows?reject_reason=Low+Fit+Score", headers={"HX-Request": "true"})
+    assert "fp-lf1" in r.text
+    assert "fp-lf3" not in r.text
 
 
 def test_old_label_is_not_a_chip_value_when_the_file_lists_it_or_omits_the_new_label(

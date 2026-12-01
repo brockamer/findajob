@@ -40,6 +40,11 @@ def build_filter_clauses(specs: Sequence[ColumnSpec], parsed: ParsedFilters) -> 
 
         elif spec.kind is Kind.ENUM and spec.name in parsed.enum:
             picks = parsed.enum[spec.name]
+            # A pick of a renamed label also matches rows stored under the old
+            # one (#1401). Bound parameters, like every other pick.
+            legacy = spec.resolved_enum_legacy
+            if legacy:
+                picks = (*picks, *(old for old, new in legacy.items() if new in picks and old not in picks))
             placeholders = ", ".join("?" * len(picks))
             fragments.append(f"{ref} IN ({placeholders})")
             params.extend(picks)
