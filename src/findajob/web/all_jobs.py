@@ -705,23 +705,26 @@ def load_display(db: sqlite3.Connection, view: str) -> tuple[tuple[str, ...] | N
 def _update_prefs(db: sqlite3.Connection, view: str, change: Callable[[Prefs], None]) -> bool:
     """Read the row, apply ``change`` and write it back, as one transaction. ``False`` when the writer was busy.
 
-    ``BEGIN IMMEDIATE`` takes SQLite's write lock before the row is read, so a second save waits (the
-    connection's busy timeout) and then reads what the first committed: two saves for different chips
-    cannot drop each other's pairs. A busy writer (triage) is handled as #1236's ``_persist_view``: roll back,
-    log, and let the caller carry on, so the choice applies now and is not remembered. Any other
-    ``OperationalError`` is a real fault and is raised.
+    ``BEGIN IMMEDIATE`` takes SQLite's write lock before the row is read and the commit releases it, so a
+    second save waits (the connection's busy timeout) and then reads what the first committed: two saves
+    for different chips cannot drop each other's pairs. A busy writer (triage) is handled as #1236's
+    ``_persist_view``: roll back, log, and let the caller carry on, so the choice applies now and is not
+    remembered. Any other ``OperationalError`` is a real fault and is raised.
     """
     if view not in _IDS:
         raise ValueError(f"unknown view: {view!r}")
+    if db.in_transaction:
+        # Not ours to join: the read would sit outside our lock and the commit below would end the caller's work.
+        raise RuntimeError("_update_prefs needs a connection with no open transaction")
     try:
-        if not db.in_transaction:
-            db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN IMMEDIATE")
         prefs = _parse_prefs(view_prefs.load(db, PREFS_TAB) or "")
         change(prefs)
         if prefs:
             view_prefs.save(db, PREFS_TAB, _serialize_prefs(prefs))
         else:
             view_prefs.reset(db, PREFS_TAB)
+        db.commit()  # explicit: no path (an empty string in ``save``, say) may leave the write lock held
         return True
     except sqlite3.OperationalError as exc:
         db.rollback()

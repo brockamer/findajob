@@ -6,6 +6,7 @@ holding ``<view>.show`` / ``<view>.rows`` pairs. Search, filters and sort are ne
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from html.parser import HTMLParser
 from pathlib import Path
@@ -360,11 +361,19 @@ def test_a_busy_writer_on_reset_also_still_redirects(
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(view_prefs, "save", locked)
+    seed_job(base, fingerprint="r1", comp_estimate="Pay band A")
     resp = _post(client, {"view": "applied", "do": "reset"})
     assert resp.status_code == 303
-    assert resp.headers["location"] == "/jobs/?view=applied"
+    # The reset was skipped, so the saved row is still there: the URL names ``show`` (none) so the defaults
+    # apply now, and it is not cold-loaded back to the saved choices.
+    assert resp.headers["location"] == "/jobs/?view=applied&show="
     assert [e for e, _ in events] == ["all_jobs_prefs_save_skipped"]
     assert _stored(base) == "applied.show=pay&new.show=notes"  # nothing half-written
+    landed = client.get(resp.headers["location"])
+    assert landed.status_code == 200
+    assert "Pay band A" not in landed.text
+    # The negative pair: the same page reached bare is merged with the saved choices.
+    assert client.get("/jobs/?view=applied").headers["location"] == "/jobs/?view=applied&show=pay"
 
 
 def test_a_locked_row_read_on_a_real_busy_database_is_skipped_not_a_500(
@@ -444,7 +453,68 @@ def test_the_write_lock_is_taken_before_the_row_is_read(base: Path, monkeypatch:
     assert _pairs(_stored(base)) == {("new.show", "notes"), ("applied.show", "pay"), ("applied.rows", "compact")}
 
 
-def test_two_interleaved_connections_keep_both_chips(base: Path) -> None:
+def test_the_write_lock_is_still_held_when_the_row_is_written(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Held from the read through the write, not only during the read: a second connection is refused at save time."""
+    probe = sqlite3.connect(base / "pipeline.db", timeout=0, isolation_level=None)
+    refused: list[str] = []
+    real_save = view_prefs.save
+    real_reset = view_prefs.reset
+
+    def probing(real):  # noqa: ANN001, ANN202
+        def wrapper(conn: sqlite3.Connection, *args: object) -> None:
+            try:
+                probe.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                refused.append(str(exc))
+            else:
+                probe.execute("ROLLBACK")
+            real(conn, *args)
+
+        return wrapper
+
+    monkeypatch.setattr(view_prefs, "save", probing(real_save))
+    monkeypatch.setattr(view_prefs, "reset", probing(real_reset))
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        assert all_jobs.save_display(conn, "applied", ("pay",), "") is True
+        assert all_jobs.reset_display(conn, "applied") is True  # the last chip: ``reset`` writes
+        assert not conn.in_transaction  # and the lock is released afterwards
+    finally:
+        conn.close()
+        probe.close()
+    assert len(refused) == 2 and all("locked" in r for r in refused)
+    assert _stored(base) is None
+
+
+def test_the_transaction_is_ended_even_when_save_writes_nothing(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``view_prefs.save`` may return without committing; ``_update_prefs`` still ends its own transaction."""
+    monkeypatch.setattr(view_prefs, "save", lambda *a, **k: None)
+    conn = sqlite3.connect(base / "pipeline.db")
+    other = sqlite3.connect(base / "pipeline.db", timeout=0)
+    try:
+        assert all_jobs.save_display(conn, "applied", ("pay",), "") is True
+        assert not conn.in_transaction
+        other.execute("BEGIN IMMEDIATE")  # the write lock is free
+        other.rollback()
+    finally:
+        conn.close()
+        other.close()
+
+
+def test_a_connection_already_in_a_transaction_is_refused_not_joined(base: Path) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("BEGIN")
+        with pytest.raises(RuntimeError, match="no open transaction"):
+            all_jobs.save_display(conn, "applied", ("pay",), "")
+        with pytest.raises(RuntimeError, match="no open transaction"):
+            all_jobs.reset_display(conn, "applied")
+        assert conn.in_transaction  # the caller's transaction is untouched
+    finally:
+        conn.close()
+
+
+def test_two_saves_for_different_chips_keep_both(base: Path) -> None:
     first = sqlite3.connect(base / "pipeline.db")
     second = sqlite3.connect(base / "pipeline.db")
     try:
@@ -547,3 +617,28 @@ def test_the_show_sheet_of_a_cold_load_shows_the_saved_choices(base: Path, clien
         if t == "input" and "checked" in a and a["name"] in ("show", "rows")
     }
     assert checked == {("show", "people"), ("rows", "compact")}
+
+
+# --- Chip links ---------------------------------------------------------------------------
+
+
+def test_a_chip_link_keeps_search_and_sort_but_not_the_row_choices(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="c1")
+    html = client.get("/jobs/?view=applied&show=pay&rows=compact&q=dock&sort=company").text
+    assert 'href="/jobs/?view=all&amp;q=dock&amp;sort=company"' in html
+    assert not [h for h in re.findall(r'class="chip[^"]*" href="([^"]*)"', html) if "show=" in h or "rows=" in h]
+    # Clear all and an active filter's remove link keep the row choices (unchanged behaviour).
+    assert 'href="/jobs/?view=applied&amp;show=pay&amp;rows=compact"' in html
+
+
+def test_following_a_chip_link_lands_on_that_chips_own_saved_choices(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="c2")
+    _seed_prefs(base, "all.show=people")
+    html = client.get("/jobs/?view=applied&show=pay&q=dock&sort=company").text
+    href = re.search(r'class="chip" href="(/jobs/\?view=all[^"]*)"', html)
+    assert href is not None
+    url = href.group(1).replace("&amp;", "&")
+    assert url == "/jobs/?view=all&q=dock&sort=company"
+    resp = client.get(url)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/jobs/?view=all&q=dock&sort=company&show=people"

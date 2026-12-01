@@ -126,13 +126,15 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
     counts = all_jobs.counts(db, state, kept)
     rows, has_more = _page_rows(db, state, kept, 0)
     today = job_story.today_local()
-    # A chip with no jobs is hidden, except All and the one the page is on (Open question 8).
+    # A chip with no jobs is hidden, except All and the one the page is on (Open question 8). A chip link keeps
+    # the search, filters and sort but not ``show`` / ``rows``: each chip opens with its own saved choices
+    # (the cold-load merge) or the defaults.
     chips = [
         {
             "label": view.label,
             "count": counts[view.id],
             "on": view.id == state.view,
-            "href": state.with_(view=view.id).url(),
+            "href": state.with_(view=view.id, show=None, rows="").url(),
         }
         for view in all_jobs.VIEWS
         if counts[view.id] or view.id in ("all", state.view)
@@ -201,6 +203,8 @@ async def jobs_view_prefs(request: Request, db: sqlite3.Connection = Depends(get
         # Named even when empty ("none"), so the choice applies now whether or not it was remembered.
         target = state.with_(show=shown)
     else:
-        await run_in_threadpool(all_jobs.reset_display, db, state.view)
-        target = state.with_(show=None, rows="")
+        reset = await run_in_threadpool(all_jobs.reset_display, db, state.view)
+        # A skipped reset (busy writer) leaves the saved row, which a bare URL would cold-load straight back.
+        # Naming ``show`` (empty, "none") makes the defaults apply now, as the save path does.
+        target = state.with_(show=None if reset else (), rows="")
     return RedirectResponse(target.url(), status_code=303)

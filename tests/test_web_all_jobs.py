@@ -164,7 +164,9 @@ def test_a_chip_links_to_its_view_and_keeps_the_search(base: Path, client: TestC
     plain = _get(client, "/jobs/")
     assert 'href="/jobs/?view=new"' in plain
     searched = _get(client, "/jobs/?q=dock&sort=company&show=pay&rows=compact")
-    assert 'href="/jobs/?view=new&amp;q=dock&amp;sort=company&amp;show=pay&amp;rows=compact"' in searched
+    # A chip keeps the search, filters and sort but not the row choices (each chip has its own, #1403 ruling).
+    assert 'href="/jobs/?view=new&amp;q=dock&amp;sort=company"' in searched
+    assert 'href="/jobs/?view=new&amp;q=dock&amp;sort=company&amp;show=pay' not in searched
     assert 'href="/jobs/?view=new&amp;q=dock"' not in searched
 
 
