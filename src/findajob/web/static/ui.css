@@ -638,3 +638,341 @@ button.chip:hover {
     bottom: 12px;
   }
 }
+
+/* --- job page --- */
+.doc-body {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.doc-body h1,
+.doc-body h2,
+.doc-body h3 {
+  margin: 1.2em 0 0.4em;
+}
+.doc-body p,
+.doc-body ul,
+.doc-body ol,
+.doc-body pre,
+.doc-body blockquote,
+.doc-body table {
+  margin: 0 0 0.9em;
+}
+.doc-body ul,
+.doc-body ol {
+  padding-left: 1.4em;
+}
+.doc-body a {
+  color: var(--accent);
+}
+.doc-body blockquote {
+  border-left: 3px solid var(--line-strong);
+  padding-left: 12px;
+  color: var(--ink-2);
+}
+.doc-body code,
+.doc-body pre {
+  font-family: var(--mono);
+  font-size: 13px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.doc-body code {
+  padding: 1px 4px;
+}
+.doc-body pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.doc-body table {
+  border-collapse: collapse;
+}
+.doc-body th,
+.doc-body td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+}
+.doc-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-family: var(--font);
+  line-height: 1.6;
+}
+.save-ok {
+  font-size: 13px;
+  color: var(--good);
+}
+.save-err {
+  font-size: 13px;
+  color: var(--bad);
+}
+.job-head h1 {
+  margin-bottom: 4px;
+}
+.job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.learned {
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.learned ul {
+  margin: 4px 0 0;
+  padding-left: 1.4em;
+}
+.story {
+  list-style: none;
+  margin: 24px 0;
+  padding: 0 0 0 20px;
+  border-left: 2px solid var(--line-strong);
+}
+.story-step {
+  position: relative;
+  padding: 0 0 20px 16px;
+}
+.story-step::before {
+  content: "";
+  position: absolute;
+  left: -27px;
+  top: 6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+}
+.story-step[aria-current="step"]::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.story-step h2 {
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+.story-step p {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.doc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.doc-row .doc-name {
+  font-weight: 600;
+  min-width: 140px;
+}
+.doc-row details {
+  flex: 1 1 100%;
+  order: 3;
+}
+.posting {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font);
+  line-height: 1.6;
+  max-height: 480px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.details,
+.notes {
+  margin: 0 0 16px;
+}
+.details h2,
+.notes h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+.details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.details dt {
+  color: var(--ink-3);
+}
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.details dd ul,
+.notes ul {
+  margin: 4px 0 0;
+  padding-left: 1.4em;
+}
+.note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 8px;
+}
+@media (max-width: 560px) {
+  .details dl {
+    grid-template-columns: 1fr;
+  }
+}
+.doc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.doc-msg {
+  font-size: 13px;
+  color: var(--bad);
+}
+.doc-editor {
+  flex: 1 1 100%;
+  order: 4;
+}
+.doc-editor textarea {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+}
+.doc-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.earlier {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.job-alert {
+  margin: 16px 0;
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+.job-alert h2 {
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+.other-files {
+  margin: 0 0 16px;
+}
+.other-files h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+
+/* Job page: interview prep pack, flashcard viewer and Listen (#1400) */
+.prep-pack,
+.listen {
+  margin: 8px 0 0;
+}
+.listen h3 {
+  font-size: 15px;
+  margin: 12px 0 4px;
+}
+.job-notice {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.pack-action {
+  padding: 0 0 8px;
+}
+.doc-actions audio {
+  max-width: 100%;
+}
+.fc-study {
+  padding: 4px 0 8px;
+}
+.fc-viewer {
+  margin: 8px 0 0;
+  max-width: 640px;
+}
+.fc-bar,
+.fc-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.fc-nav {
+  margin: 8px 0 0;
+}
+.fc-card {
+  min-height: 200px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+  border-radius: var(--r-s);
+}
+.fc-card.flipped {
+  background: var(--sunk);
+  border-color: var(--accent);
+}
+.fc-side {
+  margin: 0 0 12px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+.fc-text {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.fc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+  margin: 12px 0 0;
+}
+.fc-tag {
+  padding: 2px 8px;
+  font-size: 11px;
+  background: var(--sunk);
+  border-radius: var(--r-s);
+}
+.fc-viewer.fc-full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  max-width: none;
+  margin: 0;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--surface);
+}
+.fc-viewer.fc-full .fc-card {
+  min-height: 320px;
+}

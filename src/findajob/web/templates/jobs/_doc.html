@@ -1,0 +1,62 @@
+{#
+  One document on the job page (#1400): its name, then Read, Edit, Copy and Download.
+  doc is a job_documents.Document; day_of turns a file's mtime into its saved day ("Mar 10"). The Edit button shows only when can_edit is true and
+  the document is a markdown file. Each row holds its own Alpine state.
+
+  Values placed inside Alpine expressions go through |tojson in single-quoted
+  attributes: tojson turns a quote into an escape, so a file name cannot end the string.
+#}
+{% from "ui/_components.html" import button %}
+{% macro doc_row(doc, fingerprint, can_edit, day_of) -%}
+  {%- set base = "/materials/" ~ (fingerprint | urlencode) -%}
+  {%- set label = ("Outreach notes for " ~ doc.recipient) if doc.recipient else doc.label -%}
+  {%- set raw_url = (base ~ "/" ~ (doc.read_name | urlencode) ~ "?raw=1") if doc.read_name else none -%}
+  <div class="doc-row" x-data="{ editing: false, content: '', saving: false, copied: false, busy: false, msg: '' }">
+    <span class="doc-name">{{ label }}</span>
+    <span class="doc-actions" x-show="!editing">
+      {% if doc.read_name %}{{ button("Read", "ghost sm", href=base ~ "/" ~ (doc.read_name | urlencode) ~ "?next=job") }}{% endif %}
+      {% if can_edit and doc.editable_md %}
+      <button class="btn ghost sm" type="button"
+              @click='fetch({{ raw_url | tojson }}, { credentials: "same-origin" }).then(r => { if (!r.ok) throw new Error(r.status); return r.text() }).then(t => { content = t; editing = true; msg = "" }).catch(() => {})'>Edit</button>
+      {% endif %}
+      {% if raw_url %}
+      <button class="btn ghost sm" type="button"
+              @click='jobPage.copyUrl({{ raw_url | tojson }}).then(m => { msg = m || ""; if (!m) { copied = true; setTimeout(() => { copied = false }, 2000) } })'><span x-show="!copied">Copy — paste into Google Docs</span><span x-show="copied" x-cloak>Copied</span></button>
+      {% endif %}
+      {% if doc.download_name %}
+      <button class="btn ghost sm" type="button" :disabled="busy"
+              @click='busy = true; jobPage.download({{ (base ~ "/" ~ (doc.download_name | urlencode) ~ "?raw=1") | tojson }}, {{ doc.download_name | tojson }}).then(m => { msg = m || ""; busy = false })'><span x-show="!busy">Download</span><span x-show="busy" x-cloak>Downloading…</span></button>
+      {% endif %}
+      {% for extra_label, extra_name in doc.extra_downloads %}
+      <button class="btn ghost sm" type="button" :disabled="busy"
+              @click='busy = true; jobPage.download({{ (base ~ "/" ~ (extra_name | urlencode) ~ "?raw=1") | tojson }}, {{ extra_name | tojson }}).then(m => { msg = m || ""; busy = false })'><span x-show="!busy">{{ extra_label }}</span><span x-show="busy" x-cloak>Downloading…</span></button>
+      {% endfor %}
+    </span>
+    <span class="doc-msg" role="status" x-text="msg"></span>
+    {% if doc.earlier %}
+    <details>
+      <summary>Earlier versions</summary>
+      <ul class="earlier">
+        {% for old in doc.earlier %}
+        <li>{{ day_of(old[1]) }} · {{ button("Read", "ghost sm", href=base ~ "/" ~ (old[0] | urlencode) ~ "?next=job") }}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% if can_edit and doc.editable_md %}
+    <div class="doc-editor" x-show="editing" x-cloak>
+      <form hx-post="{{ base }}/files/{{ doc.read_name | urlencode }}"
+            hx-target="find .save-result" hx-swap="innerHTML"
+            @htmx:before-request="saving = true" @htmx:after-request="saving = false">
+        <input type="hidden" name="next" value="job">
+        <textarea name="content" x-model="content" rows="20" spellcheck="false"></textarea>
+        <div class="doc-editor-actions">
+          <button class="btn primary sm" type="submit" :disabled="saving"><span x-show="!saving">Save</span><span x-show="saving" x-cloak>Saving…</span></button>
+          <button class="btn ghost sm" type="button" @click="editing = false; content = ''">Cancel</button>
+          <span class="save-result"></span>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+{%- endmacro %}

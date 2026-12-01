@@ -1,0 +1,17 @@
+{# What findajob has learned from jobs the user passed on (#1337, #1400).
+   Context: learned (count and up to three (title, company) examples). #}
+{% if learned and learned.count > 0 %}
+<div class="learned">
+  <p>Similar to {{ learned.count }} job{{ '' if learned.count == 1 else 's' }} you passed on.</p>
+  {% if learned.examples %}
+  <details>
+    <summary>Why?</summary>
+    <ul>
+      {% for example_title, example_company in learned.examples %}
+      <li>{{ example_title }}{% if example_company %} at {{ example_company }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</div>
+{% endif %}

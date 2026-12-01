@@ -33,8 +33,8 @@ Some transitions also spawn detached generator subprocesses:
 | Reject (w/ reason) | `POST /board/jobs/{fp}/reject` | Dashboard / Review / Waitlist reject cell |
 | Interviewing | `POST /board/jobs/{fp}/interview` | Applied dropdown. While free mode refuses interview prep (a daily-cap pause, or a step with no free model and no credit), it still records the Interviewing stage, launches nothing and toasts "Stage changed to Interviewing. <sentence>" (the bare sentence on a re-click). |
 | Re-run interview prep | `POST /materials/{fp}/rerun-interview-prep` | Materials page button (when stage=interview). Same subprocess as `/interview` re-click; per-job concurrency guard via `background_tasks`; spend ceiling gate. 303-redirects to `/materials/{fp}/` (#875). |
-| Generate study guide | `POST /materials/{fp}/study-guide` | Materials page button (when stage=interview). On-demand single-artifact generation reusing existing prep artifacts; synchronous (`writeback_sync`) `background_tasks` row keyed `kind='study_guide'`; per-job concurrency guard + spend ceiling gate; non-destructive (timestamped output). 409 off interview stage; missing briefing/interview-prep redirects 303 to `?study_materials_error=missing_artifacts` (#1029). Shared launcher `_launch_study_artifact` with flashcards. 303-redirects to `/materials/{fp}#study-materials` (#873). |
-| Generate flashcards | `POST /materials/{fp}/flashcards` | Materials page button (when stage=interview). Same launcher as study guide, `kind='flashcards'`; builds the Anki/CSV/JSON deck via `generate_flashcards_for_job`. 303-redirects to `/materials/{fp}#study-materials` (#873). |
+| Generate study guide | `POST /materials/{fp}/study-guide` | Materials page button (when stage=interview). On-demand single-artifact generation reusing existing prep artifacts; synchronous (`writeback_sync`) `background_tasks` row keyed `kind='study_guide'`; per-job concurrency guard + spend ceiling gate; non-destructive (timestamped output). 409 off interview stage; missing briefing/interview-prep redirects 303 to `?study_materials_error=missing_artifacts` (#1029). Shared launcher `_launch_study_artifact` with flashcards. 303-redirects to `/materials/{fp}#study-materials` (#873); with `next=job` it redirects to `/jobs/{fp}/#interview` instead (#1400). |
+| Generate flashcards | `POST /materials/{fp}/flashcards` | Materials page button (when stage=interview). Same launcher as study guide, `kind='flashcards'`; builds the Anki/CSV/JSON deck via `generate_flashcards_for_job`. 303-redirects to `/materials/{fp}#study-materials` (#873); with `next=job` it redirects to `/jobs/{fp}/#interview` instead (#1400). |
 | Un-interview | `POST /board/jobs/{fp}/un-interview` | Applied dropdown (when stage=interview). Restores prior stage from audit_log (fallback `applied`). Row stays on Applied tab; OOB stage-change toast. |
 | Offer | `POST /board/jobs/{fp}/offer` | Applied dropdown |
 | Withdrew | `POST /board/jobs/{fp}/withdraw` | Applied dropdown |
@@ -75,6 +75,8 @@ The rejections-review row is keyed by `rejection_suggestions.id` rather than `jo
 **Operator-set scores (#1337).** An operator act that puts a job back in play sets `jobs.scored_by='operator'`: promote, un-reject, reactivate-from-ingest, and refresh, which sets it on every call. `rescore_all.py` and `backfill_scored_by.py` leave these rows alone (see [`scripts.md`](scripts.md)). Editing a reject reason changes what filter proposals and the shadow loop read, because both read `feedback_log`.
 
 ## Stages
+
+The job page (`GET /jobs/{fp}/`, #1400) reads a job's stage history from `audit_log` and writes nothing, so it adds no transition.
 
 **Stage `waitlisted`:** Set by `POST /board/jobs/{fp}/waitlist`. Folder moves to `companies/_waitlisted/`. Not a rejection — does not write to `feedback_log` and feeds nothing to the shadow loop. When an active application at the same company is rejected/withdrawn, ntfy notification surfaces waitlisted jobs.
 

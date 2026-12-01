@@ -1,0 +1,34 @@
+{#
+  Listen (#1400): podcast episodes, one row per format, on the job's current step.
+  Context: step, fp. step.extra.listen: rows (format_key, format_label, filename, exists,
+  generating), can_make, error. It shows no length, size or time.
+#}
+{% set listen = step.extra.listen %}
+<div class="listen" id="listen">
+  <h3>Listen</h3>
+  {% if listen.error %}<p role="alert" class="job-notice">{{ listen.error }}</p>{% endif %}
+  {% for fmt in listen.rows %}
+  {% set file_url = "/materials/" ~ (fp | urlencode) ~ "/" ~ (fmt.filename | urlencode) %}
+  <div class="doc-row" x-data="{ busy: false, msg: '' }">
+    <span class="doc-name">{{ fmt.format_label }}</span>
+    <span class="doc-actions">
+      {% if fmt.exists %}
+      <audio controls preload="metadata" src="{{ file_url }}" aria-label="{{ fmt.format_label }}"></audio>
+      <button class="btn ghost sm" type="button" :disabled="busy"
+              @click='busy = true; jobPage.download({{ file_url | tojson }}, {{ fmt.filename | tojson }}).then(m => { msg = m || ""; busy = false })'><span x-show="!busy">Download</span><span x-show="busy" x-cloak>Downloading…</span></button>
+      {% endif %}
+      {% if listen.can_make %}
+      {% if fmt.generating %}
+      <span class="muted">Being made…</span>
+      {% else %}
+      <form method="post" action="/materials/{{ fp | urlencode }}/podcast/{{ fmt.format_key }}" x-data="{ generating: false }" @submit="generating = true">
+        <input type="hidden" name="next" value="job">
+        <button class="btn ghost sm" type="submit" :disabled="generating"><span x-show="!generating">{{ "Make it again" if fmt.exists else "Make this episode" }}</span><span x-show="generating" x-cloak>Being made…</span></button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </span>
+    <span class="doc-msg" role="status" x-text="msg"></span>
+  </div>
+  {% endfor %}
+</div>

@@ -41,6 +41,7 @@ from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.markdown import render_markdown
+from findajob.web.return_to import job_page_url, wants_job_page
 
 router = APIRouter()
 # HX-Request gate for the HTMX-only POST routes in this module; see
@@ -735,12 +736,42 @@ def _build_podcast_context(
     return result
 
 
+def _back(
+    fingerprint: str,
+    next_name: str | None,
+    *,
+    param: str = "",
+    code: str = "",
+    old_anchor: str = "",
+    job_anchor: str = "",
+) -> str:
+    """Where a generate route redirects to (#1400).
+
+    Without ``next=job`` this is the materials-page URL the route always used:
+    ``/materials/<fp>?<param>=<code>`` when there is a code, else
+    ``/materials/<fp><old_anchor>``. With ``next=job`` it is the job page, with
+    the same ``?<param>=<code>`` and ``#<job_anchor>``. ``next_name`` is a name,
+    never a URL; see :mod:`findajob.web.return_to`.
+    """
+    if wants_job_page(next_name):
+        url = job_page_url(fingerprint)
+        if code:
+            url += f"?{param}={code}"
+        if job_anchor:
+            url += f"#{job_anchor}"
+        return url
+    if code:
+        return f"/materials/{fingerprint}?{param}={code}"
+    return f"/materials/{fingerprint}{old_anchor}"
+
+
 @router.post("/materials/{fingerprint}/podcast/{podcast_format}", response_class=RedirectResponse)
 def generate_podcast_from_materials(
     fingerprint: str,
     podcast_format: str,
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    next: str = Form(""),
 ) -> RedirectResponse:
     """On-demand podcast generation for any format from the materials page.
 
@@ -766,7 +797,7 @@ def generate_podcast_from_materials(
 
     if find_active_for_subject(db, job["id"], "podcast"):
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?podcast_error=already_generating",
+            url=_back(fingerprint, next, param="podcast_error", code="already_generating", job_anchor="listen"),
             status_code=303,
         )
 
@@ -777,11 +808,14 @@ def generate_podcast_from_materials(
     refusal = check_launch_gate(db)
     if refusal:
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?podcast_error=spend_ceiling",
+            url=_back(fingerprint, next, param="podcast_error", code="spend_ceiling", job_anchor="listen"),
             status_code=303,
         )
     if launch_refusal("podcast") is not None:
-        return RedirectResponse(url=f"/materials/{fingerprint}?podcast_error={_FREE_REFUSED}", status_code=303)
+        return RedirectResponse(
+            url=_back(fingerprint, next, param="podcast_error", code=_FREE_REFUSED, job_anchor="listen"),
+            status_code=303,
+        )
 
     def _read_latest(pattern: str) -> str:
         folder_path = Path(prep_folder)
@@ -810,7 +844,7 @@ def generate_podcast_from_materials(
         # raising a raw 409 — under hx-boost a 409 surfaces as a "Request failed"
         # toast and leaves the Generate button stuck on "Generating…" (#1029).
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?podcast_error=missing_artifacts",
+            url=_back(fingerprint, next, param="podcast_error", code="missing_artifacts", job_anchor="listen"),
             status_code=303,
         )
 
@@ -843,7 +877,10 @@ def generate_podcast_from_materials(
     except FreeModelsPaused as exc:
         # #1355: the free-model limit stopped it, not a failure. ``writeback_sync``
         # recorded the task ``paused``; the page says why.
-        return RedirectResponse(url=f"/materials/{fingerprint}?podcast_error={_pause_error_code(exc)}", status_code=303)
+        return RedirectResponse(
+            url=_back(fingerprint, next, param="podcast_error", code=_pause_error_code(exc), job_anchor="listen"),
+            status_code=303,
+        )
     except Exception as exc:  # noqa: BLE001
         from findajob.audit import log_event
         from findajob.interview.podcast_formats import PodcastFormatUnavailable
@@ -858,11 +895,10 @@ def generate_podcast_from_materials(
         unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable))
         code = "podcasts_unavailable" if unavailable else "generation_failed"
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?podcast_error={code}",
-            status_code=303,
+            url=_back(fingerprint, next, param="podcast_error", code=code, job_anchor="listen"), status_code=303
         )
 
-    return RedirectResponse(url=f"/materials/{fingerprint}#podcasts", status_code=303)
+    return RedirectResponse(url=_back(fingerprint, next, old_anchor="#podcasts", job_anchor="listen"), status_code=303)
 
 
 def _build_study_materials_context(
@@ -906,6 +942,7 @@ def _launch_study_artifact(
     *,
     kind: str,
     companies_root: Path,
+    next_name: str = "",
 ) -> RedirectResponse:
     """Shared launcher for on-demand study-guide / flashcard generation (#873).
 
@@ -937,7 +974,9 @@ def _launch_study_artifact(
 
     if find_active_for_subject(db, job["id"], kind):
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?study_materials_error=already_generating",
+            url=_back(
+                fingerprint, next_name, param="study_materials_error", code="already_generating", job_anchor="interview"
+            ),
             status_code=303,
         )
 
@@ -948,11 +987,18 @@ def _launch_study_artifact(
     refusal = check_launch_gate(db)
     if refusal:
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?study_materials_error=spend_ceiling",
+            url=_back(
+                fingerprint, next_name, param="study_materials_error", code="spend_ceiling", job_anchor="interview"
+            ),
             status_code=303,
         )
     if launch_refusal(kind) is not None:
-        return RedirectResponse(url=f"/materials/{fingerprint}?study_materials_error={_FREE_REFUSED}", status_code=303)
+        return RedirectResponse(
+            url=_back(
+                fingerprint, next_name, param="study_materials_error", code=_FREE_REFUSED, job_anchor="interview"
+            ),
+            status_code=303,
+        )
 
     def _read_latest(pattern: str) -> str:
         folder_path = Path(prep_folder)
@@ -978,7 +1024,9 @@ def _launch_study_artifact(
     if not briefing or not interview_prep:
         # Artifacts not yet on disk — graceful redirect, not a raw 409 (#1029).
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?study_materials_error=missing_artifacts",
+            url=_back(
+                fingerprint, next_name, param="study_materials_error", code="missing_artifacts", job_anchor="interview"
+            ),
             status_code=303,
         )
 
@@ -1024,7 +1072,14 @@ def _launch_study_artifact(
     except FreeModelsPaused as exc:
         # #1355: see the podcast route. Not a failed generation.
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?study_materials_error={_pause_error_code(exc)}", status_code=303
+            url=_back(
+                fingerprint,
+                next_name,
+                param="study_materials_error",
+                code=_pause_error_code(exc),
+                job_anchor="interview",
+            ),
+            status_code=303,
         )
     except Exception as exc:  # noqa: BLE001
         from findajob.audit import log_event
@@ -1036,11 +1091,15 @@ def _launch_study_artifact(
             error=f"{type(exc).__name__}: {exc}",
         )
         return RedirectResponse(
-            url=f"/materials/{fingerprint}?study_materials_error=generation_failed",
+            url=_back(
+                fingerprint, next_name, param="study_materials_error", code="generation_failed", job_anchor="interview"
+            ),
             status_code=303,
         )
 
-    return RedirectResponse(url=f"/materials/{fingerprint}#study-materials", status_code=303)
+    return RedirectResponse(
+        url=_back(fingerprint, next_name, old_anchor="#study-materials", job_anchor="interview"), status_code=303
+    )
 
 
 @router.post("/materials/{fingerprint}/study-guide", response_class=RedirectResponse)
@@ -1048,9 +1107,12 @@ def generate_study_guide_from_materials(
     fingerprint: str,
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    next: str = Form(""),
 ) -> RedirectResponse:
     """On-demand study-guide generation from the materials page (#873)."""
-    return _launch_study_artifact(db, fingerprint, kind="study_guide", companies_root=request.app.state.companies_root)
+    return _launch_study_artifact(
+        db, fingerprint, kind="study_guide", companies_root=request.app.state.companies_root, next_name=next
+    )
 
 
 @router.post("/materials/{fingerprint}/flashcards", response_class=RedirectResponse)
@@ -1058,9 +1120,12 @@ def generate_flashcards_from_materials(
     fingerprint: str,
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    next: str = Form(""),
 ) -> RedirectResponse:
     """On-demand flashcard generation from the materials page (#873)."""
-    return _launch_study_artifact(db, fingerprint, kind="flashcards", companies_root=request.app.state.companies_root)
+    return _launch_study_artifact(
+        db, fingerprint, kind="flashcards", companies_root=request.app.state.companies_root, next_name=next
+    )
 
 
 @router.post("/materials/{fingerprint}/regenerate", response_class=RedirectResponse)
@@ -1312,6 +1377,7 @@ def file_serve(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     raw: int = 0,
+    next: str = "",
 ):
     root: Path = request.app.state.companies_root
     folder = _resolve_folder_with_speculative_fallback(fingerprint, db, root)
@@ -1331,6 +1397,28 @@ def file_serve(
     # round-trip via the rendered prose view).
     if raw and ext in (".md", ".txt"):
         return PlainTextResponse(content=candidate.read_text(encoding="utf-8", errors="replace"))
+    if wants_job_page(next) and ext in (".md", ".txt"):
+        # Opened from the job page (#1400): a plain read view with a way back.
+        # Imported here: job_documents is shared with the job page, and a
+        # top-level import would make materials and that module cycle.
+        from findajob.web.job_documents import document_label
+
+        text = candidate.read_text(encoding="utf-8", errors="replace")
+        job = db.execute("SELECT title, company, synthetic FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+        title = (job["title"] or "") if job else ""
+        if job and job["synthetic"]:
+            title = title.removeprefix("[SPEC] ")
+        context: dict[str, Any] = {
+            "label": document_label(candidate.name),
+            "title": title,
+            "company": (job["company"] or "") if job else "",
+            "back_url": job_page_url(fingerprint),
+        }
+        if ext == ".md":
+            context["body_html"] = render_markdown(text)
+        else:
+            context["body_text"] = text
+        return request.app.state.templates.TemplateResponse(request=request, name="jobs/read.html", context=context)
     if ext == ".md":
         body = candidate.read_text(encoding="utf-8", errors="replace")
         templates = request.app.state.templates
@@ -1356,6 +1444,7 @@ def edit_save(
     filename: str,
     request: Request,
     content: str = Form(...),
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     """Save an edited markdown file and refresh the .docx sibling (#210).
@@ -1442,6 +1531,22 @@ def edit_save(
         except OSError as exc:
             # Catch-all for other subprocess infra failures (permission denied, etc).
             pandoc_error = f"pandoc invocation failed: {exc.strerror or type(exc).__name__}"
+
+    if wants_job_page(next):
+        # Opened from the job page (#1400): one plain sentence, no filename,
+        # clock or tool name.
+        if pandoc_error:
+            outcome, message = (
+                "error",
+                "Saved. The Word copy could not be updated, so save again to try once more.",
+            )
+        else:
+            outcome, message = "success", "Saved."
+        return request.app.state.templates.TemplateResponse(
+            request=request,
+            name="jobs/_save_result.html",
+            context={"outcome": outcome, "message": message},
+        )
 
     saved_at = datetime.now(UTC).strftime("%H:%M UTC")
     if pandoc_error:
