@@ -1228,6 +1228,32 @@ def test_a_pattern_the_prefilter_could_not_use_is_hide_pattern_and_the_file_is_u
     assert "findajob couldn't read that pattern." in page
 
 
+@pytest.mark.parametrize("pattern", ["foo\r\nbar", "foo\n...\nbar", "foo\x0cbar"])
+def test_a_multi_line_or_unprintable_advanced_pattern_is_hide_pattern_and_the_file_is_unchanged(
+    client: TestClient, base: Path, pattern: str
+) -> None:
+    rules = _real_rules()
+    before = rules.read_bytes()
+    seed_job(base, stage="scored")
+    r = _post(client, "hide-like-this", choice="title", pattern=pattern)
+    assert r.headers["location"] == "/jobs/fp/?action_error=hide_pattern#actions"
+    assert rules.read_bytes() == before
+
+
+def test_a_multi_line_sentence_is_written_as_one_line_and_starts_no_heading(client: TestClient, base: Path) -> None:
+    profile = _real_profile()
+    seed_job(base, stage="scored")
+    r = _post(client, "hide-like-this", choice="describe", sentence="Night shifts\r\n## Injected\n\nin a   warehouse")
+    assert r.headers["location"] == HIDDEN
+    text = profile.read_text()
+    assert "\nNight shifts ## Injected in a warehouse\n" in text
+    assert [ln for ln in text.split("\n") if ln.startswith("## ")] == ["## Target Role(s)", "## Excluded Categories"]
+    # The same sentence again, with different line breaks, is the duplicate the check sees.
+    again = _post(client, "hide-like-this", choice="describe", sentence="Night shifts ## Injected\nin a warehouse")
+    assert again.headers["location"] == HIDDEN
+    assert profile.read_text().count("Night shifts ## Injected in a warehouse") == 1
+
+
 @pytest.mark.parametrize("profile_text", [None, "## Target Role(s)\nOperations\n"], ids=["no-profile", "no-section"])
 def test_a_profile_with_nowhere_to_put_it_says_so_and_is_never_created_or_changed(
     client: TestClient, base: Path, profile_text: str | None

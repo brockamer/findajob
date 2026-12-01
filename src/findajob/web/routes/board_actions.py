@@ -27,6 +27,7 @@ from findajob.web.cron_dispatch import dispatch_cron
 from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
+from findajob.web.job_actions import SENT_KEPT
 from findajob.web.launch_refusal import free_mode_refusal
 from findajob.web.routes.materials import get_db
 
@@ -290,6 +291,8 @@ def regenerate(
         raise error
     if result.outcome == "wrong_stage":
         raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL)
+    if result.outcome == "sent_kept":
+        raise HTTPException(status_code=409, detail=SENT_KEPT)
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (a live run), or lost_race (a concurrent claim): the current row.

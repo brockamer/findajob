@@ -316,6 +316,15 @@ def test_the_hide_no_section_notice_is_the_approved_sentence_and_is_plain(base: 
     assert_plain(html)
 
 
+def test_the_sent_kept_notice_is_the_approved_sentence_and_is_plain(base: Path) -> None:
+    _found(base)
+    assert job_actions.NOTICES["sent_kept"] == "You already sent these drafts, so findajob kept them."
+    html = client_for(base).get("/jobs/fp/?action_error=sent_kept").text
+    assert "You already sent these drafts, so findajob kept them." in visible_text(html)
+    assert_plain(html)
+    assert_plain(job_actions.NOTICES["sent_kept"])
+
+
 def test_a_stored_old_reason_label_shows_in_its_new_words(base: Path) -> None:
     """ "Low Fit Score" is stored on old rows; the page reads it as "Not a good fit" everywhere."""
     _rejected_with_the_old_label(base)

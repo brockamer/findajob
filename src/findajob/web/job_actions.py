@@ -60,7 +60,11 @@ TOAST_SENT = "Marked as sent."
 # codes turn into text; any other value shows nothing and is never echoed. The free-mode
 # codes (``free_prep``, ``free_drafts``, ``free_interview``) carry a live sentence the
 # route reads through ``FREE_KINDS``; they are not in this table.
+SENT_KEPT = "You already sent these drafts, so findajob kept them."
+"""Redo refused: the job's folder holds the drafts it sent (the job page notice and the board's 409)."""
+
 NOTICES: dict[str, str] = {
+    "sent_kept": SENT_KEPT,
     "spend_ceiling": "Your monthly budget is used up.",
     "queue_full": "findajob is already working on other jobs. Try again in a few minutes.",
     "prep_running": "findajob is still working on this job. Try again when it finishes.",

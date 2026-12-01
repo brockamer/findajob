@@ -1422,6 +1422,37 @@ def _move_folder_to_applied(db: sqlite3.Connection, job: sqlite3.Row) -> bool:
     return True
 
 
+def _folder_holds_applied_snapshot(folder: str | None) -> bool:
+    """True when ``folder`` holds a ``*.applied-YYYY-MM-DD.md`` snapshot (#1401). Read-only.
+
+    ``snapshot_applied_md_files`` writes those at the apply transition and ``un_apply_job``
+    deletes them, so a folder that holds one is a folder whose drafts were sent and not undone.
+    A job can leave the applied stages by other doors (a backup, a pass and its undo) and still
+    hold such a folder, so Redo checks the folder and not the stage.
+    """
+    if not folder or not os.path.isdir(folder):
+        return False
+    return any(_APPLIED_SNAPSHOT_RE.search(name) for name in os.listdir(folder))
+
+
+def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: str) -> None:
+    """Hand a just-won :func:`claim_prep_slot` back: ``prep_in_progress`` -> ``restore_stage``, with its audit row.
+
+    Guards on ``stage='prep_in_progress'`` so it never overwrites a stage another writer set since.
+    The folder and ``prep_folder_path`` are not touched: the claim did not touch them.
+    """
+    now = datetime.now(UTC).isoformat()
+    cur = db.execute(
+        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=? WHERE id=? AND stage='prep_in_progress'",
+        (restore_stage, now, now, job["id"]),
+    )
+    if cur.rowcount == 0:
+        db.commit()
+        return
+    write_audit(db, job["id"], "stage", "prep_in_progress", restore_stage)  # commits with the UPDATE (#958)
+    log_event("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason="sent_materials_kept")
+
+
 def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_event: str) -> str:
     """Claim a job for regeneration, then (on success) delete the old prep folder
     and launch a fresh prep run.
@@ -1432,19 +1463,36 @@ def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_even
     from any stage except ``prep_in_progress`` (the caller's idempotency fast-path
     already returned for live runs).
 
-    Returns the claim outcome (``"claimed" | "queue_full" | "invalid_stage"``) so
-    the dashboard handler (HTMX row) and the materials-page handler (redirect) can
+    The claim refuses a job at or after applying, so an apply that commits between the
+    caller's stage read and the claim is a missed claim, not a deletion. The ``rmtree`` then
+    uses the folder path read back AFTER the claim, never the caller's row: that row can be
+    stale. If the folder holds an applied snapshot (the drafts were sent, see
+    :func:`_folder_holds_applied_snapshot`) the claim is handed back and nothing is deleted.
+
+    Returns the claim outcome (``"claimed" | "queue_full" | "invalid_stage" | "sent_kept"``)
+    so the dashboard handler (HTMX row) and the materials-page handler (redirect) can
     render their own response shapes. Shared by both so the side-effect sequence —
     and now the claim — lives in one place.
     """
     claim = claim_prep_slot(
-        db, job["id"], from_stages=("prep_in_progress",), exclude=True, audit_old_value=job["stage"]
+        db,
+        job["id"],
+        from_stages=("prep_in_progress", *APPLIED_ONWARD_STAGES),
+        exclude=True,
+        audit_old_value=job["stage"],
     )
     if claim != "claimed":
         return claim
 
     # Stage change + its audit row were committed atomically inside the claim (#958).
-    folder = resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))
+    # Re-read the row: the one passed in was read before the claim and can be stale.
+    fresh = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    if fresh is None or fresh["stage"] != "prep_in_progress":
+        return "invalid_stage"  # another writer moved the job after our claim: delete and launch nothing
+    folder = resolve_prep_folder(fresh["prep_folder_path"], os.path.join(BASE, "companies"))
+    if _folder_holds_applied_snapshot(folder):
+        _undo_prep_claim(db, job, job["stage"])
+        return "sent_kept"
     if folder and os.path.isdir(folder):
         shutil.rmtree(folder)
         log_event("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
@@ -1540,6 +1588,7 @@ class ActionResult:
         "free_refused",
         "undo_expired",
         "bad_target",
+        "sent_kept",
     ]
     stage: str | None = None
     """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
@@ -1569,11 +1618,23 @@ def _free_refusal(kind: str) -> ActionResult | None:
     return None if sentence is None else ActionResult("free_refused", sentence=sentence)
 
 
-def _claim_outcome(claim: str) -> ActionResult | None:
-    """A missed :func:`claim_prep_slot` as a result; ``None`` when this caller won (``"claimed"``)."""
+def _claim_outcome(claim: str, db: sqlite3.Connection | None = None, job_id: str | None = None) -> ActionResult | None:
+    """A missed :func:`claim_prep_slot` as a result; ``None`` when this caller won (``"claimed"``).
+
+    ``invalid_stage`` is ``lost_race`` (a concurrent caller claimed it first) unless the caller
+    passes ``db`` and ``job_id`` and the job now sits at or after applying: then the claim missed
+    because the job was applied since the caller read it, and the result is ``wrong_stage`` with
+    that stage, the same answer the caller's own stage check gives. Prep and Redo pass them.
+    """
     if claim == "queue_full":
         return ActionResult("queue_full")
+    if claim == "sent_kept":
+        return ActionResult("sent_kept")
     if claim == "invalid_stage":
+        if db is not None and job_id is not None:
+            row = db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is not None and row["stage"] in APPLIED_ONWARD_STAGES:
+                return ActionResult("wrong_stage", stage=row["stage"])
         return ActionResult("lost_race")  # a concurrent caller claimed it first
     return None
 
@@ -1630,10 +1691,12 @@ def request_prep(
         claim_prep_slot(
             db,
             job["id"],
-            from_stages=("prep_in_progress", "materials_drafted"),
+            from_stages=("prep_in_progress", "materials_drafted", *APPLIED_ONWARD_STAGES),
             exclude=True,
             audit_old_value=job["stage"],
-        )
+        ),
+        db,
+        job["id"],
     )
     if missed is not None:
         return missed
@@ -1726,12 +1789,15 @@ def request_regenerate(
 
     Gate order, default (materials, job page): unknown fingerprint (``not_found``)
     -> ``prep_in_progress`` (``already``: never clobber a live run) -> a stage at
-    or after applying (``wrong_stage``: never delete sent materials) -> spend
+    or after applying (``wrong_stage``: never delete sent materials) -> a folder that holds
+    applied snapshots (``sent_kept``: the drafts were sent and the job left the applied
+    stages by another door; checked again after the claim) -> spend
     ceiling -> free mode (``prep``) -> :func:`_execute_regenerate` (the claim first,
-    then the ``rmtree``, then the launch; ``queue_full`` or ``lost_race``).
+    then the ``rmtree``, then the launch; ``queue_full``, ``lost_race`` or, when the claim
+    missed because the job was applied meanwhile, ``wrong_stage``).
 
     With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
-    unknown fingerprint -> already -> applied onward -> execute.
+    unknown fingerprint -> already -> applied onward -> sent snapshots -> execute.
     """
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
@@ -1750,13 +1816,17 @@ def request_regenerate(
     # must refuse before any write.
     if job["stage"] in APPLIED_ONWARD_STAGES:
         return ActionResult("wrong_stage", stage=job["stage"])
+    # The stage is not the whole story: a job can leave the applied stages (a backup, a pass
+    # and its undo) and keep the folder of drafts it sent. Snapshots mean "applied, not undone".
+    if _folder_holds_applied_snapshot(resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))):
+        return ActionResult("sent_kept")
 
     if not refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
         if refused is not None:
             return refused
 
-    missed = _claim_outcome(_execute_regenerate(db, job, source_event=source_event))
+    missed = _claim_outcome(_execute_regenerate(db, job, source_event=source_event), db, job["id"])
     if missed is not None:
         return missed
     return ActionResult("done", stage="prep_in_progress")

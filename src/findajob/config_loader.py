@@ -157,17 +157,13 @@ class ProfileSectionMissing(ConfigError):
     """profile.md is missing, or has no ``## Excluded Categories`` section. Nothing is created."""
 
 
-def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
-    """(reject_re, suppressor_re). suppressor_re is None if no suppressors configured."""
-    global _hard_reject_cache
-    if _hard_reject_cache is not None:
-        return _hard_reject_cache
+def _build_hard_reject_rules(data: dict) -> tuple[re.Pattern[str], re.Pattern[str] | None]:
+    """Validate a parsed ``prefilter_rules.yaml`` mapping and compile it: (reject_re, suppressor_re).
 
-    data = _safe_load_yaml(_RULES_PATH, "prefilter_rules.yaml")
-    if data is None:
-        _hard_reject_cache = (_NEVER_MATCH, None)
-        return _hard_reject_cache
-
+    The one place the loader's rules live. :func:`load_hard_reject_rules` calls it on the file, and
+    :func:`add_prefilter_title_pattern` calls it on the text it is about to write, so the writer
+    can never leave a file this function refuses.
+    """
     hard_rejects = data.get("hard_rejects", {})
     if not isinstance(hard_rejects, dict):
         raise ConfigError(
@@ -201,6 +197,21 @@ def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
     if suppressors:
         suppressor_re = _compile_patterns(suppressors, _RULES_PATH, "context_suppressors")
 
+    return reject_re, suppressor_re
+
+
+def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
+    """(reject_re, suppressor_re). suppressor_re is None if no suppressors configured."""
+    global _hard_reject_cache
+    if _hard_reject_cache is not None:
+        return _hard_reject_cache
+
+    data = _safe_load_yaml(_RULES_PATH, "prefilter_rules.yaml")
+    if data is None:
+        _hard_reject_cache = (_NEVER_MATCH, None)
+        return _hard_reject_cache
+
+    reject_re, suppressor_re = _build_hard_reject_rules(data)
     _hard_reject_cache = (reject_re, suppressor_re)
     return _hard_reject_cache
 
@@ -936,12 +947,15 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     round-trip through `save_excluded_employers`-style replace would be churn.
 
     Validation:
-      - pattern: non-empty after strip
+      - pattern: non-empty after strip, one line, printable characters only
       - pattern compiles via re.compile
       - pattern does not match an empty span (it would hide every title)
       - the existing hard-reject patterns plus the new one still compile as the
         single alternation the prefilter builds (`_compile_patterns`)
       - pattern not already present in the target category (case-sensitive — regex)
+
+    The exact text to be written is parsed back and run through the loader's own validation
+    (`_build_hard_reject_rules`) before the write; it must read back as the intended rules.
 
     A pattern the prefilter could not use raises `PatternError` (a `ConfigError`).
 
@@ -959,6 +973,13 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     cleaned = pattern.strip()
     if not cleaned:
         raise ConfigError("prefilter_rules: pattern must be non-empty")
+    # One rule is one line of printable text. A line break would store a second line as part of
+    # the same rule; a control character (tab included) or a document marker line would break
+    # the YAML the loader reads.
+    if any(ch in cleaned for ch in "\r\n\x0b\x0c\x85\u2028\u2029"):
+        raise PatternError("prefilter_rules: a pattern must be one line")
+    if not all(ch.isprintable() for ch in cleaned):
+        raise PatternError("prefilter_rules: a pattern may hold only printable characters")
     try:
         re.compile(cleaned)
     except re.error as e:
@@ -998,6 +1019,9 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     if new_hard_rejects:
         lines.append("hard_rejects:")
         for cat_name, patterns in new_hard_rejects.items():
+            if not patterns:
+                lines.append(f"  {cat_name}: []")
+                continue
             lines.append(f"  {cat_name}:")
             for p in patterns:
                 lines.append(f"    - {_yaml_scalar(p)}")
@@ -1006,6 +1030,22 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
         for p in context_suppressors:
             lines.append(f"  - {_yaml_scalar(p)}")
     body = "\n".join(lines) + "\n"
+
+    # Read the text back the way the loader will, before anything reaches the disk. The same
+    # validation and compile the loader applies must accept it, and it must hold exactly the
+    # rules intended: nothing dropped, merged, split or changed. This covers the entries the file
+    # already held, which are written out again here.
+    try:
+        reparsed = yaml.safe_load(body)
+        if not isinstance(reparsed, dict):
+            raise ConfigError("top level is not a mapping")
+        _build_hard_reject_rules(reparsed)
+    except (yaml.YAMLError, ConfigError, re.error) as e:
+        raise PatternError(f"prefilter_rules: the rules file would not load with {cleaned!r} added") from e
+    if reparsed.get("hard_rejects") != new_hard_rejects or (reparsed.get("context_suppressors") or []) != list(
+        context_suppressors
+    ):
+        raise PatternError(f"prefilter_rules: the rules file would not read back as written with {cleaned!r} added")
 
     _RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
@@ -1136,7 +1176,7 @@ def profile_excluded_category_present(entry: str) -> bool:
     bounds = _excluded_section_bounds(lines)
     if bounds is None:
         return False
-    return entry.strip() in "\n".join(lines[bounds[0] + 1 : bounds[1]])
+    return " ".join(entry.split()) in "\n".join(lines[bounds[0] + 1 : bounds[1]])
 
 
 def append_profile_excluded_category(entry: str) -> None:
@@ -1148,7 +1188,7 @@ def append_profile_excluded_category(entry: str) -> None:
     existing content. Atomic write.
 
     Validation:
-      - entry: non-empty after strip
+      - entry: non-empty after strip; runs of whitespace and line breaks collapse to one space
       - profile.md exists (operator has completed onboarding), else `ProfileSectionMissing`
       - ## Excluded Categories section is present in profile.md, else `ProfileSectionMissing`
       - entry text not already present in the section (substring match)
@@ -1158,7 +1198,8 @@ def append_profile_excluded_category(entry: str) -> None:
     import os
     import tempfile
 
-    cleaned = entry.strip()
+    # One entry is one line: a line break could start a "## " heading and split the section.
+    cleaned = " ".join(entry.split())
     if not cleaned:
         raise ConfigError("profile excluded_categories: entry must be non-empty")
     if not _PROFILE_PATH.exists():

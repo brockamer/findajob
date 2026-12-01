@@ -381,6 +381,7 @@ _ACTIONS_ANCHOR = "#actions"
 # Outcomes that map to a fixed error code whatever the action.
 _OUTCOME_CODES = {
     "wrong_stage": "stale",
+    "sent_kept": "sent_kept",
     "prep_running": "prep_running",
     "queue_full": "queue_full",
     "spend_ceiling": "spend_ceiling",
@@ -653,7 +654,10 @@ def hide_like_this(
         raise HTTPException(status_code=404, detail="job not found")
     if choice not in ("title", "describe"):
         return _back(fingerprint, error="hide_failed")
-    value = (pattern if choice == "title" else sentence).strip()
+    # The sentence is one line of prose: runs of whitespace and line breaks become one space, so it
+    # cannot start a "## " heading in profile.md. A pattern keeps its inner text; the writer refuses
+    # a line break in it.
+    value = pattern.strip() if choice == "title" else " ".join(sentence.split())
     if not value:
         return _back(fingerprint, error="hide_empty")
     if choice == "title":
