@@ -397,6 +397,7 @@ Each task is one implementer's unit. Every task runs test first, then code, then
   - [ ] The toast is drawn inline (not `oob`).
   - [ ] `_doc.html`: the Edit button's `.catch(() => {})` (line 20) becomes `.catch(() => { msg = jobPage.LOAD_FAILED })`. `job_page.js` defines `LOAD_FAILED`, which keeps the apostrophe out of the single-quoted Alpine attribute.
   - [ ] `job_page.js` strips `done` with `history.replaceState`.
+  - [ ] Existing bug (the foreman ruled to fold it in): the materials continue-prep budget refusal redirects to `/materials/?continue_prep_error=spend_ceiling`, but `templates/materials/index.html` reads only `regen_error`, so nothing shows. Show the existing approved banner "Your monthly budget is used up." for `continue_prep_error == 'spend_ceiling'` too (reuse the markup at `index.html:30-33`), and add a route test. No new string, no code or number in the text.
   - [ ] Hide route: `choice`, `pattern`, `sentence`. It validates, then calls the same `config_loader` functions as `exclusion_rule.exclude_apply`, and redirects with `?done=hidden`. It is a plain form (already listed in Task 6).
 - **Verification:** `uv run pytest tests/test_web_job_actions.py tests/test_web_job_page.py tests/test_routes_exclusion_rule*.py -q -rf` (use the existing exclusion-rule test file; find it with `grep -l "/exclude" tests/`).
 - **Commit:** `feat(web): action buttons, sheets, undo toast and "Hide jobs like this" on the job page (#1401)`

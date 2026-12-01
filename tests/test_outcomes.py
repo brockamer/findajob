@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sqlite3
@@ -467,20 +468,46 @@ def test_synthetic_job_outcomes_are_never_read(client):
 _REPO = Path(__file__).resolve().parent.parent
 
 
-def test_only_two_route_modules_call_handle_not_selected():
-    """Every employer rejection is an operator click. The outcome reader ignores
-    changed_by on that basis, so a new caller (an automatic one above all) must
-    be seen and judged here first."""
+def _callers_of(name: str) -> set[str]:
+    """Files under src/ and scripts/ with a line that calls ``name(`` (its own ``def`` excluded)."""
     callers = set()
     for root in ("src", "scripts"):
         for path in (_REPO / root).rglob("*.py"):
             for line in path.read_text(encoding="utf-8").splitlines():
-                if "handle_not_selected(" in line and not line.lstrip().startswith("def handle_not_selected("):
+                if f"{name}(" in line and not line.lstrip().startswith(f"def {name}("):
                     callers.add(path.relative_to(_REPO).as_posix())
-    assert callers == {
-        "src/findajob/web/routes/board_actions.py",
+    return callers
+
+
+def _functions_calling(path: Path, name: str) -> set[str]:
+    """Top-level functions in ``path`` whose body calls ``name``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    out = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name != name:
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Call) and getattr(sub.func, "id", getattr(sub.func, "attr", None)) == name:
+                    out.add(node.name)
+    return out
+
+
+def test_only_operator_routes_reach_handle_not_selected():
+    """Every employer rejection is an operator click. The outcome reader ignores
+    changed_by on that basis, so a new caller (an automatic one above all) must
+    be seen and judged here first.
+
+    Since #1401 the board routes reach ``handle_not_selected`` through one gate
+    function per action in ``findajob.actions``, so the guard follows the chain:
+    the primitive is called only by those gate functions and the rejections
+    review, and the gate functions only by route modules."""
+    assert _callers_of("handle_not_selected") == {
+        "src/findajob/actions.py",
         "src/findajob/web/routes/rejections_review.py",
     }
+    gates = _functions_calling(_REPO / "src/findajob/actions.py", "handle_not_selected")
+    assert gates == {"request_not_selected", "request_reattribute"}
+    for gate in sorted(gates):
+        assert _callers_of(gate) == {"src/findajob/web/routes/board_actions.py"}, gate
 
 
 _NOT_SELECTED_JOBS_UPDATE = re.compile(r"UPDATE\s+jobs\b[^;]*not_selected", re.IGNORECASE | re.DOTALL)

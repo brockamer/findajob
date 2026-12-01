@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 import sqlite3
 import subprocess  # noqa: F401 — tests patch ``board_actions.subprocess.Popen``; it is the shared module object
-from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl
 
@@ -21,27 +20,6 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
-from findajob.actions import (
-    change_reject_reason as change_reject_reason_action,
-)
-from findajob.actions import (
-    handle_not_selected,
-    handle_reactivate,
-    handle_rejection,
-    handle_waitlist,
-    handle_withdraw_as_fallback,
-    mark_as_fallback,
-    notify_waitlist_resurface,
-    promote_from_fallback,
-    promote_to_scored,
-    un_apply_job,
-    un_interview_job,
-    un_not_selected_job,
-    un_reject_job,
-    un_withdraw_job,
-)
-from findajob.audit import log_event, write_audit
-from findajob.classification import is_synthetic_job
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
@@ -67,6 +45,8 @@ _launch_interview_prep_subprocess = actions_module._launch_interview_prep_subpro
 _transition_stage = actions_module._transition_stage
 _move_folder_to_applied = actions_module._move_folder_to_applied
 _execute_regenerate = actions_module._execute_regenerate
+_POST_APPLICATION_STAGES = actions_module.POST_APPLICATION_STAGES
+_PROMOTABLE_STAGES = actions_module.PROMOTABLE_STAGES
 
 ROW_OUTCOME_HEADER = "X-Row-Outcome"
 """Names why a response removes its row ("rejected", "waitlisted", "applied",
@@ -110,6 +90,28 @@ def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
         assert result.sentence is not None
         return free_mode_refusal(result.sentence)
     return None
+
+
+def _raise_for(
+    result: actions_module.ActionResult,
+    *,
+    wrong_stage: str | None = None,
+    prep_running: str | None = None,
+    undo_expired: str | None = None,
+) -> None:
+    """Raise the board's error for a transition gate function's refusal; return on any other outcome.
+
+    ``not_found`` is the 404 "Job not found". ``wrong_stage``, ``prep_running`` and
+    ``undo_expired`` are the 409s, each with the detail the route has always sent.
+    ``already`` and ``done`` return: the route decides what an idempotent hit answers.
+    """
+    if result.outcome == "not_found":
+        raise HTTPException(status_code=404, detail="Job not found")
+    details = {"wrong_stage": wrong_stage, "prep_running": prep_running, "undo_expired": undo_expired}
+    if result.outcome in details:
+        detail = details[result.outcome]
+        assert detail is not None, f"the route maps no 409 detail for {result.outcome}"
+        raise HTTPException(status_code=409, detail=detail)
 
 
 _DASHBOARD_ROW_SQL = (
@@ -244,13 +246,6 @@ def _applied_row_with_stage_toast(
     """
     row_html = bytes(_render_applied_row(request, row, db).body).decode()
     return HTMLResponse(row_html + _stage_change_toast_html(request, new_stage, message))
-
-
-def _fetch_job(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
-    return db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, synthetic FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
 
 
 @router.post("/board/jobs/{fingerprint}/prep", response_class=HTMLResponse, dependencies=_HTMX)
@@ -418,15 +413,10 @@ def apply(
     Idempotency: re-clicking on an already-applied row returns empty (no toast)
     — the 30s window has either already passed or is being handled by an
     earlier in-flight toast."""
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "applied":
+    result = actions_module.request_apply(db, fingerprint)
+    _raise_for(result, prep_running="Apply is not available while prep is running")
+    if result.outcome == "already":
         return HTMLResponse("")
-    _refuse_while_prep_runs(db, job, "Apply")
-    changed_by = "outreach_button" if is_synthetic_job(job) else "user"
-    _transition_stage(db, job, "applied", event_name="web_applied", changed_by=changed_by)
-    _move_folder_to_applied(db, job)
 
     templates = request.app.state.templates
     response = templates.TemplateResponse(
@@ -455,16 +445,8 @@ def un_apply(
     On success, returns empty body — HTMX's outerHTML swap of the toast cell
     with empty content removes it from the DOM. The row reappears on the
     Dashboard at the next page load (not auto-inserted)."""
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "applied":
-        raise HTTPException(status_code=409, detail="Job is not at stage='applied'")
-
-    if not actions_module.undo_apply_open(db, job["id"]):
-        raise HTTPException(status_code=409, detail="Undo window expired")
-
-    un_apply_job(db, job)
+    result = actions_module.request_un_apply(db, fingerprint)
+    _raise_for(result, wrong_stage="Job is not at stage='applied'", undo_expired="Undo window expired")
     return HTMLResponse("")
 
 
@@ -502,11 +484,7 @@ def offer(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "offer":
-        _transition_stage(db, job, "offer", event_name="web_offer")
+    _raise_for(actions_module.request_offer(db, fingerprint))
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
     return _applied_row_with_stage_toast(request, updated, "offer", db)
@@ -521,15 +499,12 @@ def un_interview(
     """Reverse an interview stage transition. Restores the prior stage from
     audit_log (fallback 'applied'). Row stays on Applied tab with updated
     dropdown; OOB stage-change toast names the restored stage (#830)."""
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "interview":
-        raise HTTPException(status_code=409, detail="Only interview-stage jobs can be un-interviewed")
-    restored_stage = un_interview_job(db, job)
+    result = actions_module.request_un_interview(db, fingerprint)
+    _raise_for(result, wrong_stage="Only interview-stage jobs can be un-interviewed")
+    assert result.stage is not None
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
-    return _applied_row_with_stage_toast(request, updated, restored_stage, db)
+    return _applied_row_with_stage_toast(request, updated, result.stage, db)
 
 
 @router.post("/board/jobs/{fingerprint}/withdraw", response_class=HTMLResponse, dependencies=_HTMX)
@@ -540,29 +515,11 @@ def withdraw(
 ) -> HTMLResponse:
     """Withdraw from the application. Row drops off Applied; OOB stage-change
     toast confirms the transition (#830)."""
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "withdrawn":
+    result = actions_module.request_withdraw(db, fingerprint)
+    _raise_for(result)
+    if result.outcome == "already":
         return HTMLResponse("")
-    _transition_stage(db, job, "withdrawn", event_name="web_withdrawn")
-    notify_waitlist_resurface(db, job["company"])
     return HTMLResponse(_stage_change_toast_html(request, "withdrawn"))
-
-
-def _refuse_while_prep_runs(db: sqlite3.Connection, job: sqlite3.Row, action: str) -> None:
-    """409 for a row whose prep subprocess is running (#1141, #1409).
-
-    Waitlist, reject and apply move the prep folder. The running prep would keep
-    writing into the old path, and its own final write is guarded, so the
-    move would leave a half-written folder behind. The status and reject
-    cells hide both options for ``prep_in_progress``; this is the server-side gate.
-
-    The stage alone is not enough: under ``--phase=all`` Phase B runs while the row
-    sits at ``briefing_ready``. A running prep task for the job says the child is alive.
-    """
-    if actions_module.prep_is_running(db, job["id"], job["stage"]):
-        raise HTTPException(status_code=409, detail=f"{action} is not available while prep is running")
 
 
 @router.post("/board/jobs/{fingerprint}/waitlist", response_class=HTMLResponse, dependencies=_HTMX)
@@ -572,13 +529,10 @@ def waitlist(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     """Defer a job to the Waitlist tab. Returns empty — row leaves the source tab."""
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "waitlisted":
+    result = actions_module.request_waitlist(db, fingerprint)
+    _raise_for(result, prep_running="Waitlist is not available while prep is running")
+    if result.outcome == "already":
         return HTMLResponse("")
-    _refuse_while_prep_runs(db, job, "Waitlist")
-    handle_waitlist(db, job)
     return _row_leaves("waitlisted")
 
 
@@ -589,12 +543,7 @@ def reactivate(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     """Restore a waitlisted job to scored or materials_drafted."""
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "waitlisted":
-        raise HTTPException(status_code=409, detail="Job is not waitlisted")
-    handle_reactivate(db, job)
+    _raise_for(actions_module.request_reactivate(db, fingerprint), wrong_stage="Job is not waitlisted")
     return HTMLResponse("")
 
 
@@ -625,9 +574,6 @@ def reactivate_and_prep(
     return HTMLResponse("")
 
 
-_PROMOTABLE_STAGES = ("manual_review", "scored")
-
-
 @router.post("/board/jobs/{fingerprint}/promote", response_class=HTMLResponse, dependencies=_HTMX)
 def promote(
     fingerprint: str,
@@ -641,22 +587,11 @@ def promote(
     - Archive tab: rows at stage='scored' with score<7 (bumps score to 7
       so the row appears on the Dashboard's score>=7 filter).
     """
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] not in _PROMOTABLE_STAGES:
-        raise HTTPException(status_code=409, detail="Job is not promotable from its current stage")
-    promote_to_scored(db, job, reason="Promoted from web UI")
+    _raise_for(
+        actions_module.request_promote(db, fingerprint),
+        wrong_stage="Job is not promotable from its current stage",
+    )
     return HTMLResponse("")
-
-
-def _fetch_un_reject_job(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
-    """un_reject_job reads prep_folder_path and reject_reason off the row."""
-    return db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, prep_folder_path, reject_reason "
-        "FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
 
 
 @router.post("/board/jobs/{fingerprint}/un-reject", response_class=HTMLResponse, dependencies=_HTMX)
@@ -671,12 +606,10 @@ def un_reject(
     rows at stage='not_selected' (company rejection) cannot be revived
     this way and return 409.
     """
-    job = _fetch_un_reject_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "rejected":
-        raise HTTPException(status_code=409, detail="Only user-rejected jobs can be un-rejected")
-    un_reject_job(db, job, overwrite_fields={})
+    _raise_for(
+        actions_module.request_un_reject(db, fingerprint),
+        wrong_stage="Only user-rejected jobs can be un-rejected",
+    )
     return HTMLResponse("")
 
 
@@ -776,17 +709,10 @@ def change_reject_reason(
     Matches /reject's no-validation convention — any non-empty string is
     accepted; blank defaults to 'Other'. Returns the re-rendered cell.
     """
-    row = db.execute(
-        "SELECT id, fingerprint, stage, reject_reason FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if row["stage"] != "rejected":
-        raise HTTPException(status_code=409, detail="Only user-rejected jobs can have their reason changed")
-
-    new_reason = (reason or "").strip() or "Other"
-    change_reject_reason_action(db, row, new_reason)
+    _raise_for(
+        actions_module.request_change_reject_reason(db, fingerprint, reason),
+        wrong_stage="Only user-rejected jobs can have their reason changed",
+    )
 
     updated = db.execute(
         "SELECT fingerprint, stage, reject_reason FROM jobs WHERE fingerprint=?",
@@ -800,18 +726,6 @@ def change_reject_reason(
     )
 
 
-_POST_APPLICATION_STAGES = ("applied", "interview", "offer")
-
-
-def _fetch_rejection_job(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
-    """handle_rejection needs relevance_score + prep_folder_path from the row."""
-    return db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, relevance_score, prep_folder_path "
-        "FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-
-
 @router.post("/board/jobs/{fingerprint}/reject", response_class=HTMLResponse, dependencies=_HTMX)
 def reject(
     fingerprint: str,
@@ -821,14 +735,10 @@ def reject(
 ) -> HTMLResponse:
     """Reject a job. Writes feedback_log, moves prep folder to _rejected/, fires
     notify_waitlist_resurface. Returns empty — row drops off its source tab."""
-    job = _fetch_rejection_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "rejected":
+    result = actions_module.request_reject(db, fingerprint, reason)
+    _raise_for(result, prep_running="Reject is not available while prep is running")
+    if result.outcome == "already":
         return HTMLResponse("")
-    _refuse_while_prep_runs(db, job, "Reject")
-    handle_rejection(db, job, (reason or "").strip() or "Other")
-    notify_waitlist_resurface(db, job["company"])
     return _row_leaves("rejected")
 
 
@@ -844,34 +754,11 @@ def not_selected(
     reads a company rejection only through ``findajob.outcomes`` (#1338).
     Fires notify_waitlist_resurface.
     Row drops off the source tab; OOB stage-change toast confirms (#830)."""
-    job = _fetch_rejection_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "not_selected":
+    result = actions_module.request_not_selected(db, fingerprint, reason)
+    _raise_for(result, wrong_stage="Not Selected only valid for applied/interview/offer stages")
+    if result.outcome == "already":
         return HTMLResponse("")
-    if job["stage"] not in _POST_APPLICATION_STAGES:
-        raise HTTPException(
-            status_code=409,
-            detail="Not Selected only valid for applied/interview/offer stages",
-        )
-    handle_not_selected(db, job, (reason or "").strip() or "Company passed")
-    notify_waitlist_resurface(db, job["company"])
-    log_event(
-        "board_not_selected",
-        fingerprint=fingerprint,
-        reason=(reason or "").strip() or "Company passed",
-        prior_stage=job["stage"],
-    )
     return HTMLResponse(_stage_change_toast_html(request, "not_selected"))
-
-
-def _fetch_not_selected_row(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
-    """Row shape needed by un_not_selected_job — id, stage, folder, reason."""
-    return db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, prep_folder_path, reject_reason "
-        "FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
 
 
 @router.post("/board/jobs/{fingerprint}/un-not-selected", response_class=HTMLResponse, dependencies=_HTMX)
@@ -885,13 +772,10 @@ def un_not_selected(
     the job's _applied/ folder. Row drops off Not Selected tab; OOB
     stage-change toast names the restored stage (#830).
     """
-    job = _fetch_not_selected_row(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "not_selected":
-        raise HTTPException(status_code=409, detail="Only not_selected jobs can be un-not-selected")
-    restored_stage = un_not_selected_job(db, job)
-    return HTMLResponse(_stage_change_toast_html(request, restored_stage))
+    result = actions_module.request_un_not_selected(db, fingerprint)
+    _raise_for(result, wrong_stage="Only not_selected jobs can be un-not-selected")
+    assert result.stage is not None
+    return HTMLResponse(_stage_change_toast_html(request, result.stage))
 
 
 @router.post("/board/jobs/{fingerprint}/change-not-selected-reason", response_class=HTMLResponse, dependencies=_HTMX)
@@ -904,27 +788,10 @@ def change_not_selected_reason(
     """Update jobs.reject_reason for a not_selected row. Mirrors
     change-reject-reason from #697: no validation, blank defaults to 'Other',
     writes audit_log with changed_by='user'."""
-    row = db.execute(
-        "SELECT id, fingerprint, stage, reject_reason FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if row["stage"] != "not_selected":
-        raise HTTPException(
-            status_code=409, detail="Only not_selected jobs can have their reason changed via this route"
-        )
-
-    new_reason = (reason or "").strip() or "Other"
-    old_reason = row["reject_reason"] or ""
-
-    if new_reason != old_reason:
-        db.execute(
-            "UPDATE jobs SET reject_reason=?, updated_at=datetime('now') WHERE id=?",
-            (new_reason, row["id"]),
-        )
-        write_audit(db, row["id"], "reject_reason", old_reason, new_reason, changed_by="user")
-        db.commit()
+    _raise_for(
+        actions_module.request_change_not_selected_reason(db, fingerprint, reason),
+        wrong_stage="Only not_selected jobs can have their reason changed via this route",
+    )
 
     updated = db.execute(
         "SELECT fingerprint, stage, reject_reason FROM jobs WHERE fingerprint=?",
@@ -1037,19 +904,10 @@ def un_withdraw(
     audit_log (fallback 'applied'). Row vanishes from Archive's
     withdraw-filter view; OOB stage-change toast names the restored
     stage (#830)."""
-    row = db.execute(
-        "SELECT id, fingerprint, title, company, stage FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if row["stage"] != "withdrawn":
-        raise HTTPException(status_code=409, detail="Only withdrawn jobs can be un-withdrawn")
-    restored_stage = un_withdraw_job(db, row)
-    return HTMLResponse(_stage_change_toast_html(request, restored_stage))
-
-
-_FALLBACK_ENTRY_STAGES = ("applied", "interview", "offer")
+    result = actions_module.request_un_withdraw(db, fingerprint)
+    _raise_for(result, wrong_stage="Only withdrawn jobs can be un-withdrawn")
+    assert result.stage is not None
+    return HTMLResponse(_stage_change_toast_html(request, result.stage))
 
 
 @router.post("/board/jobs/{fingerprint}/withdraw-as-fallback", response_class=HTMLResponse, dependencies=_HTMX)
@@ -1063,18 +921,10 @@ def withdraw_as_fallback(
     Entry point: Applied tab dropdown. Row leaves Applied; OOB stage-change
     toast confirms (#830). Fires notify_waitlist_resurface.
     """
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "withdrawn_fallback":
+    result = actions_module.request_withdraw_as_fallback(db, fingerprint)
+    _raise_for(result, wrong_stage="Withdraw as Fallback only valid for applied/interview/offer stages")
+    if result.outcome == "already":
         return HTMLResponse("")
-    if job["stage"] not in _FALLBACK_ENTRY_STAGES:
-        raise HTTPException(
-            status_code=409,
-            detail="Withdraw as Fallback only valid for applied/interview/offer stages",
-        )
-    handle_withdraw_as_fallback(db, job, "Better opportunity")
-    notify_waitlist_resurface(db, job["company"])
     return HTMLResponse(_stage_change_toast_html(request, "withdrawn_fallback"))
 
 
@@ -1088,14 +938,10 @@ def mark_fallback(
 
     Entry point: Archive tab. Row vanishes from Archive's withdrawn filter.
     """
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "withdrawn_fallback":
-        return HTMLResponse("")
-    if job["stage"] != "withdrawn":
-        raise HTTPException(status_code=409, detail="Mark as Fallback only valid for withdrawn jobs")
-    mark_as_fallback(db, job)
+    _raise_for(
+        actions_module.request_mark_as_fallback(db, fingerprint),
+        wrong_stage="Mark as Fallback only valid for withdrawn jobs",
+    )
     return HTMLResponse("")
 
 
@@ -1110,13 +956,10 @@ def promote_fallback(
     Entry point: Fallback tab. Row leaves the Fallback tab; OOB
     stage-change toast names the restored stage.
     """
-    job = _fetch_job(db, fingerprint)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] != "withdrawn_fallback":
-        raise HTTPException(status_code=409, detail="Promote only valid for withdrawn_fallback jobs")
-    restored_stage = promote_from_fallback(db, job)
-    return HTMLResponse(_stage_change_toast_html(request, restored_stage))
+    result = actions_module.request_promote_from_fallback(db, fingerprint)
+    _raise_for(result, wrong_stage="Promote only valid for withdrawn_fallback jobs")
+    assert result.stage is not None
+    return HTMLResponse(_stage_change_toast_html(request, result.stage))
 
 
 @router.get("/board/jobs/{fingerprint}/reattribute/modal", response_class=HTMLResponse)
@@ -1191,16 +1034,7 @@ def jobs_search(
             name="board/_reattribute_search_results.html",
             context={"rows": [], "query": ""},
         )
-    pattern = f"%{q}%"
-    rows = db.execute(
-        "SELECT fingerprint, title, company, stage FROM jobs "
-        "WHERE (title LIKE ? OR company LIKE ?) "
-        "  AND stage IN ('applied','interview','offer','withdrawn','rejected','not_selected') "
-        "  AND fingerprint != ? "
-        "ORDER BY stage_updated DESC, created_at DESC "
-        "LIMIT 10",
-        (pattern, pattern, exclude),
-    ).fetchall()
+    rows = actions_module.reattribute_candidates(db, q, exclude)
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
@@ -1232,40 +1066,15 @@ def reattribute_from_archive(
     Atomic: 404 on unknown source or target; 409 if source stage !=
     'not_selected' or if target_fingerprint missing/blank.
     """
-    if not target_fingerprint:
+    result = actions_module.request_reattribute(db, fingerprint, target_fingerprint, reason)
+    if result.outcome == "bad_target":
         raise HTTPException(status_code=409, detail="target_fingerprint is required")
-
-    source = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, prep_folder_path, reject_reason "
-        "FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if source is None:
-        raise HTTPException(status_code=404, detail="Source job not found")
-    if source["stage"] != "not_selected":
+    if result.outcome == "not_found":
+        raise HTTPException(
+            status_code=404, detail="Source job not found" if result.missing == "source" else "Target job not found"
+        )
+    if result.outcome == "wrong_stage":
         raise HTTPException(status_code=409, detail="Reattribute source must be not_selected")
-
-    target = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, prep_folder_path FROM jobs WHERE fingerprint=?",
-        (target_fingerprint,),
-    ).fetchone()
-    if target is None:
-        raise HTTPException(status_code=404, detail="Target job not found")
-
-    final_reason = (reason or "").strip() or "Reattributed"
-
-    deferred_fs: list[Callable[[], None]] = []
-    try:
-        un_not_selected_job(db, source, deferred_fs=deferred_fs)
-        handle_not_selected(db, target, final_reason, changed_by="archive_reattribute", deferred_fs=deferred_fs)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-
-    for fs_op in deferred_fs:
-        fs_op()
-
     return HTMLResponse("")
 
 

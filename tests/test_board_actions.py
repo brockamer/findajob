@@ -2538,7 +2538,7 @@ class TestReattributeFromArchive:
         rather than discovering a half-applied reattribution with the source
         marker file already deleted but the DB un-restored.
         """
-        from findajob.web.routes import board_actions
+        from findajob import actions
 
         # Seed source folder + NOT_SELECTED_*.txt marker so the rollback can
         # be verified to leave the filesystem untouched (#709).
@@ -2565,7 +2565,8 @@ class TestReattributeFromArchive:
         def _raise(*args, **kwargs):
             raise RuntimeError("simulated handle_not_selected failure")
 
-        monkeypatch.setattr(board_actions, "handle_not_selected", _raise)
+        # request_reattribute lives in findajob.actions and reads handle_not_selected there (#1401).
+        monkeypatch.setattr(actions, "handle_not_selected", _raise)
 
         # TestClient with default raise_server_exceptions=True re-raises the
         # unhandled RuntimeError from the route.

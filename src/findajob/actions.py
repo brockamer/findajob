@@ -1551,6 +1551,8 @@ class ActionResult:
     """``request_interview`` only: the call moved the job into ``interview``."""
     launch_note: Literal["free_refused", "already_running"] | None = None
     """``request_interview`` only: why no interview-prep run was started."""
+    missing: Literal["source", "target"] | None = None
+    """``request_reattribute`` only: which of the two jobs a ``not_found`` is about."""
 
 
 def _spend_refusal(db: sqlite3.Connection) -> ActionResult | None:
@@ -1835,3 +1837,423 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
     if _launch_interview_prep_subprocess(db, job) is None:
         return ActionResult("done", stage="interview", stage_changed=stage_changed, launch_note="already_running")
     return ActionResult("done", stage="interview", stage_changed=stage_changed)
+
+
+# ── gate functions: the board transitions (#1401) ──
+#
+# The same shape as the prep-launching functions above: look the row up, run the
+# gates in the order the board has always run them, call the primitive
+# (``handle_rejection``, ``un_apply_job``, ...) and return an ``ActionResult``.
+# A route turns ``not_found``, ``wrong_stage`` and the rest into its own response.
+# The primitives stay as they are: ingest, the watchdog, the rejections review
+# and the prep orchestrator call them directly.
+#
+# No function here checks a source stage the board did not check before (apply,
+# offer, withdraw, waitlist and reject have none); stage preconditions belong
+# with #1413.
+
+POST_APPLICATION_STAGES = ("applied", "interview", "offer")
+"""Stages a job can leave through "they passed" or "I withdrew, keep as a backup"."""
+
+PROMOTABLE_STAGES = ("manual_review", "scored")
+"""Stages ``request_promote`` accepts: the Review tab and the Archive tab's weak rows."""
+
+_REATTRIBUTE_STAGES = ("applied", "interview", "offer", "withdrawn", "rejected", "not_selected")
+
+# One SELECT that serves every primitive below: each reads only these columns.
+_TRANSITION_JOB_SQL = (
+    "SELECT id, fingerprint, title, company, url, stage, prep_folder_path, reject_reason, "
+    "relevance_score, synthetic FROM jobs WHERE fingerprint=?"
+)
+
+
+def _transition_job(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
+    row: sqlite3.Row | None = db.execute(_TRANSITION_JOB_SQL, (fingerprint,)).fetchone()
+    return row
+
+
+def request_apply(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Mark a job as applied and move its folder to ``companies/_applied/``. Board ``/apply``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already ``applied``
+    (``already``, a no-op) -> prep running (``prep_running``: the move would
+    strand a half-written folder, #1141, #1409) -> stage change, audited with
+    ``changed_by='outreach_button'`` for a synthetic job and ``'user'`` otherwise
+    -> the folder move and its ``*.md`` snapshots.
+    """
+    from findajob.classification import is_synthetic_job  # local import: avoids a cycle at module load
+
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "applied":
+        return ActionResult("already", stage="applied")
+    if prep_is_running(db, job["id"], job["stage"]):
+        return ActionResult("prep_running", stage=job["stage"])
+    changed_by = "outreach_button" if is_synthetic_job(job) else "user"
+    _transition_stage(db, job, "applied", event_name="web_applied", changed_by=changed_by)
+    _move_folder_to_applied(db, job)
+    return ActionResult("done", stage="applied")
+
+
+def request_un_apply(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Reverse a recent apply inside the 30-second window (#699 F3). Board ``/un-apply``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be ``applied``
+    (``wrong_stage``) -> the window must be open (``undo_expired``,
+    :func:`undo_apply_open`) -> :func:`un_apply_job`. ``stage`` on ``done`` is the
+    restored stage.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "applied":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    if not undo_apply_open(db, job["id"]):
+        return ActionResult("undo_expired")
+    un_apply_job(db, job)
+    restored = db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    return ActionResult("done", stage=restored[0] if restored else None)
+
+
+def request_waitlist(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Defer a job to the Waitlist and move its folder to ``companies/_waitlisted/``. Board ``/waitlist``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already ``waitlisted``
+    (``already``) -> prep running (``prep_running``) -> :func:`handle_waitlist`.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "waitlisted":
+        return ActionResult("already", stage="waitlisted")
+    if prep_is_running(db, job["id"], job["stage"]):
+        return ActionResult("prep_running", stage=job["stage"])
+    handle_waitlist(db, job)
+    return ActionResult("done", stage="waitlisted")
+
+
+def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None) -> ActionResult:
+    """Reject a job. Board ``/reject``, materials ``/reject``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already ``rejected``
+    (``already``) -> prep running (``prep_running``) -> :func:`handle_rejection`
+    with the stripped reason (``"Other"`` when blank), which moves the folder to
+    ``_rejected/`` and writes ``feedback_log`` for a real job but not for a
+    synthetic one (it reads ``synthetic`` from its own row) -> the waitlist
+    resurface notice.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "rejected":
+        return ActionResult("already", stage="rejected")
+    if prep_is_running(db, job["id"], job["stage"]):
+        return ActionResult("prep_running", stage=job["stage"])
+    handle_rejection(db, job, (reason or "").strip() or "Other")
+    notify_waitlist_resurface(db, job["company"])
+    return ActionResult("done", stage="rejected")
+
+
+def request_offer(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Record an offer. Board ``/offer``.
+
+    Gate order: unknown fingerprint (``not_found``) -> the stage moves to ``offer``
+    unless it is there already. A repeat click is ``done`` too (the board
+    re-renders the row either way); it writes nothing.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "offer":
+        _transition_stage(db, job, "offer", event_name="web_offer")
+    return ActionResult("done", stage="offer")
+
+
+def request_un_interview(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Reverse the interview stage. Board ``/un-interview``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be ``interview``
+    (``wrong_stage``) -> :func:`un_interview_job`; ``stage`` on ``done`` is the
+    restored stage.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "interview":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    return ActionResult("done", stage=un_interview_job(db, job))
+
+
+def request_withdraw(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Withdraw from an application. Board ``/withdraw``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already ``withdrawn``
+    (``already``) -> stage change -> the waitlist resurface notice.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "withdrawn":
+        return ActionResult("already", stage="withdrawn")
+    _transition_stage(db, job, "withdrawn", event_name="web_withdrawn")
+    notify_waitlist_resurface(db, job["company"])
+    return ActionResult("done", stage="withdrawn")
+
+
+def request_withdraw_as_fallback(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Withdraw, but keep the job as a backup. Board ``/withdraw-as-fallback``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already ``withdrawn_fallback``
+    (``already``) -> stage must be ``applied``, ``interview`` or ``offer``
+    (``wrong_stage``) -> :func:`handle_withdraw_as_fallback` with the reason
+    "Better opportunity" -> the waitlist resurface notice.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "withdrawn_fallback":
+        return ActionResult("already", stage="withdrawn_fallback")
+    if job["stage"] not in POST_APPLICATION_STAGES:
+        return ActionResult("wrong_stage", stage=job["stage"])
+    handle_withdraw_as_fallback(db, job, "Better opportunity")
+    notify_waitlist_resurface(db, job["company"])
+    return ActionResult("done", stage="withdrawn_fallback")
+
+
+def request_not_selected(db: sqlite3.Connection, fingerprint: str, reason: str | None) -> ActionResult:
+    """Record that the company passed on the application. Board ``/not-selected``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already ``not_selected``
+    (``already``) -> stage must be ``applied``, ``interview`` or ``offer``
+    (``wrong_stage``) -> :func:`handle_not_selected` with the stripped reason
+    (``"Company passed"`` when blank) -> the waitlist resurface notice -> the
+    ``board_not_selected`` event. NEVER writes ``feedback_log``: a company
+    rejection reaches the shadow loop only through ``findajob.outcomes`` (#1338).
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "not_selected":
+        return ActionResult("already", stage="not_selected")
+    if job["stage"] not in POST_APPLICATION_STAGES:
+        return ActionResult("wrong_stage", stage=job["stage"])
+    final_reason = (reason or "").strip() or "Company passed"
+    handle_not_selected(db, job, final_reason)
+    notify_waitlist_resurface(db, job["company"])
+    log_event("board_not_selected", fingerprint=fingerprint, reason=final_reason, prior_stage=job["stage"])
+    return ActionResult("done", stage="not_selected")
+
+
+def request_un_not_selected(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Reverse "they passed". Board ``/un-not-selected``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be
+    ``not_selected`` (``wrong_stage``) -> :func:`un_not_selected_job`; ``stage`` on
+    ``done`` is the restored stage.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "not_selected":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    return ActionResult("done", stage=un_not_selected_job(db, job))
+
+
+def request_change_not_selected_reason(db: sqlite3.Connection, fingerprint: str, reason: str | None) -> ActionResult:
+    """Change the reason on a ``not_selected`` row. Board ``/change-not-selected-reason``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be
+    ``not_selected`` (``wrong_stage``) -> the stripped reason (``"Other"`` when
+    blank); the UPDATE and its audit row (``changed_by='user'``) happen only when
+    the reason differs from the stored one. ``feedback_log`` is not touched.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "not_selected":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    new_reason = (reason or "").strip() or "Other"
+    old_reason = job["reject_reason"] or ""
+    if new_reason != old_reason:
+        db.execute(
+            "UPDATE jobs SET reject_reason=?, updated_at=datetime('now') WHERE id=?",
+            (new_reason, job["id"]),
+        )
+        write_audit(db, job["id"], "reject_reason", old_reason, new_reason, changed_by="user")
+        db.commit()
+    return ActionResult("done", stage="not_selected")
+
+
+def request_un_withdraw(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Reverse a withdraw. Board ``/un-withdraw``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be ``withdrawn``
+    (``wrong_stage``) -> :func:`un_withdraw_job`; ``stage`` on ``done`` is the
+    restored stage.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "withdrawn":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    return ActionResult("done", stage=un_withdraw_job(db, job))
+
+
+def request_mark_as_fallback(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Turn a withdrawn job into a backup. Board ``/mark-as-fallback``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already ``withdrawn_fallback``
+    (``already``) -> stage must be ``withdrawn`` (``wrong_stage``) ->
+    :func:`mark_as_fallback`.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] == "withdrawn_fallback":
+        return ActionResult("already", stage="withdrawn_fallback")
+    if job["stage"] != "withdrawn":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    mark_as_fallback(db, job)
+    return ActionResult("done", stage="withdrawn_fallback")
+
+
+def request_promote_from_fallback(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Bring a backup back into play. Board ``/promote-from-fallback``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be
+    ``withdrawn_fallback`` (``wrong_stage``) -> :func:`promote_from_fallback`;
+    ``stage`` on ``done`` is the restored stage.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "withdrawn_fallback":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    return ActionResult("done", stage=promote_from_fallback(db, job))
+
+
+def request_reactivate(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Bring a waitlisted job back without researching it. Board ``/reactivate``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be ``waitlisted``
+    (``wrong_stage``) -> :func:`handle_reactivate`. ``stage`` on ``done`` is
+    ``materials_drafted`` when a folder came back and ``scored`` otherwise.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "waitlisted":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    folder_moved = handle_reactivate(db, job)
+    return ActionResult("done", stage="materials_drafted" if folder_moved else "scored")
+
+
+def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Undo a rejection: back to ``scored``, ``feedback_log`` row deleted. Board ``/un-reject``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be ``rejected``
+    (``wrong_stage``) -> :func:`un_reject_job` with no overwritten fields.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "rejected":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    un_reject_job(db, job, overwrite_fields={})
+    return ActionResult("done", stage="scored")
+
+
+def request_change_reject_reason(db: sqlite3.Connection, fingerprint: str, reason: str | None) -> ActionResult:
+    """Change the reason on a rejected row, keeping ``feedback_log`` in step (#1337). Board ``/change-reject-reason``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be ``rejected``
+    (``wrong_stage``) -> :func:`change_reject_reason` with the stripped reason
+    (``"Other"`` when blank).
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] != "rejected":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    change_reject_reason(db, job, (reason or "").strip() or "Other")
+    return ActionResult("done", stage="rejected")
+
+
+def request_promote(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Keep a weak or under-review job: score 7, stage ``scored``. Board ``/promote``.
+
+    Gate order: unknown fingerprint (``not_found``) -> stage must be
+    ``manual_review`` or ``scored`` (``wrong_stage``) -> :func:`promote_to_scored`.
+    """
+    job = _transition_job(db, fingerprint)
+    if job is None:
+        return ActionResult("not_found")
+    if job["stage"] not in PROMOTABLE_STAGES:
+        return ActionResult("wrong_stage", stage=job["stage"])
+    promote_to_scored(db, job, reason="Promoted from web UI")
+    return ActionResult("done", stage="scored")
+
+
+def request_reattribute(
+    db: sqlite3.Connection, fingerprint: str, target_fingerprint: str, reason: str | None
+) -> ActionResult:
+    """Move a company rejection from this job to another one (#707, #709). Board ``/reattribute-from-archive``.
+
+    Gate order: a blank target (``bad_target``, before any lookup) -> the source
+    (``not_found`` with ``missing='source'``) -> the source must be ``not_selected``
+    (``wrong_stage``) -> the target (``not_found`` with ``missing='target'``).
+
+    Then :func:`un_not_selected_job` on the source and :func:`handle_not_selected`
+    on the target (``changed_by='archive_reattribute'``, reason ``"Reattributed"``
+    when blank) share one ``deferred_fs`` list and one commit. A failure in either
+    rolls back both rows and re-raises, and no file operation has run. The queued
+    file operations (marker delete on the source, marker write on the target) run
+    after the commit. ``stage`` on ``done`` is the source's restored stage.
+    """
+    if not target_fingerprint:
+        return ActionResult("bad_target")
+    source = _transition_job(db, fingerprint)
+    if source is None:
+        return ActionResult("not_found", missing="source")
+    if source["stage"] != "not_selected":
+        return ActionResult("wrong_stage", stage=source["stage"])
+    target = _transition_job(db, target_fingerprint)
+    if target is None:
+        return ActionResult("not_found", missing="target")
+
+    final_reason = (reason or "").strip() or "Reattributed"
+    deferred_fs: list[FsOp] = []
+    try:
+        restored = un_not_selected_job(db, source, deferred_fs=deferred_fs)
+        handle_not_selected(db, target, final_reason, changed_by="archive_reattribute", deferred_fs=deferred_fs)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    for fs_op in deferred_fs:
+        fs_op()
+    return ActionResult("done", stage=restored)
+
+
+def reattribute_candidates(db: sqlite3.Connection, q: str, exclude: str) -> list[sqlite3.Row]:
+    """Jobs the reattribute search offers: up to 10 title or company matches.
+
+    Only stages where a re-attribution makes sense (applied, interview, offer,
+    withdrawn, rejected, not_selected), newest stage change first, without the
+    ``exclude`` fingerprint. A blank query returns nothing and reads nothing.
+    """
+    q = (q or "").strip()
+    if not q:
+        return []
+    pattern = f"%{q}%"
+    stages = ", ".join(f"'{s}'" for s in _REATTRIBUTE_STAGES)
+    return db.execute(
+        "SELECT fingerprint, title, company, stage FROM jobs "
+        "WHERE (title LIKE ? OR company LIKE ?) "
+        f"  AND stage IN ({stages}) "
+        "  AND fingerprint != ? "
+        "ORDER BY stage_updated DESC, created_at DESC "
+        "LIMIT 10",
+        (pattern, pattern, exclude),
+    ).fetchall()

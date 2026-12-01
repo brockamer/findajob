@@ -131,7 +131,6 @@ def test_move_folder_to_applied_snapshots_md_files(db, tmp_path, monkeypatch):
     from findajob.web.routes.board_actions import _move_folder_to_applied
 
     # Stub out log_event since it touches a file path that doesn't matter here.
-    monkeypatch.setattr("findajob.web.routes.board_actions.log_event", lambda *a, **k: None)
     monkeypatch.setattr(
         "findajob.actions.log_event", lambda *a, **k: None
     )  # _move_folder_to_applied now lives in actions (#1401)

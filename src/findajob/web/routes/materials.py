@@ -1270,34 +1270,23 @@ def reject_from_materials(
     reason: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
-    """Plain-form wrapper around ``handle_rejection`` for the briefing-gate UI.
+    """Plain-form wrapper around ``actions.request_reject`` for the briefing-gate UI.
 
     The dashboard-flow ``POST /board/jobs/{fp}/reject`` returns
     ``HTMLResponse("")`` (a blank body) — fine for HTMX swap-out, broken
     for a plain form. Mirrors the rationale in
     :func:`continue_prep_from_materials`: same business logic
-    (``handle_rejection`` + ``notify_waitlist_resurface``), 303 redirect
+    (``request_reject``: ``handle_rejection`` + ``notify_waitlist_resurface``), 303 redirect
     to ``/materials/`` so the row drops off the In-flight section.
 
     Idempotent on already-rejected rows — second submit is a no-op
     redirect.
     """
-    from findajob.actions import handle_rejection, notify_waitlist_resurface
-    from findajob.web.routes.board_actions import _refuse_while_prep_runs
-
-    job = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, relevance_score, prep_folder_path "
-        "FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if job is None:
+    result = actions.request_reject(db, fingerprint, reason)
+    if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "rejected":
-        return RedirectResponse(url="/materials/", status_code=303)
-    _refuse_while_prep_runs(db, job, "Reject")
-
-    handle_rejection(db, job, (reason or "").strip() or "Other")
-    notify_waitlist_resurface(db, job["company"])
+    if result.outcome == "prep_running":
+        raise HTTPException(status_code=409, detail="Reject is not available while prep is running")
     return RedirectResponse(url="/materials/", status_code=303)
 
 
