@@ -25,9 +25,9 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from findajob.background_tasks import find_active_for_subject, running_prep_sql
+from findajob.background_tasks import running_prep_sql
 from findajob.timeutil import local_zoneinfo, parse_utc
-from findajob.web import all_jobs, decide, job_documents, new_matches
+from findajob.web import all_jobs, decide, job_documents, job_story, new_matches
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.return_to import DECIDE_PATH, job_page_url
 
@@ -125,10 +125,16 @@ class Step:
 
 @dataclass(frozen=True)
 class ReadySteps:
-    """The Ready chip's jobs, split: ``research_done`` and ``drafts``, each capped on its own."""
+    """The Ready chip's jobs, split: ``research_done`` and ``drafts``, each capped on its own.
+
+    ``writing`` holds the jobs of the chip whose drafts are still being written, as "Writing drafts for"
+    cards (uncapped: the prep concurrency cap bounds them). They belong to the Researching group, so
+    the caller hands them to :func:`researching_steps`.
+    """
 
     research_done: tuple[Step, ...]
     drafts: tuple[Step, ...]
+    writing: tuple[Step, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,17 +148,21 @@ class _Job:
     stage_at: str  # when it reached its stage, as a sortable text (``_STAGE_AT``)
     running: bool  # a prep-kind task is running for the job
     phase_b: bool  # a ``prep_phase_b`` task is running for the job
+    notes_running: bool  # an ``interview_prep`` task is running for the job
 
 
 # One EXISTS per flag, in the SELECT, so a list costs one statement however many jobs it holds.
 _PHASE_B_SQL = (
     "EXISTS (SELECT 1 FROM background_tasks WHERE job_id = jobs.id AND status = 'running' AND kind = 'prep_phase_b')"
 )
+_INTERVIEW_PREP_SQL = (
+    "EXISTS (SELECT 1 FROM background_tasks WHERE job_id = jobs.id AND status = 'running' AND kind = 'interview_prep')"
+)
 # When the job reached its stage: ``stage_updated``, or the day it was found when that is empty.
 _STAGE_AT = "COALESCE(datetime(jobs.stage_updated), datetime(jobs.created_at))"
 _COLUMNS = (
     "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.stage, jobs.stage_updated, "
-    f"{_STAGE_AT}, {running_prep_sql('jobs.id')}, {_PHASE_B_SQL}"
+    f"{_STAGE_AT}, {running_prep_sql('jobs.id')}, {_PHASE_B_SQL}, {_INTERVIEW_PREP_SQL}, jobs.synthetic"
 )
 _WAITING_LONGEST = f"{_STAGE_AT} ASC, jobs.id ASC"
 _NEWEST_FIRST = f"{_STAGE_AT} DESC, jobs.id DESC"
@@ -161,20 +171,23 @@ _NEWEST_FIRST = f"{_STAGE_AT} DESC, jobs.id DESC"
 def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: str = "") -> list[_Job]:
     sql, params = where
     rows = db.execute(f"SELECT {_COLUMNS} FROM jobs WHERE ({sql}){extra} ORDER BY {order_by}", params).fetchall()
-    return [
+    jobs = [
         _Job(
-            str(r[0]),
-            str(r[1]),
-            str(r[2] or ""),
-            str(r[3] or ""),
-            str(r[4]),
-            r[5],
-            str(r[6] or ""),
-            bool(r[7]),
-            bool(r[8]),
+            id=str(r[0]),
+            fingerprint=str(r[1]),
+            title=job_story.display_title(str(r[2] or ""), bool(r[10])),
+            company=str(r[3] or ""),
+            stage=str(r[4]),
+            stage_updated=r[5],
+            stage_at=str(r[6] or ""),
+            running=bool(r[7]),
+            phase_b=bool(r[8]),
+            notes_running=bool(r[9]),
         )
         for r in rows
     ]
+    # A posting with neither a company nor a title has nothing to show on a card, so it gets none.
+    return [j for j in jobs if j.company or j.title]
 
 
 # ── Building blocks ───────────────────────────────────────────────────────────
@@ -243,18 +256,15 @@ def decide_step(db: sqlite3.Connection, kept: frozenset[str] | None = None) -> S
 # ── Ready, split (D7) ─────────────────────────────────────────────────────────
 
 
-def _ready_jobs(db: sqlite3.Connection, kept: frozenset[str]) -> list[_Job]:
-    return _jobs(db, all_jobs.view_where("ready", kept), _WAITING_LONGEST)
-
-
 def ready_steps(db: sqlite3.Connection, kept: frozenset[str]) -> ReadySteps:
     """The Ready chip's jobs as research done and drafts ready, oldest waiting first.
 
     A job in the chip whose prep is still running (a ``--phase=all`` run in its Phase B) is in
-    neither: it is a "Writing drafts" card in :func:`researching_steps`. So research done, drafts
-    and those cards add up to the chip's count.
+    neither: it is a "Writing drafts for" card in ``writing``, which :func:`researching_steps` shows.
+    So research done, drafts and ``writing`` add up to the chip's count. The Ready query runs once.
     """
-    idle = [j for j in _ready_jobs(db, kept) if not j.running]
+    ready = _jobs(db, all_jobs.view_where("ready", kept), _WAITING_LONGEST)
+    idle = [j for j in ready if not j.running]
     drafts = [j for j in idle if j.stage == "materials_drafted"]
     done = [j for j in idle if j.stage != "materials_drafted"]
     return ReadySteps(
@@ -280,31 +290,34 @@ def ready_steps(db: sqlite3.Connection, kept: frozenset[str]) -> ReadySteps:
             ),
             lambda n: _summary(DRAFTS, SUMMARY_DRAFTS.format(n=n), "ready"),
         ),
+        writing=tuple(_researching_card(j, writing=True) for j in ready if j.running),
     )
 
 
 # ── Researching (D7) ──────────────────────────────────────────────────────────
 
 
-def researching_steps(db: sqlite3.Connection, kept: frozenset[str]) -> tuple[Step, ...]:
-    """The jobs being worked on: ``prep_in_progress`` jobs, and Ready jobs whose drafts are being written.
+def _researching_card(job: _Job, *, writing: bool) -> Step:
+    title = (WRITING_DRAFTS_TITLE if writing else RESEARCHING_TITLE).format(company=_who(job))
+    return _step(RESEARCHING, job.fingerprint, title, _line(job, RESEARCHING_REST), _open_job(job, kind="ghost"))
 
-    The title says "Writing drafts for" while a Phase B task runs, and "Researching" otherwise.
-    Nothing is asked of the user, so the buttons are not primary. More than ``PER_KIND_MAX`` become one
-    summary card linking to the Researching list.
+
+def researching_steps(db: sqlite3.Connection, kept: frozenset[str], writing: tuple[Step, ...] = ()) -> tuple[Step, ...]:
+    """The jobs being researched, then the cards for Ready jobs whose drafts are being written.
+
+    The first part is the Researching chip's jobs (``prep_in_progress``): "Writing drafts for" while a
+    Phase B task runs, "Researching" otherwise. More than ``PER_KIND_MAX`` of them become one summary
+    card, so its number is the chip's count and its link opens that chip's list. ``writing`` is
+    ``ReadySteps.writing``; those cards follow, uncapped, because the prep concurrency cap bounds them.
+    Nothing is asked of the user, so the buttons are not primary.
     """
     jobs = _jobs(db, all_jobs.view_where("researching", kept), _WAITING_LONGEST)
-    jobs += [j for j in _ready_jobs(db, kept) if j.running]
-    jobs.sort(key=lambda j: (j.stage_at, j.id))
-
-    def card(job: _Job) -> Step:
-        writing = job.phase_b or job.stage != "prep_in_progress"
-        title = (WRITING_DRAFTS_TITLE if writing else RESEARCHING_TITLE).format(company=_who(job))
-        return _step(RESEARCHING, job.fingerprint, title, _line(job, RESEARCHING_REST), _open_job(job, kind="ghost"))
-
-    return _kind_cards(
-        jobs, card, lambda n: _summary(RESEARCHING, SUMMARY_RESEARCHING.format(n=n), "researching", "ghost")
+    cards = _kind_cards(
+        jobs,
+        lambda j: _researching_card(j, writing=j.phase_b),
+        lambda n: _summary(RESEARCHING, SUMMARY_RESEARCHING.format(n=n), "researching", "ghost"),
     )
+    return cards + tuple(writing)
 
 
 # ── Interviewing (D8) ─────────────────────────────────────────────────────────
@@ -329,7 +342,7 @@ def interviewing_steps(db: sqlite3.Connection, kept: frozenset[str], companies_r
     def card(job: _Job) -> Step:
         if _has_prep_pack(db, job, companies_root):
             rest, button = INTERVIEWING_PACK, OPEN_PREP_PACK
-        elif _writing_notes(db, job):
+        elif job.notes_running:
             rest, button = INTERVIEWING_WRITING, OPEN
         else:
             rest, button = "", OPEN
@@ -342,10 +355,6 @@ def interviewing_steps(db: sqlite3.Connection, kept: frozenset[str], companies_r
         )
 
     return _kind_cards(jobs, card, lambda n: _summary(INTERVIEWING, SUMMARY_INTERVIEWING.format(n=n), "interviewing"))
-
-
-def _writing_notes(db: sqlite3.Connection, job: _Job) -> bool:
-    return find_active_for_subject(db, job.id, "interview_prep") is not None
 
 
 # ── No reply (D6) ─────────────────────────────────────────────────────────────

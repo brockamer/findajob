@@ -74,11 +74,19 @@ def test_decide_step_counts_strong_good_and_check_and_equals_the_new_chip(base: 
     seed_job(base, fingerprint="g7", relevance_score=7)
     seed_job(base, fingerprint="f6", relevance_score=6)  # fair: not a new match
     seed_job(base, fingerprint="mr", stage="manual_review", relevance_score=None)
+    # Three scored 9s that are NOT new matches: a duplicate, a kept briefing, a running prep task.
+    seed_job(base, fingerprint="d9", relevance_score=9, dupe_of="s9")
+    kept_folder = make_folder(base, "kept", {BRIEFING: "# Briefing\nText"})
+    seed_job(base, fingerprint="k9", relevance_score=9, prep_folder_path=str(kept_folder))
+    running = seed_job(base, fingerprint="r9", relevance_score=9)
+    _task(base, running, "prep")
     kept = _kept(db)
 
     step = next_steps.decide_step(db, kept)
 
     assert step is not None
+    # Expected N from the seeds: s9, s8 (strong) and g7 (good) = 3. f6 is fair, mr is a check card,
+    # and d9, k9 and r9 are each excluded by one rule.
     assert step.title == "Decide on 3 new matches"
     assert step.line == "2 strong, 1 good. 1 more needs a look."
     assert "fair" not in step.line
@@ -86,7 +94,9 @@ def test_decide_step_counts_strong_good_and_check_and_equals_the_new_chip(base: 
     assert step.actions == (next_steps.Action("Start deciding", return_to.DECIDE_PATH, "primary"),)
     # One rule with the chip: N is the New chip's count, and the check group never changes it.
     assert all_jobs.counts(db, kept=kept)["new"] == 3
-    assert "1 new match" not in step.title
+    assert len([i for i in new_matches.load_queue(db) if i.group == "match"]) == 3
+    assert "Decide on 6 new matches" not in step.title
+    assert "Decide on 4 new matches" not in step.title
 
 
 def test_decide_step_wording_for_one_match_and_for_check_only(base: Path, db: sqlite3.Connection) -> None:
@@ -164,12 +174,13 @@ def test_ready_split_sums_to_the_ready_chip(base: Path, db: sqlite3.Connection) 
     kept = _kept(db)
 
     ready = next_steps.ready_steps(db, kept)
-    writing = next_steps.researching_steps(db, kept)
+    writing = ready.writing
 
     assert _keys(ready.research_done) == ["rd", "sc"]
     assert _keys(ready.drafts) == ["dr"]
     assert _keys(writing) == ["wr"]
     assert writing[0].title == "Writing drafts for Lakeside Supply"
+    assert _keys(next_steps.researching_steps(db, kept, writing)) == ["wr"]
     assert len(ready.research_done) + len(ready.drafts) + len(writing) == all_jobs.counts(db, kept=kept)["ready"]
     # A duplicate is in no card, and a card is in one kind only.
     every = _keys(ready.research_done) + _keys(ready.drafts) + _keys(writing)
@@ -444,3 +455,76 @@ def test_steps_are_frozen_plain_data() -> None:
     with pytest.raises(AttributeError):
         step.title = "other"  # type: ignore[misc]
     assert next_steps.PER_KIND_MAX == 3
+
+
+# ── Review fixes ──────────────────────────────────────────────────────────────
+
+
+def test_researching_summary_number_is_the_chips_and_writing_cards_follow(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"p{n}", stage="prep_in_progress")
+    ready = seed_job(base, fingerprint="wr", stage="briefing_ready")
+    _task(base, ready, "prep")  # a --phase=all run: in the Ready chip, drafts being written
+    kept = _kept(db)
+
+    ready_cards = next_steps.ready_steps(db, kept)
+    cards = next_steps.researching_steps(db, kept, ready_cards.writing)
+
+    assert [c.title for c in cards] == ["Researching 4 jobs", "Writing drafts for Lakeside Supply"]
+    assert all_jobs.counts(db, kept=kept)["researching"] == 4
+    assert cards[0].actions == (next_steps.Action("See them", all_jobs.view_url("researching"), "ghost"),)
+    assert "Researching 5 jobs" not in [c.title for c in cards]
+    assert _keys(ready_cards.research_done) == []
+
+
+def test_outreach_titles_never_show_the_internal_prefix(base: Path, db: sqlite3.Connection) -> None:
+    _applied(base, "so", 15, synthetic=1, title="[SPEC] Operations Coordinator")
+    seed_job(base, fingerprint="sd", stage="materials_drafted", synthetic=1, title="[SPEC] Office Manager")
+    seed_job(base, fingerprint="sn", stage="applied", synthetic=1, title="[SPEC] Office Manager", company="")
+    kept = _kept(db)
+
+    (reply,) = next_steps.no_reply_steps(db, kept, TODAY)
+    (drafts,) = next_steps.ready_steps(db, kept).drafts
+
+    assert reply.line.startswith("Operations Coordinator.")
+    assert drafts.line.startswith("Office Manager.")
+    for card in (reply, drafts):
+        assert "[SPEC]" not in card.title
+        assert "[SPEC]" not in card.line
+    # The title stands in for a missing company, and is also without the prefix.
+    assert next_steps._who(next_steps._jobs(db, ("jobs.id = 'id-sn'", ()), "jobs.id")[0]) == "Office Manager"
+
+
+def test_no_reply_counts_days_in_the_stacks_zone(base: Path, db: sqlite3.Connection) -> None:
+    # 05:00 UTC on 2026-03-15 is 22:00 on 2026-03-14 in Los Angeles (PDT, UTC-7).
+    # With TODAY = 2026-03-29: UTC day count is 14, the local count is 15.
+    job_id = seed_job(base, fingerprint="la", stage="applied", stage_updated="2026-03-15 05:00:00")
+    add_stage(base, job_id, "applied", at="2026-03-15 05:00:00", old="materials_drafted")
+    today = date(2026, 3, 29)
+
+    (local,) = next_steps.no_reply_steps(db, _kept(db), today, tz="America/Los_Angeles")
+    (utc,) = next_steps.no_reply_steps(db, _kept(db), today, tz="UTC")
+
+    assert local.title == "No reply from Lakeside Supply in 15 days"
+    assert utc.title == "No reply from Lakeside Supply in 14 days"
+    assert "14 days" not in local.title
+
+
+def test_no_reply_zone_also_applies_to_the_stage_updated_fallback(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="lf", stage="applied", stage_updated="2026-03-15 05:00:00")  # no audit row
+    today = date(2026, 3, 29)
+    (local,) = next_steps.no_reply_steps(db, _kept(db), today, tz="America/Los_Angeles")
+    (utc,) = next_steps.no_reply_steps(db, _kept(db), today, tz="UTC")
+    assert local.title.endswith("in 15 days")
+    assert utc.title.endswith("in 14 days")
+    assert not local.title.endswith("in 14 days")
+
+
+def test_a_job_with_neither_company_nor_title_gets_no_card(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="bl", stage="briefing_ready", title="", company="")
+    seed_job(base, fingerprint="ok", stage="briefing_ready")
+    seed_job(base, fingerprint="bi", stage="interview", title="", company="")
+    kept = _kept(db)
+    assert _keys(next_steps.ready_steps(db, kept).research_done) == ["ok"]
+    assert next_steps.interviewing_steps(db, kept, base / "companies") == ()
+    assert "bl" not in _keys(next_steps.ready_steps(db, kept).research_done)
