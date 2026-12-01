@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import actions, audit
+from findajob import actions, audit, background_tasks
 from findajob.db.migrate import apply_pending
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
@@ -155,6 +155,13 @@ def test_briefing_survives_the_window_and_reflag_pays_phase_a_once(env, monkeypa
     assert after_a["stage"] == "briefing_ready"
     folder = Path(after_a["prep_folder_path"])
     briefing = next(folder.glob("*Briefing*.md"))
+    # The real process wrapper marks the launched task finished when Phase A exits.
+    done = sqlite3.connect(db_path)
+    (task_id,) = done.execute(
+        "SELECT id FROM background_tasks WHERE job_id=? AND status='running'", (JOB_ID,)
+    ).fetchone()
+    background_tasks.record_succeeded(done, task_id)
+    done.close()
 
     # 3. Fifteen days pass with no decision; the watchdog runs (reaper + orphan sweep).
     past = datetime.now(UTC) - timedelta(days=15)

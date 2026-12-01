@@ -10,36 +10,12 @@ from fastapi.testclient import TestClient
 
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
+from tests.conftest import init_test_db
 
 
 @pytest.fixture
 def companies_root(tmp_path: Path) -> Path:
     return tmp_path
-
-
-_JOBS_SCHEMA_SQL = """
-CREATE TABLE jobs (
-    id TEXT PRIMARY KEY,
-    fingerprint TEXT UNIQUE NOT NULL,
-    url TEXT NOT NULL,
-    title TEXT NOT NULL,
-    company TEXT NOT NULL,
-    location TEXT DEFAULT '',
-    source TEXT NOT NULL,
-    stage TEXT DEFAULT 'discovered',
-    stage_updated TEXT,
-    prep_folder_path TEXT,
-    fit_score REAL,
-    created_at TEXT DEFAULT (datetime('now')),
-    updated_at TEXT DEFAULT (datetime('now')),
-    synthetic INTEGER NOT NULL DEFAULT 0,
-    speculative_briefing_folder TEXT,
-    dupe_of TEXT DEFAULT '',
-    llm_relevance_score INTEGER,
-    shadow_adjustment INTEGER NOT NULL DEFAULT 0,
-    shadow_evidence TEXT
-)
-"""
 
 
 def _insert_job(conn: sqlite3.Connection, fp: str, **kwargs: object) -> None:
@@ -65,10 +41,7 @@ def _insert_job(conn: sqlite3.Connection, fp: str, **kwargs: object) -> None:
 @pytest.fixture
 def db_path(tmp_path: Path) -> Path:
     p = tmp_path / "pipeline.db"
-    conn = sqlite3.connect(p)
-    conn.executescript(_JOBS_SCHEMA_SQL)
-    conn.commit()
-    conn.close()
+    init_test_db(p)
     return p
 
 
@@ -284,7 +257,7 @@ def test_file_serve_speculative_briefing_renders_for_synthetic_row(
         "fp-spec-render",
         synthetic=1,
         speculative_briefing_folder=spec_folder_name,
-        stage="speculative_review",
+        stage="scored",
         title="[SPEC] Locus Robotics",
         company="Locus Robotics",
         source="web_speculative",
@@ -316,7 +289,7 @@ def test_file_serve_speculative_briefing_raw_returns_source(
         "fp-spec-raw",
         synthetic=1,
         speculative_briefing_folder=spec_folder_name,
-        stage="speculative_review",
+        stage="scored",
         title="[SPEC] Acme",
         company="Acme",
         source="web_speculative",
@@ -349,7 +322,7 @@ def test_file_serve_speculative_traversal_still_rejected(
         "fp-spec-trav",
         synthetic=1,
         speculative_briefing_folder=spec_folder_name,
-        stage="speculative_review",
+        stage="scored",
         title="[SPEC] Acme",
         company="Acme",
         source="web_speculative",
@@ -374,7 +347,7 @@ def test_file_serve_speculative_404_when_briefing_folder_missing(
         "fp-spec-missing",
         synthetic=1,
         speculative_briefing_folder="Never_Created_2026-05-09",
-        stage="speculative_review",
+        stage="scored",
         title="[SPEC] Ghost",
         company="Ghost",
         source="web_speculative",
@@ -454,10 +427,7 @@ def test_default_app_uses_env_vars(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     companies = tmp_path / "companies"
     companies.mkdir()
     db_path = tmp_path / "pipeline.db"
-    conn = sqlite3.connect(db_path)
-    conn.executescript(_JOBS_SCHEMA_SQL)
-    conn.commit()
-    conn.close()
+    init_test_db(db_path)
 
     monkeypatch.setenv("COMPANIES_ROOT", str(companies))
     monkeypatch.setenv("DB_PATH", str(db_path))
