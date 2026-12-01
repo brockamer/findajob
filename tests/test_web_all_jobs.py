@@ -636,6 +636,31 @@ def test_the_rows_route_without_htmx_goes_to_the_page_and_drops_the_offset(base:
     assert "offset" not in response.headers["location"]
 
 
+def test_no_show_more_where_the_next_page_would_pass_the_offset_cap(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last allowed page has more rows beyond the cap: no Show more, since its request would be a 400."""
+    from findajob.web.routes import all_jobs as routes
+
+    monkeypatch.setattr(routes, "MAX_OFFSET", 50)
+    _seed_weak(base, 101)
+    # One page earlier, the next page (offset 50) is allowed: Show more renders.
+    first = client.get("/jobs/rows?view=weak&offset=0", headers=HX)
+    assert "Show more" in first.text and "offset=50" in first.text
+    page = _get(client, "/jobs/?view=weak")
+    assert "Show more" in visible_text(page)
+    # At the cap there are 51 rows, so the query says more follows, but its offset (100) is over the cap.
+    last = client.get("/jobs/rows?view=weak&offset=50", headers=HX)
+    assert last.status_code == 200
+    assert last.text.count('class="jrow"') == 50
+    assert "Show more" not in last.text and "offset=100" not in last.text
+    # The full page honours the same rule.
+    monkeypatch.setattr(routes, "MAX_OFFSET", 0)
+    capped = _get(client, "/jobs/?view=weak")
+    assert capped.count('class="jrow"') == 50
+    assert "Show more" not in visible_text(capped) and "offset=" not in capped
+
+
 @pytest.mark.parametrize("offset", ["7", "49", "-50", "5050", "abc", "", "50.0", "1e2"])
 def test_a_bad_offset_is_refused(client: TestClient, offset: str) -> None:
     assert client.get(f"/jobs/rows?view=weak&offset={offset}", headers=HX).status_code == 400
@@ -793,3 +818,40 @@ def test_the_number_of_queries_does_not_grow_with_the_rows_shown(
     many = _statements(many_base, url)
     assert len(few) == len(many), (url, len(few), len(many))
     assert 3 <= len(many) <= 12, (url, many)  # the trace saw the list and the counts, and nothing per row
+
+
+def _seed_history(base: Path, company: str = "Harbor Freight Co-op") -> None:
+    """Two prior applications at the company, each with an ``applied`` audit row, so every row has history."""
+    for i, (title, day) in enumerate((("Dock Lead", "2026-02-20 15:00:00"), ("Dock Clerk", "2026-02-10 15:00:00"))):
+        job_id = seed_job(
+            base, fingerprint=f"h{i}", stage="applied", title=title, company=company, id=f"id-h{i}", url=f"u{i}"
+        )
+        add_stage(base, job_id, "applied", at=day, old="scored")
+
+
+def test_the_applied_before_extra_runs_the_same_queries_for_10_and_60_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With company history, "Applied here before" must not query the audit log per row or per prior entry."""
+    (tmp_path / "few").mkdir()
+    (tmp_path / "many").mkdir()
+    few_base = make_base(tmp_path / "few", monkeypatch)
+    many_base = make_base(tmp_path / "many", monkeypatch)
+    for b, n in ((few_base, 10), (many_base, 60)):
+        _seed_weak(b, n)
+        _seed_history(b)
+    url = "/jobs/?view=weak&show=history"
+    few = _statements(few_base, url)
+    many = _statements(many_base, url)
+    assert len(few) == len(many), (len(few), len(many))
+    assert 3 <= len(many) <= 12, many
+
+
+def test_the_applied_before_text_is_the_newest_prior_application_in_days(base: Path, client: TestClient) -> None:
+    _seed_weak(base, 3)
+    _seed_history(base)
+    html = _get(client, "/jobs/?view=weak&show=history")
+    text = visible_text(html)
+    # The clock is 2026-03-12 in the fixture; the newest of the two applications (Feb 20) is named.
+    assert text.count("You applied here before: Dock Lead, 20 days ago.") == 3
+    assert "Dock Clerk" not in text

@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from findajob import config_loader
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, load_reject_reasons
-from findajob.web import all_jobs, job_story
+from findajob.web import all_jobs, decide, job_story
 from findajob.web.all_jobs import PAGE_SIZE, ListState, RowView
 from findajob.web.company_history import fetch_company_history
 from findajob.web.new_matches import kept_briefing_fingerprints
@@ -85,6 +85,7 @@ def _page_rows(
     show = state.show or ()
     # One history read for the request, only when the "Applied here before" extra is chosen.
     history = fetch_company_history(db) if "history" in show else None
+    applied_days = decide.applied_days(db) if "history" in show else None
     reasons = _reasons()
     today = job_story.today_local()
     views = [
@@ -95,6 +96,7 @@ def _page_rows(
             today=today,
             show=show,
             company_history=history,
+            applied_days=applied_days,
             drafting=row["stage"] == "prep_in_progress"
             and find_active_for_subject(db, row["id"], "prep_phase_b") is not None,
             reasons=reasons,
@@ -104,9 +106,16 @@ def _page_rows(
     return views, has_more
 
 
-def _more_url(state: ListState, offset: int) -> str:
-    """The "Show more" request: the list's own state plus the next offset."""
-    return state.url().replace("/jobs/?", "/jobs/rows?", 1) + f"&offset={offset + PAGE_SIZE}"
+def _more_url(state: ListState, offset: int, has_more: bool) -> str:
+    """The "Show more" request: the list's own state plus the next offset, or "" for no button.
+
+    No button when nothing follows, and none when the next offset is past ``MAX_OFFSET``: that request
+    would be refused, so the last allowed page ends the list.
+    """
+    next_offset = offset + PAGE_SIZE
+    if not has_more or next_offset > MAX_OFFSET:
+        return ""
+    return state.url().replace("/jobs/?", "/jobs/rows?", 1) + f"&offset={next_offset}"
 
 
 @router.get("/jobs/", response_class=HTMLResponse)
@@ -151,7 +160,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "clear_all_url": state.cleared().url(),
         "rows": rows,
         "compact": state.rows == "compact",
-        "more_url": _more_url(state, 0) if has_more else "",
+        "more_url": _more_url(state, 0, has_more),
         "match_choices": list(all_jobs.MATCH_LABELS.items()),
         "remote_choices": all_jobs.REMOTE_CHOICES,
         "show_choices": list(all_jobs.SHOW_LABELS.items()),
@@ -173,7 +182,7 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "state": state,
         "rows": rows,
         "compact": state.rows == "compact",
-        "more_url": _more_url(state, offset) if has_more else "",
+        "more_url": _more_url(state, offset, has_more),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
 

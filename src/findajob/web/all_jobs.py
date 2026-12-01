@@ -568,6 +568,7 @@ def row_view(
     show: Sequence[str],
     company_history: dict[str, dict] | None,
     drafting: bool,
+    applied_days: Mapping[str, date] | None = None,
     reasons: Sequence[str] = (),
     tz: str | None = None,
 ) -> RowView:
@@ -576,7 +577,8 @@ def row_view(
     ``kept`` is ``new_matches.kept_briefing_fingerprints``; ``drafting`` says a ``prep_in_progress``
     row has a running ``prep_phase_b`` task (the route looks it up for those rows only);
     ``show`` names the chosen extras; ``company_history`` is one ``fetch_company_history`` for the
-    request (``db`` is read only for the "Applied here before" extra); ``reasons`` is the current
+    request and ``applied_days`` is one ``decide.applied_days`` (``db`` is read only for the "Applied here before"
+    extra, and not at all when both are passed); ``reasons`` is the current
     reject-reason list, so a renamed reason shows in its new words. No score, stage code or money
     reaches the story: the only numbers are days.
     """
@@ -607,7 +609,9 @@ def row_view(
     for name in SHOW_CHOICES:
         if name not in chosen:
             continue
-        text = _extra(db, row, name, today=today, tz=tz, found=step == "Found", history=company_history)
+        text = _extra(
+            db, row, name, today=today, tz=tz, found=step == "Found", history=company_history, applied_days=applied_days
+        )
         if text:
             extras.append(text)
 
@@ -635,6 +639,7 @@ def _extra(
     tz: str | None,
     found: bool,
     history: dict[str, dict] | None,
+    applied_days: Mapping[str, date] | None = None,
 ) -> str:
     if name == "place":
         place = (row["location"] or "").strip()
@@ -647,7 +652,9 @@ def _extra(
     if name == "found":
         return "" if found else job_story.found_ago(row["created_at"], today=today, tz=tz)
     if name == "history":
-        return decide.applied_before_line(db, row, today=today, tz=tz, company_history=history)
+        return decide.applied_before_line(
+            db, row, today=today, tz=tz, company_history=history, applied_days=applied_days
+        )
     return (row["user_notes"] or "").strip()  # notes
 
 
