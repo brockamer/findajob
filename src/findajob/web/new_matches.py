@@ -58,8 +58,13 @@ DASHBOARD_BASE_WHERE = (
 
 REVIEW_BASE_WHERE = "stage = 'manual_review'"
 
+# The stages the queue draws from: the match group is ``scored``, the check group is
+# ``manual_review``. The decide card's buttons are tested against these.
+QUEUE_STAGES = ("scored", "manual_review")
+
 # A score at or above this reads as "Strong match"; DASHBOARD_SCORE_MIN up to it, "Good match".
-_STRONG_MIN = 8
+# ``tests/test_new_matches.py`` pins it to the ``match_mark`` macro's own boundary.
+STRONG_MIN = 8
 
 _COLUMNS = "fingerprint, id, title, company, relevance_score, stage, synthetic, prep_folder_path"
 
@@ -115,7 +120,7 @@ def load_queue(db: sqlite3.Connection) -> list[QueueItem]:
 
 def counts(items: list[QueueItem]) -> tuple[int, int, int]:
     """``(strong, good, check)`` counts of the queue."""
-    strong = sum(1 for i in items if i.group == "match" and (i.relevance_score or 0) >= _STRONG_MIN)
+    strong = sum(1 for i in items if i.group == "match" and (i.relevance_score or 0) >= STRONG_MIN)
     good = sum(1 for i in items if i.group == "match") - strong
     check = sum(1 for i in items if i.group == "check")
     return strong, good, check

@@ -1,0 +1,196 @@
+"""The decide deck's model (#1402): progress, the next-search words, the check reason and the card.
+
+Plain Python, no FastAPI and no templates. ``routes/decide.py`` calls this module to turn the
+queue (``new_matches``) and a ``jobs`` row into the words and facts the page shows. It imports no
+route module, so the page and its tests share one source of wording.
+
+The card's Research it, Later and Pass buttons come from ``job_actions.build_panel``, as the job
+page's do; the held ``card_buttons`` helper that filters the panel is added with the ruling on
+"Looks fine, keep it" (Open question 3).
+
+No score, stage code or raw flag reason reaches a string here.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from findajob.timeutil import local_zoneinfo, parse_utc, today_local
+from findajob.triage.schedule import next_triage_time
+from findajob.web import job_actions, job_story
+from findajob.web.company_history import fetch_company_history, history_for_row
+
+# ── labels (the approved strings; see the plan's "New user-visible strings") ───
+
+PAGE_TITLE = "New matches - findajob"
+DONE_FOR_NOW = "← Done for now"
+HEADING_CHECK = job_actions.HEADING_CHECK
+RESEARCH = "Research it"
+RESEARCH_SUB = "findajob writes a briefing"
+LATER = "Later"
+LATER_SUB = "keep it for another day"
+PASS = "Pass"
+PASS_SUB = "tell findajob why"
+WHY_PASS = "Why pass?"
+KEYS_LINE = "r research · l later · p pass · → skip"
+SKIP = "Skip"
+READ_POSTING = "Read the posting"
+SEE_ALL = "See all as a list"
+NEXT_PREFIX = "Next: "
+PEOPLE_YOU_KNOW = "People you know"
+SEARCH_NOW = "Search now"
+GO_BACK = "Go back to them"
+END = "That's everything for now."
+FIRST_RUN = "Your first search hasn't run yet."
+SEARCHING = "findajob is searching now. New matches show up here when it finishes."
+SKIPPED_ONE = "You skipped 1 job."
+MOVED = "That job had changed, so findajob moved on to the next one."
+SEARCH_FAILED = "findajob couldn't start a search. Try again in a few minutes."
+CHECK_FAILED = "findajob couldn't finish judging this one. Have a look yourself."
+CHECK_UNSURE = "findajob wasn't sure about this one. Have a look yourself."
+
+
+def skipped_text(count: int) -> str:
+    """ "You skipped 1 job." or "You skipped N jobs."."""
+    return SKIPPED_ONE if count == 1 else f"You skipped {count} jobs."
+
+
+def progress_text(position: int, total: int) -> str:
+    return f"{position} of {total}"
+
+
+# ── progress (D5) ──────────────────────────────────────────────────────────────
+
+
+def progress(of: int | None, unskipped: int, skipped_present: int) -> tuple[int, int]:
+    """``(position, total)`` for "2 of 6".
+
+    ``of`` is the count when the session started (``None`` on a fresh visit), ``unskipped`` is
+    the queue minus the skipped jobs (it includes the current card) and ``skipped_present`` is
+    how many skipped jobs are still in the queue. A new arrival raises ``total``, never
+    ``position``. The position never passes the total.
+    """
+    total = max(of or 0, unskipped + skipped_present, 1)
+    position = total - unskipped + 1
+    return min(position, total), total
+
+
+# ── when the next search runs (D7) ─────────────────────────────────────────────
+
+_TONIGHT_FROM_HOUR = 18
+_TONIGHT_BEFORE_HOUR = 5
+
+
+def next_search_words(now: datetime) -> str | None:
+    """ "tonight at 9:00 PM", "tomorrow at 8:00 AM", "on Tuesday at 2:00 AM", or ``None``.
+
+    ``now`` is naive local time, in the zone the scheduler runs in. ``None`` means no search is
+    scheduled (turned off, or a schedule form ``next_triage_time`` does not read).
+    """
+    run = next_triage_time(now=now)
+    if run is None:
+        return None
+    clock = run.strftime("%-I:%M %p")
+    days = (run.date() - now.date()).days
+    night = run.hour >= _TONIGHT_FROM_HOUR or run.hour < _TONIGHT_BEFORE_HOUR
+    if days <= 0:
+        return f"tonight at {clock}" if night else f"today at {clock}"
+    if days == 1:
+        return f"tonight at {clock}" if run.hour < _TONIGHT_BEFORE_HOUR else f"tomorrow at {clock}"
+    if days <= 6:
+        return f"on {run:%A} at {clock}"
+    return f"on {job_story.format_day(run.date(), today=now.date())} at {clock}"
+
+
+def end_text(when: str | None) -> str:
+    """The end-of-queue sentence, with the next search when one is scheduled."""
+    return f"{END} The next search runs {when}." if when else END
+
+
+def first_run_text(when: str | None) -> str:
+    """The first-run sentence, with the time of the first search when one is scheduled."""
+    return f"{FIRST_RUN} It runs {when}." if when else FIRST_RUN
+
+
+# ── why a job needs a check (D6) ───────────────────────────────────────────────
+
+
+def check_reason(score_flag_reason: str | None, raw_jd_text: str | None, relevance_score: int | float | None) -> str:
+    """One plain sentence for a job flagged for a check. Never the raw flag text."""
+    if job_actions.is_short_posting(raw_jd_text):
+        return job_actions.LINE_TOO_SHORT
+    flag = (score_flag_reason or "").strip()
+    if flag.startswith(("Scorer ", "Validation:")) or (not flag and relevance_score is None):
+        return CHECK_FAILED
+    return CHECK_UNSURE
+
+
+# ── the card's facts (D8) ──────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class CardFacts:
+    """What the card shows about one job. An empty string means "leave it out"."""
+
+    place: str
+    work_mode: str
+    found: str
+    pay: str
+    people: str  # PEOPLE_YOU_KNOW when the job has known contacts, never a count
+    why: str
+    applied_before: str
+
+
+def _applied_day(db: sqlite3.Connection, fingerprint: str, tz: str | None) -> date | None:
+    """The day of the newest ``applied`` stage change for a job, in the stack's zone."""
+    row = db.execute(
+        "SELECT MAX(a.changed_at) FROM audit_log a JOIN jobs j ON j.id = a.job_id "
+        "WHERE j.fingerprint = ? AND a.field_changed = 'stage' AND a.new_value = 'applied'",
+        (fingerprint,),
+    ).fetchone()
+    moment = parse_utc(row[0]) if row and row[0] else None
+    return moment.astimezone(local_zoneinfo(tz)).date() if moment else None
+
+
+def applied_before_line(
+    db: sqlite3.Connection, row: sqlite3.Row, *, today: date | None = None, tz: str | None = None
+) -> str:
+    """ "You applied here before: {title}, 12 days ago.", or "" when the company has no history.
+
+    Names the company's newest entry (``company_history``). With no ``applied`` audit row (an old
+    import) the line drops the date.
+    """
+    entries = history_for_row(row, fetch_company_history(db))["entries"]
+    if not entries:
+        return ""
+    dated = [(_applied_day(db, e["fingerprint"], tz), e) for e in entries]
+    # The newest applied day first; an entry with no date sorts last.
+    dated.sort(key=lambda pair: pair[0] or date.min, reverse=True)
+    day, entry = dated[0]
+    title = job_story.display_title(entry["title"], True)
+    prefix = f"You applied here before: {title}"
+    if day is None:
+        return f"{prefix}."
+    current = today if today is not None else today_local(tz)
+    days = max((current - day).days, 0)
+    if days == 0:
+        return f"{prefix}, today."
+    if days == 1:
+        return f"{prefix}, yesterday."
+    return f"{prefix}, {days} days ago."
+
+
+def card_facts(db: sqlite3.Connection, row: sqlite3.Row, *, today: date | None = None) -> CardFacts:
+    """The facts for one card, all from the ``jobs`` row. None is a score."""
+    synthetic = bool(row["synthetic"])
+    return CardFacts(
+        place=(row["location"] or "").strip(),
+        work_mode=job_story.work_mode(row["remote_status"], row["location"]),
+        found=job_story.found_ago(row["created_at"], today=today),
+        pay=(row["comp_estimate"] or "").strip(),
+        people=PEOPLE_YOU_KNOW if (row["known_contacts"] or "").strip() else "",
+        why=job_story.why_it_matched(row["strengths_alignment"], row["ai_notes"], synthetic=synthetic),
+        applied_before=applied_before_line(db, row, today=today),
+    )

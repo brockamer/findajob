@@ -9,6 +9,7 @@ import pytest
 
 from findajob.prep.briefing import find_briefing
 from findajob.web import new_matches
+from findajob.web.app import create_app
 from findajob.web.filters import registry as filter_registry
 from findajob.web.filters.url import parse_filter_params
 from findajob.web.routes import board
@@ -150,3 +151,60 @@ def test_counts(base: Path) -> None:
         conn.close()
     assert new_matches.counts(items) == (1, 2, 2)
     assert new_matches.counts([]) == (0, 0, 0)
+
+
+def _hand_item(fp: str, score: int | None, group: str = "match") -> new_matches.QueueItem:
+    return new_matches.QueueItem(
+        fingerprint=fp,
+        id=f"id-{fp}",
+        title="Coordinator",
+        company="Harbor Freight Co-op",
+        relevance_score=score,
+        stage="scored" if group == "match" else "manual_review",
+        group=group,  # type: ignore[arg-type]
+        synthetic=False,
+    )
+
+
+def test_counts_pin_the_strong_threshold() -> None:
+    """A scored 8 is Strong and a scored 7 is Good (the match mark's own boundary)."""
+    items = [_hand_item("eight", 8), _hand_item("seven", 7)]
+    assert new_matches.counts(items) == (1, 1, 0)
+    assert new_matches.counts([_hand_item("ten", 10)]) == (1, 0, 0)
+    assert new_matches.counts([_hand_item("c", None, "check")]) == (0, 0, 1)
+
+
+def test_strong_and_good_agree_with_the_match_mark(base: Path) -> None:
+    """The queue's Strong and Good words are the ``match_mark`` macro's, at the same score."""
+    app = create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
+
+    def render(score: int) -> str:
+        return app.state.templates.env.from_string(
+            '{% from "ui/_components.html" import match_mark %}{{ match_mark(s) }}'
+        ).render(s=score)
+
+    strong = render(new_matches.STRONG_MIN)
+    assert "Strong match" in strong
+    assert "Good match" not in strong
+    good = render(new_matches.STRONG_MIN - 1)
+    assert "Good match" in good
+    assert "Strong match" not in good
+    # The lowest queue score is a Good match, the floor of the group.
+    assert "Good match" in render(new_matches.DASHBOARD_SCORE_MIN)
+    # counts() splits at the same boundary.
+    at = _hand_item("at", new_matches.STRONG_MIN)
+    below = _hand_item("below", new_matches.STRONG_MIN - 1)
+    assert new_matches.counts([at]) == (1, 0, 0)
+    assert new_matches.counts([below]) == (0, 1, 0)
+
+
+def test_queue_stages_are_what_load_queue_returns(base: Path) -> None:
+    _seed_mixed(base)
+    conn = _conn(base)
+    try:
+        items = new_matches.load_queue(conn)
+    finally:
+        conn.close()
+    assert new_matches.QUEUE_STAGES == ("scored", "manual_review")
+    assert items
+    assert {i.stage for i in items} == set(new_matches.QUEUE_STAGES)
