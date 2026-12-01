@@ -194,11 +194,19 @@ def test_record_failed_does_not_overwrite_succeeded(db: sqlite3.Connection) -> N
     this — once finished, the row is immutable."""
     task_id = record_start(db, job_id="job-8", kind="prep")
     record_succeeded(db, task_id)
-    record_failed(db, task_id, error_message="late panic")
+    assert record_failed(db, task_id, error_message="late panic") is False
 
     row = fetch_by_id(db, task_id)
     assert row["status"] == "succeeded"
     assert row["error_message"] is None
+
+
+def test_record_failed_reports_whether_it_failed_the_task(db: sqlite3.Connection) -> None:
+    task_id = record_start(db, job_id="job-8b", kind="prep")
+
+    assert record_failed(db, task_id, error_message="first") is True
+    assert record_failed(db, task_id, error_message="second") is False
+    assert record_failed(db, 9999, error_message="no such task") is False
 
 
 def test_fetch_by_id_returns_none_for_missing(db: sqlite3.Connection) -> None:

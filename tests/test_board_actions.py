@@ -3849,7 +3849,7 @@ class TestWrongStageToast:
             if "prep_running" in keywords:
                 prep_sites += 1
                 assert "prep_running" in toasted, f"line {node.lineno}: toast= omits prep_running"
-        assert sites >= 5, "the scan found too few WRONG_STAGE_TOAST sites to be looking at the right call"
+        assert sites == 6, f"expected 6 wrong_stage=WRONG_STAGE_TOAST sites, found {sites}"
         assert prep_sites >= 6, "the scan found too few prep_running= sites to be looking at the right call"
 
 

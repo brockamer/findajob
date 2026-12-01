@@ -1721,8 +1721,7 @@ APPLIED_ONWARD_STAGES: tuple[str, ...] = (
     "withdrawn_fallback",
 )
 
-# Source stages each action accepts: the stages where the board, the job page or the
-# materials page shows its button (#1413). Any other stage is ``wrong_stage`` before a write.
+# Source stages each action accepts: the stages where the board, job page or materials page shows its button (#1413)
 PREP_FROM: tuple[str, ...] = ("scored", "manual_review")
 APPLY_FROM: tuple[str, ...] = ("scored", "briefing_ready", "materials_drafted")
 WAITLIST_FROM: tuple[str, ...] = ("scored", "manual_review", "briefing_ready", "materials_drafted")

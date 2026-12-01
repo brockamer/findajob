@@ -738,6 +738,7 @@ class TestGuardedStageWrites:
 
         assert db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()[0] == "prep_in_progress"
         _no_side_effects(db, job["id"], folder)
+        assert not db.in_transaction
 
     def test_a_guarded_write_that_matches_goes_through(self, db, tmp_path):
         job = insert_job(db, stage="scored")

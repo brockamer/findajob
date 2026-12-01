@@ -420,8 +420,31 @@ def test_regenerate_cell_for_a_briefing_ready_row_with_a_running_phase_b_offers_
 
     assert "Prep…" in cell
     assert "Briefing ready" not in cell
-    for offered in ('<option value="apply">', 'value="waitlist"', 'value="prep"'):
+    for offered in ('<option value="apply">', 'value="waitlist"', 'value="prep"', 'value="regenerate"'):
         assert offered not in cell
+
+
+@pytest.mark.parametrize("stage_task", [("briefing_ready", "prep_phase_b"), ("prep_in_progress", "prep")])
+def test_status_cell_of_a_row_with_a_running_prep_shows_no_empty_dropdown(
+    client: TestClient, stage_task: tuple[str, str]
+) -> None:
+    """While prep runs the status cell holds only its "Prep…" label, not an empty dropdown."""
+    stage, kind = stage_task
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) "
+        "VALUES ('id_fpX', 'fpX', 'https://example.com/x', 'Ops Lead', 'Xco', 'test', ?, 8)",
+        (stage,),
+    )
+    conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_fpX', ?, 'running')", (kind,))
+    conn.commit()
+    conn.close()
+
+    cell = client.get("/board/jobs/fpX/regenerate/cell").text
+
+    assert "Prep…" in cell
+    assert "<select" not in cell
+    assert "Change status" not in cell
 
 
 def test_prep_route_row_for_a_briefing_ready_job_with_a_running_phase_b_offers_nothing_refused(

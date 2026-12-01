@@ -29,6 +29,8 @@
       {% elif stage == 'materials_drafted' %}
         <span class="text-xs font-medium text-emerald-700" title="Materials drafted — ready to apply">Ready</span>
       {% endif %}
+      {# While prep runs no status is offered, so the dropdown would be empty. #}
+      {% if not prep_busy %}
       <select
         class="block rounded border-slate-300 bg-white px-2 py-1 text-xs"
         aria-label="Change status"
@@ -60,6 +62,7 @@
           {% endif %}
         {% endif %}
       </select>
+      {% endif %}
     </div>
   {% elif tab == 'applied' %}
     {% if stage == 'not_selected' %}

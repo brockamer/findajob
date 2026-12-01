@@ -714,12 +714,13 @@ class TestSourceStages:
 
     @pytest.mark.parametrize(("name", "stage"), _SOURCE_DONE_CASES)
     def test_every_allowed_stage_is_done(self, db: sqlite3.Connection, root: Path, name: str, stage: str) -> None:
-        call = _SOURCE_CALLS[name][0]
+        call, _stages, target, _bad = _SOURCE_CALLS[name]
         _job(db, stage)
 
         result = call(db)
 
         assert result.outcome == "done", result
+        assert db.execute("SELECT stage FROM jobs WHERE fingerprint='fp'").fetchone()[0] == target
 
     @pytest.mark.parametrize("name", list(_SOURCE_CALLS))
     def test_a_stage_no_page_offers_it_from_is_wrong_stage_before_any_write(

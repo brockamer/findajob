@@ -233,19 +233,23 @@ def record_succeeded(conn: sqlite3.Connection, task_id: int) -> None:
     conn.commit()
 
 
-def record_failed(conn: sqlite3.Connection, task_id: int, error_message: str) -> None:
+def record_failed(conn: sqlite3.Connection, task_id: int, error_message: str) -> bool:
     """Mark ``task_id`` as failed with the given error message.
+
+    Only a ``running`` row changes. Returns True when this call failed the
+    task, False when it had already finished.
 
     Truncates ``error_message`` to 4000 characters defensively — the
     column has no length constraint but a 50 KB Python traceback in a
     DB row helps no one and makes the audit page slow.
     """
     truncated = (error_message or "")[:4000]
-    conn.execute(
+    cur = conn.execute(
         "UPDATE background_tasks SET status='failed', finished_at=?, error_message=? WHERE id=? AND status='running'",
         (_utcnow_iso(), truncated, task_id),
     )
     conn.commit()
+    return cur.rowcount == 1
 
 
 def record_paused(conn: sqlite3.Connection, task_id: int, message: str) -> None:

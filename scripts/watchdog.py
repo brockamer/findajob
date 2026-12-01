@@ -128,11 +128,9 @@ def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str, ta
         return False
     if _newer_prep_task_exists(conn, job_id, task_id):
         return False
-    if not _is_this_jobs_prep(pid, job_id):
+    if not _leads_this_jobs_prep(pid, job_id):
         return False
     try:
-        if os.getpgid(pid) != pid:
-            return False
         os.killpg(pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         return False
@@ -162,7 +160,10 @@ def _extend_phase_all_run(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
     stage_row = conn.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
     if stage_row is None or stage_row[0] != "briefing_ready":
         return False
-    age = _task_age_minutes(row["started_at"])
+    try:
+        age = _task_age_minutes(row["started_at"])
+    except (ValueError, TypeError):
+        return False  # an unreadable start time is never a reason to leave a run alive
     if age >= PREP_PHASE_ALL_HARD_CAP_MINUTES:
         return False
     if _newer_prep_task_exists(conn, job_id, row["id"]) or not _leads_this_jobs_prep(pid, job_id):
@@ -191,16 +192,22 @@ def reap_prep(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep", max_age_minutes=timeout)
     count = 0
     for row in stuck:
-        if _extend_phase_all_run(conn, row):
-            continue
-        stop_prep_process(conn, row["pid"], row["job_id"], row["id"])
-        record_failed(
-            conn,
-            row["id"],
-            error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
-        )
-        if reset_prep_to_scored(conn, row["job_id"], reason=_WATCHDOG_REASON, task_id=row["id"], require_running=False):
-            count += 1
+        try:
+            if _extend_phase_all_run(conn, row):
+                continue
+            stop_prep_process(conn, row["pid"], row["job_id"], row["id"])
+            failed = record_failed(
+                conn,
+                row["id"],
+                error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
+            )
+            # A task that finished since find_stuck is not ours to reset: a new claim may own the job.
+            if failed and reset_prep_to_scored(
+                conn, row["job_id"], reason=_WATCHDOG_REASON, task_id=row["id"], require_running=False
+            ):
+                count += 1
+        except Exception as exc:
+            log_event("watchdog_prep_row_error", job_id=row["job_id"], task_id=row["id"], error=str(exc))
     return count
 
 
@@ -218,16 +225,20 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep_phase_b", max_age_minutes=timeout)
     count = 0
     for row in stuck:
-        stop_prep_process(conn, row["pid"], row["job_id"], row["id"])
-        record_failed(
-            conn,
-            row["id"],
-            error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
-        )
-        if reset_prep_to_briefing_ready(
-            conn, row["job_id"], reason=_WATCHDOG_REASON, task_id=row["id"], require_running=False
-        ):
-            count += 1
+        try:
+            stop_prep_process(conn, row["pid"], row["job_id"], row["id"])
+            failed = record_failed(
+                conn,
+                row["id"],
+                error_message=f"watchdog: subprocess > {timeout}min — likely died (PID {row['pid']})",
+            )
+            # A task that finished since find_stuck is not ours to reset: a new claim may own the job.
+            if failed and reset_prep_to_briefing_ready(
+                conn, row["job_id"], reason=_WATCHDOG_REASON, task_id=row["id"], require_running=False
+            ):
+                count += 1
+        except Exception as exc:
+            log_event("watchdog_prep_row_error", job_id=row["job_id"], task_id=row["id"], error=str(exc))
     return count
 
 
