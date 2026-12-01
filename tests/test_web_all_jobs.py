@@ -357,22 +357,33 @@ def test_the_toolbar_has_a_copy_link_button(base: Path, client: TestClient) -> N
 _ALL_JOBS_JS = Path(__file__).resolve().parent.parent / "src" / "findajob" / "web" / "static" / "all_jobs.js"
 
 
-def test_the_page_loads_all_jobs_js_and_the_copy_button_has_a_live_region(base: Path, client: TestClient) -> None:
+_CLIPBOARD_JS = _ALL_JOBS_JS.parent / "clipboard.js"
+
+
+def test_the_page_loads_the_clipboard_helper_then_all_jobs_js_and_the_copy_button_has_a_live_region(
+    base: Path, client: TestClient
+) -> None:
     seed_job(base, fingerprint="s9")
     html = _get(client, "/jobs/")
-    assert html.count('<script src="/static/all_jobs.js" defer></script>') == 1
+    helper = '<script src="/static/clipboard.js" defer></script>'
+    script = '<script src="/static/all_jobs.js" defer></script>'
+    assert html.count(helper) == 1 and html.count(script) == 1
+    assert html.index(helper) < html.index(script)  # deferred scripts run in order
     assert "/static/decide.js" not in html and "/static/job_page.js" not in html
     assert any(t == "button" and "data-copy-link" in a for t, a in _tags(html))
     status = [a for t, a in _tags(html) if t == "span" and "data-copy-status" in a]
     assert len(status) == 1 and status[0].get("role") == "status"
-    assert "aria-live" not in status[0] or status[0]["aria-live"] != "off"
+    assert status[0].get("aria-live") != "off"
+    # The helper is for this page only for now: no other page loads it.
+    assert "/static/clipboard.js" not in client.get("/decide/").text
 
 
-def test_all_jobs_js_copies_the_address_and_says_so_for_three_seconds() -> None:
+def test_all_jobs_js_says_copied_or_failed_for_three_seconds_and_guards_its_elements() -> None:
     js = _ALL_JOBS_JS.read_text()
-    assert "navigator.clipboard.writeText(location.href)" in js
+    assert "window.findajobCopyText(location.href)" in js
     assert "Link copied." in js
     assert "Couldn't copy the link. Copy it from the address bar." in js
+    assert "copied ? COPIED : FAILED" in js and "say(FAILED)" in js
     assert "3000" in js and "setTimeout" in js
     # Each handler does nothing when its element is missing.
     assert "[data-copy-link]" in js and "[data-copy-status]" in js
@@ -381,12 +392,34 @@ def test_all_jobs_js_copies_the_address_and_says_so_for_three_seconds() -> None:
     assert ".chip.on" in js and "scrollIntoView" in js
     # The address bar keeps its own path: no pushState, no hx-push-url, no history writes at all.
     assert "pushState" not in js and "hx-push-url" not in js and "history." not in js
-    # No dependency: plain script, no module syntax, no CDN.
+    # No dependency: plain script, no module syntax, no CDN; the copy lives in the helper only.
     assert "import " not in js and "http://" not in js and "https://" not in js
+    assert "execCommand" not in js and "navigator.clipboard" not in js
 
 
-def test_the_view_new_chip_lists_the_jobs_the_decide_deck_shows(base: Path, client: TestClient) -> None:
-    """Decide's "See all as a list" opens this chip: a Strong, a Good and a Fair match."""
+def test_clipboard_js_writes_with_the_clipboard_api_then_falls_back_to_a_textarea() -> None:
+    js = _CLIPBOARD_JS.read_text()
+    assert "window.findajobCopyText = function (text)" in js and "Promise.resolve(" in js
+    # First path: the clipboard API.
+    assert "navigator.clipboard.writeText(text)" in js
+    # The fallback runs when the API is missing (plain http) and when its promise rejects.
+    guard = "if (!navigator.clipboard || !navigator.clipboard.writeText) {"
+    assert guard + "\n      return Promise.resolve(copyWithTextarea(text));" in js
+    assert "function () { return true; },\n      function () { return copyWithTextarea(text); }" in js
+    # The fallback: an off-screen read-only textarea, selected, copied, and always removed.
+    assert "createElement('textarea')" in js and "setAttribute('readonly', '')" in js
+    assert "area.select();" in js and "setSelectionRange" in js
+    assert "ok = !!document.execCommand('copy');" in js
+    assert js.index("finally {") < js.index("document.body.removeChild(area)") and "return ok;" in js
+    assert js.count("document.body.appendChild(area)") == 1 and js.count("removeChild(area)") == 1
+    # Plain script: no storage of the text, no history writes, no CDN, no dependency, no strings shown.
+    assert "pushState" not in js and "hx-push-url" not in js and "history." not in js
+    assert "import " not in js and "http://" not in js and "https://" not in js
+    assert "textContent" not in js and "innerHTML" not in js
+
+
+def test_view_new_and_the_deck_both_leave_out_fair_matches(base: Path, client: TestClient) -> None:
+    """A Strong and a Good match are in both; a Fair match (6) is in neither the New chip nor the deck."""
     seed_job(base, fingerprint="s9", title="Dock Lead", relevance_score=9)
     seed_job(base, fingerprint="g7", title="Inventory Planner", relevance_score=7)
     seed_job(base, fingerprint="f6", title="Fleet Clerk", relevance_score=6)
