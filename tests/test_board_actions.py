@@ -3825,7 +3825,7 @@ class TestWrongStageToast:
         assert response.headers[TOAST_DETAIL_HEADER] == "1"
 
     def test_every_wrong_stage_site_sends_the_toast_header(self):
-        """A ``_raise_for`` that maps ``wrong_stage`` to the approved sentence must also opt in to the header."""
+        """A ``_raise_for`` mapping ``wrong_stage`` to the toast sentence, or any ``prep_running``, sends the header."""
         import ast
         import inspect
 
@@ -3833,17 +3833,47 @@ class TestWrongStageToast:
 
         tree = ast.parse(inspect.getsource(board_actions))
         sites = 0
+        prep_sites = 0
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_raise_for"):
                 continue
             keywords = {k.arg: k.value for k in node.keywords}
-            detail = keywords.get("wrong_stage")
-            if not (isinstance(detail, ast.Name) and detail.id == "WRONG_STAGE_TOAST"):
-                continue
-            sites += 1
             toast = keywords.get("toast")
-            assert isinstance(toast, ast.Tuple), f"line {node.lineno}: no toast= tuple"
-            assert "wrong_stage" in [e.value for e in toast.elts if isinstance(e, ast.Constant)], (
-                f"line {node.lineno}: toast= omits wrong_stage"
+            toasted = (
+                [e.value for e in toast.elts if isinstance(e, ast.Constant)] if isinstance(toast, ast.Tuple) else []
             )
+            detail = keywords.get("wrong_stage")
+            if isinstance(detail, ast.Name) and detail.id == "WRONG_STAGE_TOAST":
+                sites += 1
+                assert "wrong_stage" in toasted, f"line {node.lineno}: toast= omits wrong_stage"
+            if "prep_running" in keywords:
+                prep_sites += 1
+                assert "prep_running" in toasted, f"line {node.lineno}: toast= omits prep_running"
         assert sites >= 5, "the scan found too few WRONG_STAGE_TOAST sites to be looking at the right call"
+        assert prep_sites >= 6, "the scan found too few prep_running= sites to be looking at the right call"
+
+
+class TestPrepRunningToast:
+    @pytest.mark.parametrize(
+        ("fingerprint", "action"),
+        [("fp_applied", "offer"), ("fp_applied", "withdraw"), ("fp_applied", "interview")],
+    )
+    def test_a_running_prep_task_is_a_409_with_the_still_working_sentence(
+        self, client: TestClient, popen_calls, fingerprint: str, action: str
+    ):
+        from findajob.web.job_actions import NOTICES
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_applied', 'prep', 'running')")
+        conn.commit()
+        conn.close()
+
+        response = client.post(f"/board/jobs/{fingerprint}/{action}")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == NOTICES["prep_running"]
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert _fetch_stage(client, fingerprint) == "applied"
+        assert _fetch_audit(client, fingerprint) == []
+        assert popen_calls == []

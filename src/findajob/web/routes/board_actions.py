@@ -451,8 +451,8 @@ def apply(
     _raise_for(
         result,
         wrong_stage=WRONG_STAGE_TOAST,
-        prep_running="Apply is not available while prep is running",
-        toast=("wrong_stage",),
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
     )
     if result.outcome == "already":
         return HTMLResponse("")
@@ -503,8 +503,8 @@ def interview(
     _raise_for(
         result,
         wrong_stage=WRONG_STAGE_TOAST,
-        prep_running="Interviewing is not available while prep is running",
-        toast=("wrong_stage",),
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
     )
     # A free-mode refusal (a daily-limit pause, or a step with no free model) stops only the
     # interview-prep launch: the stage change is a record, not LLM work. The toast says why.
@@ -532,8 +532,8 @@ def offer(
     _raise_for(
         actions_module.request_offer(db, fingerprint),
         wrong_stage=WRONG_STAGE_TOAST,
-        prep_running="Offer is not available while prep is running",
-        toast=("wrong_stage",),
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
     )
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
@@ -569,8 +569,8 @@ def withdraw(
     _raise_for(
         result,
         wrong_stage=WRONG_STAGE_TOAST,
-        prep_running="Withdraw is not available while prep is running",
-        toast=("wrong_stage",),
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
     )
     if result.outcome == "already":
         return HTMLResponse("")
@@ -588,8 +588,8 @@ def waitlist(
     _raise_for(
         result,
         wrong_stage=WRONG_STAGE_TOAST,
-        prep_running="Waitlist is not available while prep is running",
-        toast=("wrong_stage",),
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
     )
     if result.outcome == "already":
         return HTMLResponse("")
@@ -801,8 +801,8 @@ def reject(
     _raise_for(
         result,
         wrong_stage=WRONG_STAGE_TOAST,
-        prep_running="Reject is not available while prep is running",
-        toast=("wrong_stage",),
+        prep_running=NOTICES["prep_running"],
+        toast=("wrong_stage", "prep_running"),
     )
     if result.outcome == "already":
         return HTMLResponse("")
