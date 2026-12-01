@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from findajob.web import job_story
+from findajob import config_loader
+from findajob.web import job_actions, job_story
 from tests.job_page_seed import add_stage, client_for, make_base, make_folder, seed_cost, seed_job
 from tests.plain_copy import assert_plain, visible_text
 
@@ -33,6 +35,12 @@ def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
     monkeypatch.setattr(job_story, "today_local", lambda tz=None, now=None: date(2026, 3, 20))
+
+
+@pytest.fixture(autouse=True)
+def _default_reasons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No reject_reasons.yaml: the page reads the built-in reasons, never a file on this machine."""
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "config" / "reject_reasons.yaml")
 
 
 @pytest.fixture()
@@ -175,6 +183,59 @@ def _later(base: Path) -> None:
     _job(base, "waitlisted", None, [("waitlisted", END)])
 
 
+def _response_received(base: Path) -> None:
+    _job(base, "response_received", _drafts_files(), [("materials_drafted", D), ("response_received", A)])
+
+
+def _weak_match(base: Path) -> None:
+    """A scored job under the Dashboard's floor: the panel adds "Looks fine — keep it"."""
+    _job(base, "scored", None, [], relevance_score=4)
+
+
+def _outreach_briefing_ready(base: Path) -> None:
+    """A synthetic job before sending: the panel says "I sent it"."""
+    _job(
+        base,
+        "briefing_ready",
+        _briefing_files(),
+        [("briefing_ready", R)],
+        synthetic=1,
+        title="[SPEC] Grant Writer",
+        company="Northwind Analytics",
+    )
+
+
+def _writing_while_briefing_ready(base: Path) -> None:
+    """Phase B running while the row sits at briefing_ready: no button that moves the folder."""
+    _job(base, "briefing_ready", _briefing_files(), [("briefing_ready", R)])
+    _seed_task(base, "id-fp", "prep_phase_b", "running")
+
+
+def _rejected_with_the_old_label(base: Path) -> None:
+    _job(base, "rejected", _drafts_files(), [("briefing_ready", R), ("rejected", END)], reject_reason="Low Fit Score")
+
+
+def _not_selected_after_a_board_reattribution(base: Path) -> None:
+    _job(base, "not_selected", _drafts_files(), [("applied", A), ("not_selected", END)], reject_reason="Reattributed")
+
+
+def _discovered(base: Path) -> None:
+    _job(base, "discovered", None, [])
+
+
+def _enriched(base: Path) -> None:
+    _job(base, "enriched", None, [])
+
+
+def _seed_task(base: Path, job_id: str, kind: str, status: str) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, ?, ?)", (job_id, kind, status))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 VARIANTS: list[tuple[str, Callable[[Path], None], str]] = [
     ("found-only", _found, "New"),
     ("briefing-ready", _briefing_ready, "Briefing ready"),
@@ -191,6 +252,15 @@ VARIANTS: list[tuple[str, Callable[[Path], None], str]] = [
     ("withdrawn", _withdrawn, "Withdrew"),
     ("backup", _backup, "Backup"),
     ("later", _later, "Later"),
+    # The action panel's remaining states (#1401); the others are above or pinned in test_web_job_actions.py.
+    ("discovered-no-buttons", _discovered, "New"),
+    ("enriched-no-buttons", _enriched, "New"),
+    ("response-received", _response_received, "Applied"),
+    ("weak-match-scored", _weak_match, "New"),
+    ("outreach-briefing-ready", _outreach_briefing_ready, "Briefing ready"),
+    ("writing-at-briefing-ready", _writing_while_briefing_ready, "Briefing ready"),
+    ("rejected-with-the-old-label", _rejected_with_the_old_label, "You passed"),
+    ("not-selected-after-a-reattribution", _not_selected_after_a_board_reattribution, "They passed"),
 ]
 
 # Stage codes that must never reach the page: every code with an underscore, plus the one-word
@@ -226,6 +296,8 @@ def test_copy_is_plain_in_every_job_state(base: Path, name: str, build: Callable
     assert not re.search(r"\b8\b", text)
     assert "/materials/" not in text
     assert not re.search(r"\bmin\b", text)
+    # A renamed default's old label and the board's own "Reattributed" are never shown (#1401).
+    assert "Low Fit" not in html and "Reattributed" not in html
 
 
 def test_the_materials_page_still_shows_its_cost_breakdown(base: Path) -> None:
@@ -235,3 +307,51 @@ def test_the_materials_page_still_shows_its_cost_breakdown(base: Path) -> None:
     assert r.status_code == 200
     assert "LLM Cost Breakdown" in r.text
     assert "ui.css" not in r.text
+
+
+def test_the_hide_no_section_notice_is_the_approved_sentence_and_is_plain(base: Path) -> None:
+    _found(base)
+    html = client_for(base).get("/jobs/fp/?action_error=hide_no_section").text
+    assert "findajob couldn't save this to your profile. Add it in Setup instead." in visible_text(html)
+    assert_plain(html)
+
+
+def test_the_sent_kept_notice_is_the_approved_sentence_and_is_plain(base: Path) -> None:
+    _found(base)
+    assert job_actions.NOTICES["sent_kept"] == "You already sent these drafts, so findajob kept them."
+    html = client_for(base).get("/jobs/fp/?action_error=sent_kept").text
+    assert "You already sent these drafts, so findajob kept them." in visible_text(html)
+    assert_plain(html)
+    assert_plain(job_actions.NOTICES["sent_kept"])
+
+
+def test_a_stored_old_reason_label_shows_in_its_new_words(base: Path) -> None:
+    """ "Low Fit Score" is stored on old rows; the page reads it as "Not a good fit" everywhere."""
+    _rejected_with_the_old_label(base)
+    html = client_for(base).get("/jobs/fp/").text
+    text = visible_text(html)
+    assert "Low Fit" not in html
+    assert "Not a good fit" in text
+    assert_plain(html)
+
+
+def test_the_sent_toast_and_the_hidden_notice_are_plain(base: Path) -> None:
+    job_id = seed_job(base, stage="applied", synthetic=1, title="[SPEC] Grant Writer")
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at, changed_by) "
+            "VALUES (?, 'stage', 'briefing_ready', 'applied', datetime('now'), 'outreach_button')",
+            (job_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    client = client_for(base)
+    sent = client.get("/jobs/fp/?done=applied").text
+    assert "Marked as sent." in visible_text(sent)
+    assert_plain(sent)
+    for code, sentence in job_actions.DONE_NOTICES.items():
+        html = client.get(f"/jobs/fp/?done={code}").text
+        assert sentence in visible_text(html), code
+        assert_plain(html)

@@ -20,6 +20,7 @@ import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels
 from findajob.db import connect
 
 BOOKKEEPING_REASONS: frozenset[str] = frozenset({"already applied", "stale/closed", "company passed", "other"})
@@ -33,6 +34,11 @@ _counts_cache: dict[str, tuple[float, dict[str, int]]] = {}
 
 def order_reject_reasons(reasons: Sequence[str], counts: Mapping[str, int]) -> tuple[str, ...]:
     """Fit reasons by use count (desc, stable), then bookkeeping reasons."""
+    # Rows stored under a renamed default's old label count for the new one (#1401).
+    counts = dict(counts)
+    for old in legacy_reject_labels(reasons):
+        new = REJECT_REASON_ALIASES[old]
+        counts[new] = counts.get(new, 0) + counts.get(old, 0)
     fit = [r for r in reasons if r.lower() not in BOOKKEEPING_REASONS]
     bookkeeping = [r for r in reasons if r.lower() in BOOKKEEPING_REASONS]
     fit.sort(key=lambda r: -counts.get(r, 0))

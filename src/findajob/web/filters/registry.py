@@ -14,7 +14,7 @@ notes (maintainer-private). Hidden columns remain in the spec so the
 
 from __future__ import annotations
 
-from findajob.config_loader import load_reject_reasons
+from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, load_reject_reasons
 from findajob.web.filters.spec import ColumnSpec, Kind, validate_specs
 
 # Source / stage / remote_status / reject_reason vocabularies. Single source of
@@ -53,8 +53,17 @@ _REMOTE_VALUES = ("Remote", "Hybrid", "On-site", "Unknown")
 # without a container restart (#490). Same source as the board's
 # reject-reason dropdown — fixes the silent-filtering drift bug from
 # #301 §2.1.
+#
+# The old label of a renamed default (#1401) is never offered here. Stored rows
+# keep it, so `_reject_reason_legacy` tells url.py to map a stale URL pick to
+# the new label and query.py to match both labels.
 def _reject_reason_values() -> tuple[str, ...]:
     return load_reject_reasons()[0]
+
+
+def _reject_reason_legacy() -> dict[str, str]:
+    """Active old-label -> new-label aliases; empty when the file lists the old label."""
+    return {old: REJECT_REASON_ALIASES[old] for old in legacy_reject_labels(load_reject_reasons()[0])}
 
 
 # ─── Dashboard ────────────────────────────────────────────────────────────────
@@ -252,6 +261,7 @@ REJECTED_COLUMNS: tuple[ColumnSpec, ...] = (
         label="Reason",
         kind=Kind.ENUM,
         enum_values=_reject_reason_values,
+        enum_legacy=_reject_reason_legacy,
         db_expr="j.reject_reason",
     ),
     ColumnSpec(
@@ -307,6 +317,7 @@ NOT_SELECTED_COLUMNS: tuple[ColumnSpec, ...] = (
         label="Reason",
         kind=Kind.ENUM,
         enum_values=_reject_reason_values,
+        enum_legacy=_reject_reason_legacy,
         db_expr="j.reject_reason",
     ),
     ColumnSpec(

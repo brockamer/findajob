@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
+import io
 import json
 import re
 import sqlite3
+import tokenize
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -294,7 +297,6 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     monkeypatch.setattr(board_actions.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(actions.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
-    monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
     monkeypatch.setattr(actions, "BASE", str(tmp_path))
 
     db_path = tmp_path / "pipeline.db"
@@ -404,13 +406,16 @@ def test_route_undo_interview_after_un_not_selected_records_the_rejection(client
     assert _at(client, "id_w", "interview") == _first_row_at(client, "id_w", "interview")
 
 
-def test_route_regenerate_from_interview_keeps_the_interview(client):
+def test_route_regenerate_from_interview_is_refused_and_keeps_the_interview(client):
+    """Redo refuses a job at or after applied (#1401): its folder holds the materials actually
+    sent. The stage stays at interview and the interview outcome still counts."""
     _post(client, "/board/jobs/fp_w/interview")
     resp = client.post("/materials/fp_w/regenerate", follow_redirects=False)
     assert resp.status_code == 303, resp.text[:300]
+    assert resp.headers["location"] == "/materials/fp_w"
     c = sqlite3.connect(client._db_path)
     try:
-        assert c.execute("SELECT stage FROM jobs WHERE id='id_w'").fetchone()[0] == "prep_in_progress"
+        assert c.execute("SELECT stage FROM jobs WHERE id='id_w'").fetchone()[0] == "interview"
     finally:
         c.close()
     assert _outcomes(client) == [("id_w", "interview", False)]
@@ -468,20 +473,82 @@ def test_synthetic_job_outcomes_are_never_read(client):
 _REPO = Path(__file__).resolve().parent.parent
 
 
-def test_only_two_route_modules_call_handle_not_selected():
-    """Every employer rejection is an operator click. The outcome reader ignores
-    changed_by on that basis, so a new caller (an automatic one above all) must
-    be seen and judged here first."""
+def _callers_of(name: str) -> set[str]:
+    """Files under src/ and scripts/ whose code names ``name`` (its own ``def`` excluded).
+
+    Matches real name tokens, so comments and docstrings never count, while an
+    alias import (``from m import name as x``) or ``module.name`` still does.
+    A ``getattr`` by string is not caught."""
     callers = set()
     for root in ("src", "scripts"):
         for path in (_REPO / root).rglob("*.py"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if "handle_not_selected(" in line and not line.lstrip().startswith("def handle_not_selected("):
-                    callers.add(path.relative_to(_REPO).as_posix())
-    assert callers == {
-        "src/findajob/web/routes/board_actions.py",
+            toks = list(tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline))
+            for i, tok in enumerate(toks):
+                if tok.type == tokenize.NAME and tok.string == name:
+                    prev = toks[i - 1].string if i else ""
+                    if prev != "def":
+                        callers.add(path.relative_to(_REPO).as_posix())
+                        break
+    return callers
+
+
+def _functions_calling(path: Path, name: str) -> set[str]:
+    """Functions and methods in ``path`` that refer to ``name``, plus ``<module>`` for a module-level reference."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    out = set()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            out |= {f"{node.name}.{m}" for m in _names_referencing(node.body, name)}
+    out |= _names_referencing(tree.body, name)
+    if _module_level_references(tree.body, name):
+        out.add("<module>")
+    return out
+
+
+def _refers_to(sub: ast.AST, name: str) -> bool:
+    return (isinstance(sub, ast.Name) and sub.id == name) or (isinstance(sub, ast.Attribute) and sub.attr == name)
+
+
+def _names_referencing(body: list[ast.stmt], name: str) -> set[str]:
+    out = set()
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name != name:
+            if any(_refers_to(sub, name) for sub in ast.walk(node)):
+                out.add(node.name)
+    return out
+
+
+def _module_level_references(body: list[ast.stmt], name: str) -> bool:
+    return any(
+        _refers_to(sub, name)
+        for node in body
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))
+        for sub in ast.walk(node)
+    )
+
+
+def test_only_operator_routes_reach_handle_not_selected():
+    """Every employer rejection is an operator click. The outcome reader ignores
+    changed_by on that basis, so a new caller (an automatic one above all) must
+    be seen and judged here first.
+
+    Since #1401 the board routes reach ``handle_not_selected`` through one gate
+    function per action in ``findajob.actions``, so the guard follows the chain:
+    the primitive is called only by those gate functions and the rejections
+    review, and the gate functions only by route modules. The job page
+    (``routes/jobs.py``, #1401) is an operator route like the board: each of its
+    posts is one click on a button the operator pressed."""
+    assert _callers_of("handle_not_selected") == {
+        "src/findajob/actions.py",
         "src/findajob/web/routes/rejections_review.py",
     }
+    gates = _functions_calling(_REPO / "src/findajob/actions.py", "handle_not_selected")
+    assert gates == {"request_not_selected", "request_reattribute"}
+    for gate in sorted(gates):
+        assert _callers_of(gate) == {
+            "src/findajob/web/routes/board_actions.py",
+            "src/findajob/web/routes/jobs.py",
+        }, gate
 
 
 _NOT_SELECTED_JOBS_UPDATE = re.compile(r"UPDATE\s+jobs\b[^;]*not_selected", re.IGNORECASE | re.DOTALL)

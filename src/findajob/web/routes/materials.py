@@ -29,6 +29,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
+from findajob import actions
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
 from findajob.llm.openrouter import FreeModelsPaused
@@ -483,6 +484,7 @@ def materials_index(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     regen_error: str = "",
+    continue_prep_error: str = "",
 ) -> HTMLResponse:
     sections = [_index_section("Briefing ready", _fetch_briefing_ready_rows(db))]
     for name, where, order in _INDEX_QUERY_SECTIONS:
@@ -499,6 +501,7 @@ def materials_index(
             "rejected": rejected,
             "regen_error": "" if regen_error == _FREE_REFUSED and not regen_notice else regen_error,
             "free_mode_notice": regen_notice,
+            "continue_prep_error": continue_prep_error,
         },
     )
 
@@ -1136,34 +1139,26 @@ def regenerate_from_materials(
 ) -> RedirectResponse:
     """Trigger prep regeneration from the per-job materials page.
 
-    Mirrors the gating of ``board_actions.regenerate`` (404 / idempotent
-    prep_in_progress / queue cap) but redirects to ``/materials/`` rather than
-    returning the dashboard's HTMX row. Side effects route through the shared
-    ``_execute_regenerate`` helper so prep-launch state stays in one place.
+    Calls :func:`findajob.actions.request_regenerate`, the same gate function as
+    ``board_actions.regenerate``, and redirects to ``/materials/`` rather than
+    returning the dashboard's HTMX row. Gate order here: 404, idempotent on
+    ``prep_in_progress``, spend ceiling (``?regen_error=spend_ceiling``; this
+    route had no budget check before #1401), free mode, queue cap.
     """
-    from findajob.web.routes.board_actions import _execute_regenerate
-
-    job = db.execute(
-        "SELECT id, title, company, url, stage, prep_folder_path FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if job is None:
+    result = actions.request_regenerate(db, fingerprint, source_event="web_regen_dispatched_from_materials")
+    if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
-
-    if job["stage"] == "prep_in_progress":
+    # wrong_stage: the job is at or after applied, so its folder holds the sent
+    # materials and Redo refuses; sent_kept: it left those stages but its folder still
+    # holds them. Either way, show the job's own page as it is now.
+    if result.outcome in ("already", "lost_race", "wrong_stage", "sent_kept"):
         return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
-
-    # The free-mode gate runs before the claim, so a refusal changes nothing.
-    if launch_refusal("prep") is not None:
+    if result.outcome == "spend_ceiling":
+        return RedirectResponse(url="/materials/?regen_error=spend_ceiling", status_code=303)
+    if result.outcome == "free_refused":
         return RedirectResponse(url=f"/materials/?regen_error={_FREE_REFUSED}", status_code=303)
-
-    # Atomic claim + cap enforcement live inside _execute_regenerate (#957).
-    outcome = _execute_regenerate(db, job, source_event="web_regen_dispatched_from_materials")
-    if outcome == "queue_full":
+    if result.outcome == "queue_full":
         return RedirectResponse(url="/materials/?regen_error=queue_full", status_code=303)
-    if outcome == "invalid_stage":
-        return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
-
     return RedirectResponse(url="/materials/", status_code=303)
 
 
@@ -1236,75 +1231,40 @@ def continue_prep_from_materials(
     HTMX-shaped ``<tr>`` for in-place row swap. The materials page is
     server-rendered HTML, not HTMX-driven; a plain form POST to that
     endpoint would land the operator on a page whose body is a bare
-    ``<tr>``. This wrapper applies the same gates (404 / idempotent /
-    409 / 402 / 429) and dispatches the same Phase B subprocess via
-    the shared ``_launch_prep_subprocess``, then returns a 303 redirect
-    back to ``/materials/`` so the operator lands somewhere coherent.
+    ``<tr>``. This wrapper calls the same gate function
+    (:func:`findajob.actions.request_continue_prep`) and returns a 303
+    redirect back to ``/materials/`` so the operator lands somewhere
+    coherent. Gate order here: 404, idempotent on an advanced row, free
+    mode, resurface a kept briefing (#1222), 409 on any other stage than
+    ``briefing_ready``, spend ceiling, queue cap.
 
     Queue-full and spend-ceiling refusals redirect with a query-param
     error signal that ``materials_index`` can surface via a banner
     (mirrors ``regenerate_from_materials``'s ``?regen_error=queue_full``
     convention).
     """
-    from findajob.actions import resurface_briefing
-    from findajob.spend_ceiling import check_launch_gate
-    from findajob.web.routes.board_actions import _claim_prep_slot, _launch_prep_subprocess
-
-    job = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if job is None:
+    result = actions.request_continue_prep(
+        db,
+        fingerprint,
+        resurface_kept_briefing=True,
+        source_event="web_continue_prep_dispatched_from_materials",
+    )
+    if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
-
-    # Idempotent on already-advanced rows — operator double-click lands
-    # safely on /materials/{fp}/ which renders the in-flight state.
-    if job["stage"] in ("prep_in_progress", "materials_drafted"):
-        return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
-
-    # The free-mode gate runs before the #1222 resurface below, which writes a stage change,
-    # so a refused click changes nothing.
-    if launch_refusal("prep_phase_b") is not None:
-        return RedirectResponse(url=f"/materials/{fingerprint}?continue_prep_error={_FREE_REFUSED}", status_code=303)
-
-    # #1222: a scored row whose folder still holds a briefing goes back to
-    # briefing_ready first (its own audit row), then is claimed like any other.
-    stage = job["stage"]
-    if stage == "scored" and resurface_briefing(db, job["id"]):
-        stage = "briefing_ready"
-
-    if stage != "briefing_ready":
+    if result.outcome == "wrong_stage":
         raise HTTPException(
             status_code=409,
             detail="Continue-prep only valid for jobs at stage='briefing_ready'",
         )
-
-    refusal = check_launch_gate(db)
-    if refusal is not None:
+    if result.outcome == "free_refused":
+        return RedirectResponse(url=f"/materials/{fingerprint}?continue_prep_error={_FREE_REFUSED}", status_code=303)
+    if result.outcome == "spend_ceiling":
         # Surface via /materials/ banner. The exact param name + UI
         # follows the same convention as `?regen_error=queue_full`.
         return RedirectResponse(url="/materials/?continue_prep_error=spend_ceiling", status_code=303)
-
-    # Atomic claim from briefing_ready (#957) — cap enforced in the same statement,
-    # replacing the old _prep_in_flight read + separate UPDATE.
-    claim = _claim_prep_slot(db, job["id"], from_stages=("briefing_ready",), audit_old_value=stage)
-    if claim == "queue_full":
+    if result.outcome == "queue_full":
         return RedirectResponse(url="/materials/?continue_prep_error=queue_full", status_code=303)
-    if claim == "invalid_stage":
-        return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
-
-    # Stage change + its audit row were committed atomically inside the claim (#958).
-    from findajob.audit import log_event
-
-    log_event(
-        "web_continue_prep_dispatched_from_materials",
-        job_id=job["id"],
-        company=job["company"],
-        title=job["title"],
-    )
-
-    _launch_prep_subprocess(db, job, kind="prep_phase_b", extra_args=("--phase=b",))
-
+    # done, already (operator double-click lands safely on the in-flight state) or lost_race.
     return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
 
 
@@ -1315,34 +1275,23 @@ def reject_from_materials(
     reason: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
-    """Plain-form wrapper around ``handle_rejection`` for the briefing-gate UI.
+    """Plain-form wrapper around ``actions.request_reject`` for the briefing-gate UI.
 
     The dashboard-flow ``POST /board/jobs/{fp}/reject`` returns
     ``HTMLResponse("")`` (a blank body) — fine for HTMX swap-out, broken
     for a plain form. Mirrors the rationale in
     :func:`continue_prep_from_materials`: same business logic
-    (``handle_rejection`` + ``notify_waitlist_resurface``), 303 redirect
+    (``request_reject``: ``handle_rejection`` + ``notify_waitlist_resurface``), 303 redirect
     to ``/materials/`` so the row drops off the In-flight section.
 
     Idempotent on already-rejected rows — second submit is a no-op
     redirect.
     """
-    from findajob.actions import handle_rejection, notify_waitlist_resurface
-    from findajob.web.routes.board_actions import _refuse_while_prep_runs
-
-    job = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, relevance_score, prep_folder_path "
-        "FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if job is None:
+    result = actions.request_reject(db, fingerprint, reason)
+    if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
-    if job["stage"] == "rejected":
-        return RedirectResponse(url="/materials/", status_code=303)
-    _refuse_while_prep_runs(db, job, "Reject")
-
-    handle_rejection(db, job, (reason or "").strip() or "Other")
-    notify_waitlist_resurface(db, job["company"])
+    if result.outcome == "prep_running":
+        raise HTTPException(status_code=409, detail="Reject is not available while prep is running")
     return RedirectResponse(url="/materials/", status_code=303)
 
 

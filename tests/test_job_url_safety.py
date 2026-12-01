@@ -534,7 +534,7 @@ def test_prep_launcher_puts_options_before_the_terminator_and_fields_after(monke
             pass
 
     monkeypatch.setattr(ba.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(ba, "record_start", lambda *a, **k: 7)
+    monkeypatch.setattr("findajob.actions.record_start", lambda *a, **k: 7)  # the launcher now lives in actions (#1401)
     job = {"id": "j1", "company": "-Acme", "title": "--phase=b", "url": "https://example.com/j"}
     ba._launch_prep_subprocess(FakeDb(), job, kind="prep_phase_b", extra_args=("--phase=b",))
 

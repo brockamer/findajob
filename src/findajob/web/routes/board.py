@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.audit import log_event
 from findajob.config_loader import load_spend_ceiling
 from findajob.fetchers.adapters import registry as _adapter_registry
@@ -111,7 +112,7 @@ _STORAGE_TAB_SPECS: dict[str, tuple[ColumnSpec, ...]] = filter_registry.STORAGE_
 
 
 _DASHBOARD_DEFAULT_SORT = "relevance_score"
-_DASHBOARD_DEFAULT_SCORE_MIN = 7
+_DASHBOARD_DEFAULT_SCORE_MIN = DASHBOARD_SCORE_MIN  # one rule with ``actions.is_weak_match``
 
 # Stage gate + dedup-sibling exclusion. The score floor is no longer baked in —
 # it's applied as a ROUTE-LEVEL DEFAULT (see _dashboard_query) so that

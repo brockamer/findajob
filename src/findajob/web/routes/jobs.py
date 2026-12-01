@@ -13,22 +13,27 @@ cannot collide because ``{fingerprint}`` never matches a ``/``.
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import urlcheck
+from findajob import actions, config_loader, urlcheck
 from findajob.background_tasks import find_active_for_subject
+from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
-from findajob.web import job_documents, job_story
+from findajob.web import job_actions, job_documents, job_story
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
+from findajob.web.htmx_guard import require_htmx
 from findajob.web.return_to import job_page_url
 from findajob.web.routes.materials import (
     POST_APPLIED_STAGES,
@@ -40,8 +45,10 @@ from findajob.web.routes.materials import (
     _resolve_folder_with_speculative_fallback,
     get_db,
 )
+from findajob.web.title_drafting import draft_title_pattern
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
@@ -228,6 +235,16 @@ def job_page(
     synthetic = bool(row["synthetic"])
     dupe = bool(row["dupe_of"])
     drafting = stage == "prep_in_progress" and find_active_for_subject(db, row["id"], "prep_phase_b") is not None
+    set_aside = job_actions.set_aside_by_findajob(db, row["id"], stage, dupe)
+    # A stored reason that has since been renamed shows in its current words; the row is not rewritten.
+    try:
+        reasons = load_reject_reasons()[0]
+    except ConfigError:
+        # A broken reasons file must not take the page down. The built-in reasons keep Pass and
+        # Change reason working; the log line names no file content.
+        logger.warning("job_page_reject_reasons_unreadable: using the built-in reasons")
+        reasons = config_loader.DEFAULT_REJECT_REASONS
+    reject_reason = job_actions.display_reason(row["reject_reason"], reasons)
 
     history = job_story.load_stage_history(db, row["id"])
     milestones = job_story.reached_milestones(
@@ -244,7 +261,8 @@ def job_page(
         row["stage_updated"],
         synthetic=synthetic,
         dupe=dupe,
-        reject_reason=row["reject_reason"],
+        reject_reason=reject_reason,
+        set_aside=set_aside,
     )
     why = job_story.why_it_matched(row["strengths_alignment"], row["ai_notes"], synthetic=synthetic)
     # The posting from the database wins over the folder's JD file: the JD file
@@ -283,7 +301,7 @@ def job_page(
             next(s for s in steps if s.current).extra["listen"] = listen
 
     pill_label, pill_tone = job_story.status_pill(
-        stage, synthetic=synthetic, dupe=dupe, has_briefing=has_briefing, drafting=drafting
+        stage, synthetic=synthetic, dupe=dupe, has_briefing=has_briefing, drafting=drafting, set_aside=set_aside
     )
 
     learned = None
@@ -292,10 +310,33 @@ def job_page(
         if learned is not None and learned.count <= 0:
             learned = None
 
+    panel = job_actions.build_panel(
+        stage=stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        has_briefing=has_briefing,
+        interrupted=job_actions.interrupted_prep(db, row["id"], stage, has_briefing),
+        set_aside=set_aside,
+        prep_running=actions.prep_is_running(db, row["id"], stage),
+        reasons=reasons,
+        current_reason=row["reject_reason"] or "",
+        short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
+        weak_match=actions.is_weak_match(row["relevance_score"]),
+    )
+    query = request.query_params
+    action_notice = _action_notice(query.get("action_error", "")) or job_actions.done_notice(query.get("done", ""))
+    # "Marked as applied" shows only while the undo window is open, so a reload after it shows nothing.
+    toast_message = (
+        job_actions.applied_toast(synthetic)
+        if query.get("done") == "applied" and stage == "applied" and actions.undo_apply_open(db, row["id"])
+        else None
+    )
+    shown_title = job_story.display_title(row["title"], synthetic)
+
     notes = (row["user_notes"] or "").strip()
     context: dict[str, Any] = {
         "fp": fingerprint,
-        "title": job_story.display_title(row["title"], synthetic),
+        "title": shown_title,
         "where": job_story.where_line(row["company"], row["location"], row["remote_status"]),
         "status": (pill_label, pill_tone),
         "score": row["relevance_score"],
@@ -315,5 +356,328 @@ def job_page(
         "no_documents": folder is not None and not any(docs.values()),
         "other_files": docs.get("other", []),
         "day_of": _saved_day,
+        "panel": panel,
+        "action_notice": action_notice,
+        "toast_message": toast_message,
+        "hide_phrase": job_actions.hide_phrase(shown_title),
+        "hide_pattern": draft_title_pattern(shown_title),
+        "labels": job_actions,
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
+
+
+# ── actions (#1401) ────────────────────────────────────────────────────────────
+#
+# One plain form post per action. Each route calls exactly one ``actions.request_*``
+# function, adds no gate of its own, and answers 303 to the job page. The gates, and
+# the order they run in, live in ``findajob.actions``; a refusal comes back as
+# ``?action_error=<code>`` and only the fixed codes in ``job_actions.NOTICES`` (plus
+# the three free-mode codes) turn into text on the page. ``undo-applied`` is the one
+# HTMX route: the toast's Undo swaps into the toast, so it answers 200 with an
+# ``HX-Redirect`` instead of a redirect the toast would swallow.
+
+_ACTIONS_ANCHOR = "#actions"
+
+# Outcomes that map to a fixed error code whatever the action.
+_OUTCOME_CODES = {
+    "wrong_stage": "stale",
+    "sent_kept": "sent_kept",
+    "prep_running": "prep_running",
+    "queue_full": "queue_full",
+    "spend_ceiling": "spend_ceiling",
+    "undo_expired": "undo_expired",
+    "bad_target": "pick_job",
+}
+
+
+def _action_notice(code: str) -> str:
+    """The sentence for a fixed ``?action_error=`` code, or "" for anything else (never echoed).
+
+    A free-mode code carries the live sentence, and reads as nothing once the refusal has lifted.
+    """
+    if code in job_actions.FREE_KINDS:
+        return _free_mode_notice("free_mode_refused", job_actions.FREE_KINDS[code])
+    return job_actions.notice(code)
+
+
+def _back_url(fingerprint: str, *, done: str | None = None, error: str | None = None) -> str:
+    query = {k: v for k, v in (("done", done), ("action_error", error)) if v}
+    return f"{job_page_url(fingerprint)}{'?' + urlencode(query) if query else ''}{_ACTIONS_ANCHOR}"
+
+
+def _back(fingerprint: str, *, done: str | None = None, error: str | None = None) -> RedirectResponse:
+    """303 to the job page's actions block, with ``?done=`` or ``?action_error=`` when set."""
+    return RedirectResponse(_back_url(fingerprint, done=done, error=error), status_code=303)
+
+
+def _error_code(result: actions.ActionResult, free: str | None = None) -> str | None:
+    """The ``?action_error`` code for a refused result; ``None`` for ``done``, ``already`` and ``lost_race``.
+
+    ``free`` is the code a free-mode refusal gets for this action (``free_prep``, ``free_drafts``
+    or ``free_interview``). A missing job is a 404, except a reattribute target, which the page
+    answers in words (``missing_target``).
+    """
+    outcome = result.outcome
+    if outcome == "not_found":
+        if result.missing == "target":
+            return "missing_target"
+        raise HTTPException(status_code=404, detail="job not found")
+    if outcome == "free_refused":
+        if free is None:
+            raise RuntimeError("a free-mode refusal from an action with no free-mode code")
+        return free
+    return _OUTCOME_CODES.get(outcome)
+
+
+@router.post("/jobs/{fingerprint}/research")
+def research(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    result = actions.request_prep(db, fingerprint, source_event="job_page_prep_dispatched")
+    return _back(fingerprint, error=_error_code(result, "free_prep"))
+
+
+@router.post("/jobs/{fingerprint}/later")
+def later(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_waitlist(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/pass")
+def pass_job(
+    fingerprint: str,
+    reason: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_reject(db, fingerprint, reason)))
+
+
+@router.post("/jobs/{fingerprint}/write")
+def write_application(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    result = actions.request_continue_prep(
+        db, fingerprint, resurface_kept_briefing=True, source_event="job_page_continue_prep_dispatched"
+    )
+    return _back(fingerprint, error=_error_code(result, "free_drafts"))
+
+
+@router.post("/jobs/{fingerprint}/applied")
+def applied(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    result = actions.request_apply(db, fingerprint)
+    error = _error_code(result)
+    return _back(fingerprint, done="applied" if result.outcome == "done" else None, error=error)
+
+
+@router.post("/jobs/{fingerprint}/undo-applied", dependencies=[Depends(require_htmx)])
+def undo_applied(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
+    """The toast's Undo: 200 with an empty body and ``HX-Redirect``, never a 303 the toast would swallow."""
+    result = actions.request_un_apply(db, fingerprint)
+    return Response(status_code=200, headers={"HX-Redirect": _back_url(fingerprint, error=_error_code(result))})
+
+
+@router.post("/jobs/{fingerprint}/redo-drafts")
+def redo_drafts(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    result = actions.request_regenerate(db, fingerprint, source_event="job_page_regen_dispatched")
+    return _back(fingerprint, error=_error_code(result, "free_prep"))
+
+
+@router.post("/jobs/{fingerprint}/interview")
+def interview(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    result = actions.request_interview(db, fingerprint)
+    error = _error_code(result)
+    if error is None and result.launch_note == "free_refused":
+        error = "free_interview"  # "already_running" needs no notice: the page says it is writing the notes
+    return _back(fingerprint, error=error)
+
+
+@router.post("/jobs/{fingerprint}/offer")
+def offer(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_offer(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/they-passed")
+def they_passed(
+    fingerprint: str,
+    reason: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_not_selected(db, fingerprint, reason)))
+
+
+@router.post("/jobs/{fingerprint}/withdrew")
+def withdrew(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_withdraw(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/withdrew-backup")
+def withdrew_backup(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_withdraw_as_fallback(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/undo-interview")
+def undo_interview(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_un_interview(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/bring-back")
+def bring_back(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_reactivate(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/bring-back-research")
+def bring_back_research(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    result = actions.request_reactivate_and_prep(
+        db, fingerprint, source_event="job_page_reactivate_and_prep_dispatched"
+    )
+    return _back(fingerprint, error=_error_code(result, "free_prep"))
+
+
+@router.post("/jobs/{fingerprint}/back-in-play")
+def back_in_play(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_promote_from_fallback(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/undo-pass")
+def undo_pass(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_un_reject(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/pass-reason")
+def pass_reason(
+    fingerprint: str,
+    reason: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_change_reject_reason(db, fingerprint, reason)))
+
+
+@router.post("/jobs/{fingerprint}/undo-they-passed")
+def undo_they_passed(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_un_not_selected(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/they-passed-reason")
+def they_passed_reason(
+    fingerprint: str,
+    reason: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    result = actions.request_change_not_selected_reason(db, fingerprint, reason)
+    return _back(fingerprint, error=_error_code(result))
+
+
+@router.post("/jobs/{fingerprint}/different-job")
+def different_job(
+    fingerprint: str,
+    target_fingerprint: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Move this company rejection to another job, with the reason it already has.
+
+    The reason is read from the stored row here, never from the form: the page's sheet has no
+    reason field, and a posted one is ignored. A job with no reason (or the board's own
+    "Reattributed") goes over as "Company passed".
+    """
+    row = db.execute("SELECT reject_reason FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    stored = ((row["reject_reason"] if row else "") or "").strip()
+    carried = "" if stored == job_actions.REATTRIBUTED_REASON else stored
+    result = actions.request_reattribute(db, fingerprint, target_fingerprint, carried or job_actions.FALLBACK_REASON)
+    return _back(fingerprint, error=_error_code(result))
+
+
+@router.get("/jobs/{fingerprint}/other-jobs", response_class=HTMLResponse)
+def other_jobs(
+    fingerprint: str,
+    request: Request,
+    q: str = Query(default=""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> HTMLResponse:
+    """The "different job" sheet's search: up to 10 jobs this rejection could belong to."""
+    found = actions.reattribute_candidates(db, q, fingerprint)
+    # The shared search selects no ``synthetic`` or ``dupe_of``; an outreach row reads plainly only with them.
+    extra: dict[str, sqlite3.Row] = {}
+    if found:
+        marks = ", ".join("?" for _ in found)
+        extra = {
+            r["fingerprint"]: r
+            for r in db.execute(
+                f"SELECT fingerprint, synthetic, dupe_of FROM jobs WHERE fingerprint IN ({marks})",
+                [r["fingerprint"] for r in found],
+            ).fetchall()
+        }
+    rows = []
+    for r in found:
+        more = extra.get(r["fingerprint"])
+        synthetic = bool(more["synthetic"]) if more else False
+        dupe = bool(more["dupe_of"]) if more else False
+        rows.append(
+            {
+                "fingerprint": r["fingerprint"],
+                "title": job_story.display_title(r["title"], synthetic),
+                "company": r["company"] or "",
+                "status": job_story.status_pill(r["stage"] or "", synthetic=synthetic, dupe=dupe)[0],
+            }
+        )
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="jobs/_other_jobs.html", context={"rows": rows, "query": q.strip()}
+    )
+
+
+@router.post("/jobs/{fingerprint}/undo-withdrew")
+def undo_withdrew(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_un_withdraw(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/keep-as-backup")
+def keep_as_backup(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_mark_as_fallback(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/keep")
+def keep(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+    return _back(fingerprint, error=_error_code(actions.request_promote(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/hide-like-this")
+def hide_like_this(
+    fingerprint: str,
+    choice: str = Form(""),
+    pattern: str = Form(""),
+    sentence: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """ "Hide jobs like this…": the per-job exclusion path of #653, as a plain form post.
+
+    ``choice=title`` adds the (possibly edited) title pattern to ``prefilter_rules.yaml``;
+    ``choice=describe`` adds the sentence to the profile's excluded categories. Both call the
+    ``config_loader`` functions ``exclusion_rule.exclude_apply`` calls. The rule is the user's own
+    and affects only jobs found from now on. The route checks an empty value and compiles the
+    pattern first, so ``ConfigError`` text never reaches the page: a failure is a fixed code.
+    """
+    if db.execute("SELECT 1 FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone() is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if choice not in ("title", "describe"):
+        return _back(fingerprint, error="hide_failed")
+    # The sentence is one line of prose: runs of whitespace and line breaks become one space, so a
+    # line break inside it cannot start a new line in profile.md. (A sentence that itself begins
+    # with "## " is written as typed, as on the board.) A pattern keeps its inner text; the writer
+    # refuses a line break in it.
+    value = pattern.strip() if choice == "title" else " ".join(sentence.split())
+    if not value:
+        return _back(fingerprint, error="hide_empty")
+    if choice == "title":
+        try:
+            re.compile(value)
+        except re.error:
+            return _back(fingerprint, error="hide_pattern")
+    try:
+        if choice == "title":
+            # The rule is already there: the user's goal is met, so it is not an error.
+            if not config_loader.prefilter_title_pattern_present(value):
+                config_loader.add_prefilter_title_pattern(value)
+        elif not config_loader.profile_excluded_category_present(value):
+            config_loader.append_profile_excluded_category(value)
+    except PatternError:
+        return _back(fingerprint, error="hide_pattern")
+    except ProfileSectionMissing:
+        return _back(fingerprint, error="hide_no_section")
+    except (ConfigError, OSError) as exc:
+        logger.warning("job_page_hide_failed: %s", type(exc).__name__)  # never the message: it can quote a file
+        return _back(fingerprint, error="hide_failed")
+    return _back(fingerprint, done="hidden")

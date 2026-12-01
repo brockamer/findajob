@@ -113,7 +113,6 @@ def test_move_folder_to_applied_snapshots_md_files(db, tmp_path, monkeypatch):
     """End-to-end: moving a prep folder to _applied snapshots its *.md files."""
     # Lay out a realistic prep folder under a fake BASE/companies/.
     fake_base = tmp_path
-    monkeypatch.setattr("findajob.web.routes.board_actions.BASE", str(fake_base))
     monkeypatch.setattr("findajob.actions.BASE", str(fake_base))
 
     src_folder = fake_base / "companies" / "Acme_Eng_2026-05-13_120000"
@@ -132,7 +131,9 @@ def test_move_folder_to_applied_snapshots_md_files(db, tmp_path, monkeypatch):
     from findajob.web.routes.board_actions import _move_folder_to_applied
 
     # Stub out log_event since it touches a file path that doesn't matter here.
-    monkeypatch.setattr("findajob.web.routes.board_actions.log_event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "findajob.actions.log_event", lambda *a, **k: None
+    )  # _move_folder_to_applied now lives in actions (#1401)
 
     job = db.execute("SELECT id, company FROM jobs WHERE id='j1'").fetchone()
     moved = _move_folder_to_applied(db, job)

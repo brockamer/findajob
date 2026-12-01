@@ -189,7 +189,7 @@ def record_start_if_idle(
     ``INSERT``, and the loser re-evaluates ``NOT EXISTS`` against the winner's
     committed row. A separate :func:`find_active_for_subject` read followed by
     :func:`record_start` leaves a window between the two. Same shape as
-    ``board_actions._claim_prep_slot``.
+    ``findajob.actions.claim_prep_slot``.
     """
     cur = conn.execute(
         "INSERT INTO background_tasks (job_id, kind) "

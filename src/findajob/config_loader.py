@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import yaml
@@ -44,11 +44,35 @@ _DEFAULT_REJECT_REASONS: tuple[str, ...] = (
     "Company Not a Fit",
     "Stale/Closed",
     "Already Applied",
-    "Low Fit Score",
+    "Not a good fit",
     "Company passed",
     "Other",
 )
-_DEFAULT_TITLE_SIGNAL_REASONS: frozenset[str] = frozenset({"Skills Mismatch", "Low Fit Score"})
+# The public name: the job page falls back to these when the reasons file is unreadable.
+DEFAULT_REJECT_REASONS: tuple[str, ...] = _DEFAULT_REJECT_REASONS
+# "Low Fit Score" is the old name of "Not a good fit" (#1401). Stored rows still
+# carry it, and a saved reject_reasons.yaml never lists it, so it is in the set
+# here as well as being added by `REJECT_REASON_ALIASES` when a file is read.
+_DEFAULT_TITLE_SIGNAL_REASONS: frozenset[str] = frozenset({"Skills Mismatch", "Not a good fit", "Low Fit Score"})
+
+# Old reject-reason label -> the label that replaced it (#1401). Rows already in
+# the database keep the old label; it is never rewritten. When the new label is
+# listed and the old one is not, the old label gets the new label's title-signal
+# flag and scorer scope when the files are read, so it keeps teaching the same
+# thing. A file that lists the old label itself is read exactly as written.
+REJECT_REASON_ALIASES: dict[str, str] = {"Low Fit Score": "Not a good fit"}
+
+
+def legacy_reject_labels(reasons: Iterable[str]) -> tuple[str, ...]:
+    """The old labels that stand in for a listed, renamed reason (#1401).
+
+    An alias key qualifies when its target label is in `reasons` and the key is
+    not itself listed. These are values stored rows can still carry, so a filter
+    must accept them; they are never added to `reasons`, which feeds the chips.
+    """
+    listed = set(reasons)
+    return tuple(old for old, new in REJECT_REASON_ALIASES.items() if new in listed and old not in listed)
+
 
 # Field-agnostic default for the outreach contact-ranking domain boost: empty.
 # Domain vocabulary is operator/field-specific, so it lives ONLY in gitignored
@@ -125,17 +149,21 @@ class ConfigError(Exception):
     """Raised when a config file is malformed (bad YAML, bad regex, wrong shape)."""
 
 
-def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
-    """(reject_re, suppressor_re). suppressor_re is None if no suppressors configured."""
-    global _hard_reject_cache
-    if _hard_reject_cache is not None:
-        return _hard_reject_cache
+class PatternError(ConfigError):
+    """A title pattern the prefilter cannot use: it does not compile, breaks the joined rule, or is empty-matching."""
 
-    data = _safe_load_yaml(_RULES_PATH, "prefilter_rules.yaml")
-    if data is None:
-        _hard_reject_cache = (_NEVER_MATCH, None)
-        return _hard_reject_cache
 
+class ProfileSectionMissing(ConfigError):
+    """profile.md is missing, or has no ``## Excluded Categories`` section. Nothing is created."""
+
+
+def _build_hard_reject_rules(data: dict) -> tuple[re.Pattern[str], re.Pattern[str] | None]:
+    """Validate a parsed ``prefilter_rules.yaml`` mapping and compile it: (reject_re, suppressor_re).
+
+    The one place the loader's rules live. :func:`load_hard_reject_rules` calls it on the file, and
+    :func:`add_prefilter_title_pattern` calls it on the text it is about to write, so the writer
+    can never leave a file this function refuses.
+    """
     hard_rejects = data.get("hard_rejects", {})
     if not isinstance(hard_rejects, dict):
         raise ConfigError(
@@ -169,6 +197,21 @@ def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
     if suppressors:
         suppressor_re = _compile_patterns(suppressors, _RULES_PATH, "context_suppressors")
 
+    return reject_re, suppressor_re
+
+
+def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
+    """(reject_re, suppressor_re). suppressor_re is None if no suppressors configured."""
+    global _hard_reject_cache
+    if _hard_reject_cache is not None:
+        return _hard_reject_cache
+
+    data = _safe_load_yaml(_RULES_PATH, "prefilter_rules.yaml")
+    if data is None:
+        _hard_reject_cache = (_NEVER_MATCH, None)
+        return _hard_reject_cache
+
+    reject_re, suppressor_re = _build_hard_reject_rules(data)
     _hard_reject_cache = (reject_re, suppressor_re)
     return _hard_reject_cache
 
@@ -463,7 +506,12 @@ def load_reject_reasons() -> tuple[tuple[str, ...], frozenset[str]]:
         if not isinstance(t, str):
             raise ConfigError(f"reject_reasons.yaml: title_signal_reasons entry is not a string: {t!r}")
 
-    return (tuple(raw_reasons), frozenset(raw_title))
+    reasons = tuple(raw_reasons)
+    title_signal = set(raw_title)
+    for old in legacy_reject_labels(reasons):
+        if REJECT_REASON_ALIASES[old] in title_signal:
+            title_signal.add(old)
+    return (reasons, frozenset(title_signal))
 
 
 # #1337: what a reject reason teaches the scorer. "role" = the posting's role is
@@ -473,7 +521,8 @@ SCORER_SCOPES: tuple[str, ...] = ("role", "company", "none")
 _DEFAULT_SCORER_SCOPE: dict[str, str] = {
     "Not relevant": "role",
     "Skills Mismatch": "role",
-    "Low Fit Score": "role",
+    "Not a good fit": "role",
+    "Low Fit Score": "role",  # alias of "Not a good fit" (REJECT_REASON_ALIASES)
     "Company Not a Fit": "company",
     "Geography": "none",
     "Compensation": "none",
@@ -518,7 +567,10 @@ def load_scorer_scopes() -> dict[str, str]:
     """
     reasons, _ = load_reject_reasons()
     explicit = _explicit_scorer_scope()
-    return {r: explicit.get(r, _DEFAULT_SCORER_SCOPE.get(r, "none")) for r in reasons}
+    scopes = {r: explicit.get(r, _DEFAULT_SCORER_SCOPE.get(r, "none")) for r in reasons}
+    for old in legacy_reject_labels(reasons):
+        scopes[old] = scopes[REJECT_REASON_ALIASES[old]]
+    return scopes
 
 
 def unscoped_reject_reasons() -> tuple[str, ...]:
@@ -723,7 +775,10 @@ def save_reject_reasons(
     if len(set(cleaned_reasons)) != len(cleaned_reasons):
         raise ConfigError("reject_reasons: duplicate entries in 'reasons'")
 
-    cleaned_title = frozenset(t.strip() for t in title_signal_reasons if t.strip())
+    # A loaded set can hold an alias key the file does not list (#1401); drop it
+    # so a load-then-save round trip works. Any other unknown label still raises.
+    alias_keys = set(REJECT_REASON_ALIASES) - set(cleaned_reasons)
+    cleaned_title = frozenset(t.strip() for t in title_signal_reasons if t.strip() and t.strip() not in alias_keys)
     extra = cleaned_title - set(cleaned_reasons)
     if extra:
         raise ConfigError(f"reject_reasons: title_signal entries not in reasons: {sorted(extra)}")
@@ -844,6 +899,46 @@ def save_excluded_employers(exact: tuple[str, ...], regex: tuple[str, ...]) -> N
         raise
 
 
+# Strings a pattern is tried on to see whether it can match an empty span. A pattern with an
+# empty match would hide every title, so it is refused. A word boundary, optional spaces and a
+# word boundary has no match in "" but an empty one at the start of "ab", which is why more than
+# "" is tried.
+_EMPTY_MATCH_PROBES = ("", "a", " ", "a b", "ab cd")
+
+
+def _matches_empty_span(pattern: str) -> bool:
+    compiled = re.compile(pattern, re.IGNORECASE)
+    return any(m.start() == m.end() for probe in _EMPTY_MATCH_PROBES for m in compiled.finditer(probe))
+
+
+def _read_rules_mapping() -> dict:
+    """The parsed ``prefilter_rules.yaml`` as a mapping (``{}`` when the file is missing).
+
+    Raises ConfigError on a YAML error or a top level that is not a mapping. Shared by
+    :func:`add_prefilter_title_pattern` and :func:`prefilter_title_pattern_present`.
+    """
+    if not _RULES_PATH.exists():
+        return {}
+    try:
+        data = yaml.safe_load(_RULES_PATH.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"prefilter_rules.yaml: YAML parse error: {e}") from e
+    if not isinstance(data, dict):
+        raise ConfigError(f"prefilter_rules.yaml: top-level must be a mapping, got {type(data).__name__}")
+    return data
+
+
+def prefilter_title_pattern_present(pattern: str, category: str = "operator_added") -> bool:
+    """True when ``pattern`` (stripped) is already in ``hard_rejects[category]``: the writer's own duplicate check.
+
+    Read-only. A missing file, category or a malformed category reads as "not present";
+    a YAML error raises ConfigError, as the writer does.
+    """
+    hard_rejects = _read_rules_mapping().get("hard_rejects") or {}
+    cat_list = hard_rejects.get(category) if isinstance(hard_rejects, dict) else None
+    return isinstance(cat_list, list) and pattern.strip() in cat_list
+
+
 def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") -> None:
     """Append a single title regex to `hard_rejects[category]` in prefilter_rules.yaml (#653).
 
@@ -852,9 +947,17 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     round-trip through `save_excluded_employers`-style replace would be churn.
 
     Validation:
-      - pattern: non-empty after strip
+      - pattern: non-empty after strip, one line, printable characters only
       - pattern compiles via re.compile
+      - pattern does not match an empty span (it would hide every title)
+      - the existing hard-reject patterns plus the new one still compile as the
+        single alternation the prefilter builds (`_compile_patterns`)
       - pattern not already present in the target category (case-sensitive — regex)
+
+    The exact text to be written is parsed back and run through the loader's own validation
+    (`_build_hard_reject_rules`) before the write; it must read back as the intended rules.
+
+    A pattern the prefilter could not use raises `PatternError` (a `ConfigError`).
 
     Preserves other categories and context_suppressors. Creates the file (and
     the category) if absent. Atomic write — on os.replace failure the original
@@ -870,20 +973,21 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     cleaned = pattern.strip()
     if not cleaned:
         raise ConfigError("prefilter_rules: pattern must be non-empty")
+    # One rule is one line of printable text. A line break would store a second line as part of
+    # the same rule; a control character (tab included) or a document marker line would break
+    # the YAML the loader reads.
+    if any(ch in cleaned for ch in "\r\n\x0b\x0c\x85\u2028\u2029"):
+        raise PatternError("prefilter_rules: a pattern must be one line")
+    if not all(ch.isprintable() for ch in cleaned):
+        raise PatternError("prefilter_rules: a pattern may hold only printable characters")
     try:
         re.compile(cleaned)
     except re.error as e:
-        raise ConfigError(f"prefilter_rules: invalid regex {cleaned!r} — {e}") from e
+        raise PatternError(f"prefilter_rules: invalid regex {cleaned!r} — {e}") from e
+    if _matches_empty_span(cleaned):
+        raise PatternError(f"prefilter_rules: pattern {cleaned!r} matches an empty span")
 
-    if _RULES_PATH.exists():
-        try:
-            data = yaml.safe_load(_RULES_PATH.read_text()) or {}
-        except yaml.YAMLError as e:
-            raise ConfigError(f"prefilter_rules.yaml: YAML parse error: {e}") from e
-        if not isinstance(data, dict):
-            raise ConfigError(f"prefilter_rules.yaml: top-level must be a mapping, got {type(data).__name__}")
-    else:
-        data = {}
+    data = _read_rules_mapping()
 
     hard_rejects = data.get("hard_rejects") or {}
     if not isinstance(hard_rejects, dict):
@@ -898,6 +1002,13 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     new_cat_list = list(cat_list) + [cleaned]
     new_hard_rejects = {**hard_rejects, category: new_cat_list}
 
+    # The prefilter joins every category into one alternation: the new rule must survive that.
+    joined = [p for patterns in new_hard_rejects.values() if isinstance(patterns, list) for p in patterns]
+    try:
+        _compile_patterns([p for p in joined if isinstance(p, str)], _RULES_PATH, "hard_rejects")
+    except (ConfigError, re.error) as e:
+        raise PatternError(f"prefilter_rules: {cleaned!r} cannot join the hard-reject rules") from e
+
     context_suppressors = data.get("context_suppressors") or []
     if not isinstance(context_suppressors, list):
         raise ConfigError(
@@ -908,6 +1019,9 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     if new_hard_rejects:
         lines.append("hard_rejects:")
         for cat_name, patterns in new_hard_rejects.items():
+            if not patterns:
+                lines.append(f"  {cat_name}: []")
+                continue
             lines.append(f"  {cat_name}:")
             for p in patterns:
                 lines.append(f"    - {_yaml_scalar(p)}")
@@ -916,6 +1030,22 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
         for p in context_suppressors:
             lines.append(f"  - {_yaml_scalar(p)}")
     body = "\n".join(lines) + "\n"
+
+    # Read the text back the way the loader will, before anything reaches the disk. The same
+    # validation and compile the loader applies must accept it, and it must hold exactly the
+    # rules intended: nothing dropped, merged, split or changed. This covers the entries the file
+    # already held, which are written out again here.
+    try:
+        reparsed = yaml.safe_load(body)
+        if not isinstance(reparsed, dict):
+            raise ConfigError("top level is not a mapping")
+        _build_hard_reject_rules(reparsed)
+    except (yaml.YAMLError, ConfigError, re.error) as e:
+        raise PatternError(f"prefilter_rules: the rules file would not load with {cleaned!r} added") from e
+    if reparsed.get("hard_rejects") != new_hard_rejects or (reparsed.get("context_suppressors") or []) != list(
+        context_suppressors
+    ):
+        raise PatternError(f"prefilter_rules: the rules file would not read back as written with {cleaned!r} added")
 
     _RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
@@ -1015,6 +1145,40 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
         raise
 
 
+def _excluded_section_bounds(lines: list[str]) -> tuple[int, int] | None:
+    """(heading index, index of the next ``## `` heading or len) of ``## Excluded Categories``, else None."""
+    start: int | None = None
+    for i, line in enumerate(lines):
+        if line.rstrip() == "## Excluded Categories":
+            start = i
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        if lines[i].startswith("## "):
+            end = i
+            break
+    return start, end
+
+
+def profile_excluded_category_present(entry: str) -> bool:
+    """True when ``entry`` (stripped) is already in the ``## Excluded Categories`` section.
+
+    This is the writer's own duplicate check.
+
+    Read-only: a substring match on the section's text. No profile, or no section, reads as
+    "not present" (the writer then refuses with :class:`ProfileSectionMissing`).
+    """
+    if not _PROFILE_PATH.exists():
+        return False
+    lines = _PROFILE_PATH.read_text().split("\n")
+    bounds = _excluded_section_bounds(lines)
+    if bounds is None:
+        return False
+    return " ".join(entry.split()) in "\n".join(lines[bounds[0] + 1 : bounds[1]])
+
+
 def append_profile_excluded_category(entry: str) -> None:
     """Append a prose entry to the ## Excluded Categories section of profile.md (#653).
 
@@ -1024,36 +1188,31 @@ def append_profile_excluded_category(entry: str) -> None:
     existing content. Atomic write.
 
     Validation:
-      - entry: non-empty after strip
-      - profile.md exists (operator has completed onboarding)
-      - ## Excluded Categories section is present in profile.md
+      - entry: non-empty after strip; runs of whitespace and line breaks collapse to one space
+      - profile.md exists (operator has completed onboarding), else `ProfileSectionMissing`
+      - ## Excluded Categories section is present in profile.md, else `ProfileSectionMissing`
       - entry text not already present in the section (substring match)
+
+    Neither the file nor the section is ever created here.
     """
     import os
     import tempfile
 
-    cleaned = entry.strip()
+    # One entry is one line: a line break inside it could start a "## " heading and split the
+    # section. An entry that itself begins with "## " is written as typed.
+    cleaned = " ".join(entry.split())
     if not cleaned:
         raise ConfigError("profile excluded_categories: entry must be non-empty")
     if not _PROFILE_PATH.exists():
-        raise ConfigError(f"profile.md not found at {_PROFILE_PATH}")
+        raise ProfileSectionMissing(f"profile.md not found at {_PROFILE_PATH}")
 
     text = _PROFILE_PATH.read_text()
     lines = text.split("\n")
 
-    start: int | None = None
-    for i, line in enumerate(lines):
-        if line.rstrip() == "## Excluded Categories":
-            start = i
-            break
-    if start is None:
-        raise ConfigError("profile.md: '## Excluded Categories' section not found")
-
-    end = len(lines)
-    for i in range(start + 1, len(lines)):
-        if lines[i].startswith("## "):
-            end = i
-            break
+    bounds = _excluded_section_bounds(lines)
+    if bounds is None:
+        raise ProfileSectionMissing("profile.md: '## Excluded Categories' section not found")
+    start, end = bounds
 
     section_body = "\n".join(lines[start + 1 : end])
     if cleaned in section_body:

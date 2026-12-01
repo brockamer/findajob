@@ -896,6 +896,58 @@ button.chip:hover {
 .pack-action {
   padding: 0 0 8px;
 }
+
+/* Job page: the action panel, reason chips and sheets (#1401) */
+.job-actions {
+  margin: 16px 0;
+}
+.job-actions h2 {
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+.job-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.job-actions .menu-list {
+  left: 0;
+  right: auto;
+}
+.menu-list.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sheet-body textarea,
+.sheet-body input[type="search"] {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.sheet-body details {
+  margin: 8px 0;
+}
+.sheet-body details textarea {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.sheet-body ul {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
 .doc-actions audio {
   max-width: 100%;
 }

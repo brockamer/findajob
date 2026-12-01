@@ -85,7 +85,6 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "pipeline.jsonl"))
     monkeypatch.setattr(actions, "BASE", str(tmp_path))
-    monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
     monkeypatch.setattr(watchdog, "BASE", str(tmp_path))
     monkeypatch.delenv(watchdog.BRIEFING_READY_WINDOW_ENV, raising=False)
 

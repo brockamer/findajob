@@ -63,7 +63,11 @@ def parse_filter_params(specs: Sequence[ColumnSpec], params: Mapping[str, str]) 
             if raw is None or raw == "":
                 continue
             allowed = set(spec.resolved_enum_values)
-            picks = tuple(p for p in (s.strip() for s in raw.split(",")) if p and p in allowed)
+            legacy = spec.resolved_enum_legacy
+            # An old stored label maps to the label that replaced it (#1401), so
+            # the pick, the chip strip and the saved view all say the new label.
+            mapped = (legacy.get(p, p) for p in (s.strip() for s in raw.split(",")) if p)
+            picks = tuple(dict.fromkeys(p for p in mapped if p in allowed))
             if picks:
                 enum[name] = picks
         elif spec.kind is Kind.DATE:

@@ -584,7 +584,7 @@ class TestScorerScope:
 
     def test_shipped_default_table(self):
         d = config_loader._DEFAULT_SCORER_SCOPE
-        for label in ("Not relevant", "Skills Mismatch", "Low Fit Score"):
+        for label in ("Not relevant", "Skills Mismatch", "Not a good fit", "Low Fit Score"):
             assert d[label] == "role"
         assert d["Company Not a Fit"] == "company"
         for label in ("Geography", "Compensation", "Company passed", "Stale/Closed", "Already Applied", "Other"):
@@ -593,7 +593,7 @@ class TestScorerScope:
     def test_missing_file_returns_defaults(self, monkeypatch, tmp_path):
         self._point(monkeypatch, tmp_path)
         scopes = config_loader.load_scorer_scopes()
-        assert set(scopes) == set(config_loader._DEFAULT_REJECT_REASONS)
+        assert set(scopes) == set(config_loader._DEFAULT_REJECT_REASONS) | {"Low Fit Score"}
         assert scopes["Skills Mismatch"] == "role"
         assert scopes["Company Not a Fit"] == "company"
         assert scopes["Geography"] == "none"
@@ -809,6 +809,263 @@ class TestAddPrefilterTitlePattern:
         with pytest.raises(OSError):
             config_loader.add_prefilter_title_pattern(r"\bnew\b")
         assert "original" in f.read_text()
+
+
+class TestAddPrefilterTitlePatternLiveCompile:
+    """The new pattern must join the live alternation: every hard-reject pattern is wrapped in
+    ``(?:...)`` and compiled once with IGNORECASE, so a pattern that only fails there (an inline
+    global flag, a named group used twice) would break the whole prefilter at triage."""
+
+    RULES = "hard_rejects:\n  operator_added:\n    - '\\bfoo\\b'\n  spam:\n    - '\\bbar\\b'\n"
+
+    def _point(self, monkeypatch, tmp_path, text=None):
+        f = tmp_path / "prefilter_rules.yaml"
+        f.write_text(self.RULES if text is None else text)
+        monkeypatch.setattr(config_loader, "_RULES_PATH", f)
+        config_loader._reset_cache()
+        return f
+
+    def test_an_inline_global_flag_is_refused(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        before = f.read_text()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("(?i)dock")
+        assert f.read_text() == before
+
+    def test_a_named_group_the_file_already_uses_is_refused(self, monkeypatch, tmp_path):
+        # Alone, "(?P<x>a)" compiles and joins; it breaks the joined rule only when another
+        # rule in the file already names a group "x".
+        f = self._point(monkeypatch, tmp_path, "hard_rejects:\n  spam:\n    - '(?P<x>b)'\n")
+        before = f.read_text()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("(?P<x>a)")
+        assert f.read_text() == before
+
+    def test_the_prefilter_still_compiles_and_scores_after_a_refusal(self, monkeypatch, tmp_path):
+        from findajob import scorer_prefilter
+
+        f = self._point(monkeypatch, tmp_path)
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("(?i)dock")
+        config_loader._reset_cache()
+        reject_re, _ = config_loader.load_hard_reject_rules()
+        assert reject_re.search("A Foo Role")
+        result, _reason = scorer_prefilter.prefilter_score("Foo Coordinator", "Acme", True)
+        assert result is not None and result["relevance_score"] == 1
+        assert "dock" not in f.read_text()
+
+    def test_a_normal_pattern_is_still_accepted(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        config_loader.add_prefilter_title_pattern(r"\bdock\s+supervisor\b")
+        assert r"dock\s+supervisor" in f.read_text()
+        config_loader._reset_cache()
+        assert config_loader.load_hard_reject_rules()[0].search("Dock Supervisor")
+
+    @pytest.mark.parametrize("pattern", ["a|", "x*", r"\b\s*\b"])
+    def test_a_pattern_that_matches_nothing_in_particular_is_refused(self, monkeypatch, tmp_path, pattern):
+        f = self._point(monkeypatch, tmp_path)
+        before = f.read_text()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern(pattern)
+        assert f.read_text() == before
+
+    def test_an_uncompilable_pattern_is_the_same_kind_of_refusal(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("[unclosed")
+
+    def test_an_empty_pattern_is_not_a_pattern_error(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        with pytest.raises(ConfigError) as exc:
+            config_loader.add_prefilter_title_pattern("  ")
+        assert not isinstance(exc.value, config_loader.PatternError)
+
+
+class TestAddPrefilterTitlePatternWritesALoadableFile:
+    """The writer reads its own text back through the loader's validation before it writes.
+
+    Each case here once produced a file ``load_hard_reject_rules`` refused, or a rule that never
+    matched. A refusal is a ``PatternError`` and leaves the file byte for byte as it was.
+    """
+
+    RULES = "hard_rejects:\n  operator_added:\n    - '\\bfoo\\b'\n"
+
+    def _point(self, monkeypatch, tmp_path, text=None):
+        f = tmp_path / "prefilter_rules.yaml"
+        f.write_text(self.RULES if text is None else text)
+        monkeypatch.setattr(config_loader, "_RULES_PATH", f)
+        config_loader._reset_cache()
+        return f
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "foo\x0cbar",  # a C0 control character
+            "foo\x00bar",
+            "foo\x7fbar",  # DEL
+            "foo\tbar",  # a tab is not printable here either
+            "foo\n...\nbar",  # a line that is "..." ends the YAML document
+            "foo\n--- bar",  # a line that starts "--- " starts a new document
+            "foo\r\nbar",  # CRLF from a textarea: two lines, one rule
+            "foo\nbar",
+            "foo\x85bar",  # NEL
+            "foo\u2028bar",  # line separator
+            "foo\u2029bar",  # paragraph separator
+            "foo\x0bbar",  # vertical tab
+        ],
+    )
+    def test_a_pattern_with_a_line_break_or_unprintable_character_is_refused(self, monkeypatch, tmp_path, pattern):
+        f = self._point(monkeypatch, tmp_path)
+        before = f.read_bytes()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern(pattern)
+        assert f.read_bytes() == before
+        config_loader._reset_cache()
+        config_loader.load_hard_reject_rules()  # still loads
+
+    def test_a_good_pattern_added_beside_a_hand_written_entry_the_yaml_cannot_hold_is_refused(
+        self, monkeypatch, tmp_path
+    ):
+        # A double-quoted "\f" is a valid YAML escape for a form feed. The writer re-emits every
+        # entry in single quotes, where a form feed is an unacceptable character: the file would break.
+        text = 'hard_rejects:\n  operator_added:\n    - "foo\\fbar"\n'
+        f = self._point(monkeypatch, tmp_path, text)
+        before = f.read_bytes()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern(r"\bdock\b")
+        assert f.read_bytes() == before
+
+    def test_a_text_that_would_not_read_back_as_written_is_refused_and_the_file_is_unchanged(
+        self, monkeypatch, tmp_path
+    ):
+        f = self._point(monkeypatch, tmp_path)
+        before = f.read_bytes()
+        # An emitter bug that still writes valid YAML and a valid regex, but not the rule that was
+        # meant (here, upper-cased): the text parses and compiles, and reads back as other rules.
+        monkeypatch.setattr(config_loader, "_yaml_scalar", lambda s: "'" + s.upper() + "'")
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern(r"\bdock\b")
+        assert f.read_bytes() == before
+
+    def test_a_normal_pattern_is_accepted_and_the_file_loads_with_every_rule(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path, self.RULES + "context_suppressors:\n  - '\\bkeep me\\b'\n")
+        config_loader.add_prefilter_title_pattern(r"\bdock\s+supervisor\b")
+        import yaml as _yaml
+
+        data = _yaml.safe_load(f.read_text())
+        assert data["hard_rejects"]["operator_added"] == [r"\bfoo\b", r"\bdock\s+supervisor\b"]
+        assert data["context_suppressors"] == [r"\bkeep me\b"]
+        config_loader._reset_cache()
+        reject_re, suppressor_re = config_loader.load_hard_reject_rules()
+        assert reject_re.search("Dock Supervisor") and reject_re.search("Foo")
+        assert suppressor_re is not None
+
+    def test_a_pattern_with_a_single_quote_and_non_ascii_text_still_round_trips(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        config_loader.add_prefilter_title_pattern("o'brien\\s+caf\u00e9")
+        config_loader._reset_cache()
+        assert config_loader.load_hard_reject_rules()[0].search("O'Brien  Caf\u00e9")
+        assert "o''brien" in f.read_text(encoding="utf-8")
+
+    def test_an_empty_category_the_file_already_holds_is_written_so_the_loader_reads_it(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path, "hard_rejects:\n  auto_added: []\n  operator_added: []\n")
+        config_loader.add_prefilter_title_pattern(r"\bdock\b")
+        config_loader._reset_cache()
+        assert config_loader.load_hard_reject_rules()[0].search("Dock")
+        import yaml as _yaml
+
+        assert _yaml.safe_load(f.read_text())["hard_rejects"]["auto_added"] == []
+
+
+class TestAppendProfileExcludedCategoryOneLine:
+    """A sentence is one line: line breaks and runs of spaces collapse to one space."""
+
+    def test_a_multi_line_entry_cannot_start_a_heading(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text("## Excluded Categories\n\nOld entry.\n\n## Other Section\nKeep.\n")
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        config_loader.append_profile_excluded_category("Night shifts\r\n## Injected heading\n\n  in a   warehouse")
+        text = f.read_text()
+        assert "\nNight shifts ## Injected heading in a warehouse\n" in text
+        assert [ln for ln in text.split("\n") if ln.startswith("## ")] == ["## Excluded Categories", "## Other Section"]
+        assert "Keep." in text
+
+    def test_the_presence_check_reads_the_entry_the_way_the_writer_does(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text("## Excluded Categories\n\nNight shifts in a warehouse\n")
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        assert config_loader.profile_excluded_category_present("Night shifts\nin  a warehouse")
+        with pytest.raises(ConfigError):
+            config_loader.append_profile_excluded_category("Night shifts\nin  a warehouse")
+
+
+class TestPresenceChecks:
+    """The read-only duplicate checks the job page uses before it writes."""
+
+    def test_title_pattern_present_uses_the_same_normalisation_as_the_writer(self, monkeypatch, tmp_path):
+        f = tmp_path / "prefilter_rules.yaml"
+        f.write_text("hard_rejects:\n  operator_added:\n    - '\\bfoo\\b'\n")
+        monkeypatch.setattr(config_loader, "_RULES_PATH", f)
+        assert config_loader.prefilter_title_pattern_present(r"\bfoo\b")
+        assert config_loader.prefilter_title_pattern_present(r"  \bfoo\b  ")
+        assert not config_loader.prefilter_title_pattern_present(r"\bfoo\b", category="other")
+        assert not config_loader.prefilter_title_pattern_present(r"\bbar\b")
+
+    def test_title_pattern_present_is_false_when_the_file_is_missing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_loader, "_RULES_PATH", tmp_path / "nope.yaml")
+        assert not config_loader.prefilter_title_pattern_present(r"\bfoo\b")
+
+    def test_excluded_category_present_is_a_substring_check_on_the_section(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text(
+            "## Identity\nNight shifts.\n\n## Excluded Categories\nNo night shifts in a warehouse.\n\n## Next\nx\n"
+        )
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        assert config_loader.profile_excluded_category_present(
+            "night shifts in a warehouse"
+        )  # a substring, any position
+        assert not config_loader.profile_excluded_category_present("Night shifts in a warehouse")  # case-sensitive
+        assert config_loader.profile_excluded_category_present("night shifts in a warehouse") is True
+        assert config_loader.profile_excluded_category_present("No night shifts")
+        assert config_loader.profile_excluded_category_present("  No night shifts  ")
+        assert not config_loader.profile_excluded_category_present("Night shifts.")  # only in Identity
+
+    def test_excluded_category_present_is_false_without_a_profile_or_section(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", tmp_path / "profile.md")
+        assert not config_loader.profile_excluded_category_present("x")
+        (tmp_path / "profile.md").write_text("## Identity\nA person.\n")
+        assert not config_loader.profile_excluded_category_present("x")
+
+
+class TestProfileSectionMissing:
+    def test_a_missing_profile_is_a_section_error_and_nothing_is_created(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        with pytest.raises(config_loader.ProfileSectionMissing):
+            config_loader.append_profile_excluded_category("anything")
+        assert not f.exists()
+
+    def test_a_missing_section_is_a_section_error_and_the_file_is_unchanged(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text("## Identity\nA person.\n")
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        with pytest.raises(config_loader.ProfileSectionMissing):
+            config_loader.append_profile_excluded_category("anything")
+        assert f.read_text() == "## Identity\nA person.\n"
+
+    def test_a_duplicate_is_not_a_section_error(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text("## Excluded Categories\n\nAlready here.\n")
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        with pytest.raises(ConfigError) as exc:
+            config_loader.append_profile_excluded_category("Already here.")
+        assert not isinstance(exc.value, config_loader.ProfileSectionMissing)
+
+
+class TestDefaultRejectReasonsIsPublic:
+    def test_the_public_name_is_the_private_tuple(self):
+        assert config_loader.DEFAULT_REJECT_REASONS is config_loader._DEFAULT_REJECT_REASONS
+        assert "Not relevant" in config_loader.DEFAULT_REJECT_REASONS
 
 
 class TestAppendProfileExcludedCategory:
@@ -1058,3 +1315,94 @@ class TestLoadCritiqueThemeStopwords:
         config_loader._reset_cache()
         with pytest.raises(ConfigError, match="top level must be a mapping"):
             config_loader.load_critique_theme_stopwords()
+
+
+class TestRejectReasonAlias:
+    """#1401: "Low Fit Score" was renamed "Not a good fit"; the old label keeps its meaning.
+
+    Stored rows still carry the old label, and a saved reject_reasons.yaml
+    never lists it, so the alias is applied when the file is read.
+    """
+
+    @staticmethod
+    def _point(monkeypatch, tmp_path, text=None):
+        f = tmp_path / "reject_reasons.yaml"
+        if text is not None:
+            f.write_text(text)
+        monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", f)
+        return f
+
+    def test_alias_table(self):
+        assert config_loader.REJECT_REASON_ALIASES == {"Low Fit Score": "Not a good fit"}
+
+    def test_defaults_rename_in_place(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert reasons[7] == "Not a good fit"
+        assert "Low Fit Score" not in reasons
+        assert {"Not a good fit", "Low Fit Score"} <= title_signal
+
+    def test_default_scopes_include_the_alias(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        scopes = config_loader.load_scorer_scopes()
+        assert scopes["Not a good fit"] == "role"
+        assert scopes["Low Fit Score"] == "role"
+
+    def test_saved_file_gives_the_alias_the_new_labels_title_signal_and_scope(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        config_loader.save_reject_reasons(
+            ("Skills Mismatch", "Not a good fit", "Other"),
+            frozenset({"Not a good fit"}),
+            scorer_scope={"Not a good fit": "company"},
+        )
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert reasons == ("Skills Mismatch", "Not a good fit", "Other")
+        assert title_signal == frozenset({"Not a good fit", "Low Fit Score"})
+        scopes = config_loader.load_scorer_scopes()
+        assert scopes["Low Fit Score"] == "company"
+        assert scopes["Not a good fit"] == "company"
+
+    def test_new_label_not_title_signal_leaves_the_alias_out(self, monkeypatch, tmp_path):
+        self._point(
+            monkeypatch, tmp_path, "reasons:\n  - Not a good fit\n  - Other\ntitle_signal_reasons:\n  - Other\n"
+        )
+        _, title_signal = config_loader.load_reject_reasons()
+        assert title_signal == frozenset({"Other"})
+
+    def test_new_label_not_listed_adds_no_alias(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\ntitle_signal_reasons:\n  - Alpha\n")
+        _, title_signal = config_loader.load_reject_reasons()
+        assert title_signal == frozenset({"Alpha"})
+        assert config_loader.load_scorer_scopes() == {"Alpha": "none"}
+
+    def test_file_that_lists_the_old_label_is_left_as_written(self, monkeypatch, tmp_path):
+        self._point(
+            monkeypatch,
+            tmp_path,
+            "reasons:\n  - Not a good fit\n  - Low Fit Score\ntitle_signal_reasons:\n  - Not a good fit\n"
+            "scorer_scope:\n  Not a good fit: role\n  Low Fit Score: company\n",
+        )
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert reasons == ("Not a good fit", "Low Fit Score")
+        assert title_signal == frozenset({"Not a good fit"})
+        assert config_loader.load_scorer_scopes() == {"Not a good fit": "role", "Low Fit Score": "company"}
+
+    def test_legacy_reject_labels_follow_the_loader_condition(self):
+        assert config_loader.legacy_reject_labels(("Not a good fit", "Other")) == ("Low Fit Score",)
+        assert config_loader.legacy_reject_labels(("Not a good fit", "Low Fit Score")) == ()
+        assert config_loader.legacy_reject_labels(("Other",)) == ()
+
+    def test_save_of_the_loaded_defaults_succeeds_and_writes_no_alias(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert "Low Fit Score" in title_signal
+        config_loader.save_reject_reasons(reasons, title_signal)
+        assert "Low Fit Score" not in f.read_text()
+        reasons2, title_signal2 = config_loader.load_reject_reasons()
+        assert reasons2 == reasons
+        assert title_signal2 == title_signal
+
+    def test_save_still_rejects_an_unknown_title_signal_label(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        with pytest.raises(ConfigError, match="not in reasons"):
+            config_loader.save_reject_reasons(("Alpha",), frozenset({"Alpha", "Typo Label"}))

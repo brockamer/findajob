@@ -229,3 +229,183 @@ def test_same_origin_post_with_valid_credentials_succeeds(auth_client: TestClien
     resp, popen = _post_triage(auth_client, **headers)
     assert resp.status_code == 303
     popen.assert_called_once()
+
+
+# --- Every job-page action rejects a cross-site post (#1401) -----------------
+
+# The job page's unsafe routes: the inventory of the plan, as a literal so that an empty
+# or partial collection from the app fails. Each is paired with the stage a job must be
+# in for the action to succeed, so a rejection that left the row alone is the middleware's
+# doing and not a refusal by the action.
+JOB_ROUTE_STAGES: dict[str, str] = {
+    "research": "scored",
+    "later": "scored",
+    "pass": "scored",
+    "write": "briefing_ready",
+    "applied": "materials_drafted",
+    "undo-applied": "applied",
+    "redo-drafts": "materials_drafted",
+    "interview": "applied",
+    "offer": "interview",
+    "they-passed": "applied",
+    "withdrew": "applied",
+    "withdrew-backup": "applied",
+    "undo-interview": "interview",
+    "bring-back": "waitlisted",
+    "bring-back-research": "waitlisted",
+    "back-in-play": "withdrawn_fallback",
+    "undo-pass": "rejected",
+    "pass-reason": "rejected",
+    "undo-they-passed": "not_selected",
+    "they-passed-reason": "not_selected",
+    "different-job": "not_selected",
+    "undo-withdrew": "withdrawn",
+    "keep-as-backup": "withdrawn",
+    "keep": "manual_review",
+    "hide-like-this": "scored",
+}
+EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/jobs/{fingerprint}/research"),
+        ("POST", "/jobs/{fingerprint}/later"),
+        ("POST", "/jobs/{fingerprint}/pass"),
+        ("POST", "/jobs/{fingerprint}/write"),
+        ("POST", "/jobs/{fingerprint}/applied"),
+        ("POST", "/jobs/{fingerprint}/undo-applied"),
+        ("POST", "/jobs/{fingerprint}/redo-drafts"),
+        ("POST", "/jobs/{fingerprint}/interview"),
+        ("POST", "/jobs/{fingerprint}/offer"),
+        ("POST", "/jobs/{fingerprint}/they-passed"),
+        ("POST", "/jobs/{fingerprint}/withdrew"),
+        ("POST", "/jobs/{fingerprint}/withdrew-backup"),
+        ("POST", "/jobs/{fingerprint}/undo-interview"),
+        ("POST", "/jobs/{fingerprint}/bring-back"),
+        ("POST", "/jobs/{fingerprint}/bring-back-research"),
+        ("POST", "/jobs/{fingerprint}/back-in-play"),
+        ("POST", "/jobs/{fingerprint}/undo-pass"),
+        ("POST", "/jobs/{fingerprint}/pass-reason"),
+        ("POST", "/jobs/{fingerprint}/undo-they-passed"),
+        ("POST", "/jobs/{fingerprint}/they-passed-reason"),
+        ("POST", "/jobs/{fingerprint}/different-job"),
+        ("POST", "/jobs/{fingerprint}/undo-withdrew"),
+        ("POST", "/jobs/{fingerprint}/keep-as-backup"),
+        ("POST", "/jobs/{fingerprint}/keep"),
+        ("POST", "/jobs/{fingerprint}/hide-like-this"),
+    }
+)
+_HTMX_JOB_ROUTES = frozenset({"undo-applied"})
+_UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _job_app(base: Path):
+    return create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
+
+
+def test_the_job_page_has_exactly_the_expected_unsafe_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The middleware answers before routing, so a route that does not exist would also
+    "reject" a cross-site post. This pins the routes the test below posts to."""
+    from fastapi.routing import APIRoute
+
+    from tests.job_page_seed import make_base
+
+    app = _job_app(make_base(tmp_path, monkeypatch))
+    found = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute) and route.path.startswith("/jobs/")
+        for method in route.methods & _UNSAFE
+    }
+    assert found == EXPECTED_JOB_ROUTES
+    assert {p.rsplit("/", 1)[1] for _, p in EXPECTED_JOB_ROUTES} == set(JOB_ROUTE_STAGES)
+
+
+def _seed_for_route(base: Path, route: str) -> None:
+    """A job at the state ``route`` would succeed from, plus the target ``different-job`` names."""
+    import sqlite3
+
+    from tests.job_page_seed import add_stage, seed_job
+
+    job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route])
+    seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
+    # The undo routes restore the stage the audit trail says came before.
+    prior = {
+        "undo-applied": "materials_drafted",
+        "undo-interview": "applied",
+        "back-in-play": "applied",
+        "undo-they-passed": "applied",
+        "undo-withdrew": "applied",
+    }.get(route)
+    if prior is None:
+        return
+    add_stage(base, job_id, prior, old="scored", at="2026-03-12 15:00:00")
+    if route == "undo-applied":
+        # Inside the 30-second window: the SQL clock, as the apply route writes it.
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            conn.execute(
+                "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at, changed_by) "
+                "VALUES (?, 'stage', ?, 'applied', datetime('now'), 'user')",
+                (job_id, prior),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    else:
+        add_stage(base, job_id, JOB_ROUTE_STAGES[route], old=prior, at="2026-03-13 15:00:00")
+
+
+# Every route once with choice=title (the field only "hide-like-this" reads), and that route
+# again with choice=describe, so the profile snapshot is at risk as well as the rules file.
+_CROSS_SITE_CASES = [(route, "title") for route in sorted(JOB_ROUTE_STAGES)] + [("hide-like-this", "describe")]
+
+
+@pytest.mark.parametrize(("route", "choice"), _CROSS_SITE_CASES, ids=[f"{r}-{c}" for r, c in _CROSS_SITE_CASES])
+def test_every_job_page_post_rejects_cross_site(
+    route: str, choice: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cross-site post to a job action changes nothing: 403, the rows and the audit
+    trail as they were, no feedback, no subprocess, and no rule written."""
+    import sqlite3
+
+    from findajob import actions, config_loader
+    from tests.job_page_seed import make_base
+
+    base = make_base(tmp_path, monkeypatch)
+    monkeypatch.setattr(actions, "BASE", str(base))
+    rules = base / "config" / "prefilter_rules.yaml"
+    profile = base / "candidate_context" / "profile.md"
+    profile.parent.mkdir(exist_ok=True)
+    rules.write_text("hard_rejects:\n  operator_added: []\n")
+    profile.write_text("## Target Role(s)\nOperations\n\n## Excluded Categories\nNone yet.\n")
+    monkeypatch.setattr(config_loader, "_RULES_PATH", rules)
+    monkeypatch.setattr(config_loader, "_PROFILE_PATH", profile)
+
+    _seed_for_route(base, route)
+
+    def snapshot() -> tuple[object, ...]:
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            tables = ("jobs", "audit_log", "feedback_log", "background_tasks")
+            rows = tuple(tuple(map(tuple, conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall())) for t in tables)
+        finally:
+            conn.close()
+        return (*rows, rules.read_bytes(), profile.read_bytes())
+
+    before = snapshot()
+    headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
+    if route in _HTMX_JOB_ROUTES:
+        headers["HX-Request"] = "true"  # so the 403 is the middleware's, not the HTMX gate's
+    data = {
+        "target_fingerprint": "other",
+        "reason": "Not a good fit",
+        "choice": choice,
+        "pattern": r"\bdock\s+supervisor\b",
+        "sentence": "Night shifts",
+    }
+    with patch("subprocess.Popen") as popen:
+        resp = TestClient(_job_app(base), follow_redirects=False).post(f"/jobs/fp/{route}", data=data, headers=headers)
+
+    assert resp.status_code == 403
+    assert "cross-site" in resp.text.lower()
+    assert snapshot() == before
+    popen.assert_not_called()

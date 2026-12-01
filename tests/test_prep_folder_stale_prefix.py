@@ -50,10 +50,8 @@ def _build_db(db_path: Path) -> None:
 @pytest.fixture()
 def stale_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from findajob import actions
-    from findajob.web.routes import board_actions
 
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
-    monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
     monkeypatch.setattr(actions, "BASE", str(tmp_path))
 
     companies = tmp_path / "companies"

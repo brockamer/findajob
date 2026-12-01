@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -36,6 +36,11 @@ class ColumnSpec:
     filterable: bool = True
     default_visible: bool = True
     enum_values: EnumValuesProvider | None = None
+    # Optional per-request map of old stored label -> the offered label that
+    # replaced it (#1401). The old label is never an option, but a URL may still
+    # carry it (url.py maps it to the new label) and stored rows still hold it
+    # (query.py matches both). Only the aliases that are active right now.
+    enum_legacy: Callable[[], Mapping[str, str]] | None = None
     db_expr: str | None = None
 
     def __post_init__(self) -> None:
@@ -69,6 +74,11 @@ class ColumnSpec:
         if callable(self.enum_values):
             return self.enum_values()
         return self.enum_values
+
+    @property
+    def resolved_enum_legacy(self) -> Mapping[str, str]:
+        """Old stored label -> offered label, for the aliases active now."""
+        return self.enum_legacy() if self.enum_legacy is not None else {}
 
     @property
     def sql_ref(self) -> str:
