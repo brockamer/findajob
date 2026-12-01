@@ -168,6 +168,15 @@ def test_restore_into_applied_does_not_redate(conn):
     assert _waiting(conn) == []
 
 
+def test_a_reply_received_does_not_redate(conn):
+    _job(conn, "j1", "applied")
+    _stage(conn, "j1", "materials_drafted", "applied", _ago(60))
+    _stage(conn, "j1", "applied", "response_received", _ago(50))
+    _stage(conn, "j1", "response_received", "applied", _ago(5))
+    assert _decided(conn) == [("j1", "no_interview")]
+    assert _waiting(conn) == []
+
+
 def test_applied_without_audit_row_falls_back(conn):
     _job(conn, "a", "applied", stage_updated=_ago(40))
     _job(conn, "b", "applied", stage_updated=None, updated_at=_ago(40))
