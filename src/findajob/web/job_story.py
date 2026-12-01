@@ -242,11 +242,12 @@ _REMOTE_WORDS = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "o
 
 
 def where_line(company: str | None, location: str | None, remote_status: str | None) -> str:
-    parts = [
-        (company or "").strip(),
-        (location or "").strip(),
-        _REMOTE_WORDS.get((remote_status or "").strip().lower(), ""),
-    ]
+    place = (location or "").strip()
+    arrangement = _REMOTE_WORDS.get((remote_status or "").strip().lower(), "")
+    # Locations such as "Remote" or "Springfield (Hybrid)" already say it; don't repeat it.
+    if arrangement and arrangement.lower() in place.lower():
+        arrangement = ""
+    parts = [(company or "").strip(), place, arrangement]
     return " · ".join(p for p in parts if p)
 
 

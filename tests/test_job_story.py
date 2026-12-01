@@ -413,6 +413,11 @@ def test_where_line():
     assert js.where_line("Lakeside Supply", None, None) == "Lakeside Supply"
     assert js.where_line("", "  ", "") == ""
     assert js.where_line("", "Springfield", "Hybrid") == "Springfield · Hybrid"
+    # The work arrangement is not repeated when the location already says it.
+    assert js.where_line("Lakeside Supply", "Remote", "Remote") == "Lakeside Supply · Remote"
+    assert js.where_line("Lakeside Supply", "Remote, US", "Remote") == "Lakeside Supply · Remote, US"
+    hybrid_place = js.where_line("Lakeside Supply", "Springfield (Hybrid)", "Hybrid")
+    assert hybrid_place == "Lakeside Supply · Springfield (Hybrid)"
 
 
 @pytest.mark.parametrize(

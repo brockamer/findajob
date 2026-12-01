@@ -279,6 +279,16 @@ def test_earlier_versions_drop_consecutive_identical_texts(base: Path) -> None:
     assert "Mar 12 Same thought." in text and "Mar 11 Same thought." not in text
 
 
+def test_downloads_fetch_the_source_bytes_not_the_rendered_page(base: Path) -> None:
+    # A Markdown-only document (no .docx) and the posting file download as their source,
+    # so the Download URL carries ?raw=1 (file_serve applies it to .md/.txt only).
+    _drafts_job(base)
+    html = _page(base)
+    assert re.search(r'jobPage\.download\("/materials/fp/[^"]*Resume%20Changes%20-[^"]*\.md\?raw=1"', html)
+    assert re.search(r'jobPage\.download\("/materials/fp/JD%20-[^"]*\.md\?raw=1"', html)
+    assert not re.search(r'jobPage\.download\("[^"]*\.md"', html)
+
+
 def test_repeated_saves_of_the_current_text_are_not_earlier_versions(base: Path) -> None:
     job_id = seed_job(base, user_notes="Current text.")
     add_note_version(base, job_id, "Old thought.", "2026-03-11 10:00:00")

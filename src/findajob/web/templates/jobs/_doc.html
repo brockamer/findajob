@@ -25,11 +25,11 @@
       {% endif %}
       {% if doc.download_name %}
       <button class="btn ghost sm" type="button" :disabled="busy"
-              @click='busy = true; jobPage.download({{ (base ~ "/" ~ (doc.download_name | urlencode)) | tojson }}, {{ doc.download_name | tojson }}).then(m => { msg = m || ""; busy = false })'><span x-show="!busy">Download</span><span x-show="busy" x-cloak>Downloading…</span></button>
+              @click='busy = true; jobPage.download({{ (base ~ "/" ~ (doc.download_name | urlencode) ~ "?raw=1") | tojson }}, {{ doc.download_name | tojson }}).then(m => { msg = m || ""; busy = false })'><span x-show="!busy">Download</span><span x-show="busy" x-cloak>Downloading…</span></button>
       {% endif %}
       {% for extra_label, extra_name in doc.extra_downloads %}
       <button class="btn ghost sm" type="button" :disabled="busy"
-              @click='busy = true; jobPage.download({{ (base ~ "/" ~ (extra_name | urlencode)) | tojson }}, {{ extra_name | tojson }}).then(m => { msg = m || ""; busy = false })'><span x-show="!busy">{{ extra_label }}</span><span x-show="busy" x-cloak>Downloading…</span></button>
+              @click='busy = true; jobPage.download({{ (base ~ "/" ~ (extra_name | urlencode) ~ "?raw=1") | tojson }}, {{ extra_name | tojson }}).then(m => { msg = m || ""; busy = false })'><span x-show="!busy">{{ extra_label }}</span><span x-show="busy" x-cloak>Downloading…</span></button>
       {% endfor %}
     </span>
     <span class="doc-msg" role="status" x-text="msg"></span>
