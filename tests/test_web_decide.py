@@ -843,3 +843,66 @@ def test_search_now_when_the_launch_fails_says_it_could_not_start(
     assert location == "/decide/?action_error=search_failed"
     html = _page(client, "?action_error=search_failed")
     assert decide.SEARCH_FAILED in _text(html) and "no such file" not in html
+
+
+# ── keyboard shortcuts and notice stripping (Task 7) ───────────────────────────
+
+_DECIDE_JS = Path(__file__).resolve().parent.parent / "src" / "findajob" / "web" / "static" / "decide.js"
+
+
+def test_the_page_loads_decide_js_and_the_keys_have_their_targets(client: TestClient, base: Path) -> None:
+    _seed_three(base)
+    html = _page(client)
+    assert '<script src="/static/decide.js" defer></script>' in html
+    assert "/static/job_page.js" not in html
+    research = _form(html, "decide-research")
+    later = _form(html, "decide-later")
+    assert 'aria-keyshortcuts="r"' in research and 'aria-keyshortcuts="l"' not in research
+    assert 'aria-keyshortcuts="l"' in later and 'aria-keyshortcuts="r"' not in later
+    assert re.search(r'<details id="decide-pass"[^>]*>\s*<summary[^>]*aria-keyshortcuts="p"', html)
+    assert re.search(r'<a id="decide-skip" href="[^"]+" aria-keyshortcuts="ArrowRight">', html)
+    assert 'id="decide-research"' not in _form(html, "decide-later")
+
+
+def test_the_keys_line_hides_on_a_phone_and_skip_stays(client: TestClient, base: Path) -> None:
+    _seed_three(base)
+    html = _page(client)
+    assert re.search(r'<span class="muted deck-keys">r research', html)
+    assert 'id="decide-skip"' in html and "deck-keys" not in re.search(r"<a id=\"decide-skip\"[^>]*>", html).group(0)  # type: ignore[union-attr]
+    css = (_DECIDE_JS.parent / "ui.css").read_text()
+    m = re.search(r"@media \(max-width: 760px\) \{[^@]*?\.deck-keys \{\s*display: none;", css)
+    assert m is not None
+
+
+def test_decide_js_guards_and_targets() -> None:
+    js = _DECIDE_JS.read_text()
+    for needle in (
+        "defaultPrevented",
+        "ctrlKey",
+        "metaKey",
+        "altKey",
+        "input, textarea, select",
+        "[contenteditable]",
+        "dialog[open]",
+        "requestSubmit",
+        "replaceState",
+        "decide-research",
+        "decide-later",
+        "decide-pass",
+        "decide-skip",
+    ):
+        assert needle in js, needle
+    # Each key does nothing when its element is missing.
+    assert js.count("if (!form) return;") == 1 and "if (!pass) return;" in js and "if (!skip" in js
+    # The address bar keeps its own path: no pushState, no hx-push-url.
+    assert "pushState" not in js and "hx-push-url" not in js
+    assert "key === 's'" not in js and "key === '/'" not in js  # no key for Search
+
+
+def test_decide_js_strips_only_the_two_notice_codes() -> None:
+    js = _DECIDE_JS.read_text()
+    assert js.count("['action_error', 'done']") == 1
+    lists = re.findall(r"\[('[a-z_]+'(?:, '[a-z_]+')*)\]\.forEach", js)
+    assert lists == ["'action_error', 'done'"]
+    for kept in ("'skip'", "'n'"):
+        assert kept not in lists[0]

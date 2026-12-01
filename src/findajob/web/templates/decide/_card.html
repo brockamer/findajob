@@ -52,7 +52,7 @@
   {% endif %}
 
   <div class="under">
-    {% if card.buttons %}<span class="muted">{{ labels.KEYS_LINE }}</span>{% endif %}
+    {% if card.buttons %}<span class="muted deck-keys">{{ labels.KEYS_LINE }}</span>{% endif %}
     <a id="decide-skip" href="{{ skip_url }}" aria-keyshortcuts="ArrowRight">{{ labels.SKIP }}</a>
     {% if card.hide_like_this %}{{ sheet_trigger("hide-like-this", job_labels.HIDE_LABEL, "ghost sm") }}{% endif %}
     <a href="{{ all_jobs_url }}">{{ labels.SEE_ALL }}</a>

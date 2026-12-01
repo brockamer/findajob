@@ -1164,4 +1164,8 @@ button.chip:hover {
   .choice {
     grid-template-columns: 1fr;
   }
+  /* The keys line is for a keyboard; a phone has none. Skip stays visible. */
+  .deck-keys {
+    display: none;
+  }
 }
