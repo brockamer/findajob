@@ -1,0 +1,38 @@
+{#
+  The Filters sheet (#1403). Its controls belong to the page's search form (form="jobs-form"), so
+  the sheet sits outside it: a dialog holds its own head form, and forms cannot nest.
+  Context: state, match_choices, remote_choices, clear_all_url.
+#}
+{% from "ui/_components.html" import sheet %}
+{% call sheet("filters-sheet", "Filters") %}
+<fieldset class="jfield">
+  <legend>How good a match</legend>
+  {% for value, label in match_choices %}
+  <label class="jcheck"><input type="checkbox" form="jobs-form" name="match" value="{{ value }}"{% if value in state.match %} checked{% endif %}> {{ label }}</label>
+  {% endfor %}
+</fieldset>
+<fieldset class="jfield">
+  <legend>Where you'd work</legend>
+  {% for value in remote_choices %}
+  <label class="jcheck"><input type="checkbox" form="jobs-form" name="remote" value="{{ value }}"{% if value in state.remote %} checked{% endif %}> {{ value }}</label>
+  {% endfor %}
+</fieldset>
+<fieldset class="jfield">
+  <legend>Found between</legend>
+  <label class="jdate">From <input type="date" form="jobs-form" name="found_from" value="{{ state.found_from }}"></label>
+  <label class="jdate">To <input type="date" form="jobs-form" name="found_to" value="{{ state.found_to }}"></label>
+</fieldset>
+<fieldset class="jfield">
+  <legend>Applied between</legend>
+  <label class="jdate">From <input type="date" form="jobs-form" name="applied_from" value="{{ state.applied_from }}"></label>
+  <label class="jdate">To <input type="date" form="jobs-form" name="applied_to" value="{{ state.applied_to }}"></label>
+</fieldset>
+<div class="jfield">
+  <label class="jcheck"><input type="checkbox" form="jobs-form" name="people" value="1"{% if state.people %} checked{% endif %}> People you know</label>
+  <label class="jcheck"><input type="checkbox" form="jobs-form" name="docs" value="1"{% if state.docs %} checked{% endif %}> Has documents</label>
+</div>
+<div class="sheet-actions">
+  <button class="btn primary" type="submit" form="jobs-form">Show jobs</button>
+  <a class="btn" href="{{ clear_all_url }}">Clear filters</a>
+</div>
+{% endcall %}

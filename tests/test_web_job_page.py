@@ -1063,6 +1063,23 @@ def test_a_job_triage_closed_by_itself_reads_set_aside(base: Path) -> None:
     assert "You passed" not in text
 
 
+def test_a_job_triage_closed_by_itself_shows_no_reason(base: Path) -> None:
+    """Triage stores a reason on the jobs it closes itself ("Other"); the page does not show it."""
+    job_id = seed_job(base, stage="rejected", reject_reason="Missing company")
+    add_stage(base, job_id, "rejected", old="enriched")
+    text = visible_text(_page(base))
+    assert "findajob set this one aside" in text
+    assert "Missing company" not in text
+
+
+def test_a_job_the_user_passed_on_shows_the_reason_they_gave(base: Path) -> None:
+    job_id = seed_job(base, stage="rejected", reject_reason="Missing company")
+    add_stage(base, job_id, "rejected", old="scored")
+    text = visible_text(_page(base))
+    assert "You passed" in text
+    assert "Missing company" in text
+
+
 def test_a_job_the_user_passed_on_reads_you_passed(base: Path) -> None:
     job_id = seed_job(base, stage="rejected", reject_reason="Other")
     add_stage(base, job_id, "rejected", old="scored")

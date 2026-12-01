@@ -1169,3 +1169,192 @@ button.chip:hover {
     display: none;
   }
 }
+
+/* --- all jobs (#1403) --- */
+.jhead {
+  margin: 18px 0 12px;
+}
+.jtools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 0 10px;
+}
+.jsearch {
+  flex: 1 1 260px;
+  min-width: 0;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  padding: 7px 11px;
+}
+.jbtns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.jbtns .menu-list {
+  right: auto;
+  left: 0;
+  min-width: 200px;
+}
+.jbtns .menu-list a[aria-current="true"] {
+  font-weight: 650;
+  background: var(--sunk);
+}
+.jchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.jchips .chip {
+  flex: none;
+}
+.jactive {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.jactive .chip .x {
+  color: var(--ink-3);
+}
+.jactive .chip .x:hover {
+  color: var(--ink);
+  text-decoration: none;
+}
+.jlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--sh-1);
+}
+.jmore {
+  display: flex;
+  justify-content: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+.jempty {
+  margin: 18px 0;
+  color: var(--ink-2);
+}
+.jrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 14px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+.jrow:first-child {
+  border-top: 0;
+}
+.jrow .jtitle {
+  font-weight: 650;
+  color: var(--ink);
+}
+.jrow .jco,
+.jrow .jsep {
+  color: var(--ink-3);
+}
+.jrow .jstatus {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.jrow .story {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+}
+.jrow .extras {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+}
+.jrow .extras .pill {
+  white-space: normal;
+  max-width: 100%;
+  max-height: 2.8em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.jrow.compact {
+  padding: 8px 14px;
+}
+.jrow.compact .jmain {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jfield {
+  border: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.jfield legend {
+  width: 100%;
+  padding: 0;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.jcheck,
+.jdate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.jfield input[type="date"] {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  padding: 5px 8px;
+}
+@media (max-width: 760px) {
+  .jsearch {
+    flex-basis: 100%;
+  }
+  .jchips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .jrow:not(.compact) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .jrow:not(.compact) .jstatus {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}

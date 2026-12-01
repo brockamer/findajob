@@ -81,6 +81,8 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/board/rejections-review/{suggestion_id}/confirm"),
         ("POST", "/board/rejections-review/{suggestion_id}/dismiss"),
         ("POST", "/board/rejections-review/{suggestion_id}/reattribute"),
+        # All jobs list (#1403): the "Show on each row" sheet's <form method="post">; saves UI choices only
+        ("POST", "/jobs/view-prefs"),
         # job page (#1401): <form method="post"> (undo-applied is HTMX and carries the gate)
         ("POST", "/jobs/{fingerprint}/research"),
         ("POST", "/jobs/{fingerprint}/later"),

@@ -387,21 +387,28 @@ def interrupted_prep(
 # ── set aside ──────────────────────────────────────────────────────────────────
 
 
+# A rejected job triage closed itself (#1403, D7): the newest stage change into ``rejected`` came
+# from ``discovered`` or ``enriched``, and the job is not a duplicate. The COALESCE makes a rejected
+# job with no such history read as "not set aside" (0), so ``NOT (...)`` keeps it.
+SET_ASIDE_SQL = (
+    "(jobs.stage = 'rejected' AND COALESCE(jobs.dupe_of,'') = '' AND "
+    "COALESCE((SELECT a.old_value FROM audit_log a "
+    "WHERE a.job_id = jobs.id AND a.field_changed = 'stage' AND a.new_value = 'rejected' "
+    "ORDER BY a.changed_at DESC, a.id DESC LIMIT 1), '') IN ('discovered','enriched'))"
+)
+
+
 def set_aside_by_findajob(db: sqlite3.Connection, job_id: str, stage: str, dupe: bool) -> bool:
     """True when triage closed this job itself, not the user.
 
-    ``changed_by`` cannot tell the two apart, so the rule is this: the newest stage change into
-    ``rejected`` came from ``discovered`` or ``enriched`` (triage writes those rows only from
-    those stages; a user passes from ``scored`` or later), and the job is not a duplicate.
+    ``changed_by`` cannot tell the two apart, so the rule is :data:`SET_ASIDE_SQL`: the newest
+    stage change into ``rejected`` came from ``discovered`` or ``enriched`` (triage writes those
+    rows only from those stages; a user passes from ``scored`` or later), and the job is not a
+    duplicate.
     """
     if stage != "rejected" or dupe:
         return False
-    row = db.execute(
-        "SELECT old_value FROM audit_log WHERE job_id=? AND field_changed='stage' AND new_value='rejected' "
-        "ORDER BY changed_at DESC, id DESC LIMIT 1",
-        (job_id,),
-    ).fetchone()
-    return row is not None and row[0] in ("discovered", "enriched")
+    return db.execute(f"SELECT 1 FROM jobs WHERE id = ? AND {SET_ASIDE_SQL}", (job_id,)).fetchone() is not None
 
 
 # ── Hide jobs like this ────────────────────────────────────────────────────────

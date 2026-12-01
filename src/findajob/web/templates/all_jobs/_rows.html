@@ -1,0 +1,11 @@
+{#
+  A page of rows, then "Show more" when another page follows. The first page sits inside the
+  list; "Show more" swaps its own <li> (hx-target="closest li", outerHTML) for the next <li> rows and, if there
+  are more, the next "Show more". It never touches the address bar.
+  Context: rows (RowView), compact, more_url.
+#}
+{% from "ui/_components.html" import button %}
+{% for r in rows %}{% include "all_jobs/_row.html" %}{% endfor %}
+{% if more_url %}
+<li class="jmore">{{ button("Show more", attrs={"hx-get": more_url, "hx-target": "closest li", "hx-swap": "outerHTML"}) }}</li>
+{% endif %}

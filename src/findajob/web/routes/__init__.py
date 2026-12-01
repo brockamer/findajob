@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.onboarding_guard import require_onboarding_complete
 from findajob.web.routes import (
+    all_jobs,
     board,
     board_actions,
     config,
@@ -108,3 +109,6 @@ router.include_router(ui.router, dependencies=_guard)
 router.include_router(jobs.router, dependencies=_guard)
 # The decide deck (#1402): one GET page, behind the onboarding guard like the job page.
 router.include_router(decide.router, dependencies=_guard)
+# The All jobs list (#1403): GET pages plus one plain-form POST (row choices), behind the onboarding
+# guard. Linked from no page until #1406.
+router.include_router(all_jobs.router, dependencies=_guard)

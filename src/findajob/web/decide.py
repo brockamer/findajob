@@ -14,9 +14,11 @@ No score, stage code or raw flag reason reaches a string here.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from findajob.classification import MIN_USABLE_JD_CHARS
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 from findajob.triage.schedule import next_triage_time
 from findajob.web import job_actions, job_story
@@ -205,9 +207,21 @@ def card_buttons(panel: job_actions.ActionPanel) -> tuple[CardButton, ...]:
 # ── why a job needs a check (D6) ───────────────────────────────────────────────
 
 
-def check_reason(score_flag_reason: str | None, raw_jd_text: str | None, relevance_score: int | float | None) -> str:
-    """One plain sentence for a job flagged for a check. Never the raw flag text."""
-    if job_actions.is_short_posting(raw_jd_text):
+def check_reason(
+    score_flag_reason: str | None,
+    raw_jd_text: str | None,
+    relevance_score: int | float | None,
+    *,
+    jd_len: int | None = None,
+) -> str:
+    """One plain sentence for a job flagged for a check. Never the raw flag text.
+
+    A list does not read the posting (it is large): it passes ``jd_len``, the length of the
+    trimmed text, and ``raw_jd_text`` is then ignored. The answer is the same as for the text
+    (#1403, D6). ``jd_len`` of ``None`` means no length was given: the text decides.
+    """
+    short = job_actions.is_short_posting(raw_jd_text) if jd_len is None else jd_len < MIN_USABLE_JD_CHARS
+    if short:
         return job_actions.LINE_TOO_SHORT
     flag = (score_flag_reason or "").strip()
     if flag.startswith(("Scorer ", "Validation:")) or (not flag and relevance_score is None):
@@ -242,18 +256,48 @@ def _applied_day(db: sqlite3.Connection, fingerprint: str, tz: str | None) -> da
     return moment.astimezone(local_zoneinfo(tz)).date() if moment else None
 
 
+def applied_days(db: sqlite3.Connection, tz: str | None = None) -> dict[str, date]:
+    """The newest ``applied`` day of every job that has one, by fingerprint: one query for a whole list."""
+    rows = db.execute(
+        "SELECT j.fingerprint, MAX(a.changed_at) FROM audit_log a JOIN jobs j ON j.id = a.job_id "
+        "WHERE a.field_changed = 'stage' AND a.new_value = 'applied' GROUP BY j.fingerprint"
+    ).fetchall()
+    zone = local_zoneinfo(tz)
+    days: dict[str, date] = {}
+    for fingerprint, changed_at in rows:
+        moment = parse_utc(changed_at) if changed_at else None
+        if moment is not None:
+            days[fingerprint] = moment.astimezone(zone).date()
+    return days
+
+
 def applied_before_line(
-    db: sqlite3.Connection, row: sqlite3.Row, *, today: date | None = None, tz: str | None = None
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    *,
+    today: date | None = None,
+    tz: str | None = None,
+    company_history: dict[str, dict] | None = None,
+    applied_days: Mapping[str, date] | None = None,
 ) -> str:
     """ "You applied here before: {title}, 12 days ago.", or "" when the company has no history.
 
     Names the company's newest entry (``company_history``). With no ``applied`` audit row (an old
-    import) the line drops the date.
+    import) the line drops the date. A list passes ``company_history`` (one ``fetch_company_history``
+    for the request); with none, the line fetches it. A list also passes ``applied_days`` (one
+    ``applied_days`` call), so the line runs no query; with none, it reads one audit row per entry.
     """
-    entries = history_for_row(row, fetch_company_history(db))["entries"]
+    history = company_history if company_history is not None else fetch_company_history(db)
+    entries = history_for_row(row, history)["entries"]
     if not entries:
         return ""
-    dated = [(_applied_day(db, e["fingerprint"], tz), e) for e in entries]
+    dated = [
+        (
+            applied_days.get(e["fingerprint"]) if applied_days is not None else _applied_day(db, e["fingerprint"], tz),
+            e,
+        )
+        for e in entries
+    ]
     # The newest applied day first; an entry with no date sorts last.
     dated.sort(key=lambda pair: pair[0] or date.min, reverse=True)
     day, entry = dated[0]

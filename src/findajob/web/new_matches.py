@@ -12,6 +12,7 @@ The queue has two groups, matches first.
   floor. The match mark reads 7 as "Good match" and 8 to 10 as "Strong match", so
   the group is exactly Strong plus Good;
 - no running prep task;
+- not a duplicate (``dupe_of`` empty);
 - no kept briefing. This is the predicate ``actions.resurface_briefing`` uses:
   ``prep_folder_path`` is set and ``prep.briefing.find_briefing`` finds a file in
   it. A job with a kept briefing is not a new match, because "Research it" would
@@ -22,12 +23,13 @@ Order: ``relevance_score DESC`` (the Dashboard's default sort), then
 skip is stable. They reorder nothing the Dashboard orders.
 
 **Check this one.** Every ``stage = 'manual_review'`` row, which is the Review tab's
-``REVIEW_BASE_WHERE``: no score floor and no sibling exclusion, as on that tab.
+``REVIEW_BASE_WHERE``: no score floor and no sibling exclusion, as on that tab. A duplicate in this
+group still gets a card (``tests/test_web_decide.py``); the All jobs "Check this one" chip leaves it out.
 Order: ``created_at DESC`` (the Review tab's default sort), then ``id DESC``.
 
-The Dashboard (``routes/board.py``) and the Review tab use the same two WHERE
-clauses, imported from here. There is one copy of each, so the three surfaces
-cannot disagree about membership; ``tests/test_new_matches.py`` pins that.
+The Dashboard (``routes/board.py``) and the Review tab use the same two base WHERE
+clauses, imported from here, and the All jobs chips use ``MATCH_WHERE``.
+There is one copy of each, so the surfaces cannot disagree about membership; ``tests/test_new_matches.py`` pins that.
 """
 
 from __future__ import annotations
@@ -58,6 +60,21 @@ DASHBOARD_BASE_WHERE = (
 
 REVIEW_BASE_WHERE = "stage = 'manual_review'"
 
+# A duplicate (``dupe_of`` set) is the same posting found twice. It is not in the match group, and
+# it is in no All jobs chip. The check group still deals a duplicate card.
+NOT_DUPLICATE_SQL = "(jobs.dupe_of IS NULL OR jobs.dupe_of = '')"
+
+# The match group's membership, with one bound parameter: the score floor. ``load_queue`` and the
+# All jobs "New" chip (``web/all_jobs.py``) both use it, so they cannot disagree. The kept-briefing
+# exclusion is the one part applied outside SQL (``kept_briefing_fingerprints``).
+# The cheap tests come first. The order matters in the All jobs chip counts, where this sits in a
+# ``CASE WHEN`` that SQLite evaluates left to right: the sibling rule inside ``DASHBOARD_BASE_WHERE``
+# scans the applied and turned-down jobs for every row it reaches, so it must come after the score.
+MATCH_WHERE = (
+    f"jobs.stage = 'scored' AND jobs.relevance_score >= ? AND {NOT_DUPLICATE_SQL} "
+    f"AND ({DASHBOARD_BASE_WHERE}) AND NOT {running_prep_sql('jobs.id')}"
+)
+
 # The stages the queue draws from: the match group is ``scored``, the check group is
 # ``manual_review``. The decide card's buttons are tested against these.
 QUEUE_STAGES = ("scored", "manual_review")
@@ -66,14 +83,9 @@ QUEUE_STAGES = ("scored", "manual_review")
 # ``tests/test_new_matches.py`` pins it to the ``match_mark`` macro's own boundary.
 STRONG_MIN = 8
 
-_COLUMNS = "fingerprint, id, title, company, relevance_score, stage, synthetic, prep_folder_path"
+_COLUMNS = "fingerprint, id, title, company, relevance_score, stage, synthetic"
 
-_MATCH_SQL = (
-    f"SELECT {_COLUMNS} FROM jobs "
-    f"WHERE ({DASHBOARD_BASE_WHERE}) AND stage = 'scored' AND relevance_score >= ? "
-    f"AND NOT {running_prep_sql('jobs.id')} "
-    "ORDER BY relevance_score DESC, created_at DESC, id DESC"
-)
+_MATCH_SQL = f"SELECT {_COLUMNS} FROM jobs WHERE {MATCH_WHERE} ORDER BY relevance_score DESC, created_at DESC, id DESC"
 
 _CHECK_SQL = f"SELECT {_COLUMNS} FROM jobs WHERE ({REVIEW_BASE_WHERE}) ORDER BY created_at DESC, id DESC"
 
@@ -106,12 +118,26 @@ def _item(row: tuple[object, ...], group: Literal["match", "check"]) -> QueueIte
     )
 
 
+def kept_briefing_fingerprints(db: sqlite3.Connection) -> frozenset[str]:
+    """The fingerprints of ``scored`` jobs that keep a briefing (#1403, D3).
+
+    A job keeps one when ``prep_folder_path`` is set and ``find_briefing`` finds a file in it:
+    the predicate ``actions.resurface_briefing`` uses. The set holds only scored rows that once
+    had a prep folder, and costs one disk check per such row. The new-match queue and the All
+    jobs chips (``web/all_jobs.py``) both read it, so they cannot disagree.
+    """
+    rows = db.execute(
+        "SELECT fingerprint, prep_folder_path FROM jobs WHERE stage = 'scored' AND COALESCE(prep_folder_path, '') <> ''"
+    ).fetchall()
+    return frozenset(str(r[0]) for r in rows if find_briefing(r[1]) is not None)
+
+
 def load_queue(db: sqlite3.Connection) -> list[QueueItem]:
     """The new matches, best first, then the jobs flagged for a check."""
+    kept = kept_briefing_fingerprints(db)
     items: list[QueueItem] = []
     for row in db.execute(_MATCH_SQL, (DASHBOARD_SCORE_MIN,)).fetchall():
-        folder = row[7]
-        if folder and find_briefing(folder) is not None:
+        if row[0] in kept:
             continue  # a kept briefing: not a new match
         items.append(_item(tuple(row), "match"))
     items.extend(_item(tuple(row), "check") for row in db.execute(_CHECK_SQL).fetchall())

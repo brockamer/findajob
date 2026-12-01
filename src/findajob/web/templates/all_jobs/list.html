@@ -1,0 +1,64 @@
+{#
+  The All jobs list (#1403). Context: state (ListState), chips ({label, count, on, href}),
+  sorts ({label, href, on}), active ((label, remove_href) pairs), clear_all_url, rows (RowView),
+  compact, more_url ("" with no next page), match_choices, remote_choices, show_choices, shown.
+  Search, Filters and Show on each row are plain GET forms; the sort and the chips are links.
+#}
+{% extends "ui/base.html" %}
+{% from "ui/_components.html" import button, chip, sheet_trigger %}
+{% block title %}All jobs - findajob{% endblock %}
+{% block content %}
+<script src="/static/clipboard.js" defer></script>
+<script src="/static/all_jobs.js" defer></script>
+<div class="jobs">
+  <div class="jhead"><h1>All jobs</h1></div>
+
+  <form class="jtools" id="jobs-form" method="get" action="/jobs/" role="search">
+    {% for name, value in state.pairs() if name in ("view", "sort", "show", "rows") %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <input class="jsearch" type="search" name="q" value="{{ state.q }}" placeholder="Search" aria-label="Search titles, companies, places and your notes">
+    <div class="jbtns">
+      <details class="menu" x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
+        <summary class="btn sm">Sort <span aria-hidden="true">▾</span></summary>
+        <div class="menu-list">
+          {% for s in sorts %}
+          <a href="{{ s.href }}"{% if s.on %} aria-current="true"{% endif %}>{{ s.label }}</a>
+          {% endfor %}
+        </div>
+      </details>
+      {{ sheet_trigger("filters-sheet", "Filters", "sm") }}
+      {{ sheet_trigger("show-sheet", "Show on each row", "sm") }}
+      {{ button("Copy link", size="sm", attrs={"data-copy-link": ""}) }}
+      <span class="muted small" role="status" data-copy-status></span>
+    </div>
+  </form>
+
+  <nav class="jchips" aria-label="Which jobs">
+    {% for c in chips %}{{ chip(c.label, c.count, c.on, c.href) }}{% endfor %}
+  </nav>
+
+  {% if active %}
+  <div class="jactive">
+    {% for label, href in active %}
+    <span class="chip">{{ label }} <a class="x" href="{{ href }}" aria-label="Remove {{ label }}">✕</a></span>
+    {% endfor %}
+    <a href="{{ clear_all_url }}">Clear all</a>
+  </div>
+  {% endif %}
+
+  {% if rows %}
+  <ul class="jlist">
+    {% include "all_jobs/_rows.html" %}
+  </ul>
+  {% else %}
+  {% if active %}
+  <p class="jempty">No jobs match. <a href="{{ clear_all_url }}">Clear filters</a></p>
+  {% else %}
+  <p class="jempty">No jobs here yet.</p>
+  {% endif %}
+  {% endif %}
+</div>
+{% include "all_jobs/_filters_sheet.html" %}
+{% include "all_jobs/_show_sheet.html" %}
+{% endblock %}

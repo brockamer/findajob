@@ -515,3 +515,31 @@ def test_persist_view_still_raises_other_database_errors(client_and_db: tuple[Te
             board._persist_view(conn, "dashboard", _dashboard_parsed({"company": "meta"}))
     finally:
         conn.close()
+
+
+# ── ``jobs`` is the All jobs list's key, never a board tab (#1403) ──────
+
+
+def test_board_cannot_reset_the_jobs_key(client_and_db: tuple[TestClient, Path]) -> None:
+    """``view_prefs`` accepts ``jobs`` (migration 0020), but the board's tab map does not."""
+    client, db = client_and_db
+    _write_view_prefs(db, "jobs", "new.show=pay")
+    r = client.post("/board/jobs/reset-view", follow_redirects=False)
+    assert r.status_code == 404
+    assert _read_view_prefs(db, "jobs") == "new.show=pay"  # untouched
+
+
+def test_board_cannot_reset_a_filter_of_the_jobs_key(client_and_db: tuple[TestClient, Path]) -> None:
+    client, db = client_and_db
+    _write_view_prefs(db, "jobs", "new.show=pay")
+    r = client.post("/board/jobs/reset-filter/company", follow_redirects=False)
+    assert r.status_code == 404
+    assert _read_view_prefs(db, "jobs") == "new.show=pay"
+
+
+def test_board_has_no_page_or_rows_route_for_the_jobs_key(client_and_db: tuple[TestClient, Path]) -> None:
+    client, db = client_and_db
+    _write_view_prefs(db, "jobs", "new.show=pay")
+    assert client.get("/board/jobs", follow_redirects=False).status_code == 404
+    assert client.get("/board/jobs/rows", follow_redirects=False).status_code == 404
+    assert _read_view_prefs(db, "jobs") == "new.show=pay"

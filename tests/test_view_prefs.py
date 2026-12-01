@@ -212,9 +212,40 @@ def test_reset_rejects_unknown_tab(db: sqlite3.Connection) -> None:
 
 
 def test_allowed_tabs_match_route_tab_values() -> None:
-    # Mirror of the seven "tab" context values in src/findajob/web/routes/board.py.
-    # If this list changes, update both the module and the 0005 migration's
-    # CHECK constraint.
+    # The eight "tab" context values in src/findajob/web/routes/board.py, plus
+    # ``jobs``, the All jobs list's row choices (#1403, migration 0020). ``jobs``
+    # is not a board tab: the board's own tab map and STORAGE_TAB_COLUMNS leave
+    # it out. If this set changes, update both the module and the CHECK list in
+    # a new numbered migration (0015 and 0020 are the models).
     assert view_prefs.ALLOWED_TABS == frozenset(
-        {"dashboard", "applied", "review", "waitlist", "fallback", "rejected", "not_selected", "archive"}
+        {"dashboard", "applied", "review", "waitlist", "fallback", "rejected", "not_selected", "archive", "jobs"}
     )
+
+
+def test_load_jobs_row_with_cols_ordered_zero_is_returned_unchanged(db: sqlite3.Connection) -> None:
+    """``jobs`` has no column registry, so the legacy ``cols`` re-order does not apply (no KeyError)."""
+    db.execute(
+        "INSERT INTO view_prefs (tab, query_string, cols_ordered) "
+        "VALUES ('jobs', 'new.show=pay%2Cpeople&cols=b%2Ca', 0)"
+    )
+    db.commit()
+    assert view_prefs.load(db, "jobs") == "new.show=pay%2Cpeople&cols=b%2Ca"
+    # Nothing was rewritten.
+    assert db.execute("SELECT query_string, cols_ordered FROM view_prefs WHERE tab='jobs'").fetchone() == (
+        "new.show=pay%2Cpeople&cols=b%2Ca",
+        0,
+    )
+
+
+def test_jobs_is_not_a_board_storage_tab() -> None:
+    from findajob.web.filters.registry import STORAGE_TAB_COLUMNS
+
+    assert "jobs" not in STORAGE_TAB_COLUMNS
+    assert view_prefs.ALLOWED_TABS - set(STORAGE_TAB_COLUMNS) == {"jobs"}
+
+
+def test_jobs_row_round_trips_through_save_load_reset(db: sqlite3.Connection) -> None:
+    view_prefs.save(db, "jobs", "new.show=pay")
+    assert view_prefs.load(db, "jobs") == "new.show=pay"
+    view_prefs.reset(db, "jobs")
+    assert view_prefs.load(db, "jobs") is None

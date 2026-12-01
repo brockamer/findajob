@@ -419,6 +419,61 @@ ARCHIVE_COLUMNS: tuple[ColumnSpec, ...] = (
 )
 validate_specs(ARCHIVE_COLUMNS)
 
+# ─── All jobs (#1403) ─────────────────────────────────────────────────────────
+# The applied date is the Applied tab's rule as a correlated scalar: the first audit row into
+# ``applied``, ``interview`` or ``offer``. It lives here, not in ``web/all_jobs.py``, because
+# ``ALL_JOBS_FILTERS`` needs it and ``all_jobs`` imports this module. ``all_jobs`` re-exports it.
+APPLIED_AT_SQL = (
+    "(SELECT MIN(datetime(a.changed_at)) FROM audit_log a"
+    " WHERE a.job_id = jobs.id AND a.field_changed = 'stage'"
+    " AND a.new_value IN ('applied','interview','offer'))"
+)
+
+# The match bands the Filters sheet offers, as a CASE on the score. ``weak`` takes everything
+# below 5, a null score included, as the Weak matches chip does.
+MATCH_BAND_SQL = (
+    "CASE WHEN jobs.relevance_score >= 8 THEN 'strong' WHEN jobs.relevance_score >= 7 THEN 'good'"
+    " WHEN jobs.relevance_score >= 5 THEN 'fair' ELSE 'weak' END"
+)
+
+# The four filters the All jobs list takes from the shared framework. ``q``, ``people`` and
+# ``docs`` are hand-built in ``web/all_jobs.py`` (the framework has no multi-column or boolean
+# kind). Not a board tab: it is not in ``STORAGE_TAB_COLUMNS``, and the list sorts by its own keys.
+# The DATE specs compare ``date(...)``, not the raw timestamp, so ``found_to`` keeps that whole day.
+ALL_JOBS_FILTERS: tuple[ColumnSpec, ...] = (
+    ColumnSpec(
+        name="match",
+        label="Match",
+        kind=Kind.ENUM,
+        sortable=False,
+        enum_values=("strong", "good", "fair", "weak"),
+        db_expr=MATCH_BAND_SQL,
+    ),
+    ColumnSpec(
+        name="remote",
+        label="Remote",
+        kind=Kind.ENUM,
+        sortable=False,
+        enum_values=("Remote", "Hybrid", "On-site"),
+        db_expr="jobs.remote_status",
+    ),
+    ColumnSpec(
+        name="found",
+        label="Found",
+        kind=Kind.DATE,
+        sortable=False,
+        db_expr="date(jobs.created_at)",
+    ),
+    ColumnSpec(
+        name="applied",
+        label="Applied",
+        kind=Kind.DATE,
+        sortable=False,
+        db_expr=f"date({APPLIED_AT_SQL})",
+    ),
+)
+validate_specs(ALL_JOBS_FILTERS)
+
 # Spec list per view_prefs storage tab (the ``view_prefs.tab`` values).
 STORAGE_TAB_COLUMNS: dict[str, tuple[ColumnSpec, ...]] = {
     "dashboard": DASHBOARD_COLUMNS,
@@ -441,4 +496,6 @@ __all__ = [
     "REJECTED_COLUMNS",
     "NOT_SELECTED_COLUMNS",
     "ARCHIVE_COLUMNS",
+    "ALL_JOBS_FILTERS",
+    "APPLIED_AT_SQL",
 ]
