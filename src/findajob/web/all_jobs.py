@@ -30,17 +30,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from findajob.actions import DASHBOARD_SCORE_MIN
-from findajob.background_tasks import running_prep_sql
 from findajob.web.job_actions import SET_ASIDE_SQL
 from findajob.web.new_matches import (
-    DASHBOARD_BASE_WHERE,
+    MATCH_WHERE,
+    NOT_DUPLICATE_SQL,
     REVIEW_BASE_WHERE,
     kept_briefing_fingerprints,
 )
 
 Where = tuple[str, tuple[object, ...]]
 
-_DUPE_SQL = "(jobs.dupe_of IS NULL OR jobs.dupe_of = '')"
+_DUPE_SQL = NOT_DUPLICATE_SQL
 
 
 @dataclass(frozen=True)
@@ -75,12 +75,9 @@ def _all(kept: frozenset[str]) -> Where:
 
 
 def _new(kept: frozenset[str]) -> Where:
+    """Decide's match group: ``MATCH_WHERE`` (it carries the duplicate rule) minus the kept briefings."""
     not_kept, kept_params = _in_kept(kept, negate=True)
-    sql = (
-        f"jobs.stage = 'scored' AND jobs.relevance_score >= ? AND ({DASHBOARD_BASE_WHERE}) "
-        f"AND NOT {running_prep_sql('jobs.id')} AND {not_kept}"
-    )
-    return _with_dupe_rule(sql, (DASHBOARD_SCORE_MIN, *kept_params))
+    return f"{MATCH_WHERE} AND {not_kept}", (DASHBOARD_SCORE_MIN, *kept_params)
 
 
 def _ready(kept: frozenset[str]) -> Where:

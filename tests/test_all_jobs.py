@@ -63,6 +63,7 @@ def _seed(base: Path) -> None:
     user_pass = job("user_pass", stage="rejected")
     add_stage(base, user_pass, "rejected", old="scored")
     job("no_history", stage="rejected")
+    job("dupe_scored", relevance_score=9, dupe_of="id-sc9")
     dupe = job("dupe", stage="rejected", dupe_of="id-user_pass")
     add_stage(base, dupe, "rejected", old="scored")
     conn = _conn(base)
@@ -138,6 +139,7 @@ def test_the_rows_in_no_status_view_are_the_all_only_list(seeded: sqlite3.Connec
 def test_new_is_decides_match_group_and_check_is_its_check_group(seeded: sqlite3.Connection) -> None:
     q = new_matches.load_queue(seeded)
     assert any(i.group == "match" for i in q) and any(i.group == "check" for i in q)
+    assert "dupe_scored" not in {i.fingerprint for i in q}  # a duplicate is not a new match
     assert _fps(seeded, "new") == {i.fingerprint for i in q if i.group == "match"}
     assert _fps(seeded, "check") == {i.fingerprint for i in q if i.group == "check"}
 
@@ -165,14 +167,19 @@ def test_placement(seeded: sqlite3.Connection) -> None:
     passed = _fps(seeded, "you-passed")
     assert {"user_pass", "no_history", "st_rejected"} <= passed
     assert not {"aside_disc", "aside_enr", "dupe"} & passed
-    assert "dupe" not in _fps(seeded, "all")
+    assert not {"dupe", "dupe_scored"} & _fps(seeded, "all")
     assert "user_pass" in _fps(seeded, "all")
 
-    assert "st_prep_in_progress" in _fps(seeded, "researching")
-    assert "st_waitlisted" in _fps(seeded, "later")
-    assert "st_withdrawn_fallback" in _fps(seeded, "backup")
-    assert "st_not_selected" in _fps(seeded, "they-passed")
-    assert "st_withdrawn" in _fps(seeded, "withdrew")
+    researching = _fps(seeded, "researching")
+    assert "st_prep_in_progress" in researching and "st_briefing_ready" not in researching
+    later = _fps(seeded, "later")
+    assert "st_waitlisted" in later and "st_withdrawn_fallback" not in later
+    backup = _fps(seeded, "backup")
+    assert "st_withdrawn_fallback" in backup and "st_waitlisted" not in backup
+    they = _fps(seeded, "they-passed")
+    assert "st_not_selected" in they and "st_rejected" not in they
+    withdrew = _fps(seeded, "withdrew")
+    assert "st_withdrawn" in withdrew and "st_withdrawn_fallback" not in withdrew
 
 
 def test_counts_equal_each_chips_own_rows(seeded: sqlite3.Connection) -> None:
@@ -199,7 +206,7 @@ def test_view_url() -> None:
         all_jobs.view_url("bogus")
 
 
-def test_an_empty_kept_set_renders_as_a_constant(base: Path) -> None:
+def test_an_empty_kept_set_renders_as_a_constant() -> None:
     views = {v.id: v for v in all_jobs.VIEWS}
     where, _ = views["fair"].where(frozenset())
     assert "IN ()" not in where and "IN ()" not in views["ready"].where(frozenset())[0]
@@ -224,7 +231,11 @@ def test_kept_briefing_fingerprints_is_the_folder_with_a_briefing(seeded: sqlite
 
 
 def test_a_duplicate_is_in_no_chip_in_any_stage(base: Path) -> None:
-    """Triage writes a duplicate as rejected; the rule holds for any stage all the same."""
+    """Triage writes a duplicate as rejected; the rule holds for any stage.
+
+    Decide's match group agrees. Its check group still deals a duplicate card (pinned in
+    ``test_web_decide.py``), so the Check chip is the one place the chip and the deck differ.
+    """
     for i, stage in enumerate(("scored", "manual_review", "applied", "rejected")):
         seed_job(
             base,
@@ -241,6 +252,8 @@ def test_a_duplicate_is_in_no_chip_in_any_stage(base: Path) -> None:
         for view in all_jobs.VIEWS:
             assert not {f"d{i}" for i in range(4)} & _fps(conn, view.id), view.id
         assert _fps(conn, "new") == {"real"}
+        match_group = {i.fingerprint for i in new_matches.load_queue(conn) if i.group == "match"}
+        assert match_group == {"real"}  # decide's match group agrees: no duplicate in it
         assert all_jobs.counts(conn)["all"] == 1
     finally:
         conn.close()
