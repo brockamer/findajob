@@ -92,6 +92,11 @@ def _refusal_error(result: actions_module.ActionResult) -> HTTPException | None:
     return None
 
 
+# prep and regenerate refuse a job at or after applied (#1401); the detail is
+# theirs alone, so the other routes keep their own 409 text.
+_APPLIED_ONWARD_DETAIL = "Not available after the job is marked applied"
+
+
 def _raise_for(
     result: actions_module.ActionResult,
     *,
@@ -260,6 +265,8 @@ def prep(
     error = _refusal_error(result)
     if error is not None:
         raise error
+    if result.outcome == "wrong_stage":
+        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL)
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (in flight or prepped) or lost_race: the current row.
@@ -281,6 +288,8 @@ def regenerate(
     error = _refusal_error(result)
     if error is not None:
         raise error
+    if result.outcome == "wrong_stage":
+        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL)
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (a live run), or lost_race (a concurrent claim): the current row.

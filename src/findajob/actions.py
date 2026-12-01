@@ -1578,13 +1578,28 @@ def _claim_outcome(claim: str) -> ActionResult | None:
     return None
 
 
+# Stages at or after applying. Prep and Redo refuse here (#1401): a prep claim
+# would pull the job back into prep, and Redo would delete the folder that holds
+# the materials actually sent.
+APPLIED_ONWARD_STAGES: tuple[str, ...] = (
+    "applied",
+    "response_received",
+    "interview",
+    "offer",
+    "not_selected",
+    "withdrawn",
+    "withdrawn_fallback",
+)
+
+
 def request_prep(
     db: sqlite3.Connection, fingerprint: str, *, source_event: str = "web_prep_dispatched"
 ) -> ActionResult:
     """Research a job: launch Phase A (the briefing). Board ``/prep``, job page "Research it".
 
     Gate order: unknown fingerprint (``not_found``) -> ``prep_in_progress`` or
-    ``materials_drafted`` (``already``) -> a kept briefing (#1222: resurface it to
+    ``materials_drafted`` (``already``) -> a stage at or after applying
+    (``wrong_stage``, :data:`APPLIED_ONWARD_STAGES`) -> a kept briefing (#1222: resurface it to
     ``briefing_ready``, flag it, no spend, no launch; ``done`` with
     ``stage='briefing_ready'``) -> spend ceiling -> free mode (``prep``) -> the atomic
     claim (``queue_full`` or ``lost_race``) -> flag, log, launch ``--phase=a``.
@@ -1594,6 +1609,10 @@ def request_prep(
         return ActionResult("not_found")
     if job["stage"] in ("prep_in_progress", "materials_drafted"):
         return ActionResult("already", stage=job["stage"])
+    # A stale page must never pull a job the user has applied to back into
+    # prep: the claim would overwrite its stage and spend on a new run.
+    if job["stage"] in APPLIED_ONWARD_STAGES:
+        return ActionResult("wrong_stage", stage=job["stage"])
 
     # The resurface runs before the spend gate: Phase A's work is on disk, so
     # nothing is spent.
@@ -1706,12 +1725,13 @@ def request_regenerate(
     ``/regenerate`` and the job page "Redo my drafts".
 
     Gate order, default (materials, job page): unknown fingerprint (``not_found``)
-    -> ``prep_in_progress`` (``already``: never clobber a live run) -> spend
+    -> ``prep_in_progress`` (``already``: never clobber a live run) -> a stage at
+    or after applying (``wrong_stage``: never delete sent materials) -> spend
     ceiling -> free mode (``prep``) -> :func:`_execute_regenerate` (the claim first,
     then the ``rmtree``, then the launch; ``queue_full`` or ``lost_race``).
 
     With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
-    unknown fingerprint -> already -> execute.
+    unknown fingerprint -> already -> applied onward -> execute.
     """
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
@@ -1725,6 +1745,11 @@ def request_regenerate(
         return ActionResult("not_found")
     if job["stage"] == "prep_in_progress":
         return ActionResult("already", stage=job["stage"])
+    # Irreversible: _execute_regenerate deletes the prep folder. After applying,
+    # that folder holds the materials actually sent, so a stale "Redo" click
+    # must refuse before any write.
+    if job["stage"] in APPLIED_ONWARD_STAGES:
+        return ActionResult("wrong_stage", stage=job["stage"])
 
     if not refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")

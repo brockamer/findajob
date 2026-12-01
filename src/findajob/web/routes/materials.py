@@ -1146,7 +1146,9 @@ def regenerate_from_materials(
     result = actions.request_regenerate(db, fingerprint, source_event="web_regen_dispatched_from_materials")
     if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
-    if result.outcome in ("already", "lost_race"):
+    # wrong_stage: the job is at or after applied, so its folder holds the sent
+    # materials and Redo refuses; show the job's own page as it is now.
+    if result.outcome in ("already", "lost_race", "wrong_stage"):
         return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
     if result.outcome == "spend_ceiling":
         return RedirectResponse(url="/materials/?regen_error=spend_ceiling", status_code=303)
