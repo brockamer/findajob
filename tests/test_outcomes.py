@@ -406,13 +406,16 @@ def test_route_undo_interview_after_un_not_selected_records_the_rejection(client
     assert _at(client, "id_w", "interview") == _first_row_at(client, "id_w", "interview")
 
 
-def test_route_regenerate_from_interview_keeps_the_interview(client):
+def test_route_regenerate_from_interview_is_refused_and_keeps_the_interview(client):
+    """Redo refuses a job at or after applied (#1401): its folder holds the materials actually
+    sent. The stage stays at interview and the interview outcome still counts."""
     _post(client, "/board/jobs/fp_w/interview")
     resp = client.post("/materials/fp_w/regenerate", follow_redirects=False)
     assert resp.status_code == 303, resp.text[:300]
+    assert resp.headers["location"] == "/materials/fp_w"
     c = sqlite3.connect(client._db_path)
     try:
-        assert c.execute("SELECT stage FROM jobs WHERE id='id_w'").fetchone()[0] == "prep_in_progress"
+        assert c.execute("SELECT stage FROM jobs WHERE id='id_w'").fetchone()[0] == "interview"
     finally:
         c.close()
     assert _outcomes(client) == [("id_w", "interview", False)]

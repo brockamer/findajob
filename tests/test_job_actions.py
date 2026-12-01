@@ -725,6 +725,7 @@ def test_another_jobs_history_does_not_count(base):
 
 EXPECTED_CODES = {
     "spend_ceiling",
+    "sent_kept",
     "queue_full",
     "prep_running",
     "undo_expired",
