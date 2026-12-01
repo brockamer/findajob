@@ -312,11 +312,31 @@ def test_the_job_page_has_exactly_the_expected_unsafe_routes(tmp_path: Path, mon
     found = {
         (method, route.path)
         for route in app.routes
-        if isinstance(route, APIRoute) and route.path.startswith("/jobs/")
+        if isinstance(route, APIRoute) and route.path.startswith("/jobs/{fingerprint}/")
         for method in route.methods & _UNSAFE
     }
     assert found == EXPECTED_JOB_ROUTES
     assert {p.rsplit("/", 1)[1] for _, p in EXPECTED_JOB_ROUTES} == set(JOB_ROUTE_STAGES)
+
+
+def test_the_job_list_has_exactly_one_unsafe_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The All jobs list (#1403) writes one thing, the row choices of a chip. Any other unsafe route
+    under ``/jobs/`` that is not a job action is new and needs this test, the guard inventory and a
+    cross-site test."""
+    from fastapi.routing import APIRoute
+
+    from tests.job_page_seed import make_base
+
+    app = _job_app(make_base(tmp_path, monkeypatch))
+    found = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/jobs/")
+        and not route.path.startswith("/jobs/{fingerprint}/")
+        for method in route.methods & _UNSAFE
+    }
+    assert found == {("POST", "/jobs/view-prefs")}
 
 
 def _seed_for_route(base: Path, route: str) -> None:

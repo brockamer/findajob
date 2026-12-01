@@ -1,16 +1,16 @@
 {#
   The Show on each row sheet (#1403): which extras every row carries, and compact rows. A plain
-  GET form back to the list with the rest of the state as hidden fields; the sheet's own choices
-  (show, rows) are not repeated. Context: state, show_choices, shown.
+  POST form to /jobs/view-prefs, which saves the choices for this chip (or forgets them) and goes
+  back to the list. The rest of the state rides along as hidden fields so the user returns to the
+  same list; the sheet's own choices (show, rows) are not repeated. Nothing ticked sends no
+  ``show``, which the route saves as "none". Context: state, show_choices, shown, compact.
 #}
 {% from "ui/_components.html" import sheet %}
 {% call sheet("show-sheet", "Show on each row") %}
-<form id="show-form" method="get" action="/jobs/">
+<form id="show-form" method="post" action="/jobs/view-prefs">
   {% for name, value in state.pairs() if name not in ("show", "rows") %}
   <input type="hidden" name="{{ name }}" value="{{ value }}">
   {% endfor %}
-  {# Always sent, so unticking every box means "none" and not "whatever was saved". #}
-  <input type="hidden" name="show" value="">
   <fieldset class="jfield">
     {% for value, label in show_choices %}
     <label class="jcheck"><input type="checkbox" name="show" value="{{ value }}"{% if value in shown %} checked{% endif %}> {{ label }}</label>
@@ -21,7 +21,8 @@
     <p class="muted small">One line per job, without the extras above.</p>
   </div>
   <div class="sheet-actions">
-    <button class="btn primary" type="submit">Show jobs</button>
+    <button class="btn primary" type="submit" name="do" value="save">Save</button>
+    <button class="btn" type="submit" name="do" value="reset">Reset view</button>
   </div>
 </form>
 {% endcall %}

@@ -6,7 +6,10 @@ sheet are plain GET forms and the sort and the chips are links, so no filter inp
 ``hx-*`` attribute (#1218). "Show more" is the page's only HTMX: it fetches ``/jobs/rows`` with the
 next offset and swaps itself for the rows. The offset lives on that route only, never in a page URL.
 
-The page writes nothing and adds no unsafe route. It is not linked from any page yet (#1406).
+``GET`` writes nothing. The one unsafe route is ``POST /jobs/view-prefs``, which saves or resets the
+row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches a job. A cold load of
+a chip whose URL names neither ``show`` nor ``rows`` answers 303 to the same state plus the saved
+choices, so the address bar holds the whole view. The page is not linked from any page yet (#1406).
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import config_loader
@@ -37,15 +41,18 @@ _MULTI = ("match", "remote", "show")
 _OFFSET_RE = re.compile(r"^\d{1,4}$")
 
 
-def _params(request: Request) -> dict[str, str]:
-    """The query as one value per name. A name sent more than once (the sheets' checkboxes) is joined by commas."""
-    query = request.query_params
-    params = dict(query)
+def _collapse(items: list[tuple[str, str]]) -> dict[str, str]:
+    """Name/value pairs as one value per name; a name sent more than once (checkboxes) is joined by commas."""
+    params = dict(items)
     for key in _MULTI:
-        values = query.getlist(key)
+        values = [v for k, v in items if k == key]
         if len(values) > 1:
             params[key] = ",".join(values)
     return params
+
+
+def _params(request: Request) -> dict[str, str]:
+    return _collapse(list(request.query_params.multi_items()))
 
 
 def _offset(raw: str | None) -> int:
@@ -104,7 +111,17 @@ def _more_url(state: ListState, offset: int) -> str:
 
 @router.get("/jobs/", response_class=HTMLResponse)
 def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
-    state = ListState.parse(_params(request))
+    params = _params(request)
+    state = ListState.parse(params)
+    # Cold load: the URL names neither ``show`` nor ``rows``, so the chip's saved choices join it and the
+    # address bar holds the whole view (#277 cascade). Whatever the URL does name, even ``show=`` or
+    # ``show=evil`` (parsed to "none"), is the user's choice and is not merged. The redirect is built from
+    # the parsed state, so it is also the canonical form (no empty ``q=``, no repeated params), and it
+    # always names ``show`` or ``rows``, so the next request is not a cold load: no loop.
+    if "show" not in params and "rows" not in params:
+        saved_show, saved_rows = all_jobs.load_display(db, state.view)
+        if saved_show is not None or saved_rows:
+            return RedirectResponse(state.with_(show=saved_show, rows=saved_rows).url(), status_code=303)
     kept = kept_briefing_fingerprints(db)
     counts = all_jobs.counts(db, state, kept)
     rows, has_more = _page_rows(db, state, kept, 0)
@@ -157,3 +174,33 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "more_url": _more_url(state, offset) if has_more else "",
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
+
+
+@router.post("/jobs/view-prefs")
+async def jobs_view_prefs(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
+    """Save or reset one chip's row choices (D4), then go back to the list.
+
+    A plain form post (``PLAIN_FORM_ROUTES``). It writes UI preferences only. Every field is read
+    through ``ListState.parse``, so the chip, the choices and the rest of the state are allow-listed,
+    and the 303 goes to ``ListState.url()``, rebuilt from that state: no request value reaches
+    ``Location``. An unknown chip or action is a 400. A busy writer is not an error (the choices are
+    in the URL either way).
+    """
+    form = await request.form()
+    params = _collapse([(k, v) for k, v in form.multi_items() if isinstance(v, str)])
+    view = params.get("view", "")
+    if view not in all_jobs.VIEW_IDS:
+        raise HTTPException(status_code=400, detail="unknown view")
+    action = params.get("do", "")
+    if action not in ("save", "reset"):
+        raise HTTPException(status_code=400, detail="unknown action")
+    state = ListState.parse(params)
+    if action == "save":
+        shown = state.show or ()
+        await run_in_threadpool(all_jobs.save_display, db, state.view, shown, state.rows)
+        # Named even when empty ("none"), so the choice applies now whether or not it was remembered.
+        target = state.with_(show=shown)
+    else:
+        await run_in_threadpool(all_jobs.reset_display, db, state.view)
+        target = state.with_(show=None, rows="")
+    return RedirectResponse(target.url(), status_code=303)

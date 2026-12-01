@@ -29,6 +29,8 @@ its view, so the chips show where the matches are. Every user value is a bound p
 
 The rows (D5): :func:`row_view` turns one ``list_query`` row into a :class:`RowView`, the words
 the page shows (the status pill, the match mark, the two-line story and the chosen extras).
+The row choices saved per chip (D4): :func:`load_display`, :func:`save_display` and
+:func:`reset_display` keep one ``view_prefs`` row, ``tab='jobs'``, of ``<view>.show`` / ``<view>.rows`` pairs.
 Stored timestamps are naive UTC. The date filters compare the UTC date, while a row's
 "N days ago" counts in the stack's local zone (``job_story.days_ago``), so the two can disagree
 for a few hours around midnight.
@@ -42,10 +44,11 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode
 
 from findajob.actions import DASHBOARD_SCORE_MIN
-from findajob.web import decide, job_actions, job_story
+from findajob.audit import log_event
+from findajob.web import decide, job_actions, job_story, view_prefs
 from findajob.web.filters.query import build_filter_clauses
 from findajob.web.filters.registry import ALL_JOBS_FILTERS, APPLIED_AT_SQL
 from findajob.web.filters.url import ParsedFilters, parse_filter_params
@@ -149,6 +152,7 @@ VIEWS: tuple[View, ...] = (
 )
 
 _IDS = frozenset(v.id for v in VIEWS)
+VIEW_IDS = _IDS  # the chip ids, public for the route that must refuse an unknown one
 
 
 def view_url(view_id: str) -> str:
@@ -645,3 +649,113 @@ def _extra(
     if name == "history":
         return decide.applied_before_line(db, row, today=today, tz=tz, company_history=history)
     return (row["user_notes"] or "").strip()  # notes
+
+
+# --- Row choices saved per chip (D4) -----------------------------------------------------
+#
+# One ``view_prefs`` row, ``tab='jobs'``. Its ``query_string`` is ``<view>.show`` / ``<view>.rows``
+# pairs and nothing else: search, filters and sort are never stored (#1404's strip links carry
+# only ``view``, so a saved hidden filter would make a chip disagree with its count). A chip with
+# no extras and no compact rows is the default and has no pairs; the last chip's reset deletes the row.
+
+PREFS_TAB = "jobs"
+_PREFS_FIELDS = ("show", "rows")
+Prefs = dict[str, dict[str, str]]  # view id -> {"show": "pay,people", "rows": "compact"}
+
+
+def _parse_prefs(query_string: str) -> Prefs:
+    """The stored pairs, value by value allow-listed. Anything else in the row is ignored, never an error."""
+    prefs: Prefs = {}
+    for key, value in parse_qsl(query_string, keep_blank_values=True):
+        view, _, field = key.rpartition(".")
+        if view not in _IDS or field not in _PREFS_FIELDS:
+            continue
+        if field == "rows":
+            if value == "compact":
+                prefs.setdefault(view, {})["rows"] = value
+            continue
+        picked = {name.strip() for name in value.split(",")}
+        names = [name for name in SHOW_CHOICES if name in picked]
+        if names or not value:  # a stored empty choice is "none"; a value of only unknown names is damage
+            prefs.setdefault(view, {})["show"] = ",".join(names)
+    return prefs
+
+
+def _serialize_prefs(prefs: Prefs) -> str:
+    """Canonical text: chips in ``VIEWS`` order, ``show`` before ``rows``. Commas stay readable."""
+    pairs = [
+        (f"{v.id}.{field}", prefs[v.id][field])
+        for v in VIEWS
+        if v.id in prefs
+        for field in _PREFS_FIELDS
+        if field in prefs[v.id]
+    ]
+    return urlencode(pairs, safe=",")
+
+
+def load_display(db: sqlite3.Connection, view: str) -> tuple[tuple[str, ...] | None, str]:
+    """The chip's saved ``(show, rows)``. ``show`` is ``None`` when none is saved, ``()`` for a saved "none"."""
+    saved = _parse_prefs(view_prefs.load(db, PREFS_TAB) or "").get(view, {})
+    show: tuple[str, ...] | None = None
+    if "show" in saved:
+        show = tuple(n for n in saved["show"].split(",") if n)
+    return show, saved.get("rows", "")
+
+
+def _update_prefs(db: sqlite3.Connection, view: str, change: Callable[[Prefs], None]) -> bool:
+    """Read the row, apply ``change`` and write it back, as one transaction. ``False`` when the writer was busy.
+
+    ``BEGIN IMMEDIATE`` takes SQLite's write lock before the row is read, so a second save waits (the
+    connection's busy timeout) and then reads what the first committed: two saves for different chips
+    cannot drop each other's pairs. A busy writer (triage) is handled as #1236's ``_persist_view``: roll back,
+    log, and let the caller carry on, so the choice applies now and is not remembered. Any other
+    ``OperationalError`` is a real fault and is raised.
+    """
+    if view not in _IDS:
+        raise ValueError(f"unknown view: {view!r}")
+    try:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        prefs = _parse_prefs(view_prefs.load(db, PREFS_TAB) or "")
+        change(prefs)
+        if prefs:
+            view_prefs.save(db, PREFS_TAB, _serialize_prefs(prefs))
+        else:
+            view_prefs.reset(db, PREFS_TAB)
+        return True
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if "locked" not in str(exc):
+            raise
+        log_event("all_jobs_prefs_save_skipped", view=view, error=str(exc))
+        return False
+    except Exception:
+        db.rollback()
+        raise
+
+
+def save_display(db: sqlite3.Connection, view: str, show: Sequence[str], rows: str) -> bool:
+    """Remember the chip's extras and compact rows, keeping every other chip's. ``False`` when skipped (busy)."""
+    names = [name for name in SHOW_CHOICES if name in set(show)]
+
+    def change(prefs: Prefs) -> None:
+        mine: dict[str, str] = {}
+        if names:
+            mine["show"] = ",".join(names)
+        if rows == "compact":
+            mine["rows"] = "compact"
+        if mine:
+            prefs[view] = mine
+        else:
+            prefs.pop(view, None)
+
+    return _update_prefs(db, view, change)
+
+
+def reset_display(db: sqlite3.Connection, view: str) -> bool:
+    """Forget the chip's saved choices, keeping every other chip's. ``False`` when skipped (busy)."""
+
+    def change(prefs: Prefs) -> None:
+        prefs.pop(view, None)
+
+    return _update_prefs(db, view, change)
