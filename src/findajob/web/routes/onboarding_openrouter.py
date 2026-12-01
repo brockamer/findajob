@@ -31,6 +31,7 @@ from findajob import openrouter_credits
 from findajob.audit import log_event
 from findajob.onboarding import openrouter_connect
 from findajob.onboarding.keys import save_keys
+from findajob.paths import configured_web_url
 
 router = APIRouter()
 
@@ -54,7 +55,11 @@ _HOST_RE = re.compile(r"^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$"
 
 
 def _callback_url(request: Request) -> str:
-    # The scheme follows X-Forwarded-Proto (uvicorn runs with --proxy-headers).
+    # The configured address wins: it does not depend on headers a client can send.
+    configured = configured_web_url(Path(request.app.state.base_root) / "data" / ".env")
+    if configured:
+        return f"{configured}{_CALLBACK_PATH}"
+    # Otherwise the scheme follows X-Forwarded-Proto (uvicorn runs with --proxy-headers).
     # The host is the first X-Forwarded-Host when a proxy rewrote Host, the same
     # rule the cross-site check uses; a value that is not a plain host[:port] is
     # ignored, because the URL goes to OpenRouter and back to the browser.

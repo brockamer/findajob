@@ -39,6 +39,7 @@ Containerized deploys:
 import os
 import pathlib
 import re
+import urllib.parse
 
 # Image root: directory containing scripts/, src/, docs/. Computed from
 # this file's location BEFORE any env override — load-bearing. Walks
@@ -110,6 +111,41 @@ def parse_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
                 key, _, val = line.partition("=")
                 env[key.strip()] = val.strip().strip("'\"")
     return env
+
+
+# Addresses the shipped templates carry; a stack still holding one has not set its own.
+WEB_URL_PLACEHOLDERS = frozenset({"https://findajob-handle.example.com"})
+
+_UNSAFE_URL_CHARS = re.compile(r"[\s\x00-\x1f\x7f\\]")
+
+
+def configured_web_url(env_path: str | os.PathLike[str] | None = None) -> str | None:
+    """The address this instance is reached at (``FINDAJOB_WEB_URL``), or ``None``.
+
+    Reads ``data/.env`` first and the process environment second, without touching
+    ``os.environ``. The result has no trailing ``/`` and keeps any path prefix. It is
+    ``None`` when the value is unset, a shipped placeholder, or not a plain http(s)
+    address with a host, no user info, no query and no fragment: callers then derive
+    the address some other way.
+    """
+    try:
+        env = parse_env_file(env_path or f"{BASE}/data/.env")
+    except OSError:
+        env = {}
+    raw = (env.get("FINDAJOB_WEB_URL") or os.environ.get("FINDAJOB_WEB_URL") or "").strip()
+    value = raw.rstrip("/")
+    if not value or value in WEB_URL_PLACEHOLDERS or _UNSAFE_URL_CHARS.search(value):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(value)
+        parts.port  # noqa: B018 - raises ValueError on a malformed port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    if "@" in parts.netloc or parts.query or parts.fragment or "?" in value or "#" in value:
+        return None
+    return value
 
 
 # The ``_{YYYY-MM-DD}_{HHMMSS}`` suffix prep gives every job folder
