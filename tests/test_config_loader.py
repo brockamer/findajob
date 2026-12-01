@@ -584,7 +584,7 @@ class TestScorerScope:
 
     def test_shipped_default_table(self):
         d = config_loader._DEFAULT_SCORER_SCOPE
-        for label in ("Not relevant", "Skills Mismatch", "Low Fit Score"):
+        for label in ("Not relevant", "Skills Mismatch", "Not a good fit", "Low Fit Score"):
             assert d[label] == "role"
         assert d["Company Not a Fit"] == "company"
         for label in ("Geography", "Compensation", "Company passed", "Stale/Closed", "Already Applied", "Other"):
@@ -593,7 +593,7 @@ class TestScorerScope:
     def test_missing_file_returns_defaults(self, monkeypatch, tmp_path):
         self._point(monkeypatch, tmp_path)
         scopes = config_loader.load_scorer_scopes()
-        assert set(scopes) == set(config_loader._DEFAULT_REJECT_REASONS)
+        assert set(scopes) == set(config_loader._DEFAULT_REJECT_REASONS) | {"Low Fit Score"}
         assert scopes["Skills Mismatch"] == "role"
         assert scopes["Company Not a Fit"] == "company"
         assert scopes["Geography"] == "none"
@@ -1058,3 +1058,74 @@ class TestLoadCritiqueThemeStopwords:
         config_loader._reset_cache()
         with pytest.raises(ConfigError, match="top level must be a mapping"):
             config_loader.load_critique_theme_stopwords()
+
+
+class TestRejectReasonAlias:
+    """#1401: "Low Fit Score" was renamed "Not a good fit"; the old label keeps its meaning.
+
+    Stored rows still carry the old label, and a saved reject_reasons.yaml
+    never lists it, so the alias is applied when the file is read.
+    """
+
+    @staticmethod
+    def _point(monkeypatch, tmp_path, text=None):
+        f = tmp_path / "reject_reasons.yaml"
+        if text is not None:
+            f.write_text(text)
+        monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", f)
+        return f
+
+    def test_alias_table(self):
+        assert config_loader.REJECT_REASON_ALIASES == {"Low Fit Score": "Not a good fit"}
+
+    def test_defaults_rename_in_place(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert reasons[7] == "Not a good fit"
+        assert "Low Fit Score" not in reasons
+        assert {"Not a good fit", "Low Fit Score"} <= title_signal
+
+    def test_default_scopes_include_the_alias(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        scopes = config_loader.load_scorer_scopes()
+        assert scopes["Not a good fit"] == "role"
+        assert scopes["Low Fit Score"] == "role"
+
+    def test_saved_file_gives_the_alias_the_new_labels_title_signal_and_scope(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        config_loader.save_reject_reasons(
+            ("Skills Mismatch", "Not a good fit", "Other"),
+            frozenset({"Not a good fit"}),
+            scorer_scope={"Not a good fit": "company"},
+        )
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert reasons == ("Skills Mismatch", "Not a good fit", "Other")
+        assert title_signal == frozenset({"Not a good fit", "Low Fit Score"})
+        scopes = config_loader.load_scorer_scopes()
+        assert scopes["Low Fit Score"] == "company"
+        assert scopes["Not a good fit"] == "company"
+
+    def test_new_label_not_title_signal_leaves_the_alias_out(self, monkeypatch, tmp_path):
+        self._point(
+            monkeypatch, tmp_path, "reasons:\n  - Not a good fit\n  - Other\ntitle_signal_reasons:\n  - Other\n"
+        )
+        _, title_signal = config_loader.load_reject_reasons()
+        assert title_signal == frozenset({"Other"})
+
+    def test_new_label_not_listed_adds_no_alias(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path, "reasons:\n  - Alpha\ntitle_signal_reasons:\n  - Alpha\n")
+        _, title_signal = config_loader.load_reject_reasons()
+        assert title_signal == frozenset({"Alpha"})
+        assert config_loader.load_scorer_scopes() == {"Alpha": "none"}
+
+    def test_file_that_lists_the_old_label_is_left_as_written(self, monkeypatch, tmp_path):
+        self._point(
+            monkeypatch,
+            tmp_path,
+            "reasons:\n  - Not a good fit\n  - Low Fit Score\ntitle_signal_reasons:\n  - Not a good fit\n"
+            "scorer_scope:\n  Not a good fit: role\n  Low Fit Score: company\n",
+        )
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert reasons == ("Not a good fit", "Low Fit Score")
+        assert title_signal == frozenset({"Not a good fit"})
+        assert config_loader.load_scorer_scopes() == {"Not a good fit": "role", "Low Fit Score": "company"}

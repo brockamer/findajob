@@ -44,11 +44,21 @@ _DEFAULT_REJECT_REASONS: tuple[str, ...] = (
     "Company Not a Fit",
     "Stale/Closed",
     "Already Applied",
-    "Low Fit Score",
+    "Not a good fit",
     "Company passed",
     "Other",
 )
-_DEFAULT_TITLE_SIGNAL_REASONS: frozenset[str] = frozenset({"Skills Mismatch", "Low Fit Score"})
+# "Low Fit Score" is the old name of "Not a good fit" (#1401). Stored rows still
+# carry it, and a saved reject_reasons.yaml never lists it, so it is in the set
+# here as well as being added by `REJECT_REASON_ALIASES` when a file is read.
+_DEFAULT_TITLE_SIGNAL_REASONS: frozenset[str] = frozenset({"Skills Mismatch", "Not a good fit", "Low Fit Score"})
+
+# Old reject-reason label -> the label that replaced it (#1401). Rows already in
+# the database keep the old label; it is never rewritten. When the new label is
+# listed and the old one is not, the old label gets the new label's title-signal
+# flag and scorer scope when the files are read, so it keeps teaching the same
+# thing. A file that lists the old label itself is read exactly as written.
+REJECT_REASON_ALIASES: dict[str, str] = {"Low Fit Score": "Not a good fit"}
 
 # Field-agnostic default for the outreach contact-ranking domain boost: empty.
 # Domain vocabulary is operator/field-specific, so it lives ONLY in gitignored
@@ -463,7 +473,12 @@ def load_reject_reasons() -> tuple[tuple[str, ...], frozenset[str]]:
         if not isinstance(t, str):
             raise ConfigError(f"reject_reasons.yaml: title_signal_reasons entry is not a string: {t!r}")
 
-    return (tuple(raw_reasons), frozenset(raw_title))
+    reasons = tuple(raw_reasons)
+    title_signal = set(raw_title)
+    for old, new in REJECT_REASON_ALIASES.items():
+        if new in title_signal and old not in reasons:
+            title_signal.add(old)
+    return (reasons, frozenset(title_signal))
 
 
 # #1337: what a reject reason teaches the scorer. "role" = the posting's role is
@@ -473,7 +488,8 @@ SCORER_SCOPES: tuple[str, ...] = ("role", "company", "none")
 _DEFAULT_SCORER_SCOPE: dict[str, str] = {
     "Not relevant": "role",
     "Skills Mismatch": "role",
-    "Low Fit Score": "role",
+    "Not a good fit": "role",
+    "Low Fit Score": "role",  # alias of "Not a good fit" (REJECT_REASON_ALIASES)
     "Company Not a Fit": "company",
     "Geography": "none",
     "Compensation": "none",
@@ -518,7 +534,11 @@ def load_scorer_scopes() -> dict[str, str]:
     """
     reasons, _ = load_reject_reasons()
     explicit = _explicit_scorer_scope()
-    return {r: explicit.get(r, _DEFAULT_SCORER_SCOPE.get(r, "none")) for r in reasons}
+    scopes = {r: explicit.get(r, _DEFAULT_SCORER_SCOPE.get(r, "none")) for r in reasons}
+    for old, new in REJECT_REASON_ALIASES.items():
+        if new in scopes and old not in scopes:
+            scopes[old] = scopes[new]
+    return scopes
 
 
 def unscoped_reject_reasons() -> tuple[str, ...]:

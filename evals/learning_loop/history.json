@@ -1796,6 +1796,7 @@
   "Compensation": "none",
   "Geography": "none",
   "Low Fit Score": "role",
+  "Not a good fit": "role",
   "Not relevant": "role",
   "Other": "none",
   "Skills Mismatch": "role",

@@ -219,7 +219,7 @@ Onboarding writes your own reject reasons, in your words, to `config/reject_reas
 5. **Company Not a Fit** — ethical, cultural, or trajectory objection.
 6. **Stale/Closed** — posting is dead.
 7. **Already Applied** — duplicate of one you've already sent.
-8. **Low Fit Score** — scorer rated it low and you agree; you're acknowledging the cut.
+8. **Not a good fit** — findajob rated it low and you agree. Passes from before this label changed keep the old name, "Low Fit Score", and still teach findajob the same thing.
 9. **Company passed** — the company turned you down; the default reason when you mark a job Not Selected.
 10. **Other** — free-form; pair with a note.
 

@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 from findajob.audit import write_audit
-from findajob.config_loader import load_reject_reasons
+from findajob.config_loader import REJECT_REASON_ALIASES, load_reject_reasons
 from findajob.db import connect
 from findajob.paths import BASE
 
@@ -67,7 +67,8 @@ def cleanup(dry_run: bool = False) -> int:
         return 1
 
     canonical_reasons, _title_signal = load_reject_reasons()
-    canonical = frozenset(canonical_reasons)
+    # A renamed default's old label ("Low Fit Score") is still a valid stored value.
+    canonical = frozenset(canonical_reasons) | frozenset(REJECT_REASON_ALIASES)
 
     if FALLBACK not in canonical:
         print(

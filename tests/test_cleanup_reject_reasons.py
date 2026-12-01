@@ -244,3 +244,27 @@ class TestCleanup:
         assert pre == post
         # No audit entries written
         assert len(_read_audit(db_path, changed_by="reject_reason_cleanup_445")) == 0
+
+
+class TestAliasedLabel:
+    """#1401: a stored "Low Fit Score" is the old name of a default reason, not a stray value."""
+
+    def test_old_default_label_is_left_alone_on_the_shipped_defaults(self, tmp_path, monkeypatch):
+        db_path = tmp_path / "pipeline.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.executescript(SCHEMA)
+        old = _insert(conn, "Low Fit Score")
+        stray = _insert(conn, "Some Future Garbage Value")
+        conn.close()
+
+        monkeypatch.setattr(cleanup_reject_reasons, "DB_PATH", db_path)
+        config_loader._reset_cache()
+        monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "missing.yaml")
+
+        assert "Not a good fit" in config_loader._DEFAULT_REJECT_REASONS
+        assert cleanup_reject_reasons.cleanup() == 0
+
+        post = _read_reasons(db_path)
+        assert post[old] == "Low Fit Score"
+        assert post[stray] == "Other"
+        assert [r["old_value"] for r in _read_audit(db_path)] == ["Some Future Garbage Value"]

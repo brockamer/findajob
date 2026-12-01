@@ -48,7 +48,9 @@ reasons:
   - "Company Not a Fit"
   - "Stale/Closed"
   - "Already Applied"
-  - "Low Fit Score"
+  # "Not a good fit" was called "Low Fit Score". Old rejections keep that label,
+  # and findajob reads it as this one (same title-signal flag, same scope).
+  - "Not a good fit"
   - "Other"
 
 title_signal_reasons:
@@ -61,7 +63,7 @@ title_signal_reasons:
   # Reasons NOT in this list are excluded from prefilter analysis (e.g.
   # "Already Applied" or "Stale/Closed" don't indicate a scorer miss).
   - "Skills Mismatch"
-  - "Low Fit Score"
+  - "Not a good fit"
 
 scorer_scope:
   # What findajob may learn from a rejection with each reason. For now it only
@@ -78,7 +80,7 @@ scorer_scope:
   # "Too Senior", should be `none`: seniority is not a judgement about the role
   # itself. Keys are quoted strings and must match a label in `reasons`.
   "Skills Mismatch": role
-  "Low Fit Score": role
+  "Not a good fit": role
   "Company Not a Fit": company
   "Geography": none
   "Compensation": none
