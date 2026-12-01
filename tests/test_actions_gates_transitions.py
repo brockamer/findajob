@@ -629,7 +629,7 @@ class TestReattribute:
         _assert_untouched(db, stage="applied", fp="src")
         _assert_untouched(db, stage="applied", fp="tgt")
 
-    def test_a_missing_target_rolls_back_both_rows(self, db: sqlite3.Connection, root: Path) -> None:
+    def test_a_missing_target_writes_nothing(self, db: sqlite3.Connection, root: Path) -> None:
         src_folder, _ = self._pair(db, root)
 
         result = actions.request_reattribute(db, "src", "no-such-target", "x")

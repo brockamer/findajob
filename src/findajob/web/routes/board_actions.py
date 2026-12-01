@@ -110,7 +110,8 @@ def _raise_for(
     details = {"wrong_stage": wrong_stage, "prep_running": prep_running, "undo_expired": undo_expired}
     if result.outcome in details:
         detail = details[result.outcome]
-        assert detail is not None, f"the route maps no 409 detail for {result.outcome}"
+        if detail is None:
+            raise RuntimeError(f"the route maps no 409 detail for {result.outcome}")
         raise HTTPException(status_code=409, detail=detail)
 
 
@@ -614,7 +615,7 @@ def un_reject(
 
 
 def _fetch_un_reject_job_with_date(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
-    """Like _fetch_un_reject_job but JOINs audit_log for the rejection date.
+    """The un-reject confirm row: the job's rejected fields plus the rejection date from audit_log.
 
     Mirrors the LEFT JOIN subquery from _rejected_source() in board.py so the
     confirm-modal context can show 'rejected on YYYY-MM-DD'. Indexed by j.id;

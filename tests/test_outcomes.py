@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import re
 import sqlite3
+import tokenize
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -469,26 +471,57 @@ _REPO = Path(__file__).resolve().parent.parent
 
 
 def _callers_of(name: str) -> set[str]:
-    """Files under src/ and scripts/ with a line that calls ``name(`` (its own ``def`` excluded)."""
+    """Files under src/ and scripts/ whose code names ``name`` (its own ``def`` excluded).
+
+    Matches real name tokens, so comments and docstrings never count, while an
+    alias import (``from m import name as x``) or ``module.name`` still does.
+    A ``getattr`` by string is not caught."""
     callers = set()
     for root in ("src", "scripts"):
         for path in (_REPO / root).rglob("*.py"):
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if f"{name}(" in line and not line.lstrip().startswith(f"def {name}("):
-                    callers.add(path.relative_to(_REPO).as_posix())
+            toks = list(tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline))
+            for i, tok in enumerate(toks):
+                if tok.type == tokenize.NAME and tok.string == name:
+                    prev = toks[i - 1].string if i else ""
+                    if prev != "def":
+                        callers.add(path.relative_to(_REPO).as_posix())
+                        break
     return callers
 
 
 def _functions_calling(path: Path, name: str) -> set[str]:
-    """Top-level functions in ``path`` whose body calls ``name``."""
+    """Functions and methods in ``path`` that refer to ``name``, plus ``<module>`` for a module-level reference."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     out = set()
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name != name:
-            for sub in ast.walk(node):
-                if isinstance(sub, ast.Call) and getattr(sub.func, "id", getattr(sub.func, "attr", None)) == name:
-                    out.add(node.name)
+        if isinstance(node, ast.ClassDef):
+            out |= {f"{node.name}.{m}" for m in _names_referencing(node.body, name)}
+    out |= _names_referencing(tree.body, name)
+    if _module_level_references(tree.body, name):
+        out.add("<module>")
     return out
+
+
+def _refers_to(sub: ast.AST, name: str) -> bool:
+    return (isinstance(sub, ast.Name) and sub.id == name) or (isinstance(sub, ast.Attribute) and sub.attr == name)
+
+
+def _names_referencing(body: list[ast.stmt], name: str) -> set[str]:
+    out = set()
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name != name:
+            if any(_refers_to(sub, name) for sub in ast.walk(node)):
+                out.add(node.name)
+    return out
+
+
+def _module_level_references(body: list[ast.stmt], name: str) -> bool:
+    return any(
+        _refers_to(sub, name)
+        for node in body
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))
+        for sub in ast.walk(node)
+    )
 
 
 def test_only_operator_routes_reach_handle_not_selected():
