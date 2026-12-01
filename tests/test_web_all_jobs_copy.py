@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -85,26 +86,75 @@ TOO_SHORT = "The posting was too short to judge."
 OPEN_APPLICATION = "You have an application open at this company."
 
 
-@pytest.fixture(autouse=True)
-def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TZ", "UTC")
-    monkeypatch.setattr(job_story, "today_local", lambda tz=None, now=None: date(2026, 3, 12))
+@pytest.fixture(scope="module", autouse=True)
+def _module_patches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """The clock, the zone and the reject reasons, once for the module.
+
+    No reject_reasons.yaml: the page reads the built-in reasons, never a file on this machine.
+    """
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TZ", "UTC")
+        mp.setattr(job_story, "today_local", lambda tz=None, now=None: date(2026, 3, 12))
+        reasons = tmp_path_factory.mktemp("reasons") / "config" / "reject_reasons.yaml"
+        mp.setattr(config_loader, "_REJECT_REASONS_PATH", reasons)
+        yield
 
 
-@pytest.fixture(autouse=True)
-def _default_reasons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No reject_reasons.yaml: the page reads the built-in reasons, never a file on this machine."""
-    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "config" / "reject_reasons.yaml")
+def _fingerprint(base: Path) -> tuple[object, ...]:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        return (
+            conn.execute("SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM jobs").fetchone(),
+            conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM audit_log").fetchone(),
+            conn.execute("SELECT COUNT(*) FROM view_prefs").fetchone(),
+        )
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory: pytest.TempPathFactory, _module_patches: None) -> Iterator[Path]:
+    """One read-only world for every test that only reads. A test that writes uses ``scratch``."""
+    with pytest.MonkeyPatch.context() as mp:
+        base = make_base(tmp_path_factory.mktemp("world"), mp)
+        _seed_world(base)
+        before = _fingerprint(base)
+        yield base
+        assert _fingerprint(base) == before, "a test wrote to the shared world"
+
+
+@pytest.fixture(scope="module")
+def client(world: Path) -> TestClient:
+    return client_for(world)
+
+
+@pytest.fixture(scope="module")
+def _scratch_base(tmp_path_factory: pytest.TempPathFactory, _module_patches: None) -> Iterator[Path]:
+    with pytest.MonkeyPatch.context() as mp:
+        yield make_base(tmp_path_factory.mktemp("scratch"), mp)
+
+
+@pytest.fixture(scope="module")
+def _scratch_client(_scratch_base: Path) -> TestClient:
+    return client_for(_scratch_base)
 
 
 @pytest.fixture()
-def base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    return make_base(tmp_path, monkeypatch)
+def scratch(_scratch_base: Path) -> Path:
+    """An empty database for a test that seeds its own jobs. It is emptied before each test."""
+    conn = sqlite3.connect(_scratch_base / "pipeline.db")
+    try:
+        conn.execute("DELETE FROM audit_log")
+        conn.execute("DELETE FROM jobs")
+        conn.commit()
+    finally:
+        conn.close()
+    return _scratch_base
 
 
 @pytest.fixture()
-def client(base: Path) -> TestClient:
-    return client_for(base)
+def scratch_client(scratch: Path, _scratch_client: TestClient) -> TestClient:
+    return _scratch_client
 
 
 # ── the world: one job in every chip, and the jobs that are in no chip ───────────
@@ -482,8 +532,7 @@ def test_the_chip_ids_are_the_url_contract() -> None:
 
 @pytest.mark.parametrize("compact", [False, True], ids=["full", "compact"])
 @pytest.mark.parametrize("view", CHIP_IDS)
-def test_each_chip_shows_its_own_rows_in_plain_words(base: Path, client: TestClient, view: str, compact: bool) -> None:
-    _seed_world(base)
+def test_each_chip_shows_its_own_rows_in_plain_words(client: TestClient, view: str, compact: bool) -> None:
     url = f"/jobs/?view={view}&show={ALL_SHOW}" + ("&rows=compact" if compact else "")
     html = _get(client, url)
     _check_copy(html, url)
@@ -522,8 +571,7 @@ def _list_text(html: str) -> str:
     return visible_text(html[html.index('class="jlist"') : html.index("<dialog")])
 
 
-def test_the_chip_counts_are_the_only_numbers_beside_a_chip_label(base: Path, client: TestClient) -> None:
-    _seed_world(base)
+def test_the_chip_counts_are_the_only_numbers_beside_a_chip_label(client: TestClient) -> None:
     html = _get(client, "/jobs/")
     nav = _chip_nav(html)
     for view, label in (
@@ -553,19 +601,31 @@ def test_the_chip_counts_are_the_only_numbers_beside_a_chip_label(base: Path, cl
     assert re.sub(r"\s+\d+", "", visible_text(nav)) == "Which jobs " + labels
 
 
-def test_a_chip_with_no_jobs_is_hidden_unless_it_is_the_current_chip(base: Path, client: TestClient) -> None:
-    seed_job(base, fingerprint="one", title="Dock Supervisor", relevance_score=9)
-    quiet = visible_text(_chip_nav(_get(client, "/jobs/")))
+def test_every_chip_nav_is_only_labels_and_counts(client: TestClient) -> None:
+    """On each chip's own page the chip row reads as labels and counts, and no chip link carries a label or title."""
+    labels = "All|New|Ready for you|Researching|Applied|Interviewing|Offer|Later|Backup|Check this one"
+    labels += "|You passed|They passed|Withdrew|Fair matches|Weak matches"
+    exact = re.compile(rf"^Which jobs(?: (?:{labels}) \d+)+$")
+    for view in CHIP_IDS:
+        nav = _chip_nav(_get(client, f"/jobs/?view={view}"))
+        assert exact.match(visible_text(nav)), (view, visible_text(nav))
+        for tag, attrs in re.findall(r'<(a|span)((?: [\w-]+="[^"]*")*)>', nav):
+            names = set(re.findall(r" ([\w-]+)=", attrs))
+            assert names <= {"class", "href", "aria-current"}, (view, tag, names)
+
+
+def test_a_chip_with_no_jobs_is_hidden_unless_it_is_the_current_chip(scratch: Path, scratch_client: TestClient) -> None:
+    seed_job(scratch, fingerprint="one", title="Dock Supervisor", relevance_score=9)
+    quiet = visible_text(_chip_nav(_get(scratch_client, "/jobs/")))
     assert quiet == "Which jobs All 1 New 1"
     for hidden in ("Backup", "Offer", "Later", "Withdrew", "Check this one", "Weak matches"):
         assert hidden not in quiet
-    current = visible_text(_chip_nav(_get(client, "/jobs/?view=later")))
+    current = visible_text(_chip_nav(_get(scratch_client, "/jobs/?view=later")))
     assert current == "Which jobs All 1 New 1 Later 0"
     assert "Backup" not in current
 
 
-def test_a_chip_carries_the_search_filters_and_sort_but_not_the_row_choices(base: Path, client: TestClient) -> None:
-    _seed_world(base)
+def test_a_chip_carries_the_search_filters_and_sort_but_not_the_row_choices(client: TestClient) -> None:
     html = _get(client, f"/jobs/?q=dock&match=strong&sort=company&show={ALL_SHOW}&rows=compact")
     nav = _chip_nav(html)
     links = re.findall(r'href="([^"]+)"', nav)
@@ -585,6 +645,7 @@ class Story:
     view: str
     expect: tuple[str, ...]
     absent: tuple[str, ...] = ()
+    once: tuple[str, ...] = ()  # each appears exactly once
 
 
 STORIES = (
@@ -616,7 +677,8 @@ STORIES = (
         "a job saved for later and blocked by an open application",
         "later",
         ("Saved for later 3 days ago · " + OPEN_APPLICATION, "Saved for later 7 days ago"),
-        (OPEN_APPLICATION + " " + OPEN_APPLICATION,),
+        (),
+        (OPEN_APPLICATION,),
     ),
     Story(
         "a job with a kept briefing says it is ready, with no why-it-matched",
@@ -652,8 +714,7 @@ STORIES = (
 
 
 @pytest.mark.parametrize("story", STORIES, ids=[s.name for s in STORIES])
-def test_each_story_reads_in_plain_words(base: Path, client: TestClient, story: Story) -> None:
-    _seed_world(base)
+def test_each_story_reads_in_plain_words(client: TestClient, story: Story) -> None:
     url = f"/jobs/?view={story.view}&show={ALL_SHOW}"
     html = _get(client, url)
     _check_copy(html, url)
@@ -662,36 +723,37 @@ def test_each_story_reads_in_plain_words(base: Path, client: TestClient, story: 
         assert word in text, (story.name, word)
     for word in story.absent:
         assert word not in text, (story.name, word)
+    for word in story.once:
+        assert text.count(word) == 1, (story.name, word, text.count(word))
 
 
-def test_a_job_findajob_set_aside_is_in_all_only_and_never_in_you_passed(base: Path, client: TestClient) -> None:
-    _seed_world(base)
+def test_a_job_findajob_set_aside_is_in_all_only_and_never_in_you_passed(client: TestClient) -> None:
     in_all = visible_text(_get(client, "/jobs/?view=all"))
     assert "Parts Runner" in in_all
     for view in CHIP_IDS[1:]:
         assert "Parts Runner" not in visible_text(_get(client, f"/jobs/?view={view}")), view
 
 
-def test_other_shows_only_where_the_user_chose_it(base: Path, client: TestClient) -> None:
+def test_other_shows_only_where_the_user_chose_it(scratch: Path, scratch_client: TestClient) -> None:
     chosen = seed_job(
-        base,
+        scratch,
         fingerprint="a",
         title="Chosen Close",
         stage="rejected",
         reject_reason="Other",
         stage_updated="2026-03-08 09:00:00",
     )
-    add_stage(base, chosen, "rejected", at="2026-03-08 09:00:00", old="scored")
+    add_stage(scratch, chosen, "rejected", at="2026-03-08 09:00:00", old="scored")
     aside = seed_job(
-        base,
+        scratch,
         fingerprint="b",
         title="Set Aside",
         stage="rejected",
         reject_reason="Other",
         stage_updated="2026-03-08 09:00:00",
     )
-    add_stage(base, aside, "rejected", at="2026-03-08 09:00:00", old="enriched")
-    html = _get(client, "/jobs/")
+    add_stage(scratch, aside, "rejected", at="2026-03-08 09:00:00", old="enriched")
+    html = _get(scratch_client, "/jobs/")
     text = _check_copy(html, "/jobs/")
     assert "You passed 4 days ago · Other" in text  # the user's own pick
     assert "findajob set this one aside 4 days ago" in text
@@ -702,8 +764,7 @@ def test_other_shows_only_where_the_user_chose_it(base: Path, client: TestClient
 # ── the sheets and the toolbar ──────────────────────────────────────────────────
 
 
-def test_the_toolbar_and_both_sheets_say_only_approved_words(base: Path, client: TestClient) -> None:
-    _seed_world(base)
+def test_the_toolbar_and_both_sheets_say_only_approved_words(client: TestClient) -> None:
     html = _get(client, f"/jobs/?q=dock&match=strong,fair&remote=Hybrid&people=1&docs=1&show={ALL_SHOW}&rows=compact")
     text = _check_copy(html, "toolbar")
     for word in (
@@ -774,29 +835,106 @@ class Filter:
     expect: tuple[str, ...]
     absent: tuple[str, ...] = ()
     removes: tuple[str, ...] = ()
+    siblings: tuple[str, ...] = ()  # words that must not be on the strip: the same filter's other choices
 
 
 FILTERS = (
-    Filter("search", "q=dock", ("Search: dock", "Clear all"), ("Search: q",), ("Remove Search: dock",)),
-    Filter("strong", "match=strong", ("Strong match", "Clear all"), (), ("Remove Strong match",)),
-    Filter("good", "match=good", ("Good match",), (), ("Remove Good match",)),
-    Filter("fair", "match=fair", ("Fair match",), (), ("Remove Fair match",)),
-    Filter("weak", "match=weak", ("Weak match",), (), ("Remove Weak match",)),
-    Filter("remote", "remote=Remote", ("Remote",), (), ("Remove Remote",)),
-    Filter("hybrid", "remote=Hybrid", ("Hybrid",), (), ("Remove Hybrid",)),
-    Filter("onsite", "remote=On-site", ("On-site",), (), ("Remove On-site",)),
-    Filter("found from", "found_from=2026-03-01", ("Found from Mar 1",), ("Found until", "2026-03-01"), ()),
-    Filter("found until", "found_to=2026-03-30", ("Found until Mar 30",), ("Found from", "2026-03-30"), ()),
-    Filter("applied from", "applied_from=2026-03-02", ("Applied from Mar 2",), ("Applied until", "2026-03-02"), ()),
-    Filter("applied until", "applied_to=2026-03-31", ("Applied until Mar 31",), ("Applied from", "2026-03-31"), ()),
-    Filter("people", "people=1", ("People you know",), (), ("Remove People you know",)),
-    Filter("documents", "docs=1", ("Has documents",), (), ("Remove Has documents",)),
+    Filter(
+        "search",
+        "q=dock",
+        ("Search: dock", "Clear all"),
+        ("Search: q",),
+        ("Remove Search: dock",),
+        ("Strong match", "Remote", "People you know", "Found from"),
+    ),
+    Filter(
+        "strong",
+        "match=strong",
+        ("Strong match", "Clear all"),
+        (),
+        ("Remove Strong match",),
+        ("Good match", "Fair match", "Weak match", "Search:", "Remote"),
+    ),
+    Filter(
+        "good",
+        "match=good",
+        ("Good match",),
+        (),
+        ("Remove Good match",),
+        ("Strong match", "Fair match", "Weak match", "Search:", "Remote"),
+    ),
+    Filter(
+        "fair",
+        "match=fair",
+        ("Fair match",),
+        (),
+        ("Remove Fair match",),
+        ("Strong match", "Good match", "Weak match", "Search:", "Remote"),
+    ),
+    Filter(
+        "weak",
+        "match=weak",
+        ("Weak match",),
+        (),
+        ("Remove Weak match",),
+        ("Strong match", "Good match", "Fair match", "Search:", "Remote"),
+    ),
+    Filter("remote", "remote=Remote", ("Remote",), (), ("Remove Remote",), ("Hybrid", "On-site", "Strong match")),
+    Filter("hybrid", "remote=Hybrid", ("Hybrid",), (), ("Remove Hybrid",), ("Remote", "On-site", "Strong match")),
+    Filter("onsite", "remote=On-site", ("On-site",), (), ("Remove On-site",), ("Remote", "Hybrid", "Strong match")),
+    Filter(
+        "found from",
+        "found_from=2026-03-01",
+        ("Found from Mar 1",),
+        ("Found until", "2026-03-01"),
+        (),
+        ("Found until", "Applied from", "Applied until", "Search:", "Remote", "Strong match"),
+    ),
+    Filter(
+        "found until",
+        "found_to=2026-03-30",
+        ("Found until Mar 30",),
+        ("Found from", "2026-03-30"),
+        (),
+        ("Found from", "Applied from", "Applied until", "Search:", "Remote", "Strong match"),
+    ),
+    Filter(
+        "applied from",
+        "applied_from=2026-03-02",
+        ("Applied from Mar 2",),
+        ("Applied until", "2026-03-02"),
+        (),
+        ("Applied until", "Found from", "Found until", "Search:", "Remote", "Strong match"),
+    ),
+    Filter(
+        "applied until",
+        "applied_to=2026-03-31",
+        ("Applied until Mar 31",),
+        ("Applied from", "2026-03-31"),
+        (),
+        ("Applied from", "Found from", "Found until", "Search:", "Remote", "Strong match"),
+    ),
+    Filter(
+        "people",
+        "people=1",
+        ("People you know",),
+        (),
+        ("Remove People you know",),
+        ("Has documents", "Search:", "Remote", "Strong match"),
+    ),
+    Filter(
+        "documents",
+        "docs=1",
+        ("Has documents",),
+        (),
+        ("Remove Has documents",),
+        ("People you know", "Search:", "Remote", "Strong match"),
+    ),
 )
 
 
 @pytest.mark.parametrize("flt", FILTERS, ids=[f.name for f in FILTERS])
-def test_each_active_filter_reads_in_words(base: Path, client: TestClient, flt: Filter) -> None:
-    _seed_world(base)
+def test_each_active_filter_reads_in_words(client: TestClient, flt: Filter) -> None:
     html = _get(client, f"/jobs/?view=all&{flt.query}")
     text = _check_copy(html, flt.query)
     start = html.index('class="jactive"')
@@ -809,12 +947,14 @@ def test_each_active_filter_reads_in_words(base: Path, client: TestClient, flt: 
     for label in flt.removes:
         assert f'aria-label="{label}"' in active, (flt.name, label)
     assert "Clear all" in active_text
-    # One chip per filter: no other filter's words are on the strip.
-    assert active_text.count("✕") == len(re.findall(r'class="x"', active))
+    # One chip for the one filter, and none of the same filter's other choices on the strip.
+    assert active.count('<span class="chip">') == 1, (flt.name, active)
+    assert active_text.count("✕") == 1
+    for word in flt.siblings:
+        assert word not in active_text, (flt.name, word)
 
 
-def test_every_filter_at_once_is_still_plain(base: Path, client: TestClient) -> None:
-    _seed_world(base)
+def test_every_filter_at_once_is_still_plain(client: TestClient) -> None:
     query = (
         "q=dock&match=strong,good,fair,weak&remote=Remote,Hybrid,On-site&found_from=2026-03-01&found_to=2026-03-30"
         "&applied_from=2026-03-02&applied_to=2026-03-31&people=1&docs=1"
@@ -830,43 +970,45 @@ def test_every_filter_at_once_is_still_plain(base: Path, client: TestClient) -> 
             "Applied until Mar 31",
         ):
             assert word in text, (url, word)
-        assert "No jobs match." in text or "Dock Supervisor" in text
+        # No job in the world has documents, so the stacked filters match none.
+        assert "No jobs match." in text and "Dock Supervisor" not in text
+        assert text.count("Clear filters") == 2
 
 
 # ── empty states ────────────────────────────────────────────────────────────────
 
 
-def test_an_empty_list_with_no_filters_says_nothing_is_here_yet(base: Path, client: TestClient) -> None:
-    html = _get(client, "/jobs/")
+def test_an_empty_list_with_no_filters_says_nothing_is_here_yet(scratch: Path, scratch_client: TestClient) -> None:
+    html = _get(scratch_client, "/jobs/")
     text = _check_copy(html, "/jobs/")
     assert "No jobs here yet." in text
-    assert "No jobs match." not in text and "Clear filters" not in text.replace("Clear filters", "", 1)
+    assert "No jobs match." not in text
+    assert text.count("Clear filters") == 1  # the Filters sheet's own button, not an empty-state link
     assert "Show more" not in text
     assert text.count("No jobs here yet.") == 1
 
 
-@pytest.mark.parametrize("view", CHIP_IDS)
-def test_every_empty_chip_says_nothing_is_here_yet(base: Path, client: TestClient, view: str) -> None:
-    seed_job(base, fingerprint="x", title="Lonely Posting", stage="discovered")
-    html = _get(client, f"/jobs/?view={view}")
-    text = _check_copy(html, view)
-    if view == "all":
-        assert "Lonely Posting" in text and "No jobs here yet." not in text
-        return
-    assert "No jobs here yet." in text
-    assert "No jobs match." not in text
-    assert "Lonely Posting" not in text
-    assert "Show more" not in text
+def test_every_empty_chip_says_nothing_is_here_yet(scratch: Path, scratch_client: TestClient) -> None:
+    seed_job(scratch, fingerprint="x", title="Lonely Posting", stage="discovered")
+    for view in CHIP_IDS:
+        html = _get(scratch_client, f"/jobs/?view={view}")
+        text = _check_copy(html, view)
+        if view == "all":
+            assert "Lonely Posting" in text and "No jobs here yet." not in text
+            continue
+        assert "No jobs here yet." in text, view
+        assert "No jobs match." not in text, view
+        assert "Lonely Posting" not in text, view
+        assert "Show more" not in text, view
+        assert text.count("Clear filters") == 1, view
 
 
 @pytest.mark.parametrize("view", ("all", "new", "later"))
-def test_a_filter_that_matches_nothing_says_so_and_offers_to_clear_it(
-    base: Path, client: TestClient, view: str
-) -> None:
-    _seed_world(base)
+def test_a_filter_that_matches_nothing_says_so_and_offers_to_clear_it(client: TestClient, view: str) -> None:
     html = _get(client, f"/jobs/?view={view}&q=nothinglikeit&show={ALL_SHOW}")
     text = _check_copy(html, view)
-    assert "No jobs match." in text and "Clear filters" in text
+    assert "No jobs match." in text
+    assert text.count("Clear filters") == 2  # the empty state's link and the Filters sheet's button
     assert "No jobs here yet." not in text
     assert "Search: nothinglikeit" in text
     assert "Dock Supervisor" not in text
@@ -898,24 +1040,23 @@ def _seed_many(base: Path, n: int) -> None:
         conn.close()
 
 
-@pytest.mark.parametrize("compact", [False, True], ids=["full", "compact"])
-def test_show_more_and_the_rows_it_loads_are_plain(base: Path, client: TestClient, compact: bool) -> None:
-    _seed_many(base, 51)
-    suffix = "&rows=compact" if compact else ""
-    page = _get(client, f"/jobs/?view=weak&show={ALL_SHOW}{suffix}")
-    text = _check_copy(page, "page")
-    assert "Show more" in text
-    assert "Porter 050" in text and "Porter 000" not in text
-    match = re.search(r'<button[^>]*hx-get="([^"]+)"', page)
-    assert match
-    fragment = _get(client, match.group(1).replace("&amp;", "&"), headers=HX)
-    frag_text = visible_text(fragment)
-    assert_plain(fragment)
-    assert "Porter 000" in frag_text and "Porter 001" not in frag_text
-    assert "Show more" not in frag_text  # the last page has no more
-    assert not _STAGE_CODE_RE.search(frag_text) and not _NEVER_RE.search(frag_text)
-    assert not _DIGIT_MATCH_RE.search(frag_text)
-    assert "<html" not in fragment and "<title>" not in fragment
+def test_show_more_and_the_rows_it_loads_are_plain(scratch: Path, scratch_client: TestClient) -> None:
+    _seed_many(scratch, 51)
+    for suffix in ("", "&rows=compact"):
+        page = _get(scratch_client, f"/jobs/?view=weak&show={ALL_SHOW}{suffix}")
+        text = _check_copy(page, "page" + suffix)
+        assert "Show more" in text
+        assert "Porter 050" in text and "Porter 000" not in text
+        match = re.search(r'<button[^>]*hx-get="([^"]+)"', page)
+        assert match
+        fragment = _get(scratch_client, match.group(1).replace("&amp;", "&"), headers=HX)
+        frag_text = visible_text(fragment)
+        assert_plain(fragment)
+        assert "Porter 000" in frag_text and "Porter 001" not in frag_text
+        assert "Show more" not in frag_text  # the last page has no more
+        assert not _STAGE_CODE_RE.search(frag_text) and not _NEVER_RE.search(frag_text)
+        assert not _DIGIT_MATCH_RE.search(frag_text)
+        assert "<html" not in fragment and "<title>" not in fragment
 
 
 # ── the pill labels, one by one ──────────────────────────────────────────────────
@@ -941,17 +1082,29 @@ PILLS = (
 )
 
 
-@pytest.mark.parametrize(("stage", "pill"), PILLS, ids=[s for s, _ in PILLS])
-def test_each_stage_has_a_plain_pill_and_never_its_code(base: Path, client: TestClient, stage: str, pill: str) -> None:
-    job = seed_job(base, fingerprint="one", title="Sample Role", stage=stage, stage_updated="2026-03-09 09:00:00")
-    if stage == "rejected":
-        add_stage(base, job, "rejected", at="2026-03-09 09:00:00", old="scored")
+def test_each_stage_has_a_plain_pill_and_never_its_code(scratch: Path, scratch_client: TestClient) -> None:
+    names = [f"Sample {chr(65 + i)}" for i in range(len(PILLS))]
+    for name, (stage, _) in zip(names, PILLS, strict=True):
+        job = seed_job(
+            scratch,
+            fingerprint=f"p-{stage}",
+            title=name,
+            company=f"Company {name[-1]}",
+            stage=stage,
+            stage_updated="2026-03-09 09:00:00",
+        )
+        if stage == "rejected":
+            add_stage(scratch, job, "rejected", at="2026-03-09 09:00:00", old="scored")
+    row_re = re.compile(r'<li class="jrow[^"]*">.*?<a class="jtitle"[^>]*>([^<]*)</a>.*?</li>', re.S)
     for suffix in ("", "&rows=compact"):
-        html = _get(client, f"/jobs/?view=all&show={ALL_SHOW}{suffix}")
-        _check_copy(html, stage + suffix)
-        row = html[html.index('class="jrow') : html.index("</li>", html.index('class="jrow'))]
-        row_text = visible_text(row)
-        assert "Sample Role" in row_text
-        assert pill in row_text, (stage, suffix, row_text)
-        assert stage not in row_text
-        assert f">{pill}<" in row
+        # Every extra but "Applied here before", whose sentence names another job's title on purpose.
+        html = _get(scratch_client, f"/jobs/?view=all&show=place,pay,people,found,notes{suffix}")
+        _check_copy(html, suffix)
+        rows = {m.group(1): m.group(0) for m in row_re.finditer(html)}
+        assert set(rows) == set(names), suffix
+        for name, (stage, pill) in zip(names, PILLS, strict=True):
+            row = rows[name]
+            row_text = visible_text(row)
+            assert pill in row_text, (stage, suffix, row_text)
+            assert stage not in row_text, (stage, suffix)
+            assert f">{pill}<" in row, (stage, suffix)
