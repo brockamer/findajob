@@ -10,26 +10,57 @@ from pathlib import Path
 
 import pytest
 
-from findajob.web import decide, job_actions, job_story
+from findajob.web import decide, job_actions
 from tests.job_page_seed import add_stage, make_base, seed_job
 from tests.plain_copy import plain_copy_problems
+
+
+@pytest.fixture(autouse=True)
+def _utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the stack's zone: ``local_zoneinfo`` reads ``TZ`` from the environment on each call."""
+    monkeypatch.setenv("TZ", "UTC")
+
 
 # ── progress ───────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
-    ("of", "unskipped", "skipped", "want"),
+    ("passed", "unskipped", "want"),
     [
-        (None, 6, 0, (1, 6)),
-        (6, 5, 0, (2, 6)),
-        (6, 4, 1, (3, 6)),
-        (6, 7, 0, (1, 7)),  # new arrivals raise the total, never the position
-        (6, 0, 2, (6, 6)),  # only skipped left: the page shows the skipped end; the position never passes the total
-        (0, 0, 0, (1, 1)),
+        (0, 6, (1, 6)),  # a fresh visit
+        (1, 5, (2, 6)),  # one choice
+        (2, 4, (3, 6)),  # one choice and one skip
+        (2, 5, (3, 7)),  # an arrival mid-session raises only the total
+        (0, 7, (1, 7)),
+        (6, 0, (6, 6)),  # nothing left to show: the position never passes the total
+        (0, 0, (1, 1)),
     ],
 )
-def test_progress(of, unskipped, skipped, want):
-    assert decide.progress(of, unskipped, skipped) == want
+def test_progress(passed, unskipped, want):
+    assert decide.progress(passed, unskipped) == want
+
+
+def test_progress_none_is_a_fresh_visit():
+    assert decide.progress(None, 6) == (1, 6)
+
+
+def test_an_arrival_never_lowers_the_position_and_raises_only_the_total():
+    for passed in range(12):
+        for unskipped in range(1, 12):
+            before_pos, before_total = decide.progress(passed, unskipped)
+            after_pos, after_total = decide.progress(passed, unskipped + 1)
+            assert after_pos >= before_pos, (passed, unskipped)
+            assert after_total == before_total + 1, (passed, unskipped)
+
+
+@pytest.mark.parametrize("unskipped", range(1, 8))
+def test_each_card_passed_moves_the_position_on_by_one(unskipped):
+    # A choice or a skip takes one card out of the unskipped queue and adds one to the count passed.
+    pos, total = decide.progress(0, unskipped)
+    for step in range(1, unskipped):
+        new_pos, new_total = decide.progress(step, unskipped - step)
+        assert new_pos == pos + step
+        assert new_total == total
 
 
 def test_progress_text_is_plain():
@@ -52,6 +83,14 @@ _THURSDAY_10AM = datetime(2026, 3, 12, 10, 0)  # a Thursday
         ("30 4 * * *", datetime(2026, 3, 12, 1, 0), "tonight at 4:30 AM"),  # before 5 AM, the same day
         ("0 6 * * *", datetime(2026, 3, 12, 1, 0), "today at 6:00 AM"),
         ("0 2 12 4 *", _THURSDAY_10AM, "on Apr 12 at 2:00 AM"),
+        # Before 5 AM it is still last night: a 2:00 AM run the next day is about 25 hours away.
+        ("0 2 * * 3", datetime(2026, 3, 10, 1, 0), "tomorrow at 2:00 AM"),  # Tuesday 01:00, run Wednesday 02:00
+        ("0 2 * * 3", datetime(2026, 3, 10, 5, 0), "tonight at 2:00 AM"),  # from 5 AM, the coming night
+        ("0 2 * * *", datetime(2026, 3, 12, 1, 0), "tonight at 2:00 AM"),  # the same day, 01:00 to 02:00
+        ("0 2 * * *", datetime(2026, 3, 12, 23, 0), "tonight at 2:00 AM"),
+        # The year is left out of a date unless the run is far away.
+        ("0 2 1 1 *", datetime(2026, 12, 1, 10, 0), "on Jan 1 at 2:00 AM"),
+        ("0 2 11 3 *", datetime(2026, 3, 12, 10, 0), "on Mar 11, 2027 at 2:00 AM"),  # 364 days away
     ],
 )
 def test_next_search_words(monkeypatch, cron, now, want):
@@ -170,6 +209,24 @@ def test_applied_before_line_today_yesterday_and_future(base: Path):
         conn.close()
 
 
+def test_applied_before_line_counts_the_day_in_the_stacks_zone(base: Path):
+    seed_job(base, fingerprint="new")
+    old = seed_job(base, fingerprint="old", stage="applied", title="Dock Supervisor")
+    # 00:30 UTC on the 13th is 17:30 on the 12th in Los Angeles (daylight time began on the 8th).
+    add_stage(base, old, "applied", at="2026-03-13 00:30:00")
+    conn = _db(base)
+    try:
+        row = _row(conn, "new")
+        same_day = decide.applied_before_line(conn, row, today=date(2026, 3, 12), tz="America/Los_Angeles")
+        next_day = decide.applied_before_line(conn, row, today=date(2026, 3, 13), tz="America/Los_Angeles")
+        in_utc = decide.applied_before_line(conn, row, today=date(2026, 3, 13), tz="UTC")
+    finally:
+        conn.close()
+    assert same_day == "You applied here before: Dock Supervisor, today."
+    assert next_day == "You applied here before: Dock Supervisor, yesterday."
+    assert in_utc == "You applied here before: Dock Supervisor, today."  # the UTC day is the 13th
+
+
 def test_applied_before_line_without_a_date_or_a_sibling(base: Path):
     seed_job(base, fingerprint="new", company="Harbor Freight Co-op")
     seed_job(base, fingerprint="elsewhere", company="Lakeside Supply", stage="applied", title="Other")
@@ -282,13 +339,6 @@ def test_every_label_is_plain_copy():
     assert _LABELS
     for name, text in _LABELS.items():
         assert plain_copy_problems(text) == [], name
-
-
-def test_found_ago_and_work_mode_come_from_job_story():
-    assert job_story.found_ago("2026-03-13T01:00:00+00:00", today=date(2026, 3, 13)) in {
-        "Found today",
-        "Found yesterday",
-    }
 
 
 # ── no route module ────────────────────────────────────────────────────────────

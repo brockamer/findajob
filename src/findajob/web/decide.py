@@ -64,23 +64,25 @@ def progress_text(position: int, total: int) -> str:
 # ── progress (D5) ──────────────────────────────────────────────────────────────
 
 
-def progress(of: int | None, unskipped: int, skipped_present: int) -> tuple[int, int]:
+def progress(passed: int | None, unskipped: int) -> tuple[int, int]:
     """``(position, total)`` for "2 of 6".
 
-    ``of`` is the count when the session started (``None`` on a fresh visit), ``unskipped`` is
-    the queue minus the skipped jobs (it includes the current card) and ``skipped_present`` is
-    how many skipped jobs are still in the queue. A new arrival raises ``total``, never
-    ``position``. The position never passes the total.
+    ``passed`` is how many cards the user has already moved past in this session (every choice
+    and every skip adds one; ``None`` on a fresh visit) and ``unskipped`` is how many unskipped
+    jobs are left in the queue, the current card included. The position is ``passed + 1`` and
+    the total is ``passed + unskipped``, so a new arrival raises only the total and the position
+    never goes back. The position never passes the total, and the total is at least 1.
     """
-    total = max(of or 0, unskipped + skipped_present, 1)
-    position = total - unskipped + 1
-    return min(position, total), total
+    done = passed or 0
+    total = max(done + unskipped, 1)
+    return min(done + 1, total), total
 
 
 # ── when the next search runs (D7) ─────────────────────────────────────────────
 
 _TONIGHT_FROM_HOUR = 18
 _TONIGHT_BEFORE_HOUR = 5
+_YEAR_SHOWN_AFTER_DAYS = 300  # a date this far off gets its year, so "Mar 11" is never ambiguous
 
 
 def next_search_words(now: datetime) -> str | None:
@@ -98,9 +100,13 @@ def next_search_words(now: datetime) -> str | None:
     if days <= 0:
         return f"tonight at {clock}" if night else f"today at {clock}"
     if days == 1:
-        return f"tonight at {clock}" if run.hour < _TONIGHT_BEFORE_HOUR else f"tomorrow at {clock}"
+        # Before the cut-off it is still last night, and a run the next morning is a day away.
+        coming_night = run.hour < _TONIGHT_BEFORE_HOUR and now.hour >= _TONIGHT_BEFORE_HOUR
+        return f"tonight at {clock}" if coming_night else f"tomorrow at {clock}"
     if days <= 6:
         return f"on {run:%A} at {clock}"
+    if days <= _YEAR_SHOWN_AFTER_DAYS:
+        return f"on {run:%b} {run.day} at {clock}"
     return f"on {job_story.format_day(run.date(), today=now.date())} at {clock}"
 
 
