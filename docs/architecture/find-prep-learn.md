@@ -34,7 +34,7 @@ Every LLM call, in triage and in prep, goes through one function, `complete()` i
 
 ## Prep
 
-Prep starts when you click **Flag for Prep** on a job. The click runs a web handler that claims one of three prep slots and starts [`prep/orchestrator.py`](../../src/findajob/prep/orchestrator.py) in the background (`_claim_prep_slot` in [`web/routes/board_actions.py`](../../src/findajob/web/routes/board_actions.py)). Prep reads the description stored at triage and puts your profile and master resume straight into the prompts that need them, with no search index in between.
+Prep starts when you click **Flag for Prep** on a job. The click runs a web handler that claims one of three prep slots and starts [`prep/orchestrator.py`](../../src/findajob/prep/orchestrator.py) in the background (`claim_prep_slot` in [`actions.py`](../../src/findajob/actions.py)). Prep reads the description stored at triage and puts your profile and master resume straight into the prompts that need them, with no search index in between.
 
 | Step | What happens | Kind | Code |
 |---|---|---|---|

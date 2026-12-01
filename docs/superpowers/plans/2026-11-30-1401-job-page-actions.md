@@ -2,6 +2,14 @@
 
 Branch `feature/1401-feat-web-every-job-action-on-the-job-page`, at `05a905eb`. The plan follows `docs/superpowers/README.md` § Plan structure. The coordinator's rulings apply: the brief's four strings and the rename are approved (no "pending" marks), #1401 lands before #1413, and #1137 is not touched.
 
+## As built
+
+This plan was written before the work. Where it disagrees with the code, the code wins; the docs describe the code: [`board-lifecycle.md`](../../architecture/board-lifecycle.md) § Gate functions and Job page routes, and [`web-frontend.md`](../../architecture/web-frontend.md) § Job page. What changed along the way:
+- The rulings at the end of this file ("Rulings on the open questions" and "Rulings after the Task 5 review") override the plan body. Ruling Q2 voids the "Gate order" table except for the materials Redo budget check: each board route keeps its order through `refusals_first=True` on `request_continue_prep`, `request_regenerate` and `request_interview`.
+- Research and Redo refuse a job at or after applied (`actions.APPLIED_ONWARD_STAGES`), ruled by the coordinator after the gate functions were built.
+- "Hide jobs like this…" gained checks after the Task 7 review (rulings H1 to H4): the title writer refuses a pattern that breaks the combined filter or matches an empty span; a missing profile or Excluded Categories section says so and creates nothing; a duplicate hide counts as success; a different-job move carries the source job's reason, falling back to "Company passed", and the page never shows "Reattributed".
+- Title drafting moved to `web/title_drafting.py` (the Task 5 review), and `DEFAULT_REJECT_REASONS` is public in `config_loader`.
+
 ## Goal + scope
 
 **Goal.** The job page (`GET /jobs/{fingerprint}/`, #1400) gets every transition today's board offers. Each one is a plain form post to a new `/jobs/{fp}/…` route. The route calls one shared gate function in `findajob.actions`, and so does the matching board route (and the materials route, where one exists), so no gate is copied.
@@ -55,7 +63,7 @@ The board pages keep their responses (status codes, detail strings, row HTML, to
    - `_transition_stage` (`:396-419`);
    - `_move_folder_to_applied` (`:422-442`);
    - `_execute_regenerate` (`:582-622`);
-   - the check inside `_refuse_while_prep_runs` (`:950-970`), which becomes the read-only `actions.prep_is_running(db, job_id, stage) -> bool`.
+   - the prep-running check in `board_actions.py` (`:950-970`), which becomes the read-only `actions.prep_is_running(db, job_id, stage) -> bool`.
    
    `materials.py:1186` (rerun-interview-prep) still looks up `board_actions._launch_interview_prep_subprocess` when it runs, so the patch at `test_materials_interview_rerun.py:95,135` keeps working through the alias. `board_actions.subprocess` is the shared `subprocess` module, so the existing `Popen` patches still apply.
 
@@ -150,7 +158,7 @@ Each action has exactly one shared function in `findajob.actions`. Every route t
 | Function | Callers after this PR | #1413 target |
 |---|---|---|
 | `claim_prep_slot` (moved from `board_actions._claim_prep_slot`) | `request_prep`, `request_continue_prep`, `request_reactivate_and_prep`, `execute_regenerate` | gap 3: a running-task predicate inside the conditional `UPDATE` |
-| `prep_is_running` (from `_refuse_while_prep_runs`) | `request_apply`, `request_waitlist`, `request_reject`; the page uses it to hide buttons | gaps 1 and 2 |
+| `prep_is_running` (the board's former prep-running check) | `request_apply`, `request_waitlist`, `request_reject`; the page uses it to hide buttons | gaps 1 and 2 |
 | `request_prep` | board `/prep`, job `/research` | gap 3 (`/prep` claims from `briefing_ready`) |
 | `request_continue_prep` | board `/continue-prep`, materials `/continue-prep`, job `/write` | gap 3 (a second Phase B into the same folder) |
 | `request_regenerate` → `execute_regenerate` | board `/regenerate`, materials `/regenerate`, job `/redo-drafts` | gap 3 (deletes the folder of a live run) |
@@ -170,7 +178,7 @@ Each action has exactly one shared function in `findajob.actions`. Every route t
 - `materials.py` `edit_save` (#1413 gap 3 lists it separately; this PR does not touch it).
 
 **Where #1401 and #1413 would conflict in a merge.** #1401 lands first, so #1413 rebases onto it.
-- `board_actions.py:950-970` (`_refuse_while_prep_runs`) and the apply, waitlist and reject bodies (`:784-815`, `:973-987`, `:1277-1294`) shrink to calls of `request_*`. #1413's gap-1 conditional write belongs in `request_apply`, `request_waitlist` and `request_reject`, or in `transition_stage`, `handle_waitlist` and `handle_rejection` beneath them.
+- The prep-running check at `board_actions.py:950-970` (now `actions.prep_is_running`) and the apply, waitlist and reject bodies (`:784-815`, `:973-987`, `:1277-1294`) shrink to calls of `request_*`. #1413's gap-1 conditional write belongs in `request_apply`, `request_waitlist` and `request_reject`, or in `transition_stage`, `handle_waitlist` and `handle_rejection` beneath them.
 - `board_actions.py:452-533`, `:582-622` and `:704-781`, plus `materials.py:1131-1167` and `:1226-1308`, become calls. #1413's gap-3 guard belongs in `claim_prep_slot`, `request_continue_prep` and `execute_regenerate`.
 - `_claim_prep_slot` now lives in `actions.py`. Any #1413 edit to the claim's SQL lands there; the alias in `board_actions` stays.
 - `docs/architecture/board-lifecycle.md` (the routes table and the generator-subprocess section) and `AGENTS.md:200-204` (§ Board Routes, "The prep claim is atomic and first") are edited by both PRs.
@@ -237,7 +245,7 @@ Each task is one implementer's unit. Every task runs test first, then code, then
     - These become dead in Tasks 2 and 3, when the handler calls a `request_*` function; re-point them in those tasks: `board_actions._launch_interview_prep_subprocess` (`test_board_actions.py:1599`; `test_materials_interview_rerun.py:95,135` stays, because `materials.py` looks the name up on `board_actions` at call time) and `board_actions.handle_not_selected` (`test_board_actions.py:2567`).
     - Find any others with `grep -rnE "(patch|setattr)\(.*board_actions" tests`. `board_actions.subprocess` is the shared module object and needs no change.
     - The foreman grants one full-suite slot after Tasks 1–3, because a focused run cannot show a dead patch.
-  - [ ] In `board_actions`, bind the old names to the moved objects. `_refuse_while_prep_runs` stays as a two-line wrapper that raises the same 409 detail when `actions.prep_is_running` is True. `un_apply` calls `actions.undo_apply_open`.
+  - [ ] In `board_actions`, bind the old names to the moved objects. The board's prep-running check goes away: apply, waitlist and reject get the same refusal (and the same 409 detail) from `request_apply`, `request_waitlist` and `request_reject`, which call `actions.prep_is_running`. `un_apply` calls `request_un_apply`, which calls `actions.undo_apply_open`.
 - **Verification:** `uv run pytest tests/test_actions_prep_plumbing.py tests/test_prep_atomic_claim.py tests/test_audit_atomicity.py tests/test_apply_snapshot.py tests/test_board_actions.py tests/test_materials_interview_rerun.py tests/test_prep_subprocess_failure.py -q -rf`. All pass, and no existing assertion is edited.
 - **Commit:** `refactor(actions): move the prep claim, launchers and stage helpers into findajob.actions (#1401)`
 

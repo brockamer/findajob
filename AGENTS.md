@@ -86,11 +86,15 @@ Lives at `src/findajob/web/`, one file per URL group in `routes/`. Foundational 
 ## Critical Architecture Rules
 
 ### Web is the Write Surface
-Every STATUS and REJECT_REASON transition runs through a POST handler in
-`findajob.web.routes.board_actions` that calls straight into
-`findajob.actions`. SQLite is the single source of truth. Do not add
-new transition logic to `watchdog.py` or to any out-of-band path — every
-new action is a new web handler + a new `findajob.actions` helper.
+Every STATUS and REJECT_REASON transition runs through one shared `request_*`
+gate function in `findajob.actions`. The board handler in
+`findajob.web.routes.board_actions`, the materials handler where one exists and
+the job-page route (`/jobs/{fp}/…`, plain form posts classified in
+`PLAIN_FORM_ROUTES`) all call it and only map its `ActionResult` to a response.
+SQLite is the single source of truth. Do not add new transition logic to
+`watchdog.py` or to any out-of-band path, and copy no gate into a route — a new
+action is the `request_*` gate function first (built on a `findajob.actions`
+helper), then the web handlers.
 Which transitions spawn generator subprocesses (prep, interview prep, speculative research) is in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md).
 
 ### Path Resolution
@@ -198,7 +202,7 @@ return zero LinkedIn results. Validate each query manually before committing.
 The route table, every stage's folder and notification behavior, and the reject-reason vocabulary are in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md). The invariants that bite when broken:
 
 - **Scorer feedback: operator rejections in `feedback_log`, outcomes only through `findajob.outcomes`.** `POST …/reject` → `stage=rejected`, writes `feedback_log`, moves the folder to `_rejected/`. Interview, offer and company rejection (`not_selected`) never write `feedback_log`. They reach the shadow loop only through `findajob.outcomes.job_outcomes`, which scales the weight of the job's existing advance and never adds a reject. `waitlisted`, `withdrawn_fallback` and synthetic rows feed neither.
-- **The prep claim is atomic and first.** Every prep-launching handler starts with `board_actions._claim_prep_slot` — one conditional `UPDATE` that enforces the 3-job concurrency cap — so folder ops and the subprocess launch run only for the winner (#957).
+- **The prep claim is atomic and first.** Every prep-launching gate function claims through `findajob.actions.claim_prep_slot` — one conditional `UPDATE` that enforces the 3-job concurrency cap — so folder ops and the subprocess launch run only for the winner (#957). Research and Redo refuse a job at or after applied (`APPLIED_ONWARD_STAGES`) before the claim, because the folder holds the sent materials.
 - **Prep failures reset, never strand.** Phase A failure → `scored`; Phase B failure → `briefing_ready` (Phase A is not re-paid). The watchdog is the backstop for hangs > 60 min (#691, #956).
 - **A briefing survives a reset.** A stale `briefing_ready` row returns to `scored` with `prep_folder_path` kept, and Flag for Prep resurfaces it through `findajob.actions.resurface_briefing` instead of re-running Phase A (#1222).
 

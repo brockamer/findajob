@@ -117,7 +117,7 @@ def _run_interview_prep() -> None:
         # prior `.interview_prep_in_progress` sentinel file. Re-clicks
         # are no-ops in the action layer if a `running` row already
         # exists for this (job_id, kind='interview_prep'); see
-        # findajob.web.routes.board_actions._launch_interview_prep_subprocess.
+        # findajob.actions._launch_interview_prep_subprocess.
         try:
             _generate(prep_folder, company, title, job_id, row["raw_jd_text"] or "", conn=conn)
         except FreeModelsPaused as exc:
