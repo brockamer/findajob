@@ -4,11 +4,11 @@
 // when its element is not on the page (a card with no choices, or the end of the deck).
 (function () {
   function typing(el) {
-    return !!(el && el.closest && el.closest('input, textarea, select, [contenteditable]'));
+    return !!(el && el.closest && el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
   }
 
   document.addEventListener('keydown', function (e) {
-    if (e.defaultPrevented) return;
+    if (e.defaultPrevented || e.repeat) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (typing(document.activeElement) || typing(e.target)) return;
     if (document.querySelector('dialog[open]')) return;

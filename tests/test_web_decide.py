@@ -877,6 +877,8 @@ def test_decide_js_guards_and_targets() -> None:
     js = _DECIDE_JS.read_text()
     for needle in (
         "defaultPrevented",
+        "e.repeat",
+        '[contenteditable]:not([contenteditable="false"])',
         "ctrlKey",
         "metaKey",
         "altKey",
