@@ -1142,7 +1142,7 @@ def regenerate_from_materials(
     Calls :func:`findajob.actions.request_regenerate`, the same gate function as
     ``board_actions.regenerate``, and redirects to ``/materials/`` rather than
     returning the dashboard's HTMX row. Gate order here: 404, idempotent on
-    ``prep_in_progress``, spend ceiling (``?regen_error=spend_ceiling``; this
+    ``prep_in_progress`` or a running prep task, spend ceiling (``?regen_error=spend_ceiling``; this
     route had no budget check before #1401), free mode, queue cap.
     """
     result = actions.request_regenerate(db, fingerprint, source_event="web_regen_dispatched_from_materials")
@@ -1150,8 +1150,9 @@ def regenerate_from_materials(
         raise HTTPException(status_code=404, detail="Job not found")
     # wrong_stage: the job is at or after applied, so its folder holds the sent
     # materials and Redo refuses; sent_kept: it left those stages but its folder still
-    # holds them. Either way, show the job's own page as it is now.
-    if result.outcome in ("already", "lost_race", "wrong_stage", "sent_kept"):
+    # holds them; prep_running: a run of the job is still going and Redo would delete the
+    # folder it writes into. In every case, show the job's own page as it is now.
+    if result.outcome in ("already", "lost_race", "wrong_stage", "sent_kept", "prep_running"):
         return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
     if result.outcome == "spend_ceiling":
         return RedirectResponse(url="/materials/?regen_error=spend_ceiling", status_code=303)
@@ -1264,6 +1265,9 @@ def continue_prep_from_materials(
         return RedirectResponse(url="/materials/?continue_prep_error=spend_ceiling", status_code=303)
     if result.outcome == "queue_full":
         return RedirectResponse(url="/materials/?continue_prep_error=queue_full", status_code=303)
+    if result.outcome == "prep_running":
+        # A run of the job is still going: the page shows its in-progress state.
+        return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
     # done, already (operator double-click lands safely on the in-flight state) or lost_race.
     return RedirectResponse(url=f"/materials/{fingerprint}", status_code=303)
 
@@ -1409,8 +1413,9 @@ def edit_save(
         read-only audit artifacts written by snapshot_applied_md_files / .bak)
       - Filename classifies to a recognized _GROUP_RULES label (403 otherwise)
       - Path-traversal guard (404 on escape)
-      - Stage != 'prep_in_progress' (409 — the prep subprocess may rmtree
-        the folder out from under the save)
+      - No prep run owns the job (409 — the prep subprocess may rmtree the
+        folder out from under the save): the stage is not 'prep_in_progress'
+        and no prep or prep_phase_b task of the job is running
 
     Mutations:
       - One-shot {file}.bak captures the pre-edit content if not already present
@@ -1441,8 +1446,8 @@ def edit_save(
     if not target.is_file():
         raise HTTPException(status_code=404, detail="file not found")
 
-    stage_row = db.execute("SELECT stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
-    if stage_row is not None and stage_row["stage"] == "prep_in_progress":
+    stage_row = db.execute("SELECT id, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    if stage_row is not None and actions.prep_is_running(db, stage_row["id"], stage_row["stage"]):
         raise HTTPException(
             status_code=409,
             detail="prep is regenerating this folder; try again in a few minutes",

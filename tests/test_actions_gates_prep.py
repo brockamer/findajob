@@ -644,3 +644,104 @@ class TestRequestInterview:
         assert actions.request_interview(db, "nope", refusals_first=True).outcome == "not_found"
         _job(db, "applied")
         assert actions.request_interview(db, "fp", refusals_first=True).outcome == "done"
+
+
+# ── a running prep task of the job (#1413) ────────────────────────────────────
+
+
+def _seed_running(db: sqlite3.Connection, kind: str, fp: str = "fp") -> None:
+    db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, ?, 'running')", (f"id_{fp}", kind))
+    db.commit()
+
+
+def _assert_refused_by_the_run(db: sqlite3.Connection, popen_calls: list, *, stage: str, kind: str) -> None:
+    """A refusal for a running prep task changes nothing: the stage, the one seeded task, no process, no audit row."""
+    assert _stage(db) == stage
+    assert _tasks(db) == [(kind, "running")]
+    assert popen_calls == []
+    assert _audit_rows(db, "id_fp") == 0
+
+
+class TestPrepRunning:
+    """Phase B under ``--phase=all`` runs while the row sits at ``briefing_ready``; only the task row says so."""
+
+    @pytest.mark.parametrize("refusals_first", [False, True])
+    def test_continue_prep_refuses(self, db, popen_calls, refusals_first):
+        _job(db, "briefing_ready")
+        _seed_running(db, "prep")
+        r = actions.request_continue_prep(db, "fp", refusals_first=refusals_first)
+        assert (r.outcome, r.stage) == ("prep_running", "briefing_ready")
+        _assert_refused_by_the_run(db, popen_calls, stage="briefing_ready", kind="prep")
+
+    @pytest.mark.parametrize("refusals_first", [False, True])
+    def test_regenerate_refuses_and_keeps_the_folder(self, db, popen_calls, tmp_path, refusals_first):
+        folder = tmp_path / "companies" / "Acme_1"
+        _job(db, "briefing_ready", folder=folder, briefing=True)
+        _seed_running(db, "prep")
+        r = actions.request_regenerate(db, "fp", refusals_first=refusals_first)
+        assert (r.outcome, r.stage) == ("prep_running", "briefing_ready")
+        assert folder.is_dir()
+        assert any(folder.iterdir())
+        _assert_refused_by_the_run(db, popen_calls, stage="briefing_ready", kind="prep")
+
+    def test_continue_prep_race_a_run_that_starts_after_the_early_check_still_loses(self, db, popen_calls, monkeypatch):
+        _job(db, "briefing_ready")
+
+        def _spend_then_a_run_starts(db_: sqlite3.Connection) -> None:
+            _seed_running(db_, "prep_phase_b")
+
+        monkeypatch.setattr(actions, "_spend_refusal", _spend_then_a_run_starts)
+        r = actions.request_continue_prep(db, "fp")
+        assert r.outcome == "prep_running"
+        _assert_refused_by_the_run(db, popen_calls, stage="briefing_ready", kind="prep_phase_b")
+
+    def test_regenerate_race_a_run_that_starts_after_the_early_check_deletes_nothing(
+        self, db, popen_calls, tmp_path, monkeypatch
+    ):
+        folder = tmp_path / "companies" / "Acme_1"
+        _job(db, "briefing_ready", folder=folder, briefing=True)
+        removed: list[str] = []
+        monkeypatch.setattr(actions.shutil, "rmtree", lambda p, *a, **k: removed.append(str(p)))
+
+        def _spend_then_a_run_starts(db_: sqlite3.Connection) -> None:
+            _seed_running(db_, "prep_phase_b")
+
+        monkeypatch.setattr(actions, "_spend_refusal", _spend_then_a_run_starts)
+        r = actions.request_regenerate(db, "fp")
+        assert r.outcome == "prep_running"
+        assert removed == []
+        assert folder.is_dir()
+        _assert_refused_by_the_run(db, popen_calls, stage="briefing_ready", kind="prep_phase_b")
+
+    def test_prep_loses_the_claim_to_a_run_that_owns_the_job(self, db, popen_calls):
+        """Phase A from a row a Phase B run owns: the claim, not an early check, refuses."""
+        _job(db, "briefing_ready")
+        _seed_running(db, "prep_phase_b")
+        r = actions.request_prep(db, "fp")
+        assert r.outcome == "prep_running"
+        _assert_refused_by_the_run(db, popen_calls, stage="briefing_ready", kind="prep_phase_b")
+
+    def test_prep_race_a_reject_that_lands_between_the_read_and_the_claim_wins(self, db, popen_calls, monkeypatch):
+        _job(db, "scored")
+
+        def _rejected_meanwhile(db_: sqlite3.Connection, _job_id: str) -> bool:
+            db_.execute("UPDATE jobs SET stage='rejected' WHERE fingerprint='fp'")
+            db_.commit()
+            return False
+
+        monkeypatch.setattr(actions, "resurface_briefing", _rejected_meanwhile)
+        r = actions.request_prep(db, "fp")
+        assert r.outcome == "lost_race"
+        assert _stage(db) == "rejected"
+        assert _tasks(db) == []
+        assert _audit_rows(db, "id_fp") == 0
+        assert popen_calls == []
+
+    def test_reactivate_and_prep_refuses_while_a_run_owns_the_job(self, db, popen_calls, tmp_path):
+        waitlisted = tmp_path / "companies" / "_waitlisted" / "Acme_1"
+        _job(db, "waitlisted", folder=waitlisted, briefing=True)
+        _seed_running(db, "prep")
+        r = actions.request_reactivate_and_prep(db, "fp")
+        assert r.outcome == "prep_running"
+        assert waitlisted.is_dir()
+        _assert_refused_by_the_run(db, popen_calls, stage="waitlisted", kind="prep")

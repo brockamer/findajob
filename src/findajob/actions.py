@@ -1288,6 +1288,12 @@ def claim_prep_slot(
     self-excludes because it is not yet ``prep_in_progress``, so ``< MAX`` holds the
     cap at exactly ``MAX_CONCURRENT_PREPS``.
 
+    The same ``UPDATE`` requires the row to still be at ``audit_old_value``, the stage the
+    caller read, and no prep task of the job to be running (:func:`running_prep_sql`). A
+    row another writer moved since the read is therefore never pulled into prep, and a run
+    that still owns the job (Phase B under ``--phase=all`` runs at ``briefing_ready``) is
+    never claimed over. The audit row's ``old_value`` is always true.
+
     On a successful claim the stage audit row is written *inside the claim's
     transaction* (``audit_old_value`` → ``prep_in_progress``, attributed to
     ``changed_by``) and committed together with the ``UPDATE`` — so there is no
@@ -1300,9 +1306,11 @@ def claim_prep_slot(
     Returns one of:
       ``"claimed"``       — this caller won; stage is now ``prep_in_progress`` and
                             its audit row is written.
+      ``"prep_running"``  — claim missed because a prep task of the job is running.
       ``"queue_full"``    — claim missed and the concurrency cap is saturated.
       ``"invalid_stage"`` — claim missed because the stage was not claimable
-                            (e.g. a concurrent caller already claimed it).
+                            (e.g. a concurrent caller already claimed it, or the row is
+                            no longer at the stage the caller read).
 
     The miss disambiguation re-reads the in-flight count purely to pick the right
     response (429 vs an idempotent row); the claim itself is authoritative, so a
@@ -1313,9 +1321,10 @@ def claim_prep_slot(
     now = datetime.now(UTC).isoformat()
     cur = db.execute(
         f"UPDATE jobs SET stage='prep_in_progress', stage_updated=?, updated_at=? "
-        f"WHERE id=? AND stage {op} ({placeholders}) "
+        f"WHERE id=? AND stage {op} ({placeholders}) AND stage=? "
+        f"AND NOT {running_prep_sql('jobs.id')} "
         f"AND (SELECT COUNT(*) FROM jobs WHERE stage='prep_in_progress') < ?",
-        (now, now, job_id, *from_stages, MAX_CONCURRENT_PREPS),
+        (now, now, job_id, *from_stages, audit_old_value, MAX_CONCURRENT_PREPS),
     )
     if cur.rowcount == 1:
         # Fold the audit row into the claim's transaction (one commit) — see #958.
@@ -1323,6 +1332,8 @@ def claim_prep_slot(
         db.commit()
         return "claimed"
     db.commit()  # release the (no-op) transaction before disambiguating
+    if db.execute(f"SELECT {running_prep_sql('?')}", (job_id,)).fetchone()[0]:
+        return "prep_running"
     if _prep_in_flight(db) >= MAX_CONCURRENT_PREPS:
         return "queue_full"
     return "invalid_stage"
@@ -1531,7 +1542,7 @@ def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_even
     stale. If the folder holds an applied snapshot (the drafts were sent, see
     :func:`_folder_holds_applied_snapshot`) the claim is handed back and nothing is deleted.
 
-    Returns the claim outcome (``"claimed" | "queue_full" | "invalid_stage" | "sent_kept"``)
+    Returns the claim outcome (``"claimed" | "prep_running" | "queue_full" | "invalid_stage" | "sent_kept"``)
     so the dashboard handler (HTMX row) and the materials-page handler (redirect) can
     render their own response shapes. Shared by both so the side-effect sequence —
     and now the claim — lives in one place.
@@ -1676,11 +1687,14 @@ def _free_refusal(kind: str) -> ActionResult | None:
 def _claim_outcome(claim: str, db: sqlite3.Connection | None = None, job_id: str | None = None) -> ActionResult | None:
     """A missed :func:`claim_prep_slot` as a result; ``None`` when this caller won (``"claimed"``).
 
+    ``prep_running`` (a prep task of the job runs) and ``queue_full`` map to the result of the same name.
     ``invalid_stage`` is ``lost_race`` (a concurrent caller claimed it first) unless the caller
     passes ``db`` and ``job_id`` and the job now sits at or after applying: then the claim missed
     because the job was applied since the caller read it, and the result is ``wrong_stage`` with
     that stage, the same answer the caller's own stage check gives. Prep and Redo pass them.
     """
+    if claim == "prep_running":
+        return ActionResult("prep_running")
     if claim == "queue_full":
         return ActionResult("queue_full")
     if claim == "sent_kept":
@@ -1718,8 +1732,8 @@ def request_prep(
     (``wrong_stage``, :data:`APPLIED_ONWARD_STAGES`) -> a kept briefing (#1222: resurface it to
     ``briefing_ready``, flag it, no spend, no launch; ``done`` with
     ``stage='briefing_ready'``) -> spend ceiling -> free mode (``prep``) -> the atomic
-    claim (``queue_full``, ``lost_race``, or ``wrong_stage`` when a concurrent apply
-    won) -> flag, log, launch ``--phase=a``.
+    claim (``prep_running``, ``queue_full``, ``lost_race``, or ``wrong_stage`` when a
+    concurrent apply won) -> flag, log, launch ``--phase=a``.
     """
     job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
     if job is None:
@@ -1783,15 +1797,17 @@ def request_continue_prep(
 
     Gate order, default (materials, job page): unknown fingerprint
     (``not_found``) -> ``prep_in_progress`` or ``materials_drafted`` (``already``)
-    -> free mode (``prep_phase_b``) -> with ``resurface_kept_briefing``, a ``scored``
+    -> a running prep task of the job (``prep_running``: Phase B under ``--phase=all``
+    runs at ``briefing_ready``) -> free mode (``prep_phase_b``) -> with ``resurface_kept_briefing``, a ``scored``
     row whose folder still holds a briefing goes back to ``briefing_ready`` (#1222)
     -> stage must be ``briefing_ready`` (``wrong_stage``, with the current stage)
-    -> spend ceiling -> the atomic claim (``queue_full`` or ``lost_race``) -> log,
-    launch ``--phase=b``. The free gate runs before the resurface because the
+    -> spend ceiling -> the atomic claim (``prep_running``, ``queue_full`` or
+    ``lost_race``) -> log, launch ``--phase=b``. The free gate runs before the resurface because the
     resurface writes a stage change, so a refused click changes nothing.
 
     With ``refusals_first=True`` (the board's order) the refusals come first:
-    spend ceiling -> free mode -> unknown fingerprint -> already -> stage -> claim.
+    spend ceiling -> free mode -> unknown fingerprint -> already -> prep running ->
+    stage -> claim.
     """
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep_phase_b")
@@ -1805,6 +1821,8 @@ def request_continue_prep(
         return ActionResult("not_found")
     if job["stage"] in ("prep_in_progress", "materials_drafted"):
         return ActionResult("already", stage=job["stage"])
+    if prep_is_running(db, job["id"], job["stage"]):
+        return ActionResult("prep_running", stage=job["stage"])
 
     if not refusals_first:
         refused = _free_refusal("prep_phase_b")
@@ -1844,16 +1862,18 @@ def request_regenerate(
     ``/regenerate`` and the job page "Redo my drafts".
 
     Gate order, default (materials, job page): unknown fingerprint (``not_found``)
-    -> ``prep_in_progress`` (``already``: never clobber a live run) -> a stage at
+    -> ``prep_in_progress`` (``already``: never clobber a live run) -> a running prep
+    task of the job (``prep_running``: the run writes into the folder Redo deletes) -> a stage at
     or after applying (``wrong_stage``: never delete sent materials) -> a folder that holds
     applied snapshots (``sent_kept``: the drafts were sent and the job left the applied
     stages by another door; checked again after the claim) -> spend
     ceiling -> free mode (``prep``) -> :func:`_execute_regenerate` (the claim first,
-    then the ``rmtree``, then the launch; ``queue_full``, ``lost_race`` or, when the claim
-    missed because the job was applied meanwhile, ``wrong_stage``).
+    then the ``rmtree``, then the launch; ``prep_running`` when a run started meanwhile,
+    ``queue_full``, ``lost_race`` or, when the claim missed because the job was applied
+    meanwhile, ``wrong_stage``).
 
     With ``refusals_first=True`` (the board's order): spend ceiling -> free mode ->
-    unknown fingerprint -> already -> applied onward -> sent snapshots -> execute.
+    unknown fingerprint -> already -> prep running -> applied onward -> sent snapshots -> execute.
     """
     if refusals_first:
         refused = _spend_refusal(db) or _free_refusal("prep")
@@ -1867,6 +1887,10 @@ def request_regenerate(
         return ActionResult("not_found")
     if job["stage"] == "prep_in_progress":
         return ActionResult("already", stage=job["stage"])
+    # A run that still owns the job (Phase B at briefing_ready) would keep writing into the
+    # folder that Redo deletes.
+    if prep_is_running(db, job["id"], job["stage"]):
+        return ActionResult("prep_running", stage=job["stage"])
     # Irreversible: _execute_regenerate deletes the prep folder. After applying,
     # that folder holds the materials actually sent, so a stale "Redo" click
     # must refuse before any write.
@@ -1896,7 +1920,7 @@ def request_reactivate_and_prep(
     Gate order: unknown fingerprint (``not_found``) -> ``prep_in_progress`` or
     ``materials_drafted`` (``already``) -> stage must be ``waitlisted``
     (``wrong_stage``) -> spend ceiling -> free mode (``prep``) -> the atomic claim
-    straight from ``waitlisted`` (``queue_full`` or ``lost_race``) -> the folder
+    straight from ``waitlisted`` (``prep_running``, ``queue_full`` or ``lost_race``) -> the folder
     moves back out of ``companies/_waitlisted/``, flag, log, launch. A tripped
     gate leaves the row at ``waitlisted``.
     """

@@ -131,6 +131,70 @@ def test_claim_denied_when_cap_reached(db_path: Path) -> None:
     assert _stage(db_path, "waiting") == "scored"
 
 
+def _seed_running_task(conn: sqlite3.Connection, job_id: str, kind: str) -> None:
+    conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, ?, 'running')", (job_id, kind))
+    conn.commit()
+
+
+def _audit_count(conn: sqlite3.Connection, job_id: str) -> int:
+    return conn.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=?", (job_id,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("kind", ["prep", "prep_phase_b"])
+def test_claim_refused_while_a_prep_task_runs(db_path: Path, kind: str) -> None:
+    """A run that owns the job blocks the claim (Phase B under ``--phase=all`` runs at briefing_ready)."""
+    conn = _connect(db_path)
+    _insert_job(conn, job_id="j1", stage="briefing_ready")
+    _seed_running_task(conn, "j1", kind)
+
+    outcome = _claim_prep_slot(conn, "j1", from_stages=("briefing_ready",), audit_old_value="briefing_ready")
+
+    assert outcome == "prep_running"
+    assert _stage(db_path, "j1") == "briefing_ready"
+    assert _audit_count(conn, "j1") == 0
+
+
+def test_a_finished_prep_task_does_not_block_the_claim(db_path: Path) -> None:
+    conn = _connect(db_path)
+    _insert_job(conn, job_id="j1", stage="briefing_ready")
+    conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('j1', 'prep_phase_b', 'failed')")
+    conn.commit()
+
+    outcome = _claim_prep_slot(conn, "j1", from_stages=("briefing_ready",), audit_old_value="briefing_ready")
+
+    assert outcome == "claimed"
+
+
+def test_prep_running_is_answered_before_queue_full(db_path: Path) -> None:
+    conn = _connect(db_path)
+    for i in range(MAX_CONCURRENT_PREPS):
+        _insert_job(conn, job_id=f"busy{i}", stage="prep_in_progress")
+    _insert_job(conn, job_id="j1", stage="briefing_ready")
+    _seed_running_task(conn, "j1", "prep_phase_b")
+
+    outcome = _claim_prep_slot(conn, "j1", from_stages=("briefing_ready",), audit_old_value="briefing_ready")
+
+    assert outcome == "prep_running"
+
+
+def test_claim_requires_the_stage_the_caller_read(db_path: Path) -> None:
+    """A row another writer moved since the caller read it is not claimed, even though ``exclude`` would allow it."""
+    conn = _connect(db_path)
+    _insert_job(conn, job_id="j1", stage="rejected")
+
+    outcome = _claim_prep_slot(
+        conn,
+        "j1",
+        from_stages=("prep_in_progress", "materials_drafted"),
+        exclude=True,
+        audit_old_value="scored",
+    )
+
+    assert outcome == "invalid_stage"
+    assert _stage(db_path, "j1") == "rejected"
+    assert _audit_count(conn, "j1") == 0
+
+
 # ── concurrency (the actual #957 race) ───────────────────────────────────────
 
 

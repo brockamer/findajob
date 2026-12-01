@@ -3679,3 +3679,101 @@ def test_prep_launch_still_fails_the_task_when_popen_fails(tmp_path, monkeypatch
     row = conn.execute("SELECT status, error_message FROM background_tasks").fetchone()
     assert row["status"] == "failed"
     assert "Popen failed" in row["error_message"]
+
+
+# ── a running prep task of the job (#1413) ────────────────────────────────
+
+
+class TestPrepRunningRefusals:
+    """Phase B under ``--phase=all`` leaves the row at ``briefing_ready``; the task row says a run owns it."""
+
+    def _running_job(self, client: TestClient) -> Path:
+        _seed_briefing_ready(client)
+        folder = client._tmp_path / "companies" / "Acme_briefing_run"
+        folder.mkdir(parents=True)
+        (folder / "briefing.md").write_text("# Briefing")
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET prep_folder_path=? WHERE fingerprint='fp_briefing'", (str(folder),))
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_briefing', 'prep', 'running')")
+        conn.commit()
+        conn.close()
+        return folder
+
+    @pytest.mark.parametrize("action", ["continue-prep", "regenerate"])
+    def test_board_answers_409_with_the_job_page_sentence(self, client: TestClient, popen_calls, action: str):
+        from findajob.web.job_actions import NOTICES
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+        folder = self._running_job(client)
+
+        response = client.post(f"/board/jobs/fp_briefing/{action}")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == NOTICES["prep_running"]
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert (folder / "briefing.md").is_file()
+        assert _fetch_background_tasks(client, "id_briefing") == [("prep", "running")]
+        assert _fetch_audit(client, "fp_briefing") == []
+        assert popen_calls == []
+
+    def test_materials_continue_prep_returns_to_the_job(self, client: TestClient, popen_calls):
+        self._running_job(client)
+
+        response = client.post("/materials/fp_briefing/continue-prep", follow_redirects=False)
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/materials/fp_briefing"
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert popen_calls == []
+
+    def test_materials_regenerate_returns_to_the_job_and_keeps_the_folder(self, client: TestClient, popen_calls):
+        folder = self._running_job(client)
+
+        response = client.post("/materials/fp_briefing/regenerate", follow_redirects=False)
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/materials/fp_briefing"
+        assert (folder / "briefing.md").is_file()
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert popen_calls == []
+
+    def test_board_prep_renders_the_current_row(self, client: TestClient, popen_calls):
+        self._running_job(client)
+
+        response = client.post("/board/jobs/fp_briefing/prep")
+
+        assert response.status_code == 200
+        assert 'data-fingerprint="fp_briefing"' in response.text
+        assert _fetch_stage(client, "fp_briefing") == "briefing_ready"
+        assert popen_calls == []
+
+    def test_board_reactivate_and_prep_is_an_empty_no_op(self, client: TestClient, popen_calls):
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET stage='waitlisted' WHERE fingerprint='fp_scored'")
+        conn.execute(
+            "INSERT INTO background_tasks (job_id, kind, status) "
+            "SELECT id, 'prep', 'running' FROM jobs WHERE fingerprint='fp_scored'"
+        )
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_scored/reactivate-and-prep")
+
+        assert response.status_code == 200
+        assert response.text == ""
+        assert _fetch_stage(client, "fp_scored") == "waitlisted"
+        assert popen_calls == []
+
+    @pytest.mark.parametrize("action", ["continue-prep", "regenerate"])
+    def test_a_finished_task_does_not_refuse(self, client: TestClient, popen_calls, action: str):
+        self._running_job(client)
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE background_tasks SET status='failed' WHERE job_id='id_briefing'")
+        conn.commit()
+        conn.close()
+
+        response = client.post(f"/board/jobs/fp_briefing/{action}")
+
+        assert response.status_code == 200
+        assert _fetch_stage(client, "fp_briefing") == "prep_in_progress"
