@@ -452,3 +452,40 @@ def test_review_and_waitlist_tab_rows_still_offer_waitlist_and_reject(client: Te
     assert 'data-fingerprint="fp3"' in waitlist
     assert 'aria-label="Reject with reason"' in waitlist
     assert _RUNNING_PREP_TITLE not in review + waitlist
+
+
+def test_dashboard_materials_drafted_row_offers_regenerate_unless_prep_runs(client: TestClient) -> None:
+    """The server refuses Regenerate while a prep task of the job runs, so the cell hides it."""
+    assert 'value="regenerate"' in _dashboard_row(client, "fp2")
+
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('jid2', 'prep_phase_b', 'running')")
+    conn.commit()
+    conn.close()
+
+    row = _dashboard_row(client, "fp2")
+
+    assert 'value="regenerate"' not in row
+    assert "Prep…" in row
+    assert 'value="waitlist"' not in row
+
+
+def test_dashboard_materials_drafted_row_with_a_finished_task_still_offers_regenerate(client: TestClient) -> None:
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('jid2', 'prep', 'succeeded')")
+    conn.commit()
+    conn.close()
+
+    assert 'value="regenerate"' in _dashboard_row(client, "fp2")
+
+
+def test_dashboard_prep_in_progress_row_does_not_offer_regenerate(client: TestClient) -> None:
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE fingerprint='fp2'")
+    conn.commit()
+    conn.close()
+
+    row = _dashboard_row(client, "fp2")
+
+    assert 'value="regenerate"' not in row
+    assert "Prep…" in row

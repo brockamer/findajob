@@ -41,7 +41,8 @@
         {% if stage in ('scored', 'manual_review') and not prep_busy %}
           <option value="prep">Flag for Prep</option>
         {% endif %}
-        {% if stage in ('prep_in_progress', 'materials_drafted') %}
+        {# The server refuses Regenerate while a prep run owns the job. #}
+        {% if stage == 'materials_drafted' and not prep_busy %}
           <option value="regenerate">Regenerate</option>
         {% endif %}
         {# No Waitlist while prep runs: the move would strand the running prep's

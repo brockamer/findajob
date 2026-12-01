@@ -2903,8 +2903,9 @@ class TestRegenerateCell:
     def test_returns_status_cell_for_prep_in_progress(self, client: TestClient):
         response = client.get("/board/jobs/fp_prep/regenerate/cell")
         assert response.status_code == 200
-        # Stage label surfaces; dropdown still shows Regenerate per _status_cell.html
-        assert "Regenerate" in response.text
+        # The server refuses Regenerate while prep runs, so the cell shows the busy label instead.
+        assert "Prep…" in response.text
+        assert "Regenerate" not in response.text
 
     def test_404_unknown_fingerprint(self, client: TestClient):
         response = client.get("/board/jobs/fp_nonexistent/regenerate/cell")

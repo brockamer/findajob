@@ -324,9 +324,9 @@ def regenerate_confirm(
 
     Triggered by the Dashboard dropdown's Regenerate option (#700). Confirm
     posts to /regenerate; Cancel restores the status cell via /regenerate/cell.
-    Returns 404 for unknown fingerprint, 409 for stages outside the dropdown's
-    Regenerate-visible set (matches _status_cell.html's `{% if stage in
-    ('prep_in_progress', 'materials_drafted') %}` gate).
+    Returns 404 for unknown fingerprint, 409 for stages other than
+    materials_drafted and prep_in_progress. The cell hides Regenerate while a prep
+    run owns the job, and the confirm POST is refused then.
     """
     row = db.execute(
         "SELECT id, fingerprint, stage FROM jobs WHERE fingerprint=?",
