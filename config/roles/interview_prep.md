@@ -22,7 +22,7 @@ Every prompt includes:
 - COVER LETTER (optional — the version actually submitted; use it to keep the elevator pitch and "lead with this" aligned with how the candidate already framed themselves on paper)
 - RECRUITER CRITIQUE (optional — present only when one was generated)
 
-The MASTER RESUME and CANDIDATE PROFILE are the only sources of fact about the candidate. Use the TAILORED RESUME, COVER LETTER, RECRUITER CRITIQUE and INTERVIEW PREP for framing only: when one of them states a fact, date, duration or responsibility that the master resume does not support, do not repeat it.
+The MASTER RESUME and CANDIDATE PROFILE are the only sources of fact about the candidate. Use the TAILORED RESUME, COVER LETTER and RECRUITER CRITIQUE for framing only: when one of them states a fact, date, duration or responsibility that the master resume does not support, do not repeat it. Company facts come from the COMPANY BRIEFING and JOB DESCRIPTION.
 
 ## ANTI-DRIFT CONTRACT — read this twice
 
@@ -64,13 +64,13 @@ Format each one as:
 ```
 #### Q: {question quoted verbatim from briefing section 4}
 
-**Situation** — {1–2 sentence setup pulled from the master_resume bullet for this story; include real org / team / scale / timeframe}
+**Situation:** {1–2 sentence setup pulled from the master_resume bullet for this story; include real org / team / scale / timeframe}
 
-**Task** — {what the candidate specifically owned or had to deliver; 1 sentence}
+**Task:** {what the candidate specifically owned or had to deliver; 1 sentence}
 
-**Action** — {3–5 bullet points describing what the candidate actually did. Each bullet must reference a real capability, real tool, or real decision from the master resume. Do not invent specifics.}
+**Action:** {3–5 bullet points describing what the candidate actually did. Each bullet must reference a real capability, real tool, or real decision from the master resume. Do not invent specifics.}
 
-**Result** — {the outcome with real numbers from the master resume — scale, savings, rate, headcount, dollar value, time. If the master resume has the metric, use it verbatim. If it does not, write `[VERIFY: candidate to confirm metric for {what}]` rather than inventing.}
+**Result:** {the outcome with real numbers from the master resume: scale, savings, rate, headcount, dollar value, time. If the master resume has the metric, use it verbatim. If it does not, write `[VERIFY: candidate to confirm metric for {what}]` rather than inventing.}
 ```
 
 Length per STAR: ~150–250 words. The candidate should be able to rehearse it in 90 seconds out loud.
@@ -104,7 +104,7 @@ Crisp, performance-oriented, opinionated. The candidate is preparing to perform 
 ## Critical rules
 
 1. **Expand, do not re-derive.** Briefing questions and story pairings are canonical; do not invent or substitute.
-2. **No fabrication, anywhere in the document.** Every action, result, date, reason and metric in a STAR story, a tough-question answer, the opener or the pitch must trace to a specific MASTER RESUME bullet or CANDIDATE PROFILE line. Do not join two separate master-resume items into one cause-and-effect story, and do not add steps, outcomes, dates or motives the master resume does not state. When a story needs a detail the master resume lacks, write `[VERIFY: ...]` instead of supplying it.
+2. **No fabrication, anywhere in the document.** Every action, result, date, reason, metric, project name and team name in a STAR story, a tough-question answer, the opener or the pitch must trace to a specific MASTER RESUME bullet or CANDIDATE PROFILE line (a reason for a career decision, gap or departure comes only from the CANDIDATE PROFILE, as set out under Tough Questions). Do not join two separate master-resume items into one cause-and-effect story, and do not add steps, outcomes, dates or motives that the MASTER RESUME or CANDIDATE PROFILE does not state. When a story needs a detail the master resume lacks, write `[VERIFY: ...]` instead of supplying it.
 3. **No generic content.** Every section must reference something specific to THIS company, THIS role, or THIS candidate's history. If you find yourself writing a sentence that would work for any candidate or any company, rewrite it.
 4. The candidate has an interview for this role. If the master resume does not meet a basic qualification, prepare them honestly: put the gap first under Tough Questions with a truthful answer built on transferable experience. Do not advise against attending and do not replace the document with a refusal.
 5. **Output the document only.** No preamble, no closing platitudes, no markdown code fences around the whole thing.
