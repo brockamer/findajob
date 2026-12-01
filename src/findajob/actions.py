@@ -1721,15 +1721,32 @@ APPLIED_ONWARD_STAGES: tuple[str, ...] = (
     "withdrawn_fallback",
 )
 
+# Source stages each action accepts: the stages where the board, the job page or the
+# materials page shows its button (#1413). Any other stage is ``wrong_stage`` before a write.
+PREP_FROM: tuple[str, ...] = ("scored", "manual_review")
+APPLY_FROM: tuple[str, ...] = ("scored", "briefing_ready", "materials_drafted")
+WAITLIST_FROM: tuple[str, ...] = ("scored", "manual_review", "briefing_ready", "materials_drafted")
+REJECT_FROM: tuple[str, ...] = (
+    "scored",
+    "manual_review",
+    "briefing_ready",
+    "materials_drafted",
+    "waitlisted",
+    "withdrawn_fallback",
+)
+INTERVIEW_FROM: tuple[str, ...] = ("applied", "response_received", "interview", "offer")
+OFFER_FROM: tuple[str, ...] = ("applied", "response_received", "interview")
+WITHDRAW_FROM: tuple[str, ...] = ("applied", "response_received", "interview", "offer")
+
 
 def request_prep(
     db: sqlite3.Connection, fingerprint: str, *, source_event: str = "web_prep_dispatched"
 ) -> ActionResult:
     """Research a job: launch Phase A (the briefing). Board ``/prep``, job page "Research it".
 
-    Gate order: unknown fingerprint (``not_found``) -> ``prep_in_progress`` or
-    ``materials_drafted`` (``already``) -> a stage at or after applying
-    (``wrong_stage``, :data:`APPLIED_ONWARD_STAGES`) -> a kept briefing (#1222: resurface it to
+    Gate order: unknown fingerprint (``not_found``) -> ``prep_in_progress``,
+    ``briefing_ready`` or ``materials_drafted`` (``already``) -> a stage at or after applying
+    or outside :data:`PREP_FROM` (``wrong_stage``) -> a kept briefing (#1222: resurface it to
     ``briefing_ready``, flag it, no spend, no launch; ``done`` with
     ``stage='briefing_ready'``) -> spend ceiling -> free mode (``prep``) -> the atomic
     claim (``prep_running``, ``queue_full``, ``lost_race``, or ``wrong_stage`` when a
@@ -1738,11 +1755,11 @@ def request_prep(
     job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
     if job is None:
         return ActionResult("not_found")
-    if job["stage"] in ("prep_in_progress", "materials_drafted"):
+    if job["stage"] in ("prep_in_progress", "briefing_ready", "materials_drafted"):
         return ActionResult("already", stage=job["stage"])
     # A stale page must never pull a job the user has applied to back into
     # prep: the claim would overwrite its stage and spend on a new run.
-    if job["stage"] in APPLIED_ONWARD_STAGES:
+    if job["stage"] in APPLIED_ONWARD_STAGES or job["stage"] not in PREP_FROM:
         return ActionResult("wrong_stage", stage=job["stage"])
 
     # The resurface runs before the spend gate: Phase A's work is on disk, so
@@ -1761,8 +1778,7 @@ def request_prep(
         claim_prep_slot(
             db,
             job["id"],
-            from_stages=("prep_in_progress", "materials_drafted", *APPLIED_ONWARD_STAGES),
-            exclude=True,
+            from_stages=PREP_FROM,
             audit_old_value=job["stage"],
         ),
         db,
@@ -1971,12 +1987,13 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
     Callers: board ``/interview`` (``refusals_first=True``) and the job page
     "Interview scheduled".
 
-    Gate order, default: unknown fingerprint (``not_found``) -> spend ceiling
-    (refuses everything, so nothing changes) -> the stage moves to ``interview``
-    when it is not there already (a record, not LLM work) -> free mode
-    (``interview_prep``) -> the launch, which is atomic on the running task row
-    (#1171). With ``refusals_first=True`` (the board's order) the spend ceiling
-    comes before the lookup.
+    Gate order, default: unknown fingerprint (``not_found``) -> a stage outside
+    :data:`INTERVIEW_FROM` (``wrong_stage``) -> spend ceiling (refuses everything, so
+    nothing changes) -> the stage moves to ``interview`` when it is not there already
+    (a record, not LLM work; the write needs the stage read here, and a miss is named
+    by :func:`_missed_write`) -> free mode (``interview_prep``) -> the launch, which is
+    atomic on the running task row (#1171). With ``refusals_first=True`` (the board's
+    order) the spend ceiling comes before the lookup.
 
     The result is ``done`` with ``stage_changed`` set when the stage moved. A
     free-mode refusal stops only the launch (``launch_note='free_refused'``, with
@@ -1994,6 +2011,8 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
     ).fetchone()
     if job is None:
         return ActionResult("not_found")
+    if job["stage"] not in INTERVIEW_FROM:
+        return ActionResult("wrong_stage", stage=job["stage"])
 
     if not refusals_first:
         refused = _spend_refusal(db)
@@ -2002,7 +2021,10 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
 
     stage_changed = job["stage"] != "interview"
     if stage_changed:
-        _transition_stage(db, job, "interview", event_name="web_interview")
+        try:
+            _transition_stage(db, job, "interview", event_name="web_interview", expect_stage=job["stage"])
+        except StageMoved:
+            return _missed_write(db, job["id"], "interview")
 
     free = _free_refusal("interview_prep")
     if free is not None:
@@ -2023,9 +2045,9 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
 # The primitives stay as they are: ingest, the watchdog, the rejections review
 # and the prep orchestrator call them directly.
 #
-# No function here checks a source stage the board did not check before (apply,
-# offer, withdraw, waitlist and reject have none); stage preconditions belong
-# with #1413.
+# Each function accepts only the source stages named by its ``*_FROM`` constant
+# (:data:`APPLY_FROM`, :data:`WAITLIST_FROM`, :data:`REJECT_FROM`, :data:`INTERVIEW_FROM`,
+# :data:`OFFER_FROM`, :data:`WITHDRAW_FROM`, and :data:`PREP_FROM` above).
 
 POST_APPLICATION_STAGES = ("applied", "interview", "offer")
 """Stages a job can leave through "they passed" or "I withdrew, keep as a backup"."""
@@ -2082,7 +2104,8 @@ def request_apply(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
 
     Gate order: unknown fingerprint (``not_found``) -> already ``applied``
     (``already``, a no-op) -> prep running (``prep_running``: the move would
-    strand a half-written folder, #1141, #1409) -> stage change, one conditional
+    strand a half-written folder, #1141, #1409) -> a stage outside
+    :data:`APPLY_FROM` (``wrong_stage``) -> stage change, one conditional
     ``UPDATE`` that needs the stage read here and no running prep task, audited with
     ``changed_by='outreach_button'`` for a synthetic job and ``'user'`` otherwise
     -> the folder move and its ``*.md`` snapshots, only when that write landed. A
@@ -2097,6 +2120,8 @@ def request_apply(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
         return ActionResult("already", stage="applied")
     if prep_is_running(db, job["id"], job["stage"]):
         return ActionResult("prep_running", stage=job["stage"])
+    if job["stage"] not in APPLY_FROM:
+        return ActionResult("wrong_stage", stage=job["stage"])
     changed_by = "outreach_button" if is_synthetic_job(job) else "user"
     try:
         _transition_stage(
@@ -2132,7 +2157,8 @@ def request_waitlist(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Defer a job to the Waitlist and move its folder to ``companies/_waitlisted/``. Board ``/waitlist``.
 
     Gate order: unknown fingerprint (``not_found``) -> already ``waitlisted``
-    (``already``) -> prep running (``prep_running``) -> :func:`handle_waitlist`, whose
+    (``already``) -> prep running (``prep_running``) -> a stage outside
+    :data:`WAITLIST_FROM` (``wrong_stage``) -> :func:`handle_waitlist`, whose
     stage write needs the stage read here and no running prep task (a miss is named by
     :func:`_missed_write`).
     """
@@ -2143,6 +2169,8 @@ def request_waitlist(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
         return ActionResult("already", stage="waitlisted")
     if prep_is_running(db, job["id"], job["stage"]):
         return ActionResult("prep_running", stage=job["stage"])
+    if job["stage"] not in WAITLIST_FROM:
+        return ActionResult("wrong_stage", stage=job["stage"])
     try:
         handle_waitlist(db, job, expect_stage=job["stage"])
     except StageMoved:
@@ -2154,7 +2182,8 @@ def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None)
     """Reject a job. Board ``/reject``, materials ``/reject``.
 
     Gate order: unknown fingerprint (``not_found``) -> already ``rejected``
-    (``already``) -> prep running (``prep_running``) -> :func:`handle_rejection`
+    (``already``) -> prep running (``prep_running``) -> a stage outside
+    :data:`REJECT_FROM` (``wrong_stage``) -> :func:`handle_rejection`
     with the stripped reason (``"Other"`` when blank), which moves the folder to
     ``_rejected/`` and writes ``feedback_log`` for a real job but not for a
     synthetic one (it reads ``synthetic`` from its own row) -> the waitlist
@@ -2168,6 +2197,8 @@ def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None)
         return ActionResult("already", stage="rejected")
     if prep_is_running(db, job["id"], job["stage"]):
         return ActionResult("prep_running", stage=job["stage"])
+    if job["stage"] not in REJECT_FROM:
+        return ActionResult("wrong_stage", stage=job["stage"])
     try:
         handle_rejection(db, job, (reason or "").strip() or "Other", expect_stage=job["stage"])
     except StageMoved:
@@ -2179,15 +2210,23 @@ def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None)
 def request_offer(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Record an offer. Board ``/offer``.
 
-    Gate order: unknown fingerprint (``not_found``) -> the stage moves to ``offer``
-    unless it is there already. A repeat click is ``done`` too (the board
-    re-renders the row either way); it writes nothing.
+    Gate order: unknown fingerprint (``not_found``) -> already ``offer`` (``done``,
+    the board re-renders the row either way; nothing is written) -> a stage outside
+    :data:`OFFER_FROM` (``wrong_stage``) -> stage change, one conditional ``UPDATE``
+    that needs the stage read here and no running prep task; a miss is named by
+    :func:`_missed_write`.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
         return ActionResult("not_found")
-    if job["stage"] != "offer":
-        _transition_stage(db, job, "offer", event_name="web_offer")
+    if job["stage"] == "offer":
+        return ActionResult("done", stage="offer")
+    if job["stage"] not in OFFER_FROM:
+        return ActionResult("wrong_stage", stage=job["stage"])
+    try:
+        _transition_stage(db, job, "offer", event_name="web_offer", expect_stage=job["stage"])
+    except StageMoved:
+        return _missed_write(db, job["id"], "offer")
     return ActionResult("done", stage="offer")
 
 
@@ -2210,14 +2249,21 @@ def request_withdraw(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Withdraw from an application. Board ``/withdraw``.
 
     Gate order: unknown fingerprint (``not_found``) -> already ``withdrawn``
-    (``already``) -> stage change -> the waitlist resurface notice.
+    (``already``) -> a stage outside :data:`WITHDRAW_FROM` (``wrong_stage``) -> stage
+    change, one conditional ``UPDATE`` that needs the stage read here and no running
+    prep task (a miss is named by :func:`_missed_write`) -> the waitlist resurface notice.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
         return ActionResult("not_found")
     if job["stage"] == "withdrawn":
         return ActionResult("already", stage="withdrawn")
-    _transition_stage(db, job, "withdrawn", event_name="web_withdrawn")
+    if job["stage"] not in WITHDRAW_FROM:
+        return ActionResult("wrong_stage", stage=job["stage"])
+    try:
+        _transition_stage(db, job, "withdrawn", event_name="web_withdrawn", expect_stage=job["stage"])
+    except StageMoved:
+        return _missed_write(db, job["id"], "withdrawn")
     notify_waitlist_resurface(db, job["company"])
     return ActionResult("done", stage="withdrawn")
 

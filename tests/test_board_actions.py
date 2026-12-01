@@ -3778,3 +3778,72 @@ class TestPrepRunningRefusals:
 
         assert response.status_code == 200
         assert _fetch_stage(client, "fp_briefing") == "prep_in_progress"
+
+
+# ── a stage the page did not offer the action from (#1413) ───────────────
+
+
+_WRONG_STAGE_POSTS = [
+    pytest.param("fp_waitlisted", "apply", id="apply"),
+    pytest.param("fp_applied", "waitlist", id="waitlist"),
+    pytest.param("fp_applied", "reject", id="reject"),
+    pytest.param("fp_scored", "offer", id="offer"),
+    pytest.param("fp_scored", "withdraw", id="withdraw"),
+    pytest.param("fp_scored", "interview", id="interview"),
+    pytest.param("fp_waitlisted", "prep", id="prep"),
+]
+
+
+class TestWrongStageToast:
+    @pytest.mark.parametrize(("fingerprint", "action"), _WRONG_STAGE_POSTS)
+    def test_a_stale_post_is_a_409_with_the_toast_sentence(
+        self, client: TestClient, popen_calls, fingerprint: str, action: str
+    ):
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+        from findajob.web.routes.board_actions import WRONG_STAGE_TOAST
+
+        before = _fetch_stage(client, fingerprint)
+
+        response = client.post(f"/board/jobs/{fingerprint}/{action}")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == WRONG_STAGE_TOAST
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+        assert _fetch_stage(client, fingerprint) == before
+        assert _fetch_audit(client, fingerprint) == []
+        assert _fetch_feedback(client, fingerprint) == []
+        assert popen_calls == []
+
+    def test_prep_after_applying_keeps_its_own_sentence(self, client: TestClient):
+        from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+        from findajob.web.routes.board_actions import _APPLIED_ONWARD_DETAIL
+
+        response = client.post("/board/jobs/fp_applied/prep")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == _APPLIED_ONWARD_DETAIL
+        assert response.headers[TOAST_DETAIL_HEADER] == "1"
+
+    def test_every_wrong_stage_site_sends_the_toast_header(self):
+        """A ``_raise_for`` that maps ``wrong_stage`` to the approved sentence must also opt in to the header."""
+        import ast
+        import inspect
+
+        from findajob.web.routes import board_actions
+
+        tree = ast.parse(inspect.getsource(board_actions))
+        sites = 0
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_raise_for"):
+                continue
+            keywords = {k.arg: k.value for k in node.keywords}
+            detail = keywords.get("wrong_stage")
+            if not (isinstance(detail, ast.Name) and detail.id == "WRONG_STAGE_TOAST"):
+                continue
+            sites += 1
+            toast = keywords.get("toast")
+            assert isinstance(toast, ast.Tuple), f"line {node.lineno}: no toast= tuple"
+            assert "wrong_stage" in [e.value for e in toast.elts if isinstance(e, ast.Constant)], (
+                f"line {node.lineno}: toast= omits wrong_stage"
+            )
+        assert sites >= 5, "the scan found too few WRONG_STAGE_TOAST sites to be looking at the right call"

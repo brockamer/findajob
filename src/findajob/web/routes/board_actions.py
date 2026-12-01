@@ -279,7 +279,9 @@ def prep(
     if error is not None:
         raise error
     if result.outcome == "wrong_stage":
-        raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL, headers={TOAST_DETAIL_HEADER: "1"})
+        # Applied onward keeps its own sentence; any other stage is a stale page.
+        detail = _APPLIED_ONWARD_DETAIL if result.stage in actions_module.APPLIED_ONWARD_STAGES else WRONG_STAGE_TOAST
+        raise HTTPException(status_code=409, detail=detail, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "queue_full":
         return _prep_queue_full_response()
     # done, already (in flight or prepped), lost_race or prep_running (a run owns the job): the current row.
@@ -498,6 +500,12 @@ def interview(
     error = _refusal_error(result)
     if error is not None:
         raise error
+    _raise_for(
+        result,
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running="Interviewing is not available while prep is running",
+        toast=("wrong_stage",),
+    )
     # A free-mode refusal (a daily-limit pause, or a step with no free model) stops only the
     # interview-prep launch: the stage change is a record, not LLM work. The toast says why.
     # Re-clicking "Interviewing" regenerates the interview-prep artifact,
@@ -521,7 +529,12 @@ def offer(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    _raise_for(actions_module.request_offer(db, fingerprint))
+    _raise_for(
+        actions_module.request_offer(db, fingerprint),
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running="Offer is not available while prep is running",
+        toast=("wrong_stage",),
+    )
     updated = _fetch_applied_row(db, fingerprint)
     assert updated is not None
     return _applied_row_with_stage_toast(request, updated, "offer", db)
@@ -553,7 +566,12 @@ def withdraw(
     """Withdraw from the application. Row drops off Applied; OOB stage-change
     toast confirms the transition (#830)."""
     result = actions_module.request_withdraw(db, fingerprint)
-    _raise_for(result)
+    _raise_for(
+        result,
+        wrong_stage=WRONG_STAGE_TOAST,
+        prep_running="Withdraw is not available while prep is running",
+        toast=("wrong_stage",),
+    )
     if result.outcome == "already":
         return HTMLResponse("")
     return HTMLResponse(_stage_change_toast_html(request, "withdrawn"))

@@ -1113,3 +1113,29 @@ def test_job_actions_does_not_reach_into_a_route_module():
     import inspect
 
     assert "exclusion_rule" not in inspect.getsource(ja)
+
+
+# ── every button is a stage its action accepts (#1413) ─────────────────────────
+
+_BUTTON_ACTION_STAGES = {
+    "research": actions.PREP_FROM,
+    "applied": actions.APPLY_FROM,
+    "later": actions.WAITLIST_FROM,
+    "pass": actions.REJECT_FROM,
+    "interview": actions.INTERVIEW_FROM,
+    "offer": actions.OFFER_FROM,
+    "withdrew": actions.WITHDRAW_FROM,
+}
+_ALL_STAGES = sorted(
+    ja._PRE_APPLICATION | ja._APPLIED_GROUP | {"rejected", "not_selected", "withdrawn", "withdrawn_fallback"}
+)
+
+
+@pytest.mark.parametrize("has_briefing", [False, True])
+@pytest.mark.parametrize("stage", _ALL_STAGES)
+def test_every_job_page_button_is_a_stage_its_action_accepts(stage: str, has_briefing: bool) -> None:
+    """A button the page shows must never lead to a ``wrong_stage`` refusal."""
+    panel = _panel(stage, has_briefing=has_briefing, prep_running=False)
+    for button in panel.buttons:
+        if button.route in _BUTTON_ACTION_STAGES:
+            assert stage in _BUTTON_ACTION_STAGES[button.route], (stage, button.route)

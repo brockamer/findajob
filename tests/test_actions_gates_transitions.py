@@ -545,10 +545,10 @@ class TestPlainTransitions:
         assert actions.request_offer(db, "fp") == ActionResult("done", stage="offer")
         assert _audit_rows(db) == 0
 
-    def test_withdraw_does_not_check_the_source_stage(self, db: sqlite3.Connection) -> None:
-        """Q3: no stage preconditions beyond today's (withdraw never had one)."""
+    def test_withdraw_refuses_a_job_never_applied_to(self, db: sqlite3.Connection) -> None:
         _job(db, "scored")
-        assert actions.request_withdraw(db, "fp").outcome == "done"
+        assert actions.request_withdraw(db, "fp") == ActionResult("wrong_stage", stage="scored")
+        _assert_untouched(db, stage="scored")
 
     def test_promote_accepts_a_scored_row(self, db: sqlite3.Connection) -> None:
         _job(db, "scored")
@@ -674,6 +674,120 @@ class TestPlainTransitions:
         actions.request_withdraw(db, "fp")
 
         assert [c for c in popen_calls if any("notify.py" in a for a in c)]
+
+
+# ── source stages (#1413) ─────────────────────────────────────────────────────
+
+_SOURCE_CALLS = {
+    "apply": (lambda db: actions.request_apply(db, "fp"), actions.APPLY_FROM, "applied", "waitlisted"),
+    "waitlist": (lambda db: actions.request_waitlist(db, "fp"), actions.WAITLIST_FROM, "waitlisted", "applied"),
+    "reject": (lambda db: actions.request_reject(db, "fp", "Not relevant"), actions.REJECT_FROM, "rejected", "applied"),
+    "offer": (lambda db: actions.request_offer(db, "fp"), actions.OFFER_FROM, "offer", "scored"),
+    "withdraw": (lambda db: actions.request_withdraw(db, "fp"), actions.WITHDRAW_FROM, "withdrawn", "scored"),
+    "interview": (lambda db: actions.request_interview(db, "fp"), actions.INTERVIEW_FROM, "interview", "scored"),
+}
+_SOURCE_DONE_CASES = [
+    pytest.param(name, stage, id=f"{name}-{stage}")
+    for name, (_call, stages, _target, _bad) in _SOURCE_CALLS.items()
+    for stage in stages
+]
+
+
+class TestSourceStages:
+    """Each action accepts the stages where a page shows its button, and no others."""
+
+    def test_the_constants_are_exactly_the_documented_stages(self) -> None:
+        assert set(actions.PREP_FROM) == {"scored", "manual_review"}
+        assert set(actions.APPLY_FROM) == {"scored", "briefing_ready", "materials_drafted"}
+        assert set(actions.WAITLIST_FROM) == {"scored", "manual_review", "briefing_ready", "materials_drafted"}
+        assert set(actions.REJECT_FROM) == {
+            "scored",
+            "manual_review",
+            "briefing_ready",
+            "materials_drafted",
+            "waitlisted",
+            "withdrawn_fallback",
+        }
+        assert set(actions.INTERVIEW_FROM) == {"applied", "response_received", "interview", "offer"}
+        assert set(actions.OFFER_FROM) == {"applied", "response_received", "interview"}
+        assert set(actions.WITHDRAW_FROM) == {"applied", "response_received", "interview", "offer"}
+
+    @pytest.mark.parametrize(("name", "stage"), _SOURCE_DONE_CASES)
+    def test_every_allowed_stage_is_done(self, db: sqlite3.Connection, root: Path, name: str, stage: str) -> None:
+        call = _SOURCE_CALLS[name][0]
+        _job(db, stage)
+
+        result = call(db)
+
+        assert result.outcome == "done", result
+
+    @pytest.mark.parametrize("name", list(_SOURCE_CALLS))
+    def test_a_stage_no_page_offers_it_from_is_wrong_stage_before_any_write(
+        self, db: sqlite3.Connection, root: Path, popen_calls: list[list[str]], name: str
+    ) -> None:
+        call, _stages, _target, bad = _SOURCE_CALLS[name]
+        folder = root / "companies" / "_x" / "Acme_Sr_Ops_2026-05-13_120000"
+        _job(db, bad, folder=folder)
+
+        result = call(db)
+
+        assert result == ActionResult("wrong_stage", stage=bad)
+        _assert_untouched(db, stage=bad, folder=folder)
+        assert popen_calls == []
+
+    def test_reject_at_applied_writes_no_feedback_row(self, db: sqlite3.Connection) -> None:
+        _job(db, "applied")
+        assert actions.request_reject(db, "fp", "Not relevant") == ActionResult("wrong_stage", stage="applied")
+        assert _feedback_rows(db) == 0
+
+    @pytest.mark.parametrize(
+        ("name", "target"),
+        [("offer", "offer"), ("withdraw", "withdrawn"), ("interview", "interview")],
+    )
+    @pytest.mark.parametrize(("moved_to", "expected"), [("target", "already"), ("rejected", "wrong_stage")])
+    def test_a_stage_that_moves_after_the_read_is_not_written_over(
+        self,
+        db: sqlite3.Connection,
+        monkeypatch: pytest.MonkeyPatch,
+        popen_calls: list[list[str]],
+        name: str,
+        target: str,
+        moved_to: str,
+        expected: str,
+    ) -> None:
+        call = _SOURCE_CALLS[name][0]
+        _job(db, "applied")
+        new_stage = target if moved_to == "target" else moved_to
+
+        def move() -> None:
+            db.execute("UPDATE jobs SET stage=? WHERE fingerprint='fp'", (new_stage,))
+            db.commit()
+
+        if name == "interview":
+            # request_interview reads its own row; the spend check runs between that read and the write.
+            real_spend = actions._spend_refusal
+
+            def racing_spend(conn: sqlite3.Connection):
+                move()
+                return real_spend(conn)
+
+            monkeypatch.setattr(actions, "_spend_refusal", racing_spend)
+        else:
+            real = actions._transition_job
+
+            def racing(conn: sqlite3.Connection, fingerprint: str):
+                row = real(conn, fingerprint)
+                move()
+                return row
+
+            monkeypatch.setattr(actions, "_transition_job", racing)
+
+        result = call(db)
+
+        assert result == ActionResult(expected, stage=new_stage)
+        assert _stage(db) == new_stage
+        assert _audit_rows(db) == 0
+        assert popen_calls == []
 
 
 # ── reattribute ───────────────────────────────────────────────────────────────

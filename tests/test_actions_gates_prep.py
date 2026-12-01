@@ -158,11 +158,22 @@ class TestRequestPrep:
         assert actions.request_prep(db, "nope").outcome == "not_found"
         assert popen_calls == []
 
-    @pytest.mark.parametrize("stage", ["prep_in_progress", "materials_drafted"])
+    @pytest.mark.parametrize("stage", ["prep_in_progress", "briefing_ready", "materials_drafted"])
     def test_already(self, db, popen_calls, stage):
         _job(db, stage)
-        assert actions.request_prep(db, "fp").outcome == "already"
+        assert actions.request_prep(db, "fp") == ActionResult("already", stage=stage)
         _assert_untouched(db, popen_calls, stage=stage)
+
+    def test_a_stage_research_is_not_offered_from_is_wrong_stage(self, db, popen_calls):
+        _job(db, "waitlisted")
+        assert actions.request_prep(db, "fp") == ActionResult("wrong_stage", stage="waitlisted")
+        _assert_untouched(db, popen_calls, stage="waitlisted")
+
+    @pytest.mark.parametrize("stage", ["scored", "manual_review"])
+    def test_the_stages_research_is_offered_from_are_done(self, db, popen_calls, stage):
+        _job(db, stage)
+        assert actions.request_prep(db, "fp") == ActionResult("done", stage="prep_in_progress")
+        assert len(_prep_popens(popen_calls)) == 1
 
     def test_already_is_answered_before_any_refusal(self, db, popen_calls, spend_refuses, free_refuses):
         _job(db, "materials_drafted")
@@ -715,11 +726,11 @@ class TestPrepRunning:
 
     def test_prep_loses_the_claim_to_a_run_that_owns_the_job(self, db, popen_calls):
         """Phase A from a row a Phase B run owns: the claim, not an early check, refuses."""
-        _job(db, "briefing_ready")
+        _job(db, "scored")
         _seed_running(db, "prep_phase_b")
         r = actions.request_prep(db, "fp")
         assert r.outcome == "prep_running"
-        _assert_refused_by_the_run(db, popen_calls, stage="briefing_ready", kind="prep_phase_b")
+        _assert_refused_by_the_run(db, popen_calls, stage="scored", kind="prep_phase_b")
 
     def test_prep_race_a_reject_that_lands_between_the_read_and_the_claim_wins(self, db, popen_calls, monkeypatch):
         _job(db, "scored")
