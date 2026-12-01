@@ -1674,7 +1674,7 @@ class TestDecideReturn:
         seed_job(base, stage="scored")
         skips = [f"s{i}" for i in range(250)]
         r = client.post("/jobs/fp/later", data={"next": "decide", "n": "0", "skip": skips})
-        assert _query(_loc(r))["skip"] == skips[:200]
+        assert _query(_loc(r))["skip"] == skips[-200:]
 
     @pytest.mark.parametrize(
         "value", ["https://evil.example/", "/decide/", "//evil.example", "job", "", "DECIDE", "decide "]
