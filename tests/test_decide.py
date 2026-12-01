@@ -88,9 +88,15 @@ _THURSDAY_10AM = datetime(2026, 3, 12, 10, 0)  # a Thursday
         ("0 2 * * 3", datetime(2026, 3, 10, 5, 0), "tonight at 2:00 AM"),  # from 5 AM, the coming night
         ("0 2 * * *", datetime(2026, 3, 12, 1, 0), "tonight at 2:00 AM"),  # the same day, 01:00 to 02:00
         ("0 2 * * *", datetime(2026, 3, 12, 23, 0), "tonight at 2:00 AM"),
-        # The year is left out of a date unless the run is far away.
+        # "Tonight" at 01:00 means the night in progress, so a 9 PM run that day is "today".
+        ("0 21 * * *", datetime(2026, 3, 12, 1, 0), "today at 9:00 PM"),
+        ("0 2 * * *", datetime(2026, 3, 12, 1, 0), "tonight at 2:00 AM"),
+        # The year is left out of a date unless the run is more than 300 days away, even in one calendar year.
         ("0 2 1 1 *", datetime(2026, 12, 1, 10, 0), "on Jan 1 at 2:00 AM"),
         ("0 2 11 3 *", datetime(2026, 3, 12, 10, 0), "on Mar 11, 2027 at 2:00 AM"),  # 364 days away
+        ("0 2 20 12 *", datetime(2026, 1, 2, 10, 0), "on Dec 20, 2026 at 2:00 AM"),  # 352 days, the same year
+        ("0 2 29 10 *", datetime(2026, 1, 2, 10, 0), "on Oct 29 at 2:00 AM"),  # exactly 300 days
+        ("0 2 30 10 *", datetime(2026, 1, 2, 10, 0), "on Oct 30, 2026 at 2:00 AM"),  # 301 days
     ],
 )
 def test_next_search_words(monkeypatch, cron, now, want):

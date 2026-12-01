@@ -82,7 +82,7 @@ def progress(passed: int | None, unskipped: int) -> tuple[int, int]:
 
 _TONIGHT_FROM_HOUR = 18
 _TONIGHT_BEFORE_HOUR = 5
-_YEAR_SHOWN_AFTER_DAYS = 300  # a date this far off gets its year, so "Mar 11" is never ambiguous
+_YEAR_SHOWN_AFTER_DAYS = 300  # a run more than this many days away shows its year, in any calendar year
 
 
 def next_search_words(now: datetime) -> str | None:
@@ -98,7 +98,9 @@ def next_search_words(now: datetime) -> str | None:
     days = (run.date() - now.date()).days
     night = run.hour >= _TONIGHT_FROM_HOUR or run.hour < _TONIGHT_BEFORE_HOUR
     if days <= 0:
-        return f"tonight at {clock}" if night else f"today at {clock}"
+        # At 01:00 "tonight" is the night in progress, so a run from 5 AM on is still "today".
+        in_progress = now.hour < _TONIGHT_BEFORE_HOUR and run.hour >= _TONIGHT_BEFORE_HOUR
+        return f"tonight at {clock}" if night and not in_progress else f"today at {clock}"
     if days == 1:
         # Before the cut-off it is still last night, and a run the next morning is a day away.
         coming_night = run.hour < _TONIGHT_BEFORE_HOUR and now.hour >= _TONIGHT_BEFORE_HOUR
@@ -107,7 +109,7 @@ def next_search_words(now: datetime) -> str | None:
         return f"on {run:%A} at {clock}"
     if days <= _YEAR_SHOWN_AFTER_DAYS:
         return f"on {run:%b} {run.day} at {clock}"
-    return f"on {job_story.format_day(run.date(), today=now.date())} at {clock}"
+    return f"on {run:%b} {run.day}, {run.year} at {clock}"
 
 
 def end_text(when: str | None) -> str:
