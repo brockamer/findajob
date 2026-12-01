@@ -44,10 +44,9 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 # Where "See all as a list" and "← Done for now" go. "See all as a list" opens the All jobs list
-# on its New chip, the same jobs the deck shows (#1403). "← Done for now" stays on today's page
-# until #1404 (Next steps) lands; that PR repoints HOME_URL.
+# on its New chip, the same jobs the deck shows (#1403). "← Done for now" returns to Next steps (#1404).
 ALL_JOBS_URL = "/jobs/?view=new"
-HOME_URL = "/"
+HOME_URL = "/next/"
 # Search now posts here with ``next=decide``; the route answers 303 back to the deck.
 SEARCH_NOW_URL = "/board/trigger-triage"
 
