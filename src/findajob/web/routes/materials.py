@@ -596,7 +596,9 @@ def folder_view(
     reset_with_briefing = False
     if stage == "scored" and prep_folder:
         reset_with_briefing = find_briefing(resolve_prep_folder(prep_folder, root) or prep_folder) is not None
-    is_briefing_gate = stage == BRIEFING_GATE_STAGE or reset_with_briefing
+    # A prep run of the job hides the gate and Regenerate: the server refuses both while it runs.
+    prep_running = row is not None and actions.prep_is_running(db, row["id"], stage)
+    is_briefing_gate = (stage == BRIEFING_GATE_STAGE or reset_with_briefing) and not prep_running
     reject_reasons: tuple[str, ...] = ()
     if is_briefing_gate:
         from findajob.config_loader import load_reject_reasons
@@ -666,6 +668,7 @@ def folder_view(
             "is_post_applied": is_post_applied,
             "applied_date": applied_date,
             "is_briefing_gate": is_briefing_gate,
+            "prep_running": prep_running,
             "reject_reasons": reject_reasons,
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,

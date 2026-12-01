@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
+from findajob.background_tasks import running_prep_sql
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
@@ -134,7 +135,8 @@ def _raise_for(
 _DASHBOARD_ROW_SQL = (
     "SELECT fingerprint, title, company, location, remote_status, known_contacts, "
     "comp_estimate, ai_notes, relevance_score, fit_score, probability_score, "
-    "interview_likelihood, stage, created_at, stage_updated, url, prep_folder_path "
+    "interview_likelihood, stage, created_at, stage_updated, url, prep_folder_path, "
+    f"{running_prep_sql('jobs.id')} AS prep_running "
     "FROM jobs WHERE fingerprint=?"
 )
 

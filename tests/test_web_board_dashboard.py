@@ -355,3 +355,100 @@ def test_dashboard_offers_waitlist_and_reject_for_a_scored_row(client: TestClien
 
     assert 'value="waitlist"' in row
     assert 'aria-label="Reject with reason"' in row
+
+
+# ── #1413: a prep run owns the job at any stage, not only prep_in_progress ───
+
+_RUNNING_PREP_TITLE = "Prep is running — reject after it finishes."
+
+
+def _seed_briefing_ready_job(client: TestClient, fingerprint: str, *, task_status: str | None) -> None:
+    """A briefing_ready row, optionally with a Phase B task in ``task_status``."""
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) "
+        "VALUES (?, ?, 'https://example.com/br', 'Ops Lead', 'Briefco', 'test', 'briefing_ready', 8)",
+        (f"id_{fingerprint}", fingerprint),
+    )
+    if task_status is not None:
+        conn.execute(
+            "INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep_phase_b', ?)",
+            (f"id_{fingerprint}", task_status),
+        )
+    conn.commit()
+    conn.close()
+
+
+def _assert_row_owned_by_prep(html: str) -> None:
+    assert "Prep…" in html
+    assert "Briefing ready" not in html
+    for offered in ('<option value="apply">', 'value="waitlist"', 'value="prep"'):
+        assert offered not in html
+    assert 'aria-label="Reject with reason"' not in html
+    assert _RUNNING_PREP_TITLE in html
+
+
+def test_dashboard_briefing_ready_row_with_a_running_phase_b_offers_nothing_the_server_refuses(
+    client: TestClient,
+) -> None:
+    _seed_briefing_ready_job(client, "fpB", task_status="running")
+
+    _assert_row_owned_by_prep(_dashboard_row(client, "fpB"))
+
+
+@pytest.mark.parametrize("task_status", [None, "succeeded"])
+def test_dashboard_briefing_ready_row_without_a_running_task_still_offers_the_decisions(
+    client: TestClient, task_status: str | None
+) -> None:
+    _seed_briefing_ready_job(client, "fpB", task_status=task_status)
+
+    row = _dashboard_row(client, "fpB")
+
+    assert "Briefing ready" in row
+    assert '<option value="apply">Applied</option>' in row
+    assert 'value="waitlist"' in row
+    assert 'aria-label="Reject with reason"' in row
+    assert "Prep…" not in row
+
+
+def test_regenerate_cell_for_a_briefing_ready_row_with_a_running_phase_b_offers_nothing_refused(
+    client: TestClient,
+) -> None:
+    _seed_briefing_ready_job(client, "fpB", task_status="running")
+
+    cell = client.get("/board/jobs/fpB/regenerate/cell").text
+
+    assert "Prep…" in cell
+    assert "Briefing ready" not in cell
+    for offered in ('<option value="apply">', 'value="waitlist"', 'value="prep"'):
+        assert offered not in cell
+
+
+def test_prep_route_row_for_a_briefing_ready_job_with_a_running_phase_b_offers_nothing_refused(
+    client: TestClient,
+) -> None:
+    """The click answers with the current row; it must show the job is busy, not look unchanged."""
+    _seed_briefing_ready_job(client, "fpB", task_status="running")
+
+    response = client.post("/board/jobs/fpB/prep", headers={"HX-Request": "true"})
+
+    assert response.status_code == 200
+    _assert_row_owned_by_prep(response.text)
+
+
+def test_review_and_waitlist_tab_rows_still_offer_waitlist_and_reject(client: TestClient) -> None:
+    """Those tabs' SELECTs carry no prep_running column; a missing key renders as not running."""
+    conn = sqlite3.connect(client.app.state.db_path)
+    conn.execute("UPDATE jobs SET stage='manual_review' WHERE fingerprint='fp1'")
+    conn.execute("UPDATE jobs SET stage='waitlisted' WHERE fingerprint='fp3'")
+    conn.commit()
+    conn.close()
+
+    review = client.get("/board/review").text
+    waitlist = client.get("/board/waitlist").text
+
+    assert 'data-fingerprint="fp1"' in review
+    assert 'aria-label="Reject with reason"' in review
+    assert 'data-fingerprint="fp3"' in waitlist
+    assert 'aria-label="Reject with reason"' in waitlist
+    assert _RUNNING_PREP_TITLE not in review + waitlist
