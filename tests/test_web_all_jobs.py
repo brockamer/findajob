@@ -412,6 +412,11 @@ def test_clipboard_js_writes_with_the_clipboard_api_then_falls_back_to_a_textare
     assert "ok = !!document.execCommand('copy');" in js
     assert js.index("finally {") < js.index("document.body.removeChild(area)") and "return ok;" in js
     assert js.count("document.body.appendChild(area)") == 1 and js.count("removeChild(area)") == 1
+    # The fallback's select() moves focus; the helper saves the active element and puts focus back.
+    assert "var prev = document.activeElement;" in js
+    assert js.index("var prev = document.activeElement;") < js.index("document.body.appendChild(area)")
+    assert js.index("document.body.removeChild(area)") < js.index("prev.focus()")
+    assert "document.body.contains(prev)" in js and "typeof prev.focus === 'function'" in js
     # Plain script: no storage of the text, no history writes, no CDN, no dependency, no strings shown.
     assert "pushState" not in js and "hx-push-url" not in js and "history." not in js
     assert "import " not in js and "http://" not in js and "https://" not in js
@@ -696,7 +701,7 @@ def test_the_page_loads_no_tailwind_and_nothing_from_another_origin(base: Path, 
 # ── Performance guard ──────────────────────────────────────────────────────────
 
 
-def test_five_thousand_jobs_answer_in_under_two_seconds(base: Path, client: TestClient) -> None:
+def test_five_thousand_jobs_answer_within_the_sanity_bound(base: Path, client: TestClient) -> None:
     """A guard against a per-row query, not a benchmark."""
     conn = sqlite3.connect(base / "pipeline.db")
     # Few jobs are applied or turned down. The "New" chip's sibling rule probes each of those once per

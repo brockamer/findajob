@@ -109,5 +109,6 @@ router.include_router(ui.router, dependencies=_guard)
 router.include_router(jobs.router, dependencies=_guard)
 # The decide deck (#1402): one GET page, behind the onboarding guard like the job page.
 router.include_router(decide.router, dependencies=_guard)
-# The All jobs list (#1403): GET only, behind the onboarding guard. Linked from no page until #1406.
+# The All jobs list (#1403): GET pages plus one plain-form POST (row choices), behind the onboarding
+# guard. Linked from no page until #1406.
 router.include_router(all_jobs.router, dependencies=_guard)

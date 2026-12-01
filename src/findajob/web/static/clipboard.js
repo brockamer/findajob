@@ -6,6 +6,8 @@
   function copyWithTextarea(text) {
     var area = document.createElement('textarea');
     var ok = false;
+    // select() moves focus into the textarea; remember where it was and put it back.
+    var prev = document.activeElement;
     area.value = text;
     area.setAttribute('readonly', '');
     area.style.position = 'fixed';
@@ -20,6 +22,9 @@
       ok = false;
     } finally {
       document.body.removeChild(area);
+      if (prev && document.body.contains(prev) && typeof prev.focus === 'function') {
+        prev.focus();
+      }
     }
     return ok;
   }
