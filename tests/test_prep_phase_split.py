@@ -1609,11 +1609,12 @@ def test_phase_all_phase_b_write_is_dropped_after_flag_for_prep_resumes_the_brie
     assert not any(t.startswith("Drafts ready") for t in ntfy)
 
 
-def test_phase_all_phase_b_write_lands_after_the_watchdog_failed_its_task(
+def test_phase_all_phase_b_write_is_refused_after_the_watchdog_failed_its_task(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
 ) -> None:
-    """The watchdog fails a ``--phase=all`` run's task after 60 minutes but
-    leaves a run in Phase B alive. With no newer run, its result must land."""
+    """A run whose task is not ``running`` never writes: the watchdog failed this
+    ``--phase=all`` run's task mid-Phase B, so its result is refused and the job
+    stays at ``briefing_ready``."""
     import findajob.prep.orchestrator as orch
     from findajob.background_tasks import record_failed
 
@@ -1621,6 +1622,7 @@ def test_phase_all_phase_b_write_lands_after_the_watchdog_failed_its_task(
     _seed_job(db_path)
     old_task = _start_task(db_path)
     assert orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID, task_id=old_task) is True
+    ntfy = _capture_ntfy(monkeypatch)
 
     def _run_role(role: str, prompt: str, **kwargs) -> str:
         if role == "cover_letter_writer":
@@ -1631,10 +1633,38 @@ def test_phase_all_phase_b_write_lands_after_the_watchdog_failed_its_task(
 
     monkeypatch.setattr(orch, "run_role", _run_role)
 
-    orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+    with pytest.raises(PrepNotApplied):
+        orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
 
-    assert _read_job(db_path)["stage"] == "materials_drafted"
+    assert _read_job(db_path)["stage"] == "briefing_ready"
+    assert "materials_drafted" not in _stage_audit_targets(db_path)
+    assert not any(t.startswith("Drafts ready") for t in ntfy)
     assert _task_status(db_path, old_task) == "failed"
+
+
+def test_phase_all_phase_b_failure_reset_is_refused_once_its_task_failed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The failure reset obeys the same rule: a reaped run's task is ``failed``,
+    so it neither resets the row, writes an audit row, nor sends a failure notice."""
+    import findajob.prep.orchestrator as orch
+    from findajob.background_tasks import record_failed
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path, stage="briefing_ready")
+    old_task = _start_task(db_path)
+    conn = sqlite3.connect(db_path)
+    record_failed(conn, old_task, "reaped")
+    ntfy = _capture_ntfy(monkeypatch)
+
+    result = orch._handle_phase_b_failure(
+        conn, JOB_ID, COMPANY, TITLE, "validation_failed", expected_stage="briefing_ready", task_id=old_task
+    )
+    conn.close()
+
+    assert result is False
+    assert _stage_audit_targets(db_path) == []
+    assert not any(t.startswith("Prep failed") for t in ntfy)
 
 
 def test_phase_b_alone_write_is_blocked_once_its_task_was_reaped(

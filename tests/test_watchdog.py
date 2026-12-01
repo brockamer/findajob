@@ -805,19 +805,150 @@ def test_reap_prep_survives_a_process_that_exits_before_the_signal(db, monkeypat
     assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "scored"
 
 
-def test_reap_prep_leaves_a_phase_all_run_in_its_phase_b_running(db, monkeypatch):
-    """A ``--phase=all`` run records ``kind='prep'`` but its Phase B runs with
-    the row at ``briefing_ready``. The watchdog must not stop it."""
+_PHASE_ALL_ARGV = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", "JOB"]
+
+
+def _phase_all_run(db, monkeypatch, *, minutes_ago: int, pid: int | None = 4242, matching_argv: bool = True):
+    """A ``--phase=all`` run in its Phase B: ``kind='prep'`` task, row at ``briefing_ready``."""
+    job_id = _insert_job(db, stage="briefing_ready")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=pid)
+    _backdate_task(db, task_id, minutes_ago=minutes_ago)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV] if matching_argv else ["/usr/bin/python3", "notify.py"]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+    return job_id, task_id, signalled
+
+
+def _task_status(db, task_id: int) -> str:
+    return db.execute("SELECT status FROM background_tasks WHERE id=?", (task_id,)).fetchone()["status"]
+
+
+def _stage(db, job_id: str) -> str:
+    return db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"]
+
+
+def test_reap_prep_leaves_a_phase_all_run_in_its_phase_b_running(db, monkeypatch, _patch_log):
+    """A live ``--phase=all`` run in Phase B, past the 60-minute timeout but
+    under the hard cap, keeps running: the watchdog neither stops nor fails it."""
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=61)
+
+    assert watchdog.reap_prep(db) == 0
+
+    assert signalled == []
+    assert _task_status(db, task_id) == "running"
+    assert _stage(db, job_id) == "briefing_ready"
+    extended = [e for e in _read_events(_patch_log) if e["event"] == "watchdog_prep_extended"]
+    assert len(extended) == 1
+    assert (extended[0]["job_id"], extended[0]["task_id"], extended[0]["pid"]) == (job_id, task_id, 4242)
+    assert extended[0]["age_minutes"] >= 61
+
+
+def test_reap_prep_stops_a_phase_all_run_past_the_hard_cap(db, monkeypatch):
+    import signal
+
+    from findajob.background_tasks import PREP_PHASE_ALL_HARD_CAP_MINUTES
+
+    assert PREP_PHASE_ALL_HARD_CAP_MINUTES == 120
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=121)
+
+    watchdog.reap_prep(db)
+
+    assert signalled == [(4242, signal.SIGTERM, "briefing_ready")]
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "briefing_ready"
+
+
+def test_reap_prep_stops_a_phase_all_run_at_exactly_the_hard_cap(db, monkeypatch):
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=120)
+
+    watchdog.reap_prep(db)
+
+    assert [s[0] for s in signalled] == [4242]
+    assert _task_status(db, task_id) == "failed"
+
+
+@pytest.mark.parametrize(("pid", "matching_argv"), [(4242, False), (None, True)])
+def test_reap_prep_fails_a_phase_all_run_whose_process_is_gone(db, monkeypatch, pid, matching_argv):
+    job_id, task_id, signalled = _phase_all_run(db, monkeypatch, minutes_ago=61, pid=pid, matching_argv=matching_argv)
+
+    watchdog.reap_prep(db)
+
+    assert signalled == []
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "briefing_ready"
+
+
+def test_reap_prep_fails_a_phase_all_run_that_is_not_a_group_leader(db, monkeypatch):
     job_id = _insert_job(db, stage="briefing_ready")
     task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
-    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
-    argv = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", job_id]
+    _backdate_task(db, task_id, minutes_ago=61)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv, pgid=1)
+
+    watchdog.reap_prep(db)
+
+    assert signalled == []
+    assert _task_status(db, task_id) == "failed"
+
+
+def test_reap_prep_extends_only_at_briefing_ready(db, monkeypatch):
+    """A live matching run at ``prep_in_progress`` (Phase A) is stopped and reset."""
+    import signal
+
+    job_id = _insert_job(db, stage="prep_in_progress")
+    task_id = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=61)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    assert watchdog.reap_prep(db) == 1
+
+    assert signalled == [(4242, signal.SIGTERM, "prep_in_progress")]
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "scored"
+
+
+def test_reap_prep_does_not_extend_when_a_newer_run_exists(db, monkeypatch):
+    job_id, old_task, signalled = _phase_all_run(db, monkeypatch, minutes_ago=61)
+    newer_task = record_start(db, job_id=job_id, kind="prep_phase_b")
+
+    watchdog.reap_prep(db)
+
+    assert signalled == []
+    assert _task_status(db, old_task) == "failed"
+    assert _task_status(db, newer_task) == "running"
+
+
+def test_reap_prep_phase_b_stops_its_run_at_briefing_ready(db, monkeypatch):
+    """The stop does not depend on the stage. The row stays ``briefing_ready``:
+    the reset only moves a row out of ``prep_in_progress``."""
+    import signal
+
+    job_id = _insert_job(db, stage="briefing_ready")
+    task_id = record_start(db, job_id=job_id, kind="prep_phase_b", pid=4242)
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep_phase_b"] + 1)
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
+    signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
+
+    watchdog.reap_prep_phase_b(db)
+
+    assert signalled == [(4242, signal.SIGTERM, "briefing_ready")]
+    assert _task_status(db, task_id) == "failed"
+    assert _stage(db, job_id) == "briefing_ready"
+
+
+def test_reap_prep_never_signals_through_an_old_pid_when_a_newer_run_exists(db, monkeypatch):
+    """A newer prep task means a newer run owns the job; the old PID is never signalled."""
+    job_id = _insert_job(db, stage="prep_in_progress")
+    old_task = record_start(db, job_id=job_id, kind="prep", pid=4242)
+    _backdate_task(db, old_task, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+    record_start(db, job_id=job_id, kind="prep_phase_b")
+    argv = [a.replace("JOB", job_id) for a in _PHASE_ALL_ARGV]
     signalled = _fake_process(monkeypatch, db, pid=4242, argv=argv)
 
     watchdog.reap_prep(db)
 
     assert signalled == []
-    assert db.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "briefing_ready"
+    assert _task_status(db, old_task) == "failed"
 
 
 def test_reap_prep_leaves_a_newer_runs_claim(db, monkeypatch):

@@ -8,8 +8,10 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    ``kind='prep'`` and ``status='running'`` older than 60 minutes is marked
    ``failed``; the corresponding ``jobs`` row is rolled back from
    ``prep_in_progress`` to ``scored`` via :func:`findajob.actions.reset_prep_to_scored`
-   so the operator can re-flag. The stuck process group is sent SIGTERM first
-   (:func:`stop_prep_process`, #1141).
+   so the operator can re-flag. The stuck process group is sent SIGTERM first,
+   whatever the job's stage, unless a newer prep run owns the job
+   (:func:`stop_prep_process`, #1141). A live ``--phase=all`` run in its Phase B
+   is left running until the 120-minute hard cap.
 2. **Reap stuck `interview_prep` and `speculative_research` rows.** Same
    pattern; per-kind timeouts from :data:`findajob.background_tasks.KIND_TIMEOUT_MINUTES`.
    Speculative research stamps the corresponding ``speculative_requests``
@@ -39,7 +41,13 @@ from findajob.actions import (
     reset_prep_to_scored,
 )
 from findajob.audit import cron_event_span, log_event
-from findajob.background_tasks import KIND_TIMEOUT_MINUTES, find_stuck, record_failed
+from findajob.background_tasks import (
+    KIND_TIMEOUT_MINUTES,
+    PREP_PHASE_ALL_HARD_CAP_MINUTES,
+    PREP_TASK_KINDS,
+    find_stuck,
+    record_failed,
+)
 from findajob.db import connect
 from findajob.paths import BASE, load_env
 from findajob.prep.quarantine import tracked_top_level_folder_names
@@ -75,28 +83,52 @@ def _read_cmdline(pid: int) -> list[str]:
     return [arg.decode(errors="replace") for arg in raw.split(b"\0") if arg]
 
 
-def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str) -> bool:
+def _is_this_jobs_prep(pid: int, job_id: str) -> bool:
+    """True when ``pid``'s argv runs ``prep_application.py`` for ``job_id``."""
+    argv = _read_cmdline(pid)
+    return any(os.path.basename(arg) == PREP_SCRIPT_NAME for arg in argv) and job_id in argv
+
+
+def _newer_prep_task_exists(conn: sqlite3.Connection, job_id: str, task_id: int) -> bool:
+    """True when a prep task of ``job_id`` newer than ``task_id`` exists: a newer run owns the job."""
+    marks = ", ".join("?" for _ in PREP_TASK_KINDS)
+    row = conn.execute(
+        f"SELECT 1 FROM background_tasks WHERE job_id=? AND kind IN ({marks}) AND id > ? LIMIT 1",
+        (job_id, *PREP_TASK_KINDS, task_id),
+    ).fetchone()
+    return row is not None
+
+
+def _leads_this_jobs_prep(pid: int, job_id: str) -> bool:
+    """True when ``pid`` is a live process group leader running this job's prep."""
+    if not _is_this_jobs_prep(pid, job_id):
+        return False
+    try:
+        return os.getpgid(pid) == pid
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str, task_id: int) -> bool:
     """SIGTERM a stuck prep run's process group before its row is reset (#1141).
 
     The launcher starts prep with ``start_new_session=True``, so the recorded
     PID leads its own group and the signal reaches the role subprocesses too.
-    A PID can be reused after 60 minutes, so the signal goes only to a group
-    leader whose argv runs ``prep_application.py`` for this ``job_id``. A
-    missing PID, a mismatch, or a process that exits first is skipped: the
-    orchestrator's guarded final write still drops a late result.
+    The stop does not depend on the job's stage. It is skipped when a newer prep
+    task exists for the job (``task_id`` is the run's token, #1319): a newer run
+    owns the job, and its process is never signalled through an old PID. A PID
+    can be reused after 60 minutes, so the signal goes only to a group leader
+    whose argv runs ``prep_application.py`` for this ``job_id``.
 
-    The signal goes only while the row is still ``prep_in_progress``. A
-    ``--phase=all`` run records ``kind='prep'`` but runs Phase B with the row
-    at ``briefing_ready``; that run is past its Phase A and the reset below
-    leaves it alone, so it is not stopped either.
+    A stop that cannot be sent (no recorded PID, a mismatch, a process that
+    exits first) leaves the run alive, but its task is failed, so the run token
+    refuses every database write it makes afterwards.
     """
     if not pid:
         return False
-    row = conn.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
-    if row is None or row[0] != "prep_in_progress":
+    if _newer_prep_task_exists(conn, job_id, task_id):
         return False
-    argv = _read_cmdline(pid)
-    if not any(os.path.basename(arg) == PREP_SCRIPT_NAME for arg in argv) or job_id not in argv:
+    if not _is_this_jobs_prep(pid, job_id):
         return False
     try:
         if os.getpgid(pid) != pid:
@@ -108,12 +140,48 @@ def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str) ->
     return True
 
 
+def _task_age_minutes(started_at: str) -> float:
+    """Minutes since ``started_at`` (naive UTC, ``YYYY-MM-DD HH:MM:SS``)."""
+    started = datetime.strptime(started_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    return (datetime.now(UTC) - started).total_seconds() / 60
+
+
+def _extend_phase_all_run(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """True when a stuck ``prep`` row is a live ``--phase=all`` run in its Phase B.
+
+    Such a run records ``kind='prep'`` but works with the job at
+    ``briefing_ready``. It is left running (not signalled, not failed) while it
+    is younger than :data:`PREP_PHASE_ALL_HARD_CAP_MINUTES`, its process is
+    alive as this job's prep group leader, and no newer prep task exists. The
+    task stays ``running``, so every guard keeps refusing a folder move and the
+    run's own result lands. Liveness only extends the block, never frees it.
+    """
+    pid, job_id = row["pid"], row["job_id"]
+    if not pid:
+        return False
+    stage_row = conn.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if stage_row is None or stage_row[0] != "briefing_ready":
+        return False
+    age = _task_age_minutes(row["started_at"])
+    if age >= PREP_PHASE_ALL_HARD_CAP_MINUTES:
+        return False
+    if _newer_prep_task_exists(conn, job_id, row["id"]) or not _leads_this_jobs_prep(pid, job_id):
+        return False
+    log_event("watchdog_prep_extended", job_id=job_id, task_id=row["id"], pid=pid, age_minutes=round(age, 1))
+    return True
+
+
 def reap_prep(conn: sqlite3.Connection) -> int:
     """Mark stuck `prep` background_tasks failed; reset jobs.stage to scored.
 
     Stage reset routes through :func:`findajob.actions.reset_prep_to_scored`
     so the audit_log entry + folder cleanup are consistent with the
     user-driven path. Watchdog never bypasses the action layer.
+
+    A live ``--phase=all`` run in its Phase B is left running until
+    :data:`~findajob.background_tasks.PREP_PHASE_ALL_HARD_CAP_MINUTES`
+    (:func:`_extend_phase_all_run`). Every other stuck run is stopped whatever
+    the job's stage, then its task is failed.
 
     The task is failed first, so the reset passes ``require_running=False`` and
     only the "no newer prep run" half of the run token (#1319): a job a newer
@@ -123,7 +191,9 @@ def reap_prep(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep", max_age_minutes=timeout)
     count = 0
     for row in stuck:
-        stop_prep_process(conn, row["pid"], row["job_id"])
+        if _extend_phase_all_run(conn, row):
+            continue
+        stop_prep_process(conn, row["pid"], row["job_id"], row["id"])
         record_failed(
             conn,
             row["id"],
@@ -148,7 +218,7 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
     stuck = find_stuck(conn, kind="prep_phase_b", max_age_minutes=timeout)
     count = 0
     for row in stuck:
-        stop_prep_process(conn, row["pid"], row["job_id"])
+        stop_prep_process(conn, row["pid"], row["job_id"], row["id"])
         record_failed(
             conn,
             row["id"],

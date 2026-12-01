@@ -55,6 +55,11 @@ KIND_TIMEOUT_MINUTES: dict[str, int] = {
     "flashcards": 10,
 }
 
+# A live ``--phase=all`` run in its Phase B (``kind='prep'`` task, job at
+# ``briefing_ready``) may run past ``KIND_TIMEOUT_MINUTES["prep"]``: the watchdog
+# leaves it running until it is this old, then stops it like any other stuck run.
+PREP_PHASE_ALL_HARD_CAP_MINUTES: int = 120
+
 # Task kinds that represent one prep run of a job. A run's own task id is its
 # run token (#1319): a newer task of these kinds for the same job means a newer
 # run owns the job.
@@ -124,8 +129,8 @@ def prep_run_guard(task_id: int | None, *, require_running: bool) -> tuple[str, 
     * when ``require_running``, ``EXISTS`` this task still ``running``: the
       watchdog fails a reaped run's task before it resets the job, so a reaped
       run is blocked even in the window before the newer run's row exists.
-      Phase B of a ``--phase=all`` run passes ``False``, because the watchdog
-      deliberately leaves that run alive after failing its task.
+      Every orchestrator write passes ``True``; the watchdog's own resets pass
+      ``False``, because they run after it has failed the task.
     """
     if task_id is None:
         return "", ()
