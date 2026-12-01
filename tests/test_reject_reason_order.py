@@ -52,6 +52,21 @@ def test_counts_for_unknown_reasons_are_ignored() -> None:
     assert order_reject_reasons(reasons, {"Retired Reason": 9, "B": 1}) == ("B", "A")
 
 
+def test_old_label_counts_add_to_the_renamed_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from findajob import config_loader
+
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "missing.yaml")
+    reasons, _ = config_loader.load_reject_reasons()
+    counts = {"Low Fit Score": 40, "Skills Mismatch": 3, "Geography": 1}
+    assert order_reject_reasons(reasons, counts)[0] == "Not a good fit"
+
+
+def test_old_label_counts_do_not_count_when_the_old_label_is_listed() -> None:
+    reasons = ("Skills Mismatch", "Not a good fit", "Low Fit Score")
+    counts = {"Low Fit Score": 40, "Skills Mismatch": 3}
+    assert order_reject_reasons(reasons, counts) == ("Low Fit Score", "Skills Mismatch", "Not a good fit")
+
+
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     yaml_path = tmp_path / "reject_reasons.yaml"

@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import yaml
@@ -59,6 +59,18 @@ _DEFAULT_TITLE_SIGNAL_REASONS: frozenset[str] = frozenset({"Skills Mismatch", "N
 # flag and scorer scope when the files are read, so it keeps teaching the same
 # thing. A file that lists the old label itself is read exactly as written.
 REJECT_REASON_ALIASES: dict[str, str] = {"Low Fit Score": "Not a good fit"}
+
+
+def legacy_reject_labels(reasons: Iterable[str]) -> tuple[str, ...]:
+    """The old labels that stand in for a listed, renamed reason (#1401).
+
+    An alias key qualifies when its target label is in `reasons` and the key is
+    not itself listed. These are values stored rows can still carry, so a filter
+    must accept them; they are never added to `reasons`, which feeds the chips.
+    """
+    listed = set(reasons)
+    return tuple(old for old, new in REJECT_REASON_ALIASES.items() if new in listed and old not in listed)
+
 
 # Field-agnostic default for the outreach contact-ranking domain boost: empty.
 # Domain vocabulary is operator/field-specific, so it lives ONLY in gitignored
@@ -475,8 +487,8 @@ def load_reject_reasons() -> tuple[tuple[str, ...], frozenset[str]]:
 
     reasons = tuple(raw_reasons)
     title_signal = set(raw_title)
-    for old, new in REJECT_REASON_ALIASES.items():
-        if new in title_signal and old not in reasons:
+    for old in legacy_reject_labels(reasons):
+        if REJECT_REASON_ALIASES[old] in title_signal:
             title_signal.add(old)
     return (reasons, frozenset(title_signal))
 
@@ -535,9 +547,8 @@ def load_scorer_scopes() -> dict[str, str]:
     reasons, _ = load_reject_reasons()
     explicit = _explicit_scorer_scope()
     scopes = {r: explicit.get(r, _DEFAULT_SCORER_SCOPE.get(r, "none")) for r in reasons}
-    for old, new in REJECT_REASON_ALIASES.items():
-        if new in scopes and old not in scopes:
-            scopes[old] = scopes[new]
+    for old in legacy_reject_labels(reasons):
+        scopes[old] = scopes[REJECT_REASON_ALIASES[old]]
     return scopes
 
 
@@ -743,7 +754,10 @@ def save_reject_reasons(
     if len(set(cleaned_reasons)) != len(cleaned_reasons):
         raise ConfigError("reject_reasons: duplicate entries in 'reasons'")
 
-    cleaned_title = frozenset(t.strip() for t in title_signal_reasons if t.strip())
+    # A loaded set can hold an alias key the file does not list (#1401); drop it
+    # so a load-then-save round trip works. Any other unknown label still raises.
+    alias_keys = set(REJECT_REASON_ALIASES) - set(cleaned_reasons)
+    cleaned_title = frozenset(t.strip() for t in title_signal_reasons if t.strip() and t.strip() not in alias_keys)
     extra = cleaned_title - set(cleaned_reasons)
     if extra:
         raise ConfigError(f"reject_reasons: title_signal entries not in reasons: {sorted(extra)}")

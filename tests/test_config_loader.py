@@ -1129,3 +1129,23 @@ class TestRejectReasonAlias:
         assert reasons == ("Not a good fit", "Low Fit Score")
         assert title_signal == frozenset({"Not a good fit"})
         assert config_loader.load_scorer_scopes() == {"Not a good fit": "role", "Low Fit Score": "company"}
+
+    def test_legacy_reject_labels_follow_the_loader_condition(self):
+        assert config_loader.legacy_reject_labels(("Not a good fit", "Other")) == ("Low Fit Score",)
+        assert config_loader.legacy_reject_labels(("Not a good fit", "Low Fit Score")) == ()
+        assert config_loader.legacy_reject_labels(("Other",)) == ()
+
+    def test_save_of_the_loaded_defaults_succeeds_and_writes_no_alias(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        reasons, title_signal = config_loader.load_reject_reasons()
+        assert "Low Fit Score" in title_signal
+        config_loader.save_reject_reasons(reasons, title_signal)
+        assert "Low Fit Score" not in f.read_text()
+        reasons2, title_signal2 = config_loader.load_reject_reasons()
+        assert reasons2 == reasons
+        assert title_signal2 == title_signal
+
+    def test_save_still_rejects_an_unknown_title_signal_label(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        with pytest.raises(ConfigError, match="not in reasons"):
+            config_loader.save_reject_reasons(("Alpha",), frozenset({"Alpha", "Typo Label"}))

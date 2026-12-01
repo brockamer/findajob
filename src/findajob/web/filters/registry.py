@@ -14,7 +14,7 @@ notes (maintainer-private). Hidden columns remain in the spec so the
 
 from __future__ import annotations
 
-from findajob.config_loader import load_reject_reasons
+from findajob.config_loader import legacy_reject_labels, load_reject_reasons
 from findajob.web.filters.spec import ColumnSpec, Kind, validate_specs
 
 # Source / stage / remote_status / reject_reason vocabularies. Single source of
@@ -53,8 +53,13 @@ _REMOTE_VALUES = ("Remote", "Hybrid", "On-site", "Unknown")
 # without a container restart (#490). Same source as the board's
 # reject-reason dropdown — fixes the silent-filtering drift bug from
 # #301 §2.1.
+#
+# The enum also accepts the old label of a renamed default (#1401): stored
+# rows keep it, and url.py drops any pick outside this tuple. It is accepted
+# here only, never offered as a chip (the chips read load_reject_reasons()).
 def _reject_reason_values() -> tuple[str, ...]:
-    return load_reject_reasons()[0]
+    reasons = load_reject_reasons()[0]
+    return (*reasons, *legacy_reject_labels(reasons))
 
 
 # ─── Dashboard ────────────────────────────────────────────────────────────────

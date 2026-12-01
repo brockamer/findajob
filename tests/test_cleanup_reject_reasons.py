@@ -268,3 +268,25 @@ class TestAliasedLabel:
         assert post[old] == "Low Fit Score"
         assert post[stray] == "Other"
         assert [r["old_value"] for r in _read_audit(db_path)] == ["Some Future Garbage Value"]
+
+    @staticmethod
+    def _run(tmp_path, monkeypatch, yaml_text):
+        db_path = tmp_path / "pipeline.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.executescript(SCHEMA)
+        old = _insert(conn, "Low Fit Score")
+        conn.close()
+        reasons_file = tmp_path / "reject_reasons.yaml"
+        reasons_file.write_text(yaml_text)
+        monkeypatch.setattr(cleanup_reject_reasons, "DB_PATH", db_path)
+        monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", reasons_file)
+        config_loader._reset_cache()
+        assert cleanup_reject_reasons.cleanup() == 0
+        assert _read_reasons(db_path)[old] == "Low Fit Score"
+        assert _read_audit(db_path) == []
+
+    def test_old_label_is_left_alone_when_the_file_lists_it(self, tmp_path, monkeypatch):
+        self._run(tmp_path, monkeypatch, "reasons:\n  - Low Fit Score\n  - Other\n")
+
+    def test_old_label_is_left_alone_when_the_file_lists_the_new_label(self, tmp_path, monkeypatch):
+        self._run(tmp_path, monkeypatch, "reasons:\n  - Not a good fit\n  - Other\n")

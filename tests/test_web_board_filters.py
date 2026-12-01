@@ -261,6 +261,50 @@ def test_rejected_filter_by_reason(
     assert "fp-rj2" not in r.text
 
 
+def test_rejected_filter_by_the_old_default_label(
+    app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#1401: a stored "Low Fit Score" row stays filterable after the rename."""
+    from findajob import config_loader
+    from findajob.web.filters.registry import REJECTED_COLUMNS
+    from findajob.web.filters.url import parse_filter_params
+
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "missing.yaml")
+    state = parse_filter_params(REJECTED_COLUMNS, {"reject_reason": "Low Fit Score"})
+    assert state.enum["reject_reason"] == ("Low Fit Score",)
+
+    client, db_path = app_with_db
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    for n, reason in ((1, "Low Fit Score"), (2, "Compensation")):
+        _insert_job(
+            db_path,
+            id=f"lf{n}",
+            fingerprint=f"fp-lf{n}",
+            stage="rejected",
+            reject_reason=reason,
+        )
+        _audit_log(db_path, job_id=f"lf{n}", new_value="rejected", changed_at=now)
+
+    r = client.get("/board/rejected/rows?reject_reason=Low+Fit+Score", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert "fp-lf1" in r.text
+    assert "fp-lf2" not in r.text
+
+
+def test_old_label_is_not_a_chip_value_when_the_file_lists_it_or_omits_the_new_label(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from findajob import config_loader
+    from findajob.web.filters.registry import _reject_reason_values
+
+    f = tmp_path / "reject_reasons.yaml"
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", f)
+    f.write_text("reasons:\n  - Alpha\n")
+    assert _reject_reason_values() == ("Alpha",)
+    f.write_text("reasons:\n  - Not a good fit\n  - Low Fit Score\n")
+    assert _reject_reason_values() == ("Not a good fit", "Low Fit Score")
+
+
 # ─── Archive ──────────────────────────────────────────────────────────────────
 
 
