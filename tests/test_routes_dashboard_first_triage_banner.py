@@ -80,6 +80,7 @@ def client(
 
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
     monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
+    monkeypatch.setattr("findajob.actions.BASE", str(tmp_path))  # the moved prep code reads actions.BASE (#1401)
 
     mark_complete(tmp_path)
     return TestClient(create_app(companies_root=companies, db_path=db_path, base_root=tmp_path))

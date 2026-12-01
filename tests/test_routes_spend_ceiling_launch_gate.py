@@ -93,6 +93,7 @@ def board_client(tmp_path: Path, monkeypatch, _ceiling_file) -> TestClient:
     monkeypatch.setattr(board_actions.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
     monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
+    monkeypatch.setattr("findajob.actions.BASE", str(tmp_path))  # the moved prep code reads actions.BASE (#1401)
 
     db_path = tmp_path / "pipeline.db"
     _build_db(db_path)
@@ -127,6 +128,7 @@ def speculative_client(tmp_path: Path, monkeypatch, _ceiling_file) -> TestClient
     monkeypatch.setattr(board_actions.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
     monkeypatch.setattr(board_actions, "BASE", str(tmp_path))
+    monkeypatch.setattr("findajob.actions.BASE", str(tmp_path))  # the moved prep code reads actions.BASE (#1401)
 
     db_path = tmp_path / "pipeline.db"
     _build_db(db_path)

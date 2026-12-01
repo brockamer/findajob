@@ -122,7 +122,7 @@ def test_claim_leaves_stage_unchanged_when_audit_write_fails(db_path: Path, monk
     def _boom(*_a, **_k):
         raise RuntimeError("simulated audit failure")
 
-    monkeypatch.setattr(board_actions, "write_audit", _boom)
+    monkeypatch.setattr(actions, "write_audit", _boom)  # claim_prep_slot now lives in actions (#1401)
 
     with pytest.raises(RuntimeError):
         board_actions._claim_prep_slot(

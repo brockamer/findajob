@@ -13,8 +13,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
-import subprocess
-import sys
+import subprocess  # noqa: F401 — tests patch ``board_actions.subprocess.Popen``; it is the shared module object
 from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl
@@ -22,6 +21,7 @@ from urllib.parse import parse_qsl
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from findajob import actions as actions_module
 from findajob.actions import (
     change_reject_reason as change_reject_reason_action,
 )
@@ -36,7 +36,6 @@ from findajob.actions import (
     promote_from_fallback,
     promote_to_scored,
     resurface_briefing,
-    snapshot_applied_md_files,
     un_apply_job,
     un_interview_job,
     un_not_selected_job,
@@ -44,16 +43,9 @@ from findajob.actions import (
     un_withdraw_job,
 )
 from findajob.audit import log_event, write_audit
-from findajob.background_tasks import (
-    PREP_TASK_KINDS,
-    TASK_ID_ENV_VAR,
-    record_failed,
-    record_start,
-    record_start_if_idle,
-)
 from findajob.classification import is_synthetic_job
 from findajob.llm.free_mode import launch_refusal
-from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
+from findajob.paths import BASE, resolve_prep_folder
 from findajob.spend_ceiling import check_launch_gate
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
@@ -70,13 +62,16 @@ router = APIRouter()
 # findajob.web.htmx_guard and tests/test_web_htmx_guard.py.
 _HTMX = [Depends(require_htmx)]
 
-MAX_CONCURRENT_PREPS = 3
-"""Upper bound on simultaneously-running prep subprocesses.
-
-Keeps LLM-API spending bounded when the operator mass-flags a morning's worth
-of jobs. When the cap is reached, /prep and /regenerate return 429; the
-dashboard row stays actionable so the operator can retry in a few minutes.
-"""
+# The prep plumbing lives in findajob.actions (#1401). These names stay bound to
+# the same objects: sibling routes and tests import or patch them here.
+MAX_CONCURRENT_PREPS = actions_module.MAX_CONCURRENT_PREPS
+_prep_in_flight = actions_module._prep_in_flight
+_claim_prep_slot = actions_module.claim_prep_slot
+_launch_prep_subprocess = actions_module._launch_prep_subprocess
+_launch_interview_prep_subprocess = actions_module._launch_interview_prep_subprocess
+_transition_stage = actions_module._transition_stage
+_move_folder_to_applied = actions_module._move_folder_to_applied
+_execute_regenerate = actions_module._execute_regenerate
 
 ROW_OUTCOME_HEADER = "X-Row-Outcome"
 """Names why a response removes its row ("rejected", "waitlisted", "applied",
@@ -89,181 +84,11 @@ def _row_leaves(outcome: str) -> HTMLResponse:
     return HTMLResponse("", headers={ROW_OUTCOME_HEADER: outcome})
 
 
-def _prep_in_flight(db: sqlite3.Connection) -> int:
-    return db.execute("SELECT COUNT(*) FROM jobs WHERE stage='prep_in_progress'").fetchone()[0]
-
-
 def _prep_queue_full_response() -> HTMLResponse:
     return HTMLResponse(
         f"Prep queue full ({MAX_CONCURRENT_PREPS} in flight). Try again in a few minutes.",
         status_code=429,
     )
-
-
-def _claim_prep_slot(
-    db: sqlite3.Connection,
-    job_id: str,
-    *,
-    from_stages: tuple[str, ...],
-    audit_old_value: str,
-    exclude: bool = False,
-    changed_by: str | None = None,
-) -> str:
-    """Atomically claim a job for prep by flipping its stage to prep_in_progress.
-
-    A single conditional ``UPDATE`` collapses the stage check, the concurrency-cap
-    check, and the write into one statement, so a concurrent double-click or burst
-    wins at most one slot (#957). The claim is the FIRST state mutation in every
-    prep-launching handler — folder ops and subprocess launches run only for the
-    ``"claimed"`` winner — which is why two simultaneous ``/prep`` POSTs can no
-    longer both reach ``_launch_prep_subprocess``.
-
-    ``from_stages`` is the set of stages a job may be claimed from. With
-    ``exclude=False`` (default) the claim requires ``stage IN from_stages``
-    (continue_prep: only ``briefing_ready``; reactivate_and_prep: only
-    ``waitlisted``). With ``exclude=True`` it requires ``stage NOT IN from_stages``
-    (prep / regenerate, which proceed from any non-idempotent stage).
-
-    The cap predicate is byte-identical to :func:`_prep_in_flight`; the claimed job
-    self-excludes because it is not yet ``prep_in_progress``, so ``< MAX`` holds the
-    cap at exactly ``MAX_CONCURRENT_PREPS``.
-
-    On a successful claim the stage audit row is written *inside the claim's
-    transaction* (``audit_old_value`` → ``prep_in_progress``, attributed to
-    ``changed_by``) and committed together with the ``UPDATE`` — so there is no
-    window where the stage changed without its audit row (#958). This is
-    concurrency-safe: the conditional ``UPDATE`` holds the RESERVED lock across the
-    audit INSERT to the single commit, so a concurrent caller blocks on its own
-    ``UPDATE`` until both land, then re-evaluates to 0 rows. Callers must therefore
-    NOT write their own stage audit row — doing so would double it.
-
-    Returns one of:
-      ``"claimed"``       — this caller won; stage is now ``prep_in_progress`` and
-                            its audit row is written.
-      ``"queue_full"``    — claim missed and the concurrency cap is saturated.
-      ``"invalid_stage"`` — claim missed because the stage was not claimable
-                            (e.g. a concurrent caller already claimed it).
-
-    The miss disambiguation re-reads the in-flight count purely to pick the right
-    response (429 vs an idempotent row); the claim itself is authoritative, so a
-    TOCTOU on that re-read is harmless.
-    """
-    op = "NOT IN" if exclude else "IN"
-    placeholders = ",".join("?" * len(from_stages))
-    now = datetime.now(UTC).isoformat()
-    cur = db.execute(
-        f"UPDATE jobs SET stage='prep_in_progress', stage_updated=?, updated_at=? "
-        f"WHERE id=? AND stage {op} ({placeholders}) "
-        f"AND (SELECT COUNT(*) FROM jobs WHERE stage='prep_in_progress') < ?",
-        (now, now, job_id, *from_stages, MAX_CONCURRENT_PREPS),
-    )
-    if cur.rowcount == 1:
-        # Fold the audit row into the claim's transaction (one commit) — see #958.
-        write_audit(db, job_id, "stage", audit_old_value, "prep_in_progress", changed_by=changed_by, commit=False)
-        db.commit()
-        return "claimed"
-    db.commit()  # release the (no-op) transaction before disambiguating
-    if _prep_in_flight(db) >= MAX_CONCURRENT_PREPS:
-        return "queue_full"
-    return "invalid_stage"
-
-
-def _launch_prep_subprocess(
-    db: sqlite3.Connection,
-    job: sqlite3.Row,
-    *,
-    kind: str = "prep",
-    extra_args: tuple[str, ...] = (),
-) -> int:
-    """Insert a ``background_tasks`` row, then spawn prep_application.
-
-    Returns the new task_id so a caller (e.g. status page) can poll.
-    The subprocess reads ``FINDAJOB_BG_TASK_ID`` from env and writes
-    back ``status='succeeded'``/``'failed'`` on exit. Watchdog reaps
-    stuck rows after the kind-specific timeout in
-    :data:`KIND_TIMEOUT_MINUTES`.
-
-    ``kind`` and ``extra_args`` are how the Phase B route (#691)
-    re-uses this launcher: ``kind='prep_phase_b'`` gives the watchdog
-    a distinct row class to reap into ``briefing_ready`` (not
-    ``scored``), and ``extra_args=('--phase=b',)`` tells the
-    orchestrator to skip Phase A re-runs.
-    """
-    task_id = record_start(db, job_id=job["id"], kind=kind)
-    try:
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                f"{IMAGE_ROOT}/scripts/prep_application.py",
-                *extra_args,
-                "--",
-                job["company"],
-                job["title"],
-                job["url"],
-                job["id"],
-            ],
-            start_new_session=True,
-            env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
-        )
-    except Exception as e:
-        record_failed(db, task_id, error_message=f"Popen failed: {e}")
-        raise
-    # Backfill the PID once we have it. Best-effort, and outside the Popen try:
-    # the child is already running, so a failed backfill (a locked database)
-    # must not mark its task failed. With the run token (#1319) that would make
-    # the orchestrator refuse every one of its writes and strand the job.
-    try:
-        db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
-        db.commit()
-    except Exception as e:  # noqa: BLE001 — the pid is forensic and the watchdog's signal path only
-        log_event("prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}")
-    return task_id
-
-
-def _launch_interview_prep_subprocess(db: sqlite3.Connection, job: sqlite3.Row) -> int | None:
-    """Spawn the interview_prep generator unless one is already running.
-
-    The in-flight gate lives here so every entry point shares it: the
-    ``background_tasks`` row is inserted only when no ``running`` interview_prep
-    row exists for the job (one atomic statement, #1171). Returns the new
-    task_id, or ``None`` when a run is already in flight and nothing was
-    launched — a re-click or double click is a no-op. The gate keys on the
-    ``running`` row, not the process: a run whose process died keeps blocking
-    until the watchdog reaps the row (30-minute ceiling, swept every 10
-    minutes), and a run still alive past that ceiling no longer blocks. The row
-    also provides the operator-visible status surface that the prior
-    sentinel-file approach lacked."""
-    task_id = record_start_if_idle(db, job_id=job["id"], kind="interview_prep")
-    if task_id is None:
-        log_event("interview_prep_already_running", job_id=job["id"])
-        return None
-    try:
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                f"{IMAGE_ROOT}/scripts/interview_prep.py",
-                "--",
-                job["company"],
-                job["title"],
-                job["id"],
-            ],
-            start_new_session=True,
-            env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
-        )
-    except Exception as e:
-        record_failed(db, task_id, error_message=f"Popen failed: {e}")
-        raise
-    # Backfill the PID once we have it. Best-effort, and outside the Popen try:
-    # the child is already running, so a failed backfill must not mark its task
-    # failed — that would reopen the in-flight gate while the run spends (#1171).
-    try:
-        db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
-        db.commit()
-    except Exception as e:  # noqa: BLE001 — the pid is forensic only
-        log_event(
-            "interview_prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}"
-        )
-    return task_id
 
 
 _DASHBOARD_ROW_SQL = (
@@ -391,55 +216,6 @@ def _applied_row_with_stage_toast(
     """
     row_html = bytes(_render_applied_row(request, row, db).body).decode()
     return HTMLResponse(row_html + _stage_change_toast_html(request, new_stage, message))
-
-
-def _transition_stage(
-    db: sqlite3.Connection,
-    job: sqlite3.Row,
-    new_stage: str,
-    event_name: str,
-    *,
-    changed_by: str | None = None,
-) -> None:
-    """Apply a plain stage transition: UPDATE, audit, log. No folder work."""
-    now = datetime.now(UTC).isoformat()
-    db.execute(
-        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=? WHERE id=?",
-        (new_stage, now, now, job["id"]),
-    )
-    # Stage UPDATE + audit row commit as one transaction (#958): write_audit's
-    # default commit flushes both, so the stage never lands without its audit row.
-    write_audit(db, job["id"], "stage", job["stage"], new_stage, changed_by=changed_by)
-    log_event(
-        event_name,
-        job_id=job["id"],
-        company=job["company"],
-        title=job["title"],
-        stage=new_stage,
-    )
-
-
-def _move_folder_to_applied(db: sqlite3.Connection, job: sqlite3.Row) -> bool:
-    """Move a prep folder from companies/ to companies/_applied/ + snapshot *.md.
-
-    Snapshots every ``*.md`` in the moved folder to ``{name}.applied-{date}.md``
-    siblings (#210) so later in-browser edits don't overwrite the as-sent state.
-
-    Returns True if a folder was actually moved.
-    """
-    jd = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
-    folder = resolve_prep_folder(jd["prep_folder_path"] if jd else None, os.path.join(BASE, "companies"))
-    if not folder or not os.path.isdir(folder):
-        return False
-    applied_dir = os.path.join(BASE, "companies", "_applied")
-    os.makedirs(applied_dir, exist_ok=True)
-    dest = os.path.join(applied_dir, os.path.basename(folder))
-    shutil.move(folder, dest)
-    db.execute("UPDATE jobs SET prep_folder_path=? WHERE id=?", (dest, job["id"]))
-    db.commit()
-    snapshot_applied_md_files(dest)
-    log_event("folder_moved_to_applied", job_id=job["id"], folder=os.path.basename(folder))
-    return True
 
 
 def _fetch_job(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
@@ -577,49 +353,6 @@ def regenerate(
     updated = _fetch_dashboard_row(db, fingerprint)
     assert updated is not None
     return _render_dashboard_row(request, updated, db)
-
-
-def _execute_regenerate(db: sqlite3.Connection, job: sqlite3.Row, *, source_event: str) -> str:
-    """Claim a job for regeneration, then (on success) delete the old prep folder
-    and launch a fresh prep run.
-
-    The atomic claim is the FIRST mutation (#957): the destructive ``rmtree`` and
-    the subprocess launch run only for the ``"claimed"`` winner, so two concurrent
-    regenerates can't both delete the folder and both launch. regenerate proceeds
-    from any stage except ``prep_in_progress`` (the caller's idempotency fast-path
-    already returned for live runs).
-
-    Returns the claim outcome (``"claimed" | "queue_full" | "invalid_stage"``) so
-    the dashboard handler (HTMX row) and the materials-page handler (redirect) can
-    render their own response shapes. Shared by both so the side-effect sequence —
-    and now the claim — lives in one place.
-    """
-    claim = _claim_prep_slot(
-        db, job["id"], from_stages=("prep_in_progress",), exclude=True, audit_old_value=job["stage"]
-    )
-    if claim != "claimed":
-        return claim
-
-    # Stage change + its audit row were committed atomically inside the claim (#958).
-    folder = resolve_prep_folder(job["prep_folder_path"], os.path.join(BASE, "companies"))
-    if folder and os.path.isdir(folder):
-        shutil.rmtree(folder)
-        log_event("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
-
-    db.execute(
-        "UPDATE jobs SET prep_folder_path=NULL, apply_flag=1 WHERE id=?",
-        (job["id"],),
-    )
-    db.commit()
-    log_event(
-        source_event,
-        job_id=job["id"],
-        company=job["company"],
-        title=job["title"],
-    )
-
-    _launch_prep_subprocess(db, job)
-    return "claimed"
 
 
 @router.get("/board/jobs/{fingerprint}/regenerate/confirm", response_class=HTMLResponse)
@@ -838,17 +571,7 @@ def un_apply(
     if job["stage"] != "applied":
         raise HTTPException(status_code=409, detail="Job is not at stage='applied'")
 
-    # SQL-side window check — both /apply's write_audit and this gate use
-    # SQLite's datetime('now'), so test seeds and production writes are
-    # comparable without Python/DB clock drift.
-    recent = db.execute(
-        "SELECT 1 FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' AND new_value='applied' "
-        "  AND changed_at > datetime('now', '-30 seconds') "
-        "LIMIT 1",
-        (job["id"],),
-    ).fetchone()
-    if recent is None:
+    if not actions_module.undo_apply_open(db, job["id"]):
         raise HTTPException(status_code=409, detail="Undo window expired")
 
     un_apply_job(db, job)
@@ -958,15 +681,7 @@ def _refuse_while_prep_runs(db: sqlite3.Connection, job: sqlite3.Row, action: st
     The stage alone is not enough: under ``--phase=all`` Phase B runs while the row
     sits at ``briefing_ready``. A running prep task for the job says the child is alive.
     """
-    running = job["stage"] == "prep_in_progress" or (
-        db.execute(
-            f"SELECT 1 FROM background_tasks WHERE job_id=? AND status='running' "
-            f"AND kind IN ({', '.join('?' * len(PREP_TASK_KINDS))}) LIMIT 1",
-            (job["id"], *PREP_TASK_KINDS),
-        ).fetchone()
-        is not None
-    )
-    if running:
+    if actions_module.prep_is_running(db, job["id"], job["stage"]):
         raise HTTPException(status_code=409, detail=f"{action} is not available while prep is running")
 
 

@@ -133,6 +133,9 @@ def test_move_folder_to_applied_snapshots_md_files(db, tmp_path, monkeypatch):
 
     # Stub out log_event since it touches a file path that doesn't matter here.
     monkeypatch.setattr("findajob.web.routes.board_actions.log_event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "findajob.actions.log_event", lambda *a, **k: None
+    )  # _move_folder_to_applied now lives in actions (#1401)
 
     job = db.execute("SELECT id, company FROM jobs WHERE id='j1'").fetchone()
     moved = _move_folder_to_applied(db, job)
