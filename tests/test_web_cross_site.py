@@ -409,3 +409,54 @@ def test_every_job_page_post_rejects_cross_site(
     assert "cross-site" in resp.text.lower()
     assert snapshot() == before
     popen.assert_not_called()
+
+
+@pytest.mark.parametrize("route", ["research", "later", "pass", "hide-like-this"])
+def test_decide_choices_reject_cross_site(route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The decide deck posts to these four routes with ``next=decide``; a cross-site post still
+    changes nothing: 403, rows and audit trail as they were, no feedback, no subprocess, no rule."""
+    import sqlite3
+
+    from findajob import actions, config_loader
+    from tests.job_page_seed import make_base
+
+    base = make_base(tmp_path, monkeypatch)
+    monkeypatch.setattr(actions, "BASE", str(base))
+    rules = base / "config" / "prefilter_rules.yaml"
+    profile = base / "candidate_context" / "profile.md"
+    profile.parent.mkdir(exist_ok=True)
+    rules.write_text("hard_rejects:\n  operator_added: []\n")
+    profile.write_text("## Target Role(s)\nOperations\n\n## Excluded Categories\nNone yet.\n")
+    monkeypatch.setattr(config_loader, "_RULES_PATH", rules)
+    monkeypatch.setattr(config_loader, "_PROFILE_PATH", profile)
+
+    _seed_for_route(base, route)
+
+    def snapshot() -> tuple[object, ...]:
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            tables = ("jobs", "audit_log", "feedback_log", "background_tasks")
+            rows = tuple(tuple(map(tuple, conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall())) for t in tables)
+        finally:
+            conn.close()
+        return (*rows, rules.read_bytes(), profile.read_bytes())
+
+    before = snapshot()
+    data = {
+        "next": "decide",
+        "n": "3",
+        "skip": ["aa11", "bb22"],
+        "reason": "Not relevant",
+        "choice": "title",
+        "pattern": r"\bdock\s+supervisor\b",
+        "sentence": "Night shifts",
+    }
+    headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
+    with patch("subprocess.Popen") as popen:
+        resp = TestClient(_job_app(base), follow_redirects=False).post(f"/jobs/fp/{route}", data=data, headers=headers)
+
+    assert resp.status_code == 403
+    assert "cross-site" in resp.text.lower()
+    assert "location" not in resp.headers
+    assert snapshot() == before
+    popen.assert_not_called()

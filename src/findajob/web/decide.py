@@ -52,6 +52,11 @@ CHECK_FAILED = "findajob couldn't finish judging this one. Have a look yourself.
 CHECK_UNSURE = "findajob wasn't sure about this one. Have a look yourself."
 
 
+# A choice route's refusal code, as the deck says it: the job has changed, so the deck moves on
+# (the job page's "Here's where it is now." would be false on a deck). Every other code passes through.
+DECIDE_CODE_MAP = {"stale": "moved", "prep_running": "moved"}
+
+
 def skipped_text(count: int) -> str:
     """ "You skipped 1 job." or "You skipped N jobs."."""
     return SKIPPED_ONE if count == 1 else f"You skipped {count} jobs."

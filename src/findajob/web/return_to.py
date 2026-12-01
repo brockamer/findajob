@@ -8,9 +8,18 @@ same rule as ``routes.settings_free_mode.NEXT_TARGETS``.
 
 from __future__ import annotations
 
-from urllib.parse import quote
+import re
+from collections.abc import Iterable
+from urllib.parse import quote, urlencode
 
 JOB_PAGE = "job"
+DECIDE = "decide"
+
+DECIDE_PATH = "/decide/"
+MAX_N = 1000
+MAX_SKIPS = 200
+_N_RE = re.compile(r"[0-9]{1,4}")
+_SKIP_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def wants_job_page(next_name: str | None) -> bool:
@@ -21,3 +30,41 @@ def wants_job_page(next_name: str | None) -> bool:
 def job_page_url(fingerprint: str) -> str:
     """The job page for ``fingerprint``, with the fingerprint URL-quoted."""
     return f"/jobs/{quote(fingerprint, safe='')}/"
+
+
+def wants_decide(next_name: str | None) -> bool:
+    """True only for the exact name ``"decide"`` (#1402)."""
+    return next_name == DECIDE
+
+
+def parse_n(raw: str | None) -> int | None:
+    """The deck's count of cards passed from a form value: 0..1000, or ``None`` for anything else."""
+    if raw is None or _N_RE.fullmatch(raw) is None:
+        return None
+    value = int(raw)
+    return value if value <= MAX_N else None
+
+
+def decide_url(
+    *,
+    n: int | None,
+    skip: Iterable[str],
+    done: str | None = None,
+    error: str | None = None,
+) -> str:
+    """The deck URL: the fixed path ``/decide/`` plus ``n``, ``skip``, ``done`` and ``action_error``.
+
+    ``n`` is kept only as an int in 0..1000. A ``skip`` is kept only when it is 1 to 64 letters,
+    digits, ``_`` or ``-`` (at most 200 are kept). Everything goes through ``urlencode``, so no
+    value can change the path or reach another host.
+    """
+    params: list[tuple[str, str]] = []
+    if n is not None and 0 <= n <= MAX_N:
+        params.append(("n", str(n)))
+    kept = [s for s in skip if _SKIP_RE.fullmatch(s)][:MAX_SKIPS]
+    params.extend(("skip", s) for s in kept)
+    if done:
+        params.append(("done", done))
+    if error:
+        params.append(("action_error", error))
+    return f"{DECIDE_PATH}?{urlencode(params)}" if params else DECIDE_PATH

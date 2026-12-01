@@ -1471,3 +1471,229 @@ def test_every_notice_renders_its_sentence_and_is_plain(
     sentence = "The free limit is used up." if code in job_actions.FREE_KINDS else job_actions.NOTICES[code]
     assert re.search(r'role="status"[^>]*>[^<]*' + re.escape(sentence), block), code
     assert_plain(html)
+
+
+# ── next=decide: the choice routes can answer back to the deck (#1402, Task 3) ──
+
+
+def _loc(r) -> str:
+    return r.headers["location"]
+
+
+def _query(location: str) -> dict[str, list[str]]:
+    from urllib.parse import parse_qs, urlsplit
+
+    return parse_qs(urlsplit(location).query)
+
+
+class TestDecideReturn:
+    def test_research_moves_on_and_adds_one(self, client: TestClient, base: Path, popen_calls: list[list[str]]) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "research", next="decide", n="0", skip="aa11")
+        assert (r.status_code, _loc(r)) == (303, "/decide/?n=1&skip=aa11")
+        assert _stage(base) == "prep_in_progress"
+        assert len(popen_calls) == 1 and "--phase=a" in popen_calls[0]
+
+    def test_without_next_the_answer_is_the_job_page(self, client: TestClient, base: Path) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "research", n="0", skip="aa11")
+        assert (r.status_code, _loc(r)) == (303, BACK)
+        assert "decide" not in _loc(r)
+
+    def test_later_waitlists_and_adds_one(self, client: TestClient, base: Path) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "later", next="decide", n="0")
+        assert (r.status_code, _loc(r)) == (303, "/decide/?n=1")
+        assert _stage(base) == "waitlisted"
+
+    def test_pass_rejects_writes_feedback_and_adds_one(self, client: TestClient, base: Path) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "pass", reason="Not relevant", next="decide", n="4", skip="aa11")
+        assert (r.status_code, _loc(r)) == (303, "/decide/?n=5&skip=aa11")
+        assert _stage(base) == "rejected"
+        assert _q(base, "SELECT reject_reason FROM jobs WHERE fingerprint='fp'")[0][0] == "Not relevant"
+        assert _feedback_rows(base) == 1
+
+    def test_already_adds_one(self, client: TestClient, base: Path, popen_calls: list[list[str]]) -> None:
+        seed_job(base, stage="prep_in_progress")
+        r = _post(client, "research", next="decide", n="2")
+        assert _loc(r) == "/decide/?n=3"
+        assert popen_calls == []
+
+    def test_a_lost_claim_race_adds_one(
+        self, client: TestClient, base: Path, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seed_job(base, stage="scored")
+        monkeypatch.setattr(actions, "claim_prep_slot", lambda *_a, **_k: "invalid_stage")
+        r = _post(client, "research", next="decide", n="2")
+        assert _loc(r) == "/decide/?n=3"
+        assert popen_calls == []
+
+    def test_a_job_that_moved_is_moved_and_adds_one(self, client: TestClient, base: Path) -> None:
+        seed_job(base, stage="applied")
+        r = _post(client, "later", next="decide", n="1")
+        assert _loc(r) == "/decide/?n=2&action_error=moved"
+        assert "stale" not in _loc(r)
+        assert _stage(base) == "applied"
+
+    def test_a_running_prep_is_moved_and_adds_one(self, client: TestClient, base: Path) -> None:
+        job_id = seed_job(base, stage="scored")
+        _seed_task(base, job_id, kind="prep")
+        r = _post(client, "later", next="decide", n="0")
+        assert _loc(r) == "/decide/?n=1&action_error=moved"
+        assert "prep_running" not in _loc(r)
+        assert _stage(base) == "scored"
+
+    def test_queue_full_keeps_n(self, client: TestClient, base: Path, popen_calls: list[list[str]]) -> None:
+        seed_job(base, stage="scored")
+        for i in range(actions.MAX_CONCURRENT_PREPS):
+            seed_job(base, fingerprint=f"busy{i}", stage="prep_in_progress")
+        r = _post(client, "research", next="decide", n="2", skip="aa11")
+        assert _loc(r) == "/decide/?n=2&skip=aa11&action_error=queue_full"
+        assert _stage(base) == "scored" and popen_calls == []
+
+    def test_spend_ceiling_keeps_n(
+        self, client: TestClient, base: Path, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seed_job(base, stage="scored")
+        _spend_refuses(monkeypatch)
+        r = _post(client, "research", next="decide", n="2")
+        assert _loc(r) == "/decide/?n=2&action_error=spend_ceiling"
+        assert _stage(base) == "scored" and popen_calls == []
+
+    def test_free_mode_refusal_keeps_n(
+        self, client: TestClient, base: Path, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seed_job(base, stage="scored")
+        _free_refuses(monkeypatch)
+        r = _post(client, "research", next="decide", n="2")
+        assert _loc(r) == "/decide/?n=2&action_error=free_prep"
+        assert _stage(base) == "scored" and popen_calls == []
+
+    def test_hide_keeps_n_and_says_hidden(
+        self, client: TestClient, base: Path, hide_calls: list[tuple[str, str]]
+    ) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "hide-like-this", choice="title", pattern=r"\bdock\b", next="decide", n="2", skip="aa11")
+        assert (r.status_code, _loc(r)) == (303, "/decide/?n=2&skip=aa11&done=hidden")
+        assert hide_calls == [("title", r"\bdock\b")]
+        assert _stage(base) == "scored"
+
+    @pytest.mark.parametrize(
+        ("data", "code"),
+        [
+            ({"choice": "title", "pattern": "  "}, "hide_empty"),
+            ({"choice": "describe", "sentence": "   "}, "hide_empty"),
+            ({"choice": "title", "pattern": "("}, "hide_pattern"),
+            ({"choice": "other"}, "hide_failed"),
+        ],
+    )
+    def test_every_hide_refusal_keeps_n(self, client: TestClient, base: Path, data: dict[str, str], code: str) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "hide-like-this", next="decide", n="2", **data)
+        assert _loc(r) == f"/decide/?n=2&action_error={code}"
+
+    def test_a_hide_write_failure_keeps_n_and_never_quotes_the_error(
+        self, client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def boom(*_a: object, **_kw: object) -> typing.NoReturn:
+            raise config_loader.ConfigError("secret-path-xyz is read-only")
+
+        monkeypatch.setattr(config_loader, "add_prefilter_title_pattern", boom)
+        seed_job(base, stage="scored")
+        r = _post(client, "hide-like-this", choice="title", pattern=r"\bdock\b", next="decide", n="2")
+        assert _loc(r) == "/decide/?n=2&action_error=hide_failed"
+        assert "secret-path-xyz" not in _loc(r)
+
+    def test_a_hide_with_no_section_keeps_n(self, client: TestClient, base: Path, tmp_path: Path) -> None:
+        profile = tmp_path / "candidate_context" / "profile.md"
+        profile.parent.mkdir(exist_ok=True)
+        profile.write_text("## Target Role(s)\nOperations\n")
+        seed_job(base, stage="scored")
+        r = _post(client, "hide-like-this", choice="describe", sentence="Night shifts", next="decide", n="2")
+        assert _loc(r) == "/decide/?n=2&action_error=hide_no_section"
+
+    @pytest.mark.parametrize("bad", ["9999", "x", "-1", "1.5", " 3", "3\n", ""])
+    def test_a_bad_n_is_dropped(self, client: TestClient, base: Path, bad: str) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "later", next="decide", n=bad)
+        assert _loc(r) == "/decide/"
+
+    def test_n_stays_in_range(self, client: TestClient, base: Path) -> None:
+        seed_job(base, stage="scored")
+        assert _loc(_post(client, "later", next="decide", n="999")) == "/decide/?n=1000"
+        seed_job(base, fingerprint="fp2", stage="scored")
+        assert _loc(_post(client, "later", fp="fp2", next="decide", n="1000")) == "/decide/"
+        seed_job(base, fingerprint="fp3", stage="scored")
+        r = _post(client, "hide-like-this", fp="fp3", choice="other", next="decide", n="1000")
+        assert _loc(r) == "/decide/?n=1000&action_error=hide_failed"
+
+    @pytest.mark.parametrize("bad", ["../evil", "a b", "a/b", "a&n=9", "", "x" * 65, "ok\n", "é"])
+    def test_a_bad_skip_is_dropped(self, client: TestClient, base: Path, bad: str) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "later", next="decide", n="0", skip=bad)
+        assert _loc(r) == "/decide/?n=1"
+
+    def test_good_and_bad_skips_are_filtered_one_by_one(self, client: TestClient, base: Path) -> None:
+        seed_job(base, stage="scored")
+        r = client.post(
+            "/jobs/fp/later", data={"next": "decide", "n": "0", "skip": ["aa11", "../evil", "B_b-2", "x" * 64]}
+        )
+        assert _query(_loc(r))["skip"] == ["aa11", "B_b-2", "x" * 64]
+
+    def test_more_than_200_skips_are_cut_to_200(self, client: TestClient, base: Path) -> None:
+        seed_job(base, stage="scored")
+        skips = [f"s{i}" for i in range(250)]
+        r = client.post("/jobs/fp/later", data={"next": "decide", "n": "0", "skip": skips})
+        assert _query(_loc(r))["skip"] == skips[:200]
+
+    @pytest.mark.parametrize(
+        "value", ["https://evil.example/", "/decide/", "//evil.example", "job", "", "DECIDE", "decide "]
+    )
+    def test_any_other_next_is_the_job_page(self, client: TestClient, base: Path, value: str) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "later", next=value, n="3", skip="aa11")
+        assert (r.status_code, _loc(r)) == (303, BACK)
+
+    @pytest.mark.parametrize("route", ["research", "later", "pass", "hide-like-this"])
+    def test_the_location_never_leaves_the_app(self, client: TestClient, base: Path, route: str) -> None:
+        seed_job(base, stage="scored")
+        r = _post(
+            client,
+            route,
+            next="decide",
+            n="https://evil.example",
+            skip="https://evil.example",
+            choice="title",
+            pattern="x",
+            reason="r",
+        )
+        loc = _loc(r)
+        assert loc == "/decide/" or loc.startswith(("/decide/?", "/jobs/"))
+        assert "evil" not in loc
+
+    @pytest.mark.parametrize("route", ["research", "later", "pass", "hide-like-this"])
+    def test_an_unknown_fingerprint_is_404(self, client: TestClient, route: str) -> None:
+        r = _post(client, route, fp="nope", next="decide", n="1", choice="title", pattern="x")
+        assert r.status_code == 404
+
+    def test_the_decide_answer_has_no_anchor_and_no_notice_for_a_plain_success(
+        self, client: TestClient, base: Path
+    ) -> None:
+        seed_job(base, stage="scored")
+        r = _post(client, "later", next="decide", n="0")
+        assert "#" not in _loc(r) and "action_error" not in _loc(r) and "done" not in _loc(r)
+
+
+def test_return_to_helpers() -> None:
+    from findajob.web import return_to
+
+    assert return_to.DECIDE == "decide"
+    assert return_to.wants_decide("decide") is True
+    assert not any(return_to.wants_decide(v) for v in (None, "", "job", "Decide", "decide ", "/decide/"))
+    assert return_to.decide_url(n=None, skip=[]) == "/decide/"
+    assert return_to.decide_url(n=0, skip=[]) == "/decide/?n=0"
+    assert return_to.decide_url(n=3, skip=["a", "b"], done="hidden") == "/decide/?n=3&skip=a&skip=b&done=hidden"
+    assert return_to.decide_url(n=3, skip=[], error="moved") == "/decide/?n=3&action_error=moved"
+    assert return_to.decide_url(n=1001, skip=["../x"]) == "/decide/"
+    assert return_to.decide_url(n=-1, skip=[]) == "/decide/"
