@@ -20,7 +20,7 @@
 <form method="post" action="{{ base }}/different-job">
   <p><input type="search" name="q" placeholder="Search your jobs" autocomplete="off"
             hx-get="{{ base }}/other-jobs" hx-trigger="input changed delay:300ms" hx-target="#other-jobs-results"
-            onkeydown="if (event.key === 'Enter') event.preventDefault()"></p>
+            x-data @keydown.enter.prevent></p>
   <div id="other-jobs-results" aria-live="polite"></div>
   <p><button class="btn primary" type="submit">Move it</button></p>
 </form>
@@ -28,11 +28,13 @@
 {% endif %}
 {% if panel.hide_like_this %}
 {% call sheet("hide-like-this", labels.HIDE_LABEL) %}
+{% if hide_phrase %}
 <form method="post" action="{{ base }}/hide-like-this">
-  {% if hide_phrase %}
   <p><button id="hide-title" class="btn primary" type="submit" name="choice" value="title">Hide titles like '{{ hide_phrase }}'</button></p>
   <details><summary>Advanced</summary><textarea name="pattern" rows="2" spellcheck="false" aria-labelledby="hide-title">{{ hide_pattern }}</textarea></details>
-  {% endif %}
+</form>
+{% endif %}
+<form method="post" action="{{ base }}/hide-like-this">
   <p><textarea name="sentence" rows="3" aria-labelledby="hide-describe"></textarea></p>
   <p><button id="hide-describe" class="btn" type="submit" name="choice" value="describe">Describe what to avoid</button></p>
 </form>

@@ -48,6 +48,8 @@ _DEFAULT_REJECT_REASONS: tuple[str, ...] = (
     "Company passed",
     "Other",
 )
+# The public name: the job page falls back to these when the reasons file is unreadable.
+DEFAULT_REJECT_REASONS: tuple[str, ...] = _DEFAULT_REJECT_REASONS
 # "Low Fit Score" is the old name of "Not a good fit" (#1401). Stored rows still
 # carry it, and a saved reject_reasons.yaml never lists it, so it is in the set
 # here as well as being added by `REJECT_REASON_ALIASES` when a file is read.
@@ -145,6 +147,14 @@ _warned: set[str] = set()
 
 class ConfigError(Exception):
     """Raised when a config file is malformed (bad YAML, bad regex, wrong shape)."""
+
+
+class PatternError(ConfigError):
+    """A title pattern the prefilter cannot use: it does not compile, breaks the joined rule, or is empty-matching."""
+
+
+class ProfileSectionMissing(ConfigError):
+    """profile.md is missing, or has no ``## Excluded Categories`` section. Nothing is created."""
 
 
 def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
@@ -878,6 +888,46 @@ def save_excluded_employers(exact: tuple[str, ...], regex: tuple[str, ...]) -> N
         raise
 
 
+# Strings a pattern is tried on to see whether it can match an empty span. A pattern with an
+# empty match would hide every title, so it is refused. A word boundary, optional spaces and a
+# word boundary has no match in "" but an empty one at the start of "ab", which is why more than
+# "" is tried.
+_EMPTY_MATCH_PROBES = ("", "a", " ", "a b", "ab cd")
+
+
+def _matches_empty_span(pattern: str) -> bool:
+    compiled = re.compile(pattern, re.IGNORECASE)
+    return any(m.start() == m.end() for probe in _EMPTY_MATCH_PROBES for m in compiled.finditer(probe))
+
+
+def _read_rules_mapping() -> dict:
+    """The parsed ``prefilter_rules.yaml`` as a mapping (``{}`` when the file is missing).
+
+    Raises ConfigError on a YAML error or a top level that is not a mapping. Shared by
+    :func:`add_prefilter_title_pattern` and :func:`prefilter_title_pattern_present`.
+    """
+    if not _RULES_PATH.exists():
+        return {}
+    try:
+        data = yaml.safe_load(_RULES_PATH.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"prefilter_rules.yaml: YAML parse error: {e}") from e
+    if not isinstance(data, dict):
+        raise ConfigError(f"prefilter_rules.yaml: top-level must be a mapping, got {type(data).__name__}")
+    return data
+
+
+def prefilter_title_pattern_present(pattern: str, category: str = "operator_added") -> bool:
+    """True when ``pattern`` (stripped) is already in ``hard_rejects[category]``: the writer's own duplicate check.
+
+    Read-only. A missing file, category or a malformed category reads as "not present";
+    a YAML error raises ConfigError, as the writer does.
+    """
+    hard_rejects = _read_rules_mapping().get("hard_rejects") or {}
+    cat_list = hard_rejects.get(category) if isinstance(hard_rejects, dict) else None
+    return isinstance(cat_list, list) and pattern.strip() in cat_list
+
+
 def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") -> None:
     """Append a single title regex to `hard_rejects[category]` in prefilter_rules.yaml (#653).
 
@@ -888,7 +938,12 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     Validation:
       - pattern: non-empty after strip
       - pattern compiles via re.compile
+      - pattern does not match an empty span (it would hide every title)
+      - the existing hard-reject patterns plus the new one still compile as the
+        single alternation the prefilter builds (`_compile_patterns`)
       - pattern not already present in the target category (case-sensitive — regex)
+
+    A pattern the prefilter could not use raises `PatternError` (a `ConfigError`).
 
     Preserves other categories and context_suppressors. Creates the file (and
     the category) if absent. Atomic write — on os.replace failure the original
@@ -907,17 +962,11 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     try:
         re.compile(cleaned)
     except re.error as e:
-        raise ConfigError(f"prefilter_rules: invalid regex {cleaned!r} — {e}") from e
+        raise PatternError(f"prefilter_rules: invalid regex {cleaned!r} — {e}") from e
+    if _matches_empty_span(cleaned):
+        raise PatternError(f"prefilter_rules: pattern {cleaned!r} matches an empty span")
 
-    if _RULES_PATH.exists():
-        try:
-            data = yaml.safe_load(_RULES_PATH.read_text()) or {}
-        except yaml.YAMLError as e:
-            raise ConfigError(f"prefilter_rules.yaml: YAML parse error: {e}") from e
-        if not isinstance(data, dict):
-            raise ConfigError(f"prefilter_rules.yaml: top-level must be a mapping, got {type(data).__name__}")
-    else:
-        data = {}
+    data = _read_rules_mapping()
 
     hard_rejects = data.get("hard_rejects") or {}
     if not isinstance(hard_rejects, dict):
@@ -931,6 +980,13 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
         raise ConfigError(f"prefilter_rules: duplicate pattern {cleaned!r} in category '{category}'")
     new_cat_list = list(cat_list) + [cleaned]
     new_hard_rejects = {**hard_rejects, category: new_cat_list}
+
+    # The prefilter joins every category into one alternation: the new rule must survive that.
+    joined = [p for patterns in new_hard_rejects.values() if isinstance(patterns, list) for p in patterns]
+    try:
+        _compile_patterns([p for p in joined if isinstance(p, str)], _RULES_PATH, "hard_rejects")
+    except (ConfigError, re.error) as e:
+        raise PatternError(f"prefilter_rules: {cleaned!r} cannot join the hard-reject rules") from e
 
     context_suppressors = data.get("context_suppressors") or []
     if not isinstance(context_suppressors, list):
@@ -1049,6 +1105,40 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
         raise
 
 
+def _excluded_section_bounds(lines: list[str]) -> tuple[int, int] | None:
+    """(heading index, index of the next ``## `` heading or len) of ``## Excluded Categories``, else None."""
+    start: int | None = None
+    for i, line in enumerate(lines):
+        if line.rstrip() == "## Excluded Categories":
+            start = i
+            break
+    if start is None:
+        return None
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        if lines[i].startswith("## "):
+            end = i
+            break
+    return start, end
+
+
+def profile_excluded_category_present(entry: str) -> bool:
+    """True when ``entry`` (stripped) is already in the ``## Excluded Categories`` section.
+
+    This is the writer's own duplicate check.
+
+    Read-only: a substring match on the section's text. No profile, or no section, reads as
+    "not present" (the writer then refuses with :class:`ProfileSectionMissing`).
+    """
+    if not _PROFILE_PATH.exists():
+        return False
+    lines = _PROFILE_PATH.read_text().split("\n")
+    bounds = _excluded_section_bounds(lines)
+    if bounds is None:
+        return False
+    return entry.strip() in "\n".join(lines[bounds[0] + 1 : bounds[1]])
+
+
 def append_profile_excluded_category(entry: str) -> None:
     """Append a prose entry to the ## Excluded Categories section of profile.md (#653).
 
@@ -1059,9 +1149,11 @@ def append_profile_excluded_category(entry: str) -> None:
 
     Validation:
       - entry: non-empty after strip
-      - profile.md exists (operator has completed onboarding)
-      - ## Excluded Categories section is present in profile.md
+      - profile.md exists (operator has completed onboarding), else `ProfileSectionMissing`
+      - ## Excluded Categories section is present in profile.md, else `ProfileSectionMissing`
       - entry text not already present in the section (substring match)
+
+    Neither the file nor the section is ever created here.
     """
     import os
     import tempfile
@@ -1070,24 +1162,15 @@ def append_profile_excluded_category(entry: str) -> None:
     if not cleaned:
         raise ConfigError("profile excluded_categories: entry must be non-empty")
     if not _PROFILE_PATH.exists():
-        raise ConfigError(f"profile.md not found at {_PROFILE_PATH}")
+        raise ProfileSectionMissing(f"profile.md not found at {_PROFILE_PATH}")
 
     text = _PROFILE_PATH.read_text()
     lines = text.split("\n")
 
-    start: int | None = None
-    for i, line in enumerate(lines):
-        if line.rstrip() == "## Excluded Categories":
-            start = i
-            break
-    if start is None:
-        raise ConfigError("profile.md: '## Excluded Categories' section not found")
-
-    end = len(lines)
-    for i in range(start + 1, len(lines)):
-        if lines[i].startswith("## "):
-            end = i
-            break
+    bounds = _excluded_section_bounds(lines)
+    if bounds is None:
+        raise ProfileSectionMissing("profile.md: '## Excluded Categories' section not found")
+    start, end = bounds
 
     section_body = "\n".join(lines[start + 1 : end])
     if cleaned in section_body:

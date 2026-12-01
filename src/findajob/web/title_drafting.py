@@ -39,3 +39,18 @@ def draft_title_tokens(title: str) -> list[str]:
     """
     tokens = [t for t in re.split(r"[\s,/\-]+", title.lower()) if t and t not in _NOISE]
     return tokens[:4] if len(tokens) >= 2 else tokens
+
+
+def draft_title_pattern(title: str) -> str:
+    """Suggest a word-boundary regex for the operator to edit before commit.
+
+    Strategy: lowercase the title, strip seniority/locale noise tokens, then
+    wrap the remaining first 2–4 content tokens in `\\b...\\b`. The operator
+    edits this in the textarea before saving — the draft is a starting point,
+    not a finished rule. Word-boundary anchoring satisfies the #497 invariant
+    (substring containment is never the right answer for title matching).
+    """
+    head = draft_title_tokens(title)
+    if not head:
+        return ""
+    return r"\b" + r"\s+".join(re.escape(t) for t in head) + r"\b"

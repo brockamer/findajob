@@ -354,8 +354,15 @@ def _seed_for_route(base: Path, route: str) -> None:
         add_stage(base, job_id, JOB_ROUTE_STAGES[route], old=prior, at="2026-03-13 15:00:00")
 
 
-@pytest.mark.parametrize("route", sorted(JOB_ROUTE_STAGES))
-def test_every_job_page_post_rejects_cross_site(route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+# Every route once with choice=title (the field only "hide-like-this" reads), and that route
+# again with choice=describe, so the profile snapshot is at risk as well as the rules file.
+_CROSS_SITE_CASES = [(route, "title") for route in sorted(JOB_ROUTE_STAGES)] + [("hide-like-this", "describe")]
+
+
+@pytest.mark.parametrize(("route", "choice"), _CROSS_SITE_CASES, ids=[f"{r}-{c}" for r, c in _CROSS_SITE_CASES])
+def test_every_job_page_post_rejects_cross_site(
+    route: str, choice: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A cross-site post to a job action changes nothing: 403, the rows and the audit
     trail as they were, no feedback, no subprocess, and no rule written."""
     import sqlite3
@@ -391,7 +398,7 @@ def test_every_job_page_post_rejects_cross_site(route: str, tmp_path: Path, monk
     data = {
         "target_fingerprint": "other",
         "reason": "Not a good fit",
-        "choice": "title",
+        "choice": choice,
         "pattern": r"\bdock\s+supervisor\b",
         "sentence": "Night shifts",
     }

@@ -21,7 +21,6 @@ Three endpoints, mirroring the regenerate-confirm cell-swap pattern (#700):
 
 from __future__ import annotations
 
-import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -33,7 +32,7 @@ from findajob.config_loader import (
     append_profile_excluded_category,
 )
 from findajob.web.routes.materials import get_db
-from findajob.web.title_drafting import draft_title_tokens
+from findajob.web.title_drafting import draft_title_pattern
 
 router = APIRouter(tags=["board"])
 
@@ -45,19 +44,8 @@ def _fetch_job(db: sqlite3.Connection, fingerprint: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def _draft_title_pattern(title: str) -> str:
-    """Suggest a word-boundary regex for the operator to edit before commit.
-
-    Strategy: lowercase the title, strip seniority/locale noise tokens, then
-    wrap the remaining first 2–4 content tokens in `\\b...\\b`. The operator
-    edits this in the textarea before saving — the draft is a starting point,
-    not a finished rule. Word-boundary anchoring satisfies the #497 invariant
-    (substring containment is never the right answer for title matching).
-    """
-    head = draft_title_tokens(title)
-    if not head:
-        return ""
-    return r"\b" + r"\s+".join(re.escape(t) for t in head) + r"\b"
+# The drafting moved to the web layer's shared module (#1401); tests still import this name.
+_draft_title_pattern = draft_title_pattern
 
 
 def _render_cell(request: Request, row: sqlite3.Row) -> HTMLResponse:

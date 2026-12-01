@@ -235,3 +235,10 @@ def test_the_materials_page_still_shows_its_cost_breakdown(base: Path) -> None:
     assert r.status_code == 200
     assert "LLM Cost Breakdown" in r.text
     assert "ui.css" not in r.text
+
+
+def test_the_hide_no_section_notice_is_the_approved_sentence_and_is_plain(base: Path) -> None:
+    _found(base)
+    html = client_for(base).get("/jobs/fp/?action_error=hide_no_section").text
+    assert "findajob couldn't save this to your profile. Add it in Setup instead." in visible_text(html)
+    assert_plain(html)

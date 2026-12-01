@@ -48,6 +48,11 @@ SHEET_UNDO_PASS = "undo-pass"
 SHEET_DIFFERENT_JOB = "different-job"
 SHEET_HIDE = "hide-like-this"
 
+# The reason a company rejection moves with it when the source has none, and the board's own
+# default for a re-attribution, which the page shows as the fallback.
+FALLBACK_REASON = "Company passed"
+REATTRIBUTED_REASON = "Reattributed"
+
 TOAST_APPLIED = "Marked as applied"
 TOAST_SENT = "Marked as sent."
 
@@ -66,6 +71,7 @@ NOTICES: dict[str, str] = {
     "hide_empty": "Write what to hide first.",
     "hide_pattern": "findajob couldn't read that pattern.",
     "hide_failed": "findajob couldn't save that. Try again.",
+    "hide_no_section": "findajob couldn't save this to your profile. Add it in Setup instead.",
 }
 
 # The words for a fixed ``?done=<code>`` that shows a message (``applied`` is the toast).
@@ -172,9 +178,12 @@ def display_reason(stored: str | None, reasons: Sequence[str]) -> str:
     """A stored reason in its current words: an old label that has been renamed shows as the new one.
 
     Only a label ``config_loader.legacy_reject_labels`` reports as active is mapped (the new
-    label is listed and the old one is not). The row is not rewritten.
+    label is listed and the old one is not). The board's "Reattributed" shows as "Company passed".
+    The row is not rewritten.
     """
     text = (stored or "").strip()
+    if text == REATTRIBUTED_REASON:
+        return FALLBACK_REASON
     if text in legacy_reject_labels(reasons):
         return REJECT_REASON_ALIASES[text]
     return text

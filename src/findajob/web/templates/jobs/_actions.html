@@ -18,7 +18,7 @@
     {% if b.sheet %}
     {{ sheet_trigger(b.sheet, b.label, b.kind) }}
     {% elif b.route == "pass" %}
-    <details class="menu">
+    <details class="menu" x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
       <summary class="btn {{ b.kind }}">{{ b.label }}</summary>
       <div class="menu-list chips">
         {% for r in panel.pass_reasons %}
@@ -31,7 +31,7 @@
     {% endif %}
     {% endfor %}
     {% if panel.change_reasons %}
-    <details class="menu">
+    <details class="menu" x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
       <summary class="btn ghost">Change reason</summary>
       <div class="menu-list chips">
         {% for r in panel.change_reasons %}

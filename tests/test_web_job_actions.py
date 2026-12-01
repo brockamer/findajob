@@ -40,6 +40,14 @@ def _default_reasons(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", tmp_path / "config" / "reject_reasons.yaml")
 
 
+@pytest.fixture(autouse=True)
+def _config_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rules file and the profile are tmp paths, so no test reads or writes the checkout's own."""
+    monkeypatch.setattr(config_loader, "_RULES_PATH", tmp_path / "config" / "prefilter_rules.yaml")
+    monkeypatch.setattr(config_loader, "_PROFILE_PATH", tmp_path / "candidate_context" / "profile.md")
+    config_loader._reset_cache()
+
+
 @pytest.fixture()
 def popen_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     calls: list[list[str]] = []
@@ -346,6 +354,49 @@ def test_different_job_moves_the_rejection(client: TestClient, base: Path) -> No
     assert _stage(base, "fp") == "applied"
     assert _stage(base, "other") == "not_selected"
     assert _feedback_rows(base) == 0
+
+
+def _reason(base: Path, fp: str) -> str | None:
+    return _q(base, "SELECT reject_reason FROM jobs WHERE fingerprint = ?", fp)[0][0]
+
+
+def test_different_job_carries_the_source_reason_to_the_target(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="applied")
+    seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
+    _post(client, "they-passed", reason="Went with someone else")
+    # A reason in the form is not trusted: the stored one is carried.
+    r = _post(client, "different-job", target_fingerprint="other", reason="Forged by the client")
+    assert (r.status_code, r.headers["location"]) == (303, BACK)
+    assert _stage(base, "other") == "not_selected"
+    assert _reason(base, "other") == "Went with someone else"
+
+
+def test_different_job_falls_back_to_company_passed_when_the_source_has_no_reason(
+    client: TestClient, base: Path
+) -> None:
+    seed_job(base, stage="not_selected", reject_reason=None)
+    seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
+    _post(client, "different-job", target_fingerprint="other")
+    assert _stage(base, "other") == "not_selected"
+    assert _reason(base, "other") == "Company passed"
+
+
+def test_different_job_never_carries_reattributed_forward(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="not_selected", reject_reason="Reattributed")
+    seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
+    _post(client, "different-job", target_fingerprint="other")
+    assert _reason(base, "other") == "Company passed"
+
+
+def test_a_target_the_board_reattributed_reads_company_passed_on_the_job_page(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="not_selected", reject_reason="Reattributed")
+    html = _page(client)
+    block = _actions_block(html)
+    assert "Reattributed" not in html
+    on = re.findall(r'<button class="chip on"[^>]*>([^<]*)</button>', block)
+    assert [t.strip() for t in on] == ["Company passed"]
+    assert re.search(r"Company passed", visible_text(html))
+    assert _reason(base, "fp") == "Reattributed"  # the stored row is not rewritten
 
 
 def test_undo_withdrew(client: TestClient, base: Path) -> None:
@@ -764,7 +815,7 @@ def test_an_interrupted_draft_names_finish_my_drafts(client: TestClient, base: P
 def test_pass_is_a_menu_of_reason_chips_with_not_relevant_first(client: TestClient, base: Path) -> None:
     seed_job(base, stage="scored")
     block = _actions_block(_page(client))
-    assert '<details class="menu">' in block and "Pass ▾" in block
+    assert '<details class="menu"' in block and "Pass ▾" in block
     chip_forms = re.findall(
         r'<form[^>]*action="/jobs/fp/pass"[^>]*>\s*<input type="hidden" name="reason" value="([^"]*)">', block
     )
@@ -851,12 +902,35 @@ def test_different_job_sheet_searches_into_the_form(client: TestClient, base: Pa
     assert "hx-push-url" not in html
 
 
+def _hide_sheet(html: str) -> str:
+    sheet = html[html.index('<dialog class="sheet" id="hide-like-this"') :]
+    return sheet[: sheet.index("</dialog>")]
+
+
+def test_the_search_blocks_enter_with_alpine_not_an_inline_handler(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="not_selected")
+    html = _page(client)
+    assert "onkeydown" not in html
+    form = html[html.index('hx-get="/jobs/fp/other-jobs"') :]
+    assert "@keydown.enter.prevent" in form[: form.index(">")]
+
+
+def test_the_panel_menus_close_on_a_click_outside_and_on_escape(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="scored")
+    block = _actions_block(_page(client))
+    close = "$el.removeAttribute('open')"
+    menu = f'<details class="menu" x-data @click.outside="{close}" @keydown.escape="{close}">'
+    assert block.count(menu) == block.count("<details") == 1
+    seed_job(base, fingerprint="gone", stage="rejected", reject_reason="Skills Mismatch")
+    block = _actions_block(_page(client, fp="gone"))
+    assert block.count(menu) == block.count("<details") >= 1
+
+
 def test_the_hide_sheet_offers_the_matched_words_and_the_advanced_pattern(client: TestClient, base: Path) -> None:
     seed_job(base, stage="scored", title="Senior Operations Coordinator")
     html = _page(client)
     assert 'data-sheet="hide-like-this"' in html and "Hide jobs like this…" in html
-    sheet = html[html.index('<dialog class="sheet" id="hide-like-this"') :]
-    sheet = sheet[: sheet.index("</dialog>")]
+    sheet = _hide_sheet(html)
     assert "Hide titles like 'operations coordinator'" in sheet
     assert "Describe what to avoid" in sheet
     assert "<details><summary>Advanced</summary>" in sheet
@@ -865,6 +939,19 @@ def test_the_hide_sheet_offers_the_matched_words_and_the_advanced_pattern(client
     assert "regex" not in visible_text(sheet).lower()
     assert 'action="/jobs/fp/hide-like-this"' in sheet
     assert_plain(html)
+
+
+def test_each_hide_choice_is_its_own_form_so_a_typed_sentence_is_not_dropped(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="scored", title="Senior Operations Coordinator")
+    sheet = _hide_sheet(_page(client))
+    forms = [f for f in re.findall(r"<form[^>]*>.*?</form>", sheet, re.DOTALL) if "/jobs/fp/hide-like-this" in f]
+    assert len(forms) == 2
+    title_form, describe_form = forms
+    assert 'value="title"' in title_form and 'name="pattern"' in title_form
+    assert 'name="sentence"' not in title_form and 'value="describe"' not in title_form
+    assert 'value="describe"' in describe_form and 'name="sentence"' in describe_form
+    assert 'name="pattern"' not in describe_form and 'value="title"' not in describe_form
+    assert "Hide titles like" in title_form and "Describe what to avoid" in describe_form
 
 
 def test_the_hide_sheet_skips_the_title_choice_when_no_words_are_left(client: TestClient, base: Path) -> None:
@@ -994,6 +1081,7 @@ def test_an_outreach_job_gets_the_sent_toast(client: TestClient, base: Path) -> 
 def test_the_page_script_strips_done_from_the_address_bar(client: TestClient) -> None:
     js = client.get("/static/job_page.js").text
     assert "history.replaceState" in js and "'done'" in js
+    assert "'action_error'" in js  # a reload must not repeat a refusal notice
 
 
 # ── the editor's load failure ──────────────────────────────────────────────────
@@ -1050,6 +1138,112 @@ def test_hide_by_title_really_writes_the_rule(
     r = _post(client, "hide-like-this", choice="title", pattern=r"\bdock\s+supervisor\b")
     assert r.headers["location"] == "/jobs/fp/?done=hidden#actions"
     assert r"dock\s+supervisor" in rules.read_text()
+
+
+def _real_rules(text: str = "hard_rejects:\n  operator_added: []\n") -> Path:
+    rules = config_loader._RULES_PATH
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_text(text)
+    return rules
+
+
+def _real_profile(text: str = "## Target Role(s)\nOperations\n\n## Excluded Categories\nNone yet.\n") -> Path:
+    profile = config_loader._PROFILE_PATH
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    profile.write_text(text)
+    return profile
+
+
+HIDDEN = "/jobs/fp/?done=hidden#actions"
+
+
+def test_hiding_the_same_title_twice_is_a_success_and_the_rule_is_there_once(client: TestClient, base: Path) -> None:
+    rules = _real_rules()
+    seed_job(base, stage="scored")
+    first = _post(client, "hide-like-this", choice="title", pattern=r"\bdock\s+supervisor\b")
+    second = _post(client, "hide-like-this", choice="title", pattern=r"  \bdock\s+supervisor\b  ")
+    assert first.headers["location"] == second.headers["location"] == HIDDEN
+    assert rules.read_text().count(r"dock\s+supervisor") == 1
+
+
+def test_hiding_the_same_sentence_twice_is_a_success_and_the_line_is_there_once(client: TestClient, base: Path) -> None:
+    profile = _real_profile()
+    seed_job(base, stage="scored")
+    first = _post(client, "hide-like-this", choice="describe", sentence="Night shifts in a warehouse")
+    second = _post(client, "hide-like-this", choice="describe", sentence="Night shifts in a warehouse")
+    assert first.headers["location"] == second.headers["location"] == HIDDEN
+    assert profile.read_text().count("Night shifts in a warehouse") == 1
+
+
+def test_a_sentence_inside_an_existing_line_counts_as_already_there(client: TestClient, base: Path) -> None:
+    profile = _real_profile("## Excluded Categories\nNo night shifts in a warehouse.\n")
+    seed_job(base, stage="scored")
+    before = profile.read_text()
+    r = _post(client, "hide-like-this", choice="describe", sentence="night shifts in a warehouse")
+    assert r.headers["location"] == HIDDEN
+    assert profile.read_text() == before
+
+
+def test_hide_by_description_really_writes_the_sentence(client: TestClient, base: Path) -> None:
+    profile = _real_profile()
+    seed_job(base, stage="scored")
+    r = _post(client, "hide-like-this", choice="describe", sentence="Night shifts in a warehouse")
+    assert r.headers["location"] == HIDDEN
+    text = profile.read_text()
+    assert "## Excluded Categories\nNone yet.\n\nNight shifts in a warehouse\n" in text
+    assert "Operations" in text
+
+
+def test_a_write_failure_says_so_and_never_shows_the_error_text(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    rules = _real_rules()
+    before = rules.read_text()
+
+    def boom(*_a: object, **_kw: object) -> typing.NoReturn:
+        raise OSError("secret-path-xyz is read-only")
+
+    monkeypatch.setattr("tempfile.mkstemp", boom)
+    seed_job(base, stage="scored")
+    with caplog.at_level(logging.DEBUG):
+        r = _post(client, "hide-like-this", choice="title", pattern=r"\bdock\b")
+    assert r.headers["location"] == "/jobs/fp/?action_error=hide_failed#actions"
+    page = html_lib.unescape(client.get(r.headers["location"].split("#")[0]).text)
+    assert "findajob couldn't save that. Try again." in page
+    assert "secret-path-xyz" not in page and "secret-path-xyz" not in caplog.text
+    assert rules.read_text() == before
+
+
+@pytest.mark.parametrize("pattern", ["(?i)dock", "a|", "x*", r"\b\s*\b"])
+def test_a_pattern_the_prefilter_could_not_use_is_hide_pattern_and_the_file_is_unchanged(
+    client: TestClient, base: Path, pattern: str
+) -> None:
+    rules = _real_rules()
+    before = rules.read_text()
+    seed_job(base, stage="scored")
+    r = _post(client, "hide-like-this", choice="title", pattern=pattern)
+    assert r.headers["location"] == "/jobs/fp/?action_error=hide_pattern#actions"
+    assert rules.read_text() == before
+    page = html_lib.unescape(client.get("/jobs/fp/?action_error=hide_pattern").text)
+    assert "findajob couldn't read that pattern." in page
+
+
+@pytest.mark.parametrize("profile_text", [None, "## Target Role(s)\nOperations\n"], ids=["no-profile", "no-section"])
+def test_a_profile_with_nowhere_to_put_it_says_so_and_is_never_created_or_changed(
+    client: TestClient, base: Path, profile_text: str | None
+) -> None:
+    profile = config_loader._PROFILE_PATH
+    if profile_text is not None:
+        _real_profile(profile_text)
+    seed_job(base, stage="scored")
+    r = _post(client, "hide-like-this", choice="describe", sentence="Night shifts")
+    assert r.headers["location"] == "/jobs/fp/?action_error=hide_no_section#actions"
+    if profile_text is None:
+        assert not profile.exists()
+    else:
+        assert profile.read_text() == profile_text
+    page = html_lib.unescape(client.get("/jobs/fp/?action_error=hide_no_section").text)
+    assert "findajob couldn't save this to your profile. Add it in Setup instead." in page
 
 
 @pytest.mark.parametrize(
@@ -1116,6 +1310,10 @@ def test_a_malformed_reasons_file_still_renders_the_page_and_logs_a_warning(
     assert r.status_code == 200
     assert any(rec.levelno == logging.WARNING for rec in caplog.records)
     assert "secret-marker-abc" not in caplog.text
+    # The built-in reasons keep Pass working: its chips are in the actions block.
+    block = _actions_block(html_lib.unescape(r.text))
+    assert "Not relevant" in block and "Pass ▾" in block
+    assert 'action="/jobs/fp/pass"' in block
 
 
 # ── an outreach job through the routes ─────────────────────────────────────────
@@ -1135,3 +1333,97 @@ def test_marking_an_outreach_job_sent_records_the_outreach_button(client: TestCl
     assert r.headers["location"] == "/jobs/fp/?done=applied#actions"
     rows = _q(base, "SELECT changed_by FROM audit_log WHERE field_changed='stage' AND new_value='applied'")
     assert [row[0] for row in rows] == ["outreach_button"]
+
+
+# ── the shared title drafting ──────────────────────────────────────────────────
+
+
+def test_the_job_page_drafts_its_pattern_from_the_shared_module() -> None:
+    from findajob.web import title_drafting
+    from findajob.web.routes import exclusion_rule
+
+    assert exclusion_rule._draft_title_pattern is title_drafting.draft_title_pattern
+    assert jobs_routes.draft_title_pattern is title_drafting.draft_title_pattern
+    assert not hasattr(jobs_routes, "_draft_title_pattern")
+    assert title_drafting.draft_title_pattern("Senior Operations Coordinator") == r"\boperations\s+coordinator\b"
+    assert title_drafting.draft_title_pattern("Senior") == ""
+
+
+def test_the_public_default_reasons_are_the_fallback_names() -> None:
+    assert jobs_routes.config_loader.DEFAULT_REJECT_REASONS is config_loader._DEFAULT_REJECT_REASONS
+    assert "_DEFAULT_REJECT_REASONS" not in __import__("inspect").getsource(jobs_routes)
+
+
+# ── the panel's copy passes the plain-language check in each state (#1401) ─────
+
+
+def _fail_task(base: Path, job_id: str, kind: str) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO background_tasks (job_id, kind, status, started_at, finished_at) "
+            "VALUES (?, ?, 'failed', '2026-03-12 11:00:00', '2026-03-12 11:05:00')",
+            (job_id, kind),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_check_this_one_with_a_short_posting_is_plain(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="manual_review", raw_jd_text="Short.")
+    html = _page(client)
+    block = _actions_block(html)
+    assert "Check this one" in block and "The posting was too short to judge." in block
+    assert_plain(html)
+
+
+def test_check_this_one_with_a_long_posting_is_plain(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="manual_review", raw_jd_text="Coordinate deliveries. " * 40)
+    html = _page(client)
+    block = _actions_block(html)
+    assert "Check this one" in block and "too short" not in block
+    assert_plain(html)
+
+
+def test_a_job_findajob_set_aside_is_plain(client: TestClient, base: Path) -> None:
+    job_id = seed_job(base, stage="rejected")
+    add_stage(base, job_id, "rejected", old="discovered")
+    html = _page(client)
+    assert "Bring it back" in _actions_block(html)
+    assert_plain(html)
+
+
+def test_an_interrupted_research_is_plain(client: TestClient, base: Path) -> None:
+    job_id = seed_job(base, stage="scored", stage_updated="2026-03-12T10:00:00+00:00")
+    _fail_task(base, job_id, "prep")
+    html = _page(client)
+    assert "Research stopped before it finished." in _actions_block(html)
+    assert_plain(html)
+
+
+def test_interrupted_drafts_are_plain(client: TestClient, base: Path) -> None:
+    job_id = seed_job(base, stage="briefing_ready", stage_updated="2026-03-12T10:00:00+00:00")
+    _fail_task(base, job_id, "prep_phase_b")
+    html = _page(client)
+    assert "Your drafts stopped before they finished." in _actions_block(html)
+    assert_plain(html)
+
+
+_NOTICE_CODES = sorted({*job_actions.NOTICES, *job_actions.FREE_KINDS})
+
+
+@pytest.mark.parametrize("code", _NOTICE_CODES)
+def test_every_notice_renders_its_sentence_and_is_plain(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    seed_job(base, stage="scored")
+    monkeypatch.setattr(
+        "findajob.web.routes.materials.launch_refusal",
+        lambda _kind, **_kw: "The free limit is used up.",
+    )
+    html = _page(client, f"?action_error={code}")
+    block = _actions_block(html)
+    sentence = "The free limit is used up." if code in job_actions.FREE_KINDS else job_actions.NOTICES[code]
+    assert re.search(r'role="status"[^>]*>[^<]*' + re.escape(sentence), block), code
+    assert_plain(html)

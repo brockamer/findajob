@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import actions, config_loader, urlcheck
 from findajob.background_tasks import find_active_for_subject
-from findajob.config_loader import ConfigError, load_reject_reasons
+from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
 from findajob.web import job_actions, job_documents, job_story
@@ -35,7 +35,6 @@ from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.return_to import job_page_url
-from findajob.web.routes.exclusion_rule import _draft_title_pattern
 from findajob.web.routes.materials import (
     POST_APPLIED_STAGES,
     _build_podcast_context,
@@ -46,6 +45,7 @@ from findajob.web.routes.materials import (
     _resolve_folder_with_speculative_fallback,
     get_db,
 )
+from findajob.web.title_drafting import draft_title_pattern
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -243,7 +243,7 @@ def job_page(
         # A broken reasons file must not take the page down. The built-in reasons keep Pass and
         # Change reason working; the log line names no file content.
         logger.warning("job_page_reject_reasons_unreadable: using the built-in reasons")
-        reasons = config_loader._DEFAULT_REJECT_REASONS
+        reasons = config_loader.DEFAULT_REJECT_REASONS
     reject_reason = job_actions.display_reason(row["reject_reason"], reasons)
 
     history = job_story.load_stage_history(db, row["id"])
@@ -360,7 +360,7 @@ def job_page(
         "action_notice": action_notice,
         "toast_message": toast_message,
         "hide_phrase": job_actions.hide_phrase(shown_title),
-        "hide_pattern": _draft_title_pattern(shown_title),
+        "hide_pattern": draft_title_pattern(shown_title),
         "labels": job_actions,
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
@@ -565,10 +565,18 @@ def they_passed_reason(
 def different_job(
     fingerprint: str,
     target_fingerprint: str = Form(""),
-    reason: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
-    result = actions.request_reattribute(db, fingerprint, target_fingerprint, reason)
+    """Move this company rejection to another job, with the reason it already has.
+
+    The reason is read from the stored row here, never from the form: the page's sheet has no
+    reason field, and a posted one is ignored. A job with no reason (or the board's own
+    "Reattributed") goes over as "Company passed".
+    """
+    row = db.execute("SELECT reject_reason FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    stored = ((row["reject_reason"] if row else "") or "").strip()
+    carried = "" if stored == job_actions.REATTRIBUTED_REASON else stored
+    result = actions.request_reattribute(db, fingerprint, target_fingerprint, carried or job_actions.FALLBACK_REASON)
     return _back(fingerprint, error=_error_code(result))
 
 
@@ -655,9 +663,15 @@ def hide_like_this(
             return _back(fingerprint, error="hide_pattern")
     try:
         if choice == "title":
-            config_loader.add_prefilter_title_pattern(value)
-        else:
+            # The rule is already there: the user's goal is met, so it is not an error.
+            if not config_loader.prefilter_title_pattern_present(value):
+                config_loader.add_prefilter_title_pattern(value)
+        elif not config_loader.profile_excluded_category_present(value):
             config_loader.append_profile_excluded_category(value)
+    except PatternError:
+        return _back(fingerprint, error="hide_pattern")
+    except ProfileSectionMissing:
+        return _back(fingerprint, error="hide_no_section")
     except (ConfigError, OSError) as exc:
         logger.warning("job_page_hide_failed: %s", type(exc).__name__)  # never the message: it can quote a file
         return _back(fingerprint, error="hide_failed")

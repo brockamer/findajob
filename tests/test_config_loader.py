@@ -811,6 +811,145 @@ class TestAddPrefilterTitlePattern:
         assert "original" in f.read_text()
 
 
+class TestAddPrefilterTitlePatternLiveCompile:
+    """The new pattern must join the live alternation: every hard-reject pattern is wrapped in
+    ``(?:...)`` and compiled once with IGNORECASE, so a pattern that only fails there (an inline
+    global flag, a named group used twice) would break the whole prefilter at triage."""
+
+    RULES = "hard_rejects:\n  operator_added:\n    - '\\bfoo\\b'\n  spam:\n    - '\\bbar\\b'\n"
+
+    def _point(self, monkeypatch, tmp_path, text=None):
+        f = tmp_path / "prefilter_rules.yaml"
+        f.write_text(self.RULES if text is None else text)
+        monkeypatch.setattr(config_loader, "_RULES_PATH", f)
+        config_loader._reset_cache()
+        return f
+
+    def test_an_inline_global_flag_is_refused(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        before = f.read_text()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("(?i)dock")
+        assert f.read_text() == before
+
+    def test_a_named_group_the_file_already_uses_is_refused(self, monkeypatch, tmp_path):
+        # Alone, "(?P<x>a)" compiles and joins; it breaks the joined rule only when another
+        # rule in the file already names a group "x".
+        f = self._point(monkeypatch, tmp_path, "hard_rejects:\n  spam:\n    - '(?P<x>b)'\n")
+        before = f.read_text()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("(?P<x>a)")
+        assert f.read_text() == before
+
+    def test_the_prefilter_still_compiles_and_scores_after_a_refusal(self, monkeypatch, tmp_path):
+        from findajob import scorer_prefilter
+
+        f = self._point(monkeypatch, tmp_path)
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("(?i)dock")
+        config_loader._reset_cache()
+        reject_re, _ = config_loader.load_hard_reject_rules()
+        assert reject_re.search("A Foo Role")
+        result, _reason = scorer_prefilter.prefilter_score("Foo Coordinator", "Acme", True)
+        assert result is not None and result["relevance_score"] == 1
+        assert "dock" not in f.read_text()
+
+    def test_a_normal_pattern_is_still_accepted(self, monkeypatch, tmp_path):
+        f = self._point(monkeypatch, tmp_path)
+        config_loader.add_prefilter_title_pattern(r"\bdock\s+supervisor\b")
+        assert r"dock\s+supervisor" in f.read_text()
+        config_loader._reset_cache()
+        assert config_loader.load_hard_reject_rules()[0].search("Dock Supervisor")
+
+    @pytest.mark.parametrize("pattern", ["a|", "x*", r"\b\s*\b"])
+    def test_a_pattern_that_matches_nothing_in_particular_is_refused(self, monkeypatch, tmp_path, pattern):
+        f = self._point(monkeypatch, tmp_path)
+        before = f.read_text()
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern(pattern)
+        assert f.read_text() == before
+
+    def test_an_uncompilable_pattern_is_the_same_kind_of_refusal(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        with pytest.raises(config_loader.PatternError):
+            config_loader.add_prefilter_title_pattern("[unclosed")
+
+    def test_an_empty_pattern_is_not_a_pattern_error(self, monkeypatch, tmp_path):
+        self._point(monkeypatch, tmp_path)
+        with pytest.raises(ConfigError) as exc:
+            config_loader.add_prefilter_title_pattern("  ")
+        assert not isinstance(exc.value, config_loader.PatternError)
+
+
+class TestPresenceChecks:
+    """The read-only duplicate checks the job page uses before it writes."""
+
+    def test_title_pattern_present_uses_the_same_normalisation_as_the_writer(self, monkeypatch, tmp_path):
+        f = tmp_path / "prefilter_rules.yaml"
+        f.write_text("hard_rejects:\n  operator_added:\n    - '\\bfoo\\b'\n")
+        monkeypatch.setattr(config_loader, "_RULES_PATH", f)
+        assert config_loader.prefilter_title_pattern_present(r"\bfoo\b")
+        assert config_loader.prefilter_title_pattern_present(r"  \bfoo\b  ")
+        assert not config_loader.prefilter_title_pattern_present(r"\bfoo\b", category="other")
+        assert not config_loader.prefilter_title_pattern_present(r"\bbar\b")
+
+    def test_title_pattern_present_is_false_when_the_file_is_missing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_loader, "_RULES_PATH", tmp_path / "nope.yaml")
+        assert not config_loader.prefilter_title_pattern_present(r"\bfoo\b")
+
+    def test_excluded_category_present_is_a_substring_check_on_the_section(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text(
+            "## Identity\nNight shifts.\n\n## Excluded Categories\nNo night shifts in a warehouse.\n\n## Next\nx\n"
+        )
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        assert config_loader.profile_excluded_category_present(
+            "night shifts in a warehouse"
+        )  # a substring, any position
+        assert not config_loader.profile_excluded_category_present("Night shifts in a warehouse")  # case-sensitive
+        assert config_loader.profile_excluded_category_present("night shifts in a warehouse") is True
+        assert config_loader.profile_excluded_category_present("No night shifts")
+        assert config_loader.profile_excluded_category_present("  No night shifts  ")
+        assert not config_loader.profile_excluded_category_present("Night shifts.")  # only in Identity
+
+    def test_excluded_category_present_is_false_without_a_profile_or_section(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", tmp_path / "profile.md")
+        assert not config_loader.profile_excluded_category_present("x")
+        (tmp_path / "profile.md").write_text("## Identity\nA person.\n")
+        assert not config_loader.profile_excluded_category_present("x")
+
+
+class TestProfileSectionMissing:
+    def test_a_missing_profile_is_a_section_error_and_nothing_is_created(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        with pytest.raises(config_loader.ProfileSectionMissing):
+            config_loader.append_profile_excluded_category("anything")
+        assert not f.exists()
+
+    def test_a_missing_section_is_a_section_error_and_the_file_is_unchanged(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text("## Identity\nA person.\n")
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        with pytest.raises(config_loader.ProfileSectionMissing):
+            config_loader.append_profile_excluded_category("anything")
+        assert f.read_text() == "## Identity\nA person.\n"
+
+    def test_a_duplicate_is_not_a_section_error(self, monkeypatch, tmp_path):
+        f = tmp_path / "profile.md"
+        f.write_text("## Excluded Categories\n\nAlready here.\n")
+        monkeypatch.setattr(config_loader, "_PROFILE_PATH", f)
+        with pytest.raises(ConfigError) as exc:
+            config_loader.append_profile_excluded_category("Already here.")
+        assert not isinstance(exc.value, config_loader.ProfileSectionMissing)
+
+
+class TestDefaultRejectReasonsIsPublic:
+    def test_the_public_name_is_the_private_tuple(self):
+        assert config_loader.DEFAULT_REJECT_REASONS is config_loader._DEFAULT_REJECT_REASONS
+        assert "Not relevant" in config_loader.DEFAULT_REJECT_REASONS
+
+
 class TestAppendProfileExcludedCategory:
     """#653 — append a prose entry to the ## Excluded Categories section of profile.md.
 

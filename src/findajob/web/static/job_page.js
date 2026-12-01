@@ -53,13 +53,20 @@ window.jobPage = {
 };
 
 // After an action the server redirects to ?done=<code> (the "Marked as applied" toast, the
-// "hidden" notice). Take it out of the address bar so a reload or a shared link does not show it
-// again. The page is the same, so the URL stays the page's own (no hx-push-url, #1218).
+// "hidden" notice) or ?action_error=<code> (a refusal notice). Take both out of the address bar
+// so a reload or a shared link does not show them again. The page is the same, so the URL stays
+// the page's own (no hx-push-url, #1218).
 (function () {
   try {
     var url = new URL(window.location.href);
-    if (!url.searchParams.has('done')) return;
-    url.searchParams.delete('done');
+    var seen = false;
+    ['done', 'action_error'].forEach(function (name) {
+      if (url.searchParams.has(name)) {
+        url.searchParams.delete(name);
+        seen = true;
+      }
+    });
+    if (!seen) return;
     history.replaceState(null, '', url.pathname + url.search + url.hash);
   } catch (e) {
     // An old browser or a locked-down frame: leave the address as it is.

@@ -734,6 +734,7 @@ EXPECTED_CODES = {
     "hide_empty",
     "hide_pattern",
     "hide_failed",
+    "hide_no_section",
 }
 
 
@@ -754,6 +755,7 @@ def test_the_approved_sentences_are_used_as_written():
     assert ja.notice("hide_empty") == "Write what to hide first."
     assert ja.notice("hide_pattern") == "findajob couldn't read that pattern."
     assert ja.notice("hide_failed") == "findajob couldn't save that. Try again."
+    assert ja.notice("hide_no_section") == "findajob couldn't save this to your profile. Add it in Setup instead."
     assert ja.done_notice("hidden") == "findajob will hide jobs like this from now on."
 
 
