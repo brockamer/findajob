@@ -1100,3 +1100,42 @@ def test_reap_prep_treats_an_unreadable_started_at_as_not_extended(db, monkeypat
 
     assert [s[0] for s in signalled] == [4242]
     assert _task_status(db, task_id) == "failed"
+
+
+@pytest.mark.parametrize(
+    ("kind", "reap", "reset_to"),
+    [("prep", "reap_prep", "scored"), ("prep_phase_b", "reap_prep_phase_b", "briefing_ready")],
+)
+def test_reap_rolls_back_a_row_whose_reset_fails_before_the_next_row_commits(
+    db, monkeypatch, _patch_log, kind, reap, reset_to
+):
+    """The first row's stage UPDATE has run when its audit write raises. The next
+    row's commit must not make that half-done reset durable."""
+    first = _insert_job_with_folder(db, stage="prep_in_progress", prep_folder_path="Acme/First")
+    second = _insert_job_with_folder(db, stage="prep_in_progress", prep_folder_path="Acme/Second")
+    first_task = record_start(db, job_id=first, kind=kind, pid=None)
+    second_task = record_start(db, job_id=second, kind=kind, pid=None)
+    for task_id in (first_task, second_task):
+        _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES[kind] + 1)
+    db.execute("UPDATE background_tasks SET started_at='2020-01-01 00:00:00' WHERE id=?", (first_task,))
+    db.commit()
+    real_write_audit = actions.write_audit
+    calls: list[str] = []
+
+    def _write_audit(conn, job_id, *args, **kwargs):
+        calls.append(job_id)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real_write_audit(conn, job_id, *args, **kwargs)
+
+    monkeypatch.setattr(actions, "write_audit", _write_audit)
+
+    assert getattr(watchdog, reap)(db) == 1
+
+    first_row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (first,)).fetchone()
+    assert (first_row["stage"], first_row["prep_folder_path"]) == ("prep_in_progress", "Acme/First")
+    assert db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=?", (first,)).fetchone()[0] == 0
+    assert _stage(db, second) == reset_to
+    assert _task_status(db, second_task) == "failed"
+    errors = [e for e in _read_events(_patch_log) if e["event"] == "watchdog_prep_row_error"]
+    assert [(e["job_id"], e["error_type"]) for e in errors] == [(first, "OperationalError")]

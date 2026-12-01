@@ -207,7 +207,18 @@ def reap_prep(conn: sqlite3.Connection) -> int:
             ):
                 count += 1
         except Exception as exc:
-            log_event("watchdog_prep_row_error", job_id=row["job_id"], task_id=row["id"], error=str(exc))
+            # Drop this row's open write so the next row's commit does not make it durable.
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            log_event(
+                "watchdog_prep_row_error",
+                job_id=row["job_id"],
+                task_id=row["id"],
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
     return count
 
 
@@ -238,7 +249,18 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
             ):
                 count += 1
         except Exception as exc:
-            log_event("watchdog_prep_row_error", job_id=row["job_id"], task_id=row["id"], error=str(exc))
+            # Drop this row's open write so the next row's commit does not make it durable.
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            log_event(
+                "watchdog_prep_row_error",
+                job_id=row["job_id"],
+                task_id=row["id"],
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
     return count
 
 
