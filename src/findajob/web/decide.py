@@ -61,10 +61,12 @@ DECIDE_CODE_MAP = {"stale": "moved", "prep_running": "moved"}
 # ── notices (D3) ───────────────────────────────────────────────────────────────
 
 # The allow-list of ``?action_error=`` codes the page shows, with their words. The shared codes
-# reuse the job page's sentences; only ``moved`` is the deck's own. Any other value (``stale``,
-# ``prep_running``, a code from another page, or anything typed) shows nothing and is never echoed.
+# reuse the job page's sentences; only ``moved`` and ``search_failed`` are the deck's own. Any
+# other value (``stale``, ``prep_running``, a code from another page, or anything typed) shows
+# nothing and is never echoed.
 _ERROR_NOTICES: dict[str, str] = {
     "moved": MOVED,
+    "search_failed": SEARCH_FAILED,
     **{
         code: job_actions.NOTICES[code]
         for code in ("queue_full", "spend_ceiling", "hide_empty", "hide_pattern", "hide_failed", "hide_no_section")
@@ -72,7 +74,10 @@ _ERROR_NOTICES: dict[str, str] = {
 }
 # The free-mode codes and the task kinds whose live sentence each one speaks for. The route reads
 # that sentence (``materials._free_mode_notice``): this module imports no route module.
-FREE_KINDS: dict[str, tuple[str, ...]] = {"free_prep": job_actions.FREE_KINDS["free_prep"]}
+FREE_KINDS: dict[str, tuple[str, ...]] = {
+    "free_prep": job_actions.FREE_KINDS["free_prep"],
+    "free_search": ("triage",),  # Search now refused by free mode (Open question 1, A)
+}
 NOTICE_CODES: frozenset[str] = frozenset({*_ERROR_NOTICES, *FREE_KINDS})
 _DONE_NOTICES: dict[str, str] = {"hidden": job_actions.DONE_NOTICES["hidden"]}
 

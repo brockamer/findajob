@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -523,3 +523,323 @@ def test_the_page_uses_the_new_layout_and_loads_nothing_from_another_origin(clie
     for tag, name, url in parser.refs:
         assert (url.startswith("/") and not url.startswith("//")) or url.startswith("#"), (tag, name, url)
     assert 'style="' not in _main(html)
+
+
+# ── Task 5 review follow-ups ───────────────────────────────────────────────────
+
+
+def _flat(html: str) -> str:
+    """Tags removed with NO separator, so a missing space between a label and its subtitle shows."""
+    return " ".join(re.sub(r"<[^>]+>", "", html).split())
+
+
+def test_each_button_label_and_its_subtitle_read_as_two_words(client: TestClient, base: Path) -> None:
+    """M1: the accessible name is "Research it findajob writes a briefing", not "Research itfindajob…"."""
+    _seed_three(base)
+    html = _page(client)
+    research = _flat(_form(html, "decide-research"))
+    later = _flat(_form(html, "decide-later"))
+    summary = re.search(r'<details id="decide-pass".*?</summary>', html, re.DOTALL)
+    assert summary is not None
+    assert "Research it findajob writes a briefing" in research
+    assert "Later keep it for another day" in later
+    assert "Pass tell findajob why" in _flat(summary.group(0))
+    flat = _flat(_main(html))
+    assert "itfindajob" not in flat and "Laterkeep" not in flat and "Passtell" not in flat
+
+
+def _seed_three_matches(base: Path) -> None:
+    """Three jobs in the queue, best first: a 9, an 8 and a 7."""
+    seed_job(base, fingerprint="m9", title="Dock Lead", company="Harbor Freight Co-op", relevance_score=9)
+    seed_job(base, fingerprint="m8", title="Yard Coordinator", company="Lakeside Supply", relevance_score=8)
+    seed_job(base, fingerprint="m7", title="Inventory Planner", company="Riverbend Grocers", relevance_score=7)
+
+
+def test_the_next_preview_skips_a_skipped_job(client: TestClient, base: Path) -> None:
+    """M2: with the middle job skipped, Next names the third job, not the second."""
+    _seed_three_matches(base)
+    text = _text(_page(client, "?skip=m8"))
+    assert "Dock Lead" in text
+    assert "Next: Inventory Planner · Riverbend Grocers" in text
+    assert "Yard Coordinator" not in text
+
+
+def test_the_next_preview_has_no_dot_without_a_company(client: TestClient, base: Path) -> None:
+    seed_job(base, fingerprint="s9", title="Dock Lead", company="Harbor Freight Co-op", relevance_score=9)
+    seed_job(base, fingerprint="g7", title="Inventory Planner", company="", relevance_score=7)
+    html = _page(client)
+    preview = re.search(r'<p class="next-up[^"]*">(.*?)</p>', html, re.DOTALL)
+    assert preview is not None
+    words = " ".join(preview.group(1).split())
+    assert words == "Next: Inventory Planner"
+    assert "·" not in words
+
+
+def test_skipping_every_job_shows_the_skipped_end(client: TestClient, base: Path) -> None:
+    """M3: a skip list that covers the whole queue is a 200 with the skipped end and no card."""
+    _seed_three(base)
+    html = _page(client, "?n=2&skip=s9&skip=g7")
+    text = _text(html)
+    assert "You skipped 2 jobs." in text and decide.GO_BACK in text
+    assert 'id="decide-card"' not in html
+    assert "That's everything" not in text and "of 2" not in text
+    _no_codes(html)
+
+
+def test_at_the_skip_cap_skip_still_moves_on(client: TestClient, base: Path) -> None:
+    """M4: with 200 skips already, Skip keeps the NEWEST 200, so the current job is always among them."""
+    from findajob.web.return_to import MAX_SKIPS
+
+    _seed_three(base)
+    old = [f"x{i:03d}" for i in range(MAX_SKIPS)]
+    query = "?n=5&" + "&".join(f"skip={s}" for s in old)
+    html = _page(client, query)
+    assert "Dock Lead" in _text(html)
+    m = re.search(r'id="decide-skip" href="([^"]*)"', html)
+    assert m is not None
+    url = m.group(1).replace("&amp;", "&")
+    skips = re.findall(r"skip=([^&]+)", url)
+    assert len(skips) == MAX_SKIPS
+    assert skips[-1] == "s9" and "x000" not in skips and "x001" in skips
+    following = _page(client, url.removeprefix("/decide/"))
+    assert "Inventory Planner" in _text(following)
+    assert "Dock Lead" not in _text(following)
+
+
+# ── the end, the first run, searching, and Search now (Task 6) ────────────────
+
+
+@pytest.fixture()
+def schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A nightly search at 9 PM, and 'now' fixed at 10 AM on the fixed 'today'."""
+    from findajob.web.routes import decide as decide_route
+
+    monkeypatch.setenv("FINDAJOB_TRIAGE_SCHEDULE", "0 21 * * *")
+    monkeypatch.setenv("FINDAJOB_TRIAGE_ENABLED", "true")
+    monkeypatch.setattr(decide_route, "_now", lambda: datetime(2026, 3, 20, 10, 0))
+
+
+def _search_form(html: str) -> str | None:
+    m = re.search(r'<form[^>]*action="/board/trigger-triage".*?</form>', html, re.DOTALL)
+    return m.group(0) if m else None
+
+
+def _seed_out_of_queue(base: Path) -> None:
+    """Jobs exist, none of them in the queue (a Fair match and one the user passed on)."""
+    seed_job(base, fingerprint="f6", title="Fleet Clerk", company="Lakeside Supply", relevance_score=6)
+    seed_job(base, fingerprint="r9", title="Dock Lead", stage="rejected", relevance_score=9)
+
+
+def test_the_end_says_when_the_next_search_runs(client: TestClient, base: Path, schedule: None) -> None:
+    _seed_out_of_queue(base)
+    html = _page(client)
+    text = _text(html)
+    assert "That's everything for now. The next search runs tonight at 9:00 PM." in text
+    form = _search_form(html)
+    assert form is not None and 'method="post"' in form
+    assert 'name="next" value="decide"' in form and "Search now" in form
+    assert 'name="n"' not in form and 'name="skip"' not in form  # Search now restarts the session
+    assert "1 of" not in text and "Triage" not in text and 'id="decide-card"' not in html
+    assert "Your first search" not in text
+    _no_codes(html)
+
+
+def test_the_first_run_says_the_first_search_has_not_run(client: TestClient, base: Path, schedule: None) -> None:
+    html = _page(client)
+    text = _text(html)
+    assert "Your first search hasn't run yet. It runs tonight at 9:00 PM." in text
+    assert _search_form(html) is not None and "Search now" in text
+    assert "That's everything" not in text
+    _no_codes(html)
+
+
+def test_with_no_schedule_both_sentences_stop_at_the_first_full_stop(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FINDAJOB_TRIAGE_ENABLED", "false")
+    first = _text(_page(client))
+    assert "Your first search hasn't run yet." in first
+    assert "It runs" not in first and "None" not in first
+    _seed_out_of_queue(base)
+    end = _text(_page(client))
+    assert "That's everything for now." in end
+    assert "The next search" not in end and "None" not in end
+
+
+def test_while_a_search_runs_the_page_says_so(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import decide as decide_route
+
+    _seed_out_of_queue(base)
+    monkeypatch.setattr(decide_route, "is_currently_running", lambda slug, root: slug == "triage")
+    html = _page(client)
+    text = _text(html)
+    assert decide.SEARCHING in text
+    assert _search_form(html) is None and "Search now" not in text
+    assert "That's everything" not in text
+    _no_codes(html)
+
+
+def test_a_search_running_on_the_first_run_says_searching(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import decide as decide_route
+
+    monkeypatch.setattr(decide_route, "is_currently_running", lambda slug, root: True)
+    text = _text(_page(client))
+    assert decide.SEARCHING in text
+    assert "Your first search" not in text
+
+
+def test_a_disabled_search_tile_offers_no_search_now(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dataclasses
+
+    from findajob.web.cron_registry import CRON_TILES_BY_SLUG
+
+    monkeypatch.setitem(CRON_TILES_BY_SLUG, "triage", dataclasses.replace(CRON_TILES_BY_SLUG["triage"], enabled=False))
+    monkeypatch.setenv("FINDAJOB_TRIAGE_ENABLED", "false")
+    _seed_out_of_queue(base)
+    html = _page(client)
+    text = _text(html)
+    assert "That's everything for now." in text
+    assert _search_form(html) is None and "Search now" not in text
+
+
+def test_the_skipped_end_wins_over_a_running_search(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Everything left was skipped: "Go back to them" stays reachable even while a search runs."""
+    from findajob.web.routes import decide as decide_route
+
+    _seed_three(base)
+    monkeypatch.setattr(decide_route, "is_currently_running", lambda slug, root: True)
+    html = _page(client, "?n=2&skip=s9&skip=g7")
+    text = _text(html)
+    assert "You skipped 2 jobs." in text
+    assert re.search(r'<a [^>]*href="/decide/"[^>]*>Go back to them</a>', html)
+    assert decide.SEARCHING not in text and "That's everything" not in text
+    _no_codes(html)
+
+
+def test_one_skipped_job_reads_singular(client: TestClient, base: Path, schedule: None) -> None:
+    seed_job(base, fingerprint="s9", title="Dock Lead", relevance_score=9)
+    text = _text(_page(client, "?n=1&skip=s9"))
+    assert "You skipped 1 job." in text and "1 jobs" not in text
+
+
+def test_skips_of_jobs_that_left_the_queue_are_the_plain_end(client: TestClient, base: Path, schedule: None) -> None:
+    _seed_out_of_queue(base)
+    text = _text(_page(client, "?n=3&skip=gone1&skip=gone2"))
+    assert "That's everything for now." in text
+    assert "You skipped" not in text
+
+
+def test_search_now_reaches_the_searching_state(
+    client: TestClient,
+    base: Path,
+    schedule: None,
+    popen_calls: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from findajob.web.routes import decide as decide_route
+
+    _seed_out_of_queue(base)
+    form = _search_form(_page(client))
+    assert form is not None
+    r = client.post("/board/trigger-triage", data={"next": "decide"})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/decide/"
+    assert len(popen_calls) == 1 and popen_calls[0][1].endswith("scripts/triage.py")
+    monkeypatch.setattr(decide_route, "is_currently_running", lambda slug, root: True)
+    html = _page(client)
+    assert decide.SEARCHING in _text(html)
+    assert _search_form(html) is None
+
+
+def _refused(client: TestClient) -> str:
+    r = client.post("/board/trigger-triage", data={"next": "decide"})
+    assert r.status_code == 303
+    return r.headers["location"]
+
+
+def test_search_now_with_the_budget_used_up(
+    client: TestClient, base: Path, schedule: None, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    _seed_out_of_queue(base)
+    refusal = SimpleNamespace(current_sum_usd=12.5, ceiling_usd=10.0)
+    monkeypatch.setattr("findajob.web.cron_dispatch.check_launch_gate", lambda conn: refusal)
+    location = _refused(client)
+    assert location == "/decide/?action_error=spend_ceiling"
+    assert popen_calls == []
+    html = _page(client, location.removeprefix("/decide/"))
+    text = _text(html)
+    assert "Your monthly budget is used up." in text
+    assert "$" not in text and "12.50" not in html
+    _no_codes(html)
+
+
+def test_search_now_refused_by_free_mode_shows_the_live_sentence(
+    client: TestClient, base: Path, schedule: None, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sentence = "The free limit for searching is used up today."
+
+    def refuse(kind: str, **_kw: object) -> str | None:
+        return sentence if kind == "triage" else None
+
+    _seed_out_of_queue(base)
+    monkeypatch.setattr("findajob.web.cron_dispatch.launch_refusal", refuse)
+    monkeypatch.setattr("findajob.web.routes.board_actions.launch_refusal", refuse)
+    monkeypatch.setattr("findajob.web.routes.materials.launch_refusal", refuse)
+    location = _refused(client)
+    assert location == "/decide/?action_error=free_search"
+    assert popen_calls == []
+    text = _text(_page(client, "?action_error=free_search"))
+    assert sentence in text and decide.SEARCH_FAILED not in text
+    monkeypatch.setattr("findajob.web.routes.materials.launch_refusal", lambda kind, **_kw: None)
+    lifted = _page(client, "?action_error=free_search")
+    assert sentence not in lifted and "job-notice" not in _main(lifted)
+
+
+def test_search_now_while_a_search_runs_goes_to_the_searching_state(
+    client: TestClient, base: Path, schedule: None, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("findajob.web.cron_dispatch.is_currently_running", lambda slug, root: True)
+    monkeypatch.setattr("findajob.web.routes.board_actions.is_currently_running", lambda slug, root: True)
+    assert _refused(client) == "/decide/"
+    assert popen_calls == []
+
+
+def test_search_now_with_a_disabled_tile_says_it_could_not_start(
+    client: TestClient, base: Path, schedule: None, popen_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disabled tile is search_failed, even while free mode would also refuse."""
+    import dataclasses
+
+    from findajob.web.cron_registry import CRON_TILES_BY_SLUG
+
+    monkeypatch.setitem(CRON_TILES_BY_SLUG, "triage", dataclasses.replace(CRON_TILES_BY_SLUG["triage"], enabled=False))
+    monkeypatch.setattr("findajob.web.routes.board_actions.launch_refusal", lambda kind, **_kw: "refused")
+    location = _refused(client)
+    assert location == "/decide/?action_error=search_failed"
+    assert popen_calls == []
+    _seed_out_of_queue(base)
+    text = _text(_page(client, "?action_error=search_failed"))
+    assert decide.SEARCH_FAILED in text and "refused" not in text
+
+
+def test_search_now_when_the_launch_fails_says_it_could_not_start(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object, **_kw: object) -> None:
+        raise OSError("no such file")
+
+    monkeypatch.setattr(actions.subprocess, "Popen", boom)
+    location = _refused(client)
+    assert location == "/decide/?action_error=search_failed"
+    html = _page(client, "?action_error=search_failed")
+    assert decide.SEARCH_FAILED in _text(html) and "no such file" not in html

@@ -36,7 +36,7 @@
     {% for b, kind in card.buttons %}
     {% if b.route == "pass" %}
     <details id="decide-pass" class="choice-pass">
-      <summary class="btn{% if kind %} {{ kind }}{% endif %}" aria-keyshortcuts="p">{{ b.label }}<small>{{ b.subtitle }}</small></summary>
+      <summary class="btn{% if kind %} {{ kind }}{% endif %}" aria-keyshortcuts="p">{{ b.label }} <small>{{ b.subtitle }}</small></summary>
       <div class="reasons" role="group" aria-label="{{ labels.WHY_PASS }}">
         <p class="label" aria-hidden="true">{{ labels.WHY_PASS }}</p>
         {% for r in card.pass_reasons %}
@@ -45,7 +45,7 @@
       </div>
     </details>
     {% else %}
-    <form id="decide-{{ b.route }}" class="inline-form" method="post" action="{{ base }}/{{ b.route }}">{{ hidden_fields() }}<button class="btn{% if kind %} {{ kind }}{% endif %}" type="submit" aria-keyshortcuts="{{ b.route[0] }}">{{ b.label }}<small>{{ b.subtitle }}</small></button></form>
+    <form id="decide-{{ b.route }}" class="inline-form" method="post" action="{{ base }}/{{ b.route }}">{{ hidden_fields() }}<button class="btn{% if kind %} {{ kind }}{% endif %}" type="submit" aria-keyshortcuts="{{ b.route[0] }}">{{ b.label }} <small>{{ b.subtitle }}</small></button></form>
     {% endif %}
     {% endfor %}
   </div>
@@ -58,7 +58,7 @@
     <a href="{{ all_jobs_url }}">{{ labels.SEE_ALL }}</a>
   </div>
 </article>
-{% if next_item %}<p class="next-up muted">{{ labels.NEXT_PREFIX }}{{ next_item[0] }} · {{ next_item[1] }}</p>{% endif %}
+{% if next_item %}<p class="next-up muted">{{ labels.NEXT_PREFIX }}{{ next_item[0] }}{% if next_item[1] %} · {{ next_item[1] }}{% endif %}</p>{% endif %}
 {% if card.hide_like_this %}
 {{ hide_sheet(card.fp, job_labels, card.hide_phrase, card.hide_pattern, return_fields=return_fields) }}
 {% endif %}

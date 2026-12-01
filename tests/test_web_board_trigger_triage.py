@@ -54,3 +54,44 @@ def test_banner_route_emits_dispatched_event_with_banner_source(client: TestClie
     assert '"event": "web_cron_dispatched"' in log
     assert '"cron": "triage"' in log
     assert '"source": "dashboard_banner"' in log
+
+
+@pytest.mark.parametrize("next_value", ["", "job", "/decide/", "https://evil.example/", "Decide"])
+def test_any_next_but_decide_keeps_the_banner_contract(client: TestClient, next_value: str) -> None:
+    """Only the exact name ``decide`` changes where the route goes (#1402)."""
+    with patch("subprocess.Popen") as popen:
+        resp = client.post("/board/trigger-triage", data={"next": next_value})
+    popen.assert_called_once()
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/board/dashboard?triage_launched=1"
+
+
+def test_without_next_a_second_press_is_still_a_409(client: TestClient) -> None:
+    with patch("subprocess.Popen"):
+        first = client.post("/board/trigger-triage")
+        second = client.post("/board/trigger-triage")
+    assert first.status_code == 303
+    assert second.status_code == 409
+
+
+def test_decide_search_now_returns_to_the_deck(client: TestClient, tmp_path: Path) -> None:
+    """#1402: Search now from the decide deck answers 303 to /decide/ with no count."""
+    with patch("subprocess.Popen") as popen:
+        resp = client.post("/board/trigger-triage", data={"next": "decide"})
+    popen.assert_called_once()
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/decide/"
+    log = (tmp_path / "logs" / "pipeline.jsonl").read_text()
+    assert '"source": "decide"' in log and '"source": "dashboard_banner"' not in log
+
+
+def test_decide_search_now_while_running_goes_back_to_the_deck(client: TestClient) -> None:
+    """The real running check (no patch): a second press lands on /decide/ with no notice code."""
+    with patch("subprocess.Popen") as popen:
+        first = client.post("/board/trigger-triage", data={"next": "decide"})
+        second = client.post("/board/trigger-triage", data={"next": "decide"})
+    assert first.headers["location"] == "/decide/"
+    assert second.status_code == 303
+    assert second.headers["location"] == "/decide/"
+    assert "action_error" not in second.headers["location"]
+    assert popen.call_count == 1

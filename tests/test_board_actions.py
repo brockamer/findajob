@@ -3852,6 +3852,18 @@ class TestWrongStageToast:
         assert sites == 6, f"expected 6 wrong_stage=WRONG_STAGE_TOAST sites, found {sites}"
         assert prep_sites >= 6, "the scan found too few prep_running= sites to be looking at the right call"
 
+    def test_trigger_triage_adds_no_raise_for_site(self):
+        """Search now from the decide deck (#1402) turns refusals into notices; it maps no stage refusal."""
+        import ast
+        import inspect
+
+        from findajob.web.routes import board_actions
+
+        tree = ast.parse(inspect.getsource(board_actions.trigger_triage))
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_raise_for"]
+        assert calls == []
+        assert any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == "dispatch_cron" for n in ast.walk(tree))
+
 
 class TestPrepRunningToast:
     @pytest.mark.parametrize(

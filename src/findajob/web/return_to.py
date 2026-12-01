@@ -48,9 +48,11 @@ def parse_n(raw: str | None) -> int | None:
 def parse_skips(values: Iterable[str]) -> list[str]:
     """The deck's skipped fingerprints: each kept only when it is 1 to 64 letters, digits, ``_`` or ``-``.
 
-    At most 200 are kept, in their order. The decide page and ``decide_url`` share this rule.
+    At most 200 are kept, in their order: past the cap the OLDEST drop out, so the newest skip (the
+    card just skipped) is always kept and Skip never reloads the same card. A job whose skip drops
+    out comes back into the deck. The decide page and ``decide_url`` share this rule.
     """
-    return [s for s in values if _SKIP_RE.fullmatch(s)][:MAX_SKIPS]
+    return [s for s in values if _SKIP_RE.fullmatch(s)][-MAX_SKIPS:]
 
 
 def decide_url(
@@ -63,7 +65,7 @@ def decide_url(
     """The deck URL: the fixed path ``/decide/`` plus ``n``, ``skip``, ``done`` and ``action_error``.
 
     ``n`` is kept only as an int in 0..1000. A ``skip`` is kept only when it is 1 to 64 letters,
-    digits, ``_`` or ``-`` (at most 200 are kept). Everything goes through ``urlencode``, so no
+    digits, ``_`` or ``-`` (at most the newest 200 are kept). Everything goes through ``urlencode``, so no
     value can change the path or reach another host.
     """
     params: list[tuple[str, str]] = []

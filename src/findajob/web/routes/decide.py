@@ -12,6 +12,11 @@ live in the query string only. Skip is a plain link to ``?n=<n+1>&skip=…&skip=
 Only the fixed codes in ``decide.NOTICE_CODES`` and ``done=hidden`` turn into a notice; any other
 value shows nothing and is never echoed.
 
+With no card left the page shows one of four ends (``_end``): the skipped end ("You skipped N
+jobs." and "Go back to them"), the searching line while a search runs, the first run (no job at
+all yet) and the plain end. The first run and the plain end say when the next search runs and
+offer Search now, a plain form to ``/board/trigger-triage`` with ``next=decide``.
+
 The page is not linked from any page yet (#1404 adds "Start deciding", #1406 the nav).
 """
 
@@ -19,6 +24,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -26,8 +33,10 @@ from fastapi.responses import HTMLResponse
 
 from findajob import actions, config_loader
 from findajob.config_loader import ConfigError, load_reject_reasons
+from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, job_actions, job_story, new_matches
-from findajob.web.return_to import DECIDE, decide_url, parse_n, parse_skips
+from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
+from findajob.web.return_to import DECIDE, DECIDE_PATH, decide_url, parse_n, parse_skips
 from findajob.web.routes.materials import _free_mode_notice, get_db
 from findajob.web.title_drafting import draft_title_pattern
 
@@ -38,6 +47,8 @@ logger = logging.getLogger(__name__)
 # #1404 (Next steps) land; those PRs repoint these two constants.
 ALL_JOBS_URL = "/board/dashboard"
 HOME_URL = "/"
+# Search now posts here with ``next=decide``; the route answers 303 back to the deck.
+SEARCH_NOW_URL = "/board/trigger-triage"
 
 # The card's three choices, in order. Research it is the primary button on every card, a
 # Check-this-one card included: the style comes from the route, never from the panel's kind.
@@ -48,6 +59,33 @@ _COLUMNS = (
     "strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, created_at, synthetic, "
     "dupe_of, score_flag_reason"
 )
+
+
+def _now() -> datetime:
+    """Naive local time in the stack's zone (the zone the scheduler runs in). Tests patch this."""
+    return datetime.now(local_zoneinfo()).replace(tzinfo=None)
+
+
+def _end(db: sqlite3.Connection, queued: int, base_root: Path) -> dict[str, Any]:
+    """What the deck shows with no card left. ``queued`` is how many queue jobs the user skipped.
+
+    The skipped end comes first, so "Go back to them" stays reachable while a search runs. Then the
+    searching line, then the first run (no job at all yet), then the plain end. Search now shows on
+    the last two only, and only while the search's tile is turned on (the check ``dispatch_cron``
+    makes first).
+    """
+    if queued:
+        return {"kind": "skipped", "text": decide.skipped_text(queued), "search_now": False}
+    if is_currently_running("triage", base_root):
+        return {"kind": "searching", "text": decide.SEARCHING, "search_now": False}
+    when = decide.next_search_words(_now())
+    first_run = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    tile = CRON_TILES_BY_SLUG.get("triage")
+    return {
+        "kind": "first_run" if first_run else "end",
+        "text": decide.first_run_text(when) if first_run else decide.end_text(when),
+        "search_now": tile is not None and tile.enabled,
+    }
 
 
 def _notice(error: str, done: str) -> str:
@@ -143,5 +181,8 @@ def decide_page(
             if following and card
             else None
         ),
+        "end": None if card else _end(db, len(items) - len(unskipped), request.app.state.base_root),
+        "search_url": SEARCH_NOW_URL,
+        "decide_path": DECIDE_PATH,
     }
     return request.app.state.templates.TemplateResponse(request=request, name="decide/decide.html", context=context)

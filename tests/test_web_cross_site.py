@@ -460,3 +460,14 @@ def test_decide_choices_reject_cross_site(route: str, tmp_path: Path, monkeypatc
     assert "location" not in resp.headers
     assert snapshot() == before
     popen.assert_not_called()
+
+
+def test_decide_search_now_rejects_cross_site(client: TestClient) -> None:
+    """The decide deck's Search now posts ``next=decide`` to the triage trigger; cross-site, nothing runs."""
+    headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
+    with patch("subprocess.Popen") as popen:
+        resp = client.post(TRIAGE, data={"next": "decide"}, headers=headers)
+    assert resp.status_code == 403
+    assert "cross-site" in resp.text.lower()
+    assert "location" not in resp.headers
+    popen.assert_not_called()

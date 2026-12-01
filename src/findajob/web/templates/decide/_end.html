@@ -1,0 +1,16 @@
+{#
+  The decide deck with no card left (#1402). Context: end (routes/decide.py `_end`: kind, text,
+  search_now), labels, search_url, decide_path.
+  kind is one of: skipped ("You skipped N jobs." and Go back to them, a link to the fresh deck),
+  searching (the searching line, no Search now), first_run and end (the sentence with the next
+  search's time, and Search now when the search's tile is on). Search now is a plain form with
+  next=decide and no count, so the deck restarts after it.
+#}
+<section class="card pad deck-end" id="decide-end">
+  <p>{{ end.text }}</p>
+  {% if end.kind == "skipped" %}
+  <p><a class="btn primary" href="{{ decide_path }}">{{ labels.GO_BACK }}</a></p>
+  {% elif end.search_now %}
+  <form class="inline-form" method="post" action="{{ search_url }}"><input type="hidden" name="next" value="decide"><button class="btn primary" type="submit">{{ labels.SEARCH_NOW }}</button></form>
+  {% endif %}
+</section>

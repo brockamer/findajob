@@ -3,8 +3,9 @@
   Context: labels (findajob.web.decide), job_labels (findajob.web.job_actions), home_url,
   all_jobs_url, notice, card (dict or none), progress ("2 of 6", "" with no card), position, total,
   return_fields ((name, value) pairs every form posts back), skip_url, next_item ((title, company)
-  or none). With no card left the deck shows no progress and no card: the end, empty, first-run
-  and searching states go in the `else` below (Task 6, _end.html).
+  or none), end (with no card: see decide/_end.html), search_url, decide_path. With no card left
+  the deck shows no progress and no card, and decide/_end.html shows the skipped end, the
+  searching line, the first run or the plain end.
 #}
 {% extends "ui/base.html" %}
 {% block title %}{{ labels.PAGE_TITLE }}{% endblock %}
@@ -21,7 +22,7 @@
   {% if card %}
   {% include "decide/_card.html" %}
   {% else %}
-  {# Task 6: decide/_end.html (end, empty, first run, searching). #}
+  {% include "decide/_end.html" %}
   {% endif %}
 </div>
 {% endblock %}
