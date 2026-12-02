@@ -16,9 +16,9 @@ One path is conditionally exempt (#1077): exactly ``/gmail-link/<token>``, a sin
 segment of ``[A-Za-z0-9_-]{1,64}``, on GET and POST. It skips sign-in only while a
 complete pair is in force and readable (:func:`pair_in_force`), because the page there
 lets a mailbox owner enter their own Gmail app password without the instance login. In
-every other state (no pair, half a pair, ``data/.env`` unreadable) that path gets a bare
-503 and is never passed on, so a link cannot open an instance that is not behind a
-login. Every other path shape under ``/gmail-link/`` keeps the normal gate. While the pair
+every other state (no pair, half a pair, ``data/.env`` unreadable with no pair in the
+environment) that path gets a bare 503 and is never passed on, so a link cannot open an
+instance that is not behind a login. Every other path shape under ``/gmail-link/`` keeps the normal gate. While the pair
 is in force, a POST there is also refused before its body is read unless it declares a
 ``Content-Length`` of at most ``LINK_MAX_BODY`` (16 KiB; 411 when missing or malformed, 413
 when over) and is ``application/x-www-form-urlencoded`` (415 otherwise). The refusal is the

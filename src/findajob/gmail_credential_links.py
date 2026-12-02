@@ -15,10 +15,14 @@ Security properties:
   therefore cannot both win: the loser's ``UPDATE`` re-evaluates after the winner
   commits and touches zero rows.
 - A password check claims an attempt BEFORE it talks to Gmail (:func:`claim_attempt`), so
-  parallel posts never exceed ``MAX_ATTEMPTS`` logins in total. Rejected passwords are
-  capped separately by ``MAX_FAILED_ATTEMPTS``.
-- ``consume`` deliberately does not test ``attempts``: the last claimed attempt can
-  still succeed, while :func:`check` refuses a spent link a new page.
+  parallel posts never exceed ``MAX_ATTEMPTS`` logins in total. The link is cancelled
+  once ``MAX_FAILED_ATTEMPTS`` rejected passwords are recorded. Attempts already in
+  flight when it is cancelled still finish, so more rejections than that may be recorded;
+  the hard bound is ``MAX_ATTEMPTS`` tries, not the rejection count.
+- ``consume`` deliberately does not test ``attempts``, so a claimed attempt that reaches
+  it is not refused for the count alone. It does require the link to be unrevoked: a
+  failing parallel attempt can cancel the link first, and the correct password then
+  fails closed. :func:`check` refuses a spent link a new page.
 - A token that is empty or longer than ``MAX_TOKEN_LEN`` never reaches the database.
 
 All times are SQLite ``datetime('now')`` strings (naive UTC, ``YYYY-MM-DD HH:MM:SS``),
@@ -224,8 +228,9 @@ def end_failed_attempt(conn: sqlite3.Connection, raw_token: str, *, password_rej
 def consume(conn: sqlite3.Connection, raw_token: str) -> bool:
     """Atomically mark the link used. True for exactly one caller.
 
-    Does not test ``attempts``: the attempt that was claimed before the password check
-    may still finish and win.
+    Does not test ``attempts``, so the count alone never refuses a claimed attempt. It does
+    require the link to be unused, unrevoked and unexpired: when a failing parallel attempt
+    cancels the link first, this returns False and the correct password fails closed.
     """
     if not _token_ok(raw_token):
         return False
