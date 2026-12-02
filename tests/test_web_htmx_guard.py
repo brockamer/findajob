@@ -49,6 +49,7 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/materials/{fingerprint}/rerun-interview-prep"),
         ("POST", "/materials/{fingerprint}/continue-prep"),
         ("POST", "/materials/{fingerprint}/reject"),
+        ("POST", "/gmail-link/{token}"),
         ("POST", "/onboarding/auth"),
         ("POST", "/onboarding/keys"),
         ("POST", "/onboarding/openrouter/start"),

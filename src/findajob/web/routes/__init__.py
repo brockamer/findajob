@@ -14,6 +14,7 @@ from findajob.web.routes import (
     exclusion_rule,
     filter_proposals,
     gmail_config,
+    gmail_link,
     healthz,
     ingest,
     jobs,
@@ -90,6 +91,11 @@ router.include_router(score_check.router, dependencies=_guard)
 router.include_router(speculative.router, dependencies=_guard)
 router.include_router(config.router, dependencies=_htmx)
 router.include_router(gmail_config.router, dependencies=_htmx)
+# #1077: the public single-use credential page. Deliberately NO dependencies: the mailbox owner
+# has no sign-in here and the instance may still be in onboarding (no onboarding guard), and the
+# page is a plain <form> post (no HX-Request gate). The auth middleware lets exactly this path
+# shape through while a sign-in pair is in force; the cross-site middleware still covers its POST.
+router.include_router(gmail_link.router)
 router.include_router(tools.router)
 router.include_router(tools_actions.router)
 router.include_router(tools_critique.router)

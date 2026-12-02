@@ -1,0 +1,39 @@
+{% extends "gmail_link/_public_base.html" %}
+{% block content %}
+<h1>Connect your Gmail to findajob</h1>
+<p>Someone who runs findajob for you sent you this link. Use it to connect your Gmail yourself, so you never have to send them your app password. Read what findajob will do with your mail before you decide.</p>
+<p>This link works once. It stops working in about {{ expires_in }}.</p>
+
+<div class="box">
+  <h2>Job-alert senders</h2>
+  <p>The person who sent you this link chose these senders. findajob reads job-alert emails from them:</p>
+  <ul>
+    {% for sender in senders %}
+    <li>{{ sender }}</li>
+    {% endfor %}
+  </ul>
+  <p>findajob also looks for rejection emails from any sender, as described below.</p>
+</div>
+
+<p>You can't disconnect from this page. To stop findajob reading your mail, ask the person who sent you this link to disconnect it, or remove the app password in your Google account. Removing it at Google works at once and needs nobody's help.</p>
+
+{% include '_gmail_disclosure.html' %}
+
+<p><strong>Your app password is stored by the findajob set up for you, and the person who runs it can read it. You can remove it at Google at any time.</strong></p>
+
+{% if error %}
+<p class="err" role="alert">{{ error }}</p>
+{% endif %}
+
+{# action="" posts back to this very address, so the link's token is never written into the page. #}
+<form method="post" action="" autocomplete="off">
+  <label>Gmail address
+    <input type="email" name="address" autocomplete="off" required>
+  </label>
+  <label>App password
+    <input type="password" name="app_password" autocomplete="off" required>
+    <span class="help">Google shows the app password as 16 letters in four groups. You can paste it with or without the spaces. Your Google account needs 2-Step Verification turned on first. Create the app password at myaccount.google.com/apppasswords and name it findajob, so you can find it later.</span>
+  </label>
+  <button type="submit">Check and save</button>
+</form>
+{% endblock %}

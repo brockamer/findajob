@@ -9,12 +9,14 @@ other path shape keeps the normal gate.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from findajob.gmail_credential_links import create_link
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 from findajob.web.auth import LINK_UNAVAILABLE_TEXT, pair_in_force
@@ -44,6 +46,15 @@ def _client(base_root: Path, *, env_dir: bool = False) -> TestClient:
     return TestClient(app, base_url="https://testserver", follow_redirects=False)
 
 
+def _live_link(base_root: Path) -> str:
+    conn = sqlite3.connect(base_root / "pipeline.db")
+    try:
+        _, token = create_link(conn, sender_allowlist=["jobs@example.com"])
+    finally:
+        conn.close()
+    return f"/gmail-link/{token}"
+
+
 def _pair(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FINDAJOB_AUTH_USER", "admin")
     monkeypatch.setenv("FINDAJOB_AUTH_PASS", "correct-horse-9")
@@ -55,7 +66,11 @@ def test_link_path_passes_without_credentials_when_pair_in_force(
     _pair(monkeypatch)
     client = _client(tmp_path)
     assert client.get("/").status_code == 401
-    # Past the gate: no route serves the path yet, so the app answers 404, not 401/503.
+    # Past the gate: a live link opens the owner page without the sign-in.
+    resp = client.get(_live_link(tmp_path))
+    assert resp.status_code == 200
+    assert "Connect your Gmail to findajob" in resp.text
+    # An unknown token is past the gate too, and gets the app's own 404 page, not 401/503.
     assert client.get(_LINK).status_code == 404
 
 
