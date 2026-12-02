@@ -65,6 +65,13 @@ The mockup's names, counts and reason examples are fictional and are not copied.
 - **Moving rejection-review confirm onto a `request_*` gate** (see Findings, drift 4).
 - **Dark mode** (#1408).
 
+## Rulings (foreman, 2026-12-02)
+
+- **Strings:** all approved as written, with two edits: string 3 now starts "findajob's questions…", and string 54a is new for a key with no limit.
+- **Open questions 1–14:** every recommendation approved as written.
+- **Drift:** fix the `AGENTS.md` notify-stats claim in this PR (Task 11). The rejection-review confirm bypass goes on #1406's list. `per_job_cost` gets a caller in this PR (Task 1 note).
+- **Credit (string 54a):** `_fetch` already tells a no-limit key apart from a failure: the body is valid and `limit_remaining` is null. Task 2 adds `credit_lookup() -> CreditLookup(status: "ok" | "no_limit" | "unknown", info)`, which shares the existing cache. `credit_remaining()` keeps its contract (`None` for both no-limit and unknown) by wrapping it.
+
 ## Global constraints (every task)
 
 - **The repo is public.** Use the fictional data above. The concept's names, counts and reason examples must not appear anywhere.
@@ -191,7 +198,7 @@ For each page: a new template under `templates/learned/` extends `ui/base.html`,
 | This week | `weekly_spend(db, weeks=1, tz=local_tz())[-1]`: prep + scoring |
 | This month so far | `spend_this_month(db, tz=local_tz())`. Sub-line: "Of your {B} monthly budget." when `load_spend_ceiling()` is set, otherwise "No monthly budget." plus **Set a budget** |
 | Likely this month | `cost_rollups.likely_this_month(db, tz, now=)` = month so far + (spend over the last 7×24 h ÷ 7) × days left in the local month. It is never below month so far. |
-| Credit left | `credit_remaining()`: the figure, and the "Running low." pill when the state is not `normal`. `None` gets string 54. |
+| Credit left | `openrouter_credits.credit_lookup()` (new, Task 2): `ok` gives the figure, plus the "Running low." pill when the state is not `normal`; `no_limit` (a valid answer whose `limit_remaining` is null) gets string 54a; `unknown` (no key or any failure) gets string 54. |
 
 - **Budget state** (`spending.budget_state(spent, ceiling)` → `"none" | "ok" | "nearly" | "used_up"`): `used_up` at ≥ 1.0, `nearly` at ≥ `spend_ceiling._WARNING_THRESHOLD` (0.80), the alert's number (Open question 8). A `nearly` or `used_up` state shows a notice card with **Change budget** → `/settings/spend-ceiling/`.
 - **Cost per job:**
@@ -231,7 +238,7 @@ The `{…}` placeholders are filled at render time. "{day}" is a word date ("Mar
 |---|---|---|---|
 | 1 | Learned `<title>` | "What findajob learned - findajob" | NEW |
 | 2 | Learned h1 | "What findajob learned" | concept |
-| 3 | Learned sub-line | "Its questions show up in Next steps. This page keeps the record." | concept |
+| 3 | Learned sub-line | "findajob's questions show up in Next steps. This page keeps the record." | concept (reworded, foreman 12-02) |
 | 4 | card title | "Is the match working?" | concept |
 | 5 | match basis | "Based on {n} applications with an answer." / "Based on 1 application with an answer." | concept (reworded) |
 | 6 | verdict yes | "Yes. Your stronger matches have led to more interviews." | NEW (replaces the shipped "higher-scored") |
@@ -283,7 +290,8 @@ The `{…}` placeholders are filled at render time. "{day}" is a word date ("Mar
 | 51 | month sub-line | "Of your {B} monthly budget." / "No monthly budget." | NEW |
 | 52 | likely figure and sub-line | "about {X}"; "If the last seven days' pace keeps up." | NEW |
 | 53 | credit pill | "Running low." | NEW |
-| 54 | credit unknown | "Not available for your account right now." | NEW |
+| 54 | credit unknown (no key, failure) | "Not available for your account right now." | NEW |
+| 54a | credit, key has no limit | "No limit set on your AI key." | NEW (foreman 12-02) |
 | 55 | budget notices | "Your monthly budget is used up. findajob has paused its AI work until next month, or until you raise the budget." / "Your monthly budget is nearly used." | shipped (`job_actions.py:68`) + NEW |
 | 56 | budget buttons | "Change budget" / "Set a budget" | NEW |
 | 57 | per-job heading | "Cost per job" | AC |
@@ -354,7 +362,7 @@ Each task runs test first, then code, then the focused run, then the commit.
 **Commit:** `feat(cost): month-likely, recent per-job and typical per-job helpers in cost_rollups (#1405)`
 
 ### Task 2. `web/spending.py` view model
-**Files:** create `src/findajob/web/spending.py` and `tests/test_spending.py`.
+**Files:** create `src/findajob/web/spending.py` and `tests/test_spending.py`; modify `src/findajob/openrouter_credits.py` and extend `tests/test_openrouter_credits.py` (or that module's existing test file).
 
 **Steps**
 - [ ] **Tests first:**
@@ -362,6 +370,7 @@ Each task runs test first, then code, then the focused run, then the commit.
   - `operation_groups(config_dir)` maps `score` and `rescore` to `scoring`, `resume_tailor` to `application`, `podcast_tts` to `interview` and an unknown name to `other` (a `tmp_path` roles dir with frontmatter).
   - `build(db, now=, tz=, ceiling=, credit=, groups=)` returns `Spending` with the four tiles, `budget_state`, the per-job rows (title through `display_title`, `job_page_url(fp)`, group lines summed per group in the fixed order of string 63) and `typical`. A cost row whose job is gone is skipped.
   - The money text comes from `format_cost`; no raw float appears.
+  - `credit_lookup()`: a valid body with `limit_remaining: null` → `no_limit`; a number → `ok` with `CreditInfo`; no key, an HTTP error or a bad body → `unknown`. `credit_remaining()` returns `info` for `ok` and `None` otherwise (existing tests unchanged). One cached call serves both functions.
 - [ ] **Implement.** No route imports except `settings_models.format_cost`.
 
 **Verification:** `uv run pytest tests/test_spending.py -q -rf`
