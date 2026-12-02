@@ -32,6 +32,7 @@ def test_without_htmx_it_redirects_to_the_job_page(base: Path) -> None:
     r = client_for(base).get("/jobs/fp/progress", follow_redirects=False)
     assert r.status_code == 303
     assert r.headers["location"] == "/jobs/fp/"
+    assert "hx-refresh" not in r.headers
 
 
 def test_unknown_fingerprint_is_404(base: Path) -> None:
@@ -51,13 +52,17 @@ def test_running_prep_task_answers_204(base: Path, kind: str) -> None:
 
 def test_prep_in_progress_stage_answers_204(base: Path) -> None:
     seed_job(base, stage="prep_in_progress")
-    assert client_for(base).get("/jobs/fp/progress", headers=HX).status_code == 204
+    r = client_for(base).get("/jobs/fp/progress", headers=HX)
+    assert r.status_code == 204
+    assert "hx-refresh" not in r.headers
 
 
 def test_running_interview_notes_task_answers_204(base: Path) -> None:
     job_id = seed_job(base, stage="interview")
     _task(base, job_id, "interview_prep")
-    assert client_for(base).get("/jobs/fp/progress", headers=HX).status_code == 204
+    r = client_for(base).get("/jobs/fp/progress", headers=HX)
+    assert r.status_code == 204
+    assert "hx-refresh" not in r.headers
 
 
 def test_nothing_running_refreshes_the_page(base: Path) -> None:
@@ -89,6 +94,7 @@ def test_poller_is_on_the_page_only_while_something_runs(base: Path) -> None:
     busy = client.get("/jobs/fp/")
     assert 'hx-get="/jobs/fp/progress"' in busy.text
     assert f'hx-trigger="{TRIGGER}"' in busy.text
+    assert 'hx-swap="none"' in busy.text
 
 
 def test_poller_while_interview_notes_are_written(base: Path) -> None:
@@ -110,6 +116,8 @@ def test_the_page_and_the_route_agree(base: Path) -> None:
         answer = client.get("/jobs/fp/progress", headers=HX).status_code
         assert (answer == 204) == on_page
         conn = sqlite3.connect(base / "pipeline.db")
-        conn.execute("UPDATE background_tasks SET status='succeeded'")
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute("UPDATE background_tasks SET status='succeeded'")
+            conn.commit()
+        finally:
+            conn.close()
