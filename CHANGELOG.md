@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Changed
+
+- **The suggested-rules, rejection-email and match-check pages have a new look and plain wording** (#1405). `/board/filter-proposals/`, `/board/rejections-review/` and `/board/score-check/` use the redesigned layout. The match check is now titled "Is the match working?" and names its groups "Weak or fair matches" to "Very strong matches" instead of score ranges. A suggested rule reads in plain words, and its pattern sits under **Advanced**. The rules page lists every rule in use, not only the latest 20. A rejection email shows the company and job and the buttons "Yes, it's a rejection", "No" and "Different job…", and it no longer shows the sender. The page addresses are the same. No step is needed when you upgrade, and there is no migration.
+
 ## [0.41.0] — 2026-12-02
 
 ### Migration required
@@ -23,7 +27,6 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Changed
 
-- **The suggested-rules, rejection-email and match-check pages have a new look and plain wording** (#1405). `/board/filter-proposals/`, `/board/rejections-review/` and `/board/score-check/` use the redesigned layout. The match check is now titled "Is the match working?" and names its groups "Weak or fair matches" to "Very strong matches" instead of score ranges. A suggested rule reads in plain words, and its pattern sits under **Advanced**. The rules page lists every rule in use, not only the latest 20. A rejection email shows the company and job and the buttons "Yes, it's a rejection", "No" and "Different job…", and it no longer shows the sender. The page addresses are the same. No step is needed when you upgrade, and there is no migration.
 - **The Gmail disclosure now names every service that receives data from your mail, and is worded for the mailbox owner as well as the operator** (#1077). It says that the job's LinkedIn number goes to RapidAPI, that other alert links are opened from the findajob server, that OpenRouter, ntfy.sh and Google's speech service receive job details, and that the person who runs findajob can read the stored app password.
 - **The Gmail address and senders on `/config/gmail/` are checked more strictly** (#1077). They must not contain spaces, quotes, backslashes, control characters or non-ASCII characters (an apostrophe is fine), and the app password must be plain ASCII letters and digits. A blank app password now shows "Enter the app password.".
 - **The README is rewritten for 0.40.0, and the guides it links are corrected** (#1107, #1111). The README now speaks to people who use an instance in a browser and to operators, and covers free mode, Connect OpenRouter, per-instance search settings and the `env_file:` change. It says what findajob learns from your rejections today: reasons are recorded, filter proposals apply only when you approve them, and the learning trial changes no score. The 30-day funnel table and the cost table are gone. In the guides: `api-keys.md` names the separate Gemini key for podcast audio and says Step 1 checks the key with one request; `notifications.md` says findajob sends only to ntfy.sh and sends nothing when no topic is set; `gmail.md` lists the status pills that can show and the password and sender limits; `usage.md` no longer says rejection reasons change the next day's scores; the find-prep-learn diagram no longer shows the dropped scorer hint; `getting-started/README.md` lists the Gemini key in Step 1 and `search_settings.yaml` under What's next. Docs only: no operator step and no migration.
