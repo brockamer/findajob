@@ -16,13 +16,13 @@ import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
 from findajob.calibration import Verdict, score_check
 from findajob.scoring import _feedback_clusters
-from findajob.timeutil import day_window_start_utc, parse_utc, today_local
+from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.job_story import days_ago, format_day
 
@@ -115,8 +115,9 @@ def has_more_reasons(reasons: Sequence[dict[str, Any]]) -> bool:
 # ── Rules in use ──────────────────────────────────────────────────────────────
 
 # A generated pattern: \b, word tokens joined by \s+, \b. A token is word characters or an
-# escaped punctuation mark (re.escape output), e.g. ``c\+\+`` or ``front\-end``.
-_TOKEN = r"(?:\w|\\[^\w\s])+"
+# escaped punctuation mark (re.escape output), e.g. ``c\+\+`` or ``front\-end``. An escaped
+# backslash is not a word, so an edited pattern like ``\bfoo\\bar\b`` falls back to an example.
+_TOKEN = r"(?:\w|\\[^\w\s\\])+"
 _GENERATED = re.compile(rf"\\b({_TOKEN}(?:\\s\+{_TOKEN})*)\\b")
 _ESCAPE = re.compile(r"\\(.)")
 
@@ -186,14 +187,18 @@ def companies(base_root: Path, *, today: date | None = None, tz: str | None = No
     summary = load_discoveries_summary(base_root, today=current)
     if summary is None:
         return Companies(COMPANIES_NEVER_RUN, "", False)
-    when = days_ago(summary.generated_at_date, today=current, tz=tz)
+    # The stamp is a calendar date, not a moment: put it at local noon so days_ago counts the
+    # same days as summary.days_since (which drives the stale flag), in any zone.
+    stamp_day = date.fromisoformat(summary.generated_at_date)
+    when = days_ago(datetime.combine(stamp_day, time(12), tzinfo=local_zoneinfo(tz)), today=current, tz=tz)
     n = summary.count
     if n == 0:
         return Companies(f"No companies in the last search, updated {when}.", "", summary.is_stale)
     line = f"{n} {_plural(n, 'company', 'companies')}, updated {when}."
     if summary.is_stale:
         line += COMPANIES_STALE_NOTE
-    names = summary.top_names[:NAMES_MAX]
+    # A trailing "." would double up with the sentence's own full stop ("Acme Inc..").
+    names = [name for name in (raw.rstrip(".") for raw in summary.top_names[:NAMES_MAX]) if name]
     names_line = ""
     if names:
         joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" and {names[-1]}"

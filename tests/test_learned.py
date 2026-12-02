@@ -266,6 +266,21 @@ def test_rule_words_example_cut_at_sixty():
 
 
 @pytest.mark.parametrize(
+    "pattern, sample, expected",
+    [
+        (r"\bfoo\\bar\b", ["Office Manager"], "Hides titles like “Office Manager”"),
+        (r"\bfoo\\bar\b", [], "A rule you edited"),
+        (r"\b\\s\+\b", ["Office Manager"], "Hides titles like “Office Manager”"),
+        (r"\b\\s\+\b", [], "A rule you edited"),
+    ],
+)
+def test_rule_words_escaped_backslash_falls_back_with_no_backslash(pattern, sample, expected):
+    out = learned.rule_words(pattern, sample)
+    assert out == expected
+    assert "\\" not in out
+
+
+@pytest.mark.parametrize(
     "pattern, sample",
     [
         (r"\bfleet\s+readiness\b", []),
@@ -321,6 +336,38 @@ def test_companies_stale_appends_note(tmp_path):
     assert c.stale is True
     assert c.line == "2 companies, updated 12 days ago. The weekly search for companies may have been skipped."
     assert c.names_line == "Including Lakeside Supply and Riverbend Goods."
+
+
+@pytest.mark.parametrize("tz", ["America/Los_Angeles", "Asia/Tokyo", "UTC"])
+def test_companies_date_stamp_is_a_calendar_day_in_any_zone(tmp_path, tz):
+    # The runner writes a bare UTC calendar date; it must read as that day, not shift with the zone.
+    _discovered(tmp_path, "2026-03-20", ["Lakeside Supply"])
+    assert learned.companies(tmp_path, today=date(2026, 3, 20), tz=tz).line == "1 company, updated today."
+    _discovered(tmp_path, "2026-03-19", ["Lakeside Supply"])
+    assert learned.companies(tmp_path, today=date(2026, 3, 20), tz=tz).line == "1 company, updated yesterday."
+    _discovered(tmp_path, "2026-03-18", ["Lakeside Supply"])
+    assert learned.companies(tmp_path, today=date(2026, 3, 20), tz=tz).line == "1 company, updated 2 days ago."
+
+
+@pytest.mark.parametrize("tz", ["America/Los_Angeles", "Asia/Tokyo"])
+def test_companies_stale_flag_and_wording_use_one_day_count(tmp_path, tz):
+    _discovered(tmp_path, "2026-03-08", ["Lakeside Supply"])
+    c = learned.companies(tmp_path, today=date(2026, 3, 20), tz=tz)
+    assert c.stale is True
+    assert c.line.startswith("1 company, updated 12 days ago.")
+    _discovered(tmp_path, "2026-03-10", ["Lakeside Supply"])
+    c = learned.companies(tmp_path, today=date(2026, 3, 20), tz=tz)
+    assert c.stale is False
+    assert c.line == "1 company, updated 10 days ago."
+
+
+def test_companies_names_drop_a_trailing_period(tmp_path):
+    _discovered(tmp_path, "2026-03-20", ["Acme Inc."])
+    assert learned.companies(tmp_path, today=date(2026, 3, 20)).names_line == "Including Acme Inc."
+    _discovered(tmp_path, "2026-03-20", ["Acme Inc.", "Beta Co.", "Gamma Ltd."])
+    assert (
+        learned.companies(tmp_path, today=date(2026, 3, 20)).names_line == "Including Acme Inc, Beta Co and Gamma Ltd."
+    )
 
 
 def test_companies_zero(tmp_path):
