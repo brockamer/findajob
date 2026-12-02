@@ -17,7 +17,8 @@ jobs." and "Go back to them"), the searching line while a search runs, the first
 all yet) and the plain end. The first run and the plain end say when the next search runs and
 offer Search now, a plain form to ``/board/trigger-triage`` with ``next=decide``.
 
-The page is not linked from any page yet (#1404 adds "Start deciding", #1406 the nav).
+Next steps (``/next/``) links to the deck with "Start deciding", and the deck's "← Done for now" returns
+there. Both pages stay out of the main nav until #1406.
 """
 
 from __future__ import annotations
