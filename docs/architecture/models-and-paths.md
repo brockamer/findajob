@@ -8,7 +8,7 @@ The default each role file ships with. An operator's choice on `/settings/models
 
 | Role | Model | Notes |
 |------|-------|-------|
-| `job_scorer` | `openrouter:deepseek/deepseek-v3.2` | profile.md injected directly; `--rag` NEVER used |
+| `job_scorer` | `openrouter:deepseek/deepseek-v3.2` | profile.md injected directly (no RAG) |
 | `resume_tailor` / `cover_letter_writer` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 4096` |
 | `briefing_writer` | `openrouter:anthropic/claude-opus-5.5` | cascades into `resume_tailor` + `cover_letter_writer` |
 | `outreach_drafter` | `openrouter:anthropic/claude-opus-5.5` | profile + voice samples injected directly |
@@ -169,8 +169,8 @@ Two kinds of prompt text live in `config/roles/` subdirectories, shipped with th
 | DB | `data/pipeline.db` |
 | Pre-filter | `src/findajob/scorer_prefilter.py` — Stage 1 regex hard reject, location gate (`src/findajob/location_gate.py`, #1217), Stage 2 no-JD default |
 | Learning loop (#1337) | `src/findajob/scoring_loop.py` runs after the scorer, in code: no role file, no model and no LLM call, so it has no cost row. The `job_scorer` prompt carries no rejection history (the hint was dropped in #1391; the #1331 eval keeps its own copy); the loop only records a would-score beside the score the prompt produced. `FINDAJOB_LEARNED_ADJUSTMENT` (`shadow` default, or `off`) switches it. |
-| Board writes | `src/findajob/web/routes/board_actions.py` — every STATUS / REJECT_REASON transition is a POST handler calling `findajob.actions`. SQLite is the single source of truth. |
-| Watchdog | `scripts/watchdog.py` every 10 min — resets jobs stuck in `prep_in_progress` > 60 min; returns `briefing_ready` jobs past the decision window (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS`, default 14, `0` = off) to `scored` |
+| Board writes | Every STATUS / REJECT_REASON transition is a `request_*` gate function in `findajob.actions`. The board handler (`src/findajob/web/routes/board_actions.py`), the materials handler where one exists and the job-page routes (`/jobs/{fp}/…`) call it and only map its result to a response. SQLite is the single source of truth. |
+| Watchdog | `scripts/watchdog.py` every 10 min — reaps a prep run older than 60 min: stops its process at any stage and resets the job (Phase A to `scored`, Phase B to `briefing_ready`); a live `--phase=all` run in Phase B runs to a 120-minute cap; returns `briefing_ready` jobs past the decision window (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS`, default 14, `0` = off) to `scored` |
 | Scheduler | supercronic in-container; schedules declared in `ops/scheduled-jobs.yaml`, rendered to `/app/crontab` by `scripts/render_crontab.py` at entrypoint. Per-job env overrides: `FINDAJOB_<JOB>_SCHEDULE` / `FINDAJOB_<JOB>_ENABLED` (#344). |
 | ntfy topic | in `data/.env` as `NTFY_TOPIC` |
 

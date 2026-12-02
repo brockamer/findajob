@@ -185,11 +185,11 @@ both phases in one subprocess (`--phase=all`, the CLI default).
 | 3 | `fit_analyst` | Perplexity sonar-reasoning-pro | profile + master + JD + briefing | Fit Matrix + Probability Assessment (6+3 percent dimensions) | none |
 | — | **Merge** | (deterministic) | briefing + fit_analysis | `briefing.md` — fit spliced **BEFORE** the Overall Recommendation so the doc reads detail → synthesis → verdict | — |
 | 4 | `resume_tailor` | Claude Opus 5.5 | profile + master without marked sections + JD + merged briefing | `resume.md` (tailored); checked for copied marked text | `shared_candidate_jd` |
-| 5 | `resume_change_reviewer` | Gemini Flash | master without marked sections + tailored resume + computed line diff + JD | `CHANGES.md` — explanation of the computed diff; every quoted passage checked, unfound ones marked `[UNVERIFIED]` | none (cheap diff) |
+| 5 | `resume_change_reviewer` | Gemini Flash | master without marked sections + tailored resume + computed line diff + JD | `Resume Changes` report — explanation of the computed diff; every quoted passage checked, unfound ones marked `[UNVERIFIED]` | none (cheap diff) |
 | 6 | `cover_letter_writer` | Claude Opus 5.5 | profile + master without marked sections + JD + voice samples + marked sections + merged briefing + tailored resume | `cover.md` | `shared_with_voice` |
 | 7 | `recruiter_critic` | Claude Opus 5.5 | company + title + JD + tailored resume + cover (**not** profile/briefing/fit) | `critique.md` — skeptical outside read | `jd-only` |
 
-"Marked sections" are master-resume sections marked "not for submitted resumes" (`findajob.prep.resume_markers`; convention in [`config-reference.md`](operations/config-reference.md#candidate_contextmaster_resumemd)). Phase A roles get the whole master. The change report is reliable for what its verified quotes show; it is not a complete list of changes.
+"Marked sections" are master-resume sections marked "not for submitted resumes" (`findajob.prep.resume_markers`; convention in [`config-reference.md`](operations/config-reference.md#candidate_contextmaster_resumemd)). Phase A roles get the whole master. The change report is reliable for what its verified quotes show; it is not a complete list of changes. File names in the Produces column are shorthand; the real names (`{Prefix} Resume - {Company} - {Title} - {timestamp}.md` and so on) are in [`architecture/scripts.md`](architecture/scripts.md).
 
 After stage 7, the outreach sidecar runs as a blocking subprocess:
 
@@ -240,10 +240,11 @@ Materials viewer reflects new folder immediately (no sync required)
 
 ### Failure handling
 
-`scripts/watchdog.py` (runs every 10 min): resets any job stuck in
-`prep_in_progress > 60 min`. A stuck Phase A prep returns to `scored` so the
-operator can re-flag; a stuck Phase B prep returns to `briefing_ready` and keeps
-its briefing.
+`scripts/watchdog.py` (runs every 10 min): reaps any prep run older than 60 min.
+It stops the run's process whatever the job's stage, except a live `--phase=all`
+run in its Phase B, which is left running until a 120-minute cap. A stuck Phase A
+prep returns to `scored` so the operator can re-flag; a stuck Phase B prep
+returns to `briefing_ready` and keeps its briefing.
 
 The same watchdog run also ends the briefing decision window: a job left at
 `briefing_ready` for longer than `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` (default
@@ -394,7 +395,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | Deterministic prefilter before LLM | Hard rejects (wrong domain, title-deterministic) and out-of-area postings (a US state or country outside `config/target_locations.txt`, #1217) don't need LLM calls. Saves ~$0.10/day and speeds triage. |
 | JSON output validation | `jsonschema` validates every LLM scoring response. Malformed output → manual_review, not a crash. |
 | Web materials viewer (not Drive) | Prep folders are served locally via uvicorn/FastAPI — no cloud sync dependency. Markdown rendered inline; `.docx` offered as download. |
-| Web POST handlers are the sole write surface | Every handler in `findajob.web.routes.board_actions` calls straight into `findajob.actions` and responds in the same request — no poll cycle, no mirror table, single source of truth in SQLite. |
+| Web POST handlers are the sole write surface | Every STATUS / REJECT_REASON transition is a `request_*` gate function in `findajob.actions`. The board handler (`findajob.web.routes.board_actions`), the materials handler where one exists and the job-page routes (`/jobs/{fp}/…`) call it and respond in the same request — no poll cycle, no mirror table, single source of truth in SQLite. |
 | Learning loop runs in shadow first | The scorer's prompt carries no rejection history: the hint it used to carry was dropped after the #1331 eval (#1391). A deterministic pass (`findajob.scoring_loop`, code, not prompt) records what the score would be if the operator's reject reasons were applied, and never changes `relevance_score`. There is no mode that applies it. Switching it on needs the #1331 results (`docs/evals.md`), a review of the stored shadow evidence and the operator's decision. The user sees only plain sentences about turned-down jobs, never scores. |
 | `abbrev_title()` in folder names | Same-day preps for the same company would overwrite each other without title disambiguation. HHMMSS suffix prevents same-title same-day overwrites. |
 | One instance per person (not tenancy inside one instance) | An instance holds one person's materials and one set of keys in its own `state/` directory. Running findajob for several people means one instance each (Decision 37(c) in [`roadmap.md`](roadmap.md)). Keeping each instance's keys separate is the operator's job; the code does not enforce it. Who controls what, and what leaves the host: [`operations/data-handling.md`](operations/data-handling.md). |
