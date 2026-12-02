@@ -38,6 +38,20 @@ def test_load_returns_none_on_malformed_json(tmp_path: Path) -> None:
     assert load_discoveries_summary(tmp_path) is None
 
 
+def test_load_returns_none_on_valid_json_of_the_wrong_shape(tmp_path: Path) -> None:
+    cc = tmp_path / "candidate_context"
+    cc.mkdir()
+    (cc / "discovered_companies.json").write_text("[]", encoding="utf-8")
+    assert load_discoveries_summary(tmp_path) is None
+
+
+def test_load_returns_none_on_non_utf8_bytes(tmp_path: Path) -> None:
+    cc = tmp_path / "candidate_context"
+    cc.mkdir()
+    (cc / "discovered_companies.json").write_bytes(b"\xff\xfe")
+    assert load_discoveries_summary(tmp_path) is None
+
+
 def test_load_returns_none_when_required_fields_missing(tmp_path: Path) -> None:
     _write_json(tmp_path, {"companies": [], "model": "x"})  # no generated_at
     assert load_discoveries_summary(tmp_path) is None

@@ -37,7 +37,9 @@ def load_discoveries_summary(base_root: Path, *, today: date | None = None) -> D
         return None
     try:
         payload = json.loads(json_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):  # ValueError covers bad JSON and non-UTF-8 bytes
+        return None
+    if not isinstance(payload, dict):
         return None
 
     companies = payload.get("companies")

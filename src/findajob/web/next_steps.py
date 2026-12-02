@@ -4,8 +4,10 @@ Plain Python over a connection. Each rule reads the same condition the All jobs 
 reads (``all_jobs.view_where``), so a card count and the chip it belongs to cannot disagree. A job
 with no company and no title gets no card of its own but is counted in every summary, so a summary's
 number is its chip's (no reply counts the aged part of the Applied chip). A rule
-returns frozen :class:`Step` values: the words the page shows and the buttons. No route is imported
-here, and every button is a link (D4): the page that already does the job answers it.
+returns frozen :class:`Step` values: the words the page shows and the buttons. No route module is
+imported here and no request is read. The one route-module import is indirect: :mod:`findajob.web.spending`
+takes ``format_cost`` from ``routes.settings_models``, which loads FastAPI with it. Every button is a
+link (D4): the page that already does the job answers it.
 
 This part holds the job steps:
 
@@ -18,7 +20,7 @@ This part holds the job steps:
 It also holds findajob's own questions and the rest of the page (D2, D3, D9 to D11):
 
 - possible rejection emails and suggested rules, which ask the user a question;
-- the new-version card and the setup card, from plain values the route reads;
+- the money cards (budget, credit), the new-version card and the setup card, from plain values the route reads;
 - the count strip, the greeting, the empty states, the in-flight flag and the digest;
 - :func:`build`, which assembles all of it into one :class:`Home`.
 
@@ -35,10 +37,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+from findajob import cost_rollups
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
-from findajob.timeutil import local_zoneinfo, parse_utc
-from findajob.web import all_jobs, decide, job_documents, job_story, new_matches, update_check
+from findajob.openrouter_credits import CreditLookup
+from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
+from findajob.web import all_jobs, decide, job_documents, job_story, new_matches, spending, update_check
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.return_to import DECIDE_PATH, job_page_url
 
@@ -55,6 +60,7 @@ NO_REPLY = "no_reply"
 RESEARCHING = "researching"
 REJECTION = "rejection"
 RULE = "rule"
+MONEY = "money"
 UPDATE = "update"
 SETUP = "setup"
 
@@ -115,6 +121,15 @@ RULE_TITLE = "findajob suggests {n} rules"
 RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
 HAVE_A_LOOK = "Have a look"
 
+# The money cards (plan row 64, D8). No figure and no "$": the amounts are on Spending.
+BUDGET_USED_UP_TITLE = "Your monthly budget is used up"
+BUDGET_USED_UP_LINE = "findajob has paused its AI work until next month, or until you raise the budget."
+BUDGET_NEARLY_TITLE = "Your monthly budget is nearly used"
+BUDGET_NEARLY_LINE = "New research may stop before the month ends."
+CREDIT_LOW_TITLE = "Your AI credit is running low"
+CREDIT_LOW_LINE = "Add credit with your AI provider so findajob can keep working."
+SEE_SPENDING = "See spending"
+
 UPDATE_TITLE = "A new version is ready"
 UPDATE_LINE = "See what's new, then update when it suits you."
 WHATS_NEW = "What's new"
@@ -137,6 +152,7 @@ RULES_URL = "/board/filter-proposals/"
 HOW_TO_UPDATE_URL = "/docs/operations/install-docker#updating"
 SOURCES_URL = "/settings/active-sources/"
 BUDGET_URL = "/settings/spend-ceiling/"
+SPENDING_URL = "/spending/"
 TIMEZONE_URL = "/settings/timezone/"
 
 # The page (plan rows 2 to 6 and 37).
@@ -170,6 +186,7 @@ _LOOK: dict[str, tuple[str, str]] = {
     RESEARCHING: ("…", "neutral"),
     REJECTION: ("?", "warn"),
     RULE: ("?", "neutral"),
+    MONEY: ("!", "warn"),
     UPDATE: ("↑", "good"),
     SETUP: ("⚙", "neutral"),
 }
@@ -552,6 +569,27 @@ def rule_step(db: sqlite3.Connection) -> Step | None:
     return _step(RULE, "rules", title, RULE_LINE, Action(HAVE_A_LOOK, RULES_URL))
 
 
+# ── The money cards (D8) ──────────────────────────────────────────────────────
+
+
+def money_steps(budget_state: spending.BudgetState, credit: CreditLookup | None) -> tuple[Step, ...]:
+    """The budget card (used up, or nearly used), then the low-credit card. Either, both or neither.
+
+    A budget that is fine, or not set, gives no card (a budget not set is the setup card's). Credit
+    gives a card only for a figure whose state is not normal: a key with no limit and a failed lookup
+    have no figure, so there is nothing to warn about. No card shows a figure.
+    """
+    button = Action(SEE_SPENDING, SPENDING_URL)
+    cards: list[Step] = []
+    if budget_state == "used_up":
+        cards.append(_step(MONEY, "budget", BUDGET_USED_UP_TITLE, BUDGET_USED_UP_LINE, button))
+    elif budget_state == "nearly":
+        cards.append(_step(MONEY, "budget", BUDGET_NEARLY_TITLE, BUDGET_NEARLY_LINE, button))
+    if credit is not None and credit.status == "ok" and credit.info is not None and credit.info.state != "normal":
+        cards.append(_step(MONEY, "credit", CREDIT_LOW_TITLE, CREDIT_LOW_LINE, button))
+    return tuple(cards)
+
+
 # ── The new version and setup (D10, rulings) ──────────────────────────────────
 
 
@@ -717,6 +755,8 @@ def build(
     when: Callable[[], str | None],
     search_enabled: Callable[[], bool],
     searching: Callable[[], bool],
+    ceiling: float | None = None,
+    credit: CreditLookup | None = None,
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
@@ -725,7 +765,10 @@ def build(
     ``update_check.update_banner_state`` and ``setup_reminders``. The search facts are callables, called
     only when the page shows an empty state, so a page with steps (and every poll of it) reads none:
     ``when`` gives ``decide.next_search_words``, ``search_enabled`` whether the triage tile is on, and
-    ``searching`` whether a search is running.
+    ``searching`` whether a search is running. ``ceiling`` is ``load_spend_ceiling()`` and ``credit`` is
+    ``openrouter_credits.credit_lookup()``, both read by the route before its snapshot (the credit lookup
+    is a cached HTTP call). With no ceiling the month's spend is not read, and with no credit there is no
+    credit card.
     The main cards come in the order of D2, and ``count`` is how many there are.
     """
     ready = ready_steps(db, kept)
@@ -740,7 +783,15 @@ def build(
     )
     researching = researching_steps(db, kept, writing=ready.writing)
     rule = rule_step(db)
-    also = (*((rule,) if rule else ()), *setup_steps(update=update, timezone=timezone, budget=budget, sources=sources))
+    zone = tz or local_tz()
+    spent = (
+        cost_rollups.spend_this_month(db, zone, now=now.replace(tzinfo=ZoneInfo(zone))) if ceiling is not None else 0.0
+    )
+    also = (
+        *((rule,) if rule else ()),
+        *money_steps(spending.budget_state(spent, ceiling), credit),
+        *setup_steps(update=update, timezone=timezone, budget=budget, sources=sources),
+    )
     n = len(main)
     word = greeting(now)
     home = Home(

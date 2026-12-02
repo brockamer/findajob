@@ -533,9 +533,13 @@ def test_credit_fetch_refuses_unsendable_key_without_a_call(monkeypatch, key) ->
     from findajob import openrouter_credits
 
     monkeypatch.setenv("OPENROUTER_API_KEY", key)
+    openrouter_credits.reset_cache_for_tests()
     with patch("findajob.openrouter_credits.urllib.request.urlopen") as urlopen:
-        assert openrouter_credits._fetch() is None
+        assert openrouter_credits._fetch() == openrouter_credits.CreditLookup(status="unknown", info=None)
+        openrouter_credits.reset_cache_for_tests()
+        assert openrouter_credits.credit_remaining() is None
     urlopen.assert_not_called()
+    openrouter_credits.reset_cache_for_tests()
 
 
 @pytest.mark.parametrize("error", _header_errors(OR_MARK))
@@ -543,8 +547,12 @@ def test_credit_fetch_transport_error_is_none(monkeypatch, error) -> None:
     from findajob import openrouter_credits
 
     monkeypatch.setenv("OPENROUTER_API_KEY", OR_MARK + "abc")
+    openrouter_credits.reset_cache_for_tests()
     with patch("findajob.openrouter_credits.urllib.request.urlopen", side_effect=error):
-        assert openrouter_credits._fetch() is None
+        assert openrouter_credits._fetch() == openrouter_credits.CreditLookup(status="unknown", info=None)
+        openrouter_credits.reset_cache_for_tests()
+        assert openrouter_credits.credit_remaining() is None
+    openrouter_credits.reset_cache_for_tests()
 
 
 # ── follow-ups: URL errors, LinkedIn get errors ─────────────────────────

@@ -15,8 +15,14 @@ never 500:
 - ``OPENROUTER_API_KEY`` env var missing or blank.
 - HTTP 4xx / 5xx / timeout / DNS failure / TLS error.
 - Non-JSON response body.
-- Missing ``data.limit_remaining`` (free-tier or no-limit keys).
+- ``data.limit_remaining`` null or missing (free-tier or no-limit keys).
 - Any unexpected schema shape.
+
+**Telling "no limit" from a failure (#1405).** :func:`credit_lookup` returns the
+same answer with a status: ``ok`` (a figure), ``no_limit`` (a valid body whose
+``data.limit_remaining`` is null: the key works and has no cap) and ``unknown``
+(everything else). :func:`credit_remaining` wraps it and keeps its ``None``
+contract for both of the last two. One cache serves both.
 
 **Use the dedicated ``limit_remaining`` field, not ``limit - usage``.**
 The issue body's formula assumed a single lifetime cap, but OpenRouter
@@ -82,11 +88,25 @@ class CreditInfo:
     state: CreditState
 
 
+class CreditLookup(NamedTuple):
+    """Result of :func:`credit_lookup`.
+
+    ``ok`` — ``info`` is the figure and its state.
+    ``no_limit`` — OpenRouter answered, and the key has no limit (``info`` is None).
+    ``unknown`` — no key, or no usable answer (network, HTTP error, bad body); ``info`` is None.
+    """
+
+    status: Literal["ok", "no_limit", "unknown"]
+    info: CreditInfo | None
+
+
+_UNKNOWN = CreditLookup(status="unknown", info=None)
+
 # Single-process in-memory cache: (expires_at_monotonic, value).
 # Restart resets. findajob runs single-worker uvicorn so per-worker cache
 # is the whole cache; multi-worker would mean each worker fetches once
 # per TTL — still acceptable load on OpenRouter.
-_cache: tuple[float, CreditInfo | None] | None = None
+_cache: tuple[float, CreditLookup] | None = None
 
 
 def _threshold(env_var: str, default: float) -> float:
@@ -109,18 +129,18 @@ def _classify(remaining: float) -> CreditState:
     return "normal"
 
 
-def _fetch() -> CreditInfo | None:
-    """One live call to OpenRouter. Never raises or logs the key: None on every failure path.
+def _fetch() -> CreditLookup:
+    """One live call to OpenRouter. Never raises or logs the key: ``unknown`` on every failure path.
 
     A key that cannot be sent (see :func:`_is_sendable_key`) makes no call at all.
     """
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
-        return None
+        return _UNKNOWN
     if not _is_sendable_key(api_key):
         # Refuse, never send: a newline or smart quote in the key makes
         # http.client raise with the whole key in the message.
-        return None
+        return _UNKNOWN
     req = urllib.request.Request(  # noqa: S310 — fixed https URL
         _OPENROUTER_AUTH_KEY_URL,
         headers={"Authorization": f"Bearer {api_key}"},
@@ -138,32 +158,38 @@ def _fetch() -> CreditInfo | None:
         http.client.HTTPException,
         ValueError,
     ):
-        return None
+        return _UNKNOWN
     try:
         body = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return None
+    # ValueError covers JSONDecodeError, UnicodeDecodeError and the int digit limit;
+    # RecursionError is a body nested deeper than the parser allows.
+    except (ValueError, RecursionError):
+        return _UNKNOWN
     if not isinstance(body, dict):
-        return None
+        return _UNKNOWN
     data = body.get("data")
-    if not isinstance(data, dict):
-        return None
-    remaining = data.get("limit_remaining")
+    if not isinstance(data, dict) or "limit_remaining" not in data:
+        return _UNKNOWN
+    remaining = data["limit_remaining"]
     if remaining is None:
-        return None
+        return CreditLookup(status="no_limit", info=None)
+    if isinstance(remaining, bool):
+        return _UNKNOWN
     try:
         remaining_f = float(remaining)
-    except (TypeError, ValueError):
-        return None
-    return CreditInfo(remaining_usd=remaining_f, state=_classify(remaining_f))
+    except (TypeError, ValueError, OverflowError):
+        return _UNKNOWN
+    if not math.isfinite(remaining_f):
+        return _UNKNOWN
+    info = CreditInfo(remaining_usd=remaining_f, state=_classify(remaining_f))
+    return CreditLookup(status="ok", info=info)
 
 
-def credit_remaining() -> CreditInfo | None:
-    """Cached lookup of OpenRouter remaining credit.
+def credit_lookup() -> CreditLookup:
+    """Cached lookup of OpenRouter remaining credit, with the reason when there is no figure.
 
-    Returns ``None`` on any failure mode — callers must treat ``None`` as
-    "hide the chip", not as an error condition. ``None`` results are
-    cached too so a bad/missing key doesn't trigger a retry storm.
+    Never raises. Every result, ``unknown`` included, is cached for the TTL so a
+    bad or missing key doesn't trigger a retry storm.
     """
     global _cache
     now = time.monotonic()
@@ -174,6 +200,16 @@ def credit_remaining() -> CreditInfo | None:
     value = _fetch()
     _cache = (now + _CACHE_TTL_S, value)
     return value
+
+
+def credit_remaining() -> CreditInfo | None:
+    """Cached lookup of OpenRouter remaining credit.
+
+    Returns ``None`` on any failure mode, and for a key with no limit —
+    callers must treat ``None`` as "hide the chip", not as an error condition.
+    Use :func:`credit_lookup` to tell the two apart.
+    """
+    return credit_lookup().info
 
 
 def reset_cache_for_tests() -> None:

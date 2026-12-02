@@ -1391,3 +1391,233 @@ button.chip:hover {
     display: none;
   }
 }
+
+/* --- spending (#1405) --- */
+.spend-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0 12px;
+}
+.spend-tile .label {
+  margin: 0 0 6px;
+}
+.spend-tile p {
+  margin: 0 0 6px;
+}
+.spend-tile p:last-child {
+  margin-bottom: 0;
+}
+.spend-figure {
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.spend-notice {
+  margin: 0 0 12px;
+  border-left: 4px solid var(--warn);
+  background: var(--warn-soft);
+}
+.spend-notice.bad {
+  border-left-color: var(--bad);
+  background: var(--bad-soft);
+}
+.spend-notice p {
+  margin: 0 0 10px;
+}
+.spend-notice p:last-child {
+  margin-bottom: 0;
+}
+.spend-jobs {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.spend-jobs > li {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.spend-jobs > li:last-child {
+  border-bottom: 0;
+}
+.spend-job,
+.spend-jobs details li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.spend-jobs details {
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.spend-jobs details ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.spend-cost {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .spend-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- learned (#1405) --- */
+.learned-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0 12px;
+}
+.learned-card .label {
+  margin: 0 0 8px;
+}
+.learned-card p {
+  margin: 0 0 8px;
+}
+.learned-card p:last-child {
+  margin-bottom: 0;
+}
+.learned-rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.learned-rules > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.learned-rules > li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .learned-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- score check (#1405) --- */
+.match-page {
+  max-width: 720px;
+  margin-top: 12px;
+}
+.match-page details {
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.match-page summary {
+  cursor: pointer;
+}
+.match-bands {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.match-bands > li {
+  padding: 4px 0;
+}
+
+/* --- rules that hide jobs (#1405) --- */
+.rules-section {
+  margin: 20px 0;
+}
+.rules-section > .label {
+  margin: 0 0 8px;
+}
+.rule-card {
+  margin: 0 0 12px;
+}
+.rule-card h3 {
+  margin: 0 0 4px;
+}
+.rule-card p {
+  margin: 0 0 8px;
+}
+.rule-danger {
+  color: var(--bad);
+}
+.rule-advanced {
+  margin: 8px 0 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.rule-advanced summary {
+  cursor: pointer;
+}
+.rule-advanced label {
+  display: block;
+  margin-top: 8px;
+}
+.rule-advanced textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.rule-confirm {
+  border-color: var(--bad);
+}
+.rule-titles {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+/* --- rejection emails (#1405) --- */
+.email-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.email-card {
+  margin: 0 0 12px;
+}
+.email-card h3 {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.email-card p {
+  margin: 0 0 8px;
+}
+.email-body {
+  margin: 8px 0 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.email-body summary {
+  cursor: pointer;
+}
+.email-body p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.email-pick {
+  display: block;
+}
+.email-pick select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}

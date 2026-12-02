@@ -13,7 +13,9 @@ in flight: a research or a set of interview notes is being written. The fragment
 Both routes only read: no cookie, no write, no unsafe route. Every step button is a link to the page
 that already does the job, except Search now, a plain form to ``POST /board/trigger-triage`` with
 ``next=decide`` (already in ``PLAIN_FORM_ROUTES``). The rules are in :mod:`findajob.web.next_steps`.
-The page is not linked from any page yet but decide's "Done for now" (#1406 adds the nav).
+The page is not linked from any page yet but decide's "Done for now" (#1406 adds the nav). Its one link
+to Spending is the "See spending" button of a money card (budget nearly used or used up, credit low),
+never shown in the default state (#1405).
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from findajob import openrouter_credits
+from findajob.config_loader import load_spend_ceiling
 from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
@@ -52,7 +56,8 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     cookies and write none. The search facts are passed as callables, so a page with steps and every
     poll of it read none of them.
 
-    Every database read of the page, the kept-briefing set and ``build``'s own, runs inside one
+    The budget file and the credit lookup are read before the snapshot, once each, and handed to
+    ``build``. Every database read of the page, the kept-briefing set and ``build``'s own, runs inside one
     ``read_snapshot``, so the counts, the cards and the poll flag agree even when a prep task finishes
     mid-request. The snapshot covers the database only. Three other reads run inside the block and it
     does not cover them: the filesystem reads (briefing files, interview folders), and the two search
@@ -68,8 +73,13 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
 
     update = update_check.update_banner_state(request, background_tasks)
     timezone = setup_reminders.timezone_reminder(request.cookies, base_root)
-    budget = setup_reminders.budget_reminder(request.cookies)
     sources = setup_reminders.sources_reminder(request.cookies)
+    # The slow reads come before the snapshot: the credit lookup is an HTTP call, cached for five
+    # minutes, so a poll every ten seconds does not call out. The budget is a file.
+    credit = openrouter_credits.credit_lookup()
+    ceiling = load_spend_ceiling()
+    # The setup card and the money cards read the one value, so they cannot disagree about a budget.
+    budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     with read_snapshot(db):
         return next_steps.build(
             db,
@@ -85,6 +95,8 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
             when=lambda: decide.next_search_words(now),
             search_enabled=search_enabled,
             searching=lambda: is_currently_running("triage", base_root),
+            ceiling=ceiling,
+            credit=credit,
         )
 
 

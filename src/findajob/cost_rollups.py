@@ -35,25 +35,6 @@ class OpRow:
     n_calls: int
 
 
-def per_job_cost(conn: sqlite3.Connection, job_id: str) -> float | None:
-    """Sum of cost_log.cost_usd for one job.
-
-    Returns None if every cost_log row for the job has NULL cost_usd
-    (or no rows exist). The "—" rendering in templates is the caller's
-    responsibility.
-    """
-    row = conn.execute(
-        """SELECT SUM(cost_usd) AS total
-           FROM cost_log
-           WHERE job_id = ? AND cost_usd IS NOT NULL""",
-        (job_id,),
-    ).fetchone()
-    total = _get(row, 0, "total")
-    if total is None:
-        return None
-    return float(total)
-
-
 def per_job_breakdown(conn: sqlite3.Connection, job_id: str) -> list[OpRow]:
     """Per-operation cost breakdown for one job."""
     rows = conn.execute(
@@ -81,7 +62,7 @@ class WeekRow:
     scoring_usd: float
 
 
-def _week_anchors_utc(tz: str, weeks: int) -> list[tuple[str, str, str]]:
+def _week_anchors_utc(tz: str, weeks: int, now: datetime | None = None) -> list[tuple[str, str, str]]:
     """Return [(week_start_local_iso, start_utc, end_utc), ...] oldest-first.
 
     Boundaries are Sunday 00:00 in the given IANA tz, converted to UTC for
@@ -90,9 +71,12 @@ def _week_anchors_utc(tz: str, weeks: int) -> list[tuple[str, str, str]]:
     against the local datetime it represents, so a week straddling a DST
     transition gets the correct UTC bounds for that week's local
     interpretation.
+
+    ``now`` is a test seam: a tz-aware datetime used in place of the clock
+    (converted to ``tz``).
     """
     tz_info = ZoneInfo(tz)
-    now_local = datetime.now(tz_info)
+    now_local = now.astimezone(tz_info) if now is not None else datetime.now(tz_info)
     # Python weekday(): Mon=0..Sun=6. We want Sunday-anchored weeks,
     # so days since the most recent Sunday = (weekday + 1) % 7.
     days_since_sunday = (now_local.weekday() + 1) % 7
@@ -110,7 +94,13 @@ def _week_anchors_utc(tz: str, weeks: int) -> list[tuple[str, str, str]]:
     return anchors
 
 
-def weekly_spend(conn: sqlite3.Connection, weeks: int = 4, tz: str = "UTC") -> list[WeekRow]:
+def weekly_spend(
+    conn: sqlite3.Connection,
+    weeks: int = 4,
+    tz: str = "UTC",
+    *,
+    now: datetime | None = None,
+) -> list[WeekRow]:
     """Weekly spend per week (prep + scoring breakdown), oldest-first.
 
     Always returns exactly ``weeks`` rows, oldest first, with zero-filled
@@ -125,10 +115,12 @@ def weekly_spend(conn: sqlite3.Connection, weeks: int = 4, tz: str = "UTC") -> l
     surface both — a widget that only counts prep reads $0.00 during
     low-prep stretches even when scoring spent tens of dollars. Excludes
     NULL ``cost_usd`` rows.
+
+    ``now`` is a test seam: a tz-aware datetime used in place of the clock.
     """
     if weeks < 1:
         raise ValueError("weeks must be >= 1")
-    anchors = _week_anchors_utc(tz, weeks)
+    anchors = _week_anchors_utc(tz, weeks, now)
     placeholders = ", ".join(["(?, ?, ?, ?)"] * weeks)
     params: list[object] = []
     for idx, (week_start, start_utc, end_utc) in enumerate(anchors):
@@ -256,6 +248,160 @@ def spend_this_month(
     ).fetchone()
     total = _get(row, 0, "total")
     return float(total) if total is not None else 0.0
+
+
+def _last_7_days_total(conn: sqlite3.Connection, now: datetime) -> float:
+    """Spend over the 7 x 24 hours ending at ``now`` (tz-aware), in USD.
+
+    The window is the half-open ``(now - 168 h, now]``. It is computed in UTC:
+    subtracting days from a zoned datetime moves the wall clock, which makes the
+    window 167 or 169 hours long across a daylight-saving change.
+    """
+    end = now.astimezone(UTC)
+    start = end - timedelta(days=7)
+    start_utc = start.strftime("%Y-%m-%d %H:%M:%S")
+    end_utc = end.strftime("%Y-%m-%d %H:%M:%S")
+    row = conn.execute(
+        """SELECT SUM(cost_usd) AS total
+           FROM cost_log
+           WHERE cost_usd IS NOT NULL
+             AND logged_at IS NOT NULL
+             AND logged_at >  ?
+             AND logged_at <= ?""",
+        (start_utc, end_utc),
+    ).fetchone()
+    total = _get(row, 0, "total")
+    return float(total) if total is not None else 0.0
+
+
+def likely_this_month(
+    conn: sqlite3.Connection,
+    tz: str = "UTC",
+    *,
+    now: datetime | None = None,
+    so_far: float | None = None,
+) -> float:
+    """What the current calendar month will probably cost, in USD.
+
+    Month so far (:func:`spend_this_month`) plus the last 7 x 24 hours of spend
+    divided by 7 (a daily rate), times the time left in the local month, counted
+    in days and fractions of a day up to the next local month start. The month
+    boundary follows ``tz`` exactly as :func:`spend_this_month` does, and the
+    result is never below month so far. On an install with fewer than 7 days of
+    history the rate reads low; that is the honest figure, not an extrapolation.
+
+    ``now`` is a test seam: a tz-aware datetime used in place of
+    ``datetime.now(ZoneInfo(tz))``. ``so_far`` is the caller's own
+    :func:`spend_this_month` figure for the same ``tz`` and ``now``; passing it
+    saves one query.
+    """
+    now_local = now if now is not None else datetime.now(ZoneInfo(tz))
+    if so_far is None:
+        so_far = spend_this_month(conn, tz, now=now_local)
+    _, next_start_utc = _month_anchors_utc(now_local)
+    next_start = datetime.strptime(next_start_utc, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    days_left = max((next_start - now_local.astimezone(UTC)).total_seconds() / 86400.0, 0.0)
+    daily = _last_7_days_total(conn, now_local) / 7.0
+    return max(so_far, so_far + daily * days_left)
+
+
+@dataclass(frozen=True)
+class JobCost:
+    job_id: str
+    total_usd: float
+    last_at: str  # UTC "%Y-%m-%d %H:%M:%S" of the job's latest cost row
+
+
+def recent_job_costs(conn: sqlite3.Connection, limit: int = 20) -> list[JobCost]:
+    """Jobs with paid non-scoring spend, most recent prep first.
+
+    A job qualifies when it has at least one row whose operation is not
+    ``score`` or ``rescore`` and whose ``cost_usd`` is above zero; a run on a
+    free model logs 0.0 and does not qualify a job. ``total_usd`` is the job's
+    whole priced spend, scoring included. ``last_at`` is the latest non-scoring
+    ``logged_at``, and the order is that time, newest first, ties by ``job_id``,
+    so a later rescore does not move a job up the list. Rows with no job, no
+    cost or no timestamp are ignored.
+    """
+    rows = conn.execute(
+        """SELECT job_id,
+                  SUM(cost_usd) AS total,
+                  MAX(CASE WHEN operation NOT IN ('score', 'rescore')
+                           THEN logged_at END) AS last_at
+           FROM cost_log
+           WHERE job_id IS NOT NULL
+             AND cost_usd IS NOT NULL
+             AND logged_at IS NOT NULL
+           GROUP BY job_id
+           HAVING SUM(CASE WHEN operation NOT IN ('score', 'rescore')
+                                AND cost_usd > 0 THEN 1 ELSE 0 END) > 0
+           ORDER BY last_at DESC, job_id ASC
+           LIMIT ?""",
+        (limit,),
+    ).fetchall()
+    return [
+        JobCost(
+            job_id=_get(r, 0, "job_id"),
+            total_usd=float(_get(r, 1, "total")),
+            last_at=_get(r, 2, "last_at"),
+        )
+        for r in rows
+    ]
+
+
+def job_breakdowns(conn: sqlite3.Connection, job_ids: Sequence[str]) -> dict[str, list[OpRow]]:
+    """Per-operation cost for many jobs in one statement.
+
+    Same rows as :func:`per_job_breakdown` for each id (largest first); an id
+    with no priced rows is absent from the result. Empty ``job_ids`` runs no
+    query.
+    """
+    if not job_ids:
+        return {}
+    rows = conn.execute(
+        f"""SELECT job_id, operation, SUM(cost_usd) AS total, COUNT(*) AS n
+            FROM cost_log
+            WHERE job_id IN ({_placeholders(job_ids)}) AND cost_usd IS NOT NULL
+            GROUP BY job_id, operation
+            ORDER BY job_id ASC, total DESC, operation ASC""",
+        tuple(job_ids),
+    ).fetchall()
+    out: dict[str, list[OpRow]] = {}
+    for r in rows:
+        out.setdefault(_get(r, 0, "job_id"), []).append(
+            OpRow(
+                operation=_get(r, 1, "operation"),
+                cost_usd=float(_get(r, 2, "total")),
+                n_calls=int(_get(r, 3, "n")),
+            )
+        )
+    return out
+
+
+def typical_job_cost(conn: sqlite3.Connection, *, since_utc: str) -> float | None:
+    """Median whole-job spend over jobs with paid non-scoring spend at or after ``since_utc``.
+
+    ``since_utc`` is a UTC ``"%Y-%m-%d %H:%M:%S"`` string. A job qualifies when
+    it has a non-scoring row with ``cost_usd`` above zero logged at or after it
+    (a scoring row in the window does not count, and neither does a free-model
+    run at 0.0); its total is all of its priced spend, as in
+    :func:`recent_job_costs`. ``None`` when no job qualifies.
+    """
+    rows = conn.execute(
+        """SELECT SUM(cost_usd) AS total
+           FROM cost_log
+           WHERE job_id IS NOT NULL
+             AND cost_usd IS NOT NULL
+             AND logged_at IS NOT NULL
+           GROUP BY job_id
+           HAVING SUM(CASE WHEN operation NOT IN ('score', 'rescore')
+                                AND cost_usd > 0
+                                AND logged_at >= ? THEN 1 ELSE 0 END) > 0""",
+        (since_utc,),
+    ).fetchall()
+    if not rows:
+        return None
+    return float(statistics.median(float(_get(r, 0, "total")) for r in rows))
 
 
 @dataclass(frozen=True)

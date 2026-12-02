@@ -1,0 +1,65 @@
+{#
+  Rejection emails to answer (#1405, Task 8). Context: t (the route's words), items, pending_count,
+  reattribute_targets. The ids, targets and hx-post urls are the old page's, so the HTMX posts and their
+  409 answers work unchanged. The sender, the confidence, the reason code and the stage are not shown.
+  The email body is untrusted inbox text: it is escaped (never |safe) and sits under "Show the email".
+  The old rejections_review.html stays in the tree for rollback.
+#}
+{% extends "ui/base.html" %}
+{% from "ui/_components.html" import sheet, sheet_trigger %}
+{% block title %}{{ t.TITLE }}{% endblock %}
+{% block content %}
+<h1>{{ t.HEADING }}</h1>
+<p class="muted">{{ t.SUBLINE }}</p>
+
+{% if pending_count == 0 %}
+<div class="card pad"><p>{{ t.EMPTY }}</p></div>
+{% else %}
+<p class="muted small">{{ t.WAITING.format(n=pending_count) }}</p>
+<ul class="email-list">
+  {%- for item in items %}
+  <li id="suggestion-{{ item.id }}" class="card pad email-card">
+    <h3>“{{ item.subject }}”</h3>
+    <p class="muted small">{% if item.matched_job_id and item.matched_company %}{{ t.FROM_ABOUT.format(company=item.matched_company, title=item.matched_title) }}{% elif item.matched_job_id %}{{ t.ABOUT.format(title=item.matched_title) }}{% else %}{{ t.CANNOT_TELL }}{% endif %}</p>
+    <details class="email-body">
+      <summary>{{ t.SHOW_EMAIL }}</summary>
+      <p>{{ item.body_excerpt or "" }}</p>
+    </details>
+    <div class="job-buttons">
+      {% if item.matched_job_id %}
+      <button class="btn primary" type="button"
+              hx-post="/board/rejections-review/{{ item.id }}/confirm"
+              hx-target="#suggestion-{{ item.id }}"
+              hx-swap="outerHTML">{{ t.YES }}</button>
+      {% endif %}
+      <button class="btn" type="button"
+              hx-post="/board/rejections-review/{{ item.id }}/dismiss"
+              hx-target="#suggestion-{{ item.id }}"
+              hx-swap="outerHTML">{{ t.NO }}</button>
+      {{ sheet_trigger("reattribute-" ~ item.id, t.DIFFERENT_JOB, "ghost") }}
+    </div>
+    {% call sheet("reattribute-" ~ item.id, t.DIFFERENT_TITLE) %}
+    {% if reattribute_targets %}
+    <form hx-post="/board/rejections-review/{{ item.id }}/reattribute"
+          hx-target="#suggestion-{{ item.id }}"
+          hx-swap="outerHTML">
+      <label class="email-pick">
+        <span class="small">{{ t.JOB_LABEL }}</span>
+        <select name="job_id" required>
+          <option value="" disabled selected>{{ t.CHOOSE }}</option>
+          {%- for j in reattribute_targets %}
+          <option value="{{ j.id }}">{{ j.label }}</option>
+          {%- endfor %}
+        </select>
+      </label>
+      <div class="sheet-actions"><button class="btn primary" type="submit">{{ t.RECORD }}</button></div>
+    </form>
+    {% else %}
+    <p>{{ t.NO_JOBS }}</p>
+    {% endif %}
+    {% endcall %}
+  </li>
+  {%- endfor %}
+</ul>
+{% endif %}
+{% endblock %}

@@ -14,8 +14,10 @@ from urllib.parse import quote, urlencode
 
 JOB_PAGE = "job"
 DECIDE = "decide"
+LEARNED = "learned"
 
 DECIDE_PATH = "/decide/"
+LEARNED_PATH = "/learned/"
 MAX_N = 1000
 MAX_SKIPS = 200
 _N_RE = re.compile(r"[0-9]{1,4}")
@@ -35,6 +37,24 @@ def job_page_url(fingerprint: str) -> str:
 def wants_decide(next_name: str | None) -> bool:
     """True only for the exact name ``"decide"`` (#1402)."""
     return next_name == DECIDE
+
+
+def wants_learned(next_name: str | None) -> bool:
+    """True only for the exact name ``"learned"`` (Undo on the Learned page, #1405)."""
+    return next_name == LEARNED
+
+
+def learned_url(*, done: str | None = None, error: str | None = None) -> str:
+    """The Learned page: the fixed path ``/learned/`` plus ``done`` or ``action_error`` when set.
+
+    The values go through ``urlencode``, so none can change the path or reach another host.
+    """
+    params: list[tuple[str, str]] = []
+    if done:
+        params.append(("done", done))
+    if error:
+        params.append(("action_error", error))
+    return f"{LEARNED_PATH}?{urlencode(params)}" if params else LEARNED_PATH
 
 
 def parse_n(raw: str | None) -> int | None:
