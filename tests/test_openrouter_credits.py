@@ -11,8 +11,10 @@ avoid cross-test bleed.
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
+import logging
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -417,3 +419,35 @@ def test_lookup_never_puts_the_key_in_the_log(monkeypatch):
     with patch("findajob.openrouter_credits.urllib.request.urlopen", side_effect=URLError("down")):
         assert credit_lookup().status == "unknown"
     assert secret not in " ".join(logged)
+
+
+_MARK = "sk-or-v1-TEST"
+
+
+@pytest.mark.parametrize("key", [_MARK + "\nX", _MARK + "\u201c", _MARK + " X"])
+def test_unsendable_key_is_unknown_without_http_or_leak(monkeypatch, caplog, key):
+    monkeypatch.setenv("OPENROUTER_API_KEY", key)
+    with caplog.at_level(logging.DEBUG), patch("findajob.openrouter_credits.urllib.request.urlopen") as urlopen:
+        assert credit_lookup() == CreditLookup(status="unknown", info=None)
+        reset_cache_for_tests()
+        assert credit_remaining() is None
+    urlopen.assert_not_called()
+    assert _MARK not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        http.client.RemoteDisconnected("closed"),
+        http.client.InvalidURL("bad"),
+        ValueError(f"Bearer {_MARK}"),
+        UnicodeEncodeError("latin-1", "\u201c", 0, 1, f"Bearer {_MARK}"),
+    ],
+)
+def test_transport_exception_is_unknown_without_leak(monkeypatch, caplog, error):
+    monkeypatch.setenv("OPENROUTER_API_KEY", _MARK)
+    with caplog.at_level(logging.DEBUG), patch("findajob.openrouter_credits.urllib.request.urlopen", side_effect=error):
+        assert credit_lookup() == CreditLookup(status="unknown", info=None)
+        reset_cache_for_tests()
+        assert credit_remaining() is None
+    assert _MARK not in caplog.text

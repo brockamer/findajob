@@ -62,7 +62,7 @@ class WeekRow:
     scoring_usd: float
 
 
-def _week_anchors_utc(tz: str, weeks: int) -> list[tuple[str, str, str]]:
+def _week_anchors_utc(tz: str, weeks: int, now: datetime | None = None) -> list[tuple[str, str, str]]:
     """Return [(week_start_local_iso, start_utc, end_utc), ...] oldest-first.
 
     Boundaries are Sunday 00:00 in the given IANA tz, converted to UTC for
@@ -71,9 +71,12 @@ def _week_anchors_utc(tz: str, weeks: int) -> list[tuple[str, str, str]]:
     against the local datetime it represents, so a week straddling a DST
     transition gets the correct UTC bounds for that week's local
     interpretation.
+
+    ``now`` is a test seam: a tz-aware datetime used in place of the clock
+    (converted to ``tz``).
     """
     tz_info = ZoneInfo(tz)
-    now_local = datetime.now(tz_info)
+    now_local = now.astimezone(tz_info) if now is not None else datetime.now(tz_info)
     # Python weekday(): Mon=0..Sun=6. We want Sunday-anchored weeks,
     # so days since the most recent Sunday = (weekday + 1) % 7.
     days_since_sunday = (now_local.weekday() + 1) % 7
@@ -91,7 +94,13 @@ def _week_anchors_utc(tz: str, weeks: int) -> list[tuple[str, str, str]]:
     return anchors
 
 
-def weekly_spend(conn: sqlite3.Connection, weeks: int = 4, tz: str = "UTC") -> list[WeekRow]:
+def weekly_spend(
+    conn: sqlite3.Connection,
+    weeks: int = 4,
+    tz: str = "UTC",
+    *,
+    now: datetime | None = None,
+) -> list[WeekRow]:
     """Weekly spend per week (prep + scoring breakdown), oldest-first.
 
     Always returns exactly ``weeks`` rows, oldest first, with zero-filled
@@ -106,10 +115,12 @@ def weekly_spend(conn: sqlite3.Connection, weeks: int = 4, tz: str = "UTC") -> l
     surface both — a widget that only counts prep reads $0.00 during
     low-prep stretches even when scoring spent tens of dollars. Excludes
     NULL ``cost_usd`` rows.
+
+    ``now`` is a test seam: a tz-aware datetime used in place of the clock.
     """
     if weeks < 1:
         raise ValueError("weeks must be >= 1")
-    anchors = _week_anchors_utc(tz, weeks)
+    anchors = _week_anchors_utc(tz, weeks, now)
     placeholders = ", ".join(["(?, ?, ?, ?)"] * weeks)
     params: list[object] = []
     for idx, (week_start, start_utc, end_utc) in enumerate(anchors):

@@ -129,9 +129,16 @@ def _classify(remaining: float) -> CreditState:
 
 
 def _fetch() -> CreditLookup:
-    """One live call to OpenRouter. Returns ``unknown`` on every failure path. Never logs the key."""
+    """One live call to OpenRouter. Never raises or logs the key: ``unknown`` on every failure path.
+
+    A key that cannot be sent (see :func:`_is_sendable_key`) makes no call at all.
+    """
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
+        return _UNKNOWN
+    if not _is_sendable_key(api_key):
+        # Refuse, never send: a newline or smart quote in the key makes
+        # http.client raise with the whole key in the message.
         return _UNKNOWN
     req = urllib.request.Request(  # noqa: S310 — fixed https URL
         _OPENROUTER_AUTH_KEY_URL,
@@ -140,7 +147,16 @@ def _fetch() -> CreditLookup:
     try:
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:  # noqa: S310
             payload = resp.read()
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+    # No str(exc) anywhere: ValueError / HTTPException messages can embed the
+    # Authorization header. (UnicodeEncodeError is a ValueError.)
+    except (
+        urllib.error.HTTPError,
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        http.client.HTTPException,
+        ValueError,
+    ):
         return _UNKNOWN
     try:
         body = json.loads(payload)

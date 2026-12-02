@@ -206,7 +206,7 @@ def _job_rows(db: sqlite3.Connection, groups: Mapping[str, str]) -> tuple[tuple[
         if job is None:
             continue  # the job is gone; its cost stays in the totals
         title = display_title(job[2], bool(job[4]))
-        company = job[3] or ""
+        company = (job[3] or "").strip()
         per_group: dict[str, float] = {}
         for op in breakdowns.get(cost.job_id, []):
             group = group_of(groups, op.operation)
@@ -216,7 +216,7 @@ def _job_rows(db: sqlite3.Connection, groups: Mapping[str, str]) -> tuple[tuple[
             JobRow(
                 title=title,
                 company=company,
-                name=f"{title} at {company}",
+                name=f"{title} at {company}" if company else title,
                 url=job_page_url(job[1]),
                 cost=format_cost(cost.total_usd),
                 groups=lines,
@@ -235,7 +235,7 @@ def build(
     groups: Mapping[str, str],
 ) -> Spending:
     """Everything /spending/ shows. ``now`` is tz-aware; ``ceiling`` is the monthly budget or ``None``."""
-    week = cost_rollups.weekly_spend(db, weeks=1, tz=tz)[-1]
+    week = cost_rollups.weekly_spend(db, weeks=1, tz=tz, now=now)[-1]
     so_far = cost_rollups.spend_this_month(db, tz, now=now)
     likely = cost_rollups.likely_this_month(db, tz, now=now)
     state = budget_state(so_far, ceiling)

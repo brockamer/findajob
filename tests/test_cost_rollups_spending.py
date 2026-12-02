@@ -16,6 +16,7 @@ from findajob.cost_rollups import (
     recent_job_costs,
     spend_this_month,
     typical_job_cost,
+    weekly_spend,
 )
 
 _FMT = "%Y-%m-%d %H:%M:%S"
@@ -293,3 +294,14 @@ def test_typical_job_cost_leaves_out_jobs_with_only_zero_dollar_runs(conn: sqlit
     assert typical_job_cost(conn, since_utc=since) is None
     _add(conn, UTC_NOW, 2.0, job_id="paid", operation="briefing")
     assert typical_job_cost(conn, since_utc=since) == pytest.approx(2.0)
+
+
+def test_weekly_spend_now_anchors_the_week_in_the_local_zone(conn: sqlite3.Connection) -> None:
+    tz = ZoneInfo("America/Los_Angeles")
+    now = datetime(2026, 3, 15, 1, 0, tzinfo=tz)  # Sunday 01:00 PDT, the day DST began
+    _add(conn, datetime(2026, 3, 15, 0, 30, tzinfo=tz), 2.0)  # Sunday 00:30: this week
+    _add(conn, datetime(2026, 3, 14, 23, 30, tzinfo=tz), 5.0)  # Saturday 23:30: last week
+    this_week = weekly_spend(conn, weeks=2, tz="America/Los_Angeles", now=now)
+    assert [w.week_start for w in this_week] == ["2026-03-08", "2026-03-15"]
+    assert this_week[-1].prep_usd == pytest.approx(2.0)
+    assert this_week[0].prep_usd == pytest.approx(5.0)

@@ -21,19 +21,6 @@ _FMT = "%Y-%m-%d %H:%M:%S"
 UNKNOWN = CreditLookup(status="unknown", info=None)
 
 
-class _FrozenDatetime(datetime):
-    """``datetime`` whose ``now()`` is NOW: ``weekly_spend`` reads the clock itself and takes no ``now=``."""
-
-    @classmethod
-    def now(cls, tz=None):  # type: ignore[override]
-        return NOW if tz is None else NOW.astimezone(tz)
-
-
-@pytest.fixture(autouse=True)
-def _frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("findajob.cost_rollups.datetime", _FrozenDatetime)
-
-
 def _roles(tmp_path: Path) -> Path:
     """A config dir with a few role files carrying frontmatter groups."""
     roles = tmp_path / "config" / "roles"
@@ -376,3 +363,11 @@ def test_no_raw_float_reaches_the_page_words(base: Path, tmp_path: Path):
 def test_utc_is_the_clock_for_now():
     # NOW must be tz-aware: the helpers read its zone, so a naive value would be a test bug.
     assert NOW.tzinfo is not None and NOW.astimezone(UTC).hour == 12
+
+
+def test_job_without_a_company_is_just_the_title(base: Path, tmp_path: Path):
+    for fp, company in (("fp-blank", " "), ("fp-empty", "")):
+        jid = seed_job(base, fingerprint=fp, title="Operations Coordinator", company=company)
+        _cost(base, jid, "resume_tailor", 0.05)
+    names = {row.name for row in _build(base, _roles(tmp_path)).jobs}
+    assert names == {"Operations Coordinator"}
