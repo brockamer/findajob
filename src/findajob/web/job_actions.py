@@ -332,7 +332,9 @@ def _applied_group_buttons(stage: str) -> list[Button]:
     backup = Button("I withdrew — keep as a backup", "withdrew-backup")
     if stage == "offer":
         return [interview, passed, withdrew, backup]
-    if stage == "interview":  # no "Interview scheduled": a second click re-runs the paid interview prep
+    # No "Interview scheduled" at interview: a second click re-runs the paid interview prep.
+    # The redo is its own button with a confirm sheet, in the prep pack (_pack.html).
+    if stage == "interview":
         return [offer, passed, withdrew, backup, Button("Undo interview", "undo-interview")]
     if stage == "response_received":  # the handlers refuse "They passed" and "keep as a backup" here
         return [interview, offer, withdrew]

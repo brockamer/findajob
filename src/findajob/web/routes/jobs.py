@@ -121,8 +121,11 @@ def _prep_pack(
             except OSError:
                 study = None
         cards = job_documents.latest_flashcards(files, folder) or []
+    writing_notes = find_active_for_subject(db, row["id"], "interview_prep") is not None
     return {
-        "writing_notes": find_active_for_subject(db, row["id"], "interview_prep") is not None,
+        "writing_notes": writing_notes,
+        # Redo only at the Interviewing stage, and never while a run is writing the notes.
+        "can_redo": row["stage"] == "interview" and not writing_notes,
         "study": study,
         "cards": [c for c in cards if isinstance(c, dict)],
         "error": notice,

@@ -214,6 +214,35 @@ def test_interview_while_notes_are_being_written_has_no_notice(
     assert popen_calls == []
 
 
+def test_redo_at_interview_launches_the_notes_again_and_comes_back_to_the_page(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, stage="interview")
+    launched: list[str] = []
+
+    def fake_launch(_db: sqlite3.Connection, job: sqlite3.Row) -> int:
+        launched.append(job["fingerprint"])
+        return 7
+
+    monkeypatch.setattr(actions, "_launch_interview_prep_subprocess", fake_launch)
+    r = _post(client, "interview")
+    assert (r.status_code, r.headers["location"]) == (303, BACK)
+    assert launched == ["fp"]
+    assert _stage(base) == "interview"
+
+
+def test_redo_at_interview_stops_at_the_spend_ceiling(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, stage="interview")
+    launched: list[str] = []
+    monkeypatch.setattr(actions, "_launch_interview_prep_subprocess", lambda _db, job: launched.append("x"))
+    _spend_refuses(monkeypatch)
+    r = _post(client, "interview")
+    assert r.headers["location"] == "/jobs/fp/?action_error=spend_ceiling#actions"
+    assert launched == [] and _stage(base) == "interview"
+
+
 # ── the plain transitions ──────────────────────────────────────────────────────
 
 
