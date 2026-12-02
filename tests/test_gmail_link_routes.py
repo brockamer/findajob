@@ -608,3 +608,28 @@ def test_post_with_null_origin_and_no_fetch_metadata_is_refused(env: Env) -> Non
     r = _post(env.client(), token, headers={"Origin": "null"})
     assert r.status_code == 403
     assert env.row(token) == before
+
+
+def test_non_ascii_address_rejected_without_claiming_an_attempt(env: Env) -> None:
+    token = env.new_token()
+    r = _post(env.client(), token, address="ow\u00e9ner@example.com")
+    assert r.status_code == 400
+    assert "Enter a valid email address." in r.text
+    assert env.calls == []
+    assert env.row(token)["attempts"] == 0
+
+
+def test_non_ascii_password_rejected_without_claiming_an_attempt(env: Env) -> None:
+    token = env.new_token()
+    r = _post(env.client(), token, pw="abcdabcdabcdabc\u00e9")
+    assert r.status_code == 400
+    assert "The app password is 16 letters." in r.text.replace("&#39;", "'")
+    assert env.calls == []
+    assert env.row(token)["attempts"] == 0
+
+
+def test_address_with_apostrophe_is_accepted(env: Env) -> None:
+    token = env.new_token()
+    r = _post(env.client(), token, address="o'brien@example.com")
+    assert r.status_code == 200
+    assert env.calls == [("o'brien@example.com", PASSWORD, SENDERS)]

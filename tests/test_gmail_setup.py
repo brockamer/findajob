@@ -74,14 +74,17 @@ def test_validate_credentials(address, password, allow_blank, owner, expected):
         "owner\t@example.com",
         "owner@example.com\n",
         'ow"ner@example.com',
-        "ow'ner@example.com",
         "ow\\ner@example.com",
+        "ow\u00e9ner@example.com",
+        "owner@exampl\u00e9.com",
+        "owner@example.com\u200b",
+        "\u0430wner@example.com",
         "owner@exam\x00ple.com",
         "owner@exam\x1fple.com",
         "owner@exam\x7fple.com",
     ],
 )
-def test_validate_address_rejects_space_quote_backslash_control(address):
+def test_validate_address_rejects_space_quote_backslash_control_and_non_ascii(address):
     assert gmail_setup.validate_address(address) is not None
     assert (
         gmail_setup.validate_credentials(address, _PW16, allow_blank_password=False) == "Enter a valid email address."
@@ -91,6 +94,24 @@ def test_validate_address_rejects_space_quote_backslash_control(address):
 def test_validate_address_accepts_ordinary_addresses():
     assert gmail_setup.validate_address("owner@example.com") is None
     assert gmail_setup.validate_address("first.last+tag@example.com") is None
+
+
+def test_validate_address_allows_an_apostrophe():
+    # Google Workspace allows it in a username. IMAP quoted strings escape only " and \\.
+    assert gmail_setup.validate_address("o'brien@example.com") is None
+    assert gmail_setup.validate_credentials("o'brien@example.com", _PW16, allow_blank_password=False) is None
+
+
+@pytest.mark.parametrize("owner", [False, True])
+@pytest.mark.parametrize("password", ["abcdabcdabcdabc\u00e9", "abcdabcdabcdab\u00e9\u00e9", "\u0430bcdabcdabcdabcd"])
+def test_validate_credentials_refuses_a_non_ascii_password(password, owner):
+    # str.isalnum() accepts these letters; the check must not.
+    assert len(gmail_setup.normalize_password(password)) == 16
+    assert password.replace(" ", "").isalnum()
+    want = _OWNER_PW_MSG if owner else _OPERATOR_PW_MSG
+    assert (
+        gmail_setup.validate_credentials("owner@example.com", password, allow_blank_password=False, owner=owner) == want
+    )
 
 
 _SENDER_ERR = "Each sender must be a valid email address. Max 20."
@@ -112,11 +133,21 @@ def test_parse_senders():
 
 @pytest.mark.parametrize(
     "bad",
-    ['se"nder@example.com', "se nder@example.com", "se\\nder@example.com", "se'nder@example.com", "a" * 250 + "@x.com"],
+    [
+        'se"nder@example.com',
+        "se nder@example.com",
+        "se\\nder@example.com",
+        "s\u00e9nder@example.com",
+        "a" * 250 + "@x.com",
+    ],
 )
 def test_parse_senders_applies_the_address_rule(bad):
     assert gmail_setup.parse_senders(bad) == ([], _SENDER_ERR)
     assert gmail_setup.parse_senders(f"ok@example.com\n{bad}") == ([], _SENDER_ERR)
+
+
+def test_parse_senders_allows_an_apostrophe():
+    assert gmail_setup.parse_senders("o'brien@example.com") == (["o'brien@example.com"], None)
 
 
 def test_creds_changed():

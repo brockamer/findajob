@@ -24,7 +24,7 @@ _PASSWORD_ERROR_OWNER = (
 )
 _PASSWORD_BLANK = "Enter the app password."
 _MAX_SENDERS = 20
-_BAD_ADDRESS_CHARS = frozenset("\"'\\")
+_BAD_ADDRESS_CHARS = frozenset('"\\')
 
 
 def now_iso() -> str:
@@ -39,11 +39,13 @@ def normalize_password(raw: str) -> str:
 def validate_address(address: str) -> str | None:
     """Return an error message, or ``None`` when the address is acceptable.
 
-    Beyond ``@`` and the length cap, a space, quote, backslash or control
-    character is refused: the address is later sent to IMAP inside a quoted
-    string, and none of those belong in a mailbox address.
+    Beyond ``@`` and the length cap, a non-ASCII character, a space, a double
+    quote, a backslash or a control character is refused: the address is later
+    sent to IMAP inside a quoted string, and none of those belong in a mailbox
+    address. An apostrophe is allowed (Google Workspace accepts it in a
+    username); an IMAP quoted string escapes only ``"`` and ``\\``.
     """
-    if "@" not in address or len(address) > 254:
+    if "@" not in address or len(address) > 254 or not address.isascii():
         return _ADDRESS_ERROR
     for ch in address:
         if ch.isspace() or ch in _BAD_ADDRESS_CHARS or unicodedata.category(ch) == "Cc":
@@ -73,7 +75,7 @@ def validate_credentials(
         return None
     if not pw:
         return _PASSWORD_BLANK
-    if len(pw) != 16 or not pw.isalnum():
+    if len(pw) != 16 or not (pw.isascii() and pw.isalnum()):
         return _PASSWORD_ERROR_OWNER if owner else _PASSWORD_ERROR_OPERATOR
     return None
 
