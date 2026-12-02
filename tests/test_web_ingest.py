@@ -219,8 +219,8 @@ def test_duplicate_applied_returns_already_applied_partial(client: TestClient) -
     assert _job_count(client) == 1
 
 
-def test_duplicate_with_no_match_kind_omits_matched_by(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A duplicate whose row moved twice under ingest (#1424) has no match kind: no "matched by None"."""
+def test_duplicate_reads_plain(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A duplicate whose row moved twice under ingest (#1424) gets a plain message, no internals."""
     _insert_existing_job(client._db_path, stage="applied")  # type: ignore[attr-defined]
     monkeypatch.setattr("findajob.ingest._route_duplicate", lambda *a, **k: None)
     data = dict(_VALID_FORM)
@@ -228,8 +228,10 @@ def test_duplicate_with_no_match_kind_omits_matched_by(client: TestClient, monke
     resp = client.post("/ingest/manual", data=data)
     assert resp.status_code == 200
     assert 'data-outcome="duplicate"' in resp.text
-    assert "Already in DB" in resp.text
+    assert "This job is already saved:" in resp.text
+    assert "Nothing new was added." in resp.text
     assert "matched by" not in resp.text
+    assert "Already in DB" not in resp.text
     assert "None" not in resp.text
     assert _job_count(client) == 1
 

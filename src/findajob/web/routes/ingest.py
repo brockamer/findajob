@@ -119,11 +119,10 @@ def submit_manual(
         )
 
     if result.status == "duplicate":
-        matched = f" (matched by {result.existing_match})" if result.existing_match else ""
         return _render_result(
             request,
             outcome="duplicate",
-            message=f"Already in DB: {result.company} / {result.title}{matched}. No new row created.",
+            message=f"This job is already saved: {result.company} / {result.title}. Nothing new was added.",
             result=result,
         )
 
