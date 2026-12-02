@@ -85,7 +85,7 @@ That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEN
 
 ### 4. How to revoke access
 
-- **At Google (instant, total revocation):** [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) — revoke the app password labeled `findajob-<your-handle>`.
+- **At Google (instant, total revocation):** [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) — revoke the app password you created for findajob.
 - **In findajob (instant, removes this copy only):** the person who runs findajob can click *Disconnect Gmail integration* on `/config/gmail/`. Wipes both config files. Rejection records and jobs already kept stay. Google-side app password remains valid until separately revoked there.
 - **Recommendation:** revoke at Google for any "I want this to stop now" scenario.
 

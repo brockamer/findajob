@@ -311,6 +311,11 @@ def test_owner_page_shows_senders_and_cannot_disconnect_line(env: Env) -> None:
     assert "The person who sent you this link chose these senders. findajob reads job-alert emails from them:" in text
     for sender in SENDERS:
         assert f"<li>{sender}</li>" in text
+    assert "They can change this list later." in text
+    last_sender = text.index(f"<li>{SENDERS[-1]}</li>")
+    assert (
+        last_sender < text.index("They can change this list later.") < text.index("findajob also looks for rejection")
+    )
     assert "findajob also looks for rejection emails from any sender, as described below." in text
     assert "You can't disconnect from this page." in text.replace("&#39;", "'")
     assert "Removing it at Google works at once and needs nobody's help." in text.replace("&#39;", "'")
