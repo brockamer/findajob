@@ -69,7 +69,7 @@ The mockup's names, counts and reason examples are fictional and are not copied.
 
 - **Strings:** all approved as written, with two edits: string 3 now starts "findajob's questions…", and string 54a is new for a key with no limit.
 - **Open questions 1–14:** every recommendation approved as written.
-- **Drift:** fix the `AGENTS.md` notify-stats claim in this PR (Task 11). The rejection-review confirm bypass goes on #1406's list. `per_job_cost` gets a caller in this PR (Task 1 note).
+- **Drift:** fix the `AGENTS.md` notify-stats claim in this PR (Task 11). The rejection-review confirm bypass goes on #1406's list. `per_job_cost` has no caller that avoids one query per job, so Task 1 **deletes it** as dead code with its two tests (foreman follow-up ruling, option A; this replaces "gets its caller").
 - **Credit (string 54a):** `_fetch` already tells a no-limit key apart from a failure: the body is valid and `limit_remaining` is null. Task 2 adds `credit_lookup() -> CreditLookup(status: "ok" | "no_limit" | "unknown", info)`, which shares the existing cache. `credit_remaining()` keeps its contract (`None` for both no-limit and unknown) by wrapping it.
 
 ## Global constraints (every task)
@@ -356,6 +356,7 @@ Each task runs test first, then code, then the focused run, then the commit.
   - **`job_breakdowns(conn, ids)`:** one dict keyed by job id, each value an `OpRow` list (operation, total, number of calls); empty ids give `{}`. Use `set_trace_callback` to assert exactly one statement for 10 ids.
   - **`typical_job_cost(since_utc=)`:** the median of qualifying job totals; `None` with none.
 - [ ] **Implement.** Pure SQL plus Python, with no env read, as the module docstring requires. Share a private `_last_7_days_total(conn, now)`.
+- [ ] **Delete `per_job_cost`** (`cost_rollups.py:38-53`) and its two tests (`tests/test_cost_rollups.py:49-67`). `per_job_breakdown` stays: `routes/materials.py:577` calls it. Task 11 drops the name from `file-map.md:46` and `models-and-paths.md:162`.
 
 **Verification:** `uv run pytest tests/test_cost_rollups_spending.py tests/test_cost_rollups.py -q -rf`
 
