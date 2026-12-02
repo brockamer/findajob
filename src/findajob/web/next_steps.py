@@ -1,7 +1,9 @@
 """What needs the user: the Next steps rules (#1404, D2 and D5 to D8).
 
 Plain Python over a connection. Each rule reads the same condition the All jobs chip of that name
-reads (``all_jobs.view_where``), so a card count and the chip it belongs to cannot disagree. A rule
+reads (``all_jobs.view_where``), so a card count and the chip it belongs to cannot disagree. A job
+with no company and no title gets no card of its own but is counted in every summary, so a summary's
+number is its chip's (no reply counts the aged part of the Applied chip). A rule
 returns frozen :class:`Step` values: the words the page shows and the buttons. No route is imported
 here, and every button is a link (D4): the page that already does the job answers it.
 
@@ -92,10 +94,10 @@ RESEARCHING_REST = "This page updates when it's done."
 OPEN = "Open"
 SEE_THEM = "See them"
 
-SUMMARY_INTERVIEWING = "Interviewing at {n} companies"
+SUMMARY_INTERVIEWING = "Interviewing for {n} jobs"
 SUMMARY_DRAFTS = "Drafts ready for {n} jobs"
 SUMMARY_RESEARCH_DONE = "Research done for {n} jobs"
-SUMMARY_NO_REPLY = "No reply from {n} companies in two weeks"
+SUMMARY_NO_REPLY = "No reply on {n} jobs in two weeks"
 SUMMARY_RESEARCHING = "Researching {n} jobs"
 
 # Findajob's questions and the Also group (plan rows 20 to 36 and the 2026-12-01 rulings).
@@ -227,6 +229,11 @@ class _Job:
     phase_b: bool  # a ``prep_phase_b`` task is running for the job
     notes_running: bool  # an ``interview_prep`` task is running for the job
 
+    @property
+    def blank(self) -> bool:
+        """A posting with neither a company nor a title: it has nothing to show on a card."""
+        return not (self.company or self.title)
+
 
 # One EXISTS per flag, in the SELECT, so a list costs one statement however many jobs it holds.
 _PHASE_B_SQL = (
@@ -248,7 +255,7 @@ _NEWEST_FIRST = f"{_STAGE_AT} DESC, jobs.id DESC"
 def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: str = "") -> list[_Job]:
     sql, params = where
     rows = db.execute(f"SELECT {_COLUMNS} FROM jobs WHERE ({sql}){extra} ORDER BY {order_by}", params).fetchall()
-    jobs = [
+    return [
         _Job(
             id=str(r[0]),
             fingerprint=str(r[1]),
@@ -263,8 +270,6 @@ def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: s
         )
         for r in rows
     ]
-    # A posting with neither a company nor a title has nothing to show on a card, so it gets none.
-    return [j for j in jobs if j.company or j.title]
 
 
 # ── Building blocks ───────────────────────────────────────────────────────────
@@ -294,10 +299,14 @@ def _open_job(job: _Job, label: str = OPEN, kind: str = "primary") -> Action:
 def _kind_cards(
     jobs: Sequence[_Job], per_job: Callable[[_Job], Step], summary: Callable[[int], Step]
 ) -> tuple[Step, ...]:
-    """One card per job, or one summary card for the kind when it holds more than ``PER_KIND_MAX``."""
+    """One card per job, or one summary card for the kind when it holds more than ``PER_KIND_MAX``.
+
+    The choice and the summary's number count every row, so the number is the chip's. A job with
+    nothing to show (``_Job.blank``) is counted but gets no per-job card.
+    """
     if len(jobs) > PER_KIND_MAX:
         return (summary(len(jobs)),)
-    return tuple(per_job(j) for j in jobs)
+    return tuple(per_job(j) for j in jobs if not j.blank)
 
 
 def _summary(kind: str, title: str, view_id: str, button_kind: str = "primary") -> Step:
@@ -338,7 +347,8 @@ def ready_steps(db: sqlite3.Connection, kept: frozenset[str]) -> ReadySteps:
 
     A job in the chip whose prep is still running (a ``--phase=all`` run in its Phase B) is in
     neither: it is a "Writing drafts for" card in ``writing``, which :func:`researching_steps` shows.
-    So research done, drafts and ``writing`` add up to the chip's count. The Ready query runs once.
+    So research done, drafts and ``writing`` add up to the chip's count, except that a job with nothing
+    to show has no card while a kind is at most ``PER_KIND_MAX``. The Ready query runs once.
     """
     ready = _jobs(db, all_jobs.view_where("ready", kept), _WAITING_LONGEST)
     idle = [j for j in ready if not j.running]
@@ -367,7 +377,7 @@ def ready_steps(db: sqlite3.Connection, kept: frozenset[str]) -> ReadySteps:
             ),
             lambda n: _summary(DRAFTS, SUMMARY_DRAFTS.format(n=n), "ready"),
         ),
-        writing=tuple(_researching_card(j, writing=True) for j in ready if j.running),
+        writing=tuple(_researching_card(j, writing=True) for j in ready if j.running and not j.blank),
     )
 
 
@@ -474,6 +484,7 @@ def no_reply_steps(
             _open_job(job),
         )
         for days, job in aged
+        if not job.blank
     )
 
 

@@ -1,4 +1,4 @@
-"""The Next steps page's plain copy, pinned in every step and state (#1404, Task 6).
+"""The Next steps page's plain copy, pinned in every step and state (#1404).
 
 One rendered page per variant, through the real route: each is a 200, passes ``assert_plain``, and
 its visible text shows the variant's own approved sentences and none of another kind's. The words are
@@ -49,10 +49,10 @@ OPEN_ENDED = "Operations Coordinator."
 # lists the kinds it has; every other marker must be absent, so a state never shows another's card.
 MARKERS: dict[str, tuple[str, ...]] = {
     "decide": ("Decide on", "Start deciding", "findajob wasn't sure about"),
-    "interviewing": ("Interviewing at", "Open prep pack", "writing your interview notes"),
+    "interviewing": ("Interviewing at", "Interviewing for", "Open prep pack", "writing your interview notes"),
     "drafts": ("Drafts ready for", "Review and send"),
     "research_done": ("Research done", "Read briefing"),
-    "no_reply": ("No reply from", "Follow up, or record that they passed."),
+    "no_reply": ("No reply from", "No reply on", "Follow up, or record that they passed."),
     "rejection": ("Help findajob learn", "looks like a no", "looks like rejections"),
     "researching": ("This page updates when it's done.", "Writing drafts for"),
     "rule": ("findajob suggests", "Nothing is hidden until you say yes."),
@@ -356,7 +356,7 @@ VARIANTS: tuple[Variant, ...] = (
         _interviewing("pack"),
         _kinds("interviewing"),
         ("Interviewing at Northgate Parts", "Operations Coordinator. Your prep pack is ready.", "Open prep pack"),
-        ("writing your interview notes", "This page updates", "Interviewing at 1 companies"),
+        ("writing your interview notes", "This page updates", "Interviewing for 1 jobs", "companies"),
     ),
     Variant(
         "interviewing-notes-being-written",
@@ -422,8 +422,8 @@ VARIANTS: tuple[Variant, ...] = (
         "summary-interviewing",
         _summary("iv", "interview"),
         _kinds("interviewing"),
-        ("Interviewing at 4 companies", "See them"),
-        ("Interviewing at Lakeside Supply", "Open prep pack", "Your prep pack is ready."),
+        ("Interviewing for 4 jobs", "See them"),
+        ("Interviewing at Lakeside Supply", "Open prep pack", "Your prep pack is ready.", "companies"),
     ),
     Variant(
         "summary-drafts",
@@ -443,8 +443,8 @@ VARIANTS: tuple[Variant, ...] = (
         "summary-no-reply",
         _summary("ap", "applied", applied_at="2026-03-15 12:00:00"),
         _kinds("no_reply"),
-        ("No reply from 4 companies in two weeks", "See them"),
-        ("No reply from Lakeside Supply", "in 15 days", "weeks ago", "Follow up, or record"),
+        ("No reply on 4 jobs in two weeks", "See them"),
+        ("No reply from Lakeside Supply", "in 15 days", "weeks ago", "Follow up, or record", "companies"),
     ),
     Variant(
         "summary-researching",

@@ -1,4 +1,4 @@
-"""The Next steps page, ``GET /next/`` and ``GET /next/steps`` (#1404, Task 4).
+"""The Next steps page, ``GET /next/`` and ``GET /next/steps`` (#1404).
 
 Every job here is fictional. The rules are tested in ``tests/test_next_steps.py``; these tests
 pin what reaches the user: the page, the count strip, the buttons, the empty states, the setup

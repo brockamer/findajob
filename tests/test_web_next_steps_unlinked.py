@@ -1,4 +1,4 @@
-"""Next steps is linked from one page only: decide's "← Done for now" (#1404, Task 5).
+"""Next steps is linked from one page only: decide's "← Done for now" (#1404).
 
 Every job here is fictional. ``/next/`` stays out of the nav, the landing page and every old page
 until #1406. The one link to it goes from the decide deck, one new page to another.

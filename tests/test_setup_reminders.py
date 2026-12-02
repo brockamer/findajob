@@ -1,4 +1,4 @@
-"""The setup reminders (#1404, D10): the board's banners and the Next steps page share these rules."""
+"""The setup reminders (#1404): the board's banners and the Next steps page share these rules."""
 
 from __future__ import annotations
 

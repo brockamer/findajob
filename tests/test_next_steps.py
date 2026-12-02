@@ -1,4 +1,4 @@
-"""The Next steps rules (#1404, Tasks 2 and 3): the job steps, findajob's questions, setup, the strip and the page.
+"""The Next steps rules (#1404): the job steps, findajob's questions, setup, the strip and the page.
 
 Every job here is fictional. The rules are plain functions over a connection, so these tests seed
 rows with ``tests/job_page_seed`` and read the cards back, and pin each count to the All jobs chip it
@@ -367,7 +367,7 @@ def test_interviewing_is_newest_first_and_summarises_over_three(base: Path, db: 
 
     _interview_job(base, "i3", None)
     (summary,) = next_steps.interviewing_steps(db, _kept(db), base / "companies")
-    assert summary.title == "Interviewing at 4 companies"
+    assert summary.title == "Interviewing for 4 jobs"
     assert summary.actions == (next_steps.Action("See them", all_jobs.view_url("interviewing"), "primary"),)
     assert "Lakeside Supply" not in summary.title
 
@@ -442,7 +442,7 @@ def test_no_reply_most_days_first_and_summary_over_three(base: Path, db: sqlite3
 
     _applied(base, "x18", 18)
     (summary,) = next_steps.no_reply_steps(db, _kept(db), TODAY)
-    assert summary.title == "No reply from 4 companies in two weeks"
+    assert summary.title == "No reply on 4 jobs in two weeks"
     assert summary.actions == (next_steps.Action("See them", all_jobs.view_url("applied"), "primary"),)
     assert "Lakeside Supply" not in summary.title
 
@@ -532,7 +532,50 @@ def test_a_job_with_neither_company_nor_title_gets_no_card(base: Path, db: sqlit
     assert "bl" not in _keys(next_steps.ready_steps(db, kept).research_done)
 
 
-# ── Task 3: carry-over ────────────────────────────────────────────────────────
+def test_a_blank_row_still_counts_in_a_summary_so_it_equals_the_chip(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"p{n}", stage="prep_in_progress")
+    seed_job(base, fingerprint="pb", stage="prep_in_progress", title="", company="")
+    kept = _kept(db)
+
+    (summary,) = next_steps.researching_steps(db, kept, writing=())
+
+    assert summary.title == "Researching 5 jobs"
+    assert all_jobs.counts(db, kept=kept)["researching"] == 5
+    assert "Researching 4 jobs" not in summary.title
+
+
+def test_a_blank_row_still_counts_in_a_ready_summary(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(3):
+        seed_job(base, fingerprint=f"d{n}", stage="materials_drafted")
+    seed_job(base, fingerprint="db", stage="materials_drafted", title="", company="")
+
+    (summary,) = next_steps.ready_steps(db, _kept(db)).drafts
+
+    assert summary.title == "Drafts ready for 4 jobs"
+    assert "Drafts ready for 3 jobs" not in summary.title
+
+
+def test_a_blank_row_still_counts_in_an_interviewing_summary(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(3):
+        seed_job(base, fingerprint=f"i{n}", stage="interview")
+    seed_job(base, fingerprint="ib", stage="interview", title="", company="")
+    kept = _kept(db)
+
+    (summary,) = next_steps.interviewing_steps(db, kept, base / "companies")
+
+    assert summary.title == "Interviewing for 4 jobs"
+    assert all_jobs.counts(db, kept=kept)["interviewing"] == 4
+
+
+def test_a_blank_row_still_counts_in_a_no_reply_summary(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(3):
+        _applied(base, f"n{n}", 15)
+    _applied(base, "nb", 15, title="", company="")
+
+    (summary,) = next_steps.no_reply_steps(db, _kept(db), TODAY)
+
+    assert summary.title == "No reply on 4 jobs in two weeks"
 
 
 def test_researching_steps_needs_writing_so_no_caller_drops_the_writing_cards(
