@@ -10,6 +10,13 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- A job whose research stopped without finishing no longer stays at "Researching…"; within about an hour it returns to Briefing ready, or to your new matches when no briefing exists. (#1424)
+- **When the drafts cannot start because the job's research folder is missing, the job goes back to your new matches and the notice says so** (#1424). Before, the job stayed at "Researching…", and the notice named an internal code and a file path.
+- **A research run that ignores the first stop signal is now force-stopped** (#1424), so it cannot keep spending on a job findajob already reset.
+- **Keeping a weak match, undoing a rejection, or re-adding a rejected or waitlisted job by hand no longer overwrites a job that started research a moment earlier** (#1424).
+
 ## [0.41.0] — 2026-12-02
 
 ### Migration required
