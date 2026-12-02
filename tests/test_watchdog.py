@@ -1240,6 +1240,7 @@ def test_stop_prep_process_survives_a_group_that_exits_before_sigkill(db, monkey
     assert watchdog.stop_prep_process(db, 4242, job_id, task_id) is True
 
     assert len(signals) == 2  # SIGTERM, then the SIGKILL that found nothing
+    assert "watchdog_prep_killed" not in [e["event"] for e in _read_events(_patch_log)]
 
 
 def test_reap_prep_still_resets_the_job_when_sigkill_is_needed(db, monkeypatch):
@@ -1249,3 +1250,21 @@ def test_reap_prep_still_resets_the_job_when_sigkill_is_needed(db, monkeypatch):
     assert watchdog.reap_prep(db) == 1
 
     assert _stage(db, job_id) == "scored"
+
+
+def test_is_zombie_reads_the_real_process_table():
+    """Unpatched: this process is not a zombie, an exited child nobody has waited for is."""
+    import subprocess
+    import time
+
+    assert watchdog._is_zombie(os.getpid()) is False
+    assert watchdog._is_zombie(2**22 + 12345) is False  # no such process
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        deadline = time.monotonic() + 10
+        while not watchdog._is_zombie(child.pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert watchdog._is_zombie(child.pid) is True
+    finally:
+        child.wait()
+    assert watchdog._is_zombie(child.pid) is False  # reaped

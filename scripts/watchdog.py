@@ -186,10 +186,8 @@ def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str, ta
     if not _group_gone_within(pid, STOP_GRACE_SECONDS):
         try:
             os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass  # exited between the last poll and the kill
-        except PermissionError:
-            return True
+        except (ProcessLookupError, PermissionError):
+            return True  # exited between the last poll and the kill, or not ours to kill
         log_event("watchdog_prep_killed", job_id=job_id, pid=pid)
     return True
 

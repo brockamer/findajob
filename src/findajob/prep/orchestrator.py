@@ -319,7 +319,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     A handled failure (no usable JD, missing candidate files, failed validation)
     resets the job to ``scored``, sends one notice, and raises ``SystemExit(1)``,
     so the run's task is recorded ``failed`` and ``--phase=all`` does not run
-    Phase B to send a second "aborted_no_folder" notice (#1142, #1343).
+    Phase B to send a second missing-folder notice (#1142, #1343).
 
     Raises :class:`PrepNotApplied` (exit 3) when the row is not at
     ``prep_in_progress`` or when the guarded final write matched no row because

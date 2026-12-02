@@ -1101,7 +1101,7 @@ def test_full_run_skips_phase_b_when_phase_a_fails(
 ) -> None:
     """--phase=all: a Phase A failure (here, no usable JD) already reset the job
     and sent one failure notice and exited 1, so Phase B must not run and send a
-    second "aborted_no_folder" one (#1142, #1343)."""
+    second missing-folder one (#1142, #1343)."""
     import sqlite3 as _sqlite3
 
     import findajob.prep.orchestrator as orch
@@ -2294,13 +2294,14 @@ def _seed_missing_folder_job(db_path: str, stage: str, folder: str | None) -> No
 
 
 @pytest.mark.parametrize("entry_stage", ["prep_in_progress", "briefing_ready"])
-@pytest.mark.parametrize("folder", [None, "/nonexistent/companies/Acme_Gone"])
+@pytest.mark.parametrize("folder", [None, "gone"])
 def test_phase_b_missing_folder_resets_to_scored_with_one_notice(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, entry_stage, folder
 ) -> None:
     from findajob.prep.orchestrator import _run_prep_phase_b
 
     db_path = str(isolated_base / "data" / "pipeline.db")
+    folder = str(isolated_base / "companies" / "Acme_Gone") if folder else None
     _seed_missing_folder_job(db_path, entry_stage, folder)
     task_id = _launch_task_env(db_path, monkeypatch)
     ntfy_calls = _capture_ntfy_calls(monkeypatch)
