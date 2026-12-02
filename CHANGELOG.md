@@ -10,8 +10,17 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Migration required
+
+- **Migration 0021 adds the `gmail_credential_links` table** (#1077). It applies itself when the container starts (`init_db`), in one transaction; there is no operator step. The table holds a hash of each Gmail setup link and its status, never the link, an address or a password. Back up `data/pipeline.db` (or take a full backup from `/settings/backup/`) before upgrading, as for any migration. Optional new setting `FINDAJOB_GMAIL_LINK_ALLOW_HTTP` (see `docs/operations/config-reference.md`); nothing changes if you leave it unset. Rollback is an image swap: the previous image skips migrations above its own, never reads the table, and has no link page, so an unused link stops working.
+
+### Added
+
+- **A Gmail setup link lets the mailbox owner enter their own app password** (#1077). On `/config/gmail/`, or the Gmail step of onboarding, **Let someone else connect their Gmail** creates a link you send to the owner. They open it without signing in, read what findajob does with their mail, and enter their address and app password, so you never handle it. The link needs a sign-in set for this instance, and it opens only over https unless you set `FINDAJOB_GMAIL_LINK_ALLOW_HTTP=1` on a private network. It starts with `FINDAJOB_WEB_URL` when that is set. You choose how long it lasts: 1 day, 3 days or 7 days. It works once. 5 passwords Google rejects, or 20 tries in total, cancel it, and a new link, a cancel on the panel or an in-app restore cancels it too. The panel shows whether it is unused, used, expired or cancelled, and why. findajob keeps only a hash of the link, shows it once, and keeps it and the password out of its logs. A link the owner uses replaces the mailbox that is connected now. See [Setting up Gmail for someone else](docs/getting-started/gmail.md#setting-up-gmail-for-someone-else).
+
 ### Changed
 
+- **The Gmail disclosure now names every service that receives data from your mail, and is worded for the mailbox owner as well as the operator** (#1077). It says that the job's LinkedIn number goes to RapidAPI, that other alert links are opened from the findajob server, that OpenRouter, ntfy.sh and Google's speech service receive job details, and that the person who runs findajob can read the stored app password.
 - **The README is rewritten for 0.40.0, and the guides it links are corrected** (#1107, #1111). The README now speaks to people who use an instance in a browser and to operators, and covers free mode, Connect OpenRouter, per-instance search settings and the `env_file:` change. It says what findajob learns from your rejections today: reasons are recorded, filter proposals apply only when you approve them, and the learning trial changes no score. The 30-day funnel table and the cost table are gone. In the guides: `api-keys.md` names the separate Gemini key for podcast audio and says Step 1 checks the key with one request; `notifications.md` says findajob sends only to ntfy.sh and sends nothing when no topic is set; `gmail.md` lists the status pills that can show and the password and sender limits; `usage.md` no longer says rejection reasons change the next day's scores; the find-prep-learn diagram no longer shows the dropped scorer hint; `getting-started/README.md` lists the Gemini key in Step 1 and `search_settings.yaml` under What's next. Docs only: no operator step and no migration.
 
 ## [0.40.0] — 2026-12-02
