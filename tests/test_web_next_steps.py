@@ -1,0 +1,693 @@
+"""The Next steps page, ``GET /next/`` and ``GET /next/steps`` (#1404, Task 4).
+
+Every job here is fictional. The rules are tested in ``tests/test_next_steps.py``; these tests
+pin what reaches the user: the page, the count strip, the buttons, the empty states, the setup
+cards, the poll and its stop, and that the page reads and writes nothing. The page is not linked
+from any page yet (#1406).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+import sqlite3
+from datetime import date, datetime
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from findajob import config_loader
+from findajob.fetchers.adapters import registry
+from findajob.web import decide, job_story, next_steps, update_check
+from findajob.web.app import create_app
+from findajob.web.cron_registry import CRON_TILES_BY_SLUG
+from findajob.web.routes import materials
+from findajob.web.routes import next_steps as next_route
+from tests.conftest import init_test_db
+from tests.job_page_seed import add_stage, client_for, make_base, make_folder, seed_job
+from tests.plain_copy import assert_plain, visible_text
+
+HX = {"HX-Request": "true"}
+TRIGGER = "every 10s [document.visibilityState === 'visible']"
+CHANGELOG = "https://example.org/changelog"
+PREP_PACK = "Pat Doe Lakeside Supply Interview Prep - 20260310.md"
+WHEN = "tonight at 2:00 AM"
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TZ", "UTC")
+    monkeypatch.setattr(job_story, "today_local", lambda tz=None, now=None: date(2026, 3, 30))
+    monkeypatch.setattr(next_route, "_now", lambda: datetime(2026, 3, 30, 9, 0))
+    monkeypatch.setattr(decide, "next_search_words", lambda now: WHEN)
+    monkeypatch.setattr(next_route, "is_currently_running", lambda slug, root: False)
+
+
+@pytest.fixture(autouse=True)
+def _config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    """Config paths in tmp, and no setup item pending: tests that want one remove its file.
+
+    The checkout's own config must never decide a result, and the update check never leaves the process.
+    """
+    cfg = tmp_path / "config"
+    cfg.mkdir(exist_ok=True)
+    ceiling = cfg / "spend_ceiling.txt"
+    ceiling.write_text("25\n", encoding="utf-8")
+    sources = cfg / "active_sources.txt"
+    sources.write_text("jobs-api14\n", encoding="utf-8")
+    monkeypatch.setattr(config_loader, "_SPEND_CEILING_PATH", ceiling)
+    monkeypatch.setattr(registry, "_active_sources_path", lambda: sources)
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", cfg / "reject_reasons.yaml")
+    monkeypatch.setattr(config_loader, "_RULES_PATH", cfg / "prefilter_rules.yaml")
+    monkeypatch.setattr(config_loader, "_PROFILE_PATH", tmp_path / "candidate_context" / "profile.md")
+    config_loader._reset_cache()
+    monkeypatch.setattr(update_check, "update_banner_state", lambda request, background_tasks: None)
+    return {"ceiling": ceiling, "sources": sources}
+
+
+@pytest.fixture()
+def base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return make_base(tmp_path, monkeypatch)
+
+
+@pytest.fixture()
+def client(base: Path) -> TestClient:
+    return client_for(base)
+
+
+class _Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag, dict(attrs)))
+
+
+def _tags(html: str) -> list[tuple[str, dict[str, str | None]]]:
+    parser = _Tags()
+    parser.feed(html)
+    return parser.tags
+
+
+class _Anchors(HTMLParser):
+    """Every ``<a>`` as ``(attrs, text)``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[tuple[dict[str, str | None], str]] = []
+        self._open: tuple[dict[str, str | None], list[str]] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self._open = (dict(attrs), [])
+
+    def handle_data(self, data: str) -> None:
+        if self._open:
+            self._open[1].append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._open:
+            self.found.append((self._open[0], " ".join("".join(self._open[1]).split())))
+            self._open = None
+
+
+def _anchors(html: str) -> list[tuple[dict[str, str | None], str]]:
+    parser = _Anchors()
+    parser.feed(html)
+    return parser.found
+
+
+def _body_attrs(html: str) -> dict[str, str | None]:
+    """The attributes of the ``#next-body`` element (the page also has the bell's own poll wrapper)."""
+    found = [attrs for _, attrs in _tags(html) if attrs.get("id") == "next-body"]
+    assert len(found) == 1, found
+    return found[0]
+
+
+def _page(client: TestClient, url: str = "/next/", **kw: object) -> str:
+    response = client.get(url, **kw)  # type: ignore[arg-type]
+    assert response.status_code == 200, (url, response.status_code)
+    assert_plain(response.text)
+    return response.text
+
+
+def _text(client: TestClient, url: str = "/next/") -> str:
+    return visible_text(_page(client, url))
+
+
+def _task(base: Path, job_id: str, kind: str, status: str = "running") -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, ?, ?)", (job_id, kind, status))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _sql(base: Path, statement: str, *params: object) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(statement, params)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _email(base: Path, n: int, subject: str = "Your application to Riverbend Goods") -> None:
+    _sql(
+        base,
+        "INSERT INTO rejection_suggestions (gmail_message_id, received_at, detected_at, sender, subject, "
+        "body_excerpt, extracted_company, matched_job_id, match_status, confidence, suggested_reason, user_action) "
+        "VALUES (?, '2026-03-20 10:00:00', '2026-03-21 10:00:00', 'hr@example.org', ?, 'We went another way.', "
+        "'Riverbend Goods', NULL, 'none', 'high', 'company_rejection', 'pending')",
+        f"m{n}",
+        subject,
+    )
+
+
+def _proposal(base: Path, n: int) -> None:
+    _sql(
+        base,
+        "INSERT INTO filter_proposals (pattern, pattern_norm, status) VALUES (?, ?, 'pending')",
+        rf"\bwarehouse\s+associate{n}\b",
+        f"norm{n}",
+    )
+
+
+def _full_day(base: Path) -> None:
+    """One job of each kind the page shows, and a rejected one it must not."""
+    seed_job(base, fingerprint="s9", url="https://example.org/s9", relevance_score=9, company="Harbor Freight Co-op")
+    seed_job(
+        base,
+        fingerprint="dr",
+        url="https://example.org/dr",
+        stage="materials_drafted",
+        company="Lakeside Supply",
+        stage_updated="2026-03-20 09:00:00",
+    )
+    seed_job(
+        base,
+        fingerprint="rd",
+        url="https://example.org/rd",
+        stage="briefing_ready",
+        company="Riverbend Goods",
+        title="Office Manager",
+        stage_updated="2026-03-21 09:00:00",
+    )
+    folder = make_folder(base, "co-iv", {PREP_PACK: "Questions to expect."})
+    seed_job(
+        base,
+        fingerprint="iv",
+        url="https://example.org/iv",
+        stage="interview",
+        company="Northgate Parts",
+        prep_folder_path=str(folder),
+        stage_updated="2026-03-22 09:00:00",
+    )
+    ap = seed_job(
+        base,
+        fingerprint="ap",
+        url="https://example.org/ap",
+        stage="applied",
+        company="Eastside Freight",
+        stage_updated="2026-03-15 12:00:00",
+    )
+    add_stage(base, ap, "applied", at="2026-03-15 12:00:00", old="materials_drafted")
+    seed_job(base, fingerprint="pi", url="https://example.org/pi", stage="prep_in_progress", company="Westfield Mills")
+    seed_job(base, fingerprint="rj", url="https://example.org/rj", stage="rejected", company="Quarry Street Works")
+    _email(base, 1)
+    _proposal(base, 1)
+
+
+# ── The page ──────────────────────────────────────────────────────────────────
+
+
+def test_the_page_shows_the_heading_the_strip_and_start_deciding(base: Path, client: TestClient) -> None:
+    _full_day(base)
+    html = _page(client)
+    text = visible_text(html)
+    assert "Good morning. 6 things today." in text
+    assert "Most important first. Each one takes a minute or two." in text
+    assert "<title>Next steps - findajob</title>" in html
+    navs = [a for t, a in _tags(html) if t == "nav" and a.get("aria-label") == "Your search at a glance"]
+    assert len(navs) == 1
+    assert 'href="/jobs/?view=ready"' in html
+    start = [a for a, label in _anchors(html) if label == "Start deciding"]
+    assert [(a["href"], a["class"]) for a in start] == [("/decide/", "btn primary")]
+    assert "Pipeline at a glance" not in html  # the old landing page
+
+
+def test_the_strip_counts_and_links_follow_the_count_strip_rule(base: Path, client: TestClient) -> None:
+    _full_day(base)
+    html = _page(client)
+    start = html.index('<nav class="strip"')
+    nav = html[start : html.index("</nav>", start)]
+    chips = [(a["href"], label) for a, label in _anchors(nav) if a["class"] == "chip"]
+    assert chips == [
+        ("/jobs/?view=all", "Found 7"),
+        ("/jobs/?view=researching", "Researching 1"),
+        ("/jobs/?view=ready", "Ready for you 2"),
+        ("/jobs/?view=applied", "Applied 1"),
+        ("/jobs/?view=interviewing", "Interviewing 1"),
+        ("/jobs/?view=offer", "Offer 0"),
+    ]
+    assert nav.count('aria-hidden="true">→</span>') == 5
+    assert "→" not in re.sub(r'<span[^>]*aria-hidden="true">→</span>', "", nav)
+
+
+def test_every_step_kind_reaches_the_user_and_a_rejected_job_does_not(base: Path, client: TestClient) -> None:
+    _full_day(base)
+    text = _text(client)
+    for expected in (
+        "Decide on 1 new match",
+        "Interviewing at Northgate Parts",
+        "Your prep pack is ready.",
+        "Drafts ready for Lakeside Supply",
+        "Research done: Riverbend Goods",
+        "No reply from Eastside Freight in 15 days",
+        "Help findajob learn: is this a rejection?",
+        "Researching Westfield Mills",
+        "findajob suggests a rule",
+    ):
+        assert expected in text, expected
+    assert "Quarry Street Works" not in text
+    assert "Harbor Freight Co-op" not in text  # the decide card names no job
+    assert "warehouse" not in text  # the rule's pattern is never shown
+
+
+def test_the_cards_link_to_the_pages_that_act(base: Path, client: TestClient) -> None:
+    _full_day(base)
+    html = _page(client)
+    hrefs = [a.get("href") for t, a in _tags(html) if t == "a"]
+    for expected in (
+        "/decide/",
+        "/jobs/iv/",
+        "/jobs/dr/",
+        "/jobs/rd/",
+        "/jobs/ap/",
+        "/jobs/pi/",
+        "/board/rejections-review/",
+        "/board/filter-proposals/",
+    ):
+        assert expected in hrefs, expected
+    assert "/jobs/rj/" not in hrefs
+    # Every card is the step macro's, and every button is a link: no form but Search now (none here).
+    assert html.count('class="card step"') == 8
+    assert "<form" not in html.split("<main", 1)[1].split("</main>", 1)[0]
+
+
+def test_the_researching_cards_follow_the_steps_and_the_also_group_comes_last(base: Path, client: TestClient) -> None:
+    _full_day(base)
+    html = _page(client)
+    body = html[html.index('id="next-body"') :]
+    decide_at = body.index("Decide on 1 new match")
+    researching_at = body.index("Researching Westfield Mills")
+    also_at = body.index(">Also<")
+    rule_at = body.index("findajob suggests a rule")
+    assert decide_at < researching_at < also_at < rule_at
+    assert 'class="label"' in body[also_at - 40 : also_at]
+
+
+def test_no_also_label_without_also_cards(base: Path, client: TestClient) -> None:
+    _full_day(base)
+    _sql(base, "UPDATE filter_proposals SET status = 'applied'")
+    assert ">Also<" not in _page(client)
+    _proposal(base, 2)
+    assert ">Also<" in _page(client)
+
+
+def test_a_summary_card_links_to_the_list(base: Path, client: TestClient) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"d{n}", url=f"https://example.org/d{n}", stage="materials_drafted")
+    html = _page(client)
+    assert "Drafts ready for 4 jobs" in visible_text(html)
+    see = [a for a, label in _anchors(html) if label == "See them"]
+    assert [(a["href"], a["class"]) for a in see] == [("/jobs/?view=ready", "btn primary")]
+    assert "Drafts ready for Lakeside Supply" not in html
+
+
+# ── Empty states ──────────────────────────────────────────────────────────────
+
+
+def _search_form(html: str) -> str | None:
+    m = re.search(r'<form[^>]*action="/board/trigger-triage".*?</form>', html, re.DOTALL)
+    return m.group(0) if m else None
+
+
+def test_first_run_says_when_the_search_runs_and_offers_search_now(client: TestClient) -> None:
+    html = _page(client)
+    text = visible_text(html)
+    assert decide.first_run_text(WHEN) in text
+    form = _search_form(html)
+    assert form is not None
+    assert 'method="post"' in form
+    assert re.search(r'<input type="hidden" name="next" value="decide">', form)
+    assert ">Search now<" in form
+    assert "Start deciding" not in text
+    assert 'aria-label="Your search at a glance"' not in html  # no strip on a first run
+    assert "things today" not in text
+    assert "Good morning." in text
+
+
+def test_all_done_says_when_the_next_search_runs(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    html = _page(client)
+    text = visible_text(html)
+    assert f"All done for today. The next search runs {WHEN}." in text
+    assert _search_form(html) is not None
+    assert "Start deciding" not in text
+    assert "Most important first" not in text  # no sub-line with nothing to do
+    assert 'aria-label="Your search at a glance"' in html  # jobs exist, so the strip shows
+
+
+def test_a_running_search_replaces_the_button_with_the_searching_line(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    monkeypatch.setattr(next_route, "is_currently_running", lambda slug, root: slug == "triage")
+    html = _page(client)
+    assert decide.SEARCHING in visible_text(html)
+    assert _search_form(html) is None
+    assert "All done for today." not in html
+
+
+def test_a_disabled_search_tile_offers_no_search_now(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    monkeypatch.setitem(CRON_TILES_BY_SLUG, "triage", dataclasses.replace(CRON_TILES_BY_SLUG["triage"], enabled=False))
+    html = _page(client)
+    assert "All done for today." in visible_text(html)
+    assert _search_form(html) is None
+
+
+def test_the_also_cards_show_in_both_empty_states(base: Path, client: TestClient, _config: dict[str, Path]) -> None:
+    _config["ceiling"].unlink()
+    assert "Set a monthly budget" in _text(client)  # first run
+    seed_job(base, fingerprint="rj", stage="rejected")
+    text = _text(client)  # all done
+    assert "All done for today." in text
+    assert "Set a monthly budget" in text
+
+
+# ── Setup cards and the update card ───────────────────────────────────────────
+
+
+def test_a_dismissed_budget_reminder_is_not_a_card_and_a_get_sets_no_cookie(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["ceiling"].unlink()
+    response = client.get("/next/")
+    assert "Set a monthly budget" in visible_text(response.text)
+    assert "Nothing limits spending yet." in visible_text(response.text)
+    assert not response.headers.get_list("set-cookie")
+    assert 'href="/settings/spend-ceiling/"' in response.text
+    client.cookies.set("spend_ceiling_banner_dismissed", "1")
+    dismissed = client.get("/next/")
+    assert "Set a monthly budget" not in dismissed.text
+    assert "Nothing limits spending yet." not in dismissed.text
+    assert not dismissed.headers.get_list("set-cookie")
+
+
+def test_only_the_first_setup_item_is_a_card_with_a_plain_count_of_the_rest(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["ceiling"].unlink()
+    _config["sources"].unlink()
+    html = _page(client)
+    text = visible_text(html)
+    assert "Choose where findajob looks for jobs" in text
+    assert "One more setup item is waiting." in text
+    assert "Set a monthly budget" not in text
+    assert "Nothing limits spending yet." not in text
+
+
+def test_the_update_card_links_to_the_changelog_in_a_new_tab(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    banner = update_check.UpdateBanner(current="1.2.3", latest="1.4.5", substrate="docker", changelog_url=CHANGELOG)
+    monkeypatch.setattr(update_check, "update_banner_state", lambda request, background_tasks: banner)
+    html = _page(client)
+    text = visible_text(html)
+    assert "A new version is ready" in text
+    assert "1.2.3" not in text and "1.4.5" not in text
+    external = [a for t, a in _tags(html) if t == "a" and a.get("href") == CHANGELOG]
+    assert len(external) == 1
+    assert external[0]["target"] == "_blank"
+    assert external[0]["rel"] == "noopener"
+    internal = [a for t, a in _tags(html) if t == "a" and a.get("href") == "/docs/operations/install-docker#updating"]
+    assert len(internal) == 1
+    assert "target" not in internal[0]
+
+
+def test_no_update_card_without_a_newer_version(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    assert "A new version is ready" not in _text(client)
+
+
+# ── The poll ──────────────────────────────────────────────────────────────────
+
+
+def test_the_wrapper_polls_only_while_work_is_in_flight(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
+    quiet = _body_attrs(_page(client))
+    assert not {"hx-get", "hx-trigger", "hx-swap"} & set(quiet)
+    _task(base, job_id, "prep")
+    attrs = _body_attrs(_page(client))
+    assert re.fullmatch(r"/next/steps\?v=[0-9a-f]{16}", attrs["hx-get"] or "")
+    assert attrs["hx-trigger"] == TRIGGER
+    assert attrs["hx-swap"] == "outerHTML"
+
+
+def _poll_url(client: TestClient) -> str:
+    return _body_attrs(_page(client))["hx-get"] or ""
+
+
+def test_the_poll_answers_204_when_nothing_changed_while_work_runs(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress")
+    _task(base, job_id, "prep")
+    url = _poll_url(client)
+    response = client.get(url, headers=HX)
+    assert response.status_code == 204
+    assert response.content == b""
+    other = client.get("/next/steps?v=" + "0" * 16, headers=HX)
+    assert other.status_code == 200  # a different digest gets the page body
+    assert 'id="next-body"' in other.text
+
+
+def test_research_finishing_swaps_in_research_done_and_stops_the_poll(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
+    _task(base, job_id, "prep")
+    url = _poll_url(client)
+    _sql(base, "UPDATE jobs SET stage = 'briefing_ready' WHERE id = ?", job_id)
+    _sql(base, "UPDATE background_tasks SET status = 'succeeded'")
+    response = client.get(url, headers=HX)
+    assert response.status_code == 200
+    text = visible_text(response.text)
+    assert "Research done: Westfield Mills" in text
+    assert "Researching Westfield Mills" not in text
+    attrs = _body_attrs(response.text)
+    assert "hx-trigger" not in attrs and "hx-get" not in attrs
+    assert "hx-trigger" not in response.text
+
+
+def test_the_poll_stops_when_work_ends_with_no_change_to_the_cards(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The digest can stay the same while the work ends. A 204 then would leave the trigger on for ever."""
+    folder = make_folder(base, "co-iv", {PREP_PACK: "Questions to expect."})
+    job_id = seed_job(base, fingerprint="iv", stage="interview", prep_folder_path=str(folder))
+    _task(base, job_id, "interview_prep")
+    url = _poll_url(client)
+    assert client.get(url, headers=HX).status_code == 204  # work runs, nothing changed
+    _sql(base, "UPDATE background_tasks SET status = 'succeeded'")
+    # Prove the digest did not move: with the flag forced on, the same value is a 204 again.
+    with monkeypatch.context() as forced:
+        forced.setattr(next_steps, "in_flight", lambda db: True)
+        assert client.get(url, headers=HX).status_code == 204
+    response = client.get(url, headers=HX)
+    assert response.status_code == 200
+    assert 'id="next-body"' in response.text
+    assert "hx-trigger" not in response.text
+    assert "Your prep pack is ready." in visible_text(response.text)
+
+
+def test_a_poll_without_htmx_goes_to_the_page(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="s9", relevance_score=9)
+    response = client.get("/next/steps?v=" + "a" * 16, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/next/"
+    assert client.get("/next/steps", follow_redirects=False).status_code == 303
+
+
+def test_a_bad_digest_is_never_echoed_and_never_matches(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress")
+    _task(base, job_id, "prep")
+    good = (_poll_url(client)).split("v=", 1)[1]
+    for bad in ("<script>alert(1)</script>", good.upper(), good + "\n", good[:15], "x" * 16, ""):
+        response = client.get("/next/steps", params={"v": bad}, headers=HX)
+        assert response.status_code == 200, bad
+        assert 'id="next-body"' in response.text
+        assert "<script>" not in response.text
+        assert "alert(1)" not in response.text
+        assert _body_attrs(response.text)["hx-get"] == f"/next/steps?v={good}"  # the live digest, not ``bad``
+    assert client.get(f"/next/steps?v={good}", headers=HX).status_code == 204  # the real one still matches
+
+
+def test_the_fragment_is_the_wrapper_alone(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="s9", relevance_score=9)
+    response = client.get("/next/steps", headers=HX)
+    assert response.status_code == 200
+    assert response.text.lstrip().startswith('<div id="next-body"')
+    assert "<html" not in response.text
+    assert "Decide on 1 new match" in response.text
+
+
+# ── Classification, old pages, guard, layout, cost ───────────────────────────
+
+
+def test_no_unsafe_route_lives_under_next(client: TestClient) -> None:
+    under = {r.path: set(r.methods or ()) for r in client.app.routes if getattr(r, "path", "").startswith("/next")}  # type: ignore[attr-defined]
+    assert set(under) == {"/next/", "/next/steps"}
+    for path, methods in under.items():
+        assert methods <= {"GET", "HEAD"}, (path, methods)
+    assert client.post("/next/").status_code == 405
+    assert client.post("/next/steps").status_code == 405
+
+
+@pytest.mark.parametrize("path", ["/", "/board/dashboard", "/jobs/"])
+def test_the_old_pages_still_answer(base: Path, client: TestClient, path: str) -> None:
+    seed_job(base, fingerprint="s9", relevance_score=9)
+    response = client.get(path, follow_redirects=True)
+    assert response.status_code == 200, path
+    assert "</html>" in response.text
+    assert 'id="next-body"' not in response.text
+
+
+def test_without_onboarding_the_page_goes_to_onboarding(tmp_path: Path) -> None:
+    init_test_db(tmp_path / "pipeline.db")
+    (tmp_path / "companies").mkdir()
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "config").mkdir(exist_ok=True)
+    app = create_app(companies_root=tmp_path / "companies", db_path=tmp_path / "pipeline.db", base_root=tmp_path)
+    plain = TestClient(app, follow_redirects=False)
+    for url in ("/next/", "/next/steps"):
+        response = plain.get(url)
+        assert response.status_code == 307, url
+        assert response.headers["location"] == "/onboarding/", url
+    # A poll is told to leave by header, so the onboarding page is never swapped into the wrapper.
+    poll = plain.get("/next/steps", headers=HX)
+    assert poll.status_code == 200
+    assert poll.headers["hx-redirect"] == "/onboarding/"
+    assert 'id="next-body"' not in poll.text
+
+
+def test_the_page_uses_the_new_shell_and_no_outside_code(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _full_day(base)
+    banner = update_check.UpdateBanner(current="1.2.3", latest="1.4.5", substrate="docker", changelog_url=CHANGELOG)
+    monkeypatch.setattr(update_check, "update_banner_state", lambda request, background_tasks: banner)
+    html = _page(client)
+    assert "tailwind" not in html.lower()
+    assert 'style="' not in html
+    assert "<style" not in html
+    for tag, attrs in _tags(html):
+        for name in ("src", "href"):
+            value = attrs.get(name)
+            if value is None:
+                continue
+            same_origin = value.startswith("/") and not value.startswith("//")
+            assert same_origin or value == CHANGELOG or value.startswith("#"), (tag, value)
+    outside = [a for t, a in _tags(html) if t == "a" and (a.get("href") or "").startswith("http")]
+    assert [a["href"] for a in outside] == [CHANGELOG]
+    assert outside[0]["rel"] == "noopener"
+    assert "/static/ui.css" in html
+
+
+def _bulk(base: Path, n: int) -> None:
+    """``n`` jobs of each kind the page shows, every kind above the per-kind cap (so no per-job lookups)."""
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        kinds = [
+            ("s", "scored", 9, None),
+            ("iv", "interview", 8, None),
+            ("dr", "materials_drafted", 8, None),
+            ("rd", "briefing_ready", 8, None),
+            ("ap", "applied", 8, "2026-03-15 12:00:00"),
+            ("pi", "prep_in_progress", 8, None),
+        ]
+        for prefix, stage, score, applied_at in kinds:
+            for i in range(n):
+                job_id = f"id-{prefix}{i:03d}"
+                conn.execute(
+                    "INSERT INTO jobs (id, fingerprint, url, source, title, company, location, stage, "
+                    "relevance_score, created_at, stage_updated, synthetic) VALUES "
+                    "(?, ?, ?, 'greenhouse_json', 'Operations Coordinator', 'Lakeside Supply', 'Springfield', ?, "
+                    "?, '2026-03-10T14:00:00+00:00', '2026-03-20 09:00:00', 0)",
+                    (job_id, f"{prefix}{i:03d}", f"https://example.org/{prefix}{i}", stage, score),
+                )
+                if applied_at:
+                    conn.execute(
+                        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at) "
+                        "VALUES (?, 'stage', 'materials_drafted', 'applied', ?)",
+                        (job_id, applied_at),
+                    )
+        for i in range(n):
+            conn.execute(
+                "INSERT INTO rejection_suggestions (gmail_message_id, received_at, detected_at, sender, subject, "
+                "body_excerpt, extracted_company, matched_job_id, match_status, confidence, suggested_reason, "
+                "user_action) VALUES (?, '2026-03-20 10:00:00', '2026-03-21 10:00:00', 'hr@example.org', "
+                "'Your application', 'No.', 'Riverbend Goods', NULL, 'none', 'high', 'company_rejection', 'pending')",
+                (f"bulk{i}",),
+            )
+            conn.execute(
+                "INSERT INTO filter_proposals (pattern, pattern_norm, status) VALUES (?, ?, 'pending')",
+                (f"pattern{i}", f"norm{i}"),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _statements(base: Path, url: str, headers: dict[str, str] | None = None) -> list[str]:
+    seen: list[str] = []
+    app = create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
+
+    def traced():
+        conn = sqlite3.connect(base / "pipeline.db", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.set_trace_callback(seen.append)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    app.dependency_overrides[materials.get_db] = traced
+    response = TestClient(app).get(url, headers=headers or {})
+    assert response.status_code == 200, url
+    return seen
+
+
+@pytest.mark.parametrize("url", ["/next/", "/next/steps"])
+def test_the_number_of_queries_does_not_grow_with_the_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    """A guard against a per-job query (D12): 5 and 60 jobs of every kind cost the same statements."""
+    (tmp_path / "few").mkdir()
+    (tmp_path / "many").mkdir()
+    few_base = make_base(tmp_path / "few", monkeypatch)
+    many_base = make_base(tmp_path / "many", monkeypatch)
+    _bulk(few_base, 5)
+    _bulk(many_base, 60)
+    headers = HX if url == "/next/steps" else None
+    few = _statements(few_base, url, headers)
+    many = _statements(many_base, url, headers)
+    assert len(few) == len(many), (url, len(few), len(many))
+    assert 10 <= len(many) <= 60, (url, len(many))  # the trace saw the rules and nothing per job

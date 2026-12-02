@@ -1,0 +1,52 @@
+{#
+  #next-body (#1404): the heading, the strip, the steps, the researching cards, the empty state and
+  Also. Context: home (findajob.web.next_steps.Home), labels (findajob.web.decide), search_url.
+  Rendered whole by the page and alone by GET /next/steps. While home.in_flight the wrapper carries the
+  poll (every 10 s, only while the tab is visible), and the poll swaps in the next wrapper (outerHTML),
+  which carries the poll only if work is still in flight, so it stops by itself. Every button is a
+  link; Search now is the one form. Every word comes from Home and Step.
+#}
+{% from "ui/_components.html" import button, chip, step %}
+{% macro card(s) -%}
+  {% call step(s.icon, s.tone, s.title, s.line) %}
+    {%- for a in s.actions %}
+    {{ button(a.label, a.kind, href=a.href, attrs=({"target": "_blank", "rel": "noopener"} if a.external else none)) }}
+    {%- endfor %}
+  {% endcall %}
+{%- endmacro %}
+<div id="next-body"{% if home.in_flight %} hx-get="/next/steps?v={{ home.digest }}" hx-trigger="every 10s [document.visibilityState === 'visible']" hx-swap="outerHTML"{% endif %}>
+  <h1>{{ home.heading }}</h1>
+  {% if home.subline %}<p class="muted">{{ home.subline }}</p>{% endif %}
+  {% if home.strip %}
+  <nav class="strip" aria-label="Your search at a glance">
+    {%- for item in home.strip %}
+    {{ chip(item.label, item.count, href=item.href) }}
+    {%- if not loop.last %}<span class="arrow" aria-hidden="true">→</span>{% endif %}
+    {%- endfor %}
+  </nav>
+  {% endif %}
+  {% if home.steps %}
+  <div class="steps">
+    {%- for s in home.steps %}{{ card(s) }}{% endfor %}
+  </div>
+  {% endif %}
+  {% if home.researching %}
+  <div class="steps researching">
+    {%- for s in home.researching %}{{ card(s) }}{% endfor %}
+  </div>
+  {% endif %}
+  {% if home.empty %}
+  <section class="card pad empty" id="next-empty">
+    <p>{{ home.empty.text }}</p>
+    {% if home.empty.search_now %}
+    <form class="inline-form" method="post" action="{{ search_url }}"><input type="hidden" name="next" value="decide"><button class="btn primary" type="submit">{{ labels.SEARCH_NOW }}</button></form>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% if home.also %}
+  <h2 class="label">Also</h2>
+  <div class="steps also">
+    {%- for s in home.also %}{{ card(s) }}{% endfor %}
+  </div>
+  {% endif %}
+</div>

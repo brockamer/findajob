@@ -6,6 +6,7 @@ until #1406. The one link to it goes from the decide deck, one new page to anoth
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -55,18 +56,24 @@ def client(base: Path) -> TestClient:
     return client_for(base)
 
 
-@pytest.mark.parametrize("path", ["/", "/board/dashboard", "/jobs/", "/jobs/s9/", "/ui/", "/tools/"])
+# Any way a page can point at Next steps: a link, a poll or a form, with either quote.
+_POINTS_AT_NEXT = re.compile(r"""(href|hx-get|action)=["']/next(/|["'?])""")
+
+
+@pytest.mark.parametrize("path", ["/", "/board/dashboard", "/board/review", "/jobs/", "/jobs/s9/", "/ui/", "/tools/"])
 def test_no_old_page_links_to_next_steps(client: TestClient, path: str) -> None:
     r = client.get(path, follow_redirects=True)
     assert r.status_code == 200, path
     assert "</html>" in r.text, path  # a whole page, not an empty body
-    assert 'href="/next/' not in r.text, path
+    assert not _POINTS_AT_NEXT.search(r.text), path
 
 
 def test_only_the_decide_deck_links_to_next_steps(client: TestClient) -> None:
     r = client.get("/decide/")
     assert r.status_code == 200
     assert 'href="/next/"' in r.text
+    assert _POINTS_AT_NEXT.search(r.text)  # the check above catches the spelling the deck uses
+    assert client.get("/next/").status_code == 200  # the link goes somewhere
     assert 'href="/"' not in r.text.split("<main", 1)[1].split("</main>", 1)[0]
 
 
