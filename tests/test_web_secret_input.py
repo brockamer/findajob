@@ -125,8 +125,9 @@ def test_the_control_is_a_labelled_keyboard_button(kind: str, noun: str) -> None
     assert 'type="button"' in b  # never submits the form; Enter/Space work as on any button
     assert f":aria-label=\"show ? 'Hide {noun}' : 'Show {noun}'\"" in b
     assert f'aria-label="Show {noun}"' in b  # the label before Alpine runs
-    assert ':aria-pressed="show.toString()"' in b
-    assert 'aria-pressed="false"' in b
+    # One state signal only: the changing label says what the button does next, so no
+    # aria-pressed (a screen reader would announce the state twice).
+    assert "aria-pressed" not in b
     assert ">Show<" in b and "x-text=\"show ? 'Hide' : 'Show'\"" in b
 
 
