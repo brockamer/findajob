@@ -3,7 +3,8 @@
   fp is the job's fingerprint; labels is the module that holds HIDE_LABEL; hide_phrase and
   hide_pattern are the suggested title phrase and its pattern (the title form shows only when
   hide_phrase is set; with it empty the sheet says it could not draft a rule).
-  return_fields is a list of (name, value) pairs, each posted as a hidden input in both forms so the route can send the user back where they were; none adds nothing.
+  return_fields is a list of (name, value) pairs, each posted as a hidden input in both forms so
+  the route can send the user back where they were; none adds nothing.
   Values are escaped like any other output.
 #}
 {% from "ui/_components.html" import sheet %}

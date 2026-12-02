@@ -1304,11 +1304,12 @@ def _compile_patterns(patterns: list[str], path: Path, label: str) -> re.Pattern
 
 
 def title_pattern_matches(pattern: str, title: str) -> bool:
-    """Whether the prefilter would match ``title`` with the one title rule ``pattern``.
+    """Whether the one title rule ``pattern`` matches ``title``, the way the prefilter's reject rule does.
 
     It compiles through :func:`_compile_patterns` (the prefilter's own compile: one case-insensitive
-    ``(?:...)`` alternation, searched, not anchored), so a caller that asks "does this rule hide this
-    title?" cannot drift from the real filter. A pattern that does not compile matches nothing.
+    ``(?:...)`` alternation, searched, not anchored). Context suppressors are not applied, so this
+    answers "does the rule match?", not "would Stage 1 reject?". A pattern that does not compile
+    matches nothing.
     """
     try:
         return _compile_patterns([pattern], _RULES_PATH, "hard_rejects").search(title) is not None

@@ -1145,7 +1145,7 @@ _HIDE_SHEET_MARKUP = (
     '  <p><button id="hide-title" class="btn primary" type="submit" name="choice" value="title">'
     "Hide titles like 'operations coordinator'</button></p>\n"
     '  <details><summary>Advanced</summary><textarea name="pattern" rows="2" spellcheck="false" '
-    'aria-labelledby="hide-title">\\boperations\\s+coordinator\\b</textarea></details>\n'
+    'aria-labelledby="hide-title">\\boperations[\\s/&amp;,-]+coordinator\\b</textarea></details>\n'
     "</form>\n"
     "\n"
     '<form method="post" action="/jobs/fp/hide-like-this">\n'
