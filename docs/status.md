@@ -38,14 +38,11 @@ Security is something a reader can check. **Done when:** a threat-model page sta
 
 **Ongoing, outside the milestones.** Onboarding and board improvements, and fixes reported by people using an instance, continue under the Rulings below.
 
-**Showcase.** A built-in demo dataset with real screenshots, and one architecture page on find → prep → learn that carries the M2 numbers. It is published only after a pending history and detail review is settled. A comparison with a similar open-source tool is done (#1237); findajob makes no claim about how it compares to other tools.
+**Showcase.** A built-in demo dataset with real screenshots, and one architecture page on find → prep → learn that carries the M2 numbers. The architecture page is published ([`architecture/find-prep-learn.md`](architecture/find-prep-learn.md)); the demo dataset and screenshots wait for a pending history and detail review. A comparison with a similar open-source tool is done (#1237); findajob makes no claim about how it compares to other tools.
 
 ## Next
 
 In order. Each step says what it unblocks.
-
-### Correct the install reference
-Correct the Docker install and operations reference (#1105). The hosted-install documentation is already removed (#1103). Unblocks: an operator who follows the docs lands on the one supported path.
 
 ### Correct the documentation
 Correct the remaining reference docs (#1104, #1110); the audit of false claims on `main` is done (#1323). Unblocks: people and agents reading only true documentation.
@@ -54,7 +51,7 @@ Correct the remaining reference docs (#1104, #1110); the audit of false claims o
 Keep the open issues that the roadmap, security or users of an instance need; close the rest as not planned. The list is proposed first and closed only after maintainer approval. Unblocks: a board that holds only planned work.
 
 ### M1, then M2 and M3
-The milestones under Roadmap above. The first two steps here are M1's first items.
+The milestones under Roadmap above. The first step here is M1's first item.
 
 ## Rulings
 
