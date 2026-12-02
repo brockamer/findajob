@@ -239,6 +239,11 @@ def save_gmail_config(
         sender_allowlist=senders,
         configured_at=gmail_setup.now_iso(),
     )
+    if old is None or old.address.lower() != cfg.address.lower():
+        # A different mailbox (#1435): the saved read position belongs to the old one.
+        # Start fresh before the config points at the new mailbox, as the setup link
+        # does (gmail_setup.write_verified); the login test below sets last_login_at.
+        gmail_imap.save_state(gmail_imap.GmailState())
     gmail_imap.save_config(cfg)
     status = gmail_setup.run_login_test(cfg) if gmail_setup.creds_changed(old, cfg) else "saved_untested"
     return templates.TemplateResponse(

@@ -27,6 +27,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **Typing a different Gmail address on the Gmail page now starts reading the new mailbox fresh** (#1435). Before, findajob kept reading from where it stopped in the old mailbox, so the rejection check could miss emails in the new one. The rejection check also starts over when Gmail renumbers a mailbox's messages, as the job-alert check already did.
 - **A key or token with a space, a line break or a curly quote in it is refused with a plain message.** findajob checks the OpenRouter, RapidAPI and Gemini keys and the Watchtower token before it sends a request with them. Onboarding asks you to copy the key again, the dashboard says why **Update now** did nothing, and the job-search fetchers treat such a RapidAPI key as unset. A check that fails for an unexpected reason now says "Couldn't check the key right now" instead of showing the error. A Gemini key findajob can't use no longer counts as set: podcasts are not offered or made with it, and `/settings/gemini/` and onboarding refuse to save it. No operator step and no migration.
 
 ## [0.40.0] — 2026-12-02
