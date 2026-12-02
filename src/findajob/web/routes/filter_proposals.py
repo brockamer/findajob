@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from findajob import filter_proposals
 from findajob.config_loader import ConfigError
 from findajob.scoring import _feedback_clusters
+from findajob.web.return_to import learned_url, wants_learned
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -144,7 +145,17 @@ def skip(
 def revert(
     proposal_id: int,
     request: Request,
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
-    filter_proposals.revert_proposal(db, proposal_id)
+    """Undo an applied rule through the one revert gate.
+
+    ``next=learned`` (Undo on the Learned page, #1405) changes the answer of a non-HTMX request only:
+    303 to ``/learned/`` with a fixed notice code. ``next`` is a name, never a URL; any other value, and
+    every HTMX request, is answered exactly as before.
+    """
+    reverted = filter_proposals.revert_proposal(db, proposal_id)
+    if not request.headers.get("HX-Request") and wants_learned(next):
+        target = learned_url(done="rule_undone") if reverted else learned_url(error="rule_gone")
+        return RedirectResponse(url=target, status_code=303)
     return _hx_or_redirect(request)

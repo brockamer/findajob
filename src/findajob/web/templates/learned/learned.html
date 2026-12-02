@@ -1,0 +1,62 @@
+{#
+  The Learned page (#1405). Context: t (the route's words), w (findajob.web.learned), notice, match,
+  passed_line, passed_more, rules, rules_line, companies, emails. Five cards, two columns on a wide
+  screen and one on a phone. No money here: that is on Spending. Every link goes to a page that exists.
+#}
+{% extends "ui/base.html" %}
+{% from "ui/_components.html" import button %}
+{% from "learned/_undo_sheet.html" import undo_trigger, undo_sheet %}
+{% block title %}{{ t.TITLE }}{% endblock %}
+{% block content %}
+<h1>{{ t.HEADING }}</h1>
+<p class="muted">{{ t.SUBLINE }}</p>
+{% if notice %}<p class="job-notice" role="status">{{ notice }}</p>{% endif %}
+
+<div class="learned-grid">
+  <section class="card pad learned-card">
+    <h2 class="label">{{ t.MATCH_TITLE }}</h2>
+    <p>{{ match.sentence }}</p>
+    {% if match.basis %}<p class="muted small">{{ match.basis }}</p>{% endif %}
+    <p>{{ button(t.DETAILS, "sm", href=t.SCORE_CHECK_URL) }}</p>
+  </section>
+
+  <section class="card pad learned-card">
+    <h2 class="label">{{ t.PASSED_TITLE }}</h2>
+    <p>{{ passed_line }}</p>
+    {% if passed_more %}<p>{{ button(t.SEE_ALL, "sm", href=t.PASSED_URL) }}</p>{% endif %}
+  </section>
+
+  <section class="card pad learned-card">
+    <h2 class="label">{{ t.RULES_TITLE }}</h2>
+    <p>{{ rules_line }}</p>
+    {% if rules %}
+    <ul class="learned-rules">
+      {%- for rule in rules %}
+      <li>
+        <div>
+          <span>{{ rule.words }}</span>
+          {% if rule.added %}<span class="muted small">{{ rule.added }}</span>{% endif %}
+        </div>
+        {{ undo_trigger(rule, t) }}
+      </li>
+      {%- endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  <section class="card pad learned-card">
+    <h2 class="label">{{ t.COMPANIES_TITLE }}</h2>
+    <p>{{ companies.line }}</p>
+    {% if companies.names_line %}<p class="muted small">{{ companies.names_line }}</p>{% endif %}
+  </section>
+
+  <section class="card pad learned-card">
+    <h2 class="label">{{ t.EMAILS_TITLE }}</h2>
+    <p>{{ emails.line }}</p>
+    {% if emails.pending_line %}<p class="muted small">{{ emails.pending_line }}</p>{% endif %}
+    {% if emails.pending %}<p>{{ button(t.ANSWER, "sm", href=t.EMAILS_URL) }}</p>{% endif %}
+  </section>
+</div>
+
+{% for rule in rules %}{{ undo_sheet(rule, t) }}{% endfor %}
+{% endblock %}

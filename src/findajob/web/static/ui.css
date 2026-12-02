@@ -1465,3 +1465,43 @@ button.chip:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* --- learned (#1405) --- */
+.learned-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0 12px;
+}
+.learned-card .label {
+  margin: 0 0 8px;
+}
+.learned-card p {
+  margin: 0 0 8px;
+}
+.learned-card p:last-child {
+  margin-bottom: 0;
+}
+.learned-rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.learned-rules > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.learned-rules > li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .learned-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
