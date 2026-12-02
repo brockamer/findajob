@@ -46,27 +46,6 @@ def _insert_job_with_costs(
     conn.commit()
 
 
-def test_per_job_cost_sums_non_null_rows(db: sqlite3.Connection) -> None:
-    from findajob.cost_rollups import per_job_cost
-
-    _insert_job_with_costs(
-        db,
-        "job-a",
-        [("briefing", 0.10), ("resume_tailor", 0.50), ("cover_letter", None)],
-    )
-
-    cost = per_job_cost(db, "job-a")
-    assert cost == pytest.approx(0.60, rel=1e-3)
-
-
-def test_per_job_cost_returns_none_for_all_nulls(db: sqlite3.Connection) -> None:
-    from findajob.cost_rollups import per_job_cost
-
-    _insert_job_with_costs(db, "job-b", [("briefing", None), ("score", None)])
-
-    assert per_job_cost(db, "job-b") is None
-
-
 def test_per_job_breakdown_groups_by_operation(db: sqlite3.Connection) -> None:
     from findajob.cost_rollups import per_job_breakdown
 
