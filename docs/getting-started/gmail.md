@@ -93,6 +93,25 @@ That is the entire wire protocol. No `STORE`, no `COPY`, no `EXPUNGE`, no `APPEN
 
 The single source of truth for this text is `src/findajob/web/templates/_gmail_disclosure.html` (the Jinja partial used by `/config/gmail/`, the onboarding gate and the setup-link page). The CI test in `tests/test_gmail_disclosure_sync.py` asserts the text above stays in sync with that partial — edits must touch both files.
 
+## Setting up Gmail for someone else
+
+Use this when the mailbox belongs to another person. Instead of asking for their app password, you send them a link. They open it, read the disclosure above, and enter their own Gmail address and app password. You never type it and never see it in a message, a chat or a screenshot.
+
+The password is still stored on your findajob server, and you can read it there (`config/gmail.json`). The link keeps the password out of your hands in transit; it does not hide it from the person who runs the server. The page the owner sees says so.
+
+- **You need a sign-in first.** A link works only while this findajob has a username and password set. The panel tells you to set one first when it has none, and a link opened on an instance without one is refused. The link page itself needs no sign-in, so without the gate anyone who could reach the instance could use it.
+- **Create the link** on `/config/gmail/`, or on the Gmail step of onboarding, under **Let someone else connect their Gmail**. List the job-alert senders findajob may read, one email address per line (the same rule as the Gmail address: no spaces, quotes, backslash or control characters; up to 20). Choose how long the link lasts: 1 day, 3 days (the default) or 7 days. Click **Create link**.
+- **The link's address.** It starts with `FINDAJOB_WEB_URL` when that is set in `data/.env`. Otherwise it starts with the address you are using now. The panel shows what the link will start with. The other person must be able to open that address, so set `FINDAJOB_WEB_URL` to the one they use.
+- **https only.** The link page refuses to open over plain http, because the owner's password would cross the network in the clear. The panel does not create a link whose address starts with `http://`. On a private network you can set `FINDAJOB_GMAIL_LINK_ALLOW_HTTP=1` in `data/.env` and restart findajob; the panel then shows a warning. A page opened over http with a good link is refused but the link is not used up.
+- **The link is shown once.** Copy it and send it to the owner by a channel only they can read. findajob keeps a hash of the link, not the link, so it cannot show it again. If you lose it, create a new one. Treat the link like a password until it is used or has expired: anyone who holds it can enter a Gmail address and password on this instance.
+- **Open it once yourself to check it loads.** Opening the page does not use the link up. Do not enter anything in it unless you mean to use it.
+- **It works once.** After Google accepts the address and password, findajob saves them and the link is used up. A password Google rejects does not use it up. After 5 rejected passwords, or 20 tries in total, the link is cancelled. Creating a new link cancels any link that has not been used, and so does an in-app restore.
+- **Track or cancel it** in the same panel. It shows whether the link is unused, used, expired or cancelled, when, and why a cancelled link was cancelled. **Cancel this link** stops an unused link at once.
+- **A connected mailbox is replaced.** If Gmail is already connected, a link that the owner uses replaces that mailbox. Nothing changes until they use it.
+- **Disconnecting.** The owner cannot disconnect from the page. They can remove the app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) at any time, or ask you to click **Disconnect Gmail integration**.
+
+findajob does not write the link or the password to any log. The access log shows the link as `/gmail-link/<redacted>`. A reverse proxy in front of findajob keeps its own log, which may hold the link until it is used or expires; see [Internet exposure](../operations/internet-exposure.md#allowlist).
+
 ## Step-by-step setup
 
 ### 1. Turn on 2-Step Verification
