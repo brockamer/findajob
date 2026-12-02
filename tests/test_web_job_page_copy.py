@@ -355,3 +355,36 @@ def test_the_sent_toast_and_the_hidden_notice_are_plain(base: Path) -> None:
         html = client.get(f"/jobs/fp/?done={code}").text
         assert sentence in visible_text(html), code
         assert_plain(html)
+
+
+# ── Copy goes through clipboard.js, so it works on a plain-http instance (#1406) ───────────────
+
+_STATIC = Path(__file__).resolve().parent.parent / "src" / "findajob" / "web" / "static"
+
+
+def test_the_job_page_loads_the_clipboard_helper_before_its_own_script(base: Path) -> None:
+    _job(base, "materials_drafted", _drafts_files(), [("scored", R), ("materials_drafted", D)])
+    html = client_for(base).get("/jobs/fp/").text
+    helper = '<script src="/static/clipboard.js"></script>'
+    script = '<script src="/static/job_page.js"></script>'
+    assert html.count(helper) == 1 and html.count(script) == 1
+    assert html.index(helper) < html.index(script)  # neither is deferred: they run in this order
+    assert "defer" not in helper + script
+    assert "cdn" not in html.lower()
+
+
+def test_job_page_js_copies_through_the_helper_and_never_calls_the_clipboard_api_itself() -> None:
+    js = (_STATIC / "job_page.js").read_text()
+    assert "findajobCopyText" in js
+    assert "navigator.clipboard" not in js and "execCommand" not in js
+    # With the helper missing, or a copy that did not happen, the user gets the same sentence as before.
+    assert js.count("Copy didn't work.") == 1 and "COPY_FAILED" in js
+    assert "if (!window.findajobCopyText)" in js
+    # Both helpers still resolve to null on success, so the Alpine callers keep working.
+    assert "copyUrl: function (url)" in js and "copyText: function (text)" in js
+    assert "copied ? null :" in js and "window.jobPage.copyText(text)" in js
+
+
+def test_the_other_pages_do_not_load_the_helper_by_accident(base: Path) -> None:
+    _job(base, "materials_drafted", _drafts_files(), [("scored", R), ("materials_drafted", D)])
+    assert "/static/clipboard.js" not in client_for(base).get("/decide/").text
