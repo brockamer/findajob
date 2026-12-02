@@ -1,8 +1,8 @@
 """Centralized SQLite connection helper.
 
-One function — :func:`connect` — replaces the 32 ``sqlite3.connect(...)``
-call sites that had been splayed across ``src/findajob/`` and
-``scripts/``. Three connection patterns existed in the wild:
+:func:`connect` replaces the 32 ``sqlite3.connect(...)`` call sites that
+had been splayed across ``src/findajob/`` and ``scripts/``. Three
+connection patterns existed in the wild:
 
 1. **Plain write** (most common) — ``sqlite3.connect(path, timeout=30)``.
 2. **Cross-stack read-only** — ``sqlite3.connect(uri, uri=True)`` with
@@ -30,17 +30,25 @@ What this helper deliberately does NOT do:
 - No ``PRAGMA journal_mode=WAL``. Currently called explicitly only in
   ``triage/orchestrator.py``; preserving call-site behavior keeps SQL
   semantics identical.
-- No connection-context-manager wrapping. Callers choose ``with`` or
-  ``try/finally``.
+- No connection-context-manager wrapping. :func:`connect` returns a plain
+  connection; callers choose ``with`` or ``try/finally``.
 
-Future helpers for transactions, cursor management, or pooling can be
+The module also holds :func:`read_snapshot`, a context manager that gives
+a block of SELECTs one consistent, read-only view of the database, so a
+page built from several reads agrees with itself (#1404). It wraps a
+connection the caller already has; it does not open one.
+
+Other helpers for transactions, cursor management, or pooling can be
 added here, but cross-cutting policy belongs in ``findajob.actions``
-or domain modules — this module is *only* the connection door.
+or domain modules — this module is *only* the connection door and the
+read snapshot.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -88,3 +96,34 @@ def connect(
         uri = f"file:{path}?mode=ro"
         return sqlite3.connect(uri, uri=True, timeout=timeout, check_same_thread=check_same_thread)
     return sqlite3.connect(str(path), timeout=timeout, check_same_thread=check_same_thread)
+
+
+@contextmanager
+def read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
+    """Run every SELECT inside the block against one consistent view of the database (#1404).
+
+    A web request connection autocommits, so each SELECT sees whatever was committed just before it:
+    a page that reads in several steps can show a count without its card when a background task
+    finishes in between. ``BEGIN`` (deferred) makes the first SELECT fix the view for the rest. What
+    that costs depends on the journal mode:
+
+    - WAL: the view is a snapshot that never blocks a writer.
+    - Rollback journal, which a database is in before the first triage sets WAL: the block holds a
+      SHARED lock from its first SELECT until it ends. Writers cannot commit until then, so keep the
+      block short.
+
+    Callers should keep slow work out of the block where they can. The block is read-only, so it
+    always ends with ``ROLLBACK``, also when it raises.
+
+    When the connection is already in a transaction this does nothing: the caller's transaction is
+    the view, and it is neither committed nor rolled back here. Only the database is covered; a read of
+    the filesystem inside the block (a folder listing, a briefing file) is not part of the snapshot.
+    """
+    if db.in_transaction:
+        yield
+        return
+    db.execute("BEGIN")
+    try:
+        yield
+    finally:
+        db.rollback()

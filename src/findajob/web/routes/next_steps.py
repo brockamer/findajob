@@ -1,0 +1,122 @@
+"""The Next steps home, ``GET /next/`` and ``GET /next/steps`` (#1404): what needs the user, most important first.
+
+``GET /next/`` renders the page. ``GET /next/steps?v=<digest>`` renders the ``#next-body`` fragment
+the page polls (``hx-trigger`` every 10 seconds, only while the tab is visible) and only while work is
+in flight: a research or a set of interview notes is being written. The fragment answers:
+
+- 303 to ``/next/`` without ``HX-Request: true``;
+- 204 when ``v`` is 16 lowercase hex characters, equals the current digest and work is still in flight:
+  htmx swaps nothing, so the trigger and the user's focus stay;
+- 200 with the fresh wrapper otherwise. The wrapper carries the poll only while work is in flight,
+  so a poll whose digest did not move but whose work has ended still stops. ``v`` is never echoed.
+
+Both routes only read: no cookie, no write, no unsafe route. Every step button is a link to the page
+that already does the job, except Search now, a plain form to ``POST /board/trigger-triage`` with
+``next=decide`` (already in ``PLAIN_FORM_ROUTES``). The rules are in :mod:`findajob.web.next_steps`.
+The page is not linked from any page yet but decide's "Done for now" (#1406 adds the nav).
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+
+from findajob.db import read_snapshot
+from findajob.timeutil import local_zoneinfo
+from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
+from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
+from findajob.web.routes.decide import SEARCH_NOW_URL
+from findajob.web.routes.materials import get_db
+
+router = APIRouter()
+
+NEXT_PATH = "/next/"
+_DIGEST_RE = re.compile(r"[0-9a-f]{16}")
+
+
+def _now() -> datetime:
+    """Naive local time in the stack's zone (the zone the scheduler runs in). Tests patch this."""
+    return datetime.now(local_zoneinfo()).replace(tzinfo=None)
+
+
+def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Connection) -> next_steps.Home:
+    """Everything the page shows, with each input read once.
+
+    ``now`` is the one clock: the greeting and ``today`` both come from it, and ``tz`` is ``None`` for
+    the stack's own zone, the zone ``_now`` reads. The setup reminders read the board banners' dismissal
+    cookies and write none. The search facts are passed as callables, so a page with steps and every
+    poll of it read none of them.
+
+    Every database read of the page, the kept-briefing set and ``build``'s own, runs inside one
+    ``read_snapshot``, so the counts, the cards and the poll flag agree even when a prep task finishes
+    mid-request. The snapshot covers the database only. Three other reads run inside the block and it
+    does not cover them: the filesystem reads (briefing files, interview folders), and the two search
+    facts read only for the empty state, whether a search is running (the events log) and when the
+    next search runs (the schedule).
+    """
+    base_root = request.app.state.base_root
+    now = _now()
+
+    def search_enabled() -> bool:
+        tile = CRON_TILES_BY_SLUG.get("triage")
+        return tile is not None and tile.enabled
+
+    update = update_check.update_banner_state(request, background_tasks)
+    timezone = setup_reminders.timezone_reminder(request.cookies, base_root)
+    budget = setup_reminders.budget_reminder(request.cookies)
+    sources = setup_reminders.sources_reminder(request.cookies)
+    with read_snapshot(db):
+        return next_steps.build(
+            db,
+            kept=new_matches.kept_briefing_fingerprints(db),
+            today=now.date(),
+            tz=None,
+            now=now,
+            companies_root=request.app.state.companies_root,
+            update=update,
+            timezone=timezone,
+            budget=budget,
+            sources=sources,
+            when=lambda: decide.next_search_words(now),
+            search_enabled=search_enabled,
+            searching=lambda: is_currently_running("triage", base_root),
+        )
+
+
+def _context(home: next_steps.Home) -> dict[str, Any]:
+    return {"home": home, "labels": decide, "search_url": SEARCH_NOW_URL}
+
+
+@router.get("/next/", response_class=HTMLResponse)
+def next_page(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> Response:
+    home = _home(request, background_tasks, db)
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="next_steps/next.html", context=_context(home)
+    )
+
+
+@router.get("/next/steps", response_class=HTMLResponse)
+def next_steps_fragment(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    v: str = Query(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> Response:
+    """The ``#next-body`` wrapper for the poll. ``v`` is compared, never rendered."""
+    if request.headers.get("HX-Request") != "true":
+        return RedirectResponse(NEXT_PATH, status_code=303)
+    home = _home(request, background_tasks, db)
+    if home.in_flight and _DIGEST_RE.fullmatch(v) and v == home.digest:
+        return Response(status_code=204)
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="next_steps/_body.html", context=_context(home)
+    )

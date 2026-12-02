@@ -495,7 +495,8 @@ def test_the_page_is_linked_from_nowhere_yet(client: TestClient, base: Path) -> 
 def test_the_top_and_bottom_links(client: TestClient, base: Path) -> None:
     _seed_three(base)
     html = _main(_page(client))
-    assert re.search(r'<a [^>]*href="/"[^>]*>← Done for now</a>', html)
+    assert re.search(r'<a [^>]*href="/next/"[^>]*>← Done for now</a>', html)
+    assert not re.search(r'<a [^>]*href="/"[^>]*>← Done for now</a>', html)
     assert re.search(r'<a [^>]*href="/jobs/\?view=new"[^>]*>See all as a list</a>', html)
     assert 'href="/board/dashboard"' not in html
     assert decide.KEYS_LINE in visible_text(html) and ">Skip</a>" in html

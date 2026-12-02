@@ -20,6 +20,7 @@ from findajob.web.routes import (
     jobs,
     landing,
     materials,
+    next_steps,
     notifications,
     onboarding,
     onboarding_connections,
@@ -118,3 +119,6 @@ router.include_router(decide.router, dependencies=_guard)
 # The All jobs list (#1403): GET pages plus one plain-form POST (row choices), behind the onboarding
 # guard. Linked from no page until #1406.
 router.include_router(all_jobs.router, dependencies=_guard)
+# The Next steps home (#1404): two GET routes (the page and its poll fragment), behind the onboarding
+# guard. Linked from no page until #1406, except decide's "Done for now".
+router.include_router(next_steps.router, dependencies=_guard)

@@ -17,7 +17,8 @@ jobs." and "Go back to them"), the searching line while a search runs, the first
 all yet) and the plain end. The first run and the plain end say when the next search runs and
 offer Search now, a plain form to ``/board/trigger-triage`` with ``next=decide``.
 
-The page is not linked from any page yet (#1404 adds "Start deciding", #1406 the nav).
+Next steps (``/next/``) links to the deck with "Start deciding", and the deck's "← Done for now" returns
+there. Both pages stay out of the main nav until #1406.
 """
 
 from __future__ import annotations
@@ -44,10 +45,9 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 # Where "See all as a list" and "← Done for now" go. "See all as a list" opens the All jobs list
-# on its New chip, the same jobs the deck shows (#1403). "← Done for now" stays on today's page
-# until #1404 (Next steps) lands; that PR repoints HOME_URL.
+# on its New chip, the same jobs the deck shows (#1403). "← Done for now" goes to the Next steps page, /next/ (#1404).
 ALL_JOBS_URL = "/jobs/?view=new"
-HOME_URL = "/"
+HOME_URL = "/next/"
 # Search now posts here with ``next=decide``; the route answers 303 back to the deck.
 SEARCH_NOW_URL = "/board/trigger-triage"
 

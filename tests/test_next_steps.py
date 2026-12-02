@@ -1,0 +1,1206 @@
+"""The Next steps rules (#1404): the job steps, findajob's questions, setup, the strip and the page.
+
+Every job here is fictional. The rules are plain functions over a connection, so these tests seed
+rows with ``tests/job_page_seed`` and read the cards back, and pin each count to the All jobs chip it
+must agree with (``all_jobs.counts``).
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator, Sequence
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from findajob import background_tasks
+from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
+from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
+
+TODAY = date(2026, 3, 30)
+BRIEFING = "Pat Doe Briefing - Lakeside Supply - Operations Coordinator - 20260310.md"
+PREP_PACK = "Pat Doe Lakeside Supply Interview Prep - 20260310.md"
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TZ", "UTC")
+
+
+@pytest.fixture()
+def base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return make_base(tmp_path, monkeypatch)
+
+
+@pytest.fixture()
+def db(base: Path) -> Iterator[sqlite3.Connection]:
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    yield conn
+    conn.close()
+
+
+def _task(base: Path, job_id: str, kind: str, status: str = "running") -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, ?, ?)", (job_id, kind, status))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _kept(db: sqlite3.Connection) -> frozenset[str]:
+    return new_matches.kept_briefing_fingerprints(db)
+
+
+def _applied(base: Path, fingerprint: str, days_ago: int, **cols: object) -> str:
+    """An ``applied`` job whose newest applied audit row is ``days_ago`` days before TODAY."""
+    at = f"{(TODAY - timedelta(days=days_ago)).isoformat()} 12:00:00"
+    job_id = seed_job(base, fingerprint=fingerprint, stage="applied", stage_updated=at, **cols)
+    add_stage(base, job_id, "applied", at=at, old="materials_drafted")
+    return job_id
+
+
+def _keys(steps: Sequence[next_steps.Step]) -> list[str]:
+    return [s.key for s in steps]
+
+
+# ── Decide (D5) ───────────────────────────────────────────────────────────────
+
+
+def test_decide_step_counts_strong_good_and_check_and_equals_the_new_chip(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="s9", relevance_score=9)
+    seed_job(base, fingerprint="s8", relevance_score=8)
+    seed_job(base, fingerprint="g7", relevance_score=7)
+    seed_job(base, fingerprint="f6", relevance_score=6)  # fair: not a new match
+    seed_job(base, fingerprint="mr", stage="manual_review", relevance_score=None)
+    # Three scored 9s that are NOT new matches: a duplicate, a kept briefing, a running prep task.
+    seed_job(base, fingerprint="d9", relevance_score=9, dupe_of="s9")
+    kept_folder = make_folder(base, "kept", {BRIEFING: "# Briefing\nText"})
+    seed_job(base, fingerprint="k9", relevance_score=9, prep_folder_path=str(kept_folder))
+    running = seed_job(base, fingerprint="r9", relevance_score=9)
+    _task(base, running, "prep")
+    kept = _kept(db)
+
+    step = next_steps.decide_step(db, kept)
+
+    assert step is not None
+    # Expected N from the seeds: s9, s8 (strong) and g7 (good) = 3. f6 is fair, mr is a check card,
+    # and d9, k9 and r9 are each excluded by one rule.
+    assert step.title == "Decide on 3 new matches"
+    assert step.line == "2 strong, 1 good. 1 more needs a look."
+    assert "fair" not in step.line
+    assert step.kind == next_steps.DECIDE
+    assert step.actions == (next_steps.Action("Start deciding", return_to.DECIDE_PATH, "primary"),)
+    # One rule with the chip: N is the New chip's count, and the check group never changes it.
+    assert all_jobs.counts(db, kept=kept)["new"] == 3
+    assert len([i for i in new_matches.load_queue(db) if i.group == "match"]) == 3
+    assert "Decide on 6 new matches" not in step.title
+    assert "Decide on 4 new matches" not in step.title
+
+
+def test_decide_step_wording_for_one_match_and_for_check_only(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="g7", relevance_score=7)
+    one = next_steps.decide_step(db, _kept(db))
+    assert one is not None
+    assert one.title == "Decide on 1 new match"
+    assert one.line == "1 good."
+    assert "more need" not in one.line
+
+    seed_job(base, fingerprint="m1", stage="manual_review", relevance_score=None)
+    seed_job(base, fingerprint="m2", stage="manual_review", relevance_score=None)
+    many = next_steps.decide_step(db, _kept(db))
+    assert many is not None
+    assert many.line == "1 good. 2 more need a look."
+    assert "needs" not in many.line
+
+
+def test_decide_step_with_only_check_cards(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="m1", stage="manual_review", relevance_score=None)
+    one = next_steps.decide_step(db, _kept(db))
+    assert one is not None
+    assert one.title == "Have a look at 1 job"
+    assert one.line == "findajob wasn't sure about this one."
+    assert "Decide on" not in one.title
+
+    seed_job(base, fingerprint="m2", stage="manual_review", relevance_score=None)
+    two = next_steps.decide_step(db, _kept(db))
+    assert two is not None
+    assert two.title == "Have a look at 2 jobs"
+    assert two.line == "findajob wasn't sure about these."
+    assert "this one" not in two.line
+
+
+def test_decide_step_is_none_with_nothing_in_the_queue(base: Path, db: sqlite3.Connection) -> None:
+    assert next_steps.decide_step(db, _kept(db)) is None
+    seed_job(base, fingerprint="f6", relevance_score=6)
+    seed_job(base, fingerprint="rj", stage="rejected", relevance_score=9)
+    assert next_steps.decide_step(db, _kept(db)) is None
+
+
+def test_decide_step_drops_a_zero_part(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="s9", relevance_score=9)
+    step = next_steps.decide_step(db, _kept(db))
+    assert step is not None
+    assert step.line == "1 strong."
+    assert "good" not in step.line
+
+
+# ── Ready split (D7) ──────────────────────────────────────────────────────────
+
+
+def _seed_ready_split(base: Path) -> dict[str, str]:
+    ids = {
+        "rd": seed_job(base, fingerprint="rd", stage="briefing_ready", stage_updated="2026-03-10 09:00:00"),
+        "dr": seed_job(base, fingerprint="dr", stage="materials_drafted", stage_updated="2026-03-11 09:00:00"),
+    }
+    folder = make_folder(base, "kept", {BRIEFING: "# Briefing\nText"})
+    ids["sc"] = seed_job(
+        base,
+        fingerprint="sc",
+        stage="scored",
+        relevance_score=8,
+        prep_folder_path=str(folder),
+        stage_updated="2026-03-12 09:00:00",
+    )
+    ids["wr"] = seed_job(base, fingerprint="wr", stage="briefing_ready", stage_updated="2026-03-13 09:00:00")
+    _task(base, ids["wr"], "prep")  # a --phase=all run: Phase B still running at briefing_ready
+    ids["dup"] = seed_job(base, fingerprint="dup", stage="briefing_ready", dupe_of="rd")
+    return ids
+
+
+def test_ready_split_sums_to_the_ready_chip(base: Path, db: sqlite3.Connection) -> None:
+    _seed_ready_split(base)
+    kept = _kept(db)
+
+    ready = next_steps.ready_steps(db, kept)
+    writing = ready.writing
+
+    assert _keys(ready.research_done) == ["rd", "sc"]
+    assert _keys(ready.drafts) == ["dr"]
+    assert _keys(writing) == ["wr"]
+    assert writing[0].title == "Writing drafts for Lakeside Supply"
+    assert _keys(next_steps.researching_steps(db, kept, writing=writing)) == ["wr"]
+    assert len(ready.research_done) + len(ready.drafts) + len(writing) == all_jobs.counts(db, kept=kept)["ready"]
+    # A duplicate is in no card, and a card is in one kind only.
+    every = _keys(ready.research_done) + _keys(ready.drafts) + _keys(writing)
+    assert "dup" not in every
+    assert len(every) == len(set(every))
+    assert "wr" not in _keys(ready.research_done)
+
+
+def test_ready_cards_wording_and_buttons(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="rd", stage="briefing_ready")
+    seed_job(base, fingerprint="dr", stage="materials_drafted")
+    ready = next_steps.ready_steps(db, _kept(db))
+
+    done = ready.research_done[0]
+    assert done.kind == next_steps.RESEARCH_DONE
+    assert done.title == "Research done: Lakeside Supply"
+    assert done.line == "Operations Coordinator. Read the briefing, then decide whether to write the application."
+    assert done.actions == (next_steps.Action("Read briefing", return_to.job_page_url("rd"), "primary"),)
+
+    drafts = ready.drafts[0]
+    assert drafts.kind == next_steps.DRAFTS
+    assert drafts.title == "Drafts ready for Lakeside Supply"
+    assert drafts.line == (
+        "Operations Coordinator. Review the resume and cover letter, send them, then mark it applied."
+    )
+    assert drafts.actions == (next_steps.Action("Review and send", return_to.job_page_url("dr"), "primary"),)
+    assert "Read briefing" not in [a.label for a in drafts.actions]
+
+
+def test_ready_cards_are_ordered_oldest_waiting_first_then_by_id(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="new", stage="materials_drafted", stage_updated="2026-03-20 09:00:00")
+    seed_job(base, fingerprint="old", stage="materials_drafted", stage_updated="2026-03-10 09:00:00")
+    seed_job(base, fingerprint="mid", stage="materials_drafted", stage_updated="2026-03-15 09:00:00")
+    ready = next_steps.ready_steps(db, _kept(db))
+    assert _keys(ready.drafts) == ["old", "mid", "new"]
+    assert _keys(ready.drafts) != ["new", "mid", "old"]
+
+
+def test_more_than_three_of_a_kind_become_one_summary_card(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"d{n}", stage="materials_drafted", stage_updated=f"2026-03-1{n} 09:00:00")
+    ready = next_steps.ready_steps(db, _kept(db))
+    assert len(ready.drafts) == 1
+    summary = ready.drafts[0]
+    assert summary.title == "Drafts ready for 4 jobs"
+    assert summary.actions == (next_steps.Action("See them", all_jobs.view_url("ready"), "primary"),)
+    assert "Lakeside Supply" not in summary.title
+
+    # Exactly three stay per-job cards.
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.execute("DELETE FROM jobs WHERE fingerprint = 'd3'")
+    conn.commit()
+    conn.close()
+    three = next_steps.ready_steps(db, _kept(db))
+    assert _keys(three.drafts) == ["d0", "d1", "d2"]
+    assert all(a.href == return_to.job_page_url(s.key) for s in three.drafts for a in s.actions)
+
+
+def test_research_done_summary(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(5):
+        seed_job(base, fingerprint=f"r{n}", stage="briefing_ready")
+    ready = next_steps.ready_steps(db, _kept(db))
+    assert [s.title for s in ready.research_done] == ["Research done for 5 jobs"]
+    assert ready.research_done[0].actions == (next_steps.Action("See them", all_jobs.view_url("ready"), "primary"),)
+    assert ready.drafts == ()
+
+
+# ── Researching (D7) ──────────────────────────────────────────────────────────
+
+
+def test_researching_cards_say_researching_or_writing_drafts(base: Path, db: sqlite3.Connection) -> None:
+    plain = seed_job(base, fingerprint="p1", stage="prep_in_progress", stage_updated="2026-03-10 09:00:00")
+    phase_b = seed_job(base, fingerprint="p2", stage="prep_in_progress", stage_updated="2026-03-11 09:00:00")
+    _task(base, plain, "prep")
+    _task(base, phase_b, "prep_phase_b")
+    kept = _kept(db)
+
+    cards = next_steps.researching_steps(db, kept, writing=())
+
+    assert [(s.key, s.title) for s in cards] == [
+        ("p1", "Researching Lakeside Supply"),
+        ("p2", "Writing drafts for Lakeside Supply"),
+    ]
+    assert cards[0].line == "Operations Coordinator. This page updates when it's done."
+    assert cards[0].kind == next_steps.RESEARCHING
+    assert [a.label for a in cards[0].actions] == ["Open"]
+    assert cards[0].actions[0].kind != "primary"  # nothing is asked of the user
+    assert len(cards) == all_jobs.counts(db, kept=kept)["researching"]
+    assert "Writing drafts for" not in cards[0].title
+
+
+def test_researching_with_no_task_still_reads_researching(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="p1", stage="prep_in_progress")
+    _task(base, "id-p1", "prep_phase_b", status="succeeded")  # a finished task is not "writing drafts"
+    (card,) = next_steps.researching_steps(db, _kept(db), writing=())
+    assert card.title == "Researching Lakeside Supply"
+    assert "Writing" not in card.title
+
+
+def test_researching_summary_over_three(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"p{n}", stage="prep_in_progress")
+    (summary,) = next_steps.researching_steps(db, _kept(db), writing=())
+    assert summary.title == "Researching 4 jobs"
+    assert summary.actions == (next_steps.Action("See them", all_jobs.view_url("researching"), "ghost"),)
+    assert "Lakeside Supply" not in summary.title
+
+
+# ── Interviewing (D8) ─────────────────────────────────────────────────────────
+
+
+def _interview_job(base: Path, fingerprint: str, files: dict[str, str] | None, **cols: object) -> str:
+    folder = make_folder(base, f"co-{fingerprint}", files) if files is not None else None
+    return seed_job(
+        base,
+        fingerprint=fingerprint,
+        stage="interview",
+        prep_folder_path=str(folder) if folder else None,
+        stage_updated="2026-03-20 09:00:00",
+        **cols,
+    )
+
+
+def test_interviewing_with_a_prep_pack(base: Path, db: sqlite3.Connection) -> None:
+    _interview_job(base, "ip", {PREP_PACK: "Questions to expect."})
+    kept = _kept(db)
+
+    (card,) = next_steps.interviewing_steps(db, kept, base / "companies")
+
+    assert card.kind == next_steps.INTERVIEWING
+    assert card.title == "Interviewing at Lakeside Supply"
+    assert card.line == "Operations Coordinator. Your prep pack is ready."
+    assert card.actions == (next_steps.Action("Open prep pack", return_to.job_page_url("ip"), "primary"),)
+    assert (
+        len([c for c in next_steps.interviewing_steps(db, kept, base / "companies")])
+        == (all_jobs.counts(db, kept=kept)["interviewing"])
+    )
+
+
+def test_interviewing_while_the_notes_are_being_written(base: Path, db: sqlite3.Connection) -> None:
+    job_id = _interview_job(base, "iw", {BRIEFING: "# Briefing"})
+    _task(base, job_id, "interview_prep")
+
+    (card,) = next_steps.interviewing_steps(db, _kept(db), base / "companies")
+
+    assert card.line == "Operations Coordinator. findajob is writing your interview notes."
+    assert card.actions == (next_steps.Action("Open", return_to.job_page_url("iw"), "primary"),)
+    assert "prep pack" not in card.line
+
+
+def test_interviewing_with_neither(base: Path, db: sqlite3.Connection) -> None:
+    _interview_job(base, "in", None)
+    (card,) = next_steps.interviewing_steps(db, _kept(db), base / "companies")
+    assert card.line == "Operations Coordinator."
+    assert [a.label for a in card.actions] == ["Open"]
+    assert "ready" not in card.line
+
+
+def test_interviewing_with_an_unreadable_folder_is_not_an_error(
+    base: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _interview_job(base, "iu", {PREP_PACK: "Questions."})
+
+    def _boom(folder: Path) -> list[tuple[str, float]]:
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(job_documents, "list_folder", _boom)
+    (card,) = next_steps.interviewing_steps(db, _kept(db), base / "companies")
+    assert card.line == "Operations Coordinator."
+    assert "prep pack" not in card.line
+
+
+def test_interviewing_is_newest_first_and_summarises_over_three(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(3):
+        _interview_job(base, f"i{n}", None)
+        conn = sqlite3.connect(base / "pipeline.db")
+        conn.execute("UPDATE jobs SET stage_updated = ? WHERE fingerprint = ?", (f"2026-03-1{n} 09:00:00", f"i{n}"))
+        conn.commit()
+        conn.close()
+    three = next_steps.interviewing_steps(db, _kept(db), base / "companies")
+    assert _keys(three) == ["i2", "i1", "i0"]
+
+    _interview_job(base, "i3", None)
+    (summary,) = next_steps.interviewing_steps(db, _kept(db), base / "companies")
+    assert summary.title == "Interviewing for 4 jobs"
+    assert summary.actions == (next_steps.Action("See them", all_jobs.view_url("interviewing"), "primary"),)
+    assert "Lakeside Supply" not in summary.title
+
+
+# ── No reply (D6) ─────────────────────────────────────────────────────────────
+
+
+def test_no_reply_only_inside_the_window(base: Path, db: sqlite3.Connection) -> None:
+    for days in (13, 14, 21, 22):
+        _applied(base, f"a{days}", days)
+    cards = next_steps.no_reply_steps(db, _kept(db), TODAY)
+    assert sorted(_keys(cards)) == ["a14", "a21"]
+    assert "a13" not in _keys(cards)
+    assert "a22" not in _keys(cards)
+    by_key = {s.key: s for s in cards}
+    assert by_key["a14"].title == "No reply from Lakeside Supply in 14 days"
+    assert by_key["a21"].title == "No reply from Lakeside Supply in 21 days"
+    assert by_key["a14"].line == "Operations Coordinator. Follow up, or record that they passed."
+    assert by_key["a14"].actions == (next_steps.Action("Open", return_to.job_page_url("a14"), "primary"),)
+    assert (next_steps.NO_REPLY_MIN_DAYS, next_steps.NO_REPLY_MAX_DAYS) == (14, 21)
+
+
+def test_no_reply_ignores_a_reply_an_interview_and_a_duplicate_but_keeps_outreach(
+    base: Path, db: sqlite3.Connection
+) -> None:
+    _applied(base, "ok", 15)
+    rr = _applied(base, "rr", 15)
+    iv = _applied(base, "iv", 15)
+    _applied(base, "dp", 15, dupe_of="ok")
+    _applied(base, "so", 15, synthetic=1)
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.execute("UPDATE jobs SET stage = 'response_received' WHERE id = ?", (rr,))
+    conn.execute("UPDATE jobs SET stage = 'interview' WHERE id = ?", (iv,))
+    conn.commit()
+    conn.close()
+
+    cards = next_steps.no_reply_steps(db, _kept(db), TODAY)
+
+    assert sorted(_keys(cards)) == ["ok", "so"]
+    for gone in ("rr", "iv", "dp"):
+        assert gone not in _keys(cards)
+
+
+def test_no_reply_falls_back_to_the_stage_change_time_without_an_audit_row(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(
+        base, fingerprint="na", stage="applied", stage_updated=f"{(TODAY - timedelta(days=16)).isoformat()} 08:00:00"
+    )
+    seed_job(
+        base, fingerprint="nb", stage="applied", stage_updated=f"{(TODAY - timedelta(days=3)).isoformat()} 08:00:00"
+    )
+    seed_job(base, fingerprint="nc", stage="applied", stage_updated=None)  # neither: no step
+    cards = next_steps.no_reply_steps(db, _kept(db), TODAY)
+    assert _keys(cards) == ["na"]
+    assert cards[0].title == "No reply from Lakeside Supply in 16 days"
+    assert "nb" not in _keys(cards)
+    assert "nc" not in _keys(cards)
+
+
+def test_no_reply_restarts_after_a_reapply(base: Path, db: sqlite3.Connection) -> None:
+    job_id = _applied(base, "re", 30)  # applied 30 days ago ...
+    add_stage(base, job_id, "applied", at=f"{(TODAY - timedelta(days=15)).isoformat()} 12:00:00")  # ... and again
+    (card,) = next_steps.no_reply_steps(db, _kept(db), TODAY)
+    assert card.title == "No reply from Lakeside Supply in 15 days"
+    assert "30 days" not in card.title
+
+
+def test_no_reply_most_days_first_and_summary_over_three(base: Path, db: sqlite3.Connection) -> None:
+    _applied(base, "x15", 15)
+    _applied(base, "x20", 20)
+    _applied(base, "x17", 17)
+    assert _keys(next_steps.no_reply_steps(db, _kept(db), TODAY)) == ["x20", "x17", "x15"]
+
+    _applied(base, "x18", 18)
+    (summary,) = next_steps.no_reply_steps(db, _kept(db), TODAY)
+    assert summary.title == "No reply on 4 jobs in two weeks"
+    assert summary.actions == (next_steps.Action("See them", all_jobs.view_url("applied"), "primary"),)
+    assert "Lakeside Supply" not in summary.title
+
+
+# ── Shape ─────────────────────────────────────────────────────────────────────
+
+
+def test_steps_are_frozen_plain_data() -> None:
+    step = next_steps.Step(
+        kind="decide", key="decide", title="t", line="l", actions=(next_steps.Action("Go", "/x/", "primary"),)
+    )
+    with pytest.raises(AttributeError):
+        step.title = "other"  # type: ignore[misc]
+    assert next_steps.PER_KIND_MAX == 3
+
+
+# ── Review fixes ──────────────────────────────────────────────────────────────
+
+
+def test_researching_summary_number_is_the_chips_and_writing_cards_follow(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"p{n}", stage="prep_in_progress")
+    ready = seed_job(base, fingerprint="wr", stage="briefing_ready")
+    _task(base, ready, "prep")  # a --phase=all run: in the Ready chip, drafts being written
+    kept = _kept(db)
+
+    ready_cards = next_steps.ready_steps(db, kept)
+    cards = next_steps.researching_steps(db, kept, writing=ready_cards.writing)
+
+    assert [c.title for c in cards] == ["Researching 4 jobs", "Writing drafts for Lakeside Supply"]
+    assert all_jobs.counts(db, kept=kept)["researching"] == 4
+    assert cards[0].actions == (next_steps.Action("See them", all_jobs.view_url("researching"), "ghost"),)
+    assert "Researching 5 jobs" not in [c.title for c in cards]
+    assert _keys(ready_cards.research_done) == []
+
+
+def test_outreach_titles_never_show_the_internal_prefix(base: Path, db: sqlite3.Connection) -> None:
+    _applied(base, "so", 15, synthetic=1, title="[SPEC] Operations Coordinator")
+    seed_job(base, fingerprint="sd", stage="materials_drafted", synthetic=1, title="[SPEC] Office Manager")
+    seed_job(base, fingerprint="sn", stage="applied", synthetic=1, title="[SPEC] Office Manager", company="")
+    kept = _kept(db)
+
+    (reply,) = next_steps.no_reply_steps(db, kept, TODAY)
+    (drafts,) = next_steps.ready_steps(db, kept).drafts
+
+    assert reply.line.startswith("Operations Coordinator.")
+    assert drafts.line.startswith("Office Manager.")
+    for card in (reply, drafts):
+        assert "[SPEC]" not in card.title
+        assert "[SPEC]" not in card.line
+    # The title stands in for a missing company, and is also without the prefix.
+    assert next_steps._who(next_steps._jobs(db, ("jobs.id = 'id-sn'", ()), "jobs.id")[0]) == "Office Manager"
+
+
+def test_no_reply_counts_days_in_the_stacks_zone(base: Path, db: sqlite3.Connection) -> None:
+    # 05:00 UTC on 2026-03-15 is 22:00 on 2026-03-14 in Los Angeles (PDT, UTC-7).
+    # With TODAY = 2026-03-29: UTC day count is 14, the local count is 15.
+    job_id = seed_job(base, fingerprint="la", stage="applied", stage_updated="2026-03-15 05:00:00")
+    add_stage(base, job_id, "applied", at="2026-03-15 05:00:00", old="materials_drafted")
+    today = date(2026, 3, 29)
+
+    (local,) = next_steps.no_reply_steps(db, _kept(db), today, tz="America/Los_Angeles")
+    (utc,) = next_steps.no_reply_steps(db, _kept(db), today, tz="UTC")
+
+    assert local.title == "No reply from Lakeside Supply in 15 days"
+    assert utc.title == "No reply from Lakeside Supply in 14 days"
+    assert "14 days" not in local.title
+
+
+def test_no_reply_zone_also_applies_to_the_stage_updated_fallback(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="lf", stage="applied", stage_updated="2026-03-15 05:00:00")  # no audit row
+    today = date(2026, 3, 29)
+    (local,) = next_steps.no_reply_steps(db, _kept(db), today, tz="America/Los_Angeles")
+    (utc,) = next_steps.no_reply_steps(db, _kept(db), today, tz="UTC")
+    assert local.title.endswith("in 15 days")
+    assert utc.title.endswith("in 14 days")
+    assert not local.title.endswith("in 14 days")
+
+
+def test_a_job_with_neither_company_nor_title_gets_no_card(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="bl", stage="briefing_ready", title="", company="")
+    seed_job(base, fingerprint="ok", stage="briefing_ready")
+    seed_job(base, fingerprint="bi", stage="interview", title="", company="")
+    kept = _kept(db)
+    assert _keys(next_steps.ready_steps(db, kept).research_done) == ["ok"]
+    assert next_steps.interviewing_steps(db, kept, base / "companies") == ()
+    assert "bl" not in _keys(next_steps.ready_steps(db, kept).research_done)
+
+
+def test_a_blank_row_still_counts_in_a_summary_so_it_equals_the_chip(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"p{n}", stage="prep_in_progress")
+    seed_job(base, fingerprint="pb", stage="prep_in_progress", title="", company="")
+    kept = _kept(db)
+
+    (summary,) = next_steps.researching_steps(db, kept, writing=())
+
+    assert summary.title == "Researching 5 jobs"
+    assert all_jobs.counts(db, kept=kept)["researching"] == 5
+    assert "Researching 4 jobs" not in summary.title
+
+
+def test_a_blank_row_still_counts_in_a_ready_summary(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(3):
+        seed_job(base, fingerprint=f"d{n}", stage="materials_drafted")
+    seed_job(base, fingerprint="db", stage="materials_drafted", title="", company="")
+
+    (summary,) = next_steps.ready_steps(db, _kept(db)).drafts
+
+    assert summary.title == "Drafts ready for 4 jobs"
+    assert "Drafts ready for 3 jobs" not in summary.title
+
+
+def test_a_blank_row_still_counts_in_an_interviewing_summary(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(3):
+        seed_job(base, fingerprint=f"i{n}", stage="interview")
+    seed_job(base, fingerprint="ib", stage="interview", title="", company="")
+    kept = _kept(db)
+
+    (summary,) = next_steps.interviewing_steps(db, kept, base / "companies")
+
+    assert summary.title == "Interviewing for 4 jobs"
+    assert all_jobs.counts(db, kept=kept)["interviewing"] == 4
+
+
+def test_a_blank_row_still_counts_in_a_no_reply_summary(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(3):
+        _applied(base, f"n{n}", 15)
+    _applied(base, "nb", 15, title="", company="")
+
+    (summary,) = next_steps.no_reply_steps(db, _kept(db), TODAY)
+
+    assert summary.title == "No reply on 4 jobs in two weeks"
+
+
+def test_researching_steps_needs_writing_so_no_caller_drops_the_writing_cards(
+    base: Path, db: sqlite3.Connection
+) -> None:
+    with pytest.raises(TypeError):
+        next_steps.researching_steps(db, _kept(db))  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        next_steps.researching_steps(db, _kept(db), ())  # type: ignore[misc]
+
+
+# ── Rejection emails ──────────────────────────────────────────────────────────
+
+REVIEW_URL = "/board/rejections-review/"
+SENDER = "recruiting@careers.example.org"
+
+
+def _suggestion(
+    base: Path,
+    n: int,
+    *,
+    subject: str = "Your application to Lakeside Supply",
+    company: str | None = None,
+    matched: str | None = None,
+    action: str = "pending",
+    detected: str | None = None,
+) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO rejection_suggestions (gmail_message_id, received_at, detected_at, sender, subject, "
+            "body_excerpt, extracted_company, matched_job_id, match_status, confidence, suggested_reason, user_action) "
+            "VALUES (?, '2026-03-20 10:00:00', ?, ?, ?, 'We went another way.', ?, ?, "
+            "'exact', 'high', 'company_rejection', ?)",
+            (f"m{n}", detected or f"2026-03-2{n} 10:00:00", SENDER, subject, company, matched, action),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_a_matched_email_names_the_subject_the_company_and_the_title(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="ap", stage="applied")
+    _suggestion(base, 1, subject="Update on your application", matched=job_id, company="Someone Else")
+
+    (card,) = next_steps.rejection_steps(db)
+
+    assert card.title == "Help findajob learn: is this a rejection?"
+    assert (
+        card.line
+        == "\u201cUpdate on your application\u201d from Lakeside Supply looks like a no for Operations Coordinator."
+    )
+    assert card.actions == (next_steps.Action("Answer", REVIEW_URL, "primary"),)
+    assert card.kind == next_steps.REJECTION
+    assert "Someone Else" not in card.line  # the matched job's company wins over the guess
+
+
+def test_an_unmatched_email_with_a_company_names_the_subject_and_the_company(
+    base: Path, db: sqlite3.Connection
+) -> None:
+    _suggestion(base, 1, subject="Thanks for applying", company="Riverbend Goods")
+    (card,) = next_steps.rejection_steps(db)
+    assert card.line == "\u201cThanks for applying\u201d from Riverbend Goods looks like a no."
+    assert "looks like a no for" not in card.line
+
+
+def test_an_email_that_names_no_one_shows_the_subject_only(base: Path, db: sqlite3.Connection) -> None:
+    _suggestion(base, 1, subject="Thanks for applying")
+    (card,) = next_steps.rejection_steps(db)
+    assert card.line == "\u201cThanks for applying\u201d looks like a no."
+    assert " from " not in card.line
+
+
+def test_a_matched_id_with_no_job_row_counts_as_unmatched(base: Path, db: sqlite3.Connection) -> None:
+    _suggestion(base, 1, subject="Thanks for applying", matched="id-gone", company="Riverbend Goods")
+    (card,) = next_steps.rejection_steps(db)
+    assert card.line == "\u201cThanks for applying\u201d from Riverbend Goods looks like a no."
+
+
+def test_a_long_subject_is_cut_at_eighty_characters(base: Path, db: sqlite3.Connection) -> None:
+    _suggestion(base, 1, subject="A" * 120)
+    _suggestion(base, 2, subject="B" * 80, detected="2026-03-01 10:00:00")
+    cards = next_steps.rejection_steps(db)
+    long = next(c for c in cards if "A" in c.line)
+    exact = next(c for c in cards if "B" in c.line)
+    assert long.line == "\u201c" + "A" * 80 + "\u2026\u201d looks like a no."
+    assert "A" * 81 not in long.line
+    assert exact.line == "\u201c" + "B" * 80 + "\u201d looks like a no."  # exactly 80: no ellipsis
+    assert "\u2026" not in exact.line
+
+
+def test_a_dismissed_email_is_not_a_card_and_emails_come_newest_first(base: Path, db: sqlite3.Connection) -> None:
+    _suggestion(base, 1, subject="old one", detected="2026-03-01 10:00:00")
+    _suggestion(base, 2, subject="new one", detected="2026-03-05 10:00:00")
+    _suggestion(base, 3, subject="gone one", action="dismissed", detected="2026-03-09 10:00:00")
+    cards = next_steps.rejection_steps(db)
+    assert [c.line.split("\u201d")[0].lstrip("\u201c") for c in cards] == ["new one", "old one"]
+    assert not any("gone one" in c.line for c in cards)
+
+
+def test_equal_detection_times_are_ordered_by_id(base: Path, db: sqlite3.Connection) -> None:
+    for n in (1, 2, 3):
+        _suggestion(base, n, subject=f"mail {n}", detected="2026-03-05 10:00:00")
+    cards = next_steps.rejection_steps(db)
+    assert [c.key for c in cards] == ["3", "2", "1"]
+
+
+def test_four_pending_emails_become_one_summary_card(base: Path, db: sqlite3.Connection) -> None:
+    for n in (1, 2, 3, 4):
+        _suggestion(base, n, subject=f"mail {n}")
+    (summary,) = next_steps.rejection_steps(db)
+    assert summary.title == "Help findajob learn: 4 emails look like rejections"
+    assert summary.actions == (next_steps.Action("Answer them", REVIEW_URL, "primary"),)
+    assert "mail" not in summary.line
+    # Three is still three cards.
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.execute("UPDATE rejection_suggestions SET user_action = 'dismissed' WHERE id = 4")
+    conn.commit()
+    conn.close()
+    assert len(next_steps.rejection_steps(db)) == 3
+
+
+def test_no_pending_email_means_no_card(base: Path, db: sqlite3.Connection) -> None:
+    assert next_steps.rejection_steps(db) == ()
+
+
+def test_the_sender_address_is_never_shown(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="ap", stage="applied")
+    _suggestion(base, 1, matched=job_id)
+    _suggestion(base, 2, company="Riverbend Goods")
+    _suggestion(base, 3)
+    cards = next_steps.rejection_steps(db)
+    assert len(cards) == 3
+    for card in cards:
+        text = " ".join([card.title, card.line, *(a.label + a.href for a in card.actions)])
+        assert SENDER not in text
+        assert "example.org" not in text
+        assert "recruiting" not in text
+
+
+# ── Suggested rules ───────────────────────────────────────────────────────────
+
+RULES_URL = "/board/filter-proposals/"
+PATTERN = r"\bwarehouse\s+associate\b"
+
+
+def _proposal(base: Path, n: int, status: str = "pending") -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO filter_proposals (pattern, pattern_norm, status) VALUES (?, ?, ?)",
+            (PATTERN + str(n), f"norm{n}", status),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_no_pending_proposal_means_no_rule_card(base: Path, db: sqlite3.Connection) -> None:
+    assert next_steps.rule_step(db) is None
+    _proposal(base, 1, status="applied")
+    assert next_steps.rule_step(db) is None
+
+
+def test_one_proposal_reads_as_a_rule(base: Path, db: sqlite3.Connection) -> None:
+    _proposal(base, 1)
+    _proposal(base, 2, status="applied")
+    step = next_steps.rule_step(db)
+    assert step is not None
+    assert step.title == "findajob suggests a rule"
+    assert step.line == "Based on jobs you passed on. Nothing is hidden until you say yes."
+    assert step.actions == (next_steps.Action("Have a look", RULES_URL),)
+    assert step.kind == next_steps.RULE
+    assert "rules" not in step.title
+
+
+def test_two_proposals_read_as_two_rules_and_the_pattern_is_never_shown(base: Path, db: sqlite3.Connection) -> None:
+    _proposal(base, 1)
+    _proposal(base, 2)
+    step = next_steps.rule_step(db)
+    assert step is not None
+    assert step.title == "findajob suggests 2 rules"
+    text = " ".join([step.title, step.line, *(a.label + a.href for a in step.actions)])
+    assert "warehouse" not in text
+    assert "\\b" not in text
+
+
+# ── Setup and the new version ─────────────────────────────────────────────────
+
+CHANGELOG = "https://example.org/changelog"
+UPDATE = update_check.UpdateBanner(current="1.2.3", latest="1.4.5", substrate="docker", changelog_url=CHANGELOG)
+ZONE = "Etc/GMT+3"
+
+
+def _setup(**over: object) -> tuple[next_steps.Step, ...]:
+    args: dict[str, object] = {"update": None, "timezone": None, "budget": False, "sources": (False, 0)}
+    args.update(over)
+    return next_steps.setup_steps(**args)  # type: ignore[arg-type]
+
+
+def test_nothing_pending_means_no_setup_card() -> None:
+    assert _setup() == ()
+
+
+def test_the_update_card_is_its_own_card_with_two_buttons_and_no_versions() -> None:
+    (card,) = _setup(update=UPDATE)
+    assert card.kind == next_steps.UPDATE
+    assert card.title == "A new version is ready"
+    assert card.line == "See what's new, then update when it suits you."
+    assert card.actions == (
+        next_steps.Action("What's new", CHANGELOG, "ghost", external=True),
+        next_steps.Action("How to update", "/docs/operations/install-docker#updating", "primary"),
+    )
+    text = " ".join([card.title, card.line, *(a.label for a in card.actions)])
+    assert "1.2.3" not in text
+    assert "1.4.5" not in text
+
+
+def test_with_everything_pending_the_update_card_then_one_setup_card_for_sources() -> None:
+    cards = _setup(update=UPDATE, timezone=ZONE, budget=True, sources=(True, 4))
+    assert [c.kind for c in cards] == [next_steps.UPDATE, next_steps.SETUP]
+    setup = cards[1]
+    assert setup.title == "Choose where findajob looks for jobs"
+    assert setup.line == "It is using its starting list of job sites. Two more setup items are waiting."
+    assert setup.actions == (next_steps.Action("Set up", "/settings/active-sources/"),)
+    assert setup.key == "sources"
+    # Only one setup card: neither of the others has a card of its own yet.
+    text = " ".join(c.title + c.line for c in cards)
+    assert "monthly budget" not in text
+    assert "New time zone waiting" not in text
+
+
+def test_with_budget_and_time_zone_pending_the_budget_card_says_one_more() -> None:
+    (card,) = _setup(timezone=ZONE, budget=True)
+    assert card.title == "Set a monthly budget"
+    assert card.line == "Nothing limits spending yet. One more setup item is waiting."
+    assert card.actions == (next_steps.Action("Set up", "/settings/spend-ceiling/"),)
+    assert "Two more" not in card.line
+
+
+def test_with_sources_and_budget_pending_the_sources_card_says_one_more() -> None:
+    (card,) = _setup(budget=True, sources=(True, 2))
+    assert card.title == "Choose where findajob looks for jobs"
+    assert card.line.endswith(" One more setup item is waiting.")
+    assert "Two more" not in card.line
+
+
+def test_the_time_zone_card_always_has_its_line_and_never_the_zone() -> None:
+    (card,) = _setup(timezone=ZONE)
+    assert card.title == "New time zone waiting"
+    assert card.line == "Your new time zone starts after the next update."
+    assert card.actions == (next_steps.Action("Time zone settings", "/settings/timezone/"),)
+    assert "more setup" not in card.line
+    text = " ".join([card.title, card.line, *(a.label + a.href for a in card.actions)])
+    assert "GMT" not in text
+    assert ZONE not in text
+
+
+def test_the_budget_card_alone_has_no_extra_sentence() -> None:
+    (card,) = _setup(budget=True)
+    assert card.line == "Nothing limits spending yet."
+    assert "waiting" not in card.line
+
+
+def test_the_sources_count_is_not_shown() -> None:
+    (card,) = _setup(sources=(True, 7))
+    assert "7" not in card.title + card.line
+
+
+# ── The strip ─────────────────────────────────────────────────────────────────
+
+
+def test_the_strip_has_six_items_with_their_counts_and_links(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="briefing_ready")
+    seed_job(base, fingerprint="b", stage="prep_in_progress")
+    seed_job(base, fingerprint="c", stage="applied")
+    seed_job(base, fingerprint="d", stage="response_received")
+    seed_job(base, fingerprint="e", stage="interview")
+    counts = all_jobs.counts(db, kept=_kept(db))
+
+    strip = next_steps.strip(counts)
+
+    assert [(i.label, i.count, i.href) for i in strip] == [
+        ("Found", 5, all_jobs.view_url("all")),
+        ("Researching", 1, all_jobs.view_url("researching")),
+        ("Ready for you", 1, all_jobs.view_url("ready")),
+        ("Applied", 2, all_jobs.view_url("applied")),
+        ("Interviewing", 1, all_jobs.view_url("interviewing")),
+        ("Offer", 0, all_jobs.view_url("offer")),
+    ]
+    assert [i.href for i in strip][2] == "/jobs/?view=ready"
+
+
+def test_the_strip_keeps_its_zeros_and_is_empty_at_first_run(base: Path, db: sqlite3.Connection) -> None:
+    assert next_steps.strip(all_jobs.counts(db, kept=_kept(db))) == ()
+    seed_job(base, fingerprint="a", stage="rejected")
+    strip = next_steps.strip(all_jobs.counts(db, kept=_kept(db)))
+    assert len(strip) == 6
+    assert [i.count for i in strip][1:] == [0, 0, 0, 0, 0]
+
+
+# ── The greeting ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("hour", "minute", "word"),
+    [
+        (4, 59, "Good evening"),
+        (0, 0, "Good evening"),
+        (5, 0, "Good morning"),
+        (11, 59, "Good morning"),
+        (12, 0, "Good afternoon"),
+        (17, 59, "Good afternoon"),
+        (18, 0, "Good evening"),
+        (23, 59, "Good evening"),
+    ],
+)
+def test_the_greeting_follows_the_local_hour(hour: int, minute: int, word: str) -> None:
+    assert next_steps.greeting(datetime(2026, 3, 30, hour, minute)) == word
+
+
+# ── in_flight ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("kind", [*background_tasks.PREP_TASK_KINDS, "interview_prep"])
+def test_in_flight_is_true_with_a_running_task_of_every_prep_kind_and_interview_prep(
+    base: Path, db: sqlite3.Connection, kind: str
+) -> None:
+    job_id = seed_job(base, fingerprint="a", stage="prep_in_progress")
+    assert next_steps.in_flight(db) is False
+    _task(base, job_id, kind)
+    assert next_steps.in_flight(db) is True
+
+
+def test_in_flight_is_false_for_a_running_task_of_another_kind(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="a", stage="prep_in_progress")
+    _task(base, job_id, "speculative_research")
+    assert next_steps.in_flight(db) is False
+
+
+def test_in_flight_ignores_a_finished_task_another_kind_and_a_duplicate(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="a", stage="prep_in_progress")
+    dupe = seed_job(base, fingerprint="b", stage="prep_in_progress", dupe_of="a")
+    _task(base, job_id, "prep", status="succeeded")
+    _task(base, job_id, "speculative_research")
+    _task(base, dupe, "prep")
+    assert next_steps.in_flight(db) is False
+
+
+# ── build ─────────────────────────────────────────────────────────────────────
+
+NOW = datetime(2026, 3, 30, 9, 30)
+
+
+def _build(base: Path, db: sqlite3.Connection, **over: object) -> next_steps.Home:
+    """``build`` with the search facts given as plain values (wrapped in callables) or as callables."""
+    args: dict[str, object] = {
+        "kept": _kept(db),
+        "today": TODAY,
+        "tz": "UTC",
+        "now": NOW,
+        "companies_root": base / "companies",
+        "update": None,
+        "timezone": None,
+        "budget": False,
+        "sources": (False, 0),
+        "when": None,
+        "search_enabled": False,
+        "searching": False,
+    }
+    args.update(over)
+    for name in ("when", "search_enabled", "searching"):
+        value = args[name]
+        if not callable(value):
+            args[name] = lambda value=value: value
+    return next_steps.build(db, **args)  # type: ignore[arg-type]
+
+
+def _boom() -> object:
+    raise AssertionError("a search fact was read for a page that does not show the empty state")
+
+
+def test_the_search_facts_are_not_read_while_there_are_main_steps(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="n9", relevance_score=9)
+    home = _build(base, db, when=_boom, search_enabled=_boom, searching=_boom)
+    assert home.count == 1
+    assert home.empty is None
+
+
+def test_the_search_facts_are_not_read_while_something_is_researching(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="wr", stage="briefing_ready")
+    _task(base, job_id, "prep")
+    home = _build(base, db, when=_boom, search_enabled=_boom, searching=_boom)
+    assert home.count == 0
+    assert home.empty is None
+
+
+def test_a_running_search_reads_only_that_fact(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    home = _build(base, db, when=_boom, search_enabled=_boom, searching=lambda: True)
+    assert home.empty == next_steps.Empty("searching", decide.SEARCHING, False)
+
+
+def test_each_search_fact_is_read_once_for_an_empty_state(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    reads: list[str] = []
+
+    def fact(name: str, value: object) -> object:
+        def read() -> object:
+            reads.append(name)
+            return value
+
+        return read
+
+    home = _build(
+        base,
+        db,
+        when=fact("when", "tonight"),
+        search_enabled=fact("search_enabled", True),
+        searching=fact("searching", False),
+    )
+    assert home.empty is not None and home.empty.kind == "all_done"
+    assert sorted(reads) == ["search_enabled", "searching", "when"]
+
+
+def test_a_day_with_things_to_do_counts_only_the_main_cards(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="n9", relevance_score=9)  # decide: 1 card
+    seed_job(base, fingerprint="d1", stage="materials_drafted", stage_updated="2026-03-10 09:00:00")
+    for n in range(4):  # a summary card: counts as one
+        seed_job(base, fingerprint=f"r{n}", stage="briefing_ready", stage_updated=f"2026-03-1{n} 09:00:00")
+    seed_job(base, fingerprint="p1", stage="prep_in_progress")  # researching: not counted
+    _suggestion(base, 1)
+    _proposal(base, 1)  # Also: not counted
+
+    home = _build(base, db, budget=True, update=UPDATE)
+
+    assert [s.kind for s in home.steps] == [
+        next_steps.DECIDE,
+        next_steps.DRAFTS,
+        next_steps.RESEARCH_DONE,
+        next_steps.REJECTION,
+    ]
+    assert home.count == 4
+    assert home.heading == "Good morning. 4 things today."
+    assert home.subline == "Most important first. Each one takes a minute or two."
+    assert [s.key for s in home.researching] == ["p1"]
+    assert [s.kind for s in home.also] == [next_steps.RULE, next_steps.UPDATE, next_steps.SETUP]
+    assert home.empty is None
+    assert "5 things" not in home.heading
+
+
+def test_the_heading_for_one_thing_and_for_none(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="n9", relevance_score=9)
+    one = _build(base, db, now=datetime(2026, 3, 30, 13, 0))
+    assert one.heading == "Good afternoon. 1 thing today."
+    assert "1 things" not in one.heading
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.execute("UPDATE jobs SET stage = 'rejected'")
+    conn.commit()
+    conn.close()
+    none = _build(base, db, now=datetime(2026, 3, 30, 19, 0))
+    assert none.heading == "Good evening."
+    assert none.subline == ""
+    assert none.count == 0
+
+
+def test_the_main_cards_come_in_the_plans_order(base: Path, db: sqlite3.Connection) -> None:
+    _applied(base, "nr", 15)
+    seed_job(base, fingerprint="rd", stage="briefing_ready")
+    seed_job(base, fingerprint="dr", stage="materials_drafted")
+    seed_job(base, fingerprint="iv", stage="interview")
+    # Another company: a match at a company with an open application is not a new match.
+    seed_job(base, fingerprint="n9", relevance_score=9, company="Riverbend Goods")
+    _suggestion(base, 1)
+    home = _build(base, db)
+    assert [s.kind for s in home.steps] == [
+        next_steps.DECIDE,
+        next_steps.INTERVIEWING,
+        next_steps.DRAFTS,
+        next_steps.RESEARCH_DONE,
+        next_steps.NO_REPLY,
+        next_steps.REJECTION,
+    ]
+
+
+def test_writing_drafts_cards_land_in_researching_and_are_not_counted(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="wr", stage="briefing_ready")
+    _task(base, job_id, "prep")
+    home = _build(base, db)
+    assert [s.title for s in home.researching] == ["Writing drafts for Lakeside Supply"]
+    assert home.steps == ()
+    assert home.count == 0
+    assert home.empty is None  # something is still being researched, so it is not "all done"
+    assert home.in_flight is True
+
+
+def test_the_strip_is_empty_at_first_run_and_full_after(base: Path, db: sqlite3.Connection) -> None:
+    assert _build(base, db).strip == ()
+    seed_job(base, fingerprint="a", stage="rejected")
+    assert len(_build(base, db).strip) == 6
+
+
+def test_first_run_says_when_the_first_search_runs(base: Path, db: sqlite3.Connection) -> None:
+    home = _build(base, db, when="tonight at 2:00 AM", search_enabled=True)
+    assert home.empty == next_steps.Empty("first_run", decide.first_run_text("tonight at 2:00 AM"), True)
+    assert home.empty is not None
+    assert home.empty.text == "Your first search hasn't run yet. It runs tonight at 2:00 AM."
+    assert home.heading == "Good morning."
+    assert "All done" not in home.empty.text
+
+
+def test_first_run_has_no_search_now_button_when_the_tile_is_off(base: Path, db: sqlite3.Connection) -> None:
+    home = _build(base, db, when=None, search_enabled=False)
+    assert home.empty == next_steps.Empty("first_run", decide.FIRST_RUN, False)
+
+
+def test_all_done_with_and_without_a_next_search(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    with_when = _build(base, db, when="tonight at 2:00 AM", search_enabled=True)
+    without = _build(base, db, when=None, search_enabled=False)
+    assert with_when.empty == next_steps.Empty(
+        "all_done", "All done for today. The next search runs tonight at 2:00 AM.", True
+    )
+    assert without.empty == next_steps.Empty("all_done", "All done for today.", False)
+    assert "next search" not in without.empty.text  # type: ignore[union-attr]
+
+
+def test_while_a_search_runs_the_empty_state_says_so_and_has_no_button(base: Path, db: sqlite3.Connection) -> None:
+    first = _build(base, db, when="tonight", search_enabled=True, searching=True)
+    assert first.empty == next_steps.Empty("searching", decide.SEARCHING, False)
+    seed_job(base, fingerprint="a", stage="rejected")
+    later = _build(base, db, when="tonight", search_enabled=True, searching=True)
+    assert later.empty == next_steps.Empty("searching", decide.SEARCHING, False)
+    assert "All done" not in later.empty.text  # type: ignore[union-attr]
+
+
+def test_no_empty_state_while_there_is_something_to_do(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="n9", relevance_score=9)
+    home = _build(base, db, searching=True, search_enabled=True, when="tonight")
+    assert home.empty is None
+
+
+def test_the_also_cards_come_in_the_rulings_order(base: Path, db: sqlite3.Connection) -> None:
+    _proposal(base, 1)
+    home = _build(base, db, update=UPDATE, timezone=ZONE, budget=True, sources=(True, 3))
+    assert [(c.kind, c.key) for c in home.also] == [
+        (next_steps.RULE, "rules"),
+        (next_steps.UPDATE, "update"),
+        (next_steps.SETUP, "sources"),
+    ]
+    assert home.also[2].line.endswith("Two more setup items are waiting.")
+    assert "One more" not in home.also[2].line
+
+
+def test_build_agrees_with_the_chips(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="n9", relevance_score=9)
+    seed_job(base, fingerprint="n7", relevance_score=7)
+    seed_job(base, fingerprint="dr", stage="materials_drafted")
+    kept = _kept(db)
+    home = _build(base, db, kept=kept)
+    counts = all_jobs.counts(db, kept=kept)
+    assert home.steps[0].title == f"Decide on {counts['new']} new matches"
+    assert [i.count for i in home.strip] == [
+        counts[v] for v in ("all", "researching", "ready", "applied", "interviewing", "offer")
+    ]
+
+
+# ── digest ────────────────────────────────────────────────────────────────────
+
+
+def test_the_digest_is_sixteen_lowercase_hex_characters_and_stable(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="p1", stage="prep_in_progress")
+    first = _build(base, db)
+    again = _build(base, db)
+    assert len(first.digest) == 16
+    assert set(first.digest) <= set("0123456789abcdef")
+    assert first.digest == again.digest == next_steps.digest(first)
+
+
+def test_the_digest_changes_when_research_finishes_or_a_count_moves(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="p1", stage="prep_in_progress")
+    _task(base, job_id, "prep")
+    before = _build(base, db)
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.execute("UPDATE jobs SET stage = 'briefing_ready' WHERE id = ?", (job_id,))
+    conn.execute("UPDATE background_tasks SET status = 'succeeded'")
+    conn.commit()
+    conn.close()
+    done = _build(base, db)
+    assert done.digest != before.digest
+    seed_job(base, fingerprint="a", stage="applied")
+    assert _build(base, db).digest != done.digest
+
+
+def test_the_digest_ignores_the_time_of_day_and_the_empty_text(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="applied")
+    morning = _build(base, db, now=datetime(2026, 3, 30, 9, 0))
+    evening = _build(base, db, now=datetime(2026, 3, 30, 19, 0), when="tonight")
+    assert morning.digest == evening.digest
+
+
+def test_the_digest_follows_a_cards_line(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="applied")
+    plain = _build(base, db, timezone=ZONE)
+    more = _build(base, db, timezone=ZONE, budget=True)  # the budget card leads, with a "one more" sentence
+    assert plain.digest != more.digest
+
+
+def test_the_digest_follows_the_empty_kind_but_not_its_text(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    all_done = _build(base, db, when="tonight at 2:00 AM", search_enabled=True)
+    searching = _build(base, db, when="tonight at 2:00 AM", search_enabled=True, searching=True)
+    assert all_done.empty is not None and searching.empty is not None
+    assert (all_done.empty.kind, searching.empty.kind) == ("all_done", "searching")
+    assert all_done.digest != searching.digest
+    # The same kind, different clock and different words: the same digest.
+    later = _build(base, db, now=datetime(2026, 3, 30, 19, 0), when="tomorrow at 6:00 AM", search_enabled=True)
+    assert later.empty is not None and later.empty.text != all_done.empty.text
+    assert later.digest == all_done.digest
+
+
+def test_the_digest_of_two_homes_that_differ_only_in_empty_kind_differs(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    home = _build(base, db, when="tonight", search_enabled=True)
+    assert home.empty is not None
+    other = replace(home, empty=replace(home.empty, kind="searching"))
+    none = replace(home, empty=None)
+    assert len({next_steps.digest(home), next_steps.digest(other), next_steps.digest(none)}) == 3

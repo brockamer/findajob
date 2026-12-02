@@ -1358,3 +1358,36 @@ button.chip:hover {
     flex-wrap: wrap;
   }
 }
+
+/* --- next steps (#1404) --- */
+.next-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 14px 0 20px;
+}
+.next-strip .arrow {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.next-empty {
+  margin: 0 0 12px;
+}
+.next-empty p {
+  margin: 0 0 10px;
+}
+.next-empty p:last-child {
+  margin-bottom: 0;
+}
+.steps.researching {
+  margin-top: 12px;
+}
+.next-also {
+  margin-bottom: 12px;
+}
+@media (max-width: 760px) {
+  .next-strip .arrow {
+    display: none;
+  }
+}
