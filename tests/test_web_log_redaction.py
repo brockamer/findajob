@@ -102,7 +102,9 @@ def test_cross_site_warning_redacts_token(
 ) -> None:
     client = TestClient(_app(tmp_path, monkeypatch), follow_redirects=False)
     with caplog.at_level(logging.WARNING, logger="findajob.web.middleware.cross_site"):
-        resp = client.post(LINK, headers={**_auth(), "Origin": "https://evil.example"})
+        # A real form body: the link path refuses a POST that is not a small urlencoded
+        # form (411/413/415) before the cross-site check runs.
+        resp = client.post(LINK, data={"address": "x"}, headers={**_auth(), "Origin": "https://evil.example"})
     assert resp.status_code == 403
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "cross-site request rejected" in text
