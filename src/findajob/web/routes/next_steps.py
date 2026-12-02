@@ -26,6 +26,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
@@ -50,6 +51,10 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     the stack's own zone, the zone ``_now`` reads. The setup reminders read the board banners' dismissal
     cookies and write none. The search facts are passed as callables, so a page with steps and every
     poll of it read none of them.
+
+    Every database read of the page, the kept-briefing set and ``build``'s own, runs inside one
+    ``read_snapshot``, so the counts, the cards and the poll flag agree even when a prep task finishes
+    mid-request. The filesystem reads (briefing files, interview folders) are not covered by it.
     """
     base_root = request.app.state.base_root
     now = _now()
@@ -58,21 +63,26 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
         tile = CRON_TILES_BY_SLUG.get("triage")
         return tile is not None and tile.enabled
 
-    return next_steps.build(
-        db,
-        kept=new_matches.kept_briefing_fingerprints(db),
-        today=now.date(),
-        tz=None,
-        now=now,
-        companies_root=request.app.state.companies_root,
-        update=update_check.update_banner_state(request, background_tasks),
-        timezone=setup_reminders.timezone_reminder(request.cookies, base_root),
-        budget=setup_reminders.budget_reminder(request.cookies),
-        sources=setup_reminders.sources_reminder(request.cookies),
-        when=lambda: decide.next_search_words(now),
-        search_enabled=search_enabled,
-        searching=lambda: is_currently_running("triage", base_root),
-    )
+    update = update_check.update_banner_state(request, background_tasks)
+    timezone = setup_reminders.timezone_reminder(request.cookies, base_root)
+    budget = setup_reminders.budget_reminder(request.cookies)
+    sources = setup_reminders.sources_reminder(request.cookies)
+    with read_snapshot(db):
+        return next_steps.build(
+            db,
+            kept=new_matches.kept_briefing_fingerprints(db),
+            today=now.date(),
+            tz=None,
+            now=now,
+            companies_root=request.app.state.companies_root,
+            update=update,
+            timezone=timezone,
+            budget=budget,
+            sources=sources,
+            when=lambda: decide.next_search_words(now),
+            search_enabled=search_enabled,
+            searching=lambda: is_currently_running("triage", base_root),
+        )
 
 
 def _context(home: next_steps.Home) -> dict[str, Any]:

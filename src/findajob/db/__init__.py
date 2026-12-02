@@ -41,6 +41,8 @@ or domain modules — this module is *only* the connection door.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -88,3 +90,27 @@ def connect(
         uri = f"file:{path}?mode=ro"
         return sqlite3.connect(uri, uri=True, timeout=timeout, check_same_thread=check_same_thread)
     return sqlite3.connect(str(path), timeout=timeout, check_same_thread=check_same_thread)
+
+
+@contextmanager
+def read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
+    """Run every SELECT inside the block against one consistent view of the database (#1404).
+
+    A web request connection autocommits, so each SELECT sees whatever was committed just before it:
+    a page that reads in several steps can show a count without its card when a background task
+    finishes in between. ``BEGIN`` (deferred) makes the first SELECT fix the view for the rest. Under
+    WAL that view is a snapshot that never blocks a writer; keep the block short and put only the reads
+    in it. The block is read-only, so it always ends with ``ROLLBACK``, also when it raises.
+
+    When the connection is already in a transaction this does nothing: the caller's transaction is
+    the view, and it is neither committed nor rolled back here. Only the database is covered; a read of
+    the filesystem inside the block (a folder listing, a briefing file) is not part of the snapshot.
+    """
+    if db.in_transaction:
+        yield
+        return
+    db.execute("BEGIN")
+    try:
+        yield
+    finally:
+        db.rollback()

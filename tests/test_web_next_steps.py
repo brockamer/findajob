@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from findajob import config_loader
 from findajob.fetchers.adapters import registry
-from findajob.web import decide, next_steps, update_check
+from findajob.web import decide, new_matches, next_steps, update_check
 from findajob.web.app import create_app
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG
 from findajob.web.routes import materials
@@ -554,6 +554,28 @@ def test_the_poll_stops_when_work_ends_with_no_change_to_the_cards(
     assert 'id="next-body"' in response.text
     assert "hx-trigger" not in response.text
     assert "Your prep pack is ready." in visible_text(response.text)
+
+
+@pytest.mark.parametrize("url", ["/next/", "/next/steps"])
+def test_the_page_reads_the_database_inside_one_snapshot(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    """Each read of the page runs inside the request's one read transaction, so the counts and the cards agree."""
+    seen: dict[str, bool] = {}
+
+    def spy(name: str, real: object) -> object:
+        def wrapper(db: sqlite3.Connection, *args: object, **kwargs: object) -> object:
+            seen[name] = db.in_transaction
+            return real(db, *args, **kwargs)  # type: ignore[operator]
+
+        return wrapper
+
+    monkeypatch.setattr(new_matches, "kept_briefing_fingerprints", spy("kept", new_matches.kept_briefing_fingerprints))
+    monkeypatch.setattr(next_steps, "ready_steps", spy("ready", next_steps.ready_steps))
+    monkeypatch.setattr(next_steps, "in_flight", spy("in_flight", next_steps.in_flight))
+    seed_job(base, fingerprint="s9", relevance_score=9)
+    assert client.get(url, headers=HX).status_code == 200
+    assert seen == {"kept": True, "ready": True, "in_flight": True}
 
 
 def test_a_poll_without_htmx_goes_to_the_page(base: Path, client: TestClient) -> None:
