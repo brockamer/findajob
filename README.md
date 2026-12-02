@@ -1,101 +1,108 @@
 # findajob
 
-**Self-hosted job search infrastructure: AI triages thousands of listings down to a handful, generates tailored materials for the ones worth applying to, and learns from every rejection.**
+[![CI](https://github.com/brockamer/findajob/actions/workflows/ci.yml/badge.svg)](https://github.com/brockamer/findajob/actions/workflows/ci.yml)
 
-> **Under heavy active development (updated 2026-11-29).** Expect frequent changes, including to behaviour and documentation. Pin your install to a release tag, read the release notes before upgrading, and see [`docs/status.md`](docs/status.md) for where things stand. Issues are welcome, and pull requests are welcome for documentation and refactors; see [CONTRIBUTING.md](CONTRIBUTING.md).
+**A job-search assistant you run yourself. Each night it reads new job listings and scores them against your background, shows you the few worth your time, and drafts the application for the ones you choose.**
 
-The modern job search grinds people down — hundreds of listings per day, most irrelevant; the same cover letter rewritten at midnight; black-hole rejections that tell you nothing about whether you targeted wrong, wrote wrong, or got unlucky. findajob absorbs the triage, the tailoring, and the tracking so your attention goes to the few applications actually worth sending.
+> **Under active development.** Expect frequent changes, including to behaviour and documentation. Pin your install to a release tag, read the release notes in [`CHANGELOG.md`](CHANGELOG.md) before upgrading, and see [`docs/status.md`](docs/status.md) for where things stand. Issues are welcome, and pull requests are welcome for documentation and refactors; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Pre-1.0 means active development.
+A job search means hundreds of listings, most of them irrelevant; the same cover letter rewritten at midnight; and rejections that tell you nothing. findajob takes on the sorting, the tailoring and the tracking so your attention goes to the few applications worth sending.
 
-**Who this is for.** Two kinds of reader. People who use an instance through its web UI, including a job seeker with no technical background using an instance someone else runs for them. And operators, who install and run instances for themselves or for other people; installing and running an instance assumes Docker, a terminal, git and SQLite, and the operator documentation assumes those skills ([Decision 37](docs/roadmap.md); the web-UI reader is [Decision 40](docs/roadmap.md)). Where the project stands, what is next and the rules every change follows: [`docs/status.md`](docs/status.md).
+![The board: new matches sorted by score](docs/screenshots/dashboard.png)
 
-![Dashboard](docs/screenshots/dashboard.png)
+*Fictional demo data.*
 
-*Fictional demo data — a cross-discipline candidate's program, operations, and customer-facing roles. The same pipeline works for every field; only your candidate profile changes.*
+---
+
+## Who this is for
+
+- **You use findajob in a web browser.** That includes a job seeker with no technical background using an instance that someone else runs for them. Everything you do happens in the browser. Start with the [daily workflow](docs/usage.md) and what findajob [costs](docs/getting-started/cost.md).
+- **You install and run findajob**, for yourself or for other people. That takes a Linux machine with Docker, a terminal, git and SQLite. Start with the [getting-started guide](docs/getting-started/README.md) and the [Docker install guide](docs/operations/install-docker.md).
 
 ---
 
 ## What it does
 
-- **Cuts the noise so you can focus.** Every morning it pulls hundreds of fresh listings, scores each one against your background, and surfaces only the handful worth your attention. Most job tools track what you applied to; this one finds the few worth applying to.
-- **Writes the application for you to finish.** Flag a job and findajob researches the company and drafts a briefing; approve it and a second pass produces the full package — a tailored resume, a cover letter, and outreach drafts that name real contacts from your network.
-- **Learns from your rejections.** Each job that doesn't pan out gets tagged with a reason — *Skills Mismatch*, *Geography*, *Compensation*. findajob will feed your own rejection reasons and real outcomes straight into how it scores each new job.
-- **Works for any field.** It works for a social worker, teacher, accountant, software engineer, or trades professional alike. Only your profile changes.
-
-Example: thirty days on one instance:
-
-```
-Listings ingested                8,393   ── 30-day window
-Worth a look (AI-scored)           187      2.2%
-Entered the prep pipeline           93      50% of those
-Applications submitted              59      63% of prepped
-Interviews from those 59 apps       13      22%
-```
-
-8,393 listings narrowed to 59 applications — and 13 interviews — in a month. Interview rates are unpredictable; what the system does is shrink the application volume you need to get them.
+- **Finds and scores jobs overnight.** Each night findajob pulls listings from the job sources you turn on and gives each one a score from 1 to 10 against your profile. Fixed rules score obvious mismatches 1 or 2 without calling the AI, such as titles you excluded and places outside your target locations. The board shows jobs scoring 7 or more by default.
+  - Sources: LinkedIn search through a RapidAPI account (Indeed and Bing are opt-in), company career pages (Greenhouse, Ashby and Lever), job-alert emails from your Gmail, a few free job boards, and any posting you paste in.
+- **Drafts the application for you to finish.** Flag a job and findajob researches the company and writes a briefing with a fit analysis. Read it, then continue: findajob writes a tailored resume from your master resume, a cover letter in your voice, a recruiter-style critique of both, and outreach messages to people you know at the company (when you have uploaded your LinkedIn connections). When you mark a job Interviewing it also writes interview prep.
+- **Tracks what happens next.** The board follows each job from a match through applied, interview and offer, or a pass. With Gmail connected, findajob also spots rejection emails and suggests them for you to confirm; it never changes a job on its own.
+- **Records why you turn jobs down, and uses it only where you can see it.** Each time you reject a job you give a reason. Once a week findajob can propose a rule that hides job titles you keep rejecting, and a rule applies only when you approve it. A trial that also counts your interviews and offers runs in watch-only mode: it records what it would change and changes no score. A page on the board asks whether higher scores have led to interviews for you, and [dated results](docs/evals.md) test the learning on made-up jobs. How each step works is on one page: [find, prep, learn](docs/architecture/find-prep-learn.md).
+- **Is not tied to one field.** What it looks for comes from your profile, which the onboarding interview writes from your own answers. The LinkedIn search asks for mid-senior and director level, full-time roles by default, and the Indeed and Bing searches use the US. Change the country, seniority levels and job types on the Config page in the app (`/config/`, file `search_settings.yaml`), and the places to search in your target locations ([configuration reference](docs/operations/config-reference.md#configsearch_settingsyaml)).
 
 ---
 
-## What you'll need
+## What you will need
 
-- **An OpenRouter account** *(required)* — funds every AI call findajob makes. Pay-as-you-go, starting from $0. **Add at least $10 of credit before you begin** (that covers the onboarding interview); **$20–30 covers a typical first month.**
-- **A RapidAPI account** *(optional)* — adds LinkedIn and Indeed listings to the mix. Free tier, no credit card. Skip it and findajob still pulls from company career pages and your Gmail job alerts — but most people want LinkedIn too.
-- **A Gmail account** *(optional)* — lets findajob read your LinkedIn job alerts and notice rejection emails automatically.
+- **An OpenRouter account** (required). It pays for the AI calls. On the first onboarding page, **Connect OpenRouter** signs you in or creates an account and saves the key for you, so you do not copy a key by hand (on a plain `http://` address you paste a short code that OpenRouter shows you instead). A new account has no credit: add credit on OpenRouter, or try free mode. [Key walkthrough](docs/getting-started/api-keys.md).
+- **A RapidAPI account** (optional). It adds LinkedIn, and optionally Indeed and Bing, searches. Without it findajob still reads company career pages and your Gmail job alerts.
+- **A Gmail account** (optional). It lets findajob read your job-alert emails and notice rejection emails. [Gmail setup](docs/getting-started/gmail.md).
+- **Your LinkedIn connections export** (optional). It lets findajob name people you know at a company in the outreach drafts.
+- **A Gemini API key** (optional). It adds podcast audio for interview prep. It is a separate account from OpenRouter, and the audio is the one AI call that does not go through OpenRouter.
+- **A phone notification topic** (optional). [Notifications](docs/getting-started/notifications.md).
 
-Sign-up walkthroughs for both keys: [`docs/getting-started/api-keys.md`](docs/getting-started/api-keys.md). You paste them into the app once during setup.
+Once the app is running, a first-time interview inside it, about 60 to 90 minutes of chat on your background and target role, sets findajob up for you. The next nightly run delivers your first scored shortlist.
 
 ---
 
 ## What it costs
 
-Real per-call rates from the operator's instance (last 30 days):
+OpenRouter bills you directly for the AI calls, and findajob adds nothing on top. A Gemini key for podcast audio, if you set one, is billed separately by Google. Most of the spend is on the applications you choose to prepare, and you can set a monthly spending limit in the app at `/settings/spend-ceiling/`. The estimates by how much you use it, and what free mode changes, are in [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
 
-| Item | Typical |
-|---|---|
-| Daily scoring (~100 listings) | $0.10–$0.40 |
-| Per fully-prepped job | ~$1.10 |
-| Per interview-prep run | ~$0.30 |
-
-**Most people: ~$20–50/month in AI spend.** Full breakdown across usage levels: [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
+**Free mode** is off by default. It runs job scoring, the briefing, the fit analysis, the tailored resume, its change review, the recruiter critique, the onboarding interview and the clean-up of your writing samples on OpenRouter's free models. They stop after a daily limit, and when that happens the work pauses and nothing fails. Free models "may keep or learn from what you send them", and findajob says so before it turns the mode on. Company research, outreach drafts, the cover letter and interview prep still need credit, so preparing a full application is not free. Switch it on or off at `/settings/models/`.
 
 ---
 
-## Quick start
+## Run your own
 
-- **Self-host with Docker** — the path the maintainer runs and verifies. Runs on a box you operate, with no hosting cost beyond the machine. You handle backups, TLS, and updates. **→ [Docker install guide](docs/operations/install-docker.md)**
+findajob runs as one Docker container: Python 3.12, FastAPI and HTMX for the web app, SQLite for the data, and a scheduler inside the container for the nightly work. The [Docker install guide](docs/operations/install-docker.md) covers the stack directory, the compose file and first start. The host must be a Linux machine, or a Linux VM on a Mac or Windows machine; Docker Desktop is not supported.
 
-Once it's live, a one-time onboarding interview — a roughly hour-long chat inside the app about your background and target role — teaches findajob who you are. The next morning's triage then delivers your first scored shortlist.
+Everything personal lives in the stack's `state/` directory, never in the image or the repository:
+
+| Under `state/` | Holds |
+|---|---|
+| `candidate_context/` | your profile, master resume and writing samples |
+| `config/` | search and filter settings |
+| `data/` | the database and `.env`, where your API keys and sign-in pair are saved |
+
+The first-run interview writes these files for you. To set one up by hand, most files in `config/` have a template named `<file>.example` next to them; copy one to the same name without `.example`, or edit it at `/config/` in the app. [Configuration reference](docs/operations/config-reference.md).
+
+findajob reads `state/data/.env` itself when the container starts, so `compose.yaml` does not use `env_file:`. If your `compose.yaml` still has an `env_file:` line from an older release, remove it when you upgrade to 0.40.0 or later (see [`CHANGELOG.md`](CHANGELOG.md)).
 
 ---
 
 ## Documentation
 
-- **[Getting started](docs/getting-started/README.md)** — sequenced setup guide
-- **[Daily workflow](docs/usage.md)** — what to do each day, tab by tab
-- **[Troubleshooting](docs/troubleshooting.md)** — symptom index and log reading
+- **[Getting started](docs/getting-started/README.md)**: the setup sequence, from install to first shortlist
+- **[Daily workflow](docs/usage.md)**: what to do each day, tab by tab
+- **[Troubleshooting](docs/troubleshooting.md)**: symptom index and log reading
+- **[Operations](docs/operations/README.md)**: the operator reference, [backup and restore](docs/operations/restore.md), and [data handling when you run an instance for someone else](docs/operations/data-handling.md)
+- **[Status and direction](docs/status.md)**: where the project stands and what is next
+
+The setup, usage and operations guides are also in a running instance at `/docs/`.
 
 ---
 
 ## For contributors
 
-findajob runs in production on maintainer-run instances, and the codebase is a worked example of how a multi-stage LLM pipeline holds together in production.
+findajob is a worked example of how a multi-stage LLM pipeline holds together in production.
 
-- **[Find → prep → learn](docs/architecture/find-prep-learn.md)** — the loop on one page: each step's code, which steps are code and which are LLM calls, what "learns from your rejections" means, and the dated eval results
-- **[Architecture](docs/architecture.md)** — system design, the prep pipeline's stage-by-stage data flow, and the per-stage model choices
-- **[CONTRIBUTING.md](CONTRIBUTING.md)** — dev setup, commit conventions, and the architectural invariants the code enforces
-- **[Project board](https://github.com/users/brockamer/projects/1)** — the single source of truth for active work
+- **[Find, prep, learn](docs/architecture/find-prep-learn.md)**: the loop on one page, with the code for each step, which steps are code and which are AI calls, and what "learns from your rejections" means today
+- **[Evals](docs/evals.md)**: the dated results of scoring the same made-up jobs with and without the learning
+- **[Architecture](docs/architecture.md)**: system design, the prep pipeline's data flow and the per-stage model choices
+- **[CONTRIBUTING.md](CONTRIBUTING.md)**: dev setup, commit conventions and the architectural invariants the code enforces
+- **[Project board](https://github.com/users/brockamer/projects/1)**: the single source of truth for active work
 
 ---
 
 ## Privacy
 
-The repo contains no personal data. Candidate content lives in the stack's own `state/` directory, outside the repo. In a source checkout, the candidate files are gitignored by name. Some of it comes from `.example` templates, such as `candidate_context/profile.md.example`. Onboarding writes the rest, such as the master resume. The pre-commit hook that blocks PII is an opt-in install for each clone; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+The repository contains no personal data. Everything about a person lives in that instance's `state/` directory: the database, the profile and resume, the generated materials, the saved keys and the logs. Whoever runs the instance can read all of it, so if someone else runs yours, or you run one for someone else, read [Data handling for operator-run instances](docs/operations/data-handling.md).
 
-An instance calls only the services you configure: the AI provider through OpenRouter, RapidAPI for job search, Gmail over IMAP if you connect it, ntfy.sh for push notifications, and Google Gemini for podcast audio if you set a key. The dashboard also checks GitHub once a day for a newer release; that request sends no instance data. If you run an instance for someone else, read [Data handling for operator-run instances](docs/operations/data-handling.md).
+An instance calls only the services you configure: OpenRouter and the model vendors it routes to for the AI work, RapidAPI for job search, public job boards and company career pages for listings, Gmail over IMAP if you connect it, ntfy.sh for push notifications if you set a topic, and Google Gemini for podcast audio if you set a key. Every request to OpenRouter asks it to route it only to providers that do not collect user data, except requests to free models. The web app also checks GitHub once a day for a newer release; that request sends no instance data.
 
-- **[Issues](https://github.com/brockamer/findajob/issues)** — file a bug, request a feature, or ask a question
-- **Security** — please don't file public issues for security bugs; see [`SECURITY.md`](SECURITY.md)
+- **[Issues](https://github.com/brockamer/findajob/issues)**: file a bug or request a feature
+- **Security**: please do not file public issues for security bugs; see [`SECURITY.md`](SECURITY.md)
 
 ---
 

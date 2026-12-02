@@ -1,9 +1,10 @@
 # Getting your API keys
 
 **You need one account to get started: OpenRouter.** That single account
-covers every AI call findajob makes — scoring, resume tailoring, cover
-letters, the onboarding interview, all of it. There's no subscription; you
-pay only for what you use.
+covers every AI call findajob makes except podcast audio — scoring, resume
+tailoring, cover letters, the onboarding interview. Podcast audio uses a
+separate, optional Google Gemini key (see [Gemini](#gemini-optional)).
+There's no subscription; you pay only for what you use.
 
 **RapidAPI is optional.** It lets findajob search LinkedIn and Indeed
 directly. findajob works without it, just with fewer job sources — it will
@@ -14,6 +15,7 @@ job-alert emails.
 |---|---|---|---|
 | **OpenRouter** | Powers all AI features — scoring, briefings, resume tailoring, cover letters, outreach drafts, the onboarding interview | Pay-as-you-go, no monthly minimum. See [`cost.md`](cost.md) for monthly estimates by usage profile. | **Yes** |
 | **RapidAPI** | Searches LinkedIn and Indeed for jobs matching your profile | Free plan available (no credit card). See quota details below. | No — you can skip it and add it later |
+| **Gemini** | Podcast audio for interview prep. The one AI call that does not go through OpenRouter | A free key is available; Google's terms set the limits. findajob counts these calls with your other spend. See [Gemini](#gemini-optional). | No — you can skip it and add it later |
 
 > **Onboarding also asks for two optional credentials** — a Gmail app
 > password (for job-alert emails + rejection detection) and your LinkedIn
@@ -25,9 +27,9 @@ job-alert emails.
 
 ## OpenRouter
 
-OpenRouter is the service that handles every AI call findajob makes. One
-account covers everything — you don't need separate accounts for each AI
-model findajob uses.
+OpenRouter is the service that handles every AI call findajob makes except
+podcast audio. One account covers all of them — you don't need separate
+accounts for each AI model findajob uses.
 
 ### Connect OpenRouter (recommended)
 
@@ -80,6 +82,8 @@ model best suited to it:
 - **Network analysis, resume change review** → Gemini 3 Flash
 - **Company research, company discovery, fit analysis** → Perplexity Sonar Reasoning Pro
 - **Candidate-led speculative briefing** → Perplexity Sonar Deep Research
+
+These are the defaults. Pick another model for any step at `/settings/models/`.
 
 ### Free models (optional)
 
@@ -147,7 +151,10 @@ You can leave the field blank during onboarding and add it later at
 3. On the same page, find your **X-RapidAPI-Key** in the right-hand code
    sample panel. Copy that value.
 4. Paste it into findajob's onboarding page in the **RapidAPI key** field.
-   The onboarding picker runs a one-request live test before saving the key.
+   Step 1 checks the key with one request before saving it. If you skip it
+   there, the feed setup page after the interview asks for it and tests it
+   with up to one request for each query in `config/jsearch_queries.txt` (it
+   stops early if RapidAPI rate-limits it).
 
 One RapidAPI account and one key covers every job-search feed findajob
 supports — you don't need separate keys per feed.
@@ -214,9 +221,10 @@ Clamped to `[1, 20]`.
 is not a job source any more, and findajob ignores both if they are still
 set in `data/.env`.
 
-Restart the stack after editing `data/.env`. The live-test in
-`/onboarding/feed-config/` always runs single-page regardless of these
-settings — it's a connectivity check, not a yield benchmark.
+`JOBS_API14_MAX_PAGES` needs no restart: each triage run reads `data/.env`
+when it starts, so an edit applies from the next run. The live-test in `/onboarding/feed-config/` always runs
+single-page regardless of these settings — it's a connectivity check, not a
+yield benchmark.
 
 </details>
 
@@ -238,6 +246,18 @@ scheduled run; no restart needed.
 If you manage the stack yourself, you can also edit `data/.env` on the host
 directly: see `docs/operations/install-docker.md` under "Operating an existing
 stack."
+
+---
+
+## Gemini (optional)
+
+A Google AI (Gemini) key enables the podcasts on an interview-prep page:
+audio conversations built from your briefing and interview prep. Podcast
+text-to-speech calls Google's Gemini API directly, not OpenRouter, so it
+needs its own key. Get one at <https://aistudio.google.com/apikey> and paste
+it into the optional Google AI field in Step 1 of onboarding, or later at
+`/settings/gemini/`, which also removes it. Without it, everything else works
+and podcasts are skipped.
 
 ---
 
