@@ -24,7 +24,13 @@ TEMPLATES = Path(__file__).resolve().parents[1] / "src" / "findajob" / "web" / "
 # Content-Security-Policy; a show/hide control needs script.
 EXEMPT = {"gmail_link/form.html"}
 
-_PASSWORD_INPUT = re.compile(r"<input\b[^>]*\btype=\"password\"[^>]*>", re.DOTALL)
+# One attribute-ish chunk of a tag: a quoted value (which may hold ">") or any other
+# character. `type` must follow whitespace, so `:type` / `x-bind:type` never match.
+_TAG_CHUNK = r"""(?:"[^"]*"|'[^']*'|[^>"'])"""
+_PASSWORD_INPUT = re.compile(
+    rf"""<input\b{_TAG_CHUNK}*?\stype\s*=\s*(?:"password"|'password'|password\b){_TAG_CHUNK}*>""",
+    re.IGNORECASE,
+)
 _BIND = ":type=\"show ? 'text' : 'password'\""
 _CALL_OPEN = re.compile(r"\{%-?\s*call\s+reveal\(")
 _CALL_CLOSE = re.compile(r"\{%-?\s*endcall\s*-?%\}")
@@ -54,6 +60,29 @@ def test_the_scan_finds_the_known_password_fields() -> None:
         "gmail_config/_card.html",
         "gmail_link/form.html",
     } <= found
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        '<input type="password" name="a">',
+        "<input type='password' name=\"a\">",
+        "<input name=a type=password>",
+        '<input name="a" type = "password">',
+        '<INPUT NAME="A" TYPE="PASSWORD">',
+        '<input x-show="a > b" type="password" name="a">',
+        '<input name="a"\n       type="password"\n       class="x">',
+    ],
+)
+def test_the_scan_matches_every_way_of_writing_a_password_input(tag: str) -> None:
+    assert _PASSWORD_INPUT.search(tag)
+
+
+@pytest.mark.parametrize(
+    "tag", ['<input type="text" name="a">', "<input :type=\"show ? 'text' : 'password'\">", '<input type="email">']
+)
+def test_the_scan_ignores_other_inputs(tag: str) -> None:
+    assert not _PASSWORD_INPUT.search(tag)
 
 
 @pytest.mark.parametrize("path", _templates_with_password_inputs(), ids=lambda p: p.relative_to(TEMPLATES).as_posix())
@@ -105,6 +134,8 @@ def test_the_field_starts_masked_and_a_submit_masks_it_again() -> None:
     html = _render("password")
     assert 'x-data="{ show: false }"' in html
     assert '@submit.window="show = false"' in html
+    # An HTMX button (the Gmail card's Save) sends no submit event: mask on its request too.
+    assert 'x-on:htmx:before-request.window="show = false"' in html
 
 
 def test_the_settings_page_renders_the_control(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -131,4 +162,32 @@ def test_the_settings_page_renders_the_control(tmp_path: Path, monkeypatch: pyte
     )
     html = TestClient(app).get("/settings/gemini/").text
     assert 'name="gemini_api_key"' in html
+    assert 'aria-label="Show key"' in html
+
+
+def test_the_saved_key_form_renders_the_control(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Gemini page's "Update key" form (shown when a key is saved) has the control too."""
+    import sqlite3
+
+    from fastapi.testclient import TestClient
+
+    from findajob.db.migrate import apply_pending
+    from findajob.onboarding import mark_complete
+    from findajob.web.app import create_app
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    for d in ("data", "companies", "candidate_context", "config"):
+        (tmp_path / d).mkdir()
+    conn = sqlite3.connect(tmp_path / "data" / "pipeline.db")
+    try:
+        apply_pending(conn)
+    finally:
+        conn.close()
+    mark_complete(tmp_path)
+    app = create_app(
+        companies_root=tmp_path / "companies", db_path=tmp_path / "data" / "pipeline.db", base_root=tmp_path
+    )
+    html = TestClient(app).get("/settings/gemini/").text
+    assert "Update key" in html
+    assert 'placeholder="Paste new key to replace current one"' in html
     assert 'aria-label="Show key"' in html

@@ -27,7 +27,7 @@ The redesigned pages (#1399 to #1408) share one visual system, built beside the 
 
 ### Masked password and key fields (#1429)
 
-Every masked password or API-key field is wrapped in the `reveal` macro from `templates/_secret_input.html`: `{% call reveal("password") %}` or `{% call reveal("key") %}` around an `<input type="password" :type="show ? 'text' : 'password'">`. The macro adds a "Show"/"Hide" `<button type="button">` whose accessible label names what it shows ("Show password", "Show key") and whose `aria-pressed` follows the state. The field starts masked, and any form submit masks it again. `tests/test_web_secret_input.py` fails when a `type="password"` input is not wrapped. The one exception is the public Gmail setup page (`gmail_link/form.html`): it loads no script by design and keeps a plain masked field.
+Every masked password or API-key field is wrapped in the `reveal` macro from `templates/_secret_input.html`: `{% call reveal("password") %}` or `{% call reveal("key") %}` around an `<input type="password" :type="show ? 'text' : 'password'">`. The macro adds a "Show"/"Hide" `<button type="button">` whose accessible label names what it shows ("Show password", "Show key") and whose `aria-pressed` follows the state. The field starts masked, and a form submit or an HTMX request on the page masks it again (an `hx-post` button sends no submit event, so the macro also listens for `htmx:before-request`). `tests/test_web_secret_input.py` fails when a `type="password"` input is not wrapped. The one exception is the public Gmail setup page (`gmail_link/form.html`): it loads no script by design and keeps a plain masked field.
 
 ### Job page (#1400)
 
