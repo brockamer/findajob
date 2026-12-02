@@ -380,6 +380,23 @@ def test_save_still_swaps_only_the_error_slot(client):
     assert gmail_imap.load_config() is None
 
 
+def test_save_rejects_sender_with_quote(client):
+    r = client.post(
+        "/config/gmail/save",
+        data={
+            "address": "user@gmail.com",
+            _PW: "abcd efgh ijkl mnop",
+            "sender_allowlist": 'jobalerts-noreply@linkedin.com\nbad"sender@example.com',
+        },
+    )
+    assert r.status_code == 200
+    assert r.headers["HX-Retarget"] == "#gmail-config-error"
+    assert r.headers["HX-Reswap"] == "innerHTML"
+    assert "Each sender must be a valid email address. Max 20." in r.text
+    assert "<form" not in r.text
+    assert gmail_imap.load_config() is None
+
+
 def test_post_test_without_saved_config_replaces_only_the_error_slot(client):
     """A page loaded before the Test button was disabled can still post here;
     the guard must not wipe what the user typed into the form."""

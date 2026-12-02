@@ -77,7 +77,7 @@ def validate_credentials(
 def parse_senders(text: str) -> tuple[list[str], str | None]:
     """Split a one-per-line sender list. Returns ``(senders, error)``."""
     senders = [line.strip() for line in text.splitlines() if line.strip()]
-    if not senders or len(senders) > _MAX_SENDERS or not all("@" in s for s in senders):
+    if not senders or len(senders) > _MAX_SENDERS or any(validate_address(s) for s in senders):
         return [], _SENDER_ERROR
     return senders, None
 

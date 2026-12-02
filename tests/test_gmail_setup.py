@@ -103,6 +103,15 @@ def test_parse_senders():
     assert gmail_setup.parse_senders(twenty + "\nextra@example.com") == ([], _SENDER_ERR)
 
 
+@pytest.mark.parametrize(
+    "bad",
+    ['se"nder@example.com', "se nder@example.com", "se\\nder@example.com", "se'nder@example.com", "a" * 250 + "@x.com"],
+)
+def test_parse_senders_applies_the_address_rule(bad):
+    assert gmail_setup.parse_senders(bad) == ([], _SENDER_ERR)
+    assert gmail_setup.parse_senders(f"ok@example.com\n{bad}") == ([], _SENDER_ERR)
+
+
 def test_creds_changed():
     old = gmail_imap.GmailConfig("a@example.com", _PW16, ["s@example.com"], "t")
     same = gmail_imap.GmailConfig("a@example.com", _PW16, ["other@example.com"], "t2")
