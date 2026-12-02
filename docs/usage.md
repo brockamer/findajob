@@ -193,7 +193,7 @@ It counts the jobs you applied to that have an answer: an interview, an offer, a
 
 Under **Details**, one line per group of matches gives the jobs with an answer, and the interviews and offers among them. The groups are Weak or fair matches (Rel 6 or lower), Good matches (7), Strong matches (8) and Very strong matches (9–10). An offer also counts as an interview. A group with fewer than five answered jobs reads "not enough answers yet". When any are waiting, a last line says how many applications are still waiting to hear back.
 
-**When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two score ranges with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
+**When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two of the groups above with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
 
 ### STATUS dropdown
 

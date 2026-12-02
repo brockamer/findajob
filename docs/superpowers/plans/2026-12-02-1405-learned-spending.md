@@ -625,8 +625,8 @@ Each task runs test first, then code, then the focused run, then the commit.
 - **`cost_log` has no `logged_at` index.** Month and week scans are as costly as the nav chip's today. There is no new index and no migration.
 
 ### Critical Files for Implementation
-- /home/brockamer/Code/findajob-1405/src/findajob/cost_rollups.py
-- /home/brockamer/Code/findajob-1405/src/findajob/filter_proposals.py
-- /home/brockamer/Code/findajob-1405/src/findajob/web/routes/filter_proposals.py
-- /home/brockamer/Code/findajob-1405/src/findajob/web/next_steps.py
-- /home/brockamer/Code/findajob-1405/src/findajob/web/templates/ui/_components.html
+- src/findajob/cost_rollups.py
+- src/findajob/filter_proposals.py
+- src/findajob/web/routes/filter_proposals.py
+- src/findajob/web/next_steps.py
+- src/findajob/web/templates/ui/_components.html

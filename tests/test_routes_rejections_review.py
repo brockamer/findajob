@@ -540,6 +540,25 @@ def test_present_matched_job_still_offers_yes(tmp_path):
     assert "couldn't tell" not in visible_text(html)
 
 
+def test_job_names_are_plain_no_spec_prefix_no_none(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1")
+    _seed_job(conn, job_id="job-2", company="")
+    conn.execute("UPDATE jobs SET title = '[SPEC] Staff Engineer', synthetic = 1 WHERE id = 'job-1'")
+    conn.execute("UPDATE jobs SET title = 'Plain Role' WHERE id = 'job-2'")
+    conn.commit()
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    resp = client.get("/board/rejections-review/")
+    assert resp.status_code == 200
+    html = resp.text
+    assert "From Acme Corp, about Staff Engineer." in visible_text(html)
+    assert "[SPEC]" not in html
+    assert "None" not in html
+    # The one offered job has no company: its option is the title alone, never "Plain Role at".
+    assert re.search(r'<option value="job-2">\s*Plain Role\s*</option>', html)
+    assert "Plain Role at" not in html
+
+
 # ── the page's words are an explicit namespace (#1405 Task 8 review) ────────────
 
 
@@ -602,10 +621,15 @@ const xhr = { status: 409, responseText: '{}', getResponseHeader() { return null
 const inside = el(true), outside = el(null);
 handlers['htmx:responseError']({ target: inside, detail: { xhr, requestConfig: { path: '/x' } } });
 handlers['htmx:responseError']({ target: outside, detail: { xhr, requestConfig: { path: '/x' } } });
+const getInside = el(true), getInside2 = el(true), postInside = el(true);
+handlers['htmx:responseError']({ target: getInside, detail: { xhr, requestConfig: { path: '/s', verb: 'get' } } });
+handlers['htmx:sendError']({ target: getInside2, detail: { requestConfig: { path: '/s', verb: 'get' } } });
+handlers['htmx:responseError']({ target: postInside, detail: { xhr, requestConfig: { path: '/s', verb: 'post' } } });
 const inside2 = el(true);
 handlers['htmx:sendError']({ target: inside2, detail: { requestConfig: { path: '/y' } } });
 console.log(JSON.stringify({
   inside: inside.dialog.closed, inside2: inside2.dialog.closed, outsideDialog: outside.dialog,
+  getInside: getInside.dialog.closed, getInside2: getInside2.dialog.closed, postInside: postInside.dialog.closed,
   toast: toast.textContent,
 }));
 """
@@ -617,5 +641,7 @@ console.log(JSON.stringify({
 
     got = json.loads(out.stdout.strip().splitlines()[-1])
     assert got["inside"] is True and got["inside2"] is True
+    assert got["getInside"] is False and got["getInside2"] is False  # a GET keeps the sheet open
+    assert got["postInside"] is True
     assert got["outsideDialog"] is None  # a request from outside any dialog closes nothing
     assert got["toast"].startswith("Network error")

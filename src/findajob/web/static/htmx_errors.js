@@ -5,7 +5,10 @@
 
 // A request sent from inside an open modal <dialog> (a sheet) fails behind the modal and its
 // backdrop, where the toast cannot be seen. Close that dialog first so the toast shows.
+// A GET (a typeahead search inside a sheet) leaves the sheet open: the person's work is still there.
 function closeDialogOf(evt) {
+  var cfg = evt.detail && evt.detail.requestConfig;
+  if (cfg && typeof cfg.verb === 'string' && cfg.verb.toLowerCase() === 'get') return;
   var el = evt.target;
   var dialog = el && el.closest ? el.closest('dialog[open]') : null;
   if (dialog && typeof dialog.close === 'function') dialog.close();

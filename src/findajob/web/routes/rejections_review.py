@@ -42,6 +42,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.actions import handle_not_selected
 from findajob.audit import log_event
+from findajob.web import job_story
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -131,13 +132,20 @@ def _load_legal_reattribute_targets(db: sqlite3.Connection) -> list[dict[str, st
     """
     rows = db.execute(
         """
-        SELECT id, title, company, stage
+        SELECT id, title, company, stage, synthetic
         FROM jobs
         WHERE stage IN ('applied', 'interview', 'offer') AND synthetic = 0
         ORDER BY stage_updated DESC NULLS LAST, created_at DESC
         """
     ).fetchall()
-    return [{"id": r["id"], "title": r["title"], "company": r["company"], "stage": r["stage"]} for r in rows]
+    targets = []
+    for r in rows:
+        title = job_story.display_title(r["title"], bool(r["synthetic"]))
+        company = r["company"] or ""
+        # A job with no company is named by its title alone, as on the Spending page.
+        label = JOB_OPTION.format(title=title, company=company) if company else title
+        targets.append({"id": r["id"], "title": title, "company": company, "stage": r["stage"], "label": label})
+    return targets
 
 
 def _hx_or_redirect(request: Request, status: int = 200) -> HTMLResponse | RedirectResponse:
@@ -160,7 +168,7 @@ def index(
                s.matched_job_id, s.match_status, s.confidence,
                s.suggested_reason,
                j.id AS joined_job_id, j.title AS matched_title, j.company AS matched_company,
-               j.stage AS matched_stage
+               j.stage AS matched_stage, j.synthetic AS matched_synthetic
         FROM rejection_suggestions s
         LEFT JOIN jobs j ON j.id = s.matched_job_id
         WHERE s.user_action = 'pending'
@@ -184,8 +192,8 @@ def index(
             "match_status": r["match_status"],
             "confidence": r["confidence"],
             "suggested_reason": r["suggested_reason"],
-            "matched_title": r["matched_title"],
-            "matched_company": r["matched_company"],
+            "matched_title": job_story.display_title(r["matched_title"], bool(r["matched_synthetic"])),
+            "matched_company": r["matched_company"] or "",
             "matched_stage": r["matched_stage"],
         }
         for r in rows
@@ -223,7 +231,7 @@ def confirm(
     if not job_id:
         raise HTTPException(
             status_code=409,
-            detail="No matched job — use Reattribute to pick one before confirming.",
+            detail="No matched job: pick one with the Different job button before confirming.",
         )
     job = _load_job(db, job_id)
 

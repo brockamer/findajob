@@ -48,7 +48,7 @@
         <select name="job_id" required>
           <option value="" disabled selected>{{ t.CHOOSE }}</option>
           {%- for j in reattribute_targets %}
-          <option value="{{ j.id }}">{{ t.JOB_OPTION.format(title=j.title, company=j.company) }}</option>
+          <option value="{{ j.id }}">{{ j.label }}</option>
           {%- endfor %}
         </select>
       </label>
