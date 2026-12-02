@@ -1,6 +1,7 @@
 """Spending: the figures, the budget state and the per-job groups behind /spending/ (#1405, D7).
 
-Plain Python over a connection, no FastAPI and no templates. :func:`build` reads
+Plain Python over a connection, with no request and no templates. The one route-module import is
+``format_cost`` from ``routes.settings_models``, which loads FastAPI with it. :func:`build` reads
 the cost log through ``findajob.cost_rollups`` and returns frozen values whose
 every visible string is a constant or a format below. Every one is in the plan's
 string table (2026-12-02, strings 48 to 63, 54a, 55 and 56). Money goes through

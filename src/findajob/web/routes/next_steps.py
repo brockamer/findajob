@@ -73,12 +73,13 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
 
     update = update_check.update_banner_state(request, background_tasks)
     timezone = setup_reminders.timezone_reminder(request.cookies, base_root)
-    budget = setup_reminders.budget_reminder(request.cookies)
     sources = setup_reminders.sources_reminder(request.cookies)
     # The slow reads come before the snapshot: the credit lookup is an HTTP call, cached for five
     # minutes, so a poll every ten seconds does not call out. The budget is a file.
     credit = openrouter_credits.credit_lookup()
     ceiling = load_spend_ceiling()
+    # The setup card and the money cards read the one value, so they cannot disagree about a budget.
+    budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     with read_snapshot(db):
         return next_steps.build(
             db,

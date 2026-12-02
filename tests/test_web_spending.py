@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import config_loader, openrouter_credits
+from findajob import config_loader, cost_rollups, openrouter_credits
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web.app import create_app
 from findajob.web.routes import materials
@@ -380,15 +380,24 @@ def test_no_page_links_to_spending_yet(client: TestClient, url: str) -> None:
 
 
 def test_next_steps_does_not_link_to_spending_in_its_default_state(
-    base: Path, _ceiling: Path, client: TestClient
+    base: Path, _ceiling: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No budget, or a budget that is fine, with credit unknown: no money card, so no link (#1406 adds the nav)."""
+    monkeypatch.setattr(next_route, "_now", lambda: NOW.replace(tzinfo=None))
     for ceiling in (None, "50\n"):
         if ceiling is not None:
             _ceiling.write_text(ceiling, encoding="utf-8")
             _cost(base, seed_job(base, fingerprint="fp-a"), "resume_tailor", 5.0, "2026-03-05 10:00:00")
         response = client.get("/next/")
         assert response.status_code == 200
+        if ceiling is not None:
+            # The budget-is-fine state is real: this month has spend, under the nearly-used line, and no card says so.
+            conn = _connect(base)
+            try:
+                assert 0 < cost_rollups.spend_this_month(conn, "UTC", now=NOW) < 0.8 * 50
+            finally:
+                conn.close()
+            assert "monthly budget" not in visible_text(response.text)
         assert not any(h.startswith("/spending") for h in _hrefs(response.text)), ceiling
         assert 'href="/spending/' not in response.text, ceiling
 

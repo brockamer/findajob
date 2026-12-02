@@ -43,16 +43,21 @@ def sources_reminder(cookies: Mapping[str, str]) -> tuple[bool, int]:
     return True, count
 
 
-def budget_reminder(cookies: Mapping[str, str]) -> bool:
+def budget_reminder(cookies: Mapping[str, str], *, ceiling_set: bool | None = None) -> bool:
     """Show the spend-ceiling nudge banner iff no ceiling is configured (#671).
 
     Banner is suppressed when:
     - ``load_spend_ceiling()`` returns a value (ceiling is set), or
     - The ``spend_ceiling_banner_dismissed`` cookie is "1".
+
+    A caller that already read the ceiling passes ``ceiling_set`` (whether that read found one), so the
+    file is read once and the reminder cannot disagree with the caller's own value. ``None`` reads it here.
     """
     if cookies.get("spend_ceiling_banner_dismissed") == "1":
         return False
-    return load_spend_ceiling() is None
+    if ceiling_set is None:
+        ceiling_set = load_spend_ceiling() is not None
+    return not ceiling_set
 
 
 def timezone_reminder(cookies: Mapping[str, str], base_root: Path | str) -> str | None:

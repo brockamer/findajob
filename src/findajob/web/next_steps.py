@@ -4,8 +4,10 @@ Plain Python over a connection. Each rule reads the same condition the All jobs 
 reads (``all_jobs.view_where``), so a card count and the chip it belongs to cannot disagree. A job
 with no company and no title gets no card of its own but is counted in every summary, so a summary's
 number is its chip's (no reply counts the aged part of the Applied chip). A rule
-returns frozen :class:`Step` values: the words the page shows and the buttons. No route is imported
-here, and every button is a link (D4): the page that already does the job answers it.
+returns frozen :class:`Step` values: the words the page shows and the buttons. No route module is
+imported here and no request is read. The one route-module import is indirect: :mod:`findajob.web.spending`
+takes ``format_cost`` from ``routes.settings_models``, which loads FastAPI with it. Every button is a
+link (D4): the page that already does the job answers it.
 
 This part holds the job steps:
 

@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from findajob import config_loader, openrouter_credits
 from findajob.fetchers.adapters import registry
 from findajob.openrouter_credits import CreditInfo, CreditLookup
-from findajob.web import decide, new_matches, next_steps, update_check
+from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
 from findajob.web.app import create_app
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG
 from findajob.web.routes import materials
@@ -925,12 +925,16 @@ def test_the_poll_digest_follows_the_money_state(
     nearly = client.get(f"/next/steps?v={first}", headers=HX)
     assert nearly.status_code == 200
     assert "Your monthly budget is nearly used" in visible_text(nearly.text)
+    assert "$" not in nearly.text
+    assert "¢" not in nearly.text
     second = _body_attrs(nearly.text)["hx-get"].split("v=", 1)[1]
     assert second != first
     _credit.set("amber")
     low = client.get(f"/next/steps?v={second}", headers=HX)
     assert low.status_code == 200
     assert "Your AI credit is running low" in visible_text(low.text)
+    assert "$" not in low.text
+    assert "¢" not in low.text
 
 
 @pytest.mark.parametrize("url", ["/next/", "/next/steps"])
@@ -957,3 +961,32 @@ def test_credit_and_the_budget_are_read_once_each_before_the_snapshot(
     monkeypatch.setattr(next_steps.cost_rollups, "spend_this_month", spend)
     assert client.get(url, headers=HX).status_code == 200
     assert order == ["credit", "ceiling", "snapshot", "spend-in-snapshot"]
+
+
+@pytest.mark.parametrize("url", ["/next/", "/next/steps"])
+@pytest.mark.parametrize("ceiling", [25.0, None])  # the fixture writes 25; None removes the file
+def test_one_request_reads_the_budget_exactly_once(
+    base: Path,
+    client: TestClient,
+    _config: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    ceiling: float | None,
+) -> None:
+    """The money cards and the setup card take one value, so they cannot disagree about the budget."""
+    if ceiling is None:
+        _config["ceiling"].unlink()
+    reads: list[float | None] = []
+    real = config_loader.load_spend_ceiling
+
+    def counted() -> float | None:
+        value = real()
+        reads.append(value)
+        return value
+
+    # The source, and the two modules that bound the name when they were imported.
+    monkeypatch.setattr(config_loader, "load_spend_ceiling", counted)
+    monkeypatch.setattr(next_route, "load_spend_ceiling", counted)
+    monkeypatch.setattr(setup_reminders, "load_spend_ceiling", counted)
+    assert client.get(url, headers=HX).status_code == 200
+    assert reads == [ceiling]
