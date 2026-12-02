@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.41.0] — 2026-12-02
+
 ### Migration required
 
 - **Migration 0021 adds the `gmail_credential_links` table** (#1077). It applies itself when the container starts (`init_db`), in one transaction; there is no operator step. The table holds a hash of each Gmail setup link and its status, never the link, the mailbox owner's address or a password; it stores the sender list chosen for the link. Back up `data/pipeline.db` (or take a full backup from `/settings/backup/`) before upgrading, as for any migration. Optional new setting `FINDAJOB_GMAIL_LINK_ALLOW_HTTP` (see `docs/operations/config-reference.md`); nothing changes if you leave it unset. Rollback is an image swap: the previous image skips migrations above its own, never reads the table, and has no link page, so an unused link stops working.
@@ -1946,7 +1948,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/brockamer/findajob/releases/tag/v0.41.0
 [0.40.0]: https://github.com/brockamer/findajob/releases/tag/v0.40.0
 [0.39.1]: https://github.com/brockamer/findajob/releases/tag/v0.39.1
 [0.39.0]: https://github.com/brockamer/findajob/releases/tag/v0.39.0
