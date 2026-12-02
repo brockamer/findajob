@@ -245,6 +245,10 @@ It stops the run's process whatever the job's stage, except a live `--phase=all`
 run in its Phase B, which is left running until a 120-minute cap. A stuck Phase A
 prep returns to `scored` so the operator can re-flag; a stuck Phase B prep
 returns to `briefing_ready` and keeps its briefing.
+A job left at `prep_in_progress` for longer than that with no running prep task
+(a worker that died before it recorded its run, a failed folder move, a reset that
+did not land) is returned too: to `briefing_ready` when its folder holds a
+briefing, otherwise to `scored` (#1424).
 
 The same watchdog run also ends the briefing decision window: a job left at
 `briefing_ready` for longer than `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` (default

@@ -655,6 +655,8 @@ def promote(
     _raise_for(
         actions_module.request_promote(db, fingerprint),
         wrong_stage="Job is not promotable from its current stage",
+        prep_running=NOTICES["prep_running"],
+        toast=("prep_running",),
     )
     return HTMLResponse("")
 
@@ -674,6 +676,8 @@ def un_reject(
     _raise_for(
         actions_module.request_un_reject(db, fingerprint),
         wrong_stage="Only user-rejected jobs can be un-rejected",
+        prep_running=NOTICES["prep_running"],
+        toast=("prep_running",),
     )
     return HTMLResponse("")
 

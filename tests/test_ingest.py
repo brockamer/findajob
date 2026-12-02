@@ -50,6 +50,16 @@ CREATE TABLE audit_log (
     changed_at TEXT DEFAULT (datetime('now')),
     changed_by TEXT DEFAULT 'system'
 );
+CREATE TABLE background_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    error_message TEXT,
+    pid INTEGER
+);
 CREATE TABLE feedback_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id TEXT NOT NULL,
@@ -279,6 +289,82 @@ class TestHandleDuplicate:
         row = conn.execute("SELECT stage, relevance_score FROM jobs").fetchone()
         assert row["stage"] == "scored"
         assert row["relevance_score"] == 8
+
+    @pytest.mark.parametrize(
+        ("stage", "writer"), [("rejected", "un_reject_job"), ("waitlisted", "reactivate_from_ingest")]
+    )
+    def test_a_prep_claim_between_the_read_and_the_write_is_not_overwritten(self, conn, monkeypatch, stage, writer):
+        """#1424: the row is claimed for prep after ingest read it. The stage write misses, the row is
+        re-read and refreshed in place (the active-job path), and the claim stands."""
+        existing = _insert_existing(conn, stage=stage, score=4, reject_reason="Low Fit Score")
+        real = getattr(ingest_mod, writer)
+
+        def _claimed_first(c, row, fields, **kw):
+            c.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (existing["id"],))
+            c.execute("INSERT INTO background_tasks (job_id, kind) VALUES (?, 'prep')", (existing["id"],))
+            c.commit()
+            return real(c, row, fields, **kw)
+
+        monkeypatch.setattr(ingest_mod, writer, _claimed_first)
+
+        result = _submit(conn, location="United States")
+
+        assert result.status == "resurfaced"
+        assert result.existing_stage == "prep_in_progress"  # built from the fresh read, not the stale one
+        row = conn.execute("SELECT stage, relevance_score, scored_by FROM jobs").fetchone()
+        assert (row["stage"], row["relevance_score"], row["scored_by"]) == ("prep_in_progress", 8, "operator")
+        assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE field_changed='stage'").fetchone()[0] == 0
+
+    def _race_after_read(self, conn, monkeypatch, existing_id, sql, *, running_task=False):
+        """Run ``sql`` once, just before the waitlisted write: a move that lands after ingest read the row."""
+        real = ingest_mod.reactivate_from_ingest
+
+        def _moved_first(c, row, fields, **kw):
+            c.execute(sql, (existing_id,))
+            if running_task:
+                c.execute("INSERT INTO background_tasks (job_id, kind) VALUES (?, 'prep')", (existing_id,))
+            c.commit()
+            return real(c, row, fields, **kw)
+
+        monkeypatch.setattr(ingest_mod, "reactivate_from_ingest", _moved_first)
+
+    def test_a_reject_landing_after_the_read_is_routed_as_rejected(self, conn, monkeypatch):
+        """#1424: waitlisted when read, rejected by the time of the write. The fresh read takes the
+        rejected branch; the result names the stage it found, and the row is not left half-written."""
+        existing = _insert_existing(conn, stage="waitlisted", score=4)
+        self._race_after_read(conn, monkeypatch, existing["id"], "UPDATE jobs SET stage='rejected' WHERE id=?")
+
+        result = _submit(conn, location="United States")
+
+        assert (result.status, result.existing_stage) == ("resurfaced", "rejected")
+        row = conn.execute("SELECT stage, relevance_score, reject_reason FROM jobs").fetchone()
+        assert (row["stage"], row["relevance_score"], row["reject_reason"]) == ("scored", 8, "")
+
+    def test_a_row_that_stays_blocked_is_left_untouched(self, conn, monkeypatch):
+        """Rejected with a prep task running: both routes miss, nothing is written (no score bump on a rejected row)."""
+        existing = _insert_existing(conn, stage="rejected", score=4, reject_reason="Low Fit Score")
+        conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES (?, 'prep')", (existing["id"],))
+        conn.commit()
+
+        result = _submit(conn, location="United States")
+
+        assert (result.status, result.existing_stage) == ("duplicate", "rejected")
+        row = conn.execute("SELECT stage, relevance_score, scored_by FROM jobs").fetchone()
+        assert (row["stage"], row["relevance_score"], row["scored_by"]) == ("rejected", 4, "")
+        assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+
+    def test_an_apply_landing_after_the_read_answers_already_applied(self, conn, monkeypatch):
+        existing = _insert_existing(conn, stage="waitlisted", score=4)
+        self._race_after_read(conn, monkeypatch, existing["id"], "UPDATE jobs SET stage='applied' WHERE id=?")
+        # The applied write also holds a running task, so the first route misses.
+        conn.execute("INSERT INTO background_tasks (job_id, kind) VALUES (?, 'prep')", (existing["id"],))
+        conn.commit()
+
+        result = _submit(conn, location="United States")
+
+        assert (result.status, result.existing_stage) == ("already_applied", "applied")
+        row = conn.execute("SELECT stage, relevance_score FROM jobs").fetchone()
+        assert (row["stage"], row["relevance_score"]) == ("applied", 4)
 
     def test_scored_low_returns_resurfaced_and_bumps_score(self, conn):
         _insert_existing(conn, stage="scored", score=4)

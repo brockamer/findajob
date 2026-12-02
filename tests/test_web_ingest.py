@@ -49,6 +49,16 @@ CREATE TABLE audit_log (
     changed_at TEXT DEFAULT (datetime('now')),
     changed_by TEXT DEFAULT 'system'
 );
+CREATE TABLE background_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    error_message TEXT,
+    pid INTEGER
+);
 CREATE TABLE feedback_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id TEXT NOT NULL,
@@ -206,6 +216,23 @@ def test_duplicate_applied_returns_already_applied_partial(client: TestClient) -
     assert "Already applied" in resp.text
     assert "/board/applied" in resp.text
     # DB row count unchanged (1 pre-existing row, no new insert)
+    assert _job_count(client) == 1
+
+
+def test_duplicate_reads_plain(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A duplicate whose row moved twice under ingest (#1424) gets a plain message, no internals."""
+    _insert_existing_job(client._db_path, stage="applied")  # type: ignore[attr-defined]
+    monkeypatch.setattr("findajob.ingest._route_duplicate", lambda *a, **k: None)
+    data = dict(_VALID_FORM)
+    data["location"] = "San Francisco, CA"
+    resp = client.post("/ingest/manual", data=data)
+    assert resp.status_code == 200
+    assert 'data-outcome="duplicate"' in resp.text
+    assert "This job is already saved:" in resp.text
+    assert "Nothing new was added." in resp.text
+    assert "matched by" not in resp.text
+    assert "Already in DB" not in resp.text
+    assert "None" not in resp.text
     assert _job_count(client) == 1
 
 

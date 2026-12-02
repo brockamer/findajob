@@ -1101,7 +1101,7 @@ def test_full_run_skips_phase_b_when_phase_a_fails(
 ) -> None:
     """--phase=all: a Phase A failure (here, no usable JD) already reset the job
     and sent one failure notice and exited 1, so Phase B must not run and send a
-    second "aborted_no_folder" one (#1142, #1343)."""
+    second missing-folder one (#1142, #1343)."""
     import sqlite3 as _sqlite3
 
     import findajob.prep.orchestrator as orch
@@ -2273,3 +2273,99 @@ def test_contacts_pause_without_a_reason_line_keeps_the_old_fallback(
         _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
 
     assert [e for e in _events(isolate_event_log) if e.get("event") == "prep_paused"][0]["reason"] == "busy"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# #1424 — Phase B with no research folder returns the job to scored, once
+# ═══════════════════════════════════════════════════════════════════════════
+
+_MISSING_FOLDER_BODY = (
+    "Its research folder is missing, so the drafts could not start. "
+    "The job is back with your new matches; run the research again."
+)
+
+
+def _seed_missing_folder_job(db_path: str, stage: str, folder: str | None) -> None:
+    _seed_job(db_path, stage=stage)
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE jobs SET prep_folder_path=? WHERE id=?", (folder, JOB_ID))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("entry_stage", ["prep_in_progress", "briefing_ready"])
+@pytest.mark.parametrize("folder", [None, "gone"])
+def test_phase_b_missing_folder_resets_to_scored_with_one_notice(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, entry_stage, folder
+) -> None:
+    from findajob.prep.orchestrator import _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    folder = str(isolated_base / "companies" / "Acme_Gone") if folder else None
+    _seed_missing_folder_job(db_path, entry_stage, folder)
+    task_id = _launch_task_env(db_path, monkeypatch)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=task_id)
+
+    assert excinfo.value.code == 1
+    row = _read_job(db_path)
+    assert (row["stage"], row["prep_folder_path"]) == ("scored", None)
+    assert [(t, b, k) for t, b, k in ntfy_calls] == [
+        (f"Prep failed: {COMPANY} — {TITLE}", _MISSING_FOLDER_BODY, "prep_failure")
+    ]
+    assert _stage_audit_targets(db_path) == ["scored"]
+    (event,) = [e for e in _events(isolate_event_log) if e["event"] == "prep_phase_b_missing_folder"]
+    assert event["outdir"] == (folder or "(empty)")
+
+
+def test_phase_b_missing_folder_leaves_a_job_a_newer_run_claimed(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The run token: a newer prep task owns the job, so the old run resets nothing and sends nothing."""
+    from findajob.background_tasks import record_start
+    from findajob.prep.orchestrator import _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_missing_folder_job(db_path, "prep_in_progress", None)
+    old_task = _launch_task_env(db_path, monkeypatch)
+    conn = sqlite3.connect(db_path)
+    record_start(conn, job_id=JOB_ID, kind="prep")
+    conn.close()
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=old_task)
+
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert ntfy_calls == []
+    assert _stage_audit_targets(db_path) == []
+
+
+def test_phase_b_missing_folder_sends_no_notice_when_the_reset_raises(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A job that did not move must not be told it is "back with your new matches"."""
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.orchestrator import _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_missing_folder_job(db_path, "prep_in_progress", None)
+    task_id = _launch_task_env(db_path, monkeypatch)
+    ntfy_calls = _capture_ntfy_calls(monkeypatch)
+
+    def _boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(orch, "reset_prep_to_scored", _boom)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID, task_id=task_id)
+
+    assert excinfo.value.code == 1
+    assert ntfy_calls == []
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    assert [e["error"] for e in _events(isolate_event_log) if e["event"] == "prep_reset_failed"] == [
+        "OperationalError: database is locked"
+    ]
