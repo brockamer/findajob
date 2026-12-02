@@ -16,7 +16,7 @@ A normal morning is five steps, usually under 30 minutes:
 4. **Review materials** (`/materials/<folder>`). Read the briefing, then click *Continue prep* to run Phase B. A tailored resume, cover letter, recruiter critique, and network-outreach drafts join the company briefing in a folder per job. Read them in the browser; download the resume as `.docx` when you're ready to submit.
 5. **Submit applications, mark them Applied.** STATUS → *Applied* moves the job to the Applied tab with a days-since-applied timer running.
 
-Rejections come later — from the Applied tab when a company comes back "no", or from the Dashboard when you decide a listing isn't worth prepping. Each rejection has a reason. findajob records it. Once a week it can turn the reasons you gave for a job title into a proposed rule that hides similar titles; a rule applies only after you approve it on `/board/filter-proposals/`. Reasons do not change tomorrow's scores by themselves.
+Rejections come later — from the Applied tab when a company comes back "no", or from the Dashboard when you decide a listing isn't worth prepping. Each rejection has a reason. findajob records it. Once a week it can turn the reasons you gave for a job title into a proposed rule that hides similar titles; a rule applies only after you approve it on `/board/filter-proposals/`, where each suggestion reads in plain words with **Hide them** and **Skip** (the rule's pattern is under **Advanced**) and each rule in use has an **Undo**. Reasons do not change tomorrow's scores by themselves.
 
 ---
 
@@ -180,18 +180,18 @@ The last column of each Dashboard row, **Rule**, holds a 🚫 button for blockin
 
 **Save** closes the form; **Cancel** closes it without saving. If the rule can't be saved (an invalid pattern, or one already in the list), the reason shows in the cell. A saved rule applies to jobs scored from then on; it doesn't re-score this row or the jobs already on the board.
 
-### Do higher scores lead to interviews? (`/board/score-check/`)
+### Is the match working? (`/board/score-check/`)
 
-A link under the board tabs on the Dashboard, **Do higher scores lead to interviews?**, opens a read-only page that compares your Rel scores with what happened to your applications. It uses only findajob's own records, makes no AI calls and sends nothing anywhere.
+A link under the board tabs on the Dashboard, **Do higher scores lead to interviews?**, opens a read-only page titled **Is the match working?** that compares your Rel scores with what happened to your applications. It uses only findajob's own records, makes no AI calls and sends nothing anywhere.
 
-It counts the jobs you applied to that have an answer: an interview, an offer, a rejection, or no reply after 30 days. The page opens with one sentence:
+It counts the jobs you applied to that have an answer: an interview, an offer, a rejection, or no reply after 30 days. The page opens with one sentence, followed by "Based on N applications with an answer.":
 
-- **Yes** — your higher-scored jobs have led to more interviews.
-- **No clear difference yet** — higher-scored jobs haven't clearly led to more interviews than lower-scored ones.
-- **Not so far** — your lower-scored jobs have led to more interviews.
+- **Yes** — your stronger matches have led to more interviews.
+- **No clear difference yet** — stronger matches haven't clearly led to more interviews than weaker ones.
+- **Not so far** — your weaker matches have led to more interviews.
 - **Not enough answers yet** — there isn't enough to say.
 
-Under **Details**, one line per score range (6 or lower, 7, 8, and 9–10) gives the jobs with an answer, and the interviews and offers among them, with percentages. An offer also counts as an interview. A range with fewer than five answered jobs reads "Not enough decided jobs yet". When any are waiting, a last line says how many applications are still waiting to hear back.
+Under **Details**, one line per group of matches gives the jobs with an answer, and the interviews and offers among them. The groups are Weak or fair matches (Rel 6 or lower), Good matches (7), Strong matches (8) and Very strong matches (9–10). An offer also counts as an interview. A group with fewer than five answered jobs reads "not enough answers yet". When any are waiting, a last line says how many applications are still waiting to hear back.
 
 **When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two score ranges with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
 
@@ -369,7 +369,7 @@ The job's folder stays with your other application materials. Each row has an **
 
 ## Auto-detected company rejections (`/board/rejections-review/`)
 
-When Gmail integration is configured, a background scan runs every 30 minutes against your inbox looking for company rejection emails (Greenhouse, Ashby, Lever, Workday-style, and in-house ATS senders). Hits are matched against your active applications and surfaced as a review queue — **never auto-applied**. You confirm with one click and the row transitions to Not Selected the same way the manual button does.
+When Gmail integration is configured, a background scan runs every 30 minutes against your inbox looking for company rejection emails (Greenhouse, Ashby, Lever, Workday-style, and in-house ATS senders). Hits are matched against your active applications and surfaced as a review queue — **never auto-applied**. You confirm with one click and the row transitions to Not Selected the same way the manual button does. The page is titled **Is this a rejection?** and shows each email as a card with the company and job it matched.
 
 **Where to find it:**
 
@@ -378,11 +378,12 @@ When Gmail integration is configured, a background scan runs every 30 minutes ag
 
 **Per-card actions:**
 
-- **Confirm** — marks the matched job as Not Selected.
-- **Dismiss** — says "this isn't a rejection." The job's stage stays put; the suggestion is archived.
-- **Reattribute** — paste a different job ID if the matcher picked the wrong row (e.g. a duplicate application at the same company).
+- **Yes, it's a rejection** — marks the matched job as Not Selected.
+- **No** — says "this isn't a rejection." The job's stage stays put; the suggestion is archived.
+- **Different job…** — opens a list of your applications waiting on a reply; choose the right one if the matcher picked the wrong row (e.g. a duplicate application at the same company), then **Record rejection**.
+- **Show the email** — opens an excerpt of the email.
 
-Rows that the matcher couldn't automatically link to a current application show as unmatched cards — Confirm is hidden; Reattribute or Dismiss are the only paths. The most common cause is **company-name aliasing**: the email's sender display name doesn't match the company name stored for the job. To fix, add an entry to `config/company_aliases.yaml` via the `/config/` editor (the matcher reloads on every scan — no redeploy):
+Rows that the matcher couldn't automatically link to a current application show as unmatched cards — "findajob couldn't tell which job this is about." **Yes, it's a rejection** is hidden; **Different job…** or **No** are the only paths. The most common cause is **company-name aliasing**: the name the email goes by doesn't match the company name stored for the job (the page doesn't show the sender; the excerpt under **Show the email** does show how the company names itself). To fix, add an entry to `config/company_aliases.yaml` via the `/config/` editor (the matcher reloads on every scan — no redeploy):
 
 ```yaml
 # alias-or-display-name: canonical-DB-company
