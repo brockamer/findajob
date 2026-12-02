@@ -346,6 +346,40 @@ def test_post_save_validation_error_replaces_only_the_error_slot(client):
     assert gmail_imap.load_config() is None
 
 
+def test_save_rejects_address_with_quote(client):
+    r = client.post(
+        "/config/gmail/save",
+        data={
+            "address": 'user"@gmail.com',
+            _PW: "abcd efgh ijkl mnop",
+            "sender_allowlist": "jobalerts-noreply@linkedin.com",
+        },
+    )
+    assert r.status_code == 200
+    assert r.headers["HX-Retarget"] == "#gmail-config-error"
+    assert r.headers["HX-Reswap"] == "innerHTML"
+    assert "Enter a valid email address." in r.text
+    assert gmail_imap.load_config() is None
+
+
+def test_save_still_swaps_only_the_error_slot(client):
+    """The stricter address rule must not turn the error into a card re-render."""
+    r = client.post(
+        "/config/gmail/save",
+        data={
+            "address": "us er@gmail.com",
+            _PW: "abcd efgh ijkl mnop",
+            "sender_allowlist": "jobalerts-noreply@linkedin.com",
+        },
+    )
+    assert r.status_code == 200
+    assert r.headers["HX-Retarget"] == "#gmail-config-error"
+    assert "<form" not in r.text
+    assert "abcd efgh ijkl mnop" not in r.text
+    assert "abcdefghijklmnop" not in r.text
+    assert gmail_imap.load_config() is None
+
+
 def test_post_test_without_saved_config_replaces_only_the_error_slot(client):
     """A page loaded before the Test button was disabled can still post here;
     the guard must not wipe what the user typed into the form."""

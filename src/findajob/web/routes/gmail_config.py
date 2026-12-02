@@ -8,14 +8,12 @@ tests/test_transparency_invariants.py.
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
-from findajob import gmail_imap
+from findajob import gmail_imap, gmail_setup
 from findajob.web import constants
 
 router = APIRouter()
@@ -66,46 +64,6 @@ def get_gmail_config(request: Request) -> HTMLResponse:
     )
 
 
-def _validate(address: str, app_password: str, sender_allowlist: str) -> str | None:
-    if "@" not in address or len(address) > 254:
-        return "Enter a valid email address."
-    pw_stripped = app_password.replace(" ", "")
-    if len(pw_stripped) != 16 or not pw_stripped.isalnum():
-        return "App password must be 16 characters. Generate one at myaccount.google.com/apppasswords."
-    senders = [line.strip() for line in sender_allowlist.splitlines() if line.strip()]
-    if not senders or len(senders) > 20:
-        return "Each sender must be a valid email address. Max 20."
-    if not all("@" in s for s in senders):
-        return "Each sender must be a valid email address. Max 20."
-    return None
-
-
-def _run_imap_test(cfg: gmail_imap.GmailConfig) -> str:
-    """Run the live IMAP login test and persist state. Returns the new status."""
-    result = gmail_imap.test_login(cfg)
-    state = gmail_imap.load_state()
-    if result == gmail_imap.TestResult.SUCCESS:
-        gmail_imap.save_state(
-            replace(
-                state,
-                last_login_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                last_error=None,
-            )
-        )
-        return "authorized"
-    if result == gmail_imap.TestResult.AUTH_FAILED:
-        gmail_imap.save_state(replace(state, last_error="auth_failed"))
-        return "login_failed"
-    return "connection_error"
-
-
-def _creds_changed(old: gmail_imap.GmailConfig | None, new: gmail_imap.GmailConfig) -> bool:
-    """True when address or app_password differs from what was previously saved."""
-    if old is None:
-        return True
-    return old.address != new.address or old.app_password != new.app_password
-
-
 @router.post("/config/gmail/save", response_class=HTMLResponse)
 def save_gmail_config(
     request: Request,
@@ -118,18 +76,20 @@ def save_gmail_config(
     # The card never renders the saved password, so a blank field means "keep it".
     if not app_password.strip() and old is not None:
         app_password = old.app_password
-    err = _validate(address, app_password, sender_allowlist)
+    err = gmail_setup.validate_credentials(address, app_password, allow_blank_password=False)
     if err:
         return _error_response(request, err)
-    senders = [line.strip() for line in sender_allowlist.splitlines() if line.strip()]
+    senders, err = gmail_setup.parse_senders(sender_allowlist)
+    if err:
+        return _error_response(request, err)
     cfg = gmail_imap.GmailConfig(
         address=address,
-        app_password=app_password.replace(" ", ""),
+        app_password=gmail_setup.normalize_password(app_password),
         sender_allowlist=senders,
-        configured_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        configured_at=gmail_setup.now_iso(),
     )
     gmail_imap.save_config(cfg)
-    status = _run_imap_test(cfg) if _creds_changed(old, cfg) else "saved_untested"
+    status = gmail_setup.run_login_test(cfg) if gmail_setup.creds_changed(old, cfg) else "saved_untested"
     return templates.TemplateResponse(
         request=request,
         name="gmail_config/_card.html",
@@ -143,7 +103,7 @@ def test_gmail_config(request: Request) -> HTMLResponse:
     cfg = gmail_imap.load_config()
     if cfg is None:
         return _error_response(request, "Save credentials before testing.")
-    status = _run_imap_test(cfg)
+    status = gmail_setup.run_login_test(cfg)
     return templates.TemplateResponse(
         request=request,
         name="gmail_config/_card.html",
