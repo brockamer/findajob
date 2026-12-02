@@ -731,7 +731,7 @@ def _fake_process(monkeypatch, db, *, pid: int, argv: list[str], pgid: int | Non
     exited: set[int] = set()
     monkeypatch.setattr(watchdog, "_read_cmdline", lambda p: argv if p == pid else [])
     monkeypatch.setattr(watchdog.os, "getpgid", lambda p: pgid if pgid is not None else p)
-    monkeypatch.setattr(watchdog, "_is_zombie", lambda p: False)
+    monkeypatch.setattr(watchdog, "_group_has_live_member", lambda p: True)
 
     def _killpg(pgrp: int, sig: int) -> None:
         # Signal 0 is the liveness probe; the fake group exits on SIGTERM.
@@ -1155,7 +1155,7 @@ def test_reap_rolls_back_a_row_whose_reset_fails_before_the_next_row_commits(
 # ── #1424: SIGKILL a prep group that outlives SIGTERM ───────────────────────
 
 
-def _stoppable_prep(db, monkeypatch, *, survives_term: bool, kill_raises=None, zombie: bool = False):
+def _stoppable_prep(db, monkeypatch, *, survives_term: bool, kill_raises=None, only_zombies_left: bool = False):
     """A prep group at PID 4242 on a fake clock. Returns (signals sent, sleeps taken, job id, task id).
 
     Signal 0 is the liveness probe: the group answers it until it has exited. It exits on SIGTERM
@@ -1168,7 +1168,7 @@ def _stoppable_prep(db, monkeypatch, *, survives_term: bool, kill_raises=None, z
     argv = ["/app/.venv/bin/python", "/app/scripts/prep_application.py", "--", "A", "B", "u", job_id]
     monkeypatch.setattr(watchdog, "_read_cmdline", lambda p: argv if p == 4242 else [])
     monkeypatch.setattr(watchdog.os, "getpgid", lambda p: p)
-    monkeypatch.setattr(watchdog, "_is_zombie", lambda p: zombie)
+    monkeypatch.setattr(watchdog, "_group_has_live_member", lambda p: not only_zombies_left)
     signals: list[int] = []
     sleeps: list[float] = []
     clock = [1000.0]
@@ -1221,15 +1221,27 @@ def test_stop_prep_process_does_not_kill_a_group_that_exits_on_sigterm(db, monke
     assert "watchdog_prep_killed" not in [e["event"] for e in _read_events(_patch_log)]
 
 
-def test_stop_prep_process_treats_an_unreaped_leader_as_gone(db, monkeypatch, _patch_log):
+def test_stop_prep_process_treats_a_group_of_unreaped_zombies_as_gone(db, monkeypatch, _patch_log):
     import signal
 
-    signals, sleeps, job_id, task_id = _stoppable_prep(db, monkeypatch, survives_term=True, zombie=True)
+    signals, sleeps, job_id, task_id = _stoppable_prep(db, monkeypatch, survives_term=True, only_zombies_left=True)
 
     assert watchdog.stop_prep_process(db, 4242, job_id, task_id) is True
 
     assert signals == [signal.SIGTERM]
     assert sleeps == []
+
+
+def test_stop_prep_process_kills_a_live_child_behind_a_zombie_leader(db, monkeypatch, _patch_log):
+    """The leader exited on SIGTERM but a child ignored it: the group still gets SIGKILL."""
+    import signal
+
+    signals, sleeps, job_id, task_id = _stoppable_prep(db, monkeypatch, survives_term=True, only_zombies_left=False)
+
+    assert watchdog.stop_prep_process(db, 4242, job_id, task_id) is True
+
+    assert signals == [signal.SIGTERM, signal.SIGKILL]
+    assert sum(sleeps) >= watchdog.STOP_GRACE_SECONDS
 
 
 def test_stop_prep_process_survives_a_group_that_exits_before_sigkill(db, monkeypatch, _patch_log):
@@ -1252,19 +1264,41 @@ def test_reap_prep_still_resets_the_job_when_sigkill_is_needed(db, monkeypatch):
     assert _stage(db, job_id) == "scored"
 
 
-def test_is_zombie_reads_the_real_process_table():
-    """Unpatched: this process is not a zombie, an exited child nobody has waited for is."""
+def test_group_has_live_member_reads_the_real_process_table():
+    """Unpatched: a running group is live; a zombie leader alone is not; a zombie leader
+    whose child still runs is live."""
+    import signal
     import subprocess
     import time
 
-    assert watchdog._is_zombie(os.getpid()) is False
-    assert watchdog._is_zombie(2**22 + 12345) is False  # no such process
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
-    try:
+    def _wait_for(pred) -> bool:
         deadline = time.monotonic() + 10
-        while not watchdog._is_zombie(child.pid) and time.monotonic() < deadline:
+        while not pred() and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert watchdog._is_zombie(child.pid) is True
+        return pred()
+
+    assert watchdog._group_has_live_member(2**22 + 12345) is False  # no such group
+
+    lone = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    try:
+        assert _wait_for(lambda: not watchdog._group_has_live_member(lone.pid))  # only a zombie left
     finally:
-        child.wait()
-    assert watchdog._is_zombie(child.pid) is False  # reaped
+        lone.wait()
+
+    parent = subprocess.Popen(
+        [sys.executable, "-c", "import subprocess; subprocess.Popen(['sleep', '30'])"],
+        start_new_session=True,
+    )
+    try:
+        # Wait for the leader to exit WITHOUT reaping it, so it stays a zombie (the
+        # watchdog is not its parent and cannot reap it), while its sleep child runs on.
+        stat = Path(f"/proc/{parent.pid}/stat")
+        assert _wait_for(lambda: stat.read_text().rpartition(")")[2].split()[0] == "Z")
+        assert watchdog._group_has_live_member(parent.pid) is True
+    finally:
+        try:
+            os.killpg(parent.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        parent.wait()
+    assert _wait_for(lambda: not watchdog._group_has_live_member(parent.pid))

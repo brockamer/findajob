@@ -122,21 +122,33 @@ def _leads_this_jobs_prep(pid: int, job_id: str) -> bool:
         return False
 
 
-def _is_zombie(pid: int) -> bool:
-    """True when ``/proc/<pid>/stat`` shows the process exited but is not yet reaped."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    return stat.rpartition(")")[2].split()[:1] == ["Z"]
+def _group_has_live_member(pgid: int) -> bool:
+    """True when a process of group ``pgid`` is still running (not a zombie).
+
+    Reads ``/proc/<pid>/stat`` of every process: the field after the command name
+    is the state, the third is the process group. A leader that has exited but is
+    not yet reaped stays in the group as a zombie; a child that ignored SIGTERM is
+    still a live member, so the group is not stopped while that child runs.
+    """
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text().rpartition(")")[2].split()
+        except OSError:
+            continue  # exited while we looked
+        if len(fields) >= 3 and fields[2] == str(pgid) and fields[0] != "Z":
+            return True
+    return False
 
 
 def _group_gone_within(pgid: int, seconds: float) -> bool:
     """Poll up to ``seconds`` for process group ``pgid`` to be gone.
 
     ``os.killpg(pgid, 0)`` signals nothing and raises ``ProcessLookupError`` once
-    the group is empty. A leader that has exited but is not yet reaped by its
-    parent counts as gone. A ``PermissionError`` means the group still exists.
+    the group is empty. A group whose members have all exited but are not yet
+    reaped counts as gone (:func:`_group_has_live_member`); a zombie leader with a
+    child still running does not. A ``PermissionError`` means the group still exists.
     """
     deadline = time.monotonic() + seconds
     while True:
@@ -146,7 +158,7 @@ def _group_gone_within(pgid: int, seconds: float) -> bool:
             return True
         except PermissionError:
             pass
-        if _is_zombie(pgid):
+        if not _group_has_live_member(pgid):
             return True
         if time.monotonic() >= deadline:
             return False
