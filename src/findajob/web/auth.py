@@ -11,6 +11,14 @@ gets 503, because the file may hold a pair that is not known.
 Threat model: drive-by scanning of internet-exposed instances. Defense
 layers upstream are TLS termination + geo-IP restriction. This is
 shared-secret auth, not identity.
+
+One path is conditionally exempt (#1077): exactly ``/gmail-link/<token>``, a single
+segment of ``[A-Za-z0-9_-]{1,64}``, on GET and POST. It skips sign-in only while a
+complete pair is in force and readable (:func:`pair_in_force`), because the page there
+lets a mailbox owner enter their own Gmail app password without the instance login. In
+every other state (no pair, half a pair, ``data/.env`` unreadable) that path gets a bare
+503 and is never passed on, so a link cannot open an instance that is not behind a
+login. Every other path shape under ``/gmail-link/`` keeps the normal gate.
 """
 
 from __future__ import annotations
@@ -18,6 +26,7 @@ from __future__ import annotations
 import base64
 import hmac
 import logging
+import re
 import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -35,6 +44,20 @@ logger = logging.getLogger(__name__)
 
 _ALLOWLIST_PREFIXES: tuple[str, ...] = ("/static/",)
 _ALLOWLIST_EXACT: frozenset[str] = frozenset({"/healthz", "/favicon.ico"})
+
+# Matched with ``fullmatch`` against the decoded request path, so a trailing dot, a second
+# segment or a percent-decoded non-ASCII character falls out of the class.
+_LINK_PATH_RE = re.compile(r"/gmail-link/[A-Za-z0-9_-]{1,64}")
+LINK_UNAVAILABLE_TEXT = "This link can't be used right now. Ask the person who sent it to you."
+
+
+def pair_in_force(state: Any) -> bool:
+    """A complete pair is enforced and readable: the only state in which the link path may skip sign-in."""
+    return (
+        bool(getattr(state, "auth_user", ""))
+        and bool(getattr(state, "auth_pass", ""))
+        and not getattr(state, "auth_unavailable", False)
+    )
 
 
 class BasicAuthMiddleware(BaseHTTPMiddleware):
@@ -66,6 +89,15 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         if _is_allowlisted(request.url.path):
             return await call_next(request)
+        if request.method in ("GET", "POST") and _LINK_PATH_RE.fullmatch(request.url.path):
+            if pair_in_force(request.app.state):
+                return await call_next(request)
+            return Response(
+                content=LINK_UNAVAILABLE_TEXT,
+                status_code=503,
+                media_type="text/plain; charset=utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
         if getattr(request.app.state, "auth_unavailable", False):
             return Response(
                 content="Service unavailable: the sign-in settings could not be read. See the server log.",
