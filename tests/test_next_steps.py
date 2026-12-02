@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from findajob import background_tasks
 from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
 
@@ -855,14 +857,20 @@ def test_the_greeting_follows_the_local_hour(hour: int, minute: int, word: str) 
 # ── in_flight ─────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("kind", ["prep", "prep_phase_b", "interview_prep"])
-def test_in_flight_is_true_with_a_running_task_of_any_of_the_three_kinds(
+@pytest.mark.parametrize("kind", [*background_tasks.PREP_TASK_KINDS, "interview_prep"])
+def test_in_flight_is_true_with_a_running_task_of_every_prep_kind_and_interview_prep(
     base: Path, db: sqlite3.Connection, kind: str
 ) -> None:
     job_id = seed_job(base, fingerprint="a", stage="prep_in_progress")
     assert next_steps.in_flight(db) is False
     _task(base, job_id, kind)
     assert next_steps.in_flight(db) is True
+
+
+def test_in_flight_is_false_for_a_running_task_of_another_kind(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="a", stage="prep_in_progress")
+    _task(base, job_id, "speculative_research")
+    assert next_steps.in_flight(db) is False
 
 
 def test_in_flight_ignores_a_finished_task_another_kind_and_a_duplicate(base: Path, db: sqlite3.Connection) -> None:
@@ -1067,7 +1075,7 @@ def test_the_digest_changes_when_research_finishes_or_a_count_moves(base: Path, 
     assert _build(base, db).digest != done.digest
 
 
-def test_the_digest_ignores_the_time_of_day_and_the_empty_state(base: Path, db: sqlite3.Connection) -> None:
+def test_the_digest_ignores_the_time_of_day_and_the_empty_text(base: Path, db: sqlite3.Connection) -> None:
     seed_job(base, fingerprint="a", stage="applied")
     morning = _build(base, db, now=datetime(2026, 3, 30, 9, 0))
     evening = _build(base, db, now=datetime(2026, 3, 30, 19, 0), when="tonight")
@@ -1079,3 +1087,25 @@ def test_the_digest_follows_a_cards_line(base: Path, db: sqlite3.Connection) -> 
     plain = _build(base, db, timezone=ZONE)
     more = _build(base, db, timezone=ZONE, budget=True)  # the budget card leads, with a "one more" sentence
     assert plain.digest != more.digest
+
+
+def test_the_digest_follows_the_empty_kind_but_not_its_text(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    all_done = _build(base, db, when="tonight at 2:00 AM", search_enabled=True)
+    searching = _build(base, db, when="tonight at 2:00 AM", search_enabled=True, searching=True)
+    assert all_done.empty is not None and searching.empty is not None
+    assert (all_done.empty.kind, searching.empty.kind) == ("all_done", "searching")
+    assert all_done.digest != searching.digest
+    # The same kind, different clock and different words: the same digest.
+    later = _build(base, db, now=datetime(2026, 3, 30, 19, 0), when="tomorrow at 6:00 AM", search_enabled=True)
+    assert later.empty is not None and later.empty.text != all_done.empty.text
+    assert later.digest == all_done.digest
+
+
+def test_the_digest_of_two_homes_that_differ_only_in_empty_kind_differs(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    home = _build(base, db, when="tonight", search_enabled=True)
+    assert home.empty is not None
+    other = replace(home, empty=replace(home.empty, kind="searching"))
+    none = replace(home, empty=None)
+    assert len({next_steps.digest(home), next_steps.digest(other), next_steps.digest(none)}) == 3

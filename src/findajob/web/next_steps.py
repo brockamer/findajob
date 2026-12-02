@@ -34,7 +34,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 
-from findajob.background_tasks import running_prep_sql
+from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.timeutil import local_zoneinfo, parse_utc
 from findajob.web import all_jobs, decide, job_documents, job_story, new_matches, update_check
 from findajob.web.folder_resolver import resolve_folder
@@ -611,9 +611,10 @@ def greeting(now: datetime) -> str:
     return GREETING_EVENING
 
 
+_IN_FLIGHT_KINDS = ", ".join(f"'{k}'" for k in (*PREP_TASK_KINDS, "interview_prep"))
 _IN_FLIGHT_SQL = (
     "SELECT EXISTS (SELECT 1 FROM background_tasks t JOIN jobs ON jobs.id = t.job_id "
-    f"WHERE t.status = 'running' AND t.kind IN ('prep', 'prep_phase_b', 'interview_prep') "
+    f"WHERE t.status = 'running' AND t.kind IN ({_IN_FLIGHT_KINDS}) "
     f"AND {new_matches.NOT_DUPLICATE_SQL})"
 )
 
@@ -656,13 +657,16 @@ class Home:
 
 
 def digest(home: Home) -> str:
-    """16 hex characters that change when the strip or any card's words change, in page order.
+    """16 hex characters that change when the strip, any card's words or the empty state's kind change, in page order.
 
-    The heading, the empty state and the greeting are left out: they follow the clock, and a poll
-    that answered "changed" only because the hour moved would swap the page for nothing.
+    The heading, the greeting and the empty state's text are left out: they follow the clock, and a
+    poll that answered "changed" only because the hour moved would swap the page for nothing. The
+    empty state's kind is in, because going from "searching" to "all done" is a real change.
     """
     cards = [[s.kind, s.key, s.title, s.line] for s in (*home.steps, *home.researching, *home.also)]
-    payload = json.dumps([[i.label, i.count] for i in home.strip] + cards, ensure_ascii=False, separators=(",", ":"))
+    strip = [[i.label, i.count] for i in home.strip]
+    empty = home.empty.kind if home.empty is not None else None
+    payload = json.dumps({"strip": strip, "cards": cards, "empty": empty}, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
