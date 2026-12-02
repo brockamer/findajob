@@ -406,8 +406,7 @@ def onboarding_keys(
             gemini_api_key=gemini_api_key,
         )
     except ValueError:
-        # The Gemini field has no format check; a value with a line break or
-        # NUL cannot be stored as one env line.
+        # A value with a line break or NUL cannot be stored as one env line.
         return _render_keys_error(
             request,
             error="A key contains a line break or a control character. Paste it again and click Save.",

@@ -66,7 +66,10 @@ def settings_gemini(request: Request) -> HTMLResponse:
             "key_last4": _last4(active_key),
             "saved": request.query_params.get("saved") == "1",
             "removed": request.query_params.get("removed") == "1",
-            "unusable_message": GEMINI_KEY_UNUSABLE if request.query_params.get("unusable") == "1" else None,
+            # A refused paste, or a saved key findajob cannot send (set before this check existed).
+            "unusable_message": GEMINI_KEY_UNUSABLE
+            if request.query_params.get("unusable") == "1" or (active_key and not is_sendable_secret(active_key))
+            else None,
         },
     )
 

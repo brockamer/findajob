@@ -85,6 +85,10 @@ class GeminiTTSError(Exception):
         self.status_code = status_code
 
 
+class GeminiKeyUnusable(GeminiTTSError):
+    """The Gemini key is missing or cannot be sent: raised before any request or spend."""
+
+
 def _check_call_gate() -> None:
     from findajob.spend_ceiling import check_call_gate  # noqa: PLC0415
 
@@ -94,9 +98,9 @@ def _check_call_gate() -> None:
 def _get_api_key() -> str:
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
-        raise GeminiTTSError("GEMINI_API_KEY not set", status_code=None)
+        raise GeminiKeyUnusable("GEMINI_API_KEY not set", status_code=None)
     if not is_sendable_secret(key):
-        raise GeminiTTSError(_MSG_KEY_UNUSABLE, status_code=None)
+        raise GeminiKeyUnusable(_MSG_KEY_UNUSABLE, status_code=None)
     return key
 
 
@@ -106,7 +110,7 @@ def gemini_key_usable() -> bool:
 
 
 def require_gemini_key() -> None:
-    """Raise :class:`GeminiTTSError` unless the key is set and can be sent (no request is made)."""
+    """Raise :class:`GeminiKeyUnusable` unless the key is set and can be sent (no request is made)."""
     _get_api_key()
 
 
@@ -155,7 +159,7 @@ def _render_segment(
     )
     if not is_sendable_secret(api_key):
         # Refuse before any request: http.client would raise with the key in the message.
-        raise GeminiTTSError(_MSG_KEY_UNUSABLE, status_code=None)
+        raise GeminiKeyUnusable(_MSG_KEY_UNUSABLE, status_code=None)
     req.add_unredirected_header("x-goog-api-key", api_key)
 
     try:

@@ -97,6 +97,20 @@ def test_podcast_post_triggers_and_redirects(mock_gen, folder_client):
     mock_gen.assert_called_once()
 
 
+def test_podcast_post_with_an_unusable_key_says_podcasts_are_unavailable(folder_client, monkeypatch):
+    """A stale page can still POST: the key check stops it before any spend, with the plain sentence."""
+    from findajob.interview import orchestrator
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test key")
+    monkeypatch.setattr("findajob.llm.model_resolver.direct_model", lambda *_a, **_k: None)
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    with patch.object(orchestrator, "run_role") as run_role:
+        resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    run_role.assert_not_called()
+    assert resp.status_code == 303
+    assert "podcast_error=podcasts_unavailable" in resp.headers["location"]
+
+
 @patch("findajob.interview.orchestrator.generate_podcast_for_job")
 def test_podcast_post_unknown_format_is_refused(mock_gen, folder_client):
     """#1169: the format is checked against PODCAST_FORMATS, not a prompt dict."""

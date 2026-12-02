@@ -899,7 +899,9 @@ def generate_podcast_from_materials(
             format=podcast_format,
             error=f"{type(exc).__name__}: {exc}",
         )
-        unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable))
+        from findajob.llm.tts import GeminiKeyUnusable
+
+        unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable, GeminiKeyUnusable))
         code = "podcasts_unavailable" if unavailable else "generation_failed"
         return RedirectResponse(
             url=_back(fingerprint, next, param="podcast_error", code=code, job_anchor="listen"), status_code=303

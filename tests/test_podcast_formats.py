@@ -104,6 +104,8 @@ def test_generate_podcast_for_job_sends_the_requested_formats_text(fmt: str, mon
     format's file, not a hardcoded default and not an empty string."""
     from findajob.interview import orchestrator
 
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")  # a sendable key: the check before the scriptwriter passes
+
     seen: dict[str, str] = {}
 
     def _fake_run_role(role: str, prompt: str, **_kw: object) -> str:
