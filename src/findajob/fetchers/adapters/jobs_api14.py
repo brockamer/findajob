@@ -131,9 +131,11 @@ class JobsApi14Adapter:
             params = self._params(query, date_posted, location)
             try:
                 response = requests.get(self._ENDPOINT, headers=headers, params=params, timeout=30)
-            except requests.RequestException as e:
+            except requests.RequestException:
                 if i == 0:
-                    return LiveTestResult(ok=False, bucket="network", per_query=[], auth_error=str(e))
+                    return LiveTestResult(
+                        ok=False, bucket="network", per_query=[], auth_error="Couldn't reach the job search service."
+                    )
                 rate_limited = True
                 break
 
@@ -245,7 +247,7 @@ class JobsApi14Adapter:
                 return None
             return data
         except requests.RequestException as e:
-            log_event("jobsapi_error", source="linkedin", query=query, error=str(e))
+            log_event("jobsapi_error", source="linkedin", query=query, error=type(e).__name__)
             return None
 
     def _parse_rows(self, data: dict, query: str) -> list[dict]:

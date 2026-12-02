@@ -54,6 +54,7 @@ from findajob.llm.model_resolver import (
     role_label,
     roles_dir_for,
 )
+from findajob.secret_header import is_sendable_secret
 
 
 # Deferred import to break the import cycle:
@@ -340,6 +341,7 @@ def complete(
             "OPENROUTER_API_KEY not set. Add a key in /onboarding/ Step 1 or in data/.env.",
             kind="config",
         )
+    _require_sendable_key(key)
 
     # Raises LLMSpendCeilingExceeded if the monthly ceiling is met. No-op when
     # the ceiling is disabled (load_spend_ceiling() returns None). DB errors
@@ -438,6 +440,26 @@ def complete(
             allow_fallback = False
 
 
+def _require_sendable_key(key: str) -> None:
+    """Refuse, before any request, a key that cannot go in the Authorization header.
+
+    Sending it would make http.client raise with the whole header in the message.
+    """
+    if not is_sendable_secret(key.strip()):
+        raise OpenRouterError(
+            "The OpenRouter key in settings has a space, a line break or a curly quote in it. Paste it again.",
+            kind="config",
+        )
+
+
+def _transport_error(e: Exception, *, model: str | None) -> OpenRouterError:
+    """An ``unknown`` error for an unexpected transport exception: its type name only, never its text.
+
+    A ValueError or http.client.HTTPException message can hold the request's headers.
+    """
+    return OpenRouterError(f"Unexpected error: {type(e).__name__}.", kind="unknown", model=model)
+
+
 def _build_request(payload: dict[str, object], key: str) -> urllib.request.Request:
     """The chat-completions POST for ``payload``, shared by :func:`complete` and :func:`complete_stream`."""
     return urllib.request.Request(  # noqa: S310 — fixed https URL
@@ -520,11 +542,8 @@ def _complete_attempts(
                 model=model_log_id,
             )
         except Exception as e:  # noqa: BLE001
-            raise OpenRouterError(
-                f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
-                kind="unknown",
-                model=model_log_id,
-            ) from e
+            # from None: a chained cause would print its text in any traceback.
+            raise _transport_error(e, model=model_log_id) from None
 
         assert last_err is not None  # set in every except branch above
         if last_err.kind not in RETRY_KINDS:
@@ -665,6 +684,7 @@ def complete_stream(
             "OPENROUTER_API_KEY not set. Add a key in /onboarding/ Step 1 or in data/.env.",
             kind="config",
         )
+    _require_sendable_key(key)
 
     # Raises LLMSpendCeilingExceeded if monthly ceiling is met — caller catches
     # this BEFORE opening the SSE response (route returns 402).
@@ -949,11 +969,7 @@ def _open_stream_attempts(
                 model=model_log_id,
             )
         except Exception as e:  # noqa: BLE001
-            last_err = OpenRouterError(
-                f"Unexpected error: {type(e).__name__}: {str(e)[:200]}",
-                kind="unknown",
-                model=model_log_id,
-            )
+            last_err = _transport_error(e, model=model_log_id)
 
         assert last_err is not None
         if last_err.kind not in RETRY_KINDS:

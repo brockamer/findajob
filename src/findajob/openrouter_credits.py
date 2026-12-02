@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from typing import Literal, NamedTuple
 
 from findajob.audit import log_event
+from findajob.secret_header import is_sendable_secret
 
 _OPENROUTER_AUTH_KEY_URL = "https://openrouter.ai/api/v1/auth/key"
 _CACHE_TTL_S = 300  # 5 minutes — within the 5–10 min AC band
@@ -109,9 +110,16 @@ def _classify(remaining: float) -> CreditState:
 
 
 def _fetch() -> CreditInfo | None:
-    """One live call to OpenRouter. Returns None on every failure path."""
+    """One live call to OpenRouter. Never raises or logs the key: None on every failure path.
+
+    A key that cannot be sent (see :func:`_is_sendable_key`) makes no call at all.
+    """
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
+        return None
+    if not _is_sendable_key(api_key):
+        # Refuse, never send: a newline or smart quote in the key makes
+        # http.client raise with the whole key in the message.
         return None
     req = urllib.request.Request(  # noqa: S310 — fixed https URL
         _OPENROUTER_AUTH_KEY_URL,
@@ -120,7 +128,16 @@ def _fetch() -> CreditInfo | None:
     try:
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:  # noqa: S310
             payload = resp.read()
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+    # No str(exc) anywhere: ValueError / HTTPException messages can embed the
+    # Authorization header. (UnicodeEncodeError is a ValueError.)
+    except (
+        urllib.error.HTTPError,
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        http.client.HTTPException,
+        ValueError,
+    ):
         return None
     try:
         body = json.loads(payload)
@@ -199,7 +216,7 @@ def _log_failure(event: str, **fields: object) -> None:
 
 def _is_sendable_key(api_key: str) -> bool:
     """True for a non-empty key of printable ASCII only (no space, CR, LF, non-Latin-1)."""
-    return bool(api_key) and all("!" <= ch <= "~" for ch in api_key)
+    return is_sendable_secret(api_key)
 
 
 def _get_data(

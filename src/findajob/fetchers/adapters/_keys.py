@@ -16,14 +16,23 @@ from __future__ import annotations
 
 import os
 
+from findajob.audit import log_event
+from findajob.secret_header import is_sendable_secret
+
 
 def resolve_rapidapi_key(*candidate_env_vars: str) -> str:
     """Return the first non-empty value among the candidate env vars.
 
-    Whitespace-only values are treated as unset. Returns "" if none set.
+    Whitespace-only values are treated as unset. Returns "" if none set, and
+    "" when the first non-empty value cannot go in a header (a space, line
+    break or curly quote): that key is refused, never stripped and never
+    passed over for a later fallback, and the log names the variable only.
     """
     for var in candidate_env_vars:
         value = os.environ.get(var, "").strip()
         if value:
+            if not is_sendable_secret(value):
+                log_event("rapidapi_key_unusable", env_var=var)
+                return ""
             return value
     return ""

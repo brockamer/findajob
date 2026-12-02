@@ -141,9 +141,11 @@ class JobsApi14BingAdapter:
                 response = requests.get(
                     self._SEARCH_ENDPOINT, headers=headers, params=self._params(query, location), timeout=30
                 )
-            except requests.RequestException as e:
+            except requests.RequestException:
                 if i == 0:
-                    return LiveTestResult(ok=False, bucket="network", per_query=[], auth_error=str(e))
+                    return LiveTestResult(
+                        ok=False, bucket="network", per_query=[], auth_error="Couldn't reach the job search service."
+                    )
                 rate_limited = True
                 break
 
@@ -260,7 +262,7 @@ class JobsApi14BingAdapter:
                 return None
             return data
         except requests.RequestException as e:
-            log_event("jobsapi_bing_error", query=query, error=str(e))
+            log_event("jobsapi_bing_error", query=query, error=type(e).__name__)
             return None
 
     def _parse_search_rows(self, data: dict) -> list[dict]:

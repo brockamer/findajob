@@ -14,6 +14,13 @@
     <strong>Update request failed.</strong> Check your Watchtower HTTP settings,
     or update manually with <span class="font-mono">docker compose pull &amp;&amp; up -d</span>.
   </div>
+  {% elif update_flash == "bad_token" %}
+  <div class="flex-1 text-sm text-red-800">
+    <strong>Update not requested.</strong> The Watchtower token
+    (<span class="font-mono">FINDAJOB_WATCHTOWER_HTTP_TOKEN</span>) has a space, a line break or a curly
+    quote in it, so findajob can't use it. Set it again, or update manually with
+    <span class="font-mono">docker compose pull &amp;&amp; up -d</span>.
+  </div>
   {% endif %}
   <div class="flex-1 text-sm text-emerald-900">
     <strong>Update available</strong>
