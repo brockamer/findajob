@@ -28,6 +28,8 @@ import time
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from findajob.web.log_redaction import redact_link_path
+
 logger = logging.getLogger(__name__)
 
 UPLOAD_PATH = "/onboarding/restore/upload"
@@ -98,7 +100,9 @@ class RestoreGateMiddleware:
 
         gate = self.gate
         if gate.active:
-            logger.warning("request refused during restore: %s %r", scope["method"], scope.get("path", ""))
+            logger.warning(
+                "request refused during restore: %s %r", scope["method"], redact_link_path(scope.get("path", ""))
+            )
             await _send_plain(
                 send,
                 503,

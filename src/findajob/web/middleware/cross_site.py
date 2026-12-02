@@ -38,6 +38,8 @@ from urllib.parse import urlsplit
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from findajob.web.log_redaction import redact_link_path
+
 logger = logging.getLogger(__name__)
 
 _SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
@@ -65,7 +67,7 @@ class CrossSiteRequestMiddleware:
         logger.warning(
             "cross-site request rejected: %s %s (%s; sec-fetch-site=%r origin=%r host=%r)",
             scope["method"],
-            scope.get("path", ""),
+            redact_link_path(scope.get("path", "")),
             reason,
             headers.get("sec-fetch-site"),
             headers.get("origin"),
