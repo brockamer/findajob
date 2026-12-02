@@ -210,3 +210,38 @@ def test_saving_adds_the_previous_text_to_earlier_versions(base: Path) -> None:
     assert re.search(r"<summary>Earlier versions</summary>", html)
     assert "First text." in visible_text(html)
     assert _saved(base) == "Second text."
+
+
+def test_leading_blank_line_survives_the_textarea_round_trip(base: Path) -> None:
+    seed_job(base, user_notes="\nSecond line.")
+    html = client_for(base).get("/jobs/fp/").text
+    # A browser drops one newline right after <textarea>, so the page writes one extra.
+    assert re.search(r'<textarea[^>]*name="notes"[^>]*>\n\nSecond line\.</textarea>', html)
+    assert not re.search(r'<textarea[^>]*name="notes"[^>]*>\nSecond line\.</textarea>', html)
+    # And a note that does not start with a blank line gets only the one the browser drops.
+    seed_job(base, fingerprint="fp2", user_notes="Plain.")
+    html2 = client_for(base).get("/jobs/fp2/").text
+    assert re.search(r'<textarea[^>]*name="notes"[^>]*>\nPlain\.</textarea>', html2)
+    assert not re.search(r'<textarea[^>]*name="notes"[^>]*>\n\nPlain\.', html2)
+
+
+def test_error_notice_stays_in_the_actions_block_with_the_saved_notice(base: Path) -> None:
+    seed_job(base)
+    html = client_for(base).get("/jobs/fp/?action_error=stale&done=notes_saved").text
+    stale = "This job changed since the page loaded."  # the sentence's apostrophe is HTML-escaped
+    section = re.search(r'<section[^>]*id="notes".*?</section>', html, re.S)
+    actions_block = re.search(r'<section id="actions".*?</section>', html, re.S)
+    assert section is not None and actions_block is not None
+    assert NOTICE in section.group(0)
+    assert stale not in section.group(0)
+    assert stale in actions_block.group(0)
+    assert NOTICE not in actions_block.group(0)
+
+
+def test_unknown_error_code_does_not_put_the_saved_notice_in_the_actions_block(base: Path) -> None:
+    seed_job(base)
+    html = client_for(base).get("/jobs/fp/?action_error=bogus&done=notes_saved").text
+    actions_block = re.search(r'<section id="actions".*?</section>', html, re.S)
+    assert actions_block is not None
+    assert NOTICE not in actions_block.group(0)
+    assert "bogus" not in html

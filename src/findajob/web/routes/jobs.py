@@ -357,11 +357,13 @@ def job_page(
         weak_match=actions.is_weak_match(row["relevance_score"]),
     )
     query = request.query_params
-    action_notice = _action_notice(query.get("action_error", "")) or job_actions.done_notice(query.get("done", ""))
-    # "Notes saved." shows by the notes (the redirect lands there), not in the actions block.
+    action_notice = _action_notice(query.get("action_error", ""))
     notes_notice = ""
     if query.get("done") == "notes_saved":
-        notes_notice, action_notice = action_notice, ""
+        # "Notes saved." shows by the notes (the redirect lands there); an error notice stays in the actions block.
+        notes_notice = job_actions.done_notice("notes_saved")
+    else:
+        action_notice = action_notice or job_actions.done_notice(query.get("done", ""))
     # "Marked as applied" shows only while the undo window is open, so a reload after it shows nothing.
     toast_message = (
         job_actions.applied_toast(synthetic)
@@ -385,6 +387,7 @@ def job_page(
         "applied_before": _applied_before(db, row),
         "found_on": job_story.found_on(row["source"]),
         "notes": notes,
+        "notes_raw": row["user_notes"] or "",
         "earlier_notes": _earlier_notes(db, row["id"], notes),
         "folder": folder,
         "prep_folder": prep_folder,

@@ -1,7 +1,7 @@
 {#
   The job page (#1400): the job's story as steps, with its posting, details and notes.
   Context: fp, title, where, status (label, tone), score, posting_url, steps, learned,
-  pay, people, applied_before, found_on, notes, earlier_notes, can_edit, marked,
+  pay, people, applied_before, found_on, notes, notes_raw (as saved, for the form), earlier_notes, can_edit, marked,
   no_documents, other_files, day_of, and for the actions block (_actions.html, #1401):
   panel, action_notice, notes_notice, toast_message, hide_phrase, hide_pattern, labels, in_flight.
   While in_flight (research or the interview notes are being written) an empty element polls
@@ -145,7 +145,8 @@
   <h2 id="notes-h">Your notes</h2>
   {% if notes_notice %}<p class="job-notice" role="status">{{ notes_notice }}</p>{% endif %}
   <form class="notes-form" method="post" action="/jobs/{{ fp | urlencode }}/notes">
-    <textarea name="notes" rows="6" aria-labelledby="notes-h">{{ notes }}</textarea>
+    <textarea name="notes" rows="6" aria-labelledby="notes-h">
+{{ notes_raw }}</textarea>
     <p><button class="btn primary" type="submit">Save notes</button></p>
   </form>
   {% if earlier_notes %}
