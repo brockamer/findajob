@@ -293,3 +293,28 @@ def test_the_tree_under_test_is_this_worktree() -> None:
     import findajob
 
     assert Path(findajob.__file__).resolve().is_relative_to(Path(__file__).resolve().parents[1])
+
+
+def test_a_different_address_whose_login_fails_still_starts_fresh(client) -> None:
+    """The new config points at the new mailbox whatever the login says: its position must not be the old one."""
+    _connect_old_mailbox()
+    with patch("findajob.gmail_imap.test_login", return_value=gmail_imap.TestResult.AUTH_FAILED):
+        client.post(
+            "/config/gmail/save",
+            data={"address": "new.mailbox@gmail.com", _PW: "qrstuvwxyzabcdef", "sender_allowlist": "x@linkedin.com"},
+        )
+    state = gmail_imap.load_state()
+    assert gmail_imap.load_config().address == "new.mailbox@gmail.com"
+    assert state.rejection_last_uid == 0
+    assert state.last_uid == 0
+    assert state.last_error == "auth_failed"
+
+
+def test_a_renumbered_mailbox_during_a_one_shot_rescan_starts_from_zero(fake_config, monkeypatch) -> None:
+    """The rescan keeps its own window; the old UIDs mean nothing, so the position starts at 0."""
+    state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=7)
+    client = _fake_imap(uidvalidity=99, found=[20])
+    outcome, _ = _scan(fake_config, state, client, monkeypatch, since_days=60)
+    assert all("SINCE" in s for s in _searches(client))
+    assert outcome.uid_reset is True
+    assert outcome.new_uid == 20
