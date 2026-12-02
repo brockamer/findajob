@@ -22,6 +22,10 @@ Routes:
         Updates ``user_chose_job_id``, applies ``handle_not_selected``
         to that job, marks the suggestion ``user_action='reassigned'``.
 
+The page renders on the new shell (``learned/emails.html``, #1405); the old ``rejections_review.html`` stays in
+the tree for rollback. Routes, form fields, HTMX ids and targets are as they were. The page shows no sender,
+confidence word, reason code or stage.
+
 HTMX support: confirm/dismiss/reattribute return an empty 200 on
 HX-Request so the calling card swaps out (``hx-target`` removes itself);
 non-HTMX POSTs redirect back to the index.
@@ -30,6 +34,7 @@ non-HTMX POSTs redirect back to the index.
 from __future__ import annotations
 
 import sqlite3
+import sys
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -42,6 +47,31 @@ from findajob.web.routes.materials import get_db
 router = APIRouter()
 
 _AUDIT_TAG = "gmail_rejection_detector"
+
+# Visible words of the page on the new shell (plan strings 43 to 47; "Answer" lives on the Learned page).
+# The template reads them off ``t``. ``{n}``, ``{company}``, ``{title}`` are filled at render time.
+TITLE = "Rejection emails - findajob"
+HEADING = "Is this a rejection?"
+SUBLINE = "findajob found these emails in your inbox. Say whether each one is a no. Nothing changes until you answer."
+WAITING = "{n} waiting."
+EMPTY = "No emails waiting. findajob checks your inbox every 30 minutes."
+FROM_ABOUT = "From {company}, about {title}."
+CANNOT_TELL = "findajob couldn't tell which job this is about."
+SHOW_EMAIL = "Show the email"
+YES = "Yes, it's a rejection"
+NO = "No"
+DIFFERENT_JOB = "Different job…"
+DIFFERENT_TITLE = "Which job is this about?"
+JOB_LABEL = "Job"
+JOB_OPTION = "{title} at {company}"
+CHOOSE = "Choose…"
+RECORD = "Record rejection"
+NO_JOBS = "No jobs are waiting on a reply, so there is nothing to choose."
+
+
+def _words() -> object:
+    """This module, as the ``t`` the template reads its words from."""
+    return sys.modules[__name__]
 
 
 def _now_iso() -> str:
@@ -148,8 +178,9 @@ def index(
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
-        name="rejections_review.html",
+        name="learned/emails.html",
         context={
+            "t": _words(),
             "items": items,
             "pending_count": len(items),
             "reattribute_targets": reattribute_targets,

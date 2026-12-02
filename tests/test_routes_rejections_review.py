@@ -8,6 +8,7 @@ fixture other route tests use, so the production schema is exercised.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from findajob.db.migrate import apply_pending
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
+from tests.plain_copy import assert_plain, visible_text
 
 
 def _make_client(tmp_path: Path) -> tuple[sqlite3.Connection, TestClient]:
@@ -104,8 +106,8 @@ def test_index_renders_pending_only(tmp_path):
 
     resp = client.get("/board/rejections-review/")
     assert resp.status_code == 200
-    assert "Rejection review queue" in resp.text
-    assert "1 pending" in resp.text
+    assert "Is this a rejection?" in resp.text
+    assert "1 waiting." in resp.text
     # Pending row visible; confirmed/dismissed rows excluded.
     assert "suggestion-1" in resp.text
     assert "suggestion-2" not in resp.text
@@ -116,7 +118,7 @@ def test_index_empty_state(tmp_path):
     _, client = _make_client(tmp_path)
     resp = client.get("/board/rejections-review/")
     assert resp.status_code == 200
-    assert "No pending suggestions" in resp.text
+    assert "No emails waiting. findajob checks your inbox every 30 minutes." in visible_text(resp.text)
 
 
 # ── reattribute dropdown ─────────────────────────────────────────────────────
@@ -164,7 +166,7 @@ def test_index_reattribute_empty_state_when_no_legal_targets(tmp_path):
     resp = client.get("/board/rejections-review/")
     assert resp.status_code == 200
     assert '<select name="job_id"' not in resp.text
-    assert "No applied/interview/offer jobs to reattribute to" in resp.text
+    assert "No jobs are waiting on a reply, so there is nothing to choose." in visible_text(resp.text)
 
 
 def test_index_reattribute_targets_sorted_by_recency(tmp_path):
@@ -354,3 +356,132 @@ def test_dashboard_widget_absent_when_zero(tmp_path):
     resp = client.get("/board/dashboard")
     assert resp.status_code == 200
     assert "Rejection emails detected" not in resp.text
+
+
+# ── restyle on the new shell (#1405, Task 8) ─────────────────────────────────
+
+_TEMPLATES = Path(__file__).resolve().parent.parent / "src" / "findajob" / "web" / "templates"
+
+
+def _seed_page(conn: sqlite3.Connection) -> None:
+    _seed_job(conn, job_id="job-1", stage="applied", company="Acme Corp")
+    _seed_job(conn, job_id="job-2", stage="interview", company="Beta Works")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1", confidence="high")
+    _seed_suggestion(conn, suggestion_id=2, matched_job_id=None, confidence="low", match_status="unmatched")
+
+
+def test_page_is_on_the_new_shell_and_plain(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    html = client.get("/board/rejections-review/").text
+    assert '<link rel="stylesheet" href="/static/ui.css">' in html
+    assert "cdn.tailwindcss" not in html and "tailwind" not in html.lower()
+    assert "<title>Rejection emails - findajob</title>" in html
+    text = visible_text(html)
+    assert (
+        "findajob found these emails in your inbox. Say whether each one is a no. Nothing changes until you answer."
+        in text
+    )
+    assert "2 waiting." in text
+    assert "Yes, it's a rejection" in text
+    assert "Different job…" in text and "Show the email" in text
+    assert "Which job is this about?" in text and "Record rejection" in text
+    assert_plain(html)
+
+
+def test_card_says_which_job_or_that_it_cannot_tell(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    text = visible_text(client.get("/board/rejections-review/").text)
+    assert "From Acme Corp, about Senior Engineer." in text
+    assert "findajob couldn't tell which job this is about." in text
+    assert "“Update on your application at Acme Corp”" in text
+
+
+def test_htmx_ids_targets_and_posts_are_unchanged(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    html = client.get("/board/rejections-review/").text
+    assert 'id="suggestion-1"' in html and 'id="suggestion-2"' in html
+    for action in ("confirm", "dismiss"):
+        assert re.search(
+            rf'hx-post="/board/rejections-review/1/{action}"\s+hx-target="#suggestion-1"\s+hx-swap="outerHTML"', html
+        )
+    assert re.search(
+        r'hx-post="/board/rejections-review/2/reattribute"\s+hx-target="#suggestion-2"\s+hx-swap="outerHTML"', html
+    )
+    assert re.search(r'hx-post="/board/rejections-review/1/reattribute"', html)
+    # An unmatched email cannot be confirmed: no confirm button for it.
+    assert 'hx-post="/board/rejections-review/2/confirm"' not in html
+    assert 'hx-post="/board/rejections-review/2/dismiss"' in html
+
+
+def test_different_job_is_a_sheet_with_the_job_select(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    html = client.get("/board/rejections-review/").text
+    assert '<dialog class="sheet" id="reattribute-1"' in html
+    assert 'data-sheet="reattribute-1"' in html
+    assert '<select name="job_id" required>' in html
+    assert "Choose…" in html
+    text = visible_text(html)
+    assert "Senior Engineer at Acme Corp" in text and "Senior Engineer at Beta Works" in text
+    # The stage in brackets is gone from the options.
+    assert "(applied)" not in text and "(interview)" not in text
+
+
+def test_page_hides_sender_confidence_reason_code_and_stage(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    html = client.get("/board/rejections-review/").text
+    text = visible_text(html)
+    assert "greenhouse" not in html and "no-reply@" not in html
+    assert not re.search(r"\b(high|low|medium)\b", text, re.IGNORECASE)
+    assert "not_selected" not in html and "Company passed" not in html
+    assert "(applied)" not in html and "(interview)" not in html
+    assert "received" not in text.lower()
+    assert "Reattribute" not in text and "Dismiss" not in text and "Confirm" not in text
+
+
+def test_email_body_is_escaped_and_under_a_disclosure(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    conn.execute(
+        "UPDATE rejection_suggestions SET body_excerpt = ?, subject = ? WHERE id = 1",
+        ("<img src=x onerror=alert(1)> body", "<script>alert(2)</script>"),
+    )
+    conn.commit()
+    html = client.get("/board/rejections-review/").text
+    assert "<img src=x" not in html and "<script>alert(2)" not in html
+    assert "&lt;img src=x onerror=alert(1)&gt; body" in html
+    assert re.search(r"<details[^>]*>\s*<summary>Show the email</summary>\s*<p>&lt;img", html)
+
+
+def test_page_does_not_link_to_learned_or_spending(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    html = client.get("/board/rejections-review/").text
+    assert 'href="/learned/' not in html and 'href="/spending/' not in html
+
+
+def test_old_widget_link_is_not_boosted(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, match_status="unmatched")
+    html = client.get("/board/rejections-review/widget").text
+    assert re.search(r'<a href="/board/rejections-review/"[^>]*hx-boost="false"', html)
+
+
+def test_409_still_answers_for_the_toast(tmp_path):
+    """htmx_errors.js shows the toast for an HTMX 4xx; the detail text is the old one."""
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="scored")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    resp = client.post("/board/rejections-review/1/confirm", headers={"HX-Request": "true"})
+    assert resp.status_code == 409
+    assert "only applied/interview/offer" in resp.json()["detail"]
+
+
+def test_old_template_stays_in_the_tree():
+    assert (_TEMPLATES / "rejections_review.html").is_file()
+    assert (_TEMPLATES / "learned" / "emails.html").is_file()

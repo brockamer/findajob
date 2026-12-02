@@ -1578,3 +1578,46 @@ button.chip:hover {
   margin: 0 0 8px;
   padding-left: 20px;
 }
+
+/* --- rejection emails (#1405) --- */
+.email-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.email-card {
+  margin: 0 0 12px;
+}
+.email-card h3 {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.email-card p {
+  margin: 0 0 8px;
+}
+.email-body {
+  margin: 8px 0 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.email-body summary {
+  cursor: pointer;
+}
+.email-body p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.email-pick {
+  display: block;
+}
+.email-pick select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
