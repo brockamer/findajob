@@ -1,0 +1,244 @@
+"""What findajob learned: the rules behind the Learned page (#1405, D3 and D4).
+
+Plain Python over a connection, no FastAPI and no templates. Each function reads one card's
+facts and returns the words the page shows, as frozen values or plain dicts. Every visible
+string is a constant or a format below, and every one is in the plan's string table
+(2026-12-02, strings 5 to 30).
+
+The page reads the database inside one snapshot. :func:`companies` reads a file, so the route
+calls it before that block.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from findajob.calibration import Verdict, score_check
+from findajob.scoring import _feedback_clusters
+from findajob.timeutil import day_window_start_utc, parse_utc, today_local
+from findajob.web.discoveries import load_discoveries_summary
+from findajob.web.job_story import days_ago, format_day
+
+# ── words (plan strings 5 to 30) ──────────────────────────────────────────────
+
+VERDICT_SENTENCES: dict[Verdict, str] = {
+    "yes": "Yes. Your stronger matches have led to more interviews.",
+    "no_clear_difference": (
+        "No clear difference yet. Stronger matches haven't clearly led to more interviews than weaker ones."
+    ),
+    "opposite": "Not so far. Your weaker matches have led to more interviews.",
+    "not_enough": (
+        "Not enough answers yet. This fills in as more of your applications get a reply, or go 30 days without one."
+    ),
+}
+
+NOTICES: dict[str, str] = {
+    "rule_undone": "Rule undone. Those jobs are back.",
+    "rule_gone": "That rule was already undone.",
+}
+
+NO_PASSED_JOBS = "You haven't passed on any jobs yet."
+NO_RULES = "No rules hide jobs yet. findajob suggests one when it spots a pattern in the jobs you pass on."
+COMPANIES_NEVER_RUN = "findajob looks for companies once a week. The first list appears after that."
+COMPANIES_STALE_NOTE = " The weekly search for companies may have been skipped."
+NO_EMAILS = "No rejections recorded from your inbox this month."
+EDITED_RULE = "A rule you edited"
+
+# The card lists this many reasons; "See all" shows when there are more.
+REASONS_ON_CARD = 3
+# An example title in a rule's words is cut to this many characters.
+EXAMPLE_MAX = 60
+# The companies card names this many companies.
+NAMES_MAX = 3
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+# ── Is the match working? ─────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class MatchSummary:
+    verdict: Verdict
+    sentence: str
+    basis: str  # "" when no application has an answer yet
+    jobs: int
+
+
+def match_summary(db: sqlite3.Connection) -> MatchSummary:
+    relevance = score_check(db).relevance
+    n = relevance.jobs
+    basis = f"Based on {n} {_plural(n, 'application', 'applications')} with an answer." if n else ""
+    return MatchSummary(relevance.verdict, VERDICT_SENTENCES[relevance.verdict], basis, n)
+
+
+# ── Why you passed ────────────────────────────────────────────────────────────
+
+
+def passed_reasons(db: sqlite3.Connection, sample: int = 6) -> list[dict[str, Any]]:
+    """Unique titles per reject reason, most first: ``{reason, count, sample}``.
+
+    Housekeeping reasons and synthetic jobs are already left out by ``_feedback_clusters``.
+    """
+    out: list[dict[str, Any]] = []
+    for reason, titles in sorted(_feedback_clusters(db).items(), key=lambda x: -len(x[1])):
+        unique = list(dict.fromkeys(titles))
+        out.append({"reason": reason, "count": len(unique), "sample": unique[:sample]})
+    return out
+
+
+def reason_item(reason: dict[str, Any]) -> str:
+    n = reason["count"]
+    return f"{reason['reason']}: {n} {_plural(n, 'job', 'jobs')}"
+
+
+def why_passed_line(reasons: Sequence[dict[str, Any]]) -> str:
+    """The top reasons as "{reason}: {n} jobs" joined with " · ", or the empty-state sentence."""
+    if not reasons:
+        return NO_PASSED_JOBS
+    return " · ".join(reason_item(r) for r in reasons[:REASONS_ON_CARD])
+
+
+def has_more_reasons(reasons: Sequence[dict[str, Any]]) -> bool:
+    return len(reasons) > REASONS_ON_CARD
+
+
+# ── Rules in use ──────────────────────────────────────────────────────────────
+
+# A generated pattern: \b, word tokens joined by \s+, \b. A token is word characters or an
+# escaped punctuation mark (re.escape output), e.g. ``c\+\+`` or ``front\-end``.
+_TOKEN = r"(?:\w|\\[^\w\s])+"
+_GENERATED = re.compile(rf"\\b({_TOKEN}(?:\\s\+{_TOKEN})*)\\b")
+_ESCAPE = re.compile(r"\\(.)")
+
+
+def rule_words(pattern: str, support_sample: Sequence[str]) -> str:
+    """A rule in plain words. The pattern itself is never returned."""
+    match = _GENERATED.fullmatch(pattern or "")
+    if match:
+        tokens = re.split(r"\\s\+", match.group(1))
+        words = " ".join(_ESCAPE.sub(r"\1", t) for t in tokens)
+        return f"Hides titles with “{words}”"
+    example = next((s.strip() for s in support_sample if isinstance(s, str) and s.strip()), "")
+    if example:
+        if len(example) > EXAMPLE_MAX:
+            example = example[:EXAMPLE_MAX] + "…"
+        return f"Hides titles like “{example}”"
+    return EDITED_RULE
+
+
+@dataclass(frozen=True)
+class RuleInUse:
+    id: int
+    words: str
+    added: str  # "Added Mar 10", or "" with no readable date
+
+
+def rules_in_use(db: sqlite3.Connection, *, today: date | None = None, tz: str | None = None) -> list[RuleInUse]:
+    """Every applied rule, newest first, with no cap, so the count equals the list."""
+    rows = db.execute(
+        "SELECT * FROM filter_proposals WHERE status='applied' ORDER BY decided_at DESC, id DESC"
+    ).fetchall()
+    out: list[RuleInUse] = []
+    for r in rows:
+        try:
+            sample = json.loads(r["support_sample"] or "[]")
+        except (TypeError, ValueError):
+            sample = []
+        if not isinstance(sample, list):
+            sample = []
+        decided = parse_utc(r["decided_at"])
+        added = f"Added {format_day(decided, tz=tz, today=today)}" if decided else ""
+        out.append(RuleInUse(int(r["id"]), rule_words(r["pattern"], sample), added))
+    return out
+
+
+def rules_line(n: int) -> str:
+    if n == 0:
+        return NO_RULES
+    if n == 1:
+        return "1 rule hides jobs. Undo it if you change your mind."
+    return f"{n} rules hide jobs. Undo any of them."
+
+
+# ── Companies found for you ───────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Companies:
+    line: str
+    names_line: str  # "" when there is nothing to name
+    stale: bool
+
+
+def companies(base_root: Path, *, today: date | None = None, tz: str | None = None) -> Companies:
+    """The weekly company search, from its JSON sidecar (a file read, so call it outside the snapshot)."""
+    current = today if today is not None else today_local(tz)
+    summary = load_discoveries_summary(base_root, today=current)
+    if summary is None:
+        return Companies(COMPANIES_NEVER_RUN, "", False)
+    when = days_ago(summary.generated_at_date, today=current, tz=tz)
+    n = summary.count
+    if n == 0:
+        return Companies(f"No companies in the last search, updated {when}.", "", summary.is_stale)
+    line = f"{n} {_plural(n, 'company', 'companies')}, updated {when}."
+    if summary.is_stale:
+        line += COMPANIES_STALE_NOTE
+    names = summary.top_names[:NAMES_MAX]
+    names_line = ""
+    if names:
+        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" and {names[-1]}"
+        names_line = f"Including {joined}."
+    return Companies(line, names_line, summary.is_stale)
+
+
+# ── Emails you confirmed ──────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class EmailsConfirmed:
+    confirmed: int
+    pending: int
+    line: str
+    pending_line: str  # "" when nothing is pending
+
+
+def emails_confirmed(db: sqlite3.Connection, *, now: datetime | None = None, tz: str | None = None) -> EmailsConfirmed:
+    """Rejection emails the user confirmed or reassigned this local calendar month, and how many still wait."""
+    today = today_local(tz, now)
+    # Local midnight on the 1st of this month, as a naive-UTC string.
+    start = day_window_start_utc(today.day, tz, now)
+    confirmed = db.execute(
+        "SELECT COUNT(*) FROM rejection_suggestions "
+        "WHERE user_action IN ('confirmed', 'reassigned') AND user_action_at >= ?",
+        (start,),
+    ).fetchone()[0]
+    pending = db.execute("SELECT COUNT(*) FROM rejection_suggestions WHERE user_action = 'pending'").fetchone()[0]
+    if confirmed:
+        line = f"{confirmed} {_plural(confirmed, 'rejection', 'rejections')} recorded from your inbox this month."
+    else:
+        line = NO_EMAILS
+    if pending == 0:
+        pending_line = ""
+    elif pending == 1:
+        pending_line = "1 more is waiting for your answer."
+    else:
+        pending_line = f"{pending} more are waiting for your answer."
+    return EmailsConfirmed(confirmed, pending, line, pending_line)
+
+
+# ── Notices ───────────────────────────────────────────────────────────────────
+
+
+def notice(code: str | None) -> str:
+    """The sentence for a ``?done=`` or ``?action_error=`` code; anything else gives "" and is never echoed."""
+    return NOTICES.get(code or "", "")
