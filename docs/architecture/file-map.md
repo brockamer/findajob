@@ -66,7 +66,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/templates/gmail_link/ # setup-link page templates (#1077): `_public_base.html` (standalone layout, no script), `form.html`, `done.html`, `invalid.html`, `https_required.html`, `save_failed.html`
 <repo>/src/findajob/web/templates/gmail_config/_link_panel.html # operator panel to create, track and cancel a Gmail setup link (#1077); included by `/config/gmail/` and the onboarding Gmail step
 <repo>/src/findajob/gmail_credential_links.py # the `gmail_credential_links` table (#1077): hashed single-use tokens, expiry, attempt limits, atomic state changes; no web imports
-<repo>/src/findajob/gmail_setup.py          # the one validate / login-check / write path for a Gmail address and app password (#1077), shared by the operator card and the setup-link page; no web imports
+<repo>/src/findajob/gmail_setup.py          # the validation and IMAP login-check helpers for a Gmail address and app password (#1077), shared by the operator card and the setup-link page, which saves through `write_verified` while `/config/gmail/save` writes the config directly; no web imports
 <repo>/src/findajob/web/routes/tools.py      # GET /tools/ — guided LLM prompts + config/onboarding links (#150)
 <repo>/src/findajob/web/tools_registry.py   # tile data, prompt loader, claude.ai/new?q= URL builder (#150)
 <repo>/config/tool_prompts/*.md             # prompt source files loaded by the tools registry (#150)

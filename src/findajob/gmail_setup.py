@@ -40,10 +40,12 @@ def validate_address(address: str) -> str | None:
     """Return an error message, or ``None`` when the address is acceptable.
 
     Beyond ``@`` and the length cap, a non-ASCII character, a space, a double
-    quote, a backslash or a control character is refused: the address is later
-    sent to IMAP inside a quoted string, and none of those belong in a mailbox
-    address. An apostrophe is allowed (Google Workspace accepts it in a
-    username); an IMAP quoted string escapes only ``"`` and ``\\``.
+    quote, a backslash or a control character is refused. Senders are later sent
+    to IMAP ``SEARCH`` inside a quoted string, which escapes only ``"`` and ``\\``;
+    the Gmail address goes to ``LOGIN`` as an unquoted atom (``imaplib`` quotes only
+    the password), so whitespace, quotes and backslashes must never reach it. An
+    apostrophe is allowed (Google Workspace accepts it in a username), and it is
+    legal in both an IMAP quoted string and an atom.
     """
     if "@" not in address or len(address) > 254 or not address.isascii():
         return _ADDRESS_ERROR

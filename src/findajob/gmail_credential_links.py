@@ -16,9 +16,11 @@ Security properties:
   commits and touches zero rows.
 - A password check claims an attempt BEFORE it talks to Gmail (:func:`claim_attempt`), so
   parallel posts never exceed ``MAX_ATTEMPTS`` logins in total. The link is cancelled
-  once ``MAX_FAILED_ATTEMPTS`` rejected passwords are recorded. Attempts already in
-  flight when it is cancelled still finish, so more rejections than that may be recorded;
-  the hard bound is ``MAX_ATTEMPTS`` tries, not the rejection count.
+  once ``MAX_FAILED_ATTEMPTS`` rejected passwords are recorded, and the count stops
+  there: :func:`end_failed_attempt` only updates a link that is not yet revoked. Tries
+  already claimed when it is cancelled can still reach Google, up to ``MAX_ATTEMPTS``,
+  but their rejections are not counted past that. The hard bound on tries is
+  ``MAX_ATTEMPTS``, not the rejection count.
 - ``consume`` deliberately does not test ``attempts``, so a claimed attempt that reaches
   it is not refused for the count alone. It does require the link to be unrevoked: a
   failing parallel attempt can cancel the link first, and the correct password then

@@ -249,6 +249,18 @@ def test_missing_content_length_gets_411(tmp_path: Path, monkeypatch: pytest.Mon
     _assert_refusal(resp, 411)
 
 
+def test_any_transfer_encoding_gets_411_even_with_a_small_content_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    _no_route_reached(monkeypatch)
+    for value in ("chunked", "gzip, chunked", "identity"):
+        headers = {**_FORM, "Transfer-Encoding": value, "Content-Length": "5"}
+        # The test client passes the headers to the ASGI scope as given, both declared.
+        _assert_refusal(client.post(_LINK, content=b"a=b&c", headers=headers), 411)
+
+
 def test_normal_urlencoded_post_still_reaches_the_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _pair(monkeypatch)
     client = _client(tmp_path)
