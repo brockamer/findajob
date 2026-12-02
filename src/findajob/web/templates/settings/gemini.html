@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Gemini API Key — Settings{% endblock %}
 {% block content %}
+{% from "_secret_input.html" import reveal %}
 
 {% include "settings/_settings_nav.html" %}
 
@@ -59,10 +60,12 @@
       <p class="text-sm font-medium text-slate-700">Update key</p>
       <form method="POST" action="/settings/gemini/" class="space-y-2">
         <input type="hidden" name="action" value="save">
-        <input type="password" name="gemini_api_key"
+        {% call reveal("key") %}
+        <input type="password" :type="show ? 'text' : 'password'" name="gemini_api_key"
                autocomplete="off" spellcheck="false"
                class="w-full border rounded p-2 font-mono text-xs"
                placeholder="Paste new key to replace current one">
+        {% endcall %}
         <button type="submit"
                 class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">
           Save new key
@@ -108,10 +111,12 @@
       <label class="block text-sm font-medium text-slate-700" for="gemini_key">
         Gemini API key
       </label>
-      <input type="password" name="gemini_api_key" id="gemini_key"
+      {% call reveal("key") %}
+      <input type="password" :type="show ? 'text' : 'password'" name="gemini_api_key" id="gemini_key"
              autocomplete="off" spellcheck="false"
              class="w-full border rounded p-2 font-mono text-xs"
              placeholder="AIza...">
+      {% endcall %}
       <button type="submit"
               class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">
         Save key
