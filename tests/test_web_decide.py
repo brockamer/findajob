@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -257,6 +258,87 @@ def test_bad_n_and_skip_values_are_dropped(client: TestClient, base: Path) -> No
     assert 'name="skip"' not in html
 
 
+class _Node:
+    """One element of a parsed page: a tag, its attributes and its element children."""
+
+    def __init__(self, tag: str, attrs: dict[str, str | None], parent: _Node | None) -> None:
+        self.tag, self.attrs, self.parent = tag, attrs, parent
+        self.children: list[_Node] = []
+
+    def classes(self) -> list[str]:
+        return (self.attrs.get("class") or "").split()
+
+    def find(self, pred: Callable[[_Node], bool]) -> _Node | None:
+        for child in self.children:
+            if pred(child):
+                return child
+            found = child.find(pred)
+            if found is not None:
+                return found
+        return None
+
+
+class _Tree(HTMLParser):
+    _VOID = {"input", "br", "meta", "link", "img", "hr"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.root = _Node("#root", {}, None)
+        self._at = self.root
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        node = _Node(tag, dict(attrs), self._at)
+        self._at.children.append(node)
+        if tag not in self._VOID:
+            self._at = node
+
+    def handle_endtag(self, tag: str) -> None:
+        node = self._at
+        while node.parent is not None and node.tag != tag:
+            node = node.parent
+        if node.parent is not None:
+            self._at = node.parent
+
+
+def _tree(html: str) -> _Node:
+    tree = _Tree()
+    tree.feed(html)
+    return tree.root
+
+
+def test_the_open_pass_reasons_sit_in_a_full_width_row_under_the_buttons(client: TestClient, base: Path) -> None:
+    """Pass keeps its place (#1406): the three buttons share one row, the reasons are their own row.
+
+    The DOM is pinned, not the pixels: the page renders Pass closed, so the test opens it by adding
+    the `open` attribute the browser adds on a click.
+    """
+    _seed_three(base)
+    html = _page(client).replace('<details id="decide-pass"', '<details id="decide-pass" open', 1)
+    root = _tree(_main(html))
+    row = root.find(lambda n: "choice" in n.classes())
+    assert row is not None
+    details = root.find(lambda n: n.tag == "details" and n.attrs.get("id") == "decide-pass")
+    assert details is not None and "open" in details.attrs
+    assert details.parent is row, "Pass is a child of the button row, not a row of its own"
+    # The three buttons are the row's own children: two forms and the Pass summary.
+    kids = [c for c in row.children]
+    assert [c.attrs.get("id") for c in kids] == ["decide-research", "decide-later", "decide-pass"]
+    summary = details.children[0]
+    assert summary.tag == "summary"
+    # The reasons are the details' second child, a block of their own: never inside the summary.
+    reasons = details.children[1]
+    assert "reasons" in reasons.classes()
+    assert reasons.find(lambda n: n.tag == "button") is not None
+    assert summary.find(lambda n: n.tag == "button") is None
+    # The CSS that makes it one row of buttons and a full-width row of reasons.
+    css = (_DECIDE_JS.parent / "ui.css").read_text()
+    pass_rule = re.search(r"\.choice-pass \{([^}]*)\}", css)
+    assert pass_rule is not None and "display: contents" in pass_rule.group(1)
+    assert "grid-column: 1 / -1" in re.search(r"\.reasons \{([^}]*)\}", css).group(1)  # type: ignore[union-attr]
+    assert "grid-column: 1 / -1" in re.search(r"\.choice-pass::details-content \{([^}]*)\}", css).group(1)  # type: ignore[union-attr]
+    assert not re.search(r"\.choice-pass\[open\] \{[^}]*grid-column", css)
+
+
 # ── Check this one ─────────────────────────────────────────────────────────────
 
 
@@ -275,6 +357,25 @@ def test_a_check_card_says_why_in_plain_words(client: TestClient, base: Path) ->
     assert "Scorer" not in html and "timeout" not in html
     assert "Weak match" not in html and 'class="mm' not in _main(html)
     _no_codes(html)
+
+
+def test_a_check_card_has_no_why_it_matched_and_a_match_card_has_it(client: TestClient, base: Path) -> None:
+    seed_job(
+        base,
+        fingerprint="c1",
+        stage="manual_review",
+        relevance_score=None,
+        raw_jd_text=LONG_POSTING,
+        score_flag_reason="Scorer timeout",
+        strengths_alignment="Ran receiving for two sites.",
+    )
+    check = _text(_page(client))
+    assert decide.CHECK_FAILED in check
+    assert "Why it matched" not in check and "Ran receiving for two sites." not in check
+    seed_job(base, fingerprint="m9", relevance_score=9, strengths_alignment="Ran receiving for two sites.")
+    # The check card is first in the queue only until it is skipped: look at the match card by skipping it.
+    match = _text(_page(client, "?skip=c1"))
+    assert "Why it matched." in match and "Ran receiving for two sites." in match
 
 
 def test_a_short_check_posting_says_so(client: TestClient, base: Path) -> None:

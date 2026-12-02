@@ -1133,10 +1133,17 @@ button.chip:hover {
 .choice-pass > summary::-webkit-details-marker {
   display: none;
 }
-.choice-pass[open] {
+/* Pass keeps its place (#1406): the details box drops out of the layout, so its summary is the third
+   cell of the button row and the reasons are a row of their own, full width, under all three. */
+.choice-pass {
+  display: contents;
+}
+/* Separate rules: a browser without ::details-content drops that one and keeps the other. */
+.choice-pass::details-content {
   grid-column: 1 / -1;
 }
 .reasons {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

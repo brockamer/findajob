@@ -137,7 +137,7 @@ def _card(db: sqlite3.Connection, item: new_matches.QueueItem) -> dict[str, Any]
         "line": decide.check_reason(row["score_flag_reason"], row["raw_jd_text"], row["relevance_score"])
         if check
         else panel.line,
-        "facts": decide.card_facts(db, row, today=job_story.today_local()),
+        "facts": decide.card_facts(db, row, group=item.group, today=job_story.today_local()),
         "buttons": [(b, _CHOICE_STYLE.get(b.route, "")) for b in decide.card_buttons(panel)],
         "pass_reasons": panel.pass_reasons,
         "hide_like_this": panel.hide_like_this,
