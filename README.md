@@ -23,7 +23,7 @@ A job search means hundreds of listings, most of them irrelevant; the same cover
 
 ## What it does
 
-- **Finds and scores jobs overnight.** Each night findajob pulls listings from the job sources you turn on and gives each one a score from 1 to 10 against your profile. Fixed rules drop obvious mismatches first, such as titles you excluded and places outside your target locations. The board shows jobs scoring 7 or more by default.
+- **Finds and scores jobs overnight.** Each night findajob pulls listings from the job sources you turn on and gives each one a score from 1 to 10 against your profile. Fixed rules score obvious mismatches 1 or 2 without calling the AI, such as titles you excluded and places outside your target locations. The board shows jobs scoring 7 or more by default.
   - Sources: LinkedIn search through a RapidAPI account (Indeed and Bing are opt-in), company career pages (Greenhouse, Ashby and Lever), job-alert emails from your Gmail, a few free job boards, and any posting you paste in.
 - **Drafts the application for you to finish.** Flag a job and findajob researches the company and writes a briefing with a fit analysis. Read it, then continue: findajob writes a tailored resume from your master resume, a cover letter in your voice, a recruiter-style critique of both, and outreach messages to people you know at the company (when you have uploaded your LinkedIn connections). When you mark a job Interviewing it also writes interview prep.
 - **Tracks what happens next.** The board follows each job from a match through applied, interview and offer, or a pass. With Gmail connected, findajob also spots rejection emails and suggests them for you to confirm; it never changes a job on its own.
@@ -65,7 +65,7 @@ Everything personal lives in the stack's `state/` directory, never in the image 
 | `config/` | search and filter settings |
 | `data/` | the database and `.env`, where your API keys and sign-in pair are saved |
 
-The first-run interview writes these files for you. To set one up by hand, each file in `config/` has a template named `<file>.example` next to it; copy it to the same name without `.example`, or edit it at `/config/` in the app. [Configuration reference](docs/operations/config-reference.md).
+The first-run interview writes these files for you. To set one up by hand, most files in `config/` have a template named `<file>.example` next to them; copy one to the same name without `.example`, or edit it at `/config/` in the app. [Configuration reference](docs/operations/config-reference.md).
 
 findajob reads `state/data/.env` itself when the container starts, so `compose.yaml` does not use `env_file:`. If your `compose.yaml` still has an `env_file:` line from an older release, remove it when you upgrade to 0.40.0 or later (see [`CHANGELOG.md`](CHANGELOG.md)).
 

@@ -151,8 +151,9 @@ You can leave the field blank during onboarding and add it later at
 3. On the same page, find your **X-RapidAPI-Key** in the right-hand code
    sample panel. Copy that value.
 4. Paste it into findajob's onboarding page in the **RapidAPI key** field.
-   The onboarding picker runs a live test before saving the key: one request
-   for each query in `config/jsearch_queries.txt`.
+   The onboarding picker runs a live test before saving the key: up to one
+   request for each query in `config/jsearch_queries.txt` (it stops early if
+   RapidAPI rate-limits it).
 
 One RapidAPI account and one key covers every job-search feed findajob
 supports — you don't need separate keys per feed.
@@ -219,8 +220,8 @@ Clamped to `[1, 20]`.
 is not a job source any more, and findajob ignores both if they are still
 set in `data/.env`.
 
-No restart is needed after editing `data/.env`: each triage run reads the
-file when it starts. The live-test in `/onboarding/feed-config/` always runs
+`JOBS_API14_MAX_PAGES` needs no restart: each triage run reads `data/.env`
+when it starts, so an edit applies from the next run. The live-test in `/onboarding/feed-config/` always runs
 single-page regardless of these settings — it's a connectivity check, not a
 yield benchmark.
 

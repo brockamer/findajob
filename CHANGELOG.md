@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Changed
+
+- **The README is rewritten for 0.40.0, and the guides it links are corrected** (#1107, #1111). The README now speaks to people who use an instance in a browser and to operators, and covers free mode, Connect OpenRouter, per-instance search settings and the `env_file:` change. It says what findajob learns from your rejections today: reasons are recorded, filter proposals apply only when you approve them, and the learning trial changes no score. The 30-day funnel table, the cost table and the Discussions link are gone. In the guides: `api-keys.md` names the separate Gemini key for podcast audio and says the feed test sends up to one request per query; `notifications.md` says findajob sends only to ntfy.sh and sends nothing when no topic is set; `gmail.md` lists the status pills that can show and the password and sender limits; `usage.md` no longer says rejection reasons change the next day's scores. Docs only: no operator step and no migration.
+
 ## [0.40.0] — 2026-12-02
 
 ### Migration required
@@ -1261,7 +1265,7 @@ Minor bump shipping #283 source-strategy briefing in the onboarding interview, w
 
 Minor bump bundling PR A (#402, originally targeted as v0.11.1 patch) and PR B (#403, P1 onboarding UX + prompt revisions). The two ship together because no tester stack was pinned to `:v0.11`, so a separate v0.11.1 tag would have served no installed base. Operator's stack and `<test-stack>` already moved through `:latest`; tester stacks currently on `:v0.10` should bump to `:v0.12` in the cohort wave.
 
-**Migration required:** No code-side action — `docker compose pull && up -d` covers the image upgrade. Stacks deployed before `:v0.10.0` and missing the `./state/.backups:/app/.backups` bind mount need a one-time stack-config patch; see [`docs/getting-started/install-docker.md` → Operating an existing stack → Adding the `.backups` bind mount](docs/getting-started/install-docker.md). Stacks already on `:v0.10.x` or later are fine.
+**Migration required:** No code-side action — `docker compose pull && up -d` covers the image upgrade. Stacks deployed before `:v0.10.0` and missing the `./state/.backups:/app/.backups` bind mount need a one-time stack-config patch; see [`docs/operations/install-docker.md` → Operating an existing stack → Adding the `.backups` bind mount](docs/operations/install-docker.md). Stacks already on `:v0.10.x` or later are fine.
 
 ### Fixed
 
@@ -1295,7 +1299,7 @@ Minor bump bundling PR A (#402, originally targeted as v0.11.1 patch) and PR B (
 
 No code-side migration. Stacks that pull the new image and recreate the container pick up all changes automatically.
 
-**Stack-config patch (pre-`:v0.10.0` stacks only):** stacks deployed before `:v0.10.0` may be missing the `./state/.backups:/app/.backups` bind mount. The injector writes pre-overwrite backups of `data/.env` and `candidate_context/` into `/app/.backups/{UTC-stamp}/`; without the mount, finalize and key rotation crash with `PermissionError`. See [`docs/getting-started/install-docker.md` → Operating an existing stack → Adding the `.backups` bind mount](docs/getting-started/install-docker.md) for the patch procedure. Stacks already on `:v0.10.x` or later are fine.
+**Stack-config patch (pre-`:v0.10.0` stacks only):** stacks deployed before `:v0.10.0` may be missing the `./state/.backups:/app/.backups` bind mount. The injector writes pre-overwrite backups of `data/.env` and `candidate_context/` into `/app/.backups/{UTC-stamp}/`; without the mount, finalize and key rotation crash with `PermissionError`. See [`docs/operations/install-docker.md` → Operating an existing stack → Adding the `.backups` bind mount](docs/operations/install-docker.md) for the patch procedure. Stacks already on `:v0.10.x` or later are fine.
 
 ## [0.11.0] — 2026-05-02
 
@@ -1818,7 +1822,7 @@ Bugfix patch: reliability and diagnostics fixes surfaced during the generalizati
 
 1. In Google Cloud Console, create a new OAuth 2.0 client → type: **Desktop app**
 2. Download new JSON → overwrite `state/config/gmail_oauth_client.json`
-3. Re-run Gmail auth using the SSH tunnel (see [`docs/getting-started/install-docker.md`](docs/getting-started/install-docker.md))
+3. Re-run Gmail auth using the SSH tunnel (see [`docs/operations/install-docker.md`](docs/operations/install-docker.md))
 
 Operators already on a Desktop-type client (including all fresh installs from v0.1.1+) are unaffected.
 
@@ -1847,7 +1851,7 @@ Operators whose deployed `compose.yaml` was copied from `ops/compose.yaml.exampl
    FINDAJOB_MATERIALS_BASE_URL: ${FINDAJOB_MATERIALS_BASE_URL:-}
    ```
 
-Without both edits, the env var never reaches the container and company cells render as plain text. Full steps in [`docs/getting-started/state-migration.md`](docs/getting-started/state-migration.md).
+Without both edits, the env var never reaches the container and company cells render as plain text. Full steps in `docs/getting-started/state-migration.md` (since removed).
 
 ## [0.1.2] — 2026-04-21
 
