@@ -240,9 +240,16 @@ def spend_this_month(
 
 
 def _last_7_days_total(conn: sqlite3.Connection, now: datetime) -> float:
-    """Spend over the 7 x 24 hours ending at ``now`` (tz-aware), in USD."""
-    start_utc = (now - timedelta(days=7)).astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
-    end_utc = now.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    """Spend over the 7 x 24 hours ending at ``now`` (tz-aware), in USD.
+
+    The window is the half-open ``(now - 168 h, now]``. It is computed in UTC:
+    subtracting days from a zoned datetime moves the wall clock, which makes the
+    window 167 or 169 hours long across a daylight-saving change.
+    """
+    end = now.astimezone(UTC)
+    start = end - timedelta(days=7)
+    start_utc = start.strftime("%Y-%m-%d %H:%M:%S")
+    end_utc = end.strftime("%Y-%m-%d %H:%M:%S")
     row = conn.execute(
         """SELECT SUM(cost_usd) AS total
            FROM cost_log
@@ -291,23 +298,28 @@ class JobCost:
 
 
 def recent_job_costs(conn: sqlite3.Connection, limit: int = 20) -> list[JobCost]:
-    """Jobs with any non-scoring spend, most recent spend first.
+    """Jobs with paid non-scoring spend, most recent prep first.
 
-    A job qualifies when it has at least one priced row whose operation is not
-    ``score`` or ``rescore``. ``total_usd`` is the job's whole spend, scoring
-    included. Order is latest ``logged_at`` first, ties by ``job_id``. Rows with
-    no job, no cost or no timestamp are ignored.
+    A job qualifies when it has at least one row whose operation is not
+    ``score`` or ``rescore`` and whose ``cost_usd`` is above zero; a run on a
+    free model logs 0.0 and does not qualify a job. ``total_usd`` is the job's
+    whole priced spend, scoring included. ``last_at`` is the latest non-scoring
+    ``logged_at``, and the order is that time, newest first, ties by ``job_id``,
+    so a later rescore does not move a job up the list. Rows with no job, no
+    cost or no timestamp are ignored.
     """
     rows = conn.execute(
         """SELECT job_id,
                   SUM(cost_usd) AS total,
-                  MAX(logged_at) AS last_at
+                  MAX(CASE WHEN operation NOT IN ('score', 'rescore')
+                           THEN logged_at END) AS last_at
            FROM cost_log
            WHERE job_id IS NOT NULL
              AND cost_usd IS NOT NULL
              AND logged_at IS NOT NULL
            GROUP BY job_id
-           HAVING SUM(CASE WHEN operation NOT IN ('score', 'rescore') THEN 1 ELSE 0 END) > 0
+           HAVING SUM(CASE WHEN operation NOT IN ('score', 'rescore')
+                                AND cost_usd > 0 THEN 1 ELSE 0 END) > 0
            ORDER BY last_at DESC, job_id ASC
            LIMIT ?""",
         (limit,),
@@ -352,12 +364,13 @@ def job_breakdowns(conn: sqlite3.Connection, job_ids: Sequence[str]) -> dict[str
 
 
 def typical_job_cost(conn: sqlite3.Connection, *, since_utc: str) -> float | None:
-    """Median whole-job spend over jobs with non-scoring spend at or after ``since_utc``.
+    """Median whole-job spend over jobs with paid non-scoring spend at or after ``since_utc``.
 
     ``since_utc`` is a UTC ``"%Y-%m-%d %H:%M:%S"`` string. A job qualifies when
-    it has a priced non-scoring row logged at or after it; its total is all of
-    its priced spend, as in :func:`recent_job_costs`. ``None`` when no job
-    qualifies.
+    it has a non-scoring row with ``cost_usd`` above zero logged at or after it
+    (a scoring row in the window does not count, and neither does a free-model
+    run at 0.0); its total is all of its priced spend, as in
+    :func:`recent_job_costs`. ``None`` when no job qualifies.
     """
     rows = conn.execute(
         """SELECT SUM(cost_usd) AS total
@@ -367,6 +380,7 @@ def typical_job_cost(conn: sqlite3.Connection, *, since_utc: str) -> float | Non
              AND logged_at IS NOT NULL
            GROUP BY job_id
            HAVING SUM(CASE WHEN operation NOT IN ('score', 'rescore')
+                                AND cost_usd > 0
                                 AND logged_at >= ? THEN 1 ELSE 0 END) > 0""",
         (since_utc,),
     ).fetchall()

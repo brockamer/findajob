@@ -86,6 +86,41 @@ def test_likely_is_never_below_month_so_far(conn: sqlite3.Connection) -> None:
     assert likely_this_month(conn, "UTC", now=now) == pytest.approx(so_far + 2.0 / 7.0 * (1 / 24))
 
 
+def test_likely_floor_takes_effect_when_the_week_is_a_net_refund(conn: sqlite3.Connection) -> None:
+    # A refund makes the last 7 days net negative, so the extrapolation alone would
+    # land below month so far. The floor holds the figure at month so far.
+    now = datetime(2026, 12, 31, 23, 0, 0, tzinfo=UTC)
+    _add(conn, now - timedelta(minutes=30), -2.0)
+    so_far = spend_this_month(conn, "UTC", now=now)
+    assert so_far == pytest.approx(-2.0)
+    assert likely_this_month(conn, "UTC", now=now) == pytest.approx(so_far)
+
+
+def test_likely_week_window_is_24_hour_days_across_a_dst_change(conn: sqlite3.Connection) -> None:
+    tz = ZoneInfo("America/Los_Angeles")
+    now = datetime(2026, 11, 5, 12, 0, 0, tzinfo=tz)  # US daylight time ended 2026-11-01
+    end_utc = now.astimezone(UTC)
+    # Both rows fall in October, so month so far is 0 and only the rate is tested.
+    # 30 minutes outside 7 x 24 hours: wall-clock arithmetic would count it.
+    _add(conn, end_utc - timedelta(days=7, minutes=30), 100.0)
+    # 30 minutes inside 7 x 24 hours.
+    _add(conn, end_utc - timedelta(days=7) + timedelta(minutes=30), 7.0)
+    assert spend_this_month(conn, "America/Los_Angeles", now=now) == 0.0
+    # Rate 1.0 a day; 25.5 days from 2026-11-05 12:00 PST to 2026-12-01 00:00 PST.
+    assert likely_this_month(conn, "America/Los_Angeles", now=now) == pytest.approx(25.5)
+
+
+def test_likely_week_window_edges(conn: sqlite3.Connection) -> None:
+    # The window is (now - 7 days, now]: the start is excluded, a second later is in.
+    _add(conn, UTC_NOW - timedelta(days=7), 100.0)  # excluded
+    _add(conn, UTC_NOW - timedelta(days=7) + timedelta(seconds=1), 7.0)  # included
+    _add(conn, UTC_NOW - timedelta(days=6, hours=23), 14.0)  # included
+    so_far = 121.0
+    assert spend_this_month(conn, "UTC", now=UTC_NOW) == pytest.approx(so_far)
+    # Rate (7 + 14) / 7 = 3.0 a day over 21.5 days left.
+    assert likely_this_month(conn, "UTC", now=UTC_NOW) == pytest.approx(so_far + 3.0 * 21.5)
+
+
 def test_likely_month_boundaries_follow_local_zone(conn: sqlite3.Connection) -> None:
     tz = ZoneInfo("America/Los_Angeles")
     now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=tz)
@@ -139,6 +174,32 @@ def test_recent_job_costs_order_limit_and_null_job(conn: sqlite3.Connection) -> 
     rows = recent_job_costs(conn, limit=20)
     assert [r.job_id for r in rows] == ["a-tie", "b-tie", "mid", "old"]
     assert [r.job_id for r in recent_job_costs(conn, limit=2)] == ["a-tie", "b-tie"]
+
+
+def test_recent_job_costs_orders_by_the_latest_non_scoring_row(conn: sqlite3.Connection) -> None:
+    _add(conn, UTC_NOW - timedelta(hours=5), 0.3, job_id="a", operation="briefing")
+    _add(conn, UTC_NOW - timedelta(hours=2), 0.3, job_id="b", operation="briefing")
+    # A rescore of job a after job b's prep must not move a to the front.
+    _add(conn, UTC_NOW - timedelta(hours=1), 0.1, job_id="a", operation="rescore")
+    rows = recent_job_costs(conn)
+    assert [r.job_id for r in rows] == ["b", "a"]
+    by_id = {r.job_id: r for r in rows}
+    assert by_id["a"].last_at == (UTC_NOW - timedelta(hours=5)).strftime(_FMT)
+    # The total is still the job's whole priced spend.
+    assert by_id["a"].total_usd == pytest.approx(0.4)
+
+
+def test_recent_job_costs_leaves_out_jobs_with_only_zero_dollar_runs(conn: sqlite3.Connection) -> None:
+    # A free-model prep logs 0.0; a priced score beside it does not make the job qualify.
+    _add(conn, UTC_NOW, 0.0, job_id="free", operation="briefing")
+    _add(conn, UTC_NOW, 0.2, job_id="free", operation="score")
+    _add(conn, UTC_NOW, 0.0, job_id="free-only", operation="resume_tailor")
+    _add(conn, UTC_NOW, 0.0, job_id="mixed", operation="briefing")
+    _add(conn, UTC_NOW - timedelta(hours=1), 0.5, job_id="mixed", operation="resume_tailor")
+    rows = recent_job_costs(conn)
+    assert [r.job_id for r in rows] == ["mixed"]
+    assert rows[0].total_usd == pytest.approx(0.5)
+    assert rows[0].last_at == UTC_NOW.strftime(_FMT)
 
 
 def test_recent_job_costs_ignores_null_cost(conn: sqlite3.Connection) -> None:
@@ -201,3 +262,34 @@ def test_typical_job_cost_none_without_qualifying_jobs(conn: sqlite3.Connection)
     assert typical_job_cost(conn, since_utc=since) is None
     _add(conn, UTC_NOW, 1.0, job_id="only-scored", operation="score")
     assert typical_job_cost(conn, since_utc=since) is None
+
+
+def test_typical_job_cost_median_of_an_even_count_averages_the_middle_two(
+    conn: sqlite3.Connection,
+) -> None:
+    since = (UTC_NOW - timedelta(days=90)).strftime(_FMT)
+    for job_id, cost in (("a", 1.0), ("b", 2.0), ("c", 3.0), ("d", 10.0)):
+        _add(conn, UTC_NOW, cost, job_id=job_id, operation="briefing")
+    assert typical_job_cost(conn, since_utc=since) == pytest.approx(2.5)
+
+
+def test_typical_job_cost_score_row_in_the_window_does_not_qualify_an_older_prep(
+    conn: sqlite3.Connection,
+) -> None:
+    since = (UTC_NOW - timedelta(days=90)).strftime(_FMT)
+    # Prep before the window, only a score inside it.
+    _add(conn, UTC_NOW - timedelta(days=100), 5.0, job_id="old-prep", operation="briefing")
+    _add(conn, UTC_NOW - timedelta(days=1), 1.0, job_id="old-prep", operation="score")
+    assert typical_job_cost(conn, since_utc=since) is None
+    # A job prepped inside the window does count, and the old one still does not.
+    _add(conn, UTC_NOW - timedelta(days=1), 4.0, job_id="new-prep", operation="briefing")
+    assert typical_job_cost(conn, since_utc=since) == pytest.approx(4.0)
+
+
+def test_typical_job_cost_leaves_out_jobs_with_only_zero_dollar_runs(conn: sqlite3.Connection) -> None:
+    since = (UTC_NOW - timedelta(days=90)).strftime(_FMT)
+    _add(conn, UTC_NOW, 0.0, job_id="free", operation="briefing")
+    _add(conn, UTC_NOW, 0.3, job_id="free", operation="score")
+    assert typical_job_cost(conn, since_utc=since) is None
+    _add(conn, UTC_NOW, 2.0, job_id="paid", operation="briefing")
+    assert typical_job_cost(conn, since_utc=since) == pytest.approx(2.0)
