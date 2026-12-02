@@ -54,7 +54,10 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
 
     Every database read of the page, the kept-briefing set and ``build``'s own, runs inside one
     ``read_snapshot``, so the counts, the cards and the poll flag agree even when a prep task finishes
-    mid-request. The filesystem reads (briefing files, interview folders) are not covered by it.
+    mid-request. The snapshot covers the database only. Three other reads run inside the block and it
+    does not cover them: the filesystem reads (briefing files, interview folders), and the two search
+    facts read only for the empty state, whether a search is running (the events log) and when the
+    next search runs (the schedule).
     """
     base_root = request.app.state.base_root
     now = _now()
