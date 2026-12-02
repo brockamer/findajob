@@ -337,6 +337,8 @@ def test_the_open_pass_reasons_sit_in_a_full_width_row_under_the_buttons(client:
     assert "grid-column: 1 / -1" in re.search(r"\.reasons \{([^}]*)\}", css).group(1)  # type: ignore[union-attr]
     assert "grid-column: 1 / -1" in re.search(r"\.choice-pass::details-content \{([^}]*)\}", css).group(1)  # type: ignore[union-attr]
     assert not re.search(r"\.choice-pass\[open\] \{[^}]*grid-column", css)
+    # Closed, Chrome would still make the content slot a grid item: an empty row and a gap. Its own rule.
+    assert "display: none" in re.search(r"\.choice-pass:not\(\[open\]\)::details-content \{([^}]*)\}", css).group(1)  # type: ignore[union-attr]
 
 
 # ── Check this one ─────────────────────────────────────────────────────────────
@@ -369,12 +371,12 @@ def test_a_check_card_has_no_why_it_matched_and_a_match_card_has_it(client: Test
         score_flag_reason="Scorer timeout",
         strengths_alignment="Ran receiving for two sites.",
     )
-    check = _text(_page(client))
+    seed_job(base, fingerprint="m9", relevance_score=9, strengths_alignment="Ran receiving for two sites.")
+    # The queue holds matches before check rows: skip the match to reach the check card.
+    check = _text(_page(client, "?skip=m9"))
     assert decide.CHECK_FAILED in check
     assert "Why it matched" not in check and "Ran receiving for two sites." not in check
-    seed_job(base, fingerprint="m9", relevance_score=9, strengths_alignment="Ran receiving for two sites.")
-    # The check card is first in the queue only until it is skipped: look at the match card by skipping it.
-    match = _text(_page(client, "?skip=c1"))
+    match = _text(_page(client))
     assert "Why it matched." in match and "Ran receiving for two sites." in match
 
 
