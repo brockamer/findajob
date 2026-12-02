@@ -3,7 +3,11 @@
   Context: fp, title, where, status (label, tone), score, posting_url, steps, learned,
   pay, people, applied_before, found_on, notes, earlier_notes, can_edit, marked,
   no_documents, other_files, day_of, and for the actions block (_actions.html, #1401):
-  panel, action_notice, toast_message, hide_phrase, hide_pattern, labels.
+  panel, action_notice, toast_message, hide_phrase, hide_pattern, labels, in_flight.
+  While in_flight (research or the interview notes are being written) an empty element polls
+  GET /jobs/{fp}/progress every 10 s, only while the tab is visible and no sheet is open; the
+  answer is 204 until the work ends, then an empty 200 with HX-Refresh, which reloads the page.
+  The reloaded page has no poller, so the poll stops by itself.
   The Interviewing step shows the interview prep pack (_pack.html) in place of its document
   list; the current step shows Listen (_listen.html) when it has episodes or can make them.
   Each document sits on the step that produced it (see _doc.html). It shows no cost figure.
@@ -15,6 +19,7 @@
 {% block content %}
 <script src="/static/clipboard.js"></script>
 <script src="/static/job_page.js"></script>
+{% if in_flight %}<div hidden hx-get="/jobs/{{ fp | urlencode }}/progress" hx-trigger="every 10s [document.visibilityState === 'visible' && !document.querySelector('dialog[open]')]" hx-swap="none"></div>{% endif %}
 <header class="job-head">
   <h1>{{ title }}</h1>
   <p class="muted">{{ where }}</p>

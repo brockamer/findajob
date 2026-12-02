@@ -216,6 +216,39 @@ def _applied_before(db: sqlite3.Connection, row: sqlite3.Row) -> list[dict[str, 
     ]
 
 
+def _research_in_flight(db: sqlite3.Connection, job_id: str, stage: str) -> bool:
+    """True while research or the interview notes are being written for the job.
+
+    The page adds its poller on this, and ``GET /jobs/{fp}/progress`` answers from it, so the two
+    cannot disagree. Same readers as the rest of the page: ``actions.prep_is_running`` for a prep
+    run, the running ``interview_prep`` task for the notes.
+    """
+    return (
+        actions.prep_is_running(db, job_id, stage) or find_active_for_subject(db, job_id, "interview_prep") is not None
+    )
+
+
+@router.get("/jobs/{fingerprint}/progress")
+def job_progress(
+    fingerprint: str,
+    request: Request,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> Response:
+    """The job page's poll (#1138): 204 while work is in flight, else an empty 200 that reloads the page.
+
+    htmx does not swap a 204, so the page stays as it is; ``HX-Refresh: true`` on the 200 makes
+    htmx reload it. A request without ``HX-Request`` (a pasted address) goes to the job page.
+    """
+    row = db.execute("SELECT id, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if not request.headers.get("HX-Request"):
+        return RedirectResponse(job_page_url(fingerprint), status_code=303)
+    if _research_in_flight(db, row["id"], row["stage"] or ""):
+        return Response(status_code=204)
+    return Response(status_code=200, headers={"HX-Refresh": "true"})
+
+
 @router.get("/jobs/{fingerprint}/", response_class=HTMLResponse)
 def job_page(
     fingerprint: str,
@@ -362,6 +395,7 @@ def job_page(
         "hide_phrase": job_actions.hide_phrase(shown_title),
         "hide_pattern": draft_title_pattern(shown_title),
         "labels": job_actions,
+        "in_flight": _research_in_flight(db, row["id"], stage),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
 
