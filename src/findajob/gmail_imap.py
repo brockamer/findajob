@@ -163,6 +163,10 @@ class GmailState:
     rejection_last_uid: int = 0
     rejection_backlog_scan_complete: bool = False
     rejection_backlog_window_days: int = 0
+    # The mailbox's UIDVALIDITY when the rejection reader last read it (#1435). Kept
+    # apart from last_uidvalidity, which the job-alert reader updates first. 0 means
+    # not recorded yet (every state file from before this field): adopt, don't rescan.
+    rejection_last_uidvalidity: int = 0
 
 
 def load_state() -> GmailState:
@@ -191,6 +195,7 @@ def load_state() -> GmailState:
         rejection_last_uid=int(payload.get("rejection_last_uid", 0)),
         rejection_backlog_scan_complete=bool(payload.get("rejection_backlog_scan_complete", False)),
         rejection_backlog_window_days=int(payload.get("rejection_backlog_window_days", 0)),
+        rejection_last_uidvalidity=int(payload.get("rejection_last_uidvalidity", 0)),
     )
 
 
@@ -292,6 +297,9 @@ class FetchOutcome:
     messages: list[tuple[str, bytes]] = field(default_factory=list)
     new_uid: int | None = None
     new_uidvalidity: int | None = None
+    # True when the rejection reader started over because the mailbox's UIDVALIDITY
+    # changed (#1435): new_uid is then a fresh position and may be lower than the old.
+    uid_reset: bool = False
 
 
 def _parse_search_uids(response: list) -> list[int]:
@@ -437,9 +445,18 @@ def fetch_new_messages_for_rejection_scan(
             override_since_date = (datetime.now(UTC) - timedelta(days=since_days)).strftime("%d-%b-%Y")
             log_event("rejection_scan_since_override", days=since_days, since_date=override_since_date)
 
+        # A different UIDVALIDITY means the saved UIDs no longer point into this mailbox
+        # (#1435): start over from the last _COLDSTART_WINDOW_DAYS, as the job-alert
+        # reader does. A stored 0 is "not recorded yet", so it is adopted, not a reset.
+        uid_reset = state.rejection_last_uidvalidity not in (0, current_uidvalidity)
+        if uid_reset:
+            log_event("rejection_uidvalidity_reset", old=state.rejection_last_uidvalidity, new=current_uidvalidity)
+            if override_since_date is None:
+                override_since_date = (datetime.now(UTC) - timedelta(days=_COLDSTART_WINDOW_DAYS)).strftime("%d-%b-%Y")
+
         all_messages: list[tuple[str, bytes]] = []
         seen_uids: set[int] = set()
-        max_uid = state.rejection_last_uid
+        max_uid = 0 if uid_reset else state.rejection_last_uid
 
         for sender in config.rejection_sender_allowlist:
             if override_since_date:
@@ -499,6 +516,7 @@ def fetch_new_messages_for_rejection_scan(
             messages=all_messages,
             new_uid=max_uid,
             new_uidvalidity=current_uidvalidity,
+            uid_reset=uid_reset,
         )
     except BaseException as exc:  # noqa: BLE001
         return FetchOutcome(result=_classify_error(exc))

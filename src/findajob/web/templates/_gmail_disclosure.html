@@ -92,8 +92,9 @@
             Workday, SmartRecruiters and a few employer domains). The person who runs findajob can add domains by editing <code>config/gmail.json</code>; nobody can remove the built-in ones.</li>
           <li><code>SEARCH (UID &lt;last seen + 1&gt;:* BODY "&lt;phrase&gt;")</code>
             for each of 7 fixed rejection phrases, with no sender filter.</li>
-          <li>On its first run, and again after Gmail is disconnected and
-            reconnected, both searches use <code>SINCE &lt;30 days ago&gt;</code>
+          <li>The first time it reads a mailbox (also after a reconnect or a
+            switch to a different mailbox), and if Gmail renumbers the mailbox's
+            messages, both searches use <code>SINCE &lt;30 days ago&gt;</code>
             instead.</li>
         </ul>
         <p class="mt-1">

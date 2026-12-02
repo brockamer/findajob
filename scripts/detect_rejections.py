@@ -162,8 +162,15 @@ def main(since_days: int | None = None) -> int:
             conn.close()
 
         state_changed = False
-        if outcome.new_uid is not None and outcome.new_uid > state.rejection_last_uid:
+        if outcome.uid_reset and outcome.new_uid is not None:
+            # The mailbox's UIDs were renumbered (#1435): the new position may be lower.
             state = dataclasses.replace(state, rejection_last_uid=outcome.new_uid)
+            state_changed = True
+        elif outcome.new_uid is not None and outcome.new_uid > state.rejection_last_uid:
+            state = dataclasses.replace(state, rejection_last_uid=outcome.new_uid)
+            state_changed = True
+        if outcome.new_uidvalidity is not None and outcome.new_uidvalidity != state.rejection_last_uidvalidity:
+            state = dataclasses.replace(state, rejection_last_uidvalidity=outcome.new_uidvalidity)
             state_changed = True
         if is_backlog_run and not state.rejection_backlog_scan_complete:
             state = dataclasses.replace(state, rejection_backlog_scan_complete=True)
