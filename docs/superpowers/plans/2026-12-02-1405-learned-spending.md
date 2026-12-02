@@ -288,6 +288,7 @@ The `{…}` placeholders are filled at render time. "{day}" is a word date ("Mar
 | 43 | emails page `<title>`, h1 and sub-line | "Rejection emails - findajob"; "Is this a rejection?"; "findajob found these emails in your inbox. Say whether each one is a no. Nothing changes until you answer." | NEW / #1404 |
 | 44 | emails count / empty | "{n} waiting." / "No emails waiting. findajob checks your inbox every 30 minutes." | NEW |
 | 45 | email card | title "“{subject}”"; "From {company}, about {title}." / "findajob couldn't tell which job this is about."; disclosure "Show the email" | NEW |
+| 45b | email card, matched job with an empty company | "About {title}." | NEW (foreman 12-02) |
 | 46 | email buttons | "Yes, it's a rejection", "No", "Different job…" | #1404 concept |
 | 47 | different-job sheet | "Which job is this about?"; label "Job"; option "{title} at {company}"; placeholder "Choose…"; submit "Record rejection"; none: "No jobs are waiting on a reply, so there is nothing to choose." | NEW |
 | 48 | Spending `<title>`, h1 and sub-line | "Spending - findajob"; "Spending"; "What findajob's AI work has cost. Each figure is what your AI provider charged." | NEW |

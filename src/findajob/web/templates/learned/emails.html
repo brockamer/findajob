@@ -20,7 +20,7 @@
   {%- for item in items %}
   <li id="suggestion-{{ item.id }}" class="card pad email-card">
     <h3>“{{ item.subject }}”</h3>
-    <p class="muted small">{% if item.matched_job_id %}{{ t.FROM_ABOUT.format(company=item.matched_company, title=item.matched_title) }}{% else %}{{ t.CANNOT_TELL }}{% endif %}</p>
+    <p class="muted small">{% if item.matched_job_id and item.matched_company %}{{ t.FROM_ABOUT.format(company=item.matched_company, title=item.matched_title) }}{% elif item.matched_job_id %}{{ t.ABOUT.format(title=item.matched_title) }}{% else %}{{ t.CANNOT_TELL }}{% endif %}</p>
     <details class="email-body">
       <summary>{{ t.SHOW_EMAIL }}</summary>
       <p>{{ item.body_excerpt or "" }}</p>

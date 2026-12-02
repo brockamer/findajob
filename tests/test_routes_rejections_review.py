@@ -559,6 +559,22 @@ def test_job_names_are_plain_no_spec_prefix_no_none(tmp_path):
     assert "Plain Role at" not in html
 
 
+def test_matched_job_without_a_company_reads_about_title(tmp_path):
+    """String 45b (foreman 12-02): an empty company reads "About {title}.", never "From , about …"."""
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", company="")
+    conn.execute("UPDATE jobs SET title = 'Plain Role' WHERE id = 'job-1'")
+    conn.commit()
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    resp = client.get("/board/rejections-review/")
+    assert resp.status_code == 200
+    text = visible_text(resp.text)
+    assert "About Plain Role." in text
+    assert "From ," not in text
+    assert "From , about" not in text
+    assert "couldn't tell which job" not in text
+
+
 # ── the page's words are an explicit namespace (#1405 Task 8 review) ────────────
 
 
