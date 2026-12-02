@@ -517,7 +517,12 @@ def test_address_with_quote_rejected(env: Env) -> None:
 def test_missing_form_fields_render_form_not_422(env: Env) -> None:
     token = env.new_token()
     client = env.client()
-    for r in (client.post(f"/gmail-link/{token}"), client.post(f"/gmail-link/{token}", data={})):
+    # A browser always labels a form post; the gate refuses an unlabelled one with 415 first.
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    for r in (
+        client.post(f"/gmail-link/{token}", headers=form),
+        client.post(f"/gmail-link/{token}", content=b"", headers=form),
+    ):
         assert r.status_code == 400
         assert "Enter a valid email address." in r.text
         assert "<form" in r.text

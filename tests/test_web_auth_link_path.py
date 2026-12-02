@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +20,7 @@ from fastapi.testclient import TestClient
 from findajob.gmail_credential_links import create_link
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
-from findajob.web.auth import LINK_UNAVAILABLE_TEXT, pair_in_force
+from findajob.web.auth import LINK_MAX_BODY, LINK_UNAVAILABLE_TEXT, pair_in_force
 from tests.conftest import init_test_db
 
 _KEYS = ("FINDAJOB_AUTH_USER", "FINDAJOB_AUTH_PASS")
@@ -170,4 +171,115 @@ def test_refusal_writes_no_log_line(tmp_path: Path, caplog: pytest.LogCaptureFix
         caplog.clear()
         assert client.get(_LINK).status_code == 503
     assert [r.getMessage() for r in caplog.records if "gmail-link" in r.getMessage()] == []
+    assert [r for r in caplog.records if r.name.startswith("findajob.web.auth")] == []
+
+
+# --- the request body is bounded and typed before it is parsed (#1077 F1) -----------------
+
+_FORM = {"Content-Type": "application/x-www-form-urlencoded"}
+
+
+def _no_route_reached(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the route handler was reached")
+
+    monkeypatch.setattr("findajob.gmail_credential_links.check", boom)
+
+
+def _assert_refusal(resp: object, status: int) -> None:
+    assert resp.status_code == status  # type: ignore[attr-defined]
+    assert resp.text == LINK_UNAVAILABLE_TEXT  # type: ignore[attr-defined]
+    assert resp.headers["cache-control"] == "no-store"  # type: ignore[attr-defined]
+    assert resp.headers["content-type"] == "text/plain; charset=utf-8"  # type: ignore[attr-defined]
+
+
+def test_oversize_body_gets_413_before_the_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    _no_route_reached(monkeypatch)
+    body = b"address=" + b"a" * (LINK_MAX_BODY + 1)
+    _assert_refusal(client.post(_LINK, content=body, headers=_FORM), 413)
+    # Exactly at the cap is not refused by the size rule (the route would be reached).
+    with pytest.raises(AssertionError, match="route handler was reached"):
+        client.post(_LINK, content=b"a" * LINK_MAX_BODY, headers=_FORM)
+
+
+def test_non_numeric_content_length_gets_411(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    _no_route_reached(monkeypatch)
+    for bad in ("abc", "-1", "+5", "1e3", " ", "12 3", "0x10"):
+        resp = client.post(_LINK, content=b"", headers={**_FORM, "Content-Length": bad})
+        _assert_refusal(resp, 411)
+
+
+def test_multipart_post_gets_415(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    _no_route_reached(monkeypatch)
+    resp = client.post(_LINK, files={"f": ("f.txt", b"data")})
+    _assert_refusal(resp, 415)
+    _assert_refusal(client.post(_LINK, content=b"{}", headers={"Content-Type": "application/json"}), 415)
+    _assert_refusal(client.post(_LINK, content=b"x"), 415)  # no Content-Type at all
+
+
+def test_media_type_is_compared_after_semicolon_strip_and_lowercase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    resp = client.post(
+        _LINK,
+        content=b"address=x",
+        headers={"Content-Type": " Application/X-WWW-Form-Urlencoded ; charset=UTF-8"},
+    )
+    assert resp.status_code == 404  # past the gate: an unknown token gets the app's 404
+
+
+def test_missing_content_length_gets_411(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    _no_route_reached(monkeypatch)
+
+    def chunks() -> Iterator[bytes]:
+        yield b"address=x"
+
+    # A generator body is sent chunked: no Content-Length header at all.
+    resp = client.post(_LINK, content=chunks(), headers=_FORM)
+    _assert_refusal(resp, 411)
+
+
+def test_normal_urlencoded_post_still_reaches_the_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    link = _live_link(tmp_path)
+    # A blank form is refused by the route's own validation (400 with the form again), so it
+    # got past the gate and the body checks without touching Gmail or the attempt counter.
+    resp = client.post(link, data={"address": "", "app_password": ""})
+    assert resp.status_code == 400
+    assert "Enter a valid email address." in resp.text
+    assert "Connect your Gmail to findajob" in resp.text
+
+
+def test_get_is_not_body_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    assert client.get(_live_link(tmp_path), headers={"Content-Type": "multipart/form-data"}).status_code == 200
+
+
+def test_body_refusal_applies_only_while_pair_in_force(tmp_path: Path) -> None:
+    client = _client(tmp_path)  # no pair: the 503 comes first, whatever the body
+    resp = client.post(_LINK, content=b"x", headers={"Content-Type": "application/json"})
+    assert resp.status_code == 503
+
+
+def test_body_refusal_writes_no_log_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _pair(monkeypatch)
+    client = _client(tmp_path)
+    with caplog.at_level(logging.DEBUG):
+        caplog.clear()
+        assert client.post(_LINK, files={"f": ("f.txt", b"data")}).status_code == 415
+        assert client.post(_LINK, content=b"a" * (LINK_MAX_BODY + 1), headers=_FORM).status_code == 413
     assert [r for r in caplog.records if r.name.startswith("findajob.web.auth")] == []
