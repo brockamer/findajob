@@ -3,24 +3,86 @@
 Mirrors rejections_review.py. Operator approves (with provenance + preview +
 editable regex), skips, or reverts. PATH A panel surfaces the scorer's existing
 auto-learning read-only.
+
+The page, the suggestion card and the confirm fragment render on the new shell
+(``learned/rules.html``, ``_rule_card.html``, ``_rule_confirm.html``, #1405). The gates in
+``findajob.filter_proposals`` are unchanged and every HTMX id, target and ``hx-post`` is as it was.
+The pattern is shown only inside the card's Advanced disclosure; everywhere else a rule is its plain
+words (``learned.rule_words``). The old templates stay in the tree for rollback.
 """
 
 from __future__ import annotations
 
-import html
 import json
 import sqlite3
+import sys
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import filter_proposals
 from findajob.config_loader import ConfigError
-from findajob.scoring import _feedback_clusters
+from findajob.db import read_snapshot
+from findajob.timeutil import local_tz, today_local
+from findajob.web import learned
 from findajob.web.return_to import learned_url, wants_learned
+from findajob.web.routes import learned as learned_route
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
+
+# Visible words of the restyled page (plan strings 17 to 21, 33 to 42; 13 for an empty passed list).
+# The undo words are the Learned page's, so the two pages say the same thing (the undo sheet reads them off ``t``).
+UNDO = learned_route.UNDO
+UNDO_TITLE = learned_route.UNDO_TITLE
+UNDO_BODY = learned_route.UNDO_BODY
+UNDO_SUBMIT = learned_route.UNDO_SUBMIT
+REVERT_URL = learned_route.REVERT_URL
+TITLE = "Rules - findajob"
+HEADING = "Rules that hide jobs"
+SUBLINE = (
+    "findajob suggests a rule when it sees a pattern in the jobs you pass on. Nothing is hidden until you say yes."
+)
+SUGGESTED = "Suggested"
+IN_USE = "In use"
+PASSED = "Jobs you passed on"
+NO_SUGGESTIONS = "No suggestions right now. findajob looks for new ones once a week."
+NO_RULES_IN_USE = "No rules hide jobs yet."
+PASSED_NOTE = "Grouped by reason. Nothing here hides a job on its own."
+ADVANCED = "Advanced"
+PATTERN_LABEL = "The rule's pattern. Edit with care."
+HIDE_THEM = "Hide them"
+SKIP = "Skip"
+CONFIRM_ALSO_HIDE = "This would also hide {d} good or strong matches"
+CONFIRM_NOT_ACTED = "You haven't acted on them yet:"
+CONFIRM_LEAVE = "They will leave your list. Hide them only if that's what you want."
+HIDE_ANYWAY = "Hide them anyway"
+CANCEL = "Cancel"
+PATTERN_ERROR = "findajob couldn't use that pattern. Check it under Advanced, or skip this rule."
+# The passed-on rows name this many example titles.
+PASSED_TITLES = 3
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return one if n == 1 else many
+
+
+def _basis_line(count: int, reason: str, example: str) -> str:
+    line = f"Based on {count} jobs you passed on as “{reason}”"
+    return f"{line}, such as “{example}”." if example else f"{line}."
+
+
+def _preview_line(count: int, danger: int) -> str:
+    matched = "no jobs" if count == 0 else f"{count} {_plural(count, 'job', 'jobs')}"
+    line = f"When findajob suggested it, it matched {matched} in your list."
+    if danger > 0:
+        line += f" {danger} of them are good or strong matches you haven't acted on."
+    return line
+
+
+def _words() -> object:
+    """This module, as the ``t`` the templates read their words from."""
+    return sys.modules[__name__]
 
 
 def _hx_or_redirect(request: Request, status: int = 200) -> HTMLResponse | RedirectResponse:
@@ -30,25 +92,26 @@ def _hx_or_redirect(request: Request, status: int = 200) -> HTMLResponse | Redir
 
 
 def _item(r: sqlite3.Row) -> dict:
+    support_sample = json.loads(r["support_sample"] or "[]")
+    example = next((t.strip() for t in support_sample if isinstance(t, str) and t.strip()), "")
     return {
         "id": r["id"],
         "pattern": r["pattern"],
         "source_reason": r["source_reason"],
         "support_count": r["support_count"],
-        "support_sample": json.loads(r["support_sample"] or "[]"),
+        "support_sample": support_sample,
         "preview_count": r["preview_count"],
         "preview_danger_count": r["preview_danger_count"],
         "preview_sample": json.loads(r["preview_sample"] or "[]"),
+        # The card's words: the pattern itself is shown only under Advanced.
+        "words": learned.rule_words(r["pattern"], support_sample),
+        "basis": _basis_line(r["support_count"] or 0, r["source_reason"] or "", example),
+        "preview": _preview_line(r["preview_count"] or 0, r["preview_danger_count"] or 0),
     }
 
 
 def _path_a(db: sqlite3.Connection) -> list[dict]:
-    clusters = _feedback_clusters(db)
-    out = []
-    for reason, titles in sorted(clusters.items(), key=lambda x: -len(x[1])):
-        unique = list(dict.fromkeys(titles))
-        out.append({"reason": reason, "count": len(unique), "sample": unique[:6]})
-    return out
+    return learned.passed_reasons(db)
 
 
 @router.get("/board/filter-proposals/", response_class=HTMLResponse)
@@ -56,22 +119,26 @@ def index(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
-    rows = db.execute(
-        "SELECT * FROM filter_proposals WHERE status='pending' ORDER BY created_at DESC, id DESC"
-    ).fetchall()
+    tz = local_tz()
+    with read_snapshot(db):
+        rows = db.execute(
+            "SELECT * FROM filter_proposals WHERE status='pending' ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+        rules = learned.rules_in_use(db, today=today_local(tz), tz=tz)
+        passed = _path_a(db)
     items = [_item(r) for r in rows]
-    applied_rows = db.execute(
-        "SELECT * FROM filter_proposals WHERE status='applied' ORDER BY decided_at DESC, id DESC LIMIT 20"
-    ).fetchall()
-    applied_items = [
-        {"id": r["id"], "pattern": r["pattern"], "affected": len(json.loads(r["affected_jobs"] or "[]"))}
-        for r in applied_rows
-    ]
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
-        name="filter_proposals.html",
-        context={"items": items, "pending_count": len(items), "path_a": _path_a(db), "applied_items": applied_items},
+        name="learned/rules.html",
+        context={
+            "t": _words(),
+            "items": items,
+            "pending_count": len(items),
+            "rules": rules,
+            "passed": [{"line": learned.reason_item(c), "titles": c["sample"][:PASSED_TITLES]} for c in passed],
+            "no_passed": learned.NO_PASSED_JOBS,
+        },
     )
 
 
@@ -100,8 +167,8 @@ def card(
         return HTMLResponse("", status_code=200)
     return request.app.state.templates.TemplateResponse(
         request=request,
-        name="board/_filter_proposal_card.html",
-        context={"it": _item(r)},
+        name="learned/_rule_card.html",
+        context={"it": _item(r), "t": _words()},
     )
 
 
@@ -115,17 +182,26 @@ def apply(
 ) -> HTMLResponse | RedirectResponse:
     try:
         result = filter_proposals.apply_proposal(db, proposal_id, pattern, force=(confirm == "1"))
-    except ConfigError as e:
-        return HTMLResponse(f'<div class="text-rose-700 text-xs p-2">{html.escape(str(e))}</div>', status_code=200)
+    except ConfigError:
+        # One fixed sentence: the exception text quotes the pattern, so it is never echoed. The card
+        # comes back with it (Advanced is there to open); a proposal that is gone gets the sentence alone.
+        row = db.execute("SELECT * FROM filter_proposals WHERE id=? AND status='pending'", (proposal_id,)).fetchone()
+        return request.app.state.templates.TemplateResponse(
+            request=request,
+            name="learned/_rule_card.html",
+            context={"it": _item(row) if row is not None else None, "t": _words(), "error": PATTERN_ERROR},
+        )
     if result.get("result") == "needs_confirm":
         return request.app.state.templates.TemplateResponse(
             request=request,
-            name="board/_filter_proposal_confirm.html",
+            name="learned/_rule_confirm.html",
             context={
+                "t": _words(),
                 "proposal_id": proposal_id,
                 "pattern": pattern,
                 "danger_count": result["danger_count"],
                 "danger_sample": result["danger_sample"],
+                "also_hide": CONFIRM_ALSO_HIDE.format(d=result["danger_count"]),
             },
         )
     return _hx_or_redirect(request)

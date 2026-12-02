@@ -1,0 +1,59 @@
+{#
+  Rules that hide jobs (#1405, Task 7): the suggested rules, the rules in use and the jobs you passed on.
+  Context: t (the route's words), items (suggested), rules (findajob.web.learned.RuleInUse, every one), passed
+  (line + titles), no_passed. Undo is the Learned page's sheet with no next, so the revert route sends the
+  answer back here. The old filter_proposals.html stays in the tree for rollback.
+#}
+{% extends "ui/base.html" %}
+{% from "learned/_undo_sheet.html" import undo_trigger, undo_sheet %}
+{% block title %}{{ t.TITLE }}{% endblock %}
+{% block content %}
+<h1>{{ t.HEADING }}</h1>
+<p class="muted">{{ t.SUBLINE }}</p>
+
+<section class="rules-section">
+  <h2 class="label">{{ t.SUGGESTED }}</h2>
+  {% if items %}
+    {% for it in items %}{% include "learned/_rule_card.html" %}{% endfor %}
+  {% else %}
+    <div class="card pad"><p>{{ t.NO_SUGGESTIONS }}</p></div>
+  {% endif %}
+</section>
+
+<section class="rules-section">
+  <h2 class="label">{{ t.IN_USE }}</h2>
+  {% if rules %}
+  <ul class="card pad learned-rules">
+    {%- for rule in rules %}
+    <li>
+      <div>
+        <span>{{ rule.words }}</span>
+        {% if rule.added %}<span class="muted small">{{ rule.added }}</span>{% endif %}
+      </div>
+      {{ undo_trigger(rule, t) }}
+    </li>
+    {%- endfor %}
+  </ul>
+  {% else %}
+    <div class="card pad"><p>{{ t.NO_RULES_IN_USE }}</p></div>
+  {% endif %}
+</section>
+
+<section class="rules-section" id="passed">
+  <h2 class="label">{{ t.PASSED }}</h2>
+  <div class="card pad">
+    <p class="muted small">{{ t.PASSED_NOTE }}</p>
+    {% if passed %}
+    <ul class="rule-titles">
+      {%- for row in passed %}
+      <li>{{ row.line }}{% if row.titles %}, such as {% for title in row.titles %}{% if not loop.first %}, {% endif %}“{{ title }}”{% endfor %}{% endif %}</li>
+      {%- endfor %}
+    </ul>
+    {% else %}
+    <p>{{ no_passed }}</p>
+    {% endif %}
+  </div>
+</section>
+
+{% for rule in rules %}{{ undo_sheet(rule, t, next="") }}{% endfor %}
+{% endblock %}

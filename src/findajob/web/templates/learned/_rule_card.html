@@ -1,0 +1,28 @@
+{#
+  One suggested rule (#1405, Task 7). Context: it (the route's _item: id, pattern, words, basis, preview), t (the
+  route's words), error (optional: the one fixed sentence for a pattern findajob could not use).
+  The ids, targets and hx-post urls are the old card's, so the page's HTMX works unchanged. The pattern is
+  shown only inside Advanced. With it=None (the proposal is gone) only the sentence is drawn.
+  The old board/_filter_proposal_card.html stays in the tree for rollback.
+#}
+{% if error %}<div class="job-notice notice" role="alert">{{ error }}</div>{% endif %}
+{% if it %}
+<div id="proposal-{{ it.id }}" class="card pad rule-card">
+  <form hx-post="/board/filter-proposals/{{ it.id }}/apply" hx-target="#proposal-{{ it.id }}" hx-swap="outerHTML">
+    <h3>{{ it.words }}</h3>
+    <p class="muted small">{{ it.basis }}</p>
+    <p class="small{% if it.preview_danger_count > 0 %} rule-danger{% endif %}">{{ it.preview }}</p>
+    <details class="rule-advanced">
+      <summary>{{ t.ADVANCED }}</summary>
+      <label>
+        <span class="small">{{ t.PATTERN_LABEL }}</span>
+        <textarea name="pattern" rows="2">{{ it.pattern }}</textarea>
+      </label>
+    </details>
+    <div class="job-buttons">
+      <button class="btn primary" type="submit">{{ t.HIDE_THEM }}</button>
+      <button class="btn" type="button" hx-post="/board/filter-proposals/{{ it.id }}/skip" hx-target="#proposal-{{ it.id }}" hx-swap="outerHTML">{{ t.SKIP }}</button>
+    </div>
+  </form>
+</div>
+{% endif %}

@@ -1527,3 +1527,54 @@ button.chip:hover {
 .match-bands > li {
   padding: 4px 0;
 }
+
+/* --- rules that hide jobs (#1405) --- */
+.rules-section {
+  margin: 20px 0;
+}
+.rules-section > .label {
+  margin: 0 0 8px;
+}
+.rule-card {
+  margin: 0 0 12px;
+}
+.rule-card h3 {
+  margin: 0 0 4px;
+}
+.rule-card p {
+  margin: 0 0 8px;
+}
+.rule-danger {
+  color: var(--bad);
+}
+.rule-advanced {
+  margin: 8px 0 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.rule-advanced summary {
+  cursor: pointer;
+}
+.rule-advanced label {
+  display: block;
+  margin-top: 8px;
+}
+.rule-advanced textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.rule-confirm {
+  border-color: var(--bad);
+}
+.rule-titles {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}

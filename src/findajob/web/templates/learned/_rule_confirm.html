@@ -1,0 +1,24 @@
+{#
+  The danger confirm for one suggested rule (#1405, Task 7). Context: proposal_id, pattern, danger_sample (titles),
+  also_hide (the heading sentence), t (the route's words). It replaces the card, so it keeps the card's id.
+  The pattern rides in a hidden field so the second post applies exactly what the first one checked; it is not
+  shown. No match number is shown. The old board/_filter_proposal_confirm.html stays in the tree for rollback.
+#}
+<div id="proposal-{{ proposal_id }}" class="card pad rule-card rule-confirm">
+  <h3>{{ also_hide }}</h3>
+  <p class="small">{{ t.CONFIRM_NOT_ACTED }}</p>
+  <ul class="rule-titles">
+    {%- for d in danger_sample %}
+    <li>{{ d.title }}</li>
+    {%- endfor %}
+  </ul>
+  <p class="small">{{ t.CONFIRM_LEAVE }}</p>
+  <div class="job-buttons">
+    <form hx-post="/board/filter-proposals/{{ proposal_id }}/apply" hx-target="#proposal-{{ proposal_id }}" hx-swap="outerHTML">
+      <input type="hidden" name="pattern" value="{{ pattern }}">
+      <input type="hidden" name="confirm" value="1">
+      <button class="btn danger" type="submit">{{ t.HIDE_ANYWAY }}</button>
+    </form>
+    <button class="btn" type="button" hx-get="/board/filter-proposals/{{ proposal_id }}/card" hx-target="#proposal-{{ proposal_id }}" hx-swap="outerHTML">{{ t.CANCEL }}</button>
+  </div>
+</div>
