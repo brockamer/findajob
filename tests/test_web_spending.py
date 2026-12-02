@@ -24,6 +24,7 @@ from findajob import config_loader, openrouter_credits
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web.app import create_app
 from findajob.web.routes import materials
+from findajob.web.routes import next_steps as next_route
 from findajob.web.routes import spending as spending_route
 from findajob.web.routes.settings_models import format_cost
 from tests.conftest import init_test_db
@@ -370,12 +371,56 @@ def test_a_stack_that_has_not_onboarded_is_sent_to_onboarding(tmp_path: Path) ->
     assert "Spending" not in visible_text(response.text)
 
 
-@pytest.mark.parametrize("url", ["/", "/board/dashboard", "/next/", "/jobs/", "/learned/"])
+@pytest.mark.parametrize("url", ["/", "/board/dashboard", "/jobs/", "/learned/"])
 def test_no_page_links_to_spending_yet(client: TestClient, url: str) -> None:
     response = client.get(url)
     assert response.status_code == 200, url
     assert not any(h.startswith("/spending") for h in _hrefs(response.text)), url
     assert 'href="/spending/' not in response.text, url
+
+
+def test_next_steps_does_not_link_to_spending_in_its_default_state(
+    base: Path, _ceiling: Path, client: TestClient
+) -> None:
+    """No budget, or a budget that is fine, with credit unknown: no money card, so no link (#1406 adds the nav)."""
+    for ceiling in (None, "50\n"):
+        if ceiling is not None:
+            _ceiling.write_text(ceiling, encoding="utf-8")
+            _cost(base, seed_job(base, fingerprint="fp-a"), "resume_tailor", 5.0, "2026-03-05 10:00:00")
+        response = client.get("/next/")
+        assert response.status_code == 200
+        assert not any(h.startswith("/spending") for h in _hrefs(response.text)), ceiling
+        assert 'href="/spending/' not in response.text, ceiling
+
+
+@pytest.mark.parametrize(
+    ("spent", "credit_state", "title"),
+    [
+        (45.0, None, "Your monthly budget is nearly used"),
+        (50.0, None, "Your monthly budget is used up"),
+        (1.0, "amber", "Your AI credit is running low"),
+    ],
+)
+def test_next_steps_links_to_spending_only_from_a_money_card(
+    base: Path,
+    _ceiling: Path,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    spent: float,
+    credit_state: str | None,
+    title: str,
+) -> None:
+    monkeypatch.setattr(next_route, "_now", lambda: NOW.replace(tzinfo=None))
+    _ceiling.write_text("50\n", encoding="utf-8")
+    _cost(base, seed_job(base, fingerprint="fp-a"), "resume_tailor", spent, "2026-03-05 10:00:00")
+    if credit_state:
+        _lookup(monkeypatch, CreditLookup(status="ok", info=CreditInfo(remaining_usd=2.0, state=credit_state)))  # type: ignore[arg-type]
+    html = client.get("/next/").text
+    assert title in visible_text(html)
+    assert [h for h in _hrefs(html) if h.startswith("/spending")] == ["/spending/"]
+    # The link sits in the card: its button is the only place the page names Spending.
+    assert html.count("/spending") == 1
+    assert "See spending" in visible_text(html)
 
 
 # ── cost of a request ─────────────────────────────────────────────────────────

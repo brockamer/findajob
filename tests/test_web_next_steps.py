@@ -8,9 +8,11 @@ from any page yet (#1406).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 import sqlite3
+from collections.abc import Iterator
 from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -18,8 +20,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import config_loader
+from findajob import config_loader, openrouter_credits
 from findajob.fetchers.adapters import registry
+from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web import decide, new_matches, next_steps, update_check
 from findajob.web.app import create_app
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG
@@ -42,6 +45,36 @@ def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(next_route, "_now", lambda: datetime(2026, 3, 30, 9, 0))
     monkeypatch.setattr(decide, "next_search_words", lambda now: WHEN)
     monkeypatch.setattr(next_route, "is_currently_running", lambda slug, root: False)
+
+
+UNKNOWN_CREDIT = CreditLookup(status="unknown", info=None)
+
+
+class FakeCredit:
+    """What the credit lookup answers (``unknown`` at first) and how many times it was asked."""
+
+    def __init__(self) -> None:
+        self.answer = UNKNOWN_CREDIT
+        self.calls = 0
+
+    def set(self, state: str) -> None:
+        self.answer = CreditLookup(status="ok", info=CreditInfo(remaining_usd=3.0, state=state))  # type: ignore[arg-type]
+
+
+@pytest.fixture(autouse=True)
+def _credit(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeCredit]:
+    """No test reaches the network: both credit reads are patched and the cache is cleared around the test."""
+    openrouter_credits.reset_cache_for_tests()
+    fake = FakeCredit()
+
+    def lookup() -> CreditLookup:
+        fake.calls += 1
+        return fake.answer
+
+    monkeypatch.setattr(openrouter_credits, "credit_lookup", lookup)
+    monkeypatch.setattr(openrouter_credits, "credit_remaining", lambda: fake.answer.info)
+    yield fake
+    openrouter_credits.reset_cache_for_tests()
 
 
 @pytest.fixture(autouse=True)
@@ -751,3 +784,176 @@ def test_the_number_of_queries_does_not_grow_with_the_jobs(
     many = _statements(many_base, url, headers)
     assert len(few) == len(many), (url, len(few), len(many))
     assert 10 <= len(many) <= 60, (url, len(many))  # the trace saw the rules and nothing per job
+
+
+# ── Budget and credit cards (#1405, Task 9) ───────────────────────────────────
+
+
+def _spend(base: Path, usd: float, at: str = "2026-03-10 10:00:00") -> None:
+    _sql(
+        base,
+        "INSERT INTO cost_log (job_id, operation, model, cost_usd, logged_at) VALUES (NULL, 'prep', 'm', ?, ?)",
+        usd,
+        at,
+    )
+
+
+def _money_page(
+    base: Path, client: TestClient, _config: dict[str, Path], *, spent: float, ceiling: str = "10\n"
+) -> str:
+    _config["ceiling"].write_text(ceiling, encoding="utf-8")
+    if spent:
+        _spend(base, spent)
+    return _page(client)
+
+
+def test_a_budget_that_is_nearly_used_shows_its_card_with_a_link_to_spending(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    html = _money_page(base, client, _config, spent=8.5)
+    text = visible_text(html)
+    assert "Your monthly budget is nearly used" in text
+    assert "New research may stop before the month ends." in text
+    assert "Your monthly budget is used up" not in text
+    assert "Your AI credit is running low" not in text
+    assert "Set a monthly budget" not in text
+    assert [t for (a, t) in _anchors(html) if a.get("href") == "/spending/"] == ["See spending"]
+    assert not any(c in text for c in "$¢")
+
+
+def test_a_budget_that_is_used_up_shows_that_card_only(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    html = _money_page(base, client, _config, spent=10.0)
+    text = visible_text(html)
+    assert "Your monthly budget is used up" in text
+    assert "findajob has paused its AI work until next month, or until you raise the budget." in text
+    assert "nearly used" not in text
+    assert "Your AI credit is running low" not in text
+    assert [t for (a, t) in _anchors(html) if a.get("href") == "/spending/"] == ["See spending"]
+    assert not any(c in text for c in "$¢")
+
+
+def test_low_credit_shows_its_card(
+    base: Path, client: TestClient, _config: dict[str, Path], _credit: FakeCredit
+) -> None:
+    _credit.set("amber")
+    html = _money_page(base, client, _config, spent=1.0)
+    text = visible_text(html)
+    assert "Your AI credit is running low" in text
+    assert "Add credit with your AI provider so findajob can keep working." in text
+    assert "monthly budget" not in text
+    assert [t for (a, t) in _anchors(html) if a.get("href") == "/spending/"] == ["See spending"]
+    assert not any(c in text for c in "$¢")
+
+
+def test_credit_with_no_figure_or_a_normal_state_shows_no_card(
+    base: Path, client: TestClient, _config: dict[str, Path], _credit: FakeCredit
+) -> None:
+    for answer in (
+        _credit.answer,  # unknown
+        openrouter_credits.CreditLookup(status="no_limit", info=None),
+        openrouter_credits.CreditLookup(status="ok", info=CreditInfo(remaining_usd=90.0, state="normal")),
+    ):
+        _credit.answer = answer
+        text = visible_text(_money_page(base, client, _config, spent=1.0))
+        assert "Your AI credit is running low" not in text
+        assert "See spending" not in text
+
+
+def test_in_the_default_state_the_page_does_not_link_to_spending(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="s9", relevance_score=9)
+    for spent in (0.0, 7.9):
+        html = _money_page(base, client, _config, spent=spent)
+        assert "/spending" not in html
+        assert "See spending" not in visible_text(html)
+    _config["ceiling"].unlink()
+    assert "/spending" not in _page(client)
+
+
+def test_no_budget_shows_the_setup_card_and_none_of_the_budget_cards(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    _spend(base, 500.0)  # spend with no budget means nothing to warn about
+    _config["ceiling"].unlink()
+    text = _text(client)
+    assert "Set a monthly budget" in text
+    assert "nearly used" not in text
+    assert "used up" not in text
+    with_budget = _money_page(base, client, _config, spent=0.0)
+    assert "Set a monthly budget" not in visible_text(with_budget)
+
+
+def test_the_also_order_is_rules_money_update_setup(
+    base: Path, client: TestClient, _config: dict[str, Path], _credit: FakeCredit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _credit.set("red")
+    _proposal(base, 1)
+    monkeypatch.setattr(
+        update_check,
+        "update_banner_state",
+        lambda request, background_tasks: update_check.UpdateBanner(
+            current="9.8.7", latest="9.9.0", substrate="docker", changelog_url=CHANGELOG
+        ),
+    )
+    _config["sources"].unlink()
+    text = visible_text(_money_page(base, client, _config, spent=9.0))
+    order = [
+        text.index(w)
+        for w in (
+            "findajob suggests a rule",
+            "Your monthly budget is nearly used",
+            "Your AI credit is running low",
+            "A new version is ready",
+            "Choose where findajob looks for jobs",
+        )
+    ]
+    assert order == sorted(order)
+
+
+def test_the_poll_digest_follows_the_money_state(
+    base: Path, client: TestClient, _config: dict[str, Path], _credit: FakeCredit
+) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress")
+    _task(base, job_id, "prep")
+    _config["ceiling"].write_text("10\n", encoding="utf-8")
+    first = _poll_url(client).split("v=", 1)[1]
+    assert client.get(f"/next/steps?v={first}", headers=HX).status_code == 204
+    _spend(base, 8.5)
+    nearly = client.get(f"/next/steps?v={first}", headers=HX)
+    assert nearly.status_code == 200
+    assert "Your monthly budget is nearly used" in visible_text(nearly.text)
+    second = _body_attrs(nearly.text)["hx-get"].split("v=", 1)[1]
+    assert second != first
+    _credit.set("amber")
+    low = client.get(f"/next/steps?v={second}", headers=HX)
+    assert low.status_code == 200
+    assert "Your AI credit is running low" in visible_text(low.text)
+
+
+@pytest.mark.parametrize("url", ["/next/", "/next/steps"])
+def test_credit_and_the_budget_are_read_once_each_before_the_snapshot(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    order: list[str] = []
+    real_snapshot = next_route.read_snapshot
+    real_spend = next_steps.cost_rollups.spend_this_month
+
+    @contextlib.contextmanager
+    def recording(db: sqlite3.Connection) -> Iterator[None]:
+        order.append("snapshot")
+        with real_snapshot(db):
+            yield
+
+    def spend(db: sqlite3.Connection, *args: object, **kwargs: object) -> float:
+        order.append("spend-in-snapshot" if db.in_transaction else "spend-outside")
+        return real_spend(db, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(next_route, "read_snapshot", recording)
+    monkeypatch.setattr(next_route, "load_spend_ceiling", lambda: (order.append("ceiling"), 10.0)[1])
+    monkeypatch.setattr(openrouter_credits, "credit_lookup", lambda: (order.append("credit"), UNKNOWN_CREDIT)[1])
+    monkeypatch.setattr(next_steps.cost_rollups, "spend_this_month", spend)
+    assert client.get(url, headers=HX).status_code == 200
+    assert order == ["credit", "ceiling", "snapshot", "spend-in-snapshot"]

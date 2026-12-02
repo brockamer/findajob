@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from findajob import background_tasks
+from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
 
@@ -1204,3 +1205,139 @@ def test_the_digest_of_two_homes_that_differ_only_in_empty_kind_differs(base: Pa
     other = replace(home, empty=replace(home.empty, kind="searching"))
     none = replace(home, empty=None)
     assert len({next_steps.digest(home), next_steps.digest(other), next_steps.digest(none)}) == 3
+
+
+# ── money cards (#1405, D8) ───────────────────────────────────────────────────
+
+SEE_SPENDING = next_steps.Action("See spending", "/spending/")
+
+
+def _spend(base: Path, usd: float, at: str = "2026-03-10 10:00:00") -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO cost_log (job_id, operation, model, cost_usd, logged_at) VALUES (NULL, 'prep', 'm', ?, ?)",
+            (usd, at),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _credit(state: str | None, status: str = "ok") -> CreditLookup:
+    info = None if state is None else CreditInfo(remaining_usd=3.0, state=state)  # type: ignore[arg-type]
+    return CreditLookup(status=status, info=info)  # type: ignore[arg-type]
+
+
+def _money(home: next_steps.Home) -> list[next_steps.Step]:
+    return [s for s in home.also if s.kind == next_steps.MONEY]
+
+
+def test_eighty_five_percent_of_the_budget_is_the_nearly_used_card(base: Path, db: sqlite3.Connection) -> None:
+    _spend(base, 8.5)
+    (card,) = _money(_build(base, db, ceiling=10.0))
+    assert (card.title, card.line) == (
+        "Your monthly budget is nearly used",
+        "New research may stop before the month ends.",
+    )
+    assert card.actions == (SEE_SPENDING,)
+
+
+def test_a_used_up_budget_is_the_used_up_card_only(base: Path, db: sqlite3.Connection) -> None:
+    _spend(base, 10.0)
+    (card,) = _money(_build(base, db, ceiling=10.0))
+    assert card.title == "Your monthly budget is used up"
+    assert card.line == "findajob has paused its AI work until next month, or until you raise the budget."
+    assert card.actions == (SEE_SPENDING,)
+    assert "nearly" not in card.title
+
+
+def test_a_budget_that_is_fine_or_not_set_gives_no_money_card(base: Path, db: sqlite3.Connection) -> None:
+    _spend(base, 7.9)
+    assert _money(_build(base, db, ceiling=10.0)) == []
+    assert _money(_build(base, db, ceiling=None)) == []
+    _spend(base, 100.0, at="2026-02-20 10:00:00")  # last month's spend never counts
+    assert _money(_build(base, db, ceiling=10.0)) == []
+
+
+def test_low_credit_is_its_own_card_and_follows_the_budget_card(base: Path, db: sqlite3.Connection) -> None:
+    (card,) = _money(_build(base, db, ceiling=10.0, credit=_credit("amber")))
+    assert (card.title, card.line) == (
+        "Your AI credit is running low",
+        "Add credit with your AI provider so findajob can keep working.",
+    )
+    assert card.actions == (SEE_SPENDING,)
+    _spend(base, 10.0)
+    both = _money(_build(base, db, ceiling=10.0, credit=_credit("red")))
+    assert [c.title for c in both] == ["Your monthly budget is used up", "Your AI credit is running low"]
+
+
+@pytest.mark.parametrize(
+    "credit",
+    [_credit("normal"), _credit(None, "no_limit"), _credit(None, "unknown"), None],
+    ids=["normal", "no-limit", "unknown", "not-read"],
+)
+def test_credit_that_is_fine_or_has_no_figure_gives_no_card(
+    base: Path, db: sqlite3.Connection, credit: CreditLookup | None
+) -> None:
+    assert _money(_build(base, db, ceiling=10.0, credit=credit)) == []
+
+
+def test_the_credit_card_does_not_need_a_budget(base: Path, db: sqlite3.Connection) -> None:
+    (card,) = _money(_build(base, db, ceiling=None, credit=_credit("amber")))
+    assert card.title == "Your AI credit is running low"
+
+
+def test_the_also_order_is_rules_money_update_setup(base: Path, db: sqlite3.Connection) -> None:
+    _spend(base, 9.0)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO filter_proposals (pattern, pattern_norm, status) VALUES ('x', 'x', 'pending')")
+        conn.commit()
+    finally:
+        conn.close()
+    home = _build(base, db, ceiling=10.0, credit=_credit("amber"), update=UPDATE, timezone=ZONE)
+    assert [s.kind for s in home.also] == [
+        next_steps.RULE,
+        next_steps.MONEY,
+        next_steps.MONEY,
+        next_steps.UPDATE,
+        next_steps.SETUP,
+    ]
+
+
+def test_the_budget_setup_card_and_the_money_cards_exclude_each_other(base: Path, db: sqlite3.Connection) -> None:
+    _spend(base, 9.5)
+    with_budget = _build(base, db, ceiling=10.0, credit=_credit("amber"), budget=False)
+    assert [s.kind for s in with_budget.also] == [next_steps.MONEY, next_steps.MONEY]
+    without = _build(base, db, ceiling=None, credit=None, budget=True)
+    assert [s.kind for s in without.also] == [next_steps.SETUP]
+    assert without.also[0].title == "Set a monthly budget"
+
+
+def test_no_money_card_holds_a_figure_or_a_dollar_sign(base: Path, db: sqlite3.Connection) -> None:
+    _spend(base, 8.5)
+    for ceiling in (10.0, 8.0):
+        for step in _money(_build(base, db, ceiling=ceiling, credit=_credit("red"))):
+            text = f"{step.title} {step.line} " + " ".join(a.label for a in step.actions)
+            assert not any(ch in text for ch in "$¢"), text
+            assert not any(ch.isdigit() for ch in text), text
+
+
+def test_the_digest_changes_when_the_budget_or_credit_state_changes(base: Path, db: sqlite3.Connection) -> None:
+    fine = _build(base, db, ceiling=10.0, credit=_credit("normal"))
+    low = _build(base, db, ceiling=10.0, credit=_credit("amber"))
+    _spend(base, 8.5)
+    nearly = _build(base, db, ceiling=10.0, credit=_credit("normal"))
+    _spend(base, 5.0)
+    used = _build(base, db, ceiling=10.0, credit=_credit("normal"))
+    assert len({fine.digest, low.digest, nearly.digest, used.digest}) == 4
+
+
+def test_a_home_with_no_ceiling_does_not_read_the_months_spend(base: Path, db: sqlite3.Connection) -> None:
+    seen: list[str] = []
+    db.set_trace_callback(seen.append)
+    _build(base, db, ceiling=None)
+    assert not any("cost_log" in s for s in seen)
+    _build(base, db, ceiling=10.0)
+    assert any("cost_log" in s for s in seen)

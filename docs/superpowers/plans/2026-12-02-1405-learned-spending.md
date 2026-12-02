@@ -75,6 +75,7 @@ The mockup's names, counts and reason examples are fictional and are not copied.
 - **String 13 (foreman, 2026-12-02):** it is the empty state of "Jobs you passed on" on the rules page.
 - **String 5 (foreman, 2026-12-02):** it also appears under the verdict on the match-details page ("Based on {n} applications with an answer."), on purpose.
 - **Task 4 budget link:** D7 wins. The budget button shows only with no budget ("Set a budget") or with a nearly-used / used-up notice ("Change budget").
+- **Task 9 link (foreman, 2026-12-02):** Next steps may link to `/spending/` only from a money card (button "See spending"), never in its default state. `tests/test_web_spending.py` keeps `/`, the dashboard, Jobs and Learned strictly unlinked, and pins `/next/`'s default state and the link-only-from-a-card cases.
 
 ## Global constraints (every task)
 

@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from findajob import openrouter_credits
+from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web import decide, update_check
 from findajob.web.routes import next_steps as next_route
 from tests.job_page_seed import add_stage, make_folder, seed_job
@@ -28,6 +30,7 @@ from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by na
     WHEN,
     _clock,
     _config,
+    _credit,
     _proposal,
     _sql,
     _task,
@@ -57,6 +60,13 @@ MARKERS: dict[str, tuple[str, ...]] = {
     "researching": ("This page updates when it's done.", "Writing drafts for"),
     "rule": ("findajob suggests", "Nothing is hidden until you say yes."),
     "update": ("A new version is ready", "What's new", "How to update"),
+    "money": (
+        "Your monthly budget is used up",
+        "Your monthly budget is nearly used",
+        "Your AI credit is running low",
+        "New research may stop before the month ends.",
+        "See spending",
+    ),
     "setup": (
         "Choose where findajob looks for jobs",
         "Set a monthly budget",
@@ -97,6 +107,26 @@ def _kinds(*names: str) -> frozenset[str]:
 
 def _nothing(_base: Path, _mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> None:
     return None
+
+
+def _money(spent: float, credit: str | None = None) -> Setup:
+    """A budget of 10 with ``spent`` used in March (the page clock), and low credit when ``credit`` is a state."""
+
+    def setup(base: Path, mp: pytest.MonkeyPatch, cfg: dict[str, Path]) -> None:
+        _quiet(base)
+        cfg["ceiling"].write_text("10\n", encoding="utf-8")
+        if spent:
+            _sql(
+                base,
+                "INSERT INTO cost_log (job_id, operation, model, cost_usd, logged_at) "
+                "VALUES (NULL, 'prep', 'm', ?, '2026-03-10 10:00:00')",
+                spent,
+            )
+        if credit:
+            lookup = CreditLookup(status="ok", info=CreditInfo(remaining_usd=2.0, state=credit))  # type: ignore[arg-type]
+            mp.setattr(openrouter_credits, "credit_lookup", lambda: lookup)
+
+    return setup
 
 
 def _quiet(base: Path) -> None:
@@ -616,6 +646,43 @@ VARIANTS: tuple[Variant, ...] = (
         _kinds("empty"),
         ("Good morning.", "findajob is searching now. New matches show up here when it finishes."),
         ("Search now", "All done for today.", "Your first search hasn't run yet.", "things today"),
+    ),
+    # the money cards (#1405): no figure and no "$", and one button to Spending
+    Variant(
+        "budget-nearly-used",
+        _money(8.5),
+        _kinds("money", "empty"),
+        ("Your monthly budget is nearly used", "New research may stop before the month ends.", "See spending"),
+        ("is used up", "credit is running low", "Set a monthly budget", "paused"),
+    ),
+    Variant(
+        "budget-used-up",
+        _money(10.0),
+        _kinds("money", "empty"),
+        (
+            "Your monthly budget is used up",
+            "findajob has paused its AI work until next month, or until you raise the budget.",
+            "See spending",
+        ),
+        ("nearly used", "New research may stop", "credit is running low", "Set a monthly budget"),
+    ),
+    Variant(
+        "credit-running-low",
+        _money(1.0, "amber"),
+        _kinds("money", "empty"),
+        (
+            "Your AI credit is running low",
+            "Add credit with your AI provider so findajob can keep working.",
+            "See spending",
+        ),
+        ("monthly budget", "nearly used", "paused", "Set a monthly budget"),
+    ),
+    Variant(
+        "budget-used-up-and-credit-low",
+        _money(10.0, "red"),
+        _kinds("money", "empty"),
+        ("Your monthly budget is used up", "Your AI credit is running low", "See spending"),
+        ("nearly used", "Set a monthly budget"),
     ),
 )
 
