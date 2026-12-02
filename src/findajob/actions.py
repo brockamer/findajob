@@ -576,6 +576,15 @@ def reset_stranded_prep(
     otherwise ``scored`` with ``prep_folder_path`` cleared. The stage audit row
     commits with the ``UPDATE``.
 
+    A briefing folder under a stage directory (``companies/_waitlisted/``,
+    ``companies/_rejected/``: a reactivate-and-prep move that raised, or a Redo whose
+    worker died) is brought back to ``companies/``. The same ``UPDATE`` writes the new
+    path, and the folder moves after the commit (``prep_stranded_folder_moved``). When
+    ``companies/<name>`` already exists the job goes to ``scored`` with the path cleared
+    instead (``prep_stranded_folder_kept``). A move that raises is logged
+    (``prep_stranded_move_failed``) and left: the next Continue finds the folder missing
+    and returns the job to ``scored``.
+
     Returns the stage the job moved to, or ``None`` when nothing was written.
     """
     from findajob.prep.briefing import find_briefing
@@ -584,20 +593,43 @@ def reset_stranded_prep(
     if row is None:
         return None
     stored = row[0]
-    target = "briefing_ready" if stored and find_briefing(stored) is not None else "scored"
+    briefing = find_briefing(stored) if stored else None
+    target = "briefing_ready" if briefing is not None else "scored"
+    new_path: str | None = stored if target == "briefing_ready" else None
+    move_from: str | None = None
+    if briefing is not None:
+        folder = briefing.parent
+        if folder.parent.name.startswith("_"):
+            dest = os.path.join(BASE, "companies", folder.name)
+            if os.path.exists(dest):
+                target, new_path = "scored", None
+                log_event("prep_stranded_folder_kept", job_id=job_id, folder=str(folder), dest=dest)
+            else:
+                new_path, move_from = dest, str(folder)
     now = datetime.now(UTC).isoformat()
-    path_set = "" if target == "briefing_ready" else ", prep_folder_path=NULL"
     cur = conn.execute(
-        f"UPDATE jobs SET stage=?, stage_updated=?, updated_at=?{path_set} "
-        f"WHERE id=? AND stage='prep_in_progress' AND stage_updated IS ? AND prep_folder_path IS ? "
+        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=?, prep_folder_path=? "
+        "WHERE id=? AND stage='prep_in_progress' AND stage_updated IS ? AND prep_folder_path IS ? "
         f"AND NOT {running_prep_sql('jobs.id')}",
-        (target, now, now, job_id, seen_stage_updated, stored),
+        (target, now, now, new_path, job_id, seen_stage_updated, stored),
     )
     if cur.rowcount == 0:
         conn.commit()  # release the no-op transaction
         return None
     # Stage UPDATE + audit row commit together (#958).
     write_audit(conn, job_id, "stage", "prep_in_progress", target)
+    if move_from is not None and new_path is not None:
+        try:
+            shutil.move(move_from, new_path)
+            log_event("prep_stranded_folder_moved", job_id=job_id, src=move_from, dest=new_path)
+        except Exception as exc:  # noqa: BLE001 — the DB side is committed; leave the folder and say so
+            log_event(
+                "prep_stranded_move_failed",
+                job_id=job_id,
+                src=move_from,
+                dest=new_path,
+                error=f"{type(exc).__name__}: {exc}",
+            )
     return target
 
 
@@ -1408,17 +1440,25 @@ def claim_prep_slot(
 
 
 def _reset_after_launch_failure(db: sqlite3.Connection, job_id: str, kind: str, task_id: int) -> None:
-    """Return a job whose prep process never started to where it was claimed from (#1424).
+    """Return a job whose prep process never started to a state the user can act on (#1424).
 
-    Phase A goes back to ``scored``, Phase B to ``briefing_ready``. The task is already
-    failed, so the reset passes ``require_running=False`` and keeps only the "no newer
-    prep run" half of the run token: a newer claim is never overwritten. Best-effort:
-    the caller re-raises the launch error either way, and the watchdog's stranded-job
-    pass backstops a reset that fails.
+    Phase B goes back to ``briefing_ready``. Phase A uses the stranded pass's rule: back
+    to ``briefing_ready`` with the path kept when the job's current folder holds a briefing
+    (a reactivate-and-prep launch has just moved its folder back), else to ``scored`` with
+    the path cleared. The task is already failed, so the reset passes
+    ``require_running=False`` and keeps only the "no newer prep run" half of the run token:
+    a newer claim is never overwritten. Best-effort: the caller re-raises the launch error
+    either way, and the watchdog's stranded-job pass backstops a reset that fails.
     """
+    from findajob.prep.briefing import find_briefing
+
     reason = "launch_failed"
     try:
-        if kind == "prep_phase_b":
+        keep_briefing = kind == "prep_phase_b"
+        if not keep_briefing:
+            row = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+            keep_briefing = bool(row and row[0] and find_briefing(row[0]) is not None)
+        if keep_briefing:
             reset_prep_to_briefing_ready(db, job_id, reason=reason, task_id=task_id, require_running=False)
         else:
             reset_prep_to_scored(db, job_id, reason=reason, task_id=task_id, require_running=False)

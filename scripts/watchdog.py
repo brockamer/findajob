@@ -343,8 +343,9 @@ def reap_stranded_prep(conn: sqlite3.Connection) -> int:
     and selects the jobs themselves.
 
     A job qualifies when it has been at ``prep_in_progress`` longer than the prep
-    timeout, measured from ``jobs.stage_updated`` in Python (an unparseable value
-    skips the row, never resets it). The reset is
+    timeout, measured from ``jobs.stage_updated`` in Python (a NULL one falls back to
+    ``updated_at``, then ``created_at``; an unparseable value skips the row, never
+    resets it). The reset is
     :func:`findajob.actions.reset_stranded_prep`: one conditional ``UPDATE``
     that needs the stage, the ``stage_updated`` read here and no running prep
     task. The job goes to ``briefing_ready`` when a briefing is on disk, else to
@@ -352,13 +353,20 @@ def reap_stranded_prep(conn: sqlite3.Connection) -> int:
     """
     timeout = KIND_TIMEOUT_MINUTES["prep"]
     cutoff = datetime.now(UTC) - timedelta(minutes=timeout)
+    conn.row_factory = sqlite3.Row
     rows = conn.execute(
-        f"SELECT id, stage_updated FROM jobs WHERE stage='prep_in_progress' AND NOT {running_prep_sql('jobs.id')}"
+        "SELECT id, stage_updated, updated_at, created_at FROM jobs "
+        f"WHERE stage='prep_in_progress' AND NOT {running_prep_sql('jobs.id')}"
     ).fetchall()
     count = 0
     for row in rows:
         try:
-            since = _parse_stage_updated(row["stage_updated"])
+            # A NULL stage_updated (a row inserted by hand) falls back to updated_at, then created_at.
+            # A value that is present but unreadable is never a reason to reset.
+            stamp = next(
+                (v for v in (row["stage_updated"], row["updated_at"], row["created_at"]) if v is not None), None
+            )
+            since = _parse_stage_updated(stamp)
             if since is None or since > cutoff:
                 continue
             target = reset_stranded_prep(conn, row["id"], seen_stage_updated=row["stage_updated"])

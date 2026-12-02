@@ -76,17 +76,18 @@ _DUPLICATE_ROW_SQL = (
 )
 
 
-def _handle_duplicate(
-    conn: sqlite3.Connection,
-    existing_id: str,
-    overwrite_fields: dict[str, str],
-) -> IngestResult:
-    """Fetch the existing row and route to the right resurface path."""
-    row = conn.execute(_DUPLICATE_ROW_SQL, (existing_id,)).fetchone()
+def _route_duplicate(
+    conn: sqlite3.Connection, row: sqlite3.Row, overwrite_fields: dict[str, str]
+) -> IngestResult | None:
+    """Route one read of the existing row to its resurface path; ``None`` when a stage write missed.
 
+    The rejected and waitlisted writes need the stage read here and no running prep task
+    (``expect_stage``). A miss writes nothing and returns ``None``; the result is built
+    from this read only.
+    """
     stage = row["stage"]
     common = {
-        "job_id": existing_id,
+        "job_id": row["id"],
         "fingerprint": row["fingerprint"],
         "company": row["company"],
         "title": row["title"],
@@ -103,23 +104,47 @@ def _handle_duplicate(
             **common,
         )
 
-    # The stage writes below need the stage read above and no running prep task. A row
-    # a prep claim (or another move) took since the read is no longer rejected or
-    # waitlisted: re-read it and refresh it in place, as for any active job.
     try:
         if stage == "rejected":
             un_reject_job(conn, row, overwrite_fields, expect_stage=stage)
-            return IngestResult(status="resurfaced", **common)
-
-        if stage == "waitlisted":
+        elif stage == "waitlisted":
             reactivate_from_ingest(conn, row, overwrite_fields, expect_stage=stage)
-            return IngestResult(status="resurfaced", **common)
+        else:
+            # scored / manual_review / prep_in_progress / materials_drafted
+            refresh_active_job(conn, row, overwrite_fields)
     except StageMoved:
-        row = conn.execute(_DUPLICATE_ROW_SQL, (existing_id,)).fetchone()
-
-    # scored / manual_review / prep_in_progress / materials_drafted
-    refresh_active_job(conn, row, overwrite_fields)
+        return None
     return IngestResult(status="resurfaced", **common)
+
+
+def _handle_duplicate(
+    conn: sqlite3.Connection,
+    existing_id: str,
+    overwrite_fields: dict[str, str],
+) -> IngestResult:
+    """Fetch the existing row and route to the right resurface path.
+
+    A stage write that misses (a prep claim or another move landed since the read) is
+    retried once from a fresh read, through the same stage branches, so a row that is now
+    applied, rejected or active is handled as such. A second miss writes nothing and
+    answers ``duplicate``.
+    """
+    row = conn.execute(_DUPLICATE_ROW_SQL, (existing_id,)).fetchone()
+    result = _route_duplicate(conn, row, overwrite_fields)
+    if result is not None:
+        return result
+    row = conn.execute(_DUPLICATE_ROW_SQL, (existing_id,)).fetchone()
+    result = _route_duplicate(conn, row, overwrite_fields)
+    if result is not None:
+        return result
+    return IngestResult(
+        status="duplicate",
+        job_id=existing_id,
+        fingerprint=row["fingerprint"],
+        company=row["company"],
+        title=row["title"],
+        existing_stage=row["stage"],
+    )
 
 
 def ingest_manual_job(

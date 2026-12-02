@@ -1178,14 +1178,15 @@ def _handle_phase_b_missing_folder(
     Continue to this same exit. The reset clears ``prep_folder_path`` and carries
     the run token (#1319) and the stage Phase B read at entry (``prep_in_progress``,
     or ``briefing_ready`` under ``--phase=all``): a row that moved on, or that a newer
-    run claimed, is left alone and nothing is sent. A reset that raises leaves
-    the row for the watchdog's stranded-job pass, and the notice still goes.
+    run claimed, is left alone and nothing is sent. A reset that raises is logged
+    (``prep_reset_failed``) and sends nothing: the row waits for the watchdog's
+    stranded-job pass.
     """
     try:
         did_reset = reset_prep_to_scored(conn, job_id, reason="missing_folder", task_id=task_id, from_stage=entry_stage)
     except Exception as e:  # noqa: BLE001 — recovery is best-effort; the watchdog backstops
         log_event("prep_reset_failed", job_id=job_id, reason="missing_folder", error=f"{type(e).__name__}: {e}")
-        did_reset = True  # the reset itself errored mid-failure — alert the operator
+        did_reset = False  # no "back with your new matches" text for a job that did not move
     if not did_reset:
         return
     ntfy_send(

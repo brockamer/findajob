@@ -194,7 +194,7 @@ def test_other_stages_are_left_alone(db):
     assert watchdog.reap_stranded_prep(db) == 0
 
 
-@pytest.mark.parametrize("stamp", ["not a date", "", "2026-13-45T99:00:00", None])
+@pytest.mark.parametrize("stamp", ["not a date", "", "2026-13-45T99:00:00"])
 def test_an_unparseable_stage_updated_is_skipped(db, stamp):
     job_id = _job(db, "prep_in_progress")
     db.execute("UPDATE jobs SET stage_updated=? WHERE id=?", (stamp, job_id))
@@ -204,6 +204,62 @@ def test_an_unparseable_stage_updated_is_skipped(db, stamp):
 
     assert _row(db, job_id)[0] == "prep_in_progress"
     assert _stage_audit(db, job_id) == []
+
+
+def test_a_null_stage_updated_falls_back_to_updated_at(db):
+    """A row inserted by hand has no stage_updated: its age comes from updated_at, then created_at."""
+    old_job = _job(db, "prep_in_progress", fp="old")
+    young_job = _job(db, "prep_in_progress", fp="young")
+    old_stamp = (datetime.now(UTC) - timedelta(minutes=OLD)).isoformat()
+    db.execute("UPDATE jobs SET stage_updated=NULL, updated_at=? WHERE id=?", (old_stamp, old_job))
+    db.execute("UPDATE jobs SET stage_updated=NULL WHERE id=?", (young_job,))  # updated_at is now
+    db.commit()
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    assert _row(db, old_job)[0] == "scored"
+    assert _row(db, young_job)[0] == "prep_in_progress"
+
+
+def test_a_null_stage_updated_and_updated_at_falls_back_to_created_at(db):
+    job_id = _job(db, "prep_in_progress")
+    old_stamp = (datetime.now(UTC) - timedelta(minutes=OLD)).strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("UPDATE jobs SET stage_updated=NULL, updated_at=NULL, created_at=? WHERE id=?", (old_stamp, job_id))
+    db.commit()
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    assert _row(db, job_id)[0] == "scored"
+    # The write compared the column it read (NULL), and stamped it.
+    assert db.execute("SELECT stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()[0] is not None
+
+
+def test_a_present_but_unreadable_stage_updated_does_not_fall_back(db):
+    job_id = _job(db, "prep_in_progress")
+    old_stamp = (datetime.now(UTC) - timedelta(minutes=OLD)).isoformat()
+    db.execute(
+        "UPDATE jobs SET stage_updated='garbage', updated_at=?, created_at=? WHERE id=?", (old_stamp,) * 2 + (job_id,)
+    )
+    db.commit()
+
+    assert watchdog.reap_stranded_prep(db) == 0
+
+
+def test_the_pass_does_not_depend_on_the_callers_row_factory(tmp_path):
+    conn = sqlite3.connect(tmp_path / "plain.db")
+    from findajob.db.migrate import apply_pending
+
+    apply_pending(conn)
+    assert conn.row_factory is None
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, stage_updated) "
+        "VALUES ('j', 'f', 'https://x.test', 'T', 'C', 'test', 'prep_in_progress', ?)",
+        ((datetime.now(UTC) - timedelta(minutes=OLD)).isoformat(),),
+    )
+    conn.commit()
+
+    assert watchdog.reap_stranded_prep(conn) == 1
+    conn.close()
 
 
 def test_sqlites_own_timestamp_format_is_read(db):
@@ -248,6 +304,94 @@ def test_a_task_started_between_the_read_and_the_write_is_not_overwritten(db, mo
     assert watchdog.reap_stranded_prep(db) == 0
 
     assert _row(db, job_id)[0] == "prep_in_progress"
+
+
+def test_the_helper_refuses_a_path_that_changed_since_it_was_read(db, tmp_path, monkeypatch):
+    """The UPDATE pins ``prep_folder_path``: a writer that changes it between the read and the write wins."""
+    import findajob.prep.briefing as briefing_mod
+
+    folder = tmp_path / "companies" / "Acme_1"
+    job_id = _job(db, "prep_in_progress", folder=folder, briefing=True)
+    seen = _age(db, job_id)
+    real = briefing_mod.find_briefing
+
+    def _path_changes_meanwhile(path):
+        found = real(path)
+        db.execute("UPDATE jobs SET prep_folder_path='elsewhere' WHERE id=?", (job_id,))
+        db.commit()
+        return found
+
+    monkeypatch.setattr(briefing_mod, "find_briefing", _path_changes_meanwhile)
+
+    assert actions.reset_stranded_prep(db, job_id, seen_stage_updated=seen) is None
+
+    assert _row(db, job_id) == ("prep_in_progress", "elsewhere")
+
+
+@pytest.mark.parametrize("stage_dir", ["_waitlisted", "_rejected"])
+def test_a_briefing_under_a_stage_directory_is_moved_back_to_companies(db, tmp_path, stage_dir):
+    stranded = tmp_path / "companies" / stage_dir / "Acme_1"
+    job_id = _job(db, "prep_in_progress", folder=stranded, briefing=True)
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    dest = tmp_path / "companies" / "Acme_1"
+    assert _row(db, job_id) == ("briefing_ready", str(dest))
+    assert (dest / BRIEFING_NAME).is_file()
+    assert not stranded.exists()
+    assert _stage_audit(db, job_id) == [("prep_in_progress", "briefing_ready")]
+    assert len(_events("prep_stranded_folder_moved")) == 1
+
+
+def test_a_stage_directory_briefing_whose_destination_exists_returns_to_scored(db, tmp_path):
+    stranded = tmp_path / "companies" / "_waitlisted" / "Acme_1"
+    job_id = _job(db, "prep_in_progress", folder=stranded, briefing=True)
+    (tmp_path / "companies" / "Acme_1").mkdir()
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    assert _row(db, job_id) == ("scored", None)
+    assert (stranded / BRIEFING_NAME).is_file()  # nothing moved, nothing deleted
+    assert len(_events("prep_stranded_folder_kept")) == 1
+
+
+def test_a_move_that_raises_after_the_commit_is_logged_and_left(db, tmp_path, monkeypatch):
+    stranded = tmp_path / "companies" / "_waitlisted" / "Acme_1"
+    job_id = _job(db, "prep_in_progress", folder=stranded, briefing=True)
+    _age(db, job_id)
+
+    def _boom(_src, _dst, *a, **k):
+        raise OSError("cross-device link")
+
+    monkeypatch.setattr(actions.shutil, "move", _boom)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    assert _row(db, job_id) == ("briefing_ready", str(tmp_path / "companies" / "Acme_1"))
+    assert (stranded / BRIEFING_NAME).is_file()
+    assert [e["error"] for e in _events("prep_stranded_move_failed")] == ["OSError: cross-device link"]
+
+
+def test_a_reactivate_and_prep_whose_move_raised_with_a_briefing_is_brought_back(db, tmp_path, monkeypatch):
+    waitlisted = tmp_path / "companies" / "_waitlisted" / "Acme_1"
+    job_id = _job(db, "waitlisted", folder=waitlisted, briefing=True)
+    real_move = actions.shutil.move
+
+    def _boom(_src, _dst, *a, **k):
+        raise OSError("device busy")
+
+    monkeypatch.setattr(actions.shutil, "move", _boom)
+    with pytest.raises(OSError):
+        actions.request_reactivate_and_prep(db, "fp")
+    monkeypatch.setattr(actions.shutil, "move", real_move)
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    assert _row(db, job_id) == ("briefing_ready", str(tmp_path / "companies" / "Acme_1"))
+    assert (tmp_path / "companies" / "Acme_1" / BRIEFING_NAME).is_file()
 
 
 def test_the_helper_refuses_a_stale_stage_updated(db):
@@ -408,6 +552,20 @@ def test_a_failed_phase_b_launch_returns_the_job_to_briefing_ready_with_its_fold
     assert _row(db, job_id) == ("briefing_ready", str(folder))
     task = db.execute("SELECT kind, status FROM background_tasks WHERE job_id=?", (job_id,)).fetchone()
     assert (task["kind"], task["status"]) == ("prep_phase_b", "failed")
+
+
+def test_a_failed_reactivate_and_prep_launch_keeps_the_briefing_it_moved_back(db, tmp_path, monkeypatch):
+    waitlisted = tmp_path / "companies" / "_waitlisted" / "Acme_1"
+    job_id = _job(db, "waitlisted", folder=waitlisted, briefing=True)
+    _popen_raises(monkeypatch)
+
+    with pytest.raises(OSError, match="exec format error"):
+        actions.request_reactivate_and_prep(db, "fp")
+
+    dest = tmp_path / "companies" / "Acme_1"
+    assert _row(db, job_id) == ("briefing_ready", str(dest))
+    assert (dest / BRIEFING_NAME).is_file()
+    assert _stage_audit(db, job_id)[-1] == ("prep_in_progress", "briefing_ready")
 
 
 def test_a_failed_launch_never_overwrites_a_newer_claim(db, monkeypatch):
