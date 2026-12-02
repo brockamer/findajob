@@ -21,6 +21,8 @@ import pytest
 
 from findajob.openrouter_credits import (
     CreditInfo,
+    CreditLookup,
+    credit_lookup,
     credit_remaining,
     reset_cache_for_tests,
 )
@@ -311,3 +313,107 @@ def test_authorization_header_sent_as_bearer(monkeypatch):
     assert captured["url"] == "https://openrouter.ai/api/v1/auth/key"
     # urllib normalizes header keys via .capitalize()
     assert captured["headers"].get("Authorization") == "Bearer sk-or-v1-test-xyz"
+
+
+# --- credit_lookup (#1405): a key with no limit is not a failure ---------------
+
+
+def _lookup_with_body(monkeypatch, body: bytes) -> CreditLookup:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    with patch("findajob.openrouter_credits.urllib.request.urlopen", return_value=_FakeResp(body)):
+        return credit_lookup()
+
+
+def test_lookup_null_limit_remaining_is_no_limit(monkeypatch):
+    result = _lookup_with_body(monkeypatch, _load_fixture("openrouter_auth_key_unlimited.json"))
+    assert result == CreditLookup(status="no_limit", info=None)
+
+
+def test_lookup_number_is_ok_with_info(monkeypatch):
+    result = _lookup_with_body(monkeypatch, _load_fixture("openrouter_auth_key_healthy.json"))
+    assert result.status == "ok"
+    assert isinstance(result.info, CreditInfo)
+    assert result.info.state == "normal"
+    assert result.info.remaining_usd == pytest.approx(12.154125374)
+
+
+def test_lookup_amber_number_keeps_its_state(monkeypatch):
+    body = json.dumps({"data": {"limit_remaining": 3.42}}).encode("utf-8")
+    result = _lookup_with_body(monkeypatch, body)
+    assert result.status == "ok"
+    assert result.info is not None and result.info.state == "amber"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<html>504 Gateway Timeout</html>",  # not JSON
+        json.dumps({"unexpected": "shape"}).encode("utf-8"),  # no data envelope
+        json.dumps({"data": {"label": "x"}}).encode("utf-8"),  # no limit_remaining key at all
+        json.dumps({"data": {"limit_remaining": "plenty"}}).encode("utf-8"),  # not a number
+        json.dumps([1, 2]).encode("utf-8"),  # not an object
+    ],
+)
+def test_lookup_bad_body_is_unknown(monkeypatch, body):
+    result = _lookup_with_body(monkeypatch, body)
+    assert result == CreditLookup(status="unknown", info=None)
+
+
+def test_lookup_no_key_is_unknown_without_http(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    with patch("findajob.openrouter_credits.urllib.request.urlopen") as urlopen:
+        result = credit_lookup()
+    assert result == CreditLookup(status="unknown", info=None)
+    urlopen.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        HTTPError(url="u", code=401, msg="Unauthorized", hdrs=None, fp=io.BytesIO(b"")),  # type: ignore[arg-type]
+        HTTPError(url="u", code=503, msg="Unavailable", hdrs=None, fp=io.BytesIO(b"")),  # type: ignore[arg-type]
+        URLError("no route"),
+        TimeoutError(),
+    ],
+)
+def test_lookup_http_failure_is_unknown(monkeypatch, error):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    with patch("findajob.openrouter_credits.urllib.request.urlopen", side_effect=error):
+        assert credit_lookup() == CreditLookup(status="unknown", info=None)
+
+
+def test_credit_remaining_is_none_for_no_limit_and_unknown(monkeypatch):
+    assert _lookup_with_body(monkeypatch, _load_fixture("openrouter_auth_key_unlimited.json")).status == "no_limit"
+    assert credit_remaining() is None  # served from the same cache entry
+    reset_cache_for_tests()
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert credit_remaining() is None
+
+
+def test_one_http_call_serves_lookup_and_remaining(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    body = _load_fixture("openrouter_auth_key_healthy.json")
+    calls = {"n": 0}
+
+    def _counter(req, timeout=None):
+        calls["n"] += 1
+        return _FakeResp(body)
+
+    with patch("findajob.openrouter_credits.urllib.request.urlopen", side_effect=_counter):
+        lookup = credit_lookup()
+        info = credit_remaining()
+        again = credit_lookup()
+
+    assert calls["n"] == 1
+    assert lookup.status == "ok" and info == lookup.info and again == lookup
+
+
+def test_lookup_never_puts_the_key_in_the_log(monkeypatch):
+    """The key is sent as a header only; a failure leaves it out of every logged event."""
+    secret = "sk-or-v1-SECRETVALUE"
+    monkeypatch.setenv("OPENROUTER_API_KEY", secret)
+    logged: list[str] = []
+    monkeypatch.setattr("findajob.openrouter_credits.log_event", lambda *a, **k: logged.append(repr((a, k))))
+    with patch("findajob.openrouter_credits.urllib.request.urlopen", side_effect=URLError("down")):
+        assert credit_lookup().status == "unknown"
+    assert secret not in " ".join(logged)
