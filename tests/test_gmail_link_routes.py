@@ -248,7 +248,7 @@ def test_security_headers_and_single_strict_csp(env: Env) -> None:
         csps = r.headers.get_list("content-security-policy")
         assert csps == [STRICT_CSP]
         assert csps[0] != CONTENT_SECURITY_POLICY
-        assert r.headers["referrer-policy"] == "no-referrer"
+        assert r.headers["referrer-policy"] == "same-origin"
         assert r.headers["cache-control"] == "no-store"
         assert r.headers["x-robots-tag"] == "noindex, nofollow"
         assert r.headers["x-frame-options"] == "DENY"
@@ -589,3 +589,21 @@ def test_same_origin_post_passes_cross_site_check(env: Env) -> None:
     r = _post(env.client(), token, headers={"Sec-Fetch-Site": "same-origin"})
     assert r.status_code == 200
     assert "Gmail is connected" in r.text
+
+
+def test_post_with_real_origin_and_no_fetch_metadata_passes(env: Env) -> None:
+    # A browser without Sec-Fetch-Site (Safari before 16.4) falls to the Origin check. The
+    # page's referrer policy must leave the real Origin on its own form post, not "null".
+    token = env.new_token()
+    r = _post(env.client(), token, headers={"Origin": "https://testserver"})
+    assert r.status_code == 200
+    assert "Gmail is connected" in r.text
+    assert env.row(token)["used_at"] is not None
+
+
+def test_post_with_null_origin_and_no_fetch_metadata_is_refused(env: Env) -> None:
+    token = env.new_token()
+    before = env.row(token)
+    r = _post(env.client(), token, headers={"Origin": "null"})
+    assert r.status_code == 403
+    assert env.row(token) == before

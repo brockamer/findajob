@@ -37,10 +37,13 @@ from findajob.web.routes.materials import get_db
 
 router = APIRouter()
 
-# Every response carries these. The CSP is the page's own and is deliberately stricter than
+# Every response carries these. ``same-origin`` (not ``no-referrer``): under ``no-referrer``
+# a browser sends ``Origin: null`` on the page's own form post, and one without
+# ``Sec-Fetch-Site`` then fails the cross-site check. No Referer ever leaves this origin.
+# The CSP is the page's own and is deliberately stricter than
 # the app-wide one: no script of any kind, forms post only to this origin.
 SECURITY_HEADERS = {
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",
     "Cache-Control": "no-store",
     "X-Robots-Tag": "noindex, nofollow",
     "X-Frame-Options": "DENY",
