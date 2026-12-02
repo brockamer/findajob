@@ -4,7 +4,7 @@
 
 **A job-search assistant you run yourself. Each night it reads new job listings and scores them against your background, shows you the few worth your time, and drafts the application for the ones you choose.**
 
-> **Under active development.** Expect frequent changes, including to behaviour and documentation. Pin your install to a release tag, read the release notes in [`CHANGELOG.md`](CHANGELOG.md) before upgrading, and see [`docs/status.md`](docs/status.md) for where things stand. Issues are welcome, and pull requests are welcome for documentation and refactors; see [CONTRIBUTING.md](CONTRIBUTING.md). Pre-1.0 means active development.
+> **Under active development.** Expect frequent changes, including to behaviour and documentation. Pin your install to a release tag, read the release notes in [`CHANGELOG.md`](CHANGELOG.md) before upgrading, and see [`docs/status.md`](docs/status.md) for where things stand. Issues are welcome, and pull requests are welcome for documentation and refactors; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 A job search means hundreds of listings, most of them irrelevant; the same cover letter rewritten at midnight; and rejections that tell you nothing. findajob takes on the sorting, the tailoring and the tracking so your attention goes to the few applications worth sending.
 
@@ -28,13 +28,13 @@ A job search means hundreds of listings, most of them irrelevant; the same cover
 - **Drafts the application for you to finish.** Flag a job and findajob researches the company and writes a briefing with a fit analysis. Read it, then continue: findajob writes a tailored resume from your master resume, a cover letter in your voice, a recruiter-style critique of both, and outreach messages to people you know at the company (when you have uploaded your LinkedIn connections). When you mark a job Interviewing it also writes interview prep.
 - **Tracks what happens next.** The board follows each job from a match through applied, interview and offer, or a pass. With Gmail connected, findajob also spots rejection emails and suggests them for you to confirm; it never changes a job on its own.
 - **Records why you turn jobs down, and uses it only where you can see it.** Each time you reject a job you give a reason. Once a week findajob can propose a rule that hides job titles you keep rejecting, and a rule applies only when you approve it. A trial that also counts your interviews and offers runs in watch-only mode: it records what it would change and changes no score. A page on the board asks whether higher scores have led to interviews for you, and [dated results](docs/evals.md) test the learning on made-up jobs. How each step works is on one page: [find, prep, learn](docs/architecture/find-prep-learn.md).
-- **Is not tied to one field.** What it looks for comes from your profile, which the onboarding interview writes from your own answers. The LinkedIn search asks for mid-senior and director level, full-time roles by default, and the Indeed and Bing searches use the US. Change the country, seniority levels and job types in `config/search_settings.yaml`, and the places to search in your target locations ([configuration reference](docs/operations/config-reference.md#configsearch_settingsyaml)).
+- **Is not tied to one field.** What it looks for comes from your profile, which the onboarding interview writes from your own answers. The LinkedIn search asks for mid-senior and director level, full-time roles by default, and the Indeed and Bing searches use the US. Change the country, seniority levels and job types on the Config page in the app (`/config/`, file `search_settings.yaml`), and the places to search in your target locations ([configuration reference](docs/operations/config-reference.md#configsearch_settingsyaml)).
 
 ---
 
 ## What you will need
 
-- **An OpenRouter account** (required). It pays for the AI calls. On the first onboarding page, **Connect OpenRouter** signs you in or creates an account and saves the key for you, so you copy nothing. A new account has no credit: add credit on OpenRouter, or try free mode. [Key walkthrough](docs/getting-started/api-keys.md).
+- **An OpenRouter account** (required). It pays for the AI calls. On the first onboarding page, **Connect OpenRouter** signs you in or creates an account and saves the key for you, so you do not copy a key by hand (on a plain `http://` address you paste a short code that OpenRouter shows you instead). A new account has no credit: add credit on OpenRouter, or try free mode. [Key walkthrough](docs/getting-started/api-keys.md).
 - **A RapidAPI account** (optional). It adds LinkedIn, and optionally Indeed and Bing, searches. Without it findajob still reads company career pages and your Gmail job alerts.
 - **A Gmail account** (optional). It lets findajob read your job-alert emails and notice rejection emails. [Gmail setup](docs/getting-started/gmail.md).
 - **Your LinkedIn connections export** (optional). It lets findajob name people you know at a company in the outreach drafts.
@@ -47,7 +47,7 @@ Once the app is running, a first-time interview inside it, about 60 to 90 minute
 
 ## What it costs
 
-OpenRouter bills you directly for the AI calls and nothing is added on top. Most of the spend is on the applications you choose to prepare, and you can set a monthly spending limit in the app at `/settings/spend-ceiling/`. The estimates by how much you use it, and what free mode changes, are in [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
+OpenRouter bills you directly for the AI calls, and findajob adds nothing on top. A Gemini key for podcast audio, if you set one, is billed separately by Google. Most of the spend is on the applications you choose to prepare, and you can set a monthly spending limit in the app at `/settings/spend-ceiling/`. The estimates by how much you use it, and what free mode changes, are in [`docs/getting-started/cost.md`](docs/getting-started/cost.md).
 
 **Free mode** is off by default. It runs job scoring, the briefing, the fit analysis, the tailored resume, its change review, the recruiter critique, the onboarding interview and the clean-up of your writing samples on OpenRouter's free models. They stop after a daily limit, and when that happens the work pauses and nothing fails. Free models "may keep or learn from what you send them", and findajob says so before it turns the mode on. Company research, outreach drafts, the cover letter and interview prep still need credit, so preparing a full application is not free. Switch it on or off at `/settings/models/`.
 
@@ -99,7 +99,7 @@ findajob is a worked example of how a multi-stage LLM pipeline holds together in
 
 The repository contains no personal data. Everything about a person lives in that instance's `state/` directory: the database, the profile and resume, the generated materials, the saved keys and the logs. Whoever runs the instance can read all of it, so if someone else runs yours, or you run one for someone else, read [Data handling for operator-run instances](docs/operations/data-handling.md).
 
-An instance calls only the services you configure: OpenRouter and the model vendors it routes to for the AI work, RapidAPI for job search, public job boards and company career pages for listings, Gmail over IMAP if you connect it, ntfy.sh for push notifications if you set a topic, and Google Gemini for podcast audio if you set a key. Every AI request asks OpenRouter to route it only to providers that do not collect user data, except requests to free models. The web app also checks GitHub once a day for a newer release; that request sends no instance data.
+An instance calls only the services you configure: OpenRouter and the model vendors it routes to for the AI work, RapidAPI for job search, public job boards and company career pages for listings, Gmail over IMAP if you connect it, ntfy.sh for push notifications if you set a topic, and Google Gemini for podcast audio if you set a key. Every request to OpenRouter asks it to route it only to providers that do not collect user data, except requests to free models. The web app also checks GitHub once a day for a newer release; that request sends no instance data.
 
 - **[Issues](https://github.com/brockamer/findajob/issues)**: file a bug or request a feature
 - **Security**: please do not file public issues for security bugs; see [`SECURITY.md`](SECURITY.md)

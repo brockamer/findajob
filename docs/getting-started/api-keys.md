@@ -151,9 +151,10 @@ You can leave the field blank during onboarding and add it later at
 3. On the same page, find your **X-RapidAPI-Key** in the right-hand code
    sample panel. Copy that value.
 4. Paste it into findajob's onboarding page in the **RapidAPI key** field.
-   The onboarding picker runs a live test before saving the key: up to one
-   request for each query in `config/jsearch_queries.txt` (it stops early if
-   RapidAPI rate-limits it).
+   Step 1 checks the key with one request before saving it. If you skip it
+   there, the feed setup page after the interview asks for it and tests it
+   with up to one request for each query in `config/jsearch_queries.txt` (it
+   stops early if RapidAPI rate-limits it).
 
 One RapidAPI account and one key covers every job-search feed findajob
 supports — you don't need separate keys per feed.
