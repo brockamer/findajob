@@ -219,3 +219,6 @@ def test_cta_link_is_not_boosted(tmp_path: Path) -> None:
     client = TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
     html = client.get("/notifications/").text
     assert re.search(r'<a href="/board/rejections-review/"[^>]*hx-boost="false"', html)
+    # No link to that page is left boosted.
+    links = re.findall(r'<a href="/board/rejections-review/"[^>]*>', html)
+    assert links and all('hx-boost="false"' in link for link in links)

@@ -2,7 +2,16 @@
 // Without this, htmx silently no-ops on non-2xx responses, which manifests
 // as buttons/dropdowns that appear to do nothing — see #361 (mobile Chrome
 // stall on Applied → Not Selected). The toast lives in base.html.
+
+// A request sent from inside an open modal <dialog> (a sheet) fails behind the modal and its
+// backdrop, where the toast cannot be seen. Close that dialog first so the toast shows.
+function closeDialogOf(evt) {
+  var el = evt.target;
+  var dialog = el && el.closest ? el.closest('dialog[open]') : null;
+  if (dialog && typeof dialog.close === 'function') dialog.close();
+}
 document.body.addEventListener('htmx:responseError', function (evt) {
+  closeDialogOf(evt);
   var status = evt.detail.xhr.status;
   var path = evt.detail.requestConfig && evt.detail.requestConfig.path;
   var toast = document.getElementById('htmx-error-toast');
@@ -30,6 +39,7 @@ document.body.addEventListener('htmx:responseError', function (evt) {
 });
 
 document.body.addEventListener('htmx:sendError', function (evt) {
+  closeDialogOf(evt);
   var path = evt.detail.requestConfig && evt.detail.requestConfig.path;
   var toast = document.getElementById('htmx-error-toast');
   if (toast) {

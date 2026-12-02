@@ -9,9 +9,12 @@ fixture other route tests use, so the production schema is exercised.
 from __future__ import annotations
 
 import re
+import shutil
 import sqlite3
+import subprocess
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from findajob.db.migrate import apply_pending
@@ -118,7 +121,12 @@ def test_index_empty_state(tmp_path):
     _, client = _make_client(tmp_path)
     resp = client.get("/board/rejections-review/")
     assert resp.status_code == 200
-    assert "No emails waiting. findajob checks your inbox every 30 minutes." in visible_text(resp.text)
+    text = visible_text(resp.text)
+    assert "No emails waiting. findajob checks your inbox every 30 minutes." in text
+    # The old empty line and the count line are gone with it.
+    assert "No pending suggestions" not in resp.text
+    assert "waiting." not in text.replace("No emails waiting.", "")
+    assert "Yes, it's a rejection" not in text
 
 
 # ── reattribute dropdown ─────────────────────────────────────────────────────
@@ -396,6 +404,10 @@ def test_card_says_which_job_or_that_it_cannot_tell(tmp_path):
     assert "From Acme Corp, about Senior Engineer." in text
     assert "findajob couldn't tell which job this is about." in text
     assert "“Update on your application at Acme Corp”" in text
+    # One card names a job, the other says it cannot tell; neither leaks a missing value.
+    assert text.count("From Acme Corp") == 1
+    assert text.count("findajob couldn't tell which job this is about.") == 1
+    assert "None" not in text and "From None" not in text
 
 
 def test_htmx_ids_targets_and_posts_are_unchanged(tmp_path):
@@ -437,6 +449,8 @@ def test_page_hides_sender_confidence_reason_code_and_stage(tmp_path):
     text = visible_text(html)
     assert "greenhouse" not in html and "no-reply@" not in html
     assert not re.search(r"\b(high|low|medium)\b", text, re.IGNORECASE)
+    # Not in an attribute, a comment or a script either: the whole HTML.
+    assert not re.search(r"\b(high|low|medium)\b", html, re.IGNORECASE)
     assert "not_selected" not in html and "Company passed" not in html
     assert "(applied)" not in html and "(interview)" not in html
     assert "received" not in text.lower()
@@ -470,6 +484,9 @@ def test_old_widget_link_is_not_boosted(tmp_path):
     _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, match_status="unmatched")
     html = client.get("/board/rejections-review/widget").text
     assert re.search(r'<a href="/board/rejections-review/"[^>]*hx-boost="false"', html)
+    # No link to the page is left boosted: every one of them carries the opt-out.
+    links = re.findall(r'<a href="/board/rejections-review/"[^>]*>', html)
+    assert links and all('hx-boost="false"' in link for link in links)
 
 
 def test_409_still_answers_for_the_toast(tmp_path):
@@ -480,8 +497,125 @@ def test_409_still_answers_for_the_toast(tmp_path):
     resp = client.post("/board/rejections-review/1/confirm", headers={"HX-Request": "true"})
     assert resp.status_code == 409
     assert "only applied/interview/offer" in resp.json()["detail"]
+    # The refusal changed nothing: the suggestion is still pending and the job did not move.
+    assert conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()[0] == "pending"
+    assert conn.execute("SELECT stage FROM jobs WHERE id='job-1'").fetchone()[0] == "scored"
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE job_id='job-1'").fetchone()[0] == 0
+    assert "<html" not in resp.text.lower()  # a JSON error, not a page swapped into the card
 
 
 def test_old_template_stays_in_the_tree():
     assert (_TEMPLATES / "rejections_review.html").is_file()
     assert (_TEMPLATES / "learned" / "emails.html").is_file()
+
+
+# ── a matched job that is gone reads as unmatched (#1405 Task 8 review) ─────────
+
+
+def test_missing_matched_job_reads_as_unmatched(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    conn.execute("DELETE FROM jobs WHERE id = 'job-1'")
+    conn.commit()
+    resp = client.get("/board/rejections-review/")
+    assert resp.status_code == 200
+    html = resp.text
+    text = visible_text(html)
+    assert "findajob couldn't tell which job this is about." in text
+    assert "From None" not in text and "None" not in text
+    assert 'hx-post="/board/rejections-review/1/confirm"' not in html
+    assert "Yes, it's a rejection" not in text
+    # The other answers are still there.
+    assert 'hx-post="/board/rejections-review/1/dismiss"' in html
+    assert "Different job…" in text
+
+
+def test_present_matched_job_still_offers_yes(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    html = client.get("/board/rejections-review/").text
+    assert 'hx-post="/board/rejections-review/1/confirm"' in html
+    assert "couldn't tell" not in visible_text(html)
+
+
+# ── the page's words are an explicit namespace (#1405 Task 8 review) ────────────
+
+
+def test_template_words_are_an_explicit_namespace_not_the_module():
+    import types
+
+    from findajob.web.routes import rejections_review as mod
+
+    assert isinstance(mod.WORDS, types.SimpleNamespace)
+    assert not isinstance(mod.WORDS, types.ModuleType)
+    assert mod.WORDS.HEADING == "Is this a rejection?"
+    # Only page strings: no router, no helpers, no db code.
+    assert not hasattr(mod.WORDS, "router") and not hasattr(mod.WORDS, "sqlite3")
+    assert all(isinstance(v, str) for v in vars(mod.WORDS).values())
+
+
+# ── an error from inside the sheet must be visible (#1405 Task 8 review) ────────
+
+_STATIC = Path(__file__).resolve().parent.parent / "src" / "findajob" / "web" / "static"
+
+
+def test_error_script_is_loaded_and_closes_the_open_sheet(tmp_path):
+    """The sheet is a modal <dialog>; the toast sits behind it, so the script closes the dialog first."""
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    html = client.get("/board/rejections-review/").text
+    assert '<dialog class="sheet" id="reattribute-1"' in html
+    assert 'src="/static/htmx_errors.js"' in html and 'id="htmx-error-toast"' in html
+    script = client.get("/static/htmx_errors.js").text
+    assert "dialog[open]" in script and ".close()" in script
+    # Both failure kinds close it, before the toast is written.
+    for event in ("htmx:responseError", "htmx:sendError"):
+        body = script.split(f"addEventListener('{event}'", 1)[1]
+        assert body.index("closeDialogOf(evt)") < body.index("toast.textContent")
+    # No new dependency: the script loads nothing.
+    assert "import " not in script and "http" not in script
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_error_script_closes_only_an_open_dialog_in_node(tmp_path):
+    """Run the shipped script against a minimal fake DOM: the failing form's open dialog closes."""
+    driver = tmp_path / "driver.js"
+    driver.write_text(
+        """
+const fs = require('fs');
+const handlers = {};
+const toast = { textContent: '', classList: { remove() {}, add() {} } };
+function el(open) {
+  const dialog = open === null ? null : { closed: false, close() { this.closed = true; } };
+  return { dialog, closest(sel) { return sel === 'dialog[open]' ? dialog : null; } };
+}
+global.document = {
+  body: { addEventListener(name, fn) { handlers[name] = fn; } },
+  getElementById(id) { return id === 'htmx-error-toast' ? toast : null; },
+};
+global.setTimeout = function () {};
+console.error = function () {};
+eval(fs.readFileSync(process.argv[2], 'utf8'));
+const xhr = { status: 409, responseText: '{}', getResponseHeader() { return null; } };
+const inside = el(true), outside = el(null);
+handlers['htmx:responseError']({ target: inside, detail: { xhr, requestConfig: { path: '/x' } } });
+handlers['htmx:responseError']({ target: outside, detail: { xhr, requestConfig: { path: '/x' } } });
+const inside2 = el(true);
+handlers['htmx:sendError']({ target: inside2, detail: { requestConfig: { path: '/y' } } });
+console.log(JSON.stringify({
+  inside: inside.dialog.closed, inside2: inside2.dialog.closed, outsideDialog: outside.dialog,
+  toast: toast.textContent,
+}));
+"""
+    )
+    out = subprocess.run(
+        ["node", str(driver), str(_STATIC / "htmx_errors.js")], capture_output=True, text=True, timeout=30, check=True
+    )
+    import json
+
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert got["inside"] is True and got["inside2"] is True
+    assert got["outsideDialog"] is None  # a request from outside any dialog closes nothing
+    assert got["toast"].startswith("Network error")

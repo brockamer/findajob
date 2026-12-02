@@ -34,8 +34,8 @@ non-HTMX POSTs redirect back to the index.
 from __future__ import annotations
 
 import sqlite3
-import sys
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -69,9 +69,26 @@ RECORD = "Record rejection"
 NO_JOBS = "No jobs are waiting on a reply, so there is nothing to choose."
 
 
-def _words() -> object:
-    """This module, as the ``t`` the template reads its words from."""
-    return sys.modules[__name__]
+# The page's words, and only those, as the ``t`` the template reads.
+WORDS = SimpleNamespace(
+    TITLE=TITLE,
+    HEADING=HEADING,
+    SUBLINE=SUBLINE,
+    WAITING=WAITING,
+    EMPTY=EMPTY,
+    FROM_ABOUT=FROM_ABOUT,
+    CANNOT_TELL=CANNOT_TELL,
+    SHOW_EMAIL=SHOW_EMAIL,
+    YES=YES,
+    NO=NO,
+    DIFFERENT_JOB=DIFFERENT_JOB,
+    DIFFERENT_TITLE=DIFFERENT_TITLE,
+    JOB_LABEL=JOB_LABEL,
+    JOB_OPTION=JOB_OPTION,
+    CHOOSE=CHOOSE,
+    RECORD=RECORD,
+    NO_JOBS=NO_JOBS,
+)
 
 
 def _now_iso() -> str:
@@ -142,7 +159,7 @@ def index(
                s.body_excerpt, s.extracted_company, s.extracted_role,
                s.matched_job_id, s.match_status, s.confidence,
                s.suggested_reason,
-               j.title AS matched_title, j.company AS matched_company,
+               j.id AS joined_job_id, j.title AS matched_title, j.company AS matched_company,
                j.stage AS matched_stage
         FROM rejection_suggestions s
         LEFT JOIN jobs j ON j.id = s.matched_job_id
@@ -162,7 +179,8 @@ def index(
             "body_excerpt": r["body_excerpt"],
             "extracted_company": r["extracted_company"],
             "extracted_role": r["extracted_role"],
-            "matched_job_id": r["matched_job_id"],
+            # A matched id whose job row is gone reads as unmatched: no "Yes", no "From None".
+            "matched_job_id": r["joined_job_id"],
             "match_status": r["match_status"],
             "confidence": r["confidence"],
             "suggested_reason": r["suggested_reason"],
@@ -180,7 +198,7 @@ def index(
         request=request,
         name="learned/emails.html",
         context={
-            "t": _words(),
+            "t": WORDS,
             "items": items,
             "pending_count": len(items),
             "reattribute_targets": reattribute_targets,
