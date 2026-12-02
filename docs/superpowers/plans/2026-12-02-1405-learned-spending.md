@@ -71,6 +71,9 @@ The mockup's names, counts and reason examples are fictional and are not copied.
 - **Open questions 1–14:** every recommendation approved as written.
 - **Drift:** fix the `AGENTS.md` notify-stats claim in this PR (Task 11). The rejection-review confirm bypass goes on #1406's list. `per_job_cost` has no caller that avoids one query per job, so Task 1 **deletes it** as dead code with its two tests (foreman follow-up ruling, option A; this replaces "gets its caller").
 - **Credit (string 54a):** `_fetch` already tells a no-limit key apart from a failure: the body is valid and `limit_remaining` is null. Task 2 adds `credit_lookup() -> CreditLookup(status: "ok" | "no_limit" | "unknown", info)`, which shares the existing cache. `credit_remaining()` keeps its contract (`None` for both no-limit and unknown) by wrapping it.
+- **String 39, singular (foreman, 2026-12-02):** the confirm heading reads "This would also hide 1 good or strong match" for one job (string 39a) and "…{d} good or strong matches" for 2 or more.
+- **String 13 (foreman, 2026-12-02):** it is the empty state of "Jobs you passed on" on the rules page.
+- **String 5 (foreman, 2026-12-02):** it also appears under the verdict on the match-details page ("Based on {n} applications with an answer."), on purpose.
 - **Task 4 budget link:** D7 wins. The budget button shows only with no budget ("Set a budget") or with a nearly-used / used-up notice ("Change budget").
 
 ## Global constraints (every task)
@@ -220,7 +223,7 @@ For each page: a new template under `templates/learned/` extends `ui/base.html`,
 - The budget setup reminder ("Set a monthly budget") and these cards are exclusive: no ceiling versus a set ceiling.
 
 ### D9. Cost of a request
-- **Learned:** score check (two queries), feedback clusters (one), applied rules (one), emails (two counts), all inside the snapshot.
+- **Learned:** score check (three queries; the route computes it once and passes it to `match_summary(check=…)`), feedback clusters (one), applied rules (one), emails (two counts), all inside the snapshot.
 - **Spending:** five or six statements.
 - **Guard:** both pages use the #1404 statement-count guard. The count is the same for 5 and 60 seeded jobs, rules, costs and emails.
 
@@ -277,6 +280,7 @@ The `{…}` placeholders are filled at render time. "{day}" is a word date ("Mar
 | 37 | Advanced | "Advanced"; label "The rule's pattern. Edit with care." | NEW / #1401 "Advanced" |
 | 38 | suggestion buttons | "Hide them", "Skip" | #1404 concept |
 | 39 | confirm fragment | "This would also hide {d} good or strong matches"; "You haven't acted on them yet:"; "They will leave your list. Hide them only if that's what you want."; buttons "Hide them anyway", "Cancel" | NEW |
+| 39a | confirm fragment, one job | "This would also hide 1 good or strong match" (string 39's heading when {d} is 1) | NEW (foreman 2026-12-02) |
 | 40 | pattern error | "findajob couldn't use that pattern. Check it under Advanced, or skip this rule." | NEW |
 | 41 | suggested empty / in use empty | "No suggestions right now. findajob looks for new ones once a week." / "No rules hide jobs yet." | NEW |
 | 42 | passed panel | "Grouped by reason. Nothing here hides a job on its own."; row "{reason}: {n} jobs, such as “{t1}”, “{t2}”" | NEW (replaces "Nothing here changes a score on its own.") |

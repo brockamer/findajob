@@ -20,7 +20,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
-from findajob.calibration import Verdict, score_check
+from findajob.calibration import ScoreCheck, Verdict, score_check
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
 from findajob.web.discoveries import load_discoveries_summary
@@ -74,8 +74,9 @@ class MatchSummary:
     jobs: int
 
 
-def match_summary(db: sqlite3.Connection) -> MatchSummary:
-    relevance = score_check(db).relevance
+def match_summary(db: sqlite3.Connection, *, check: ScoreCheck | None = None) -> MatchSummary:
+    """The verdict sentence and its basis. A caller that already holds the score check passes it as ``check``."""
+    relevance = (check if check is not None else score_check(db)).relevance
     n = relevance.jobs
     basis = f"Based on {n} {_plural(n, 'application', 'applications')} with an answer." if n else ""
     return MatchSummary(relevance.verdict, VERDICT_SENTENCES[relevance.verdict], basis, n)

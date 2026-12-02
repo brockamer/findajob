@@ -1,13 +1,18 @@
 {#
   One suggested rule (#1405, Task 7). Context: it (the route's _item: id, pattern, words, basis, preview), t (the
-  route's words), error (optional: the one fixed sentence for a pattern findajob could not use).
+  route's words), error (optional: the one fixed sentence for a pattern findajob could not use), pattern_shown
+  (optional: the pattern the operator submitted, so a failed apply keeps their edit; autoescaped, never |safe).
   The ids, targets and hx-post urls are the old card's, so the page's HTMX works unchanged. The pattern is
-  shown only inside Advanced. With it=None (the proposal is gone) only the sentence is drawn.
+  shown only inside Advanced. The error notice sits inside the card, so the swap replaces it and notices never
+  stack. With it=None (the proposal is gone) only the sentence is drawn, outside any card.
   The old board/_filter_proposal_card.html stays in the tree for rollback.
 #}
-{% if error %}<div class="job-notice notice" role="alert">{{ error }}</div>{% endif %}
+{% if error and not it %}<div class="job-notice notice" role="alert">{{ error }}</div>{% endif %}
 {% if it %}
 <div id="proposal-{{ it.id }}" class="card pad rule-card">
+  {%- if error %}
+  <div class="job-notice notice" role="alert">{{ error }}</div>
+  {%- endif %}
   <form hx-post="/board/filter-proposals/{{ it.id }}/apply" hx-target="#proposal-{{ it.id }}" hx-swap="outerHTML">
     <h3>{{ it.words }}</h3>
     <p class="muted small">{{ it.basis }}</p>
@@ -16,7 +21,7 @@
       <summary>{{ t.ADVANCED }}</summary>
       <label>
         <span class="small">{{ t.PATTERN_LABEL }}</span>
-        <textarea name="pattern" rows="2">{{ it.pattern }}</textarea>
+        <textarea name="pattern" rows="2">{{ pattern_shown if pattern_shown is defined and pattern_shown is not none else it.pattern }}</textarea>
       </label>
     </details>
     <div class="job-buttons">

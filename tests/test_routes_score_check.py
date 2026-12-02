@@ -417,3 +417,60 @@ def test_old_dashboard_link_is_not_boosted(env):
     link = re.search(r'<a [^>]*href="/board/score-check/"[^>]*>', page)
     assert link, "the dashboard must still link to the score check"
     assert 'hx-boost="false"' in link.group(0)
+
+
+def test_the_page_reads_the_score_check_once(tmp_path):
+    """The route computes the check and hands it to match_summary: its queries run once, not twice."""
+    conn, client = _make_client(tmp_path)
+    try:
+        _seed_population(conn)
+        baseline: list[str] = []
+        conn.set_trace_callback(baseline.append)
+        score_check(conn)
+        conn.set_trace_callback(None)
+        assert baseline, "score_check ran no statement: the trace is not measuring anything"
+
+        traced = sqlite3.connect(tmp_path / "pipeline.db", check_same_thread=False)
+        traced.row_factory = sqlite3.Row
+        seen: list[str] = []
+        traced.set_trace_callback(seen.append)
+        client.app.dependency_overrides[score_check_route.get_db] = lambda: traced
+        try:
+            assert client.get("/board/score-check/").status_code == 200
+        finally:
+            traced.set_trace_callback(None)
+            traced.close()
+        assert len(seen) == len(baseline)
+        assert sorted(seen) == sorted(baseline)
+    finally:
+        conn.close()
+
+
+def test_the_page_switches_at_the_calibration_threshold(env):
+    """Four answered jobs in a band read "not enough answers yet."; five show the count."""
+    conn, client = env
+    for i in range(4):
+        _no_reply(conn, f"low{i}", 5, 5)
+    for i in range(5):
+        _no_reply(conn, f"good{i}", 7, 7)
+    conn.commit()
+    text = _page_text(client.get("/board/score-check/").text)
+    assert "Weak or fair matches: not enough answers yet." in text
+    assert "Good matches: 0 of 5 led to an interview, 0 to an offer." in text
+    assert "Weak or fair matches: 0 of 4" not in text
+    assert "Good matches: not enough answers yet." not in text
+    # One more answered job in the weak band tips it over the threshold.
+    _no_reply(conn, "low4", 5, 5)
+    conn.commit()
+    text = _page_text(client.get("/board/score-check/").text)
+    assert "Weak or fair matches: 0 of 5 led to an interview, 0 to an offer." in text
+    assert "Weak or fair matches: not enough answers yet." not in text
+
+
+def test_band_words_check_survives_python_dash_o():
+    """The band-count check raises, so ``python -O`` cannot strip it."""
+    import inspect
+
+    source = inspect.getsource(score_check_route)
+    assert "assert len(BAND_WORDS)" not in source
+    assert "RuntimeError" in source

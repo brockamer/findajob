@@ -17,13 +17,13 @@
     <h2 class="label">{{ t.MATCH_TITLE }}</h2>
     <p>{{ match.sentence }}</p>
     {% if match.basis %}<p class="muted small">{{ match.basis }}</p>{% endif %}
-    <p>{{ button(t.DETAILS, "sm", href=t.SCORE_CHECK_URL) }}</p>
+    <p>{{ button(t.DETAILS, size="sm", href=t.SCORE_CHECK_URL) }}</p>
   </section>
 
   <section class="card pad learned-card">
     <h2 class="label">{{ t.PASSED_TITLE }}</h2>
     <p>{{ passed_line }}</p>
-    {% if passed_more %}<p>{{ button(t.SEE_ALL, "sm", href=t.PASSED_URL) }}</p>{% endif %}
+    {% if passed_more %}<p>{{ button(t.SEE_ALL, size="sm", href=t.PASSED_URL) }}</p>{% endif %}
   </section>
 
   <section class="card pad learned-card">
@@ -54,7 +54,7 @@
     <h2 class="label">{{ t.EMAILS_TITLE }}</h2>
     <p>{{ emails.line }}</p>
     {% if emails.pending_line %}<p class="muted small">{{ emails.pending_line }}</p>{% endif %}
-    {% if emails.pending %}<p>{{ button(t.ANSWER, "sm", href=t.EMAILS_URL) }}</p>{% endif %}
+    {% if emails.pending %}<p>{{ button(t.ANSWER, size="sm", href=t.EMAILS_URL) }}</p>{% endif %}
   </section>
 </div>
 

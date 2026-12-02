@@ -466,3 +466,20 @@ def test_notices():
     assert learned.notice("<script>") == ""
     assert learned.notice(None) == ""
     assert learned.notice("") == ""
+
+
+def test_match_summary_uses_a_given_check_and_does_not_recompute(monkeypatch, tmp_path):
+    base = make_base(tmp_path, monkeypatch)
+    given = ScoreCheck(_bands("opposite", 9), _bands("not_enough", 0), _bands("not_enough", 0), 0)
+
+    def _boom(db):
+        raise AssertionError("score_check must not run when a check is given")
+
+    monkeypatch.setattr(learned, "score_check", _boom)
+    conn = _conn(base)
+    try:
+        s = learned.match_summary(conn, check=given)
+    finally:
+        conn.close()
+    assert s.verdict == "opposite"
+    assert s.jobs == 9

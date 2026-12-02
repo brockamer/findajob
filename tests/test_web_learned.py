@@ -283,7 +283,8 @@ def test_undo_with_next_learned_goes_back_to_the_page(base: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "target", ["https://evil.example/", "//x", "/learned/", "Learned", "learned ", "http://example.org"]
+    "target",
+    ["https://evil.example/", "//x", "/learned/", "/learned", "xlearned", "Learned", "learned ", "http://example.org"],
 )
 def test_any_other_next_is_ignored(base: Path, target: str) -> None:
     pid = _applied(base)

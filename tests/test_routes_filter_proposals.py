@@ -161,7 +161,8 @@ def test_apply_error_is_html_escaped(tmp_path, monkeypatch):
     # The reply is one fixed sentence: the exception text, which quotes the pattern, is not echoed.
     assert "<img" not in r.text
     assert "findajob couldn't use that pattern. Check it under Advanced, or skip this rule." in visible_text(r.text)
-    assert "&lt;img" not in r.text
+    # The operator's own pattern is echoed into the textarea, escaped (#1405, item 16): never as raw markup.
+    assert "&lt;img src=x&gt;[" in r.text
 
 
 # ── restyle in the new shell (#1405, Task 7) ──────────────────────────────────
@@ -315,7 +316,8 @@ def test_confirm_fragment_lists_titles_without_a_score(tmp_path, monkeypatch):
     assert f'hx-post="/board/filter-proposals/{pid}/apply"' in html
     assert f'hx-get="/board/filter-proposals/{pid}/card"' in html
     assert 'name="confirm"' in html and 'value="1"' in html
-    assert "This would also hide 1 good or strong matches" in text
+    assert "This would also hide 1 good or strong match" in text
+    assert "1 good or strong matches" not in text
     assert "You haven't acted on them yet:" in text
     assert "Fleet Readiness Director" in text
     assert "They will leave your list. Hide them only if that's what you want." in text
@@ -443,3 +445,111 @@ def test_path_a_delegates_to_the_learned_helper(monkeypatch):
     sentinel = [{"reason": "x", "count": 1, "sample": ["t"]}]
     monkeypatch.setattr(learned, "passed_reasons", lambda db: sentinel)
     assert fp_routes._path_a(None) is sentinel
+
+
+def _seed_dangerous_jobs(conn: sqlite3.Connection, n: int) -> None:
+    for i in range(n):
+        conn.execute(
+            "INSERT INTO jobs (id, fingerprint, url, source, title, company, relevance_score, scored_by, stage) "
+            "VALUES (?, ?, ?, 'test', ?, 'Beta', 8, 'llm', 'scored')",
+            (f"d{i}", f"fpd{i}", f"http://x/{i}", f"Fleet Readiness Director {i}"),
+        )
+    conn.commit()
+
+
+def test_confirm_heading_is_singular_for_one_and_plural_for_more(tmp_path, monkeypatch):
+    conn, client = _make_client(tmp_path, monkeypatch)
+    pid = _seed_full(conn)
+    _seed_dangerous_jobs(conn, 1)
+    one = visible_text(
+        client.post(
+            f"/board/filter-proposals/{pid}/apply", data={"pattern": RULE_FLEET}, headers={"HX-Request": "true"}
+        ).text
+    )
+    assert "This would also hide 1 good or strong match" in one
+    assert "good or strong matches" not in one
+    _seed_dangerous_jobs_more(conn)
+    two = visible_text(
+        client.post(
+            f"/board/filter-proposals/{pid}/apply", data={"pattern": RULE_FLEET}, headers={"HX-Request": "true"}
+        ).text
+    )
+    assert "This would also hide 2 good or strong matches" in two
+    assert "1 good or strong match " not in two
+
+
+RULE_FLEET = r"\bfleet\s+readiness\b"
+
+
+def _seed_dangerous_jobs_more(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, source, title, company, relevance_score, scored_by, stage) "
+        "VALUES ('d9','fpd9','http://x/9','test','Fleet Readiness Manager','Beta',9,'llm','scored')"
+    )
+    conn.commit()
+
+
+def _alerts(html: str) -> int:
+    return len(re.findall(r'role="alert"', html))
+
+
+def test_pattern_error_notice_sits_inside_the_card_so_notices_never_stack(tmp_path, monkeypatch):
+    conn, client = _make_client(tmp_path, monkeypatch)
+    pid = _seed_full(conn)
+    first = client.post(
+        f"/board/filter-proposals/{pid}/apply", data={"pattern": "["}, headers={"HX-Request": "true"}
+    ).text
+    second = client.post(
+        f"/board/filter-proposals/{pid}/apply", data={"pattern": "(("}, headers={"HX-Request": "true"}
+    ).text
+    for reply in (first, second):
+        assert _alerts(reply) == 1
+        stripped = reply.strip()
+        # The reply is the card itself, notice first inside it: swapping it (outerHTML) replaces the old notice.
+        assert stripped.startswith(f'<div id="proposal-{pid}"')
+        assert re.match(rf'<div id="proposal-{pid}"[^>]*>\s*<div class="job-notice notice" role="alert">', stripped)
+        assert stripped.endswith("</div>")
+    # A later reply with no error carries no notice at all.
+    card = client.get(f"/board/filter-proposals/{pid}/card").text
+    assert _alerts(card) == 0
+
+
+def test_pattern_error_returns_what_the_operator_typed(tmp_path, monkeypatch):
+    conn, client = _make_client(tmp_path, monkeypatch)
+    pid = _seed_full(conn)
+    reply = client.post(
+        f"/board/filter-proposals/{pid}/apply", data={"pattern": "my edit ["}, headers={"HX-Request": "true"}
+    ).text
+    area = re.search(r"<textarea[^>]*>(.*?)</textarea>", reply, re.DOTALL)
+    assert area and area.group(1) == "my edit ["
+    assert r"\bfleet" not in reply  # the stored pattern is not shown over their edit
+    # Without an error the card still shows the stored pattern.
+    card = client.get(f"/board/filter-proposals/{pid}/card").text
+    assert r"\bfleet" in card
+
+
+def test_a_submitted_pattern_is_echoed_only_escaped(tmp_path, monkeypatch):
+    conn, client = _make_client(tmp_path, monkeypatch)
+    pid = _seed_full(conn)
+    reply = client.post(
+        f"/board/filter-proposals/{pid}/apply",
+        data={"pattern": "</textarea><script>alert(1)</script>["},
+        headers={"HX-Request": "true"},
+    ).text
+    assert "<script" not in reply
+    assert "</textarea><" not in reply
+    assert "&lt;/textarea&gt;&lt;script&gt;alert(1)&lt;/script&gt;[" in reply
+    assert len(re.findall(r"<textarea", reply)) == 1 and len(re.findall(r"</textarea>", reply)) == 1
+
+
+def test_a_support_sample_that_is_not_a_list_reads_as_empty(tmp_path, monkeypatch):
+    conn, client = _make_client(tmp_path, monkeypatch)
+    pid = _seed_full(conn)
+    for bad in ('{"a": 1}', '"just text"', "7", "null"):
+        conn.execute("UPDATE filter_proposals SET support_sample=? WHERE id=?", (bad, pid))
+        conn.commit()
+        page = client.get("/board/filter-proposals/")
+        assert page.status_code == 200, bad
+        assert "Based on 4 jobs you passed on as “Skills Mismatch”." in visible_text(page.text), bad
+        assert "such as" not in visible_text(page.text), bad
+        assert client.get(f"/board/filter-proposals/{pid}/card").status_code == 200

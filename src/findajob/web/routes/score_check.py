@@ -31,7 +31,8 @@ HEADING = "Is the match working?"
 # One word group per calibration band, weakest first. The bands are the calibration's own and do
 # not change here: this only names them.
 BAND_WORDS = ("Weak or fair matches", "Good matches", "Strong matches", "Very strong matches")
-assert len(BAND_WORDS) == len(DEFAULT_PARAMS.band_labels)
+if len(BAND_WORDS) != len(DEFAULT_PARAMS.band_labels):  # not an assert: python -O must not strip it
+    raise RuntimeError("BAND_WORDS must name every calibration band")
 
 TITLE = "Do higher scores lead to interviews?"
 
@@ -92,7 +93,7 @@ def index(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     report = score_check(db)
-    summary = learned.match_summary(db)
+    summary = learned.match_summary(db, check=report)
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="learned/score_check.html",

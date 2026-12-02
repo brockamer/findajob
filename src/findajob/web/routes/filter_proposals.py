@@ -54,6 +54,7 @@ PATTERN_LABEL = "The rule's pattern. Edit with care."
 HIDE_THEM = "Hide them"
 SKIP = "Skip"
 CONFIRM_ALSO_HIDE = "This would also hide {d} good or strong matches"
+CONFIRM_ALSO_HIDE_ONE = "This would also hide 1 good or strong match"
 CONFIRM_NOT_ACTED = "You haven't acted on them yet:"
 CONFIRM_LEAVE = "They will leave your list. Hide them only if that's what you want."
 HIDE_ANYWAY = "Hide them anyway"
@@ -65,6 +66,10 @@ PASSED_TITLES = 3
 
 def _plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
+
+
+def _also_hide(danger: int) -> str:
+    return CONFIRM_ALSO_HIDE_ONE if danger == 1 else CONFIRM_ALSO_HIDE.format(d=danger)
 
 
 def _basis_line(count: int, reason: str, example: str) -> str:
@@ -93,6 +98,8 @@ def _hx_or_redirect(request: Request, status: int = 200) -> HTMLResponse | Redir
 
 def _item(r: sqlite3.Row) -> dict:
     support_sample = json.loads(r["support_sample"] or "[]")
+    if not isinstance(support_sample, list):
+        support_sample = []
     example = next((t.strip() for t in support_sample if isinstance(t, str) and t.strip()), "")
     return {
         "id": r["id"],
@@ -189,7 +196,13 @@ def apply(
         return request.app.state.templates.TemplateResponse(
             request=request,
             name="learned/_rule_card.html",
-            context={"it": _item(row) if row is not None else None, "t": _words(), "error": PATTERN_ERROR},
+            context={
+                "it": _item(row) if row is not None else None,
+                "t": _words(),
+                "error": PATTERN_ERROR,
+                # What the operator typed, so "Check it under Advanced" points at it. The template escapes it.
+                "pattern_shown": pattern,
+            },
         )
     if result.get("result") == "needs_confirm":
         return request.app.state.templates.TemplateResponse(
@@ -201,7 +214,7 @@ def apply(
                 "pattern": pattern,
                 "danger_count": result["danger_count"],
                 "danger_sample": result["danger_sample"],
-                "also_hide": CONFIRM_ALSO_HIDE.format(d=result["danger_count"]),
+                "also_hide": _also_hide(result["danger_count"]),
             },
         )
     return _hx_or_redirect(request)
