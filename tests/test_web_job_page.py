@@ -766,6 +766,16 @@ def test_pack_without_key_has_no_generate_podcast_and_no_listen(base: Path) -> N
     assert "<audio" not in html
 
 
+def test_pack_with_an_unusable_key_has_no_generate_podcast_and_no_listen(
+    base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "k k")
+    _interview_job(base)
+    html = _page(base)
+    assert 'id="listen"' not in html
+    assert "/podcast/" not in html
+
+
 def test_generating_labels_replace_the_forms(base: Path) -> None:
     job_id = _interview_job(base)
     conn = sqlite3.connect(base / "pipeline.db")

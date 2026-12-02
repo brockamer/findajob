@@ -62,6 +62,7 @@ from dataclasses import dataclass
 from typing import Literal, NamedTuple
 
 from findajob.audit import log_event
+from findajob.secret_header import is_sendable_secret
 
 _OPENROUTER_AUTH_KEY_URL = "https://openrouter.ai/api/v1/auth/key"
 _CACHE_TTL_S = 300  # 5 minutes — within the 5–10 min AC band
@@ -251,7 +252,7 @@ def _log_failure(event: str, **fields: object) -> None:
 
 def _is_sendable_key(api_key: str) -> bool:
     """True for a non-empty key of printable ASCII only (no space, CR, LF, non-Latin-1)."""
-    return bool(api_key) and all("!" <= ch <= "~" for ch in api_key)
+    return is_sendable_secret(api_key)
 
 
 def _get_data(

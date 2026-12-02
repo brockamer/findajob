@@ -24,6 +24,7 @@ before any HTTP request.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -36,6 +37,9 @@ from typing import Literal
 
 from findajob.audit import log_event
 from findajob.llm.model_resolver import direct_model
+from findajob.secret_header import is_sendable_secret
+
+_MSG_KEY_UNUSABLE = "The Gemini key in settings has a space, a line break or a curly quote in it. Paste it again."
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 SAMPLE_RATE = 24000
@@ -81,6 +85,10 @@ class GeminiTTSError(Exception):
         self.status_code = status_code
 
 
+class GeminiKeyUnusable(GeminiTTSError):
+    """The Gemini key is missing or cannot be sent: raised before any request or spend."""
+
+
 def _check_call_gate() -> None:
     from findajob.spend_ceiling import check_call_gate  # noqa: PLC0415
 
@@ -90,8 +98,20 @@ def _check_call_gate() -> None:
 def _get_api_key() -> str:
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
-        raise GeminiTTSError("GEMINI_API_KEY not set", status_code=None)
+        raise GeminiKeyUnusable("GEMINI_API_KEY not set", status_code=None)
+    if not is_sendable_secret(key):
+        raise GeminiKeyUnusable(_MSG_KEY_UNUSABLE, status_code=None)
     return key
+
+
+def gemini_key_usable() -> bool:
+    """True when ``GEMINI_API_KEY`` is set and can be sent: what "podcasts are configured" means."""
+    return is_sendable_secret(os.environ.get("GEMINI_API_KEY", "").strip())
+
+
+def require_gemini_key() -> None:
+    """Raise :class:`GeminiKeyUnusable` unless the key is set and can be sent (no request is made)."""
+    _get_api_key()
 
 
 def _render_segment(
@@ -137,6 +157,9 @@ def _render_segment(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    if not is_sendable_secret(api_key):
+        # Refuse before any request: http.client would raise with the key in the message.
+        raise GeminiKeyUnusable(_MSG_KEY_UNUSABLE, status_code=None)
     req.add_unredirected_header("x-goog-api-key", api_key)
 
     try:
@@ -154,6 +177,10 @@ def _render_segment(
         ) from e
     except urllib.error.URLError as e:
         raise GeminiTTSError(f"Gemini TTS network error: {e}") from e
+    # A ValueError covers an unreadable (non-JSON) body too. Type name only, and no
+    # chained cause: a header error's text can hold the key.
+    except (http.client.HTTPException, ValueError) as e:
+        raise GeminiTTSError(f"Gemini TTS request failed ({type(e).__name__}).") from None
 
     candidates = resp_data.get("candidates", [])
     if not candidates:

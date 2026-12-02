@@ -192,6 +192,7 @@ def test_generate_podcast_for_job_lets_a_pause_in_the_script_step_through(tmp_pa
     exc = _paused(reason, role="podcast_scriptwriter")
     sent: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(model_resolver, "direct_model", lambda key, *, config_dir=None: None)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")  # a sendable key: the check before the scriptwriter passes
     with (
         patch.object(orchestrator, "run_role", side_effect=exc),
         patch.object(tts, "generate_podcast") as generate_podcast,

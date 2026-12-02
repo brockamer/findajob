@@ -19,6 +19,7 @@ import urllib.request
 from findajob.audit import log_event
 from findajob.llm.model_resolver import ModelConfigError, default_model
 from findajob.llm.openrouter import _body_says_data_policy, _body_says_model_unavailable, error_excerpt
+from findajob.secret_header import is_sendable_secret
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -41,6 +42,13 @@ MSG_MODEL_NOT_AVAILABLE = (
     "Your OpenRouter key works, but the model findajob uses to score jobs isn't available on OpenRouter "
     "right now. Try again later."
 )
+MSG_KEY_UNUSABLE = (
+    "This key has a space, a line break or a curly quote in it, so findajob can't use it. "
+    "Copy it again from openrouter.ai/settings/keys and paste it."
+)
+MSG_CHECK_FAILED = (
+    "Couldn't check the key right now. Try again in a minute, or check it at openrouter.ai/settings/keys."
+)
 
 
 def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
@@ -52,6 +60,9 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
     """
     if not api_key or not api_key.strip():
         return False, "OpenRouter API key is empty."
+    if not is_sendable_secret(api_key.strip()):
+        # Refuse before any request: http.client would raise with the key in the message.
+        return False, MSG_KEY_UNUSABLE
 
     model: str | None
     problem: Exception = ModelConfigError(f"Role '{SMOKE_ROLE}' has no model: in frontmatter.")
@@ -147,10 +158,12 @@ def verify_openrouter_key(api_key: str) -> tuple[bool, str | None]:
             f"Could not reach OpenRouter ({e.reason}). Check that the container has network access and re-paste."
         )
     except Exception as e:  # noqa: BLE001
-        return False, (
-            f"Unexpected error verifying OpenRouter key: {type(e).__name__}: {str(e)[:200]}. "
-            "Verify the key at https://openrouter.ai/settings/keys."
-        )
+        # The type name only, and only in the log: a transport error's text can hold the request headers.
+        try:
+            log_event("onboarding_smoke_transport_error", error_type=type(e).__name__)
+        except Exception:  # noqa: BLE001, S110 - this function never raises
+            pass
+        return False, MSG_CHECK_FAILED
 
     try:
         data = json.loads(body)

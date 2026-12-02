@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Gemini API Key — Settings{% endblock %}
 {% block content %}
+{% from "_secret_input.html" import reveal %}
 
 {% include "settings/_settings_nav.html" %}
 
@@ -19,6 +20,12 @@
 </aside>
 {% endif %}
 
+{% if unusable_message %}
+<aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800">
+  {{ unusable_message }}
+</aside>
+{% endif %}
+
 {% if removed %}
 <aside class="mb-4 border border-amber-300 bg-amber-50 rounded px-4 py-3 text-sm text-amber-800">
   Gemini API key removed. Podcast generation is inactive until a new key is added.
@@ -29,6 +36,7 @@
 
   {% if has_key %}
   <div class="space-y-3">
+    {% if key_usable %}
     <div class="flex items-center gap-2">
       <span class="inline-block w-3 h-3 rounded-full bg-emerald-500"></span>
       <span class="text-sm font-medium text-slate-700">Active</span>
@@ -38,15 +46,26 @@
       Podcast generation will run automatically when you trigger interview prep,
       and additional formats are available on demand from the materials page.
     </p>
+    {% else %}
+    <div class="flex items-center gap-2">
+      <span class="inline-block w-3 h-3 rounded-full bg-red-500"></span>
+      <span class="text-sm font-medium text-slate-700">Can't be used</span>
+    </div>
+    <p class="text-xs text-slate-600">
+      No podcasts are made until you save a new key below.
+    </p>
+    {% endif %}
 
     <div class="pt-3 border-t border-slate-200 space-y-3">
       <p class="text-sm font-medium text-slate-700">Update key</p>
       <form method="POST" action="/settings/gemini/" class="space-y-2">
         <input type="hidden" name="action" value="save">
-        <input type="password" name="gemini_api_key"
+        {% call reveal("key") %}
+        <input type="password" :type="show ? 'text' : 'password'" name="gemini_api_key"
                autocomplete="off" spellcheck="false"
                class="w-full border rounded p-2 font-mono text-xs"
                placeholder="Paste new key to replace current one">
+        {% endcall %}
         <button type="submit"
                 class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">
           Save new key
@@ -92,10 +111,12 @@
       <label class="block text-sm font-medium text-slate-700" for="gemini_key">
         Gemini API key
       </label>
-      <input type="password" name="gemini_api_key" id="gemini_key"
+      {% call reveal("key") %}
+      <input type="password" :type="show ? 'text' : 'password'" name="gemini_api_key" id="gemini_key"
              autocomplete="off" spellcheck="false"
              class="w-full border rounded p-2 font-mono text-xs"
              placeholder="AIza...">
+      {% endcall %}
       <button type="submit"
               class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">
         Save key

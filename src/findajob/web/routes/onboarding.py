@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.db import connect
 from findajob.onboarding.key_validation import (
+    validate_gemini_format,
     validate_openrouter_format,
     validate_rapidapi_format,
 )
@@ -364,6 +365,10 @@ def onboarding_keys(
     ok, err = validate_rapidapi_format(rapidapi_key)
     if not ok:
         return _render_keys_error(request, error=err, rapidapi_input=rapidapi_key, gemini_input=gemini_api_key)
+    ok, err = validate_gemini_format(gemini_api_key)
+    if not ok:
+        # Checked before the live checks, so nothing is spent on a save that cannot succeed.
+        return _render_keys_error(request, error=err, rapidapi_input=rapidapi_key)
 
     smoke_ok, smoke_err = verify_openrouter_key(openrouter_api_key.strip())
     if not smoke_ok:
@@ -401,8 +406,7 @@ def onboarding_keys(
             gemini_api_key=gemini_api_key,
         )
     except ValueError:
-        # The Gemini field has no format check; a value with a line break or
-        # NUL cannot be stored as one env line.
+        # A value with a line break or NUL cannot be stored as one env line.
         return _render_keys_error(
             request,
             error="A key contains a line break or a control character. Paste it again and click Save.",

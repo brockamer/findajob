@@ -658,6 +658,12 @@ function flashcardViewer(cards) {
     {% else %}{{ podcast_error }}{% endif %}
   </div>
   {% endif %}
+  {% if not podcasts_can_make %}
+  <div class="px-4 py-2 bg-amber-50 border-b border-amber-200 text-sm text-amber-800">
+    New podcasts can't be made: the Gemini key in settings can't be used.
+    <a href="/settings/gemini/" class="underline">Check the key</a>.
+  </div>
+  {% endif %}
   <div class="divide-y divide-slate-100">
     {% for fmt in podcast_formats %}
     <div class="px-4 py-3">
@@ -714,7 +720,7 @@ function flashcardViewer(cards) {
               </svg>
               Generating…
             </span>
-          {% else %}
+          {% elif podcasts_can_make %}
           <form method="POST" action="/materials/{{ fingerprint }}/podcast/{{ fmt.format_key }}"
                 x-data="{ generating: false }"
                 @submit="generating = true">

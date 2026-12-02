@@ -14,6 +14,8 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.env_file import set_vars
+from findajob.onboarding.key_validation import GEMINI_KEY_UNUSABLE
+from findajob.secret_header import is_sendable_secret
 
 router = APIRouter(prefix="/settings/gemini", tags=["settings"])
 
@@ -61,9 +63,14 @@ def settings_gemini(request: Request) -> HTMLResponse:
         name="settings/gemini.html",
         context={
             "has_key": bool(active_key),
+            "key_usable": is_sendable_secret(active_key),
             "key_last4": _last4(active_key),
             "saved": request.query_params.get("saved") == "1",
             "removed": request.query_params.get("removed") == "1",
+            # A refused paste, or a saved key findajob cannot send (set before this check existed).
+            "unusable_message": GEMINI_KEY_UNUSABLE
+            if request.query_params.get("unusable") == "1" or (active_key and not is_sendable_secret(active_key))
+            else None,
         },
     )
 
@@ -81,6 +88,9 @@ def settings_gemini_save(
         return RedirectResponse(url="/settings/gemini/?removed=1", status_code=303)
 
     key = gemini_api_key.strip()
+    if key and not is_sendable_secret(key):
+        # Refuse, never strip: "configured" means a key findajob can send.
+        return RedirectResponse(url="/settings/gemini/?unusable=1", status_code=303)
     if key:
         try:
             _write_gemini_key(base_root, key)
