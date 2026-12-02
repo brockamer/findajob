@@ -1,0 +1,62 @@
+{#
+  The Spending page (#1405). Context: page (findajob.web.spending.Spending), w (the findajob.web.spending module: its words).
+  Four figure tiles, a budget notice when the budget is nearly or fully used, and the cost per job.
+  Every word comes from findajob.web.spending. Every link goes to a page that already exists.
+#}
+{% extends "ui/base.html" %}
+{% from "ui/_components.html" import button, pill %}
+{% block title %}{{ w.TITLE }}{% endblock %}
+{% block content %}
+<h1>{{ w.HEADING }}</h1>
+<p class="muted">{{ w.SUBLINE }}</p>
+
+<div class="spend-tiles">
+  {%- for tile in page.tiles %}
+  <section class="card pad spend-tile">
+    <h2 class="label">{{ tile.label }}</h2>
+    {% if tile.figure %}<p class="spend-figure">{{ tile.figure }}</p>{% endif %}
+    {% if tile.pill %}<p>{{ pill(tile.pill, "warn") }}</p>{% endif %}
+    {% if tile.sub %}<p class="muted small">{{ tile.sub }}</p>{% endif %}
+    {%- if loop.index == 2 and page.budget_button and not page.notice %}
+    <p>{{ button(page.budget_button, "sm", href=w.BUDGET_URL) }}</p>
+    {%- endif %}
+  </section>
+  {%- endfor %}
+</div>
+
+{% if page.notice %}
+<section class="card pad spend-notice {{ 'bad' if page.budget_state == 'used_up' else 'warn' }}" role="status">
+  <p>{{ page.notice }}</p>
+  <p>{{ button(page.budget_button, "primary", href=w.BUDGET_URL) }}</p>
+</section>
+{% endif %}
+
+<h2 class="label">{{ w.JOBS_HEADING }}</h2>
+{% if page.typical %}<p>{{ page.typical }}</p>{% endif %}
+{% if page.jobs %}
+<ul class="spend-jobs card">
+  {%- for job in page.jobs %}
+  <li>
+    <div class="spend-job">
+      <a href="{{ job.url }}">{{ job.name }}</a>
+      <span class="spend-cost">{{ job.cost }}</span>
+    </div>
+    {% if job.groups %}
+    <details>
+      <summary>{{ w.JOBS_DISCLOSURE }}</summary>
+      <ul>
+        {%- for g in job.groups %}
+        <li><span>{{ g.label }}</span><span class="spend-cost">{{ g.cost }}</span></li>
+        {%- endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{% if page.jobs_cap_note %}<p class="muted small">{{ page.jobs_cap_note }}</p>{% endif %}
+<p class="muted small">{{ w.JOBS_NOTE }}</p>
+{% else %}
+<section class="card pad"><p>{{ w.JOBS_EMPTY }}</p></section>
+{% endif %}
+{% endblock %}

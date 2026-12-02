@@ -44,6 +44,7 @@ from findajob.web.routes import (
     settings_spend_ceiling,
     settings_timezone,
     speculative,
+    spending,
     tools,
     tools_actions,
     tools_critique,
@@ -116,3 +117,5 @@ router.include_router(all_jobs.router, dependencies=_guard)
 # The Next steps home (#1404): two GET routes (the page and its poll fragment), behind the onboarding
 # guard. Linked from no page until #1406, except decide's "Done for now".
 router.include_router(next_steps.router, dependencies=_guard)
+# The Spending page (#1405): one GET route, behind the onboarding guard. Linked from no page until #1406.
+router.include_router(spending.router, dependencies=_guard)
