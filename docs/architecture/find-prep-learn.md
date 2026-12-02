@@ -9,8 +9,8 @@ This page follows that loop step by step. For each step it names the code that r
   ─────────────                 ───────────────────────           ────────────────────────
   fetch → clean → dedup         Phase A: research, briefing,      reject reasons, advances,
   → prefilter → score           fit analysis                      interviews, offers
-  → watch-only learning pass    Phase B: resume, cover letter,    → scorer hint, learning
-  → board                       critique, outreach                  trial, filter proposals
+  → watch-only learning pass    Phase B: resume, cover letter,    → learning trial (watch-only),
+  → board                       critique, outreach                  filter proposals you approve
         ▲                                                                  │
         └──────────────────────────── next night ──────────────────────────┘
 ```

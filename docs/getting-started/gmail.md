@@ -102,8 +102,8 @@ once you close the dialog.
 ### 3. Configure findajob
 
 (After your stack is deployed:) open `/config/gmail/` on your findajob
-stack. Paste your Gmail address and the 16-character app password.
-Click **Save**. Save runs the connection test, and within ~3 seconds
+stack. Paste your Gmail address and the 16-character app password
+(letters and digits only; spaces are ignored). Click **Save**. Save runs the connection test, and within ~3 seconds
 a green "Connection authorized" message appears under the buttons and
 the status pill changes to **● Authorized**. A rejected app password or
 an unreachable Gmail shows a red or amber message in the same place.
@@ -117,7 +117,7 @@ keep the saved password; paste a new one to replace it.
 
 The default sender allowlist is `jobalerts-noreply@linkedin.com`. To
 pull alerts from additional sources, add their email addresses (one
-per line) and click Save again. To find a sender's exact address:
+per line, up to 20) and click Save again. To find a sender's exact address:
 open one of their alert emails in your Gmail inbox and click
 **Show details** to see the From: header.
 
@@ -140,6 +140,8 @@ ingestion volume).
 
 | Status pill | Likely cause | Fix |
 |---|---|---|
+| `● Off` | No Gmail settings are saved | Enter your address and app password and click **Save**. |
+| `● Saved (not tested)` | Settings are saved but findajob has not tested them: you changed only the sender list, or no test has succeeded since you saved | Click **Test connection**. |
 | `● Login failed` | App password revoked, mistyped, or 2FA was disabled | Generate a new app password and re-save. |
 | `● Connection error` | Transient network or IMAP issue | Should clear on the next triage run. Persistent errors may indicate port 993 blocked at the deploy host. |
 | Status is `● Authorized` but no new jobs appear | Sender allowlist mismatch | Click into a real LinkedIn alert in your inbox; verify the From: header matches what's in the allowlist. |
