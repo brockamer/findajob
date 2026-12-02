@@ -33,6 +33,7 @@ from findajob import actions
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
 from findajob.llm.openrouter import FreeModelsPaused
+from findajob.llm.tts import gemini_key_usable
 from findajob.paths import resolve_prep_folder
 from findajob.prep.briefing import find_briefing, read_briefing
 from findajob.prep.docx_postprocess import _linkify_contact_info
@@ -633,7 +634,7 @@ def folder_view(
 
     # Podcast section (#870). Detect which podcast formats have been generated
     # and build the context for the template's audio player + generate buttons.
-    gemini_configured = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    gemini_configured = gemini_key_usable()
     job_id = row["id"] if row else None
     podcast_formats = _build_podcast_context(folder, db=db, job_id=job_id) if gemini_configured else []
 

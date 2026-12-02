@@ -75,3 +75,19 @@ def validate_rapidapi_format(key: str) -> tuple[bool, str]:
         )
 
     return True, ""
+
+
+GEMINI_KEY_UNUSABLE = (
+    "This key has a space, a line break or a curly quote in it, so findajob can't use it. "
+    "Copy it again from aistudio.google.com/apikey and paste it."
+)
+
+
+def validate_gemini_format(key: str) -> tuple[bool, str]:
+    """Validate a Gemini API key: optional, and when given it must be sendable as a header value."""
+    from findajob.secret_header import is_sendable_secret  # noqa: PLC0415
+
+    stripped = key.strip()
+    if not stripped or is_sendable_secret(stripped):
+        return True, ""
+    return False, GEMINI_KEY_UNUSABLE

@@ -19,6 +19,12 @@
 </aside>
 {% endif %}
 
+{% if unusable_message %}
+<aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800">
+  {{ unusable_message }}
+</aside>
+{% endif %}
+
 {% if removed %}
 <aside class="mb-4 border border-amber-300 bg-amber-50 rounded px-4 py-3 text-sm text-amber-800">
   Gemini API key removed. Podcast generation is inactive until a new key is added.

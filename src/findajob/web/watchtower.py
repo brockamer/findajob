@@ -57,7 +57,8 @@ def trigger_watchtower_update() -> bool:
             headers={"Authorization": f"Bearer {token}", "User-Agent": "findajob-update"},
         )
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:  # noqa: S310
-            return 200 <= resp.status < 300
+            # A non-HTTP URL (data:, file:) gives a response with no status.
+            return resp.status is not None and 200 <= resp.status < 300
     # ValueError (UnicodeEncodeError is one) and HTTPException cover a bad URL or
     # header; their text can hold the token, so it is never read.
     except (

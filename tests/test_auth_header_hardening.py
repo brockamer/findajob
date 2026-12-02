@@ -10,6 +10,7 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import os
 import sqlite3
 import traceback
 from pathlib import Path
@@ -559,3 +560,142 @@ def test_linkedin_get_error_text_never_surfaces(monkeypatch, _no_marker_in_pipel
     with patch.object(requests, "get", side_effect=err):
         assert fetchers.fetch_linkedin_job_data("123") == {"description": None, "company": None, "title": None}
     assert [e for e, _ in _no_marker_in_pipeline_log] == ["linkedin_get_error"]
+
+
+# ── Gemini: "configured" means a key that can be sent ───────────────────
+
+
+def _visible(html: str) -> str:
+    """Page text with tags removed, entities for quotes undone and whitespace collapsed."""
+    import re
+
+    return " ".join(re.sub(r"<[^>]+>", "", html).replace("&#39;", "'").split())
+
+
+@pytest.fixture
+def settings_client(onboarding_client, tmp_path: Path) -> TestClient:
+    from findajob.onboarding import mark_complete
+
+    mark_complete(tmp_path)
+    return onboarding_client
+
+
+_GEMINI_REFUSAL = (
+    "This key has a space, a line break or a curly quote in it, so findajob can't use it. "
+    "Copy it again from aistudio.google.com/apikey and paste it."
+)
+
+
+@pytest.mark.parametrize(("value", "usable"), [("k", True), (GEMINI_MARK, True), ("", False), ("k k", False)])
+def test_gemini_key_usable(monkeypatch, value, usable) -> None:
+    from findajob.llm.tts import gemini_key_usable
+
+    monkeypatch.setenv("GEMINI_API_KEY", value)
+    assert gemini_key_usable() is usable
+
+
+@pytest.mark.parametrize("key", _bad(GEMINI_MARK))
+def test_auto_podcast_skips_an_unusable_key(monkeypatch, key) -> None:
+    from findajob.interview import orchestrator
+
+    monkeypatch.setenv("GEMINI_API_KEY", key)
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(orchestrator, "log_event", lambda e, **f: events.append((e, f)))
+    with patch.object(orchestrator, "generate_podcast_for_job") as gen:
+        orchestrator._generate_podcast_if_configured(
+            prep_folder="/x",
+            company="Acme",
+            title="Sr Ops",
+            job_id="jid",
+            jd_text="",
+            briefing="",
+            resume="",
+            cover="",
+            critique="",
+            interview_prep="",
+            cached_prefix="",
+            conn=None,
+        )
+    gen.assert_not_called()
+    assert events == [("podcast_skipped", {"job_id": "jid", "reason": "gemini_api_key_unusable"})]
+
+
+@pytest.mark.parametrize("key", _bad(GEMINI_MARK))
+def test_an_unusable_key_stops_before_the_scriptwriter_runs(monkeypatch, tmp_path, key) -> None:
+    from findajob.interview import orchestrator
+    from findajob.llm import model_resolver
+    from findajob.llm.tts import GeminiTTSError
+
+    monkeypatch.setenv("GEMINI_API_KEY", key)
+    monkeypatch.setattr(model_resolver, "direct_model", lambda *_a, **_k: None)
+    with patch.object(orchestrator, "run_role") as run_role:
+        with pytest.raises(GeminiTTSError) as exc:
+            orchestrator.generate_podcast_for_job(
+                prep_folder=str(tmp_path),
+                company="Acme",
+                title="Sr Ops",
+                job_id="jid",
+                jd_text="JD",
+                briefing="B",
+                resume="R",
+                cover="",
+                critique="",
+                interview_prep="P",
+                cached_prefix="",
+                podcast_format="brief",
+            )
+    run_role.assert_not_called()
+    assert GEMINI_MARK not in _chain_text(exc.value)
+
+
+@pytest.mark.parametrize("key", _bad(GEMINI_MARK))
+def test_gemini_settings_refuses_an_unusable_key(settings_client, tmp_path, monkeypatch, key) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    r = settings_client.post("/settings/gemini/", data={"gemini_api_key": key})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/settings/gemini/?unusable=1"
+    env = tmp_path / "data" / ".env"
+    assert not env.exists() or GEMINI_MARK not in env.read_text()
+    assert "GEMINI_API_KEY" not in os.environ
+    page = settings_client.get(r.headers["location"])
+    assert _GEMINI_REFUSAL in _visible(page.text)
+    assert "Podcast generation is now active" not in page.text
+    assert GEMINI_MARK not in page.text
+
+
+def test_gemini_settings_saves_a_clean_key(settings_client, tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    r = settings_client.post("/settings/gemini/", data={"gemini_api_key": GEMINI_MARK})
+    assert r.headers["location"] == "/settings/gemini/?saved=1"
+    assert f"GEMINI_API_KEY={GEMINI_MARK}" in (tmp_path / "data" / ".env").read_text()
+
+
+@pytest.mark.parametrize("key", _bad(GEMINI_MARK))
+def test_onboarding_refuses_an_unusable_gemini_key_before_any_check(onboarding_client, tmp_path, key) -> None:
+    with patch("findajob.onboarding.openrouter_smoke.urllib.request.urlopen") as urlopen:
+        r = onboarding_client.post(
+            "/onboarding/keys", data={"openrouter_api_key": OR_MARK + "abc", "gemini_api_key": key}
+        )
+    urlopen.assert_not_called()
+    assert r.status_code == 400
+    assert _GEMINI_REFUSAL in _visible(r.text)
+    assert GEMINI_MARK not in r.text
+    env = tmp_path / "data" / ".env"
+    assert not env.exists() or OR_MARK not in env.read_text()
+
+
+def test_validate_gemini_format() -> None:
+    from findajob.onboarding.key_validation import validate_gemini_format
+
+    assert validate_gemini_format("") == (True, "")
+    assert validate_gemini_format(f"  {GEMINI_MARK}  ") == (True, "")
+    assert validate_gemini_format(GEMINI_MARK + " X") == (False, _GEMINI_REFUSAL)
+
+
+def test_watchtower_trigger_never_raises_on_a_response_with_no_status(monkeypatch) -> None:
+    from findajob.web import watchtower
+
+    # urllib answers a data: URL locally (no network) with a response whose status is None.
+    monkeypatch.setenv("FINDAJOB_WATCHTOWER_HTTP_URL", "data:,x")
+    monkeypatch.setenv("FINDAJOB_WATCHTOWER_HTTP_TOKEN", WT_MARK)
+    assert watchtower.trigger_watchtower_update() is False

@@ -100,6 +100,16 @@ def _get_api_key() -> str:
     return key
 
 
+def gemini_key_usable() -> bool:
+    """True when ``GEMINI_API_KEY`` is set and can be sent: what "podcasts are configured" means."""
+    return is_sendable_secret(os.environ.get("GEMINI_API_KEY", "").strip())
+
+
+def require_gemini_key() -> None:
+    """Raise :class:`GeminiTTSError` unless the key is set and can be sent (no request is made)."""
+    _get_api_key()
+
+
 def _render_segment(
     text: str,
     *,

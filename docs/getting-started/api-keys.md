@@ -256,8 +256,9 @@ audio conversations built from your briefing and interview prep. Podcast
 text-to-speech calls Google's Gemini API directly, not OpenRouter, so it
 needs its own key. Get one at <https://aistudio.google.com/apikey> and paste
 it into the optional Google AI field in Step 1 of onboarding, or later at
-`/settings/gemini/`, which also removes it. Without it, everything else works
-and podcasts are skipped.
+`/settings/gemini/`, which also removes it. A key with a space, a line break or
+a curly quote in it is refused there: copy it again. Without a key, everything
+else works and podcasts are skipped.
 
 ---
 

@@ -121,6 +121,15 @@ def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
     assert "Request failed" not in resp.text
 
 
+def test_podcast_section_hidden_with_an_unusable_key(folder_client, monkeypatch):
+    """A key findajob cannot send counts as not configured: no podcast section."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test key")
+    client = folder_client()
+    resp = client.get("/materials/fp?podcast_error=missing_artifacts")
+    assert resp.status_code == 200
+    assert "aren't ready yet" not in resp.text
+
+
 # ── An unusable TTS entry in config/model_pricing.yaml (#1169) ────────────
 
 PODCASTS_UNAVAILABLE = "Podcasts aren't available right now."
