@@ -45,6 +45,10 @@
 
   {% include 'gmail_config/_card.html' %}
 
+  {% if link_panel is defined %}
+    {% include 'gmail_config/_link_panel.html' %}
+  {% endif %}
+
   <div class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
     <p class="text-sm text-slate-700">
       <strong>When you're done:</strong> click <em>Save</em> above. Save runs the

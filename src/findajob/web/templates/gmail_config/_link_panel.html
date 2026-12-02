@@ -1,0 +1,112 @@
+{# Operator panel for the single-use Gmail setup link (#1077). The root sits outside
+   #gmail-config-card; the create and cancel routes swap only this element.
+   The new link's address is in the response to the create POST only, inside a block
+   that carries hx-history="false". Nothing here ever re-shows it. #}
+{% set p = link_panel %}
+<div id="gmail-link-panel" class="rounded-lg border border-slate-200 bg-white p-4 mt-4 space-y-3">
+  <h2 class="text-xl font-bold">Let someone else connect their Gmail</h2>
+  <p class="text-sm text-slate-700">
+    If this mailbox belongs to someone else, send them a link instead of asking for their app password.
+    They open it without signing in here, read what findajob will do with their mail, and enter the
+    password themselves, so you don't have to handle it. Creating a new link cancels any link that has
+    not been used.
+  </p>
+
+  {% if p.override_on %}
+    <p class="rounded bg-amber-100 p-2 text-sm text-amber-800">
+      Links on this instance can open without https, because FINDAJOB_GMAIL_LINK_ALLOW_HTTP is on.
+      Send a link only to someone on the same private network.
+    </p>
+  {% endif %}
+
+  {% if p.error %}
+    <p class="rounded bg-rose-50 p-2 text-sm text-rose-800">{{ p.error }}</p>
+  {% endif %}
+
+  {% if not p.in_force %}
+    <p class="rounded bg-amber-100 p-2 text-sm text-amber-800">
+      Set a sign-in for this instance first. Without one, anyone who can reach this page could use it.
+    </p>
+  {% else %}
+    <p class="text-sm text-slate-700">
+      The link will start with {{ p.origin }}. The other person must be able to open that address.
+    </p>
+    {% if not p.origin_configured %}
+      <p class="text-sm text-slate-600">
+        This address is the one you are using now. If the other person reaches findajob at a different
+        address, set FINDAJOB_WEB_URL in data/.env and restart findajob.
+      </p>
+    {% endif %}
+
+    {% if p.http_blocked %}
+      <p class="rounded bg-amber-100 p-2 text-sm text-amber-800">
+        This link would open over an unsecured connection, where the other person's password could be read
+        on the way. Serve findajob over https. Only on a private network, you can instead set
+        FINDAJOB_GMAIL_LINK_ALLOW_HTTP=1 in data/.env and restart findajob.
+      </p>
+    {% else %}
+      {% if p.connected %}
+        <p class="rounded bg-amber-100 p-2 text-sm text-amber-800">
+          Gmail is already connected. If the other person uses a new link, their mailbox replaces the one
+          connected now.
+        </p>
+      {% endif %}
+      <form hx-post="/config/gmail/link" hx-target="#gmail-link-panel" hx-swap="outerHTML" class="space-y-3">
+        <label class="block">
+          <span class="text-sm font-medium">Job-alert senders findajob may read</span>
+          <textarea name="sender_allowlist" rows="3" class="mt-1 block w-full rounded border-slate-300 font-mono text-sm">{{ p.senders_text }}</textarea>
+          <span class="text-xs text-slate-600">One email address per line.</span>
+        </label>
+        <label class="block">
+          <span class="text-sm font-medium">Link stops working after</span>
+          <select name="ttl_hours" class="mt-1 block rounded border-slate-300">
+            {% for hours, label in p.ttl_choices %}
+              <option value="{{ hours }}"{% if hours == p.ttl_selected %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="rounded bg-slate-900 px-3 py-1 text-white hover:bg-slate-700">Create link</button>
+      </form>
+    {% endif %}
+  {% endif %}
+
+  {% if p.new_link_url %}
+    <div hx-history="false" class="rounded border border-emerald-300 bg-emerald-50 p-3 space-y-2"
+         x-data="{ copy() {
+           this.$refs.link.select();
+           if (navigator.clipboard) { navigator.clipboard.writeText(this.$refs.link.value).catch(() => {}); }
+         } }">
+      <p class="text-sm text-emerald-900">Copy this link and send it to the other person. It is shown only once.</p>
+      <input type="text" readonly x-ref="link" value="{{ p.new_link_url }}" @focus="$el.select()"
+             class="block w-full rounded border-slate-300 font-mono text-sm">
+      <button type="button" @click="copy()" class="rounded border border-slate-400 bg-white px-3 py-1 text-sm hover:bg-slate-50">Copy link</button>
+      <p class="text-xs text-slate-700">Opening the link does not use it up. Open it yourself to check it loads.</p>
+    </div>
+  {% endif %}
+
+  <div class="text-sm text-slate-800 space-y-1">
+    {% if p.link is none %}
+      <p>No link sent yet.</p>
+    {% elif p.link.state == "unused" %}
+      <p>Link not used yet. It stops working on {{ p.link.when }}.</p>
+    {% elif p.link.state == "used" %}
+      <p>Link used on {{ p.link.when }}.</p>
+    {% elif p.link.state == "expired" %}
+      <p>Link expired on {{ p.link.when }}.</p>
+    {% else %}
+      <p>Link cancelled on {{ p.link.when }}.</p>
+      {% if p.link.reason_text %}<p>{{ p.link.reason_text }}</p>{% endif %}
+    {% endif %}
+  </div>
+
+  {% if p.link is not none and p.link.state == "unused" %}
+    <button type="button"
+            hx-post="/config/gmail/link/revoke"
+            hx-confirm="Cancel the link? The other person will not be able to use it."
+            hx-target="#gmail-link-panel"
+            hx-swap="outerHTML"
+            class="rounded border border-rose-400 bg-white px-3 py-1 text-sm text-rose-700 hover:bg-rose-50">
+      Cancel this link
+    </button>
+  {% endif %}
+</div>

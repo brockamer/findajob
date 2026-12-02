@@ -9,7 +9,7 @@ The sentinel is no longer written from this route.
 
 from __future__ import annotations
 
-import sqlite3
+import base64
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,35 +18,13 @@ from fastapi.testclient import TestClient
 
 from findajob import gmail_imap
 from findajob.web.app import create_app
+from tests.conftest import init_test_db
 
-_SCHEMA = """
-CREATE TABLE jobs (
-    id TEXT PRIMARY KEY,
-    fingerprint TEXT UNIQUE NOT NULL,
-    title TEXT NOT NULL,
-    company TEXT NOT NULL,
-    stage TEXT DEFAULT 'discovered',
-    created_at TEXT DEFAULT (datetime('now')),
-    synthetic INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id TEXT NOT NULL,
-    field_changed TEXT NOT NULL,
-    old_value TEXT,
-    new_value TEXT,
-    changed_at TEXT DEFAULT (datetime('now'))
-);
-CREATE TABLE onboarding_sessions (
-    id TEXT PRIMARY KEY,
-    history_json TEXT NOT NULL,
-    captured_blocks_json TEXT NOT NULL DEFAULT '{}',
-    started_at TEXT NOT NULL,
-    last_turn_at TEXT NOT NULL,
-    completed_at TEXT,
-    error_state TEXT
-);
-"""
+
+@pytest.fixture(autouse=True)
+def _no_sign_in_pair(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("FINDAJOB_AUTH_USER", "FINDAJOB_AUTH_PASS", "FINDAJOB_WEB_URL", "FINDAJOB_GMAIL_LINK_ALLOW_HTTP"):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
@@ -56,9 +34,7 @@ def base_root(tmp_path: Path) -> Path:
     (tmp_path / "candidate_context").mkdir()
     (tmp_path / "config").mkdir()
     db_path = tmp_path / "data" / "pipeline.db"
-    conn = sqlite3.connect(str(db_path))
-    conn.executescript(_SCHEMA)
-    conn.close()
+    init_test_db(db_path)
     return tmp_path
 
 
@@ -201,3 +177,35 @@ def test_get_omits_voice_redact_warning_when_query_param_absent(client: TestClie
     response = client.get(f"/onboarding/gmail-config/{SID}/")
     assert response.status_code == 200
     assert "Voice samples were dropped" not in response.text
+
+
+def test_gate_renders_link_panel(base_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FINDAJOB_AUTH_USER", "admin")
+    monkeypatch.setenv("FINDAJOB_AUTH_PASS", "correct-horse-9")
+    monkeypatch.setattr(gmail_imap, "GMAIL_CONFIG_PATH", str(base_root / "config" / "gmail.json"))
+    monkeypatch.setattr(gmail_imap, "GMAIL_STATE_PATH", str(base_root / "config" / "gmail_state.json"))
+    app = create_app(
+        companies_root=base_root / "companies",
+        db_path=base_root / "data" / "pipeline.db",
+        base_root=base_root,
+    )
+    token = base64.b64encode(b"admin:correct-horse-9").decode()
+    authed = TestClient(app, base_url="https://testserver", headers={"Authorization": f"Basic {token}"})
+    body = authed.get(f"/onboarding/gmail-config/{SID}/").text
+    assert 'id="gmail-link-panel"' in body
+    assert "Let someone else connect their Gmail" in body
+    assert "Create link" in body
+    assert "No link sent yet." in body
+
+
+def test_gate_panel_says_set_sign_in_first_without_pair(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = client.get(f"/onboarding/gmail-config/{SID}/").text
+    assert 'id="gmail-link-panel"' in body
+    assert "Set a sign-in for this instance first." in body
+    assert "Create link" not in body
+
+
+def test_finish_error_rerender_has_no_link_panel(client: TestClient) -> None:
+    response = client.post(f"/onboarding/gmail-config/{SID}/finish")
+    assert response.status_code == 400
+    assert 'id="gmail-link-panel"' not in response.text
