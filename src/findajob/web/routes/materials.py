@@ -33,6 +33,7 @@ from findajob import actions
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
 from findajob.llm.openrouter import FreeModelsPaused
+from findajob.llm.tts import gemini_key_usable
 from findajob.paths import resolve_prep_folder
 from findajob.prep.briefing import find_briefing, read_briefing
 from findajob.prep.docx_postprocess import _linkify_contact_info
@@ -633,7 +634,10 @@ def folder_view(
 
     # Podcast section (#870). Detect which podcast formats have been generated
     # and build the context for the template's audio player + generate buttons.
+    # A saved key shows the section and any podcast already made (playing one needs
+    # no key); only a key findajob can send offers to make one.
     gemini_configured = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    podcasts_can_make = gemini_key_usable()
     job_id = row["id"] if row else None
     podcast_formats = _build_podcast_context(folder, db=db, job_id=job_id) if gemini_configured else []
 
@@ -677,6 +681,7 @@ def folder_view(
             "continue_prep_error": _folder_error(request, "continue_prep_error", free_mode_notice),
             "flashcards_data": flashcards_data,
             "gemini_configured": gemini_configured,
+            "podcasts_can_make": podcasts_can_make,
             "podcast_formats": podcast_formats,
             "podcast_error": _folder_error(request, "podcast_error", free_mode_notice),
             "study_materials": study_materials,
@@ -898,7 +903,9 @@ def generate_podcast_from_materials(
             format=podcast_format,
             error=f"{type(exc).__name__}: {exc}",
         )
-        unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable))
+        from findajob.llm.tts import GeminiKeyUnusable
+
+        unavailable = isinstance(exc, (DirectModelUnavailable, PodcastFormatUnavailable, GeminiKeyUnusable))
         code = "podcasts_unavailable" if unavailable else "generation_failed"
         return RedirectResponse(
             url=_back(fingerprint, next, param="podcast_error", code=code, job_anchor="listen"), status_code=303

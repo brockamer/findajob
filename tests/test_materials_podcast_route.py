@@ -97,6 +97,20 @@ def test_podcast_post_triggers_and_redirects(mock_gen, folder_client):
     mock_gen.assert_called_once()
 
 
+def test_podcast_post_with_an_unusable_key_says_podcasts_are_unavailable(folder_client, monkeypatch):
+    """A stale page can still POST: the key check stops it before any spend, with the plain sentence."""
+    from findajob.interview import orchestrator
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test key")
+    monkeypatch.setattr("findajob.llm.model_resolver.direct_model", lambda *_a, **_k: None)
+    client = folder_client(with_briefing=True, with_interview_prep=True)
+    with patch.object(orchestrator, "run_role") as run_role:
+        resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    run_role.assert_not_called()
+    assert resp.status_code == 303
+    assert "podcast_error=podcasts_unavailable" in resp.headers["location"]
+
+
 @patch("findajob.interview.orchestrator.generate_podcast_for_job")
 def test_podcast_post_unknown_format_is_refused(mock_gen, folder_client):
     """#1169: the format is checked against PODCAST_FORMATS, not a prompt dict."""
@@ -119,6 +133,27 @@ def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
     assert resp.status_code == 200
     assert "aren't ready yet" in resp.text
     assert "Request failed" not in resp.text
+
+
+def test_an_unusable_key_keeps_existing_podcasts_and_hides_the_make_buttons(folder_client, tmp_path, monkeypatch):
+    """Playing a podcast already made needs no key; making one needs a key findajob can send."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test key")
+    client = folder_client()
+    (tmp_path / "companies" / "Acme_Eng_2026-05-20_120000" / "interview_prep_podcast_brief.mp3").write_bytes(b"ID3")
+    resp = client.get("/materials/fp")
+    assert resp.status_code == 200
+    assert "interview_prep_podcast_brief.mp3" in resp.text
+    assert "<audio" in resp.text
+    assert "/materials/fp/podcast/" not in resp.text
+    text = " ".join(resp.text.replace("&#39;", "'").split())
+    assert "New podcasts can't be made: the Gemini key in settings can't be used." in text
+
+
+def test_a_usable_key_shows_the_make_buttons(folder_client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    resp = folder_client().get("/materials/fp")
+    assert "/materials/fp/podcast/brief" in resp.text
+    assert "can't be used" not in resp.text.replace("&#39;", "'")
 
 
 # ── An unusable TTS entry in config/model_pricing.yaml (#1169) ────────────

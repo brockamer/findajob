@@ -323,7 +323,7 @@ def test_translates_unknown_kind_fallback() -> None:
     from findajob.onboarding.interview_runner import _translate
 
     # Simulate the wrapper's actual emit shape for kind=unknown:
-    # openrouter.py emits "Unexpected error: {ClassName}: {detail}"
+    # openrouter.py emits "Unexpected error: {ClassName}." (an older shape carried ": {detail}")
     oe = OpenRouterError("Unexpected error: TypeError: ssl handshake fail", kind="unknown")
     ie = _translate(oe)
     assert ie.kind == "unknown"

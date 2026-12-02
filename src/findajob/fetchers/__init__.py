@@ -196,7 +196,7 @@ def fetch_linkedin_job_data(job_id):
             "title": clean_title(title) if title else None,
         }
     except Exception as e:
-        log_event("linkedin_get_error", job_id=job_id, error=str(e))
+        log_event("linkedin_get_error", job_id=job_id, error=type(e).__name__)
         return {"description": None, "company": None, "title": None}
 
 

@@ -385,7 +385,7 @@ NTFY_TOPIC=your-topic-name
 # FINDAJOB_WEB_URL=https://findajob.example   # the address you type into a browser to reach this instance; notification links, the Connect OpenRouter return address and the Gmail setup link use it (an http(s) address with no user info, query or fragment; unset or invalid keeps the request-derived return address) #1413
 # FINDAJOB_GMAIL_LINK_ALLOW_HTTP=1                     # lets a Gmail setup link open over plain http; private networks only (default: https only) #1077
 # FINDAJOB_WATCHTOWER_HTTP_URL=http://watchtower:8080  # Watchtower HTTP API base URL (optional; enables the dashboard "Update now" button #1017)
-# FINDAJOB_WATCHTOWER_HTTP_TOKEN=...                   # Watchtower HTTP API token (optional; required with FINDAJOB_WATCHTOWER_HTTP_URL)
+# FINDAJOB_WATCHTOWER_HTTP_TOKEN=...                   # Watchtower HTTP API token (optional; required with FINDAJOB_WATCHTOWER_HTTP_URL; no spaces: an unusable token logs watchtower_token_unusable)
 # FINDAJOB_BRIEFING_READY_WINDOW_DAYS=14               # days a briefing waits for Continue prep / Reject before the job returns to scored (default 14; 0 = never) #1222
 # FINDAJOB_LOCATION_GATE=off                           # turns the scoring location gate off and keeps config/target_locations.txt (default on when the file exists) #1217
 # FINDAJOB_LEARNED_ADJUSTMENT=off                      # turns the shadow learning pass off (default shadow; any value other than shadow or off counts as off and logs learned_adjustment_invalid) #1337

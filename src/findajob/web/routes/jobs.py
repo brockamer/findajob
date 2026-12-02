@@ -14,7 +14,6 @@ cannot collide because ``{fingerprint}`` never matches a ``/``.
 from __future__ import annotations
 
 import logging
-import os
 import re
 import sqlite3
 from datetime import UTC, date, datetime
@@ -28,6 +27,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from findajob import actions, config_loader, urlcheck
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
+from findajob.llm.tts import gemini_key_usable
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
 from findajob.web import decide, job_actions, job_documents, job_story
@@ -139,7 +139,7 @@ def _listen(
     made only when a key is set and the Interview notes exist in a real prep folder
     (``notes_ready``); an episode that already exists always shows.
     """
-    can_make = notes_ready and bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    can_make = notes_ready and gemini_key_usable()
     try:
         entries = _build_podcast_context(folder, db=db, job_id=job_id)
     except OSError:

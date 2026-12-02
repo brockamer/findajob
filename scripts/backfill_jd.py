@@ -12,7 +12,6 @@ Flags:
     --dry-run    report what would be fetched (--truncated mode only)
 """
 
-import os
 import re
 import sqlite3
 import sys
@@ -22,6 +21,7 @@ from datetime import UTC, datetime
 from findajob.audit import log_event
 from findajob.classification import JD_MAX_CHARS, strip_jd_boilerplate
 from findajob.db import connect
+from findajob.fetchers.adapters._keys import resolve_rapidapi_key
 from findajob.paths import BASE, IMAGE_ROOT, load_env
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -49,7 +49,7 @@ def fetch_linkedin_jd(api_id):
     """Fetch JD and company from LinkedIn API. Returns (description, company) or (None, None)."""
     import requests as req
 
-    api_key = os.environ.get("RAPIDAPI_KEY", "")
+    api_key = resolve_rapidapi_key("RAPIDAPI_KEY")
     if not api_key or not api_id:
         return None, None
     try:

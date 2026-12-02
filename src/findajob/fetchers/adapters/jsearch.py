@@ -111,7 +111,7 @@ class JSearchAdapter:
                     response.raise_for_status()
                     data = response.json()
                 except (requests.RequestException, ValueError) as e:
-                    log_event("jsearch_error", query=query, location=location, error=str(e))
+                    log_event("jsearch_error", query=query, location=location, error=type(e).__name__)
                     if loc_i < last_loc or q_i < last_q:
                         time.sleep(0.6)
                     continue
@@ -146,9 +146,11 @@ class JSearchAdapter:
                     params=self._params(query, location=location),
                     timeout=30,
                 )
-            except requests.RequestException as e:
+            except requests.RequestException:
                 if i == 0:
-                    return LiveTestResult(ok=False, bucket="network", per_query=[], auth_error=str(e))
+                    return LiveTestResult(
+                        ok=False, bucket="network", per_query=[], auth_error="Couldn't reach the job search service."
+                    )
                 rate_limited = True
                 break
 

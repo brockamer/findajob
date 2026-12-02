@@ -584,8 +584,14 @@ def _generate_podcast_if_configured(
     Non-fatal: failures log + notify but don't fail the overall run.
     Skips silently when the API key is absent (opt-in via env var).
     """
+    from findajob.llm.tts import gemini_key_usable  # noqa: PLC0415
+
     if not os.environ.get("GEMINI_API_KEY", "").strip():
         log_event("podcast_skipped", job_id=job_id, reason="no_gemini_api_key")
+        return
+    if not gemini_key_usable():
+        # A key that cannot be sent would fail only after the paid scriptwriter call.
+        log_event("podcast_skipped", job_id=job_id, reason="gemini_api_key_unusable")
         return
 
     try:
@@ -642,12 +648,14 @@ def generate_podcast_for_job(
     by the on-demand route handler (any format from the materials page).
     """
     from findajob.llm.model_resolver import direct_model  # noqa: PLC0415
-    from findajob.llm.tts import generate_podcast  # noqa: PLC0415
+    from findajob.llm.tts import generate_podcast, require_gemini_key  # noqa: PLC0415
 
     format_instructions = load_format_instructions(podcast_format)  # ValueError: unknown format or missing file
-    # Fail on a missing or unusable TTS entry (DirectModelUnavailable) before the
+    # Fail on a missing or unusable TTS entry (DirectModelUnavailable), or a Gemini
+    # key that is missing or cannot be sent (GeminiTTSError), before the
     # scriptwriter spends money on a script nothing can voice.
     direct_model("podcast_tts")
+    require_gemini_key()
 
     study_guide = _read_or_empty(_latest(prep_folder, re.compile(r"Study Guide.*\.md$")))
 
