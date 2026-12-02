@@ -1505,3 +1505,25 @@ button.chip:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* --- score check (#1405) --- */
+.match-page {
+  max-width: 720px;
+  margin-top: 12px;
+}
+.match-page details {
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.match-page summary {
+  cursor: pointer;
+}
+.match-bands {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.match-bands > li {
+  padding: 4px 0;
+}
