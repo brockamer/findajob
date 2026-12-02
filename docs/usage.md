@@ -363,7 +363,7 @@ Every rejection, including rejections *from* you and rejections *from companies*
 
 Applications where the company passed. The per-column filter row lets you narrow by Title, Company, Location (substring), Rel (min/max), Reason and Remote (popover multi-select), and the Not selected date range; AI notes and Notes can be turned on as columns. Active-filter chips and the 🔗 Copy link button work the same way as on the Rejected tab. The default sort is the newest company rejection first.
 
-The job's folder stays with your other application materials. Each row has an **Un-not-selected** button that moves the job back to the stage it had before (usually Applied) and takes away the marker file, and an inline dropdown to change the reason. A company rejection is not recorded as one of your own reject reasons. Rejections you make yourself are on the [Rejected tab](#the-rejected-tab-boardrejected).
+The job's folder stays with your other application materials. Each row has an **Un-not-selected** button that moves the job back to the stage it had before (usually Applied) and takes away the marker file, and an inline dropdown to change the reason. A company rejection does not count as one of your own rejections when findajob learns from the jobs you turn down. Rejections you make yourself are on the [Rejected tab](#the-rejected-tab-boardrejected).
 
 ---
 
