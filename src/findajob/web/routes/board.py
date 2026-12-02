@@ -13,11 +13,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.audit import log_event
 from findajob.background_tasks import running_prep_sql
-from findajob.config_loader import load_spend_ceiling
-from findajob.fetchers.adapters import registry as _adapter_registry
-from findajob.timeutil import pending_timezone
 from findajob.triage.schedule import next_triage_time
-from findajob.web import all_jobs, new_matches, update_check, view_prefs
+from findajob.web import all_jobs, new_matches, setup_reminders, update_check, view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.filters import (
@@ -297,53 +294,15 @@ def dashboard(
 
 
 def _active_sources_banner_state(request: Request) -> tuple[bool, int]:
-    """Decide whether to show the #603 banner + how many adapters would
-    fetch under the default. Returns ``(show_banner, default_count)``.
-
-    Banner shows iff `config/active_sources.txt` is absent AND the
-    `active_sources_banner_dismissed` cookie is unset. `default_count`
-    is included in the banner copy to give operators a concrete
-    "X adapters fetchable" signal even when they choose not to customize.
-    """
-    if request.cookies.get("active_sources_banner_dismissed") == "1":
-        return False, 0
-    if _adapter_registry._active_sources_path().exists():
-        return False, 0
-    # Count adapters that would actually fetch under the default — i.e.,
-    # in _DEFAULT_ACTIVE_SOURCES AND is_configured() True.
-    default_set = set(_adapter_registry._DEFAULT_ACTIVE_SOURCES)
-    count = 0
-    for cls in _adapter_registry.REGISTERED_ADAPTERS:
-        if cls.name not in default_set:
-            continue
-        try:
-            if cls().is_configured():
-                count += 1
-        except Exception:
-            pass
-    return True, count
+    return setup_reminders.sources_reminder(request.cookies)
 
 
 def _spend_ceiling_banner_state(request: Request) -> bool:
-    """Show the spend-ceiling nudge banner iff no ceiling is configured (#671).
-
-    Banner is suppressed when:
-    - ``load_spend_ceiling()`` returns a value (ceiling is set), or
-    - The ``spend_ceiling_banner_dismissed`` cookie is "1".
-    """
-    if request.cookies.get("spend_ceiling_banner_dismissed") == "1":
-        return False
-    return load_spend_ceiling() is None
+    return setup_reminders.budget_reminder(request.cookies)
 
 
 def _timezone_banner_state(request: Request) -> str | None:
-    """Return the onboarding-picked zone when it differs from the active TZ —
-    a restart is needed to apply it (#981) — unless the user dismissed the
-    banner. ``None`` hides the banner.
-    """
-    if request.cookies.get("timezone_banner_dismissed") == "1":
-        return None
-    return pending_timezone(request.app.state.base_root)
+    return setup_reminders.timezone_reminder(request.cookies, request.app.state.base_root)
 
 
 _FIRST_TRIAGE_WINDOW_HOURS = 48

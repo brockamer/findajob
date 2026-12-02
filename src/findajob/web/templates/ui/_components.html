@@ -87,7 +87,7 @@
     <div class="ic {{ tone }}" aria-hidden="true">{{ icon }}</div>
     <div>
       <h3>{{ title }}</h3>
-      <p>{{ text }}</p>
+      {% if text %}<p>{{ text }}</p>{% endif %}
     </div>
     <div class="acts">{% if caller is defined %}{{ caller() }}{% elif actions %}{{ actions }}{% endif %}</div>
   </div>

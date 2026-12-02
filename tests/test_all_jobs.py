@@ -612,3 +612,24 @@ def test_a_set_aside_row_shows_no_reason_even_when_triage_stored_other(base: Pat
     )
     add_stage(base, user, "rejected", at="2026-03-09 09:00:00", old="scored")
     assert _rv(base, "up").story == "You passed 3 days ago · Other"
+
+
+def test_view_where_is_the_chip_condition(base: Path) -> None:
+    _seed(base)
+    conn = _conn(base)
+    try:
+        kept = new_matches.kept_briefing_fingerprints(conn)
+    finally:
+        conn.close()
+    assert kept  # the seed keeps a briefing, so the kept-dependent chips differ from the empty case
+    for view in all_jobs.VIEWS:
+        assert all_jobs.view_where(view.id, kept) == view.where(kept)
+        assert all_jobs.view_where(view.id, frozenset()) == view.where(frozenset())
+    assert all_jobs.view_where("new", kept) != all_jobs.view_where("new", frozenset())
+
+
+def test_view_where_refuses_an_unknown_id() -> None:
+    with pytest.raises(KeyError):
+        all_jobs.view_where("bogus", frozenset())
+    with pytest.raises(KeyError):
+        all_jobs.view_where("", frozenset())

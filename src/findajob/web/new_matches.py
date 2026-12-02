@@ -132,9 +132,13 @@ def kept_briefing_fingerprints(db: sqlite3.Connection) -> frozenset[str]:
     return frozenset(str(r[0]) for r in rows if find_briefing(r[1]) is not None)
 
 
-def load_queue(db: sqlite3.Connection) -> list[QueueItem]:
-    """The new matches, best first, then the jobs flagged for a check."""
-    kept = kept_briefing_fingerprints(db)
+def load_queue(db: sqlite3.Connection, kept: frozenset[str] | None = None) -> list[QueueItem]:
+    """The new matches, best first, then the jobs flagged for a check.
+
+    A caller that already holds ``kept_briefing_fingerprints(db)`` passes it, so the disk check runs once.
+    """
+    if kept is None:
+        kept = kept_briefing_fingerprints(db)
     items: list[QueueItem] = []
     for row in db.execute(_MATCH_SQL, (DASHBOARD_SCORE_MIN,)).fetchall():
         if row[0] in kept:
