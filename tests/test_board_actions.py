@@ -1338,6 +1338,39 @@ class TestPromote:
         assert response.status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("route", "fingerprint", "stage"),
+    [("promote", "fp_manual", "manual_review"), ("un-reject", "fp_user_rej_race", "rejected")],
+)
+def test_a_prep_claim_after_the_read_answers_409_with_the_still_working_sentence(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, route: str, fingerprint: str, stage: str
+):
+    """#1424: Promote and Un-reject refuse a job a prep claim took after their read (the existing sentence)."""
+    from findajob import actions
+    from findajob.web.job_actions import NOTICES
+    from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+    if route == "un-reject":
+        _seed_user_rejected_job(client, fingerprint)
+    real = actions._transition_job
+
+    def _read_then_claim(db, fp):
+        row = real(db, fp)
+        db.execute("UPDATE jobs SET stage='prep_in_progress' WHERE fingerprint=?", (fp,))
+        db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep', 'running')", (row["id"],))
+        db.commit()
+        return row
+
+    monkeypatch.setattr(actions, "_transition_job", _read_then_claim)
+
+    response = client.post(f"/board/jobs/{fingerprint}/{route}")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == NOTICES["prep_running"]
+    assert response.headers[TOAST_DETAIL_HEADER] == "1"
+    assert _fetch_stage(client, fingerprint) == "prep_in_progress"
+
+
 # ── /un-reject handler ────────────────────────────────────────────────────
 
 

@@ -193,3 +193,17 @@ def test_manual_prep_resets_the_job_when_the_launch_fails(manual_env, monkeypatc
     assert stage == "scored"
     assert status == "failed"
     assert "Popen failed" in error
+
+
+def test_manual_prep_stamps_stage_updated_in_the_claim_format(manual_env, monkeypatch):
+    """#1424: the watchdog's stranded-job pass ages a row from stage_updated, so the insert must set it."""
+    from datetime import datetime
+
+    _launch(monkeypatch, _FakeProc([0]))
+
+    assert _run_main() == 0
+
+    conn = sqlite3.connect(manual_env)
+    stamp = conn.execute("SELECT stage_updated FROM jobs WHERE company='Acme'").fetchone()[0]
+    conn.close()
+    assert datetime.fromisoformat(stamp).tzinfo is not None

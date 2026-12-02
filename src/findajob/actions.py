@@ -478,10 +478,12 @@ def reset_prep_to_scored(
     *,
     task_id: int | None = None,
     require_running: bool = True,
+    from_stage: str = "prep_in_progress",
 ) -> bool:
     """Roll a failed prep attempt back from prep_in_progress to scored.
 
-    Guards on stage='prep_in_progress' so a job that raced ahead to
+    Guards on stage='prep_in_progress' (``from_stage``: a ``--phase=all`` run
+    resets from the ``briefing_ready`` row Phase A wrote) so a job that raced ahead to
     materials_drafted or was moved to applied isn't clobbered. Writes both an
     audit_log entry and a prep_failed_reset event — without the audit entry,
     the 60-min stale-prep reset can't distinguish real hangs from silent
@@ -499,14 +501,14 @@ def reset_prep_to_scored(
     guard, guard_params = prep_run_guard(task_id, require_running=require_running)
     cur = conn.execute(
         "UPDATE jobs SET stage='scored', prep_folder_path=NULL, "
-        "stage_updated=?, updated_at=? WHERE id=? AND stage='prep_in_progress'" + guard,
-        (now, now, job_id, *guard_params),
+        "stage_updated=?, updated_at=? WHERE id=? AND stage=?" + guard,
+        (now, now, job_id, from_stage, *guard_params),
     )
     if cur.rowcount == 0:
         conn.commit()  # release the no-op transaction
         return False
     # Stage UPDATE + audit row commit together (#958): write_audit's commit flushes both.
-    write_audit(conn, job_id, "stage", "prep_in_progress", "scored")
+    write_audit(conn, job_id, "stage", from_stage, "scored")
     log_event("prep_failed_reset", job_id=job_id, reason=reason)
     return True
 
@@ -553,6 +555,82 @@ def reset_prep_to_briefing_ready(
     write_audit(conn, job_id, "stage", "prep_in_progress", "briefing_ready")
     log_event("prep_phase_b_failed_reset", job_id=job_id, reason=reason)
     return True
+
+
+def reset_stranded_prep(
+    conn: sqlite3.Connection,
+    job_id: str,
+    *,
+    seen_stage_updated: str | None,
+) -> str | None:
+    """Return a job stranded at ``prep_in_progress`` to where its work left off (#1424).
+
+    For the watchdog's sweep of a job no prep task owns. One conditional
+    ``UPDATE`` writes the reset: the row must still be at ``prep_in_progress``
+    with the ``stage_updated`` and ``prep_folder_path`` the caller read, and no
+    prep task of the job may be running. A claim or a stage move that lands
+    after the read therefore wins, and nothing is written.
+
+    The target is ``briefing_ready`` (``prep_folder_path`` kept) only when the
+    stored folder holds a briefing on disk (:func:`findajob.prep.briefing.find_briefing`);
+    otherwise ``scored`` with ``prep_folder_path`` cleared. The stage audit row
+    commits with the ``UPDATE``.
+
+    A briefing folder under a stage directory (``companies/_waitlisted/``,
+    ``companies/_rejected/``: a reactivate-and-prep move that raised, or a Redo whose
+    worker died) is brought back to ``companies/``. The same ``UPDATE`` writes the new
+    path, and the folder moves after the commit (``prep_stranded_folder_moved``). When
+    ``companies/<name>`` already exists the job goes to ``scored`` with the path cleared
+    instead (``prep_stranded_folder_kept``). A move that raises is logged
+    (``prep_stranded_move_failed``) and left: the next Continue finds the folder missing
+    and returns the job to ``scored``.
+
+    Returns the stage the job moved to, or ``None`` when nothing was written.
+    """
+    from findajob.prep.briefing import find_briefing
+
+    row = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if row is None:
+        return None
+    stored = row[0]
+    briefing = find_briefing(stored) if stored else None
+    target = "briefing_ready" if briefing is not None else "scored"
+    new_path: str | None = stored if target == "briefing_ready" else None
+    move_from: str | None = None
+    if briefing is not None:
+        folder = briefing.parent
+        if folder.parent.name.startswith("_"):
+            dest = os.path.join(BASE, "companies", folder.name)
+            if os.path.exists(dest):
+                target, new_path = "scored", None
+                log_event("prep_stranded_folder_kept", job_id=job_id, folder=str(folder), dest=dest)
+            else:
+                new_path, move_from = dest, str(folder)
+    now = datetime.now(UTC).isoformat()
+    cur = conn.execute(
+        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=?, prep_folder_path=? "
+        "WHERE id=? AND stage='prep_in_progress' AND stage_updated IS ? AND prep_folder_path IS ? "
+        f"AND NOT {running_prep_sql('jobs.id')}",
+        (target, now, now, new_path, job_id, seen_stage_updated, stored),
+    )
+    if cur.rowcount == 0:
+        conn.commit()  # release the no-op transaction
+        return None
+    # Stage UPDATE + audit row commit together (#958).
+    write_audit(conn, job_id, "stage", "prep_in_progress", target)
+    if move_from is not None and new_path is not None:
+        try:
+            shutil.move(move_from, new_path)
+            log_event("prep_stranded_folder_moved", job_id=job_id, src=move_from, dest=new_path)
+        except Exception as exc:  # noqa: BLE001 — the DB side is committed; leave the folder and say so
+            log_event(
+                "prep_stranded_move_failed",
+                job_id=job_id,
+                src=move_from,
+                dest=new_path,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+    return target
 
 
 def reset_briefing_ready_to_scored(
@@ -647,6 +725,8 @@ def promote_to_scored(
     conn: sqlite3.Connection,
     job: Any,
     reason: str = "Promoted from web UI",
+    *,
+    expect_stage: str | None = None,
 ) -> None:
     """Promote a job to stage='scored' with relevance_score=7.
 
@@ -660,16 +740,22 @@ def promote_to_scored(
 
     The operator's act makes the score operator-set (``scored_by='operator'``),
     so ``rescore_all`` and the shadow loop leave the row alone.
+
+    ``expect_stage``: see :func:`handle_rejection`.
     """
     now = datetime.now(UTC).isoformat()
     old_stage = job["stage"]
-    conn.execute(
+    guard, guard_params = _stage_guard(expect_stage)
+    cur = conn.execute(
         """UPDATE jobs SET relevance_score=7, stage='scored',
                 score_status='scored', score_flag_reason=?,
                 stage_updated=?, updated_at=?, scored_by='operator'
-           WHERE id=?""",
-        (reason, now, now, job["id"]),
+           WHERE id=?"""
+        + guard,
+        (reason, now, now, job["id"], *guard_params),
     )
+    if expect_stage is not None:
+        _require_landed(conn, cur)
     # Stage UPDATE + audit row commit together (#958): write_audit's commit flushes both.
     write_audit(conn, job["id"], "stage", old_stage, "scored")
     log_event("review_promoted", job_id=job["id"], company=job["company"], title=job["title"])
@@ -699,6 +785,7 @@ def un_reject_job(
     overwrite_fields: dict[str, str],
     *,
     deferred_fs: list[FsOp] | None = None,
+    expect_stage: str | None = None,
 ) -> None:
     """Reverse a user rejection: restore to scored, delete feedback_log rows.
 
@@ -710,7 +797,9 @@ def un_reject_job(
 
     Args:
         deferred_fs: See module docstring.
+        expect_stage: See :func:`handle_rejection`. Only valid with ``deferred_fs=None``.
     """
+    assert expect_stage is None or deferred_fs is None
     own_transaction = deferred_fs is None
     fs_ops: list[FsOp] = []
 
@@ -720,8 +809,12 @@ def un_reject_job(
     params: list = [now]
     _apply_overwrite_fields(set_parts, params, overwrite_fields)
     params.append(job["id"])
+    guard, guard_params = _stage_guard(expect_stage)
+    params.extend(guard_params)
 
-    conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?", params)
+    cur = conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?{guard}", params)
+    if expect_stage is not None:
+        _require_landed(conn, cur)
     conn.execute("DELETE FROM feedback_log WHERE job_id=?", (job["id"],))
 
     folder = _prep_folder(job["prep_folder_path"] if job["prep_folder_path"] else None)
@@ -1143,6 +1236,7 @@ def reactivate_from_ingest(
     overwrite_fields: dict[str, str],
     *,
     deferred_fs: list[FsOp] | None = None,
+    expect_stage: str | None = None,
 ) -> None:
     """Reactivate a waitlisted job via manual ingest.
 
@@ -1153,7 +1247,9 @@ def reactivate_from_ingest(
 
     Args:
         deferred_fs: See module docstring.
+        expect_stage: See :func:`handle_rejection`. Only valid with ``deferred_fs=None``.
     """
+    assert expect_stage is None or deferred_fs is None
     own_transaction = deferred_fs is None
     fs_ops: list[FsOp] = []
 
@@ -1163,8 +1259,12 @@ def reactivate_from_ingest(
     params: list = [now]
     _apply_overwrite_fields(set_parts, params, overwrite_fields)
     params.append(job["id"])
+    guard, guard_params = _stage_guard(expect_stage)
+    params.extend(guard_params)
 
-    conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?", params)
+    cur = conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?{guard}", params)
+    if expect_stage is not None:
+        _require_landed(conn, cur)
 
     folder = _prep_folder(job["prep_folder_path"] if job["prep_folder_path"] else None)
     if folder and os.path.isdir(folder):
@@ -1339,6 +1439,33 @@ def claim_prep_slot(
     return "invalid_stage"
 
 
+def _reset_after_launch_failure(db: sqlite3.Connection, job_id: str, kind: str, task_id: int) -> None:
+    """Return a job whose prep process never started to a state the user can act on (#1424).
+
+    Phase B goes back to ``briefing_ready``. Phase A uses the stranded pass's rule: back
+    to ``briefing_ready`` with the path kept when the job's current folder holds a briefing
+    (a reactivate-and-prep launch has just moved its folder back), else to ``scored`` with
+    the path cleared. The task is already failed, so the reset passes
+    ``require_running=False`` and keeps only the "no newer prep run" half of the run token:
+    a newer claim is never overwritten. Best-effort: the caller re-raises the launch error
+    either way, and the watchdog's stranded-job pass backstops a reset that fails.
+    """
+    from findajob.prep.briefing import find_briefing
+
+    reason = "launch_failed"
+    try:
+        keep_briefing = kind == "prep_phase_b"
+        if not keep_briefing:
+            row = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+            keep_briefing = bool(row and row[0] and find_briefing(row[0]) is not None)
+        if keep_briefing:
+            reset_prep_to_briefing_ready(db, job_id, reason=reason, task_id=task_id, require_running=False)
+        else:
+            reset_prep_to_scored(db, job_id, reason=reason, task_id=task_id, require_running=False)
+    except Exception as exc:  # noqa: BLE001 — never mask the launch error being re-raised
+        log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(exc).__name__}: {exc}")
+
+
 def _launch_prep_subprocess(
     db: sqlite3.Connection,
     job: sqlite3.Row,
@@ -1378,6 +1505,7 @@ def _launch_prep_subprocess(
         )
     except Exception as e:
         record_failed(db, task_id, error_message=f"Popen failed: {e}")
+        _reset_after_launch_failure(db, job["id"], kind, task_id)
         raise
     # Backfill the PID once we have it. Best-effort, and outside the Popen try:
     # the child is already running, so a failed backfill (a locked database)
@@ -2445,14 +2573,19 @@ def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Undo a rejection: back to ``scored``, ``feedback_log`` row deleted. Board ``/un-reject``.
 
     Gate order: unknown fingerprint (``not_found``) -> stage must be ``rejected``
-    (``wrong_stage``) -> :func:`un_reject_job` with no overwritten fields.
+    (``wrong_stage``) -> :func:`un_reject_job` with no overwritten fields, whose stage
+    write needs the stage read here and no running prep task; a miss is named by
+    :func:`_missed_write`.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
         return ActionResult("not_found")
     if job["stage"] != "rejected":
         return ActionResult("wrong_stage", stage=job["stage"])
-    un_reject_job(db, job, overwrite_fields={})
+    try:
+        un_reject_job(db, job, overwrite_fields={}, expect_stage=job["stage"])
+    except StageMoved:
+        return _missed_write(db, job["id"], "scored")
     return ActionResult("done", stage="scored")
 
 
@@ -2476,14 +2609,19 @@ def request_promote(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Keep a weak or under-review job: score 7, stage ``scored``. Board ``/promote``.
 
     Gate order: unknown fingerprint (``not_found``) -> stage must be
-    ``manual_review`` or ``scored`` (``wrong_stage``) -> :func:`promote_to_scored`.
+    ``manual_review`` or ``scored`` (``wrong_stage``) -> :func:`promote_to_scored`, whose
+    stage write needs the stage read here and no running prep task; a miss is named by
+    :func:`_missed_write`.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
         return ActionResult("not_found")
     if job["stage"] not in PROMOTABLE_STAGES:
         return ActionResult("wrong_stage", stage=job["stage"])
-    promote_to_scored(db, job, reason="Promoted from web UI")
+    try:
+        promote_to_scored(db, job, reason="Promoted from web UI", expect_stage=job["stage"])
+    except StageMoved:
+        return _missed_write(db, job["id"], "scored")
     return ActionResult("done", stage="scored")
 
 

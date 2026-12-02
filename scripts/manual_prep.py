@@ -75,9 +75,10 @@ def main():
     # prep_in_progress row (#1141), and its final write is guarded on it.
     conn = connect(DB_PATH, timeout=30)
     conn.execute(
-        """INSERT INTO jobs (id, fingerprint, source, title, company, url, raw_jd_text, stage, created_at, updated_at)
-        VALUES (?, ?, 'manual', ?, ?, ?, ?, 'prep_in_progress', ?, ?)""",
-        (job_id, hashlib.sha256(url.encode()).hexdigest()[:16], title, company, url, jd_text, now, now),
+        """INSERT INTO jobs (id, fingerprint, source, title, company, url, raw_jd_text, stage, stage_updated,
+                            created_at, updated_at)
+        VALUES (?, ?, 'manual', ?, ?, ?, ?, 'prep_in_progress', ?, ?, ?)""",
+        (job_id, hashlib.sha256(url.encode()).hexdigest()[:16], title, company, url, jd_text, now, now, now),
     )
     conn.commit()
     # A background_tasks row lets the watchdog reset the job if this run dies

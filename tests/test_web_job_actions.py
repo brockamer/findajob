@@ -460,6 +460,31 @@ def test_keep_promotes_a_check_this_one_job(client: TestClient, base: Path) -> N
     assert _stage(base) == "scored"
 
 
+@pytest.mark.parametrize(("route", "stage"), [("undo-pass", "rejected"), ("keep", "manual_review")])
+def test_a_prep_claim_after_the_read_is_refused_as_prep_running(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch, route: str, stage: str
+) -> None:
+    """#1424: Undo pass and Keep refuse a job a prep claim took after their read, with the existing notice."""
+    from findajob import actions
+
+    job_id = seed_job(base, stage=stage)
+    real = actions._transition_job
+
+    def _read_then_claim(db, fp):
+        row = real(db, fp)
+        db.execute("UPDATE jobs SET stage='prep_in_progress' WHERE fingerprint=?", (fp,))
+        db.commit()
+        _seed_task(base, job_id)
+        return row
+
+    monkeypatch.setattr(actions, "_transition_job", _read_then_claim)
+
+    r = _post(client, route)
+
+    assert (r.status_code, r.headers["location"]) == (303, "/jobs/fp/?action_error=prep_running#actions")
+    assert _stage(base) == "prep_in_progress"
+
+
 # ── undo-applied: the one HTMX route ───────────────────────────────────────────
 
 
