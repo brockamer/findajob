@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import re
 import sqlite3
-from datetime import date, datetime
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from findajob import config_loader
 from findajob.fetchers.adapters import registry
-from findajob.web import decide, job_story, next_steps, update_check
+from findajob.web import decide, next_steps, update_check
 from findajob.web.app import create_app
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG
 from findajob.web.routes import materials
@@ -39,7 +39,6 @@ WHEN = "tonight at 2:00 AM"
 @pytest.fixture(autouse=True)
 def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TZ", "UTC")
-    monkeypatch.setattr(job_story, "today_local", lambda tz=None, now=None: date(2026, 3, 30))
     monkeypatch.setattr(next_route, "_now", lambda: datetime(2026, 3, 30, 9, 0))
     monkeypatch.setattr(decide, "next_search_words", lambda now: WHEN)
     monkeypatch.setattr(next_route, "is_currently_running", lambda slug, root: False)
@@ -243,7 +242,7 @@ def test_the_page_shows_the_heading_the_strip_and_start_deciding(base: Path, cli
 def test_the_strip_counts_and_links_follow_the_count_strip_rule(base: Path, client: TestClient) -> None:
     _full_day(base)
     html = _page(client)
-    start = html.index('<nav class="strip"')
+    start = html.index('<nav class="next-strip"')
     nav = html[start : html.index("</nav>", start)]
     chips = [(a["href"], label) for a, label in _anchors(nav) if a["class"] == "chip"]
     assert chips == [
@@ -327,6 +326,45 @@ def test_a_summary_card_links_to_the_list(base: Path, client: TestClient) -> Non
     see = [a for a, label in _anchors(html) if label == "See them"]
     assert [(a["href"], a["class"]) for a in see] == [("/jobs/?view=ready", "btn primary")]
     assert "Drafts ready for Lakeside Supply" not in html
+
+
+def test_a_summary_card_has_no_empty_paragraph(base: Path, client: TestClient) -> None:
+    for n in range(4):
+        seed_job(base, fingerprint=f"d{n}", url=f"https://example.org/d{n}", stage="materials_drafted")
+    html = _page(client)
+    assert "Drafts ready for 4 jobs" in html
+    assert "<p></p>" not in html
+    assert not re.search(r"<p>\s*</p>", html)
+
+
+def test_text_from_a_suggestion_a_company_and_a_title_is_escaped(base: Path, client: TestClient) -> None:
+    _email(base, 1, subject="<b>x</b>")
+    seed_job(
+        base,
+        fingerprint="xs",
+        url="https://example.org/xs",
+        stage="materials_drafted",
+        company="Co <i>y</i>",
+        title="Lead <i>y</i>",
+    )
+    html = _page(client)
+    assert "&lt;b&gt;" in html
+    assert "&lt;i&gt;" in html
+    assert "<b>x</b>" not in html
+    assert "<i>y</i>" not in html
+
+
+def test_the_search_facts_are_not_read_when_the_page_has_steps(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*args: object) -> object:
+        raise AssertionError("a search fact was read for a page with steps")
+
+    seed_job(base, fingerprint="n9", relevance_score=9)
+    monkeypatch.setattr(decide, "next_search_words", boom)
+    monkeypatch.setattr(next_route, "is_currently_running", boom)
+    _page(client)
+    _page(client, "/next/steps", headers=HX)
 
 
 # ── Empty states ──────────────────────────────────────────────────────────────

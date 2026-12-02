@@ -671,17 +671,24 @@ def digest(home: Home) -> str:
 
 
 def _empty(
-    db: sqlite3.Connection, *, when: str | None, search_enabled: bool, searching: bool, has_researching: bool
+    db: sqlite3.Connection,
+    *,
+    when: Callable[[], str | None],
+    search_enabled: Callable[[], bool],
+    searching: Callable[[], bool],
+    has_researching: bool,
 ) -> Empty | None:
+    """The empty state. Each search fact is read here, only when the state needs it."""
     first_run = not db.execute("SELECT EXISTS (SELECT 1 FROM jobs)").fetchone()[0]
     if has_researching and not first_run:
         return None  # something is still being worked on, so the day is not done
-    if searching:
+    if searching():
         return Empty("searching", decide.SEARCHING, False)
+    next_search = when()
     if first_run:
-        return Empty("first_run", decide.first_run_text(when), search_enabled)
-    text = ALL_DONE + (ALL_DONE_NEXT.format(when=when) if when else "")
-    return Empty("all_done", text, search_enabled)
+        return Empty("first_run", decide.first_run_text(next_search), search_enabled())
+    text = ALL_DONE + (ALL_DONE_NEXT.format(when=next_search) if next_search else "")
+    return Empty("all_done", text, search_enabled())
 
 
 def build(
@@ -696,16 +703,18 @@ def build(
     timezone: str | None,
     budget: bool,
     sources: tuple[bool, int],
-    when: str | None,
-    search_enabled: bool,
-    searching: bool,
+    when: Callable[[], str | None],
+    search_enabled: Callable[[], bool],
+    searching: Callable[[], bool],
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
     ``kept`` is ``new_matches.kept_briefing_fingerprints(db)``, read once and handed to every rule.
     ``now`` is naive local time. ``update``, ``timezone``, ``budget`` and ``sources`` are the results of
-    ``update_check.update_banner_state`` and ``setup_reminders``. ``when`` is ``decide.next_search_words``,
-    ``search_enabled`` is whether the triage tile is on, and ``searching`` whether a search is running.
+    ``update_check.update_banner_state`` and ``setup_reminders``. The search facts are callables, called
+    only when the page shows an empty state, so a page with steps (and every poll of it) reads none:
+    ``when`` gives ``decide.next_search_words``, ``search_enabled`` whether the triage tile is on, and
+    ``searching`` whether a search is running.
     The main cards come in the order of D2, and ``count`` is how many there are.
     """
     ready = ready_steps(db, kept)

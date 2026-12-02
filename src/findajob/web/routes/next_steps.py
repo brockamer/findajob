@@ -27,7 +27,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob.timeutil import local_zoneinfo
-from findajob.web import decide, job_story, new_matches, next_steps, setup_reminders, update_check
+from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.routes.decide import SEARCH_NOW_URL
 from findajob.web.routes.materials import get_db
@@ -46,16 +46,22 @@ def _now() -> datetime:
 def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Connection) -> next_steps.Home:
     """Everything the page shows, with each input read once.
 
-    ``tz`` is ``None`` for the stack's own zone, the same value ``today`` is computed with. The setup
-    reminders read the board banners' dismissal cookies and write none.
+    ``now`` is the one clock: the greeting and ``today`` both come from it, and ``tz`` is ``None`` for
+    the stack's own zone, the zone ``_now`` reads. The setup reminders read the board banners' dismissal
+    cookies and write none. The search facts are passed as callables, so a page with steps and every
+    poll of it read none of them.
     """
     base_root = request.app.state.base_root
     now = _now()
-    tile = CRON_TILES_BY_SLUG.get("triage")
+
+    def search_enabled() -> bool:
+        tile = CRON_TILES_BY_SLUG.get("triage")
+        return tile is not None and tile.enabled
+
     return next_steps.build(
         db,
         kept=new_matches.kept_briefing_fingerprints(db),
-        today=job_story.today_local(None),
+        today=now.date(),
         tz=None,
         now=now,
         companies_root=request.app.state.companies_root,
@@ -63,9 +69,9 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
         timezone=setup_reminders.timezone_reminder(request.cookies, base_root),
         budget=setup_reminders.budget_reminder(request.cookies),
         sources=setup_reminders.sources_reminder(request.cookies),
-        when=decide.next_search_words(now),
-        search_enabled=tile is not None and tile.enabled,
-        searching=is_currently_running("triage", base_root),
+        when=lambda: decide.next_search_words(now),
+        search_enabled=search_enabled,
+        searching=lambda: is_currently_running("triage", base_root),
     )
 
 

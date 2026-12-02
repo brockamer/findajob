@@ -18,7 +18,7 @@
   <h1>{{ home.heading }}</h1>
   {% if home.subline %}<p class="muted">{{ home.subline }}</p>{% endif %}
   {% if home.strip %}
-  <nav class="strip" aria-label="Your search at a glance">
+  <nav class="next-strip" aria-label="Your search at a glance">
     {%- for item in home.strip %}
     {{ chip(item.label, item.count, href=item.href) }}
     {%- if not loop.last %}<span class="arrow" aria-hidden="true">→</span>{% endif %}
@@ -36,7 +36,7 @@
   </div>
   {% endif %}
   {% if home.empty %}
-  <section class="card pad empty" id="next-empty">
+  <section class="card pad next-empty" id="next-empty">
     <p>{{ home.empty.text }}</p>
     {% if home.empty.search_now %}
     <form class="inline-form" method="post" action="{{ search_url }}"><input type="hidden" name="next" value="decide"><button class="btn primary" type="submit">{{ labels.SEARCH_NOW }}</button></form>
@@ -45,7 +45,7 @@
   {% endif %}
   {% if home.also %}
   <h2 class="label">Also</h2>
-  <div class="steps also">
+  <div class="steps next-also">
     {%- for s in home.also %}{{ card(s) }}{% endfor %}
   </div>
   {% endif %}

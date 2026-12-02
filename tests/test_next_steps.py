@@ -888,6 +888,7 @@ NOW = datetime(2026, 3, 30, 9, 30)
 
 
 def _build(base: Path, db: sqlite3.Connection, **over: object) -> next_steps.Home:
+    """``build`` with the search facts given as plain values (wrapped in callables) or as callables."""
     args: dict[str, object] = {
         "kept": _kept(db),
         "today": TODAY,
@@ -903,7 +904,58 @@ def _build(base: Path, db: sqlite3.Connection, **over: object) -> next_steps.Hom
         "searching": False,
     }
     args.update(over)
+    for name in ("when", "search_enabled", "searching"):
+        value = args[name]
+        if not callable(value):
+            args[name] = lambda value=value: value
     return next_steps.build(db, **args)  # type: ignore[arg-type]
+
+
+def _boom() -> object:
+    raise AssertionError("a search fact was read for a page that does not show the empty state")
+
+
+def test_the_search_facts_are_not_read_while_there_are_main_steps(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="n9", relevance_score=9)
+    home = _build(base, db, when=_boom, search_enabled=_boom, searching=_boom)
+    assert home.count == 1
+    assert home.empty is None
+
+
+def test_the_search_facts_are_not_read_while_something_is_researching(base: Path, db: sqlite3.Connection) -> None:
+    job_id = seed_job(base, fingerprint="wr", stage="briefing_ready")
+    _task(base, job_id, "prep")
+    home = _build(base, db, when=_boom, search_enabled=_boom, searching=_boom)
+    assert home.count == 0
+    assert home.empty is None
+
+
+def test_a_running_search_reads_only_that_fact(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    home = _build(base, db, when=_boom, search_enabled=_boom, searching=lambda: True)
+    assert home.empty == next_steps.Empty("searching", decide.SEARCHING, False)
+
+
+def test_each_search_fact_is_read_once_for_an_empty_state(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="a", stage="rejected")
+    reads: list[str] = []
+
+    def fact(name: str, value: object) -> object:
+        def read() -> object:
+            reads.append(name)
+            return value
+
+        return read
+
+    home = _build(
+        base,
+        db,
+        when=fact("when", "tonight"),
+        search_enabled=fact("search_enabled", True),
+        searching=fact("searching", False),
+    )
+    assert home.empty is not None and home.empty.kind == "all_done"
+    assert sorted(reads) == ["search_enabled", "searching", "when"]
 
 
 def test_a_day_with_things_to_do_counts_only_the_main_cards(base: Path, db: sqlite3.Connection) -> None:

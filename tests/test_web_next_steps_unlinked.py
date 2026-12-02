@@ -7,21 +7,23 @@ until #1406. The one link to it goes from the decide deck, one new page to anoth
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from findajob import config_loader
-from findajob.web import job_story
+from findajob.web import update_check
+from findajob.web.routes import next_steps as next_route
 from tests.job_page_seed import client_for, make_base, seed_job
 
 
 @pytest.fixture(autouse=True)
 def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TZ", "UTC")
-    monkeypatch.setattr(job_story, "today_local", lambda tz=None, now=None: date(2026, 3, 20))
+    monkeypatch.setattr(next_route, "_now", lambda: datetime(2026, 3, 20, 9, 0))
+    monkeypatch.setattr(update_check, "update_banner_state", lambda request, background_tasks: None)
 
 
 @pytest.fixture(autouse=True)
