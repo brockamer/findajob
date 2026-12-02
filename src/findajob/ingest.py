@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from findajob.actions import reactivate_from_ingest, refresh_active_job, un_reject_job
+from findajob.actions import StageMoved, reactivate_from_ingest, refresh_active_job, un_reject_job
 from findajob.audit import log_event
 from findajob.cleaning import (
     clean_company,
@@ -70,18 +70,19 @@ class IngestResult:
 _APPLIED_STAGES = frozenset({"applied", "interview", "offer", "withdrawn", "withdrawn_fallback"})
 
 
+_DUPLICATE_ROW_SQL = (
+    "SELECT id, fingerprint, title, company, stage, relevance_score, reject_reason, prep_folder_path "
+    "FROM jobs WHERE id=?"
+)
+
+
 def _handle_duplicate(
     conn: sqlite3.Connection,
     existing_id: str,
     overwrite_fields: dict[str, str],
 ) -> IngestResult:
     """Fetch the existing row and route to the right resurface path."""
-    row = conn.execute(
-        """SELECT id, fingerprint, title, company, stage, relevance_score,
-                  reject_reason, prep_folder_path
-           FROM jobs WHERE id=?""",
-        (existing_id,),
-    ).fetchone()
+    row = conn.execute(_DUPLICATE_ROW_SQL, (existing_id,)).fetchone()
 
     stage = row["stage"]
     common = {
@@ -102,13 +103,19 @@ def _handle_duplicate(
             **common,
         )
 
-    if stage == "rejected":
-        un_reject_job(conn, row, overwrite_fields)
-        return IngestResult(status="resurfaced", **common)
+    # The stage writes below need the stage read above and no running prep task. A row
+    # a prep claim (or another move) took since the read is no longer rejected or
+    # waitlisted: re-read it and refresh it in place, as for any active job.
+    try:
+        if stage == "rejected":
+            un_reject_job(conn, row, overwrite_fields, expect_stage=stage)
+            return IngestResult(status="resurfaced", **common)
 
-    if stage == "waitlisted":
-        reactivate_from_ingest(conn, row, overwrite_fields)
-        return IngestResult(status="resurfaced", **common)
+        if stage == "waitlisted":
+            reactivate_from_ingest(conn, row, overwrite_fields, expect_stage=stage)
+            return IngestResult(status="resurfaced", **common)
+    except StageMoved:
+        row = conn.execute(_DUPLICATE_ROW_SQL, (existing_id,)).fetchone()
 
     # scored / manual_review / prep_in_progress / materials_drafted
     refresh_active_job(conn, row, overwrite_fields)

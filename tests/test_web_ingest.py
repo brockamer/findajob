@@ -49,6 +49,16 @@ CREATE TABLE audit_log (
     changed_at TEXT DEFAULT (datetime('now')),
     changed_by TEXT DEFAULT 'system'
 );
+CREATE TABLE background_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    error_message TEXT,
+    pid INTEGER
+);
 CREATE TABLE feedback_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id TEXT NOT NULL,

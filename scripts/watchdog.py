@@ -12,6 +12,11 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    whatever the job's stage, unless a newer prep run owns the job
    (:func:`stop_prep_process`, #1141). A live ``--phase=all`` run in its Phase B
    is left running until the 120-minute hard cap.
+   A second pass, :func:`reap_stranded_prep`, runs after both prep reapers and
+   returns a job to ``briefing_ready`` (briefing on disk) or ``scored`` when it
+   has sat at ``prep_in_progress`` past the prep timeout with no running prep
+   task: a worker that died between the claim and its task row, a failed
+   reset, a launch that raised (#1424).
 2. **Reap stuck `interview_prep` and `speculative_research` rows.** Same
    pattern; per-kind timeouts from :data:`findajob.background_tasks.KIND_TIMEOUT_MINUTES`.
    Speculative research stamps the corresponding ``speculative_requests``
@@ -32,6 +37,7 @@ import os
 import shutil
 import signal
 import sqlite3
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -39,6 +45,7 @@ from findajob.actions import (
     reset_briefing_ready_to_scored,
     reset_prep_to_briefing_ready,
     reset_prep_to_scored,
+    reset_stranded_prep,
 )
 from findajob.audit import cron_event_span, log_event
 from findajob.background_tasks import (
@@ -47,6 +54,7 @@ from findajob.background_tasks import (
     PREP_TASK_KINDS,
     find_stuck,
     record_failed,
+    running_prep_sql,
 )
 from findajob.db import connect
 from findajob.paths import BASE, load_env
@@ -72,6 +80,11 @@ _BRIEFING_STALE_REASON = "watchdog_briefing_ready_stale"
 
 
 PREP_SCRIPT_NAME = "prep_application.py"
+
+STOP_GRACE_SECONDS = 5.0
+"""How long a SIGTERMed prep process group has to exit before SIGKILL."""
+STOP_POLL_SECONDS = 0.25
+"""Interval between checks that a SIGTERMed prep process group is gone."""
 
 
 def _read_cmdline(pid: int) -> list[str]:
@@ -109,6 +122,37 @@ def _leads_this_jobs_prep(pid: int, job_id: str) -> bool:
         return False
 
 
+def _is_zombie(pid: int) -> bool:
+    """True when ``/proc/<pid>/stat`` shows the process exited but is not yet reaped."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    return stat.rpartition(")")[2].split()[:1] == ["Z"]
+
+
+def _group_gone_within(pgid: int, seconds: float) -> bool:
+    """Poll up to ``seconds`` for process group ``pgid`` to be gone.
+
+    ``os.killpg(pgid, 0)`` signals nothing and raises ``ProcessLookupError`` once
+    the group is empty. A leader that has exited but is not yet reaped by its
+    parent counts as gone. A ``PermissionError`` means the group still exists.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        if _is_zombie(pgid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(STOP_POLL_SECONDS)
+
+
 def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str, task_id: int) -> bool:
     """SIGTERM a stuck prep run's process group before its row is reset (#1141).
 
@@ -119,6 +163,10 @@ def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str, ta
     owns the job, and its process is never signalled through an old PID. A PID
     can be reused after 60 minutes, so the signal goes only to a group leader
     whose argv runs ``prep_application.py`` for this ``job_id``.
+
+    The group gets :data:`STOP_GRACE_SECONDS` to exit after SIGTERM; one still
+    alive then is sent SIGKILL (``watchdog_prep_killed``). A run that shrugs off
+    SIGTERM would otherwise keep spending on a job already reset.
 
     A stop that cannot be sent (no recorded PID, a mismatch, a process that
     exits first) leaves the run alive, but its task is failed, so the run token
@@ -135,6 +183,14 @@ def stop_prep_process(conn: sqlite3.Connection, pid: int | None, job_id: str, ta
     except (ProcessLookupError, PermissionError):
         return False
     log_event("watchdog_prep_signalled", job_id=job_id, pid=pid)
+    if not _group_gone_within(pid, STOP_GRACE_SECONDS):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # exited between the last poll and the kill
+        except PermissionError:
+            return True
+        log_event("watchdog_prep_killed", job_id=job_id, pid=pid)
     return True
 
 
@@ -258,6 +314,68 @@ def reap_prep_phase_b(conn: sqlite3.Connection) -> int:
                 "watchdog_prep_row_error",
                 job_id=row["job_id"],
                 task_id=row["id"],
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+    return count
+
+
+def _parse_stage_updated(value: object) -> datetime | None:
+    """``jobs.stage_updated`` as an aware UTC datetime, or ``None`` when it cannot be read.
+
+    Writers use ISO-8601 with an offset (the claim) or SQLite's naive
+    ``YYYY-MM-DD HH:MM:SS`` (naive UTC); both parse.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def reap_stranded_prep(conn: sqlite3.Connection) -> int:
+    """Return jobs stranded at ``prep_in_progress`` with no running prep task (#1424).
+
+    The two prep reapers work from ``running`` task rows. A job can sit at
+    ``prep_in_progress`` with none: the worker died between the claim and
+    ``record_start``, a folder operation raised after the claim, or a reaper
+    failed the task but its reset did not land. This pass runs after both reapers
+    and selects the jobs themselves.
+
+    A job qualifies when it has been at ``prep_in_progress`` longer than the prep
+    timeout, measured from ``jobs.stage_updated`` in Python (an unparseable value
+    skips the row, never resets it). The reset is
+    :func:`findajob.actions.reset_stranded_prep`: one conditional ``UPDATE``
+    that needs the stage, the ``stage_updated`` read here and no running prep
+    task. The job goes to ``briefing_ready`` when a briefing is on disk, else to
+    ``scored``. No notification: a hung run sends none either.
+    """
+    timeout = KIND_TIMEOUT_MINUTES["prep"]
+    cutoff = datetime.now(UTC) - timedelta(minutes=timeout)
+    rows = conn.execute(
+        f"SELECT id, stage_updated FROM jobs WHERE stage='prep_in_progress' AND NOT {running_prep_sql('jobs.id')}"
+    ).fetchall()
+    count = 0
+    for row in rows:
+        try:
+            since = _parse_stage_updated(row["stage_updated"])
+            if since is None or since > cutoff:
+                continue
+            target = reset_stranded_prep(conn, row["id"], seen_stage_updated=row["stage_updated"])
+            if target is not None:
+                log_event("watchdog_stranded_prep_reset", job_id=row["id"], to_stage=target)
+                count += 1
+        except Exception as exc:
+            # Drop this row's open write so the next row's commit does not make it durable.
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            log_event(
+                "watchdog_prep_row_error",
+                job_id=row["id"],
                 error=str(exc),
                 error_type=type(exc).__name__,
             )
@@ -502,6 +620,7 @@ def main() -> None:
         try:
             prep_count = reap_prep(conn)
             phase_b_count = reap_prep_phase_b(conn)
+            stranded_count = reap_stranded_prep(conn)
             briefing_stale_count = reap_briefing_ready_stale(conn)
             interview_count = reap_interview_prep(conn)
             spec_count = reap_speculative_research(conn)
@@ -514,6 +633,7 @@ def main() -> None:
             "watchdog_run",
             stale_reset=prep_count,
             prep_phase_b_failed=phase_b_count,
+            stranded_prep_reset=stranded_count,
             briefing_ready_stale_reset=briefing_stale_count,
             interview_failed=interview_count,
             speculative_failed=spec_count,
