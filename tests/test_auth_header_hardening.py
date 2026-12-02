@@ -716,10 +716,18 @@ def test_watchtower_trigger_never_raises_on_a_response_with_no_status(monkeypatc
 def test_gemini_settings_warns_about_an_unusable_saved_key(settings_client, monkeypatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", GEMINI_MARK + " X")
     page = settings_client.get("/settings/gemini/")
-    assert _GEMINI_REFUSAL in _visible(page.text)
+    text = _visible(page.text)
+    assert _GEMINI_REFUSAL in text
+    # Not shown as active: no podcasts can be made with this key.
+    assert "Active" not in text
+    assert "Can't be used" in text
+    assert "Podcast generation will run automatically" not in text
     assert GEMINI_MARK not in page.text
 
 
 def test_gemini_settings_shows_no_warning_for_a_usable_key(settings_client, monkeypatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", GEMINI_MARK)
-    assert "curly quote" not in settings_client.get("/settings/gemini/").text
+    text = _visible(settings_client.get("/settings/gemini/").text)
+    assert "curly quote" not in text
+    assert "Active" in text
+    assert "Can't be used" not in text

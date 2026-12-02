@@ -135,13 +135,25 @@ def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
     assert "Request failed" not in resp.text
 
 
-def test_podcast_section_hidden_with_an_unusable_key(folder_client, monkeypatch):
-    """A key findajob cannot send counts as not configured: no podcast section."""
+def test_an_unusable_key_keeps_existing_podcasts_and_hides_the_make_buttons(folder_client, tmp_path, monkeypatch):
+    """Playing a podcast already made needs no key; making one needs a key findajob can send."""
     monkeypatch.setenv("GEMINI_API_KEY", "test key")
     client = folder_client()
-    resp = client.get("/materials/fp?podcast_error=missing_artifacts")
+    (tmp_path / "companies" / "Acme_Eng_2026-05-20_120000" / "interview_prep_podcast_brief.mp3").write_bytes(b"ID3")
+    resp = client.get("/materials/fp")
     assert resp.status_code == 200
-    assert "aren't ready yet" not in resp.text
+    assert "interview_prep_podcast_brief.mp3" in resp.text
+    assert "<audio" in resp.text
+    assert "/materials/fp/podcast/" not in resp.text
+    text = " ".join(resp.text.replace("&#39;", "'").split())
+    assert "New podcasts can't be made: the Gemini key in settings can't be used." in text
+
+
+def test_a_usable_key_shows_the_make_buttons(folder_client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    resp = folder_client().get("/materials/fp")
+    assert "/materials/fp/podcast/brief" in resp.text
+    assert "can't be used" not in resp.text.replace("&#39;", "'")
 
 
 # ── An unusable TTS entry in config/model_pricing.yaml (#1169) ────────────

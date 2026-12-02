@@ -63,6 +63,7 @@ def settings_gemini(request: Request) -> HTMLResponse:
         name="settings/gemini.html",
         context={
             "has_key": bool(active_key),
+            "key_usable": is_sendable_secret(active_key),
             "key_last4": _last4(active_key),
             "saved": request.query_params.get("saved") == "1",
             "removed": request.query_params.get("removed") == "1",
