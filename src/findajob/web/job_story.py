@@ -14,7 +14,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 
@@ -44,6 +44,9 @@ _CLOSED_STAGES = frozenset({"rejected", "not_selected", "withdrawn", "withdrawn_
 
 # ── status pill ────────────────────────────────────────────────────────────────
 
+# The All jobs chip of the same name, and the pill a job to check wears.
+CHECK_LABEL = "Check this one"
+
 
 def status_pill(
     stage: str,
@@ -53,12 +56,23 @@ def status_pill(
     has_briefing: bool = False,
     drafting: bool = False,
     set_aside: bool = False,
+    match_group: Literal["new", "check", "other"] = "new",
 ) -> tuple[str, str]:
-    """Return (label, tone) for a stage. Never a raw code; unknown stages read "New".
+    """Return (label, tone) for a stage. Never a raw code; an unknown stage reads "New".
 
     ``set_aside`` marks a closed job that triage closed itself (a duplicate still reads
     "Already listed"); it changes only the ``rejected`` stage.
+
+    ``match_group`` says which All jobs chip holds the job: ``all_jobs`` computes it with the
+    chips' own rule. A job to check reads "Check this one". A job no chip holds that would
+    otherwise read "New" (a scored job outside the New chip) gets an empty label, which the
+    template skips; no other stage reads differently. The default, "new", is for a caller with no
+    chip (the job page): it keeps "New".
     """
+    if match_group == "check":
+        return (CHECK_LABEL, "")
+    if stage == "scored" and match_group == "other" and not has_briefing:
+        return ("", "")
     if stage == "scored" and has_briefing:
         return ("Briefing ready", "accent")
     if stage == "prep_in_progress":
