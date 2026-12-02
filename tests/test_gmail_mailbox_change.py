@@ -159,13 +159,15 @@ def fake_config() -> gmail_imap.GmailConfig:
     )
 
 
-def _fake_imap(uidvalidity: int, found: list[int]) -> MagicMock:
+def _fake_imap(uidvalidity: int, found: list[int], uidnext: int | None = None) -> MagicMock:
     client = MagicMock()
     client.login.return_value = ("OK", [])
     client.logout.return_value = ("OK", [])
 
     def select(mailbox, **kwargs):
         client.untagged_responses = {"UIDVALIDITY": [str(uidvalidity).encode()]}
+        if uidnext is not None:
+            client.untagged_responses["UIDNEXT"] = [str(uidnext).encode()]
         return ("OK", [b"1"])
 
     client.select = MagicMock(side_effect=select)
@@ -318,3 +320,35 @@ def test_a_renumbered_mailbox_during_a_one_shot_rescan_starts_from_zero(fake_con
     assert all("SINCE" in s for s in _searches(client))
     assert outcome.uid_reset is True
     assert outcome.new_uid == 20
+
+
+def test_a_reset_that_finds_nothing_reads_on_from_the_mailbox_end(fake_config, monkeypatch) -> None:
+    """Never a 0 position after a reset: the next run would search the whole mailbox's history."""
+    state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=7)
+    client = _fake_imap(uidvalidity=99, found=[], uidnext=3001)
+    outcome, _ = _scan(fake_config, state, client, monkeypatch)
+    assert outcome.uid_reset is True
+    assert outcome.new_uid == 3000
+
+
+def test_a_reset_position_is_the_mailbox_end_even_when_older_mail_matched(fake_config, monkeypatch) -> None:
+    state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=7)
+    client = _fake_imap(uidvalidity=99, found=[20], uidnext=3001)
+    outcome, _ = _scan(fake_config, state, client, monkeypatch)
+    assert outcome.new_uid == 3000
+
+
+def test_without_a_mailbox_end_a_reset_keeps_the_highest_match(fake_config, monkeypatch) -> None:
+    """A server that sends no UIDNEXT: the position is what the bounded scan matched."""
+    state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=7)
+    client = _fake_imap(uidvalidity=99, found=[20])
+    outcome, _ = _scan(fake_config, state, client, monkeypatch)
+    assert outcome.new_uid == 20
+
+
+def test_a_normal_run_does_not_jump_to_the_mailbox_end(fake_config, monkeypatch) -> None:
+    """Only a reset uses the mailbox end; a normal run reads on from its own position."""
+    state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=99)
+    client = _fake_imap(uidvalidity=99, found=[], uidnext=3001)
+    outcome, _ = _scan(fake_config, state, client, monkeypatch)
+    assert outcome.new_uid == 500

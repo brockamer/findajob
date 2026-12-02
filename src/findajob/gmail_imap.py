@@ -302,6 +302,18 @@ class FetchOutcome:
     uid_reset: bool = False
 
 
+def _mailbox_end_uid(client: imaplib.IMAP4_SSL) -> int | None:
+    """``UIDNEXT - 1`` from the last ``SELECT``, or ``None`` when the server sent none."""
+    raw = client.untagged_responses.get("UIDNEXT", [None])[0]
+    if isinstance(raw, tuple):
+        raw = raw[0]
+    try:
+        uidnext = int(raw) if raw else 0
+    except (TypeError, ValueError):
+        return None
+    return uidnext - 1 if uidnext > 0 else None
+
+
 def _parse_search_uids(response: list) -> list[int]:
     """imaplib SEARCH returns a list of bytes; parse to a list of ints."""
     if not response:
@@ -439,6 +451,7 @@ def fetch_new_messages_for_rejection_scan(
         if isinstance(uidvalidity_raw, tuple):
             uidvalidity_raw = uidvalidity_raw[0]
         current_uidvalidity = int(uidvalidity_raw) if uidvalidity_raw else 0
+        mailbox_end_uid = _mailbox_end_uid(client)
 
         override_since_date: str | None = None
         if since_days is not None:
@@ -509,6 +522,12 @@ def fetch_new_messages_for_rejection_scan(
                             max_uid = uid
                         log_event("rejection_email_scanned", uid=uid, sender="_body_marker")
                         break
+
+        if uid_reset and mailbox_end_uid is not None:
+            # After a bounded reset scan the position is the mailbox end, not the
+            # highest match: a 0 (nothing matched) would make the next run search
+            # the mailbox's whole history with UID 1:*.
+            max_uid = max(max_uid, mailbox_end_uid)
 
         log_event("rejection_scan_completed", count=len(all_messages), max_uid=max_uid)
         return FetchOutcome(
