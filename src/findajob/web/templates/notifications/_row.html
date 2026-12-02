@@ -59,7 +59,7 @@
           <span class="text-slate-500">in-app only</span>
         {% endif %}
         {% if item.cta_url %}
-          <a href="{{ item.cta_url }}" class="text-blue-700 hover:underline">Open →</a>
+          <a href="{{ item.cta_url }}" hx-boost="false" class="text-blue-700 hover:underline">Open →</a>
         {% endif %}
         {% if is_unread %}
           <form hx-post="/notifications/{{ item.id }}/read"

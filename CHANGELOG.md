@@ -16,6 +16,9 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **When the drafts cannot start because the job's research folder is missing, the job goes back to your new matches and the notice says so** (#1424). Before, the job stayed at "Researching…", and the notice named an internal code and a file path.
 - **A research run that ignores the first stop signal is now force-stopped** (#1424), so it cannot keep spending on a job findajob already reset.
 - **Keeping a weak match, undoing a rejection, or re-adding a rejected or waitlisted job by hand no longer overwrites a job that started research a moment earlier** (#1424).
+### Changed
+
+- **The suggested-rules, rejection-email and match-check pages have a new look and plain wording** (#1405). `/board/filter-proposals/`, `/board/rejections-review/` and `/board/score-check/` use the redesigned layout. The match check is now titled "Is the match working?" and names its groups "Weak or fair matches" to "Very strong matches" instead of score ranges. A suggested rule reads in plain words, and its pattern sits under **Advanced**. The rules page lists every rule in use, not only the latest 20. A rejection email shows the company and job and the buttons "Yes, it's a rejection", "No" and "Different job…", and it no longer shows the sender. The page addresses are the same. No step is needed when you upgrade, and there is no migration.
 
 ## [0.41.0] — 2026-12-02
 

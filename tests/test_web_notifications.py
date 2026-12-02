@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -201,3 +202,23 @@ def test_nav_includes_bell_icon(client: TestClient) -> None:
     assert "🔔" in r.text
     assert 'id="nav-notif-badge"' in r.text
     assert "/notifications/badge" in r.text
+
+
+def test_cta_link_is_not_boosted(tmp_path: Path) -> None:
+    """A CTA can point at a page on the new layout; a boosted click would keep the old <head> (#1405)."""
+    db = tmp_path / "pipeline.db"
+    conn = _build_db(db)
+    _seed(
+        conn,
+        [{"kind": "rejection_detected", "title": "Rejection", "body": "x", "cta_url": "/board/rejections-review/"}],
+    )
+    conn.close()
+    companies = tmp_path / "companies"
+    companies.mkdir()
+    mark_complete(tmp_path)
+    client = TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
+    html = client.get("/notifications/").text
+    assert re.search(r'<a href="/board/rejections-review/"[^>]*hx-boost="false"', html)
+    # No link to that page is left boosted.
+    links = re.findall(r'<a href="/board/rejections-review/"[^>]*>', html)
+    assert links and all('hx-boost="false"' in link for link in links)

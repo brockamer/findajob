@@ -33,6 +33,18 @@ def test_budget_reminder_with_no_ceiling_file(ceiling_path: Path) -> None:
     assert setup_reminders.budget_reminder({"spend_ceiling_banner_dismissed": "0"}) is True
 
 
+def test_budget_reminder_takes_the_callers_ceiling_and_reads_no_file(
+    ceiling_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden() -> float | None:
+        raise AssertionError("the caller already read the ceiling")
+
+    monkeypatch.setattr(setup_reminders, "load_spend_ceiling", forbidden)
+    assert setup_reminders.budget_reminder({}, ceiling_set=False) is True
+    assert setup_reminders.budget_reminder({}, ceiling_set=True) is False
+    assert setup_reminders.budget_reminder({"spend_ceiling_banner_dismissed": "1"}, ceiling_set=False) is False
+
+
 def test_budget_reminder_off_when_a_ceiling_is_set(ceiling_path: Path) -> None:
     ceiling_path.parent.mkdir(parents=True)
     ceiling_path.write_text("25\n", encoding="utf-8")

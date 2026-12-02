@@ -22,6 +22,10 @@ Routes:
         Updates ``user_chose_job_id``, applies ``handle_not_selected``
         to that job, marks the suggestion ``user_action='reassigned'``.
 
+The page renders on the new shell (``learned/emails.html``, #1405); the old ``rejections_review.html`` stays in
+the tree for rollback. Routes, form fields, HTMX ids and targets are as they were. The page shows no sender,
+confidence word, reason code or stage.
+
 HTMX support: confirm/dismiss/reattribute return an empty 200 on
 HX-Request so the calling card swaps out (``hx-target`` removes itself);
 non-HTMX POSTs redirect back to the index.
@@ -31,17 +35,63 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob.actions import handle_not_selected
 from findajob.audit import log_event
+from findajob.web import job_story
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
 
 _AUDIT_TAG = "gmail_rejection_detector"
+
+# Visible words of the page on the new shell (plan strings 43 to 47; "Answer" lives on the Learned page).
+# The template reads them off ``t``. ``{n}``, ``{company}``, ``{title}`` are filled at render time.
+TITLE = "Rejection emails - findajob"
+HEADING = "Is this a rejection?"
+SUBLINE = "findajob found these emails in your inbox. Say whether each one is a no. Nothing changes until you answer."
+WAITING = "{n} waiting."
+EMPTY = "No emails waiting. findajob checks your inbox every 30 minutes."
+FROM_ABOUT = "From {company}, about {title}."
+ABOUT = "About {title}."  # string 45b: a matched job with an empty company
+CANNOT_TELL = "findajob couldn't tell which job this is about."
+SHOW_EMAIL = "Show the email"
+YES = "Yes, it's a rejection"
+NO = "No"
+DIFFERENT_JOB = "Different job…"
+DIFFERENT_TITLE = "Which job is this about?"
+JOB_LABEL = "Job"
+JOB_OPTION = "{title} at {company}"
+CHOOSE = "Choose…"
+RECORD = "Record rejection"
+NO_JOBS = "No jobs are waiting on a reply, so there is nothing to choose."
+
+
+# The page's words, and only those, as the ``t`` the template reads.
+WORDS = SimpleNamespace(
+    TITLE=TITLE,
+    HEADING=HEADING,
+    SUBLINE=SUBLINE,
+    WAITING=WAITING,
+    EMPTY=EMPTY,
+    FROM_ABOUT=FROM_ABOUT,
+    ABOUT=ABOUT,
+    CANNOT_TELL=CANNOT_TELL,
+    SHOW_EMAIL=SHOW_EMAIL,
+    YES=YES,
+    NO=NO,
+    DIFFERENT_JOB=DIFFERENT_JOB,
+    DIFFERENT_TITLE=DIFFERENT_TITLE,
+    JOB_LABEL=JOB_LABEL,
+    JOB_OPTION=JOB_OPTION,
+    CHOOSE=CHOOSE,
+    RECORD=RECORD,
+    NO_JOBS=NO_JOBS,
+)
 
 
 def _now_iso() -> str:
@@ -84,13 +134,20 @@ def _load_legal_reattribute_targets(db: sqlite3.Connection) -> list[dict[str, st
     """
     rows = db.execute(
         """
-        SELECT id, title, company, stage
+        SELECT id, title, company, stage, synthetic
         FROM jobs
         WHERE stage IN ('applied', 'interview', 'offer') AND synthetic = 0
         ORDER BY stage_updated DESC NULLS LAST, created_at DESC
         """
     ).fetchall()
-    return [{"id": r["id"], "title": r["title"], "company": r["company"], "stage": r["stage"]} for r in rows]
+    targets = []
+    for r in rows:
+        title = job_story.display_title(r["title"], bool(r["synthetic"]))
+        company = r["company"] or ""
+        # A job with no company is named by its title alone, as on the Spending page.
+        label = JOB_OPTION.format(title=title, company=company) if company else title
+        targets.append({"id": r["id"], "title": title, "company": company, "stage": r["stage"], "label": label})
+    return targets
 
 
 def _hx_or_redirect(request: Request, status: int = 200) -> HTMLResponse | RedirectResponse:
@@ -112,8 +169,8 @@ def index(
                s.body_excerpt, s.extracted_company, s.extracted_role,
                s.matched_job_id, s.match_status, s.confidence,
                s.suggested_reason,
-               j.title AS matched_title, j.company AS matched_company,
-               j.stage AS matched_stage
+               j.id AS joined_job_id, j.title AS matched_title, j.company AS matched_company,
+               j.stage AS matched_stage, j.synthetic AS matched_synthetic
         FROM rejection_suggestions s
         LEFT JOIN jobs j ON j.id = s.matched_job_id
         WHERE s.user_action = 'pending'
@@ -132,12 +189,13 @@ def index(
             "body_excerpt": r["body_excerpt"],
             "extracted_company": r["extracted_company"],
             "extracted_role": r["extracted_role"],
-            "matched_job_id": r["matched_job_id"],
+            # A matched id whose job row is gone reads as unmatched: no "Yes", no "From None".
+            "matched_job_id": r["joined_job_id"],
             "match_status": r["match_status"],
             "confidence": r["confidence"],
             "suggested_reason": r["suggested_reason"],
-            "matched_title": r["matched_title"],
-            "matched_company": r["matched_company"],
+            "matched_title": job_story.display_title(r["matched_title"], bool(r["matched_synthetic"])),
+            "matched_company": r["matched_company"] or "",
             "matched_stage": r["matched_stage"],
         }
         for r in rows
@@ -148,8 +206,9 @@ def index(
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
-        name="rejections_review.html",
+        name="learned/emails.html",
         context={
+            "t": WORDS,
             "items": items,
             "pending_count": len(items),
             "reattribute_targets": reattribute_targets,
@@ -174,7 +233,7 @@ def confirm(
     if not job_id:
         raise HTTPException(
             status_code=409,
-            detail="No matched job — use Reattribute to pick one before confirming.",
+            detail="No matched job: pick one with the Different job button before confirming.",
         )
     job = _load_job(db, job_id)
 

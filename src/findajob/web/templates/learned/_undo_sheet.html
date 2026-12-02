@@ -1,0 +1,19 @@
+{#
+  Undo for one rule in use (#1405). Context: rule (findajob.web.learned.RuleInUse), t (the Learned
+  route's words). A sheet with a plain form to the existing revert route; next=learned sends the
+  answer back to the Learned page. Import and call it: {{ undo_sheet(rule, t) }}.
+  With next="" the form carries no next, so the revert route answers as it always did (the Rules page).
+#}
+{% from "ui/_components.html" import sheet, sheet_trigger %}
+{% macro undo_trigger(rule, t) -%}
+  {{ sheet_trigger("undo-rule-" ~ rule.id, t.UNDO) }}
+{%- endmacro %}
+{% macro undo_sheet(rule, t, next="learned") -%}
+{% call sheet("undo-rule-" ~ rule.id, t.UNDO_TITLE) %}
+<p>{{ t.UNDO_BODY }}</p>
+<form method="post" action="{{ t.REVERT_URL.format(id=rule.id) }}">
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <div class="sheet-actions"><button class="btn primary" type="submit">{{ t.UNDO_SUBMIT }}</button></div>
+</form>
+{% endcall %}
+{%- endmacro %}

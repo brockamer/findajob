@@ -1,0 +1,26 @@
+{#
+  "Is the match working?" (#1405, Task 6). Context: page_title, heading, headline, basis, scope_line,
+  details_label, band_rows, waiting_line. The route's words, no money, no link to a page that is not
+  linked yet. The old board/score_check.html stays in the tree for rollback.
+#}
+{% extends "ui/base.html" %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block content %}
+<!-- score-check -->
+<h1>{{ heading }}</h1>
+<section class="card pad match-page">
+  <p id="score-check-headline">{{ headline }}</p>
+  {% if basis %}<p class="muted small">{{ basis }}</p>{% endif %}
+  <p class="muted small">{{ scope_line }}</p>
+  <details>
+    <summary>{{ details_label }}</summary>
+    <ul class="match-bands">
+      {%- for row in band_rows %}
+      <li>{{ row }}</li>
+      {%- endfor %}
+    </ul>
+    {% if waiting_line %}<p class="small">{{ waiting_line }}</p>{% endif %}
+  </details>
+</section>
+<!-- /score-check -->
+{% endblock %}

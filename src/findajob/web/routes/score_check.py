@@ -1,10 +1,15 @@
-"""Do higher scores lead to interviews? (/board/score-check/, #1339).
+"""Is the match working? (/board/score-check/, #1339, restyled in #1405).
 
 A read-only page over findajob's own records. It shows one sentence, built
-from the score the board shows (``relevance_score``), and the numbers under a
+from the match the board shows (``relevance_score``), and the numbers under a
 collapsed Details. The AI-score and would-score checks that ``score_check``
 also returns are never put in the template context: nothing of the learning
 trial appears on the board while it is in shadow.
+
+The page renders ``learned/score_check.html`` on the new shell. Its verdict sentences are the
+Learned page's (:data:`findajob.web.learned.VERDICT_SENTENCES`), so the card and the page agree.
+``TITLE``, ``HEADLINES`` and ``band_line`` are the old page's words: they stay, unused by the new
+page, for the rollback to ``board/score_check.html`` (plan D6).
 """
 
 from __future__ import annotations
@@ -14,10 +19,20 @@ import sqlite3
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
-from findajob.calibration import Band, Verdict, score_check
+from findajob.calibration import DEFAULT_PARAMS, Band, Verdict, score_check
+from findajob.web import learned
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
+
+# The new page's words (plan strings 31 and 32).
+PAGE_TITLE = "Is the match working? - findajob"
+HEADING = "Is the match working?"
+# One word group per calibration band, weakest first. The bands are the calibration's own and do
+# not change here: this only names them.
+BAND_WORDS = ("Weak or fair matches", "Good matches", "Strong matches", "Very strong matches")
+if len(BAND_WORDS) != len(DEFAULT_PARAMS.band_labels):  # not an assert: python -O must not strip it
+    raise RuntimeError("BAND_WORDS must name every calibration band")
 
 TITLE = "Do higher scores lead to interviews?"
 
@@ -58,6 +73,14 @@ def band_line(band: Band) -> str:
     )
 
 
+def band_row(band: Band) -> str:
+    """One band as a plain sentence (string 32): no number stands for the band."""
+    word = BAND_WORDS[band.index]
+    if not band.readable:
+        return f"{word}: not enough answers yet."
+    return f"{word}: {band.interviews} of {band.jobs} led to an interview, {band.offers} to an offer."
+
+
 def waiting_line(n: int) -> str | None:
     if n == 0:
         return None
@@ -70,14 +93,18 @@ def index(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     report = score_check(db)
+    summary = learned.match_summary(db, check=report)
     return request.app.state.templates.TemplateResponse(
         request=request,
-        name="board/score_check.html",
+        name="learned/score_check.html",
         context={
-            "title": TITLE,
-            "headline": HEADLINES[report.relevance.verdict],
+            "page_title": PAGE_TITLE,
+            "heading": HEADING,
+            "headline": summary.sentence,
+            "basis": summary.basis,
             "scope_line": SCOPE_LINE,
-            "band_lines": [band_line(b) for b in report.relevance.bands],
+            "details_label": "Details",
+            "band_rows": [band_row(b) for b in report.relevance.bands],
             "waiting_line": waiting_line(report.waiting),
         },
     )
