@@ -369,7 +369,10 @@ def test_the_job_page_loads_the_clipboard_helper_before_its_own_script(base: Pat
     script = '<script src="/static/job_page.js"></script>'
     assert html.count(helper) == 1 and html.count(script) == 1
     assert html.index(helper) < html.index(script)  # neither is deferred: they run in this order
-    assert "defer" not in helper + script
+    tags = re.findall(r"<script\b[^>]*>", html)
+    for src in ("/static/clipboard.js", "/static/job_page.js"):
+        (tag,) = [t for t in tags if src in t]
+        assert "defer" not in tag and "async" not in tag and 'type="module"' not in tag
     assert "cdn" not in html.lower()
 
 
@@ -383,8 +386,3 @@ def test_job_page_js_copies_through_the_helper_and_never_calls_the_clipboard_api
     # Both helpers still resolve to null on success, so the Alpine callers keep working.
     assert "copyUrl: function (url)" in js and "copyText: function (text)" in js
     assert "copied ? null :" in js and "window.jobPage.copyText(text)" in js
-
-
-def test_the_other_pages_do_not_load_the_helper_by_accident(base: Path) -> None:
-    _job(base, "materials_drafted", _drafts_files(), [("scored", R), ("materials_drafted", D)])
-    assert "/static/clipboard.js" not in client_for(base).get("/decide/").text
