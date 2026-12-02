@@ -13,6 +13,7 @@ Two render branches:
    RapidAPI / Gemini values preserved (OpenRouter is never preserved across
    a failed verify).
 #}
+{% from "_secret_input.html" import reveal %}
 <section class="bg-white border-2 border-blue-300 rounded p-4 space-y-3">
   <h2 class="font-semibold text-blue-900">Step 1 — API keys</h2>
 
@@ -92,11 +93,13 @@ Two render branches:
         <span class="text-red-600">*</span>
         <span class="text-xs font-normal text-slate-600">— required; from <a href="https://openrouter.ai" target="_blank" rel="noopener" class="underline">openrouter.ai</a></span>
       </label>
-      <input type="password" name="openrouter_api_key" id="keys_openrouter"
+      {% call reveal("key") %}
+      <input type="password" :type="show ? 'text' : 'password'" name="openrouter_api_key" id="keys_openrouter"
              autocomplete="off" spellcheck="false"
              class="w-full border rounded p-2 font-mono text-xs"
              placeholder="sk-or-v1-..."
              required>
+      {% endcall %}
     </div>
 
     <div>
@@ -104,11 +107,13 @@ Two render branches:
         RapidAPI key
         <span class="text-xs font-normal text-slate-600">— optional. Without it, LinkedIn / Indeed search is inactive (Greenhouse, Ashby, Lever, Gmail alerts still work). <a class="underline" href="/docs/getting-started/api-keys" target="_blank">How to get one</a>.</span>
       </label>
-      <input type="password" name="rapidapi_key" id="keys_rapidapi"
+      {% call reveal("key") %}
+      <input type="password" :type="show ? 'text' : 'password'" name="rapidapi_key" id="keys_rapidapi"
              autocomplete="off" spellcheck="false"
              class="w-full border rounded p-2 font-mono text-xs"
              placeholder="(optional)"
              value="{{ rapidapi_input|default('') }}">
+      {% endcall %}
     </div>
 
     <div>
@@ -116,11 +121,13 @@ Two render branches:
         Google AI (Gemini) API key
         <span class="text-xs font-normal text-slate-600">— optional. Enables interview-prep podcasts: AI-generated audio conversations that walk you through company research and prep materials. Get a free key at <a class="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. You can add this later from Settings.</span>
       </label>
-      <input type="password" name="gemini_api_key" id="keys_gemini"
+      {% call reveal("key") %}
+      <input type="password" :type="show ? 'text' : 'password'" name="gemini_api_key" id="keys_gemini"
              autocomplete="off" spellcheck="false"
              class="w-full border rounded p-2 font-mono text-xs"
              placeholder="(optional)"
              value="{{ gemini_input|default('') }}">
+      {% endcall %}
     </div>
 
     <button type="submit"

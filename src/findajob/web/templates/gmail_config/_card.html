@@ -1,6 +1,7 @@
 {# HTMX target for save/test/disconnect responses. A validation error replaces
    only #gmail-config-error, so the inputs keep what the user typed. The saved
    app password is never rendered into the page; a blank field on Save keeps it. #}
+{% from "_secret_input.html" import reveal %}
 <div id="gmail-config-card">
   <div class="flex items-center justify-between">
     <h2 class="text-2xl font-bold">Gmail Job Alert Ingestion</h2>
@@ -20,15 +21,14 @@
              value="{{ config.address if config else '' }}">
     </label>
 
-    <label class="mb-3 block" x-data="{show: false}">
+    <label class="mb-3 block">
       <span class="text-sm font-medium">App password</span>
+      {% call reveal("password") %}
       <input type="password" :type="show ? 'text' : 'password'" name="app_password"
              autocomplete="new-password"
              {% if config %}placeholder="Saved — leave blank to keep it"{% else %}required{% endif %}
              class="mt-1 block w-full rounded border-slate-300">
-      <button type="button" @click="show = !show" class="mt-1 text-xs text-blue-700 underline">
-        <span x-text="show ? 'hide' : 'show'"></span>
-      </button>
+      {% endcall %}
       <p class="mt-1 text-xs text-slate-600">
         {% if config %}An app password is saved. Leave this blank to keep it, or type a new one to replace it.{% endif %}
         16 characters; spaces optional. Generate at

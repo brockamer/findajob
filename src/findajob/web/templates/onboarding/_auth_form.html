@@ -9,6 +9,7 @@ After submit the middleware activates immediately and the browser will
 prompt for Basic Auth on the next request — the user re-enters the
 credentials they just set (one-time confirmation).
 #}
+{% from "_secret_input.html" import reveal %}
 {% if not auth_configured %}
 <section class="bg-white border-2 border-amber-300 rounded p-4 space-y-3">
   <h2 class="font-semibold text-amber-900">First — Set your login password</h2>
@@ -76,22 +77,26 @@ credentials they just set (one-time confirmation).
         Password
         <span class="text-xs font-normal text-slate-600">— at least 8 characters</span>
       </label>
-      <input type="password" name="auth_password" id="auth_password"
+      {% call reveal("password") %}
+      <input type="password" :type="show ? 'text' : 'password'" name="auth_password" id="auth_password"
              autocomplete="new-password"
              class="w-full border rounded p-2 text-sm"
              minlength="8"
              required>
+      {% endcall %}
     </div>
 
     <div>
       <label class="block text-sm font-medium" for="auth_password_confirm">
         Confirm password
       </label>
-      <input type="password" name="auth_password_confirm" id="auth_password_confirm"
+      {% call reveal("password") %}
+      <input type="password" :type="show ? 'text' : 'password'" name="auth_password_confirm" id="auth_password_confirm"
              autocomplete="new-password"
              class="w-full border rounded p-2 text-sm"
              minlength="8"
              required>
+      {% endcall %}
     </div>
 
     <button type="submit"

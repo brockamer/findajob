@@ -16,6 +16,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Added
 
+- **Every masked password and key field has a Show/Hide button** (#1429), so you can check what you typed or pasted before you save it: the instance password, the OpenRouter, RapidAPI, Gemini and job-feed keys, and the Gmail app password. The field is masked again when you submit the form.
 - **A Gmail setup link lets the mailbox owner enter their own app password** (#1077). On `/config/gmail/`, or the Gmail step of onboarding, **Let someone else connect their Gmail** creates a link you send to the owner. They open it without signing in, read what findajob does with their mail, and enter their address and app password, so you never handle it. The link needs a sign-in set for this instance, and it opens only over https unless you set `FINDAJOB_GMAIL_LINK_ALLOW_HTTP=1` on a private network. It starts with `FINDAJOB_WEB_URL` when that is set. You choose how long it lasts: 1 day, 3 days or 7 days. It works once. It allows at most 20 tries in total and is cancelled once 5 rejected passwords are recorded, and a new link, a cancel on the panel or an in-app restore cancels it too. The panel shows whether it is unused, used, expired or cancelled, and why. findajob keeps only a hash of the link, shows it once, and keeps it and the password out of its logs. A link the owner uses replaces the mailbox that is connected now. See [Setting up Gmail for someone else](docs/getting-started/gmail.md#setting-up-gmail-for-someone-else).
 
 ### Changed
