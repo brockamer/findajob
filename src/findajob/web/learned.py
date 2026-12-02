@@ -25,6 +25,7 @@ from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.job_story import days_ago, format_day
+from findajob.web.title_drafting import TOKEN_JOIN
 
 # ── words (plan strings 5 to 30) ──────────────────────────────────────────────
 
@@ -115,11 +116,14 @@ def has_more_reasons(reasons: Sequence[dict[str, Any]]) -> bool:
 
 # ── Rules in use ──────────────────────────────────────────────────────────────
 
-# A generated pattern: \b, word tokens joined by \s+, \b. A token is word characters or an
-# escaped punctuation mark (re.escape output), e.g. ``c\+\+`` or ``front\-end``. An escaped
-# backslash is not a word, so an edited pattern like ``\bfoo\\bar\b`` falls back to an example.
+# A generated pattern: \b, word tokens joined by \s+ (rules saved before #1406) or by the separator
+# class title_drafting.TOKEN_JOIN, \b. A token is word characters or an escaped punctuation mark
+# (re.escape output), e.g. ``c\+\+`` or ``front\-end``. An escaped backslash is not a word, so an
+# edited pattern like ``\bfoo\\bar\b`` falls back to an example.
 _TOKEN = r"(?:\w|\\[^\w\s\\])+"
-_GENERATED = re.compile(rf"\\b({_TOKEN}(?:\\s\+{_TOKEN})*)\\b")
+_JOIN = rf"(?:\\s\+|{re.escape(TOKEN_JOIN)})"
+_GENERATED = re.compile(rf"\\b({_TOKEN}(?:{_JOIN}{_TOKEN})*)\\b")
+_JOIN_SPLIT = re.compile(_JOIN)
 _ESCAPE = re.compile(r"\\(.)")
 
 
@@ -127,7 +131,7 @@ def rule_words(pattern: str, support_sample: Sequence[str]) -> str:
     """A rule in plain words. The pattern itself is never returned."""
     match = _GENERATED.fullmatch(pattern or "")
     if match:
-        tokens = re.split(r"\\s\+", match.group(1))
+        tokens = _JOIN_SPLIT.split(match.group(1))
         words = " ".join(_ESCAPE.sub(r"\1", t) for t in tokens)
         return f"Hides titles with “{words}”"
     example = next((s.strip() for s in support_sample if isinstance(s, str) and s.strip()), "")

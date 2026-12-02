@@ -248,6 +248,33 @@ def test_rule_words_from_generated_patterns():
     assert learned.rule_words(r"\bfront\-end\s+lead\b", []) == "Hides titles with “front-end lead”"
 
 
+@pytest.mark.parametrize(
+    ("title", "words"),
+    [
+        ("Operations/Logistics Coordinator", "operations logistics coordinator"),
+        ("Sales & Marketing Lead", "sales marketing"),
+        ("Office Manager, East", "office manager east"),
+        ("C++ Developer", "c++ developer"),
+        ("Sales-Ops Analyst", "sales ops analyst"),
+    ],
+)
+def test_rule_words_reads_the_current_draft(title, words):
+    from findajob.web.title_drafting import draft_title_pattern
+
+    assert learned.rule_words(draft_title_pattern(title), []) == f"Hides titles with “{words}”"
+
+
+def test_rule_words_reads_the_old_and_the_new_join_alike():
+    old = r"\boperations\s+logistics\s+coordinator\b"
+    new = r"\boperations[\s/&,-]+logistics[\s/&,-]+coordinator\b"
+    mixed = r"\boperations\s+logistics[\s/&,-]+coordinator\b"
+    for pattern in (old, new, mixed):
+        assert learned.rule_words(pattern, []) == "Hides titles with “operations logistics coordinator”"
+    # A class that is not the drafted one is an edited rule.
+    assert learned.rule_words(r"\boperations[\s/]+coordinator\b", []) == "A rule you edited"
+    assert learned.rule_words(r"\boperations[\s/&,-]+\b", []) == "A rule you edited"
+
+
 def test_rule_words_edited_pattern_uses_example_or_fallback():
     assert learned.rule_words("(a|b)", ["Office Manager"]) == "Hides titles like “Office Manager”"
     assert learned.rule_words("(a|b)", []) == "A rule you edited"
