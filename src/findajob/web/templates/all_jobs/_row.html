@@ -7,7 +7,7 @@
   <div class="jmain"><a class="jtitle" href="{{ r.href }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
   <div class="jstatus">
     {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% endif %}
-    {{ pill(r.pill, r.tone) }}
+    {% if r.pill %}{{ pill(r.pill, r.tone) }}{% endif %}
     {% if compact and r.ago %}<span class="jago muted small">{{ r.ago }}</span>{% endif %}
   </div>
   {% if not compact %}

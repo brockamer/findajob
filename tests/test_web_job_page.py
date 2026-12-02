@@ -302,7 +302,8 @@ def test_repeated_saves_of_the_current_text_are_not_earlier_versions(base: Path)
 def test_no_notes(base: Path) -> None:
     seed_job(base)
     html = _page(base)
-    assert "No notes yet." in html
+    # No notes: the form is empty (the form itself is tested in test_web_job_page_notes.py).
+    assert re.search(r'<textarea[^>]*name="notes"[^>]*>\s*</textarea>', html)
     assert "Earlier versions" not in html
 
 
@@ -1144,7 +1145,7 @@ _HIDE_SHEET_MARKUP = (
     '  <p><button id="hide-title" class="btn primary" type="submit" name="choice" value="title">'
     "Hide titles like 'operations coordinator'</button></p>\n"
     '  <details><summary>Advanced</summary><textarea name="pattern" rows="2" spellcheck="false" '
-    'aria-labelledby="hide-title">\\boperations\\s+coordinator\\b</textarea></details>\n'
+    'aria-labelledby="hide-title">\\boperations[\\s/&amp;,-]+coordinator\\b</textarea></details>\n'
     "</form>\n"
     "\n"
     '<form method="post" action="/jobs/fp/hide-like-this">\n'
@@ -1197,3 +1198,74 @@ def test_hide_sheet_macro_renders_return_fields_in_both_forms_escaped(base: Path
         assert '"><x' not in form
         assert "<x" not in form
     assert 'id="hide-like-this"' in html
+
+
+# ── redo the prep pack (#1406) ─────────────────────────────────────────────────
+
+_REDO_FORM = re.compile(r'<form[^>]*method="post"[^>]*action="/jobs/fp/interview"[^>]*>')
+
+
+def _seed_interview_prep_task(base: Path, job_id: str, status: str) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO background_tasks (kind, job_id, status) VALUES ('interview_prep', ?, ?)", (job_id, status)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_redo_the_prep_pack_sheet_posts_to_the_interview_route(base: Path) -> None:
+    _interview_job(base)
+    html = _page(base)
+    text = visible_text(html)
+
+    assert text.count("Redo the prep pack") == 2  # the button and the sheet's title (which adds "?")
+    assert re.search(r'<button[^>]*data-sheet="redo-prep-pack"[^>]*>\s*Redo the prep pack\s*</button>', html)
+    sheet = re.search(r'<dialog class="sheet" id="redo-prep-pack".*?</dialog>', html, re.S)
+    assert sheet is not None
+    sheet_html = sheet.group(0)
+    assert "Redo the prep pack?" in visible_text(sheet_html)
+    assert "findajob writes your interview notes again from what it knows now." in visible_text(sheet_html)
+    assert _REDO_FORM.search(sheet_html)
+    assert re.search(r"<button[^>]*type=\"submit\"[^>]*>\s*Redo it\s*</button>", sheet_html)
+    assert "Cancel" in visible_text(sheet_html)
+    assert_plain(html)
+
+
+def test_redo_the_prep_pack_is_in_the_interviewing_step(base: Path) -> None:
+    _interview_job(base)
+    html = _page(base)
+    step = html.index('id="interview"')
+    assert html.index('data-sheet="redo-prep-pack"') > step
+    assert html.count('id="redo-prep-pack"') == 1
+
+
+@pytest.mark.parametrize("stage", ["offer", "applied"])
+def test_no_redo_button_past_or_before_interviewing(base: Path, stage: str) -> None:
+    _interview_job(base, stage=stage)
+    html = _page(base)
+    assert "Redo the prep pack" not in visible_text(html)
+    assert "redo-prep-pack" not in html  # "Interview scheduled" may post to the same route; the sheet is what is absent
+
+
+def test_no_redo_button_while_the_notes_are_being_written(base: Path) -> None:
+    job_id = _interview_job(base)
+    _seed_interview_prep_task(base, job_id, "running")
+    html = _page(base)
+    text = visible_text(html)
+    assert "findajob is writing your interview notes." in text
+    assert "Redo the prep pack" not in text
+    assert "redo-prep-pack" not in html
+    assert not _REDO_FORM.search(html)
+
+
+def test_redo_button_returns_when_the_notes_run_has_finished(base: Path) -> None:
+    job_id = _interview_job(base)
+    _seed_interview_prep_task(base, job_id, "succeeded")
+    html = _page(base)
+    text = visible_text(html)
+    assert "findajob is writing your interview notes." not in text
+    assert "Redo the prep pack" in text
+    assert _REDO_FORM.search(html)

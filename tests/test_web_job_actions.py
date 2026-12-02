@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from findajob import actions, config_loader
+from findajob.config_loader import title_pattern_matches
 from findajob.spend_ceiling import LaunchGateRefusal
 from findajob.web import job_actions
 from findajob.web.routes import jobs as jobs_routes
@@ -212,6 +213,35 @@ def test_interview_while_notes_are_being_written_has_no_notice(
     r = _post(client, "interview")
     assert (r.status_code, r.headers["location"]) == (303, BACK)
     assert popen_calls == []
+
+
+def test_redo_at_interview_launches_the_notes_again_and_comes_back_to_the_page(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, stage="interview")
+    launched: list[str] = []
+
+    def fake_launch(_db: sqlite3.Connection, job: sqlite3.Row) -> int:
+        launched.append(job["fingerprint"])
+        return 7
+
+    monkeypatch.setattr(actions, "_launch_interview_prep_subprocess", fake_launch)
+    r = _post(client, "interview")
+    assert (r.status_code, r.headers["location"]) == (303, BACK)
+    assert launched == ["fp"]
+    assert _stage(base) == "interview"
+
+
+def test_redo_at_interview_stops_at_the_spend_ceiling(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, stage="interview")
+    launched: list[str] = []
+    monkeypatch.setattr(actions, "_launch_interview_prep_subprocess", lambda _db, job: launched.append("x"))
+    _spend_refuses(monkeypatch)
+    r = _post(client, "interview")
+    assert r.headers["location"] == "/jobs/fp/?action_error=spend_ceiling#actions"
+    assert launched == [] and _stage(base) == "interview"
 
 
 # ── the plain transitions ──────────────────────────────────────────────────────
@@ -967,7 +997,7 @@ def test_the_hide_sheet_offers_the_matched_words_and_the_advanced_pattern(client
     assert "Describe what to avoid" in sheet
     assert "<details><summary>Advanced</summary>" in sheet
     advanced = sheet[sheet.index("<details>") : sheet.index("</details>")]
-    assert r"\boperations\s+coordinator\b" in advanced
+    assert r"\boperations[\s/&,-]+coordinator\b" in advanced
     assert "regex" not in visible_text(sheet).lower()
     assert 'action="/jobs/fp/hide-like-this"' in sheet
     assert_plain(html)
@@ -997,10 +1027,50 @@ def test_the_describe_box_has_a_visible_label(client: TestClient, base: Path) ->
     assert re.search(r'<textarea id="hide-sentence" name="sentence"', sheet)
 
 
+CANNOT_DRAFT = "findajob couldn't turn this title into a rule. Describe what to hide instead."
+
+
 def test_the_hide_sheet_skips_the_title_choice_when_no_words_are_left(client: TestClient, base: Path) -> None:
     seed_job(base, stage="scored", title="Senior")
     html = _page(client)
+    sheet = _hide_sheet(html)
     assert "Hide titles like" not in html and "Describe what to avoid" in html
+    assert CANNOT_DRAFT in sheet and 'name="pattern"' not in sheet and 'value="title"' not in sheet
+    assert 'name="sentence"' in sheet
+    assert_plain(html)
+
+
+@pytest.mark.parametrize(
+    ("title", "phrase"),
+    [
+        ("Operations/Logistics Coordinator", "operations logistics coordinator"),
+        ("Sales & Marketing Lead", "sales marketing"),
+        ("Office Manager, East", "office manager east"),
+    ],
+)
+def test_the_hide_sheet_offers_a_rule_that_matches_the_title_it_came_from(
+    client: TestClient, base: Path, title: str, phrase: str
+) -> None:
+    seed_job(base, stage="scored", title=title)
+    sheet = _hide_sheet(_page(client))
+    assert f"Hide titles like '{phrase}'" in sheet
+    assert CANNOT_DRAFT not in sheet
+    advanced = html_lib.unescape(sheet[sheet.index("<textarea") : sheet.index("</textarea>")])
+    pattern = advanced[advanced.index(">") + 1 :]
+    assert title_pattern_matches(pattern, title)
+    assert not title_pattern_matches(pattern, "Fictional Unrelated Welder")
+
+
+@pytest.mark.parametrize("title", ["Operations Senior Coordinator", "Junior C++"])
+def test_the_hide_sheet_offers_no_title_choice_when_the_draft_misses_its_own_title(
+    client: TestClient, base: Path, title: str
+) -> None:
+    seed_job(base, stage="scored", title=title)
+    html = _page(client)
+    sheet = _hide_sheet(html)
+    assert CANNOT_DRAFT in sheet
+    assert "Hide titles like" not in html and 'name="pattern"' not in sheet
+    assert "Advanced" not in sheet and 'name="sentence"' in sheet
 
 
 def test_a_job_that_cannot_be_hidden_has_no_hide_sheet(client: TestClient, base: Path) -> None:
@@ -1414,7 +1484,7 @@ def test_the_job_page_drafts_its_pattern_from_the_shared_module() -> None:
     assert exclusion_rule._draft_title_pattern is title_drafting.draft_title_pattern
     assert jobs_routes.draft_title_pattern is title_drafting.draft_title_pattern
     assert not hasattr(jobs_routes, "_draft_title_pattern")
-    assert title_drafting.draft_title_pattern("Senior Operations Coordinator") == r"\boperations\s+coordinator\b"
+    assert title_drafting.draft_title_pattern("Senior Operations Coordinator") == r"\boperations[\s/&,-]+coordinator\b"
     assert title_drafting.draft_title_pattern("Senior") == ""
 
 

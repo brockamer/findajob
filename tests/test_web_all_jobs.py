@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from findajob import config_loader
-from findajob.web import job_story
+from findajob.web import all_jobs, job_story
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
 from tests.job_page_seed import add_stage, client_for, make_base, seed_job
@@ -507,6 +507,41 @@ def test_a_full_row_has_the_pill_the_match_and_the_story(base: Path, client: Tes
     assert 'class="jrow"' in html and "compact" not in row
     assert 'class="jrow compact"' not in html and 'class="extras"' not in row
     assert "Strong match" in row and "Found 2 days ago" in row and "Ran shipping for two sites." in row
+
+
+def _rows_by_title(html: str) -> dict[str, str]:
+    """Each row's markup, keyed by the title it links."""
+    rows = re.findall(r'<li class="jrow.*?</li>', html, flags=re.S)
+    return {re.search(r'class="jtitle"[^>]*>([^<]+)<', r)[1]: r for r in rows}  # type: ignore[index]
+
+
+def test_only_rows_in_the_new_chip_show_new_and_a_check_row_says_check_this_one(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="st", title="Dock Supervisor", relevance_score=9)
+    seed_job(base, fingerprint="gd", title="Office Manager", relevance_score=7)
+    seed_job(base, fingerprint="fr", title="Stock Clerk", relevance_score=5)
+    seed_job(base, fingerprint="wk", title="Night Porter", relevance_score=3)
+    seed_job(base, fingerprint="ck", title="Route Planner", stage="manual_review", relevance_score=None)
+    for rows_param in ("", "&rows=compact"):
+        html = _get(client, f"/jobs/?view=all{rows_param}")
+        by_title = _rows_by_title(html)
+        assert set(by_title) == {"Dock Supervisor", "Office Manager", "Stock Clerk", "Night Porter", "Route Planner"}
+        for title in ("Dock Supervisor", "Office Manager"):
+            assert ">New<" in by_title[title], title
+        for title in ("Stock Clerk", "Night Porter"):
+            assert ">New<" not in by_title[title], title
+            assert 'class="pill' not in by_title[title], title  # no empty pill either
+        assert ">Check this one<" in by_title["Route Planner"] and ">New<" not in by_title["Route Planner"]
+        if not rows_param:
+            assert "Fair match" in by_title["Stock Clerk"] and "Weak match" in by_title["Night Porter"]
+        # The pills the page shows and the chip's count are one number.
+        conn = sqlite3.connect(base / "pipeline.db")
+        conn.row_factory = sqlite3.Row
+        try:
+            new_count = all_jobs.counts(conn)["new"]
+        finally:
+            conn.close()
+        assert new_count == 2
+        assert sum(r.count(">New<") for r in by_title.values()) == new_count
 
 
 def test_every_direct_child_of_the_list_is_a_list_item(base: Path, client: TestClient) -> None:

@@ -2,8 +2,9 @@
   The "Hide jobs like this…" sheet (#1401), shared by the job page and the decide deck (#1402).
   fp is the job's fingerprint; labels is the module that holds HIDE_LABEL; hide_phrase and
   hide_pattern are the suggested title phrase and its pattern (the title form shows only when
-  hide_phrase is set). return_fields is a list of (name, value) pairs, each posted as a hidden
-  input in both forms so the route can send the user back where they were; none adds nothing.
+  hide_phrase is set; with it empty the sheet says it could not draft a rule).
+  return_fields is a list of (name, value) pairs, each posted as a hidden input in both forms so
+  the route can send the user back where they were; none adds nothing.
   Values are escaped like any other output.
 #}
 {% from "ui/_components.html" import sheet %}
@@ -18,6 +19,8 @@
   <p><button id="hide-title" class="btn primary" type="submit" name="choice" value="title">Hide titles like '{{ hide_phrase }}'</button></p>
   <details><summary>Advanced</summary><textarea name="pattern" rows="2" spellcheck="false" aria-labelledby="hide-title">{{ hide_pattern }}</textarea></details>
 </form>
+{% else %}
+<p>findajob couldn't turn this title into a rule. Describe what to hide instead.</p>
 {% endif %}
 <form method="post" action="{{ base }}/hide-like-this">
   {%- for name, value in (return_fields or []) %}

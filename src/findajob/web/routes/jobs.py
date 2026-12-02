@@ -121,8 +121,11 @@ def _prep_pack(
             except OSError:
                 study = None
         cards = job_documents.latest_flashcards(files, folder) or []
+    writing_notes = find_active_for_subject(db, row["id"], "interview_prep") is not None
     return {
-        "writing_notes": find_active_for_subject(db, row["id"], "interview_prep") is not None,
+        "writing_notes": writing_notes,
+        # Redo only at the Interviewing stage, and never while a run is writing the notes.
+        "can_redo": row["stage"] == "interview" and not writing_notes,
         "study": study,
         "cards": [c for c in cards if isinstance(c, dict)],
         "error": notice,
@@ -214,6 +217,39 @@ def _applied_before(db: sqlite3.Connection, row: sqlite3.Row) -> list[dict[str, 
         }
         for e in history["entries"]
     ]
+
+
+def _research_in_flight(db: sqlite3.Connection, job_id: str, stage: str) -> bool:
+    """True while research or the interview notes are being written for the job.
+
+    The page adds its poller on this, and ``GET /jobs/{fp}/progress`` answers from it, so the two
+    cannot disagree. Same readers as the rest of the page: ``actions.prep_is_running`` for a prep
+    run, the running ``interview_prep`` task for the notes.
+    """
+    return (
+        actions.prep_is_running(db, job_id, stage) or find_active_for_subject(db, job_id, "interview_prep") is not None
+    )
+
+
+@router.get("/jobs/{fingerprint}/progress")
+def job_progress(
+    fingerprint: str,
+    request: Request,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> Response:
+    """The job page's poll (#1138): 204 while work is in flight, else an empty 200 that reloads the page.
+
+    htmx does not swap a 204, so the page stays as it is; ``HX-Refresh: true`` on the 200 makes
+    htmx reload it. A request without ``HX-Request`` (a pasted address) goes to the job page.
+    """
+    row = db.execute("SELECT id, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if not request.headers.get("HX-Request"):
+        return RedirectResponse(job_page_url(fingerprint), status_code=303)
+    if _research_in_flight(db, row["id"], row["stage"] or ""):
+        return Response(status_code=204)
+    return Response(status_code=200, headers={"HX-Refresh": "true"})
 
 
 @router.get("/jobs/{fingerprint}/", response_class=HTMLResponse)
@@ -324,7 +360,13 @@ def job_page(
         weak_match=actions.is_weak_match(row["relevance_score"]),
     )
     query = request.query_params
-    action_notice = _action_notice(query.get("action_error", "")) or job_actions.done_notice(query.get("done", ""))
+    action_notice = _action_notice(query.get("action_error", ""))
+    notes_notice = ""
+    if query.get("done") == "notes_saved":
+        # "Notes saved." shows by the notes (the redirect lands there); an error notice stays in the actions block.
+        notes_notice = job_actions.done_notice("notes_saved")
+    else:
+        action_notice = action_notice or job_actions.done_notice(query.get("done", ""))
     # "Marked as applied" shows only while the undo window is open, so a reload after it shows nothing.
     toast_message = (
         job_actions.applied_toast(synthetic)
@@ -348,6 +390,7 @@ def job_page(
         "applied_before": _applied_before(db, row),
         "found_on": job_story.found_on(row["source"]),
         "notes": notes,
+        "notes_raw": row["user_notes"] or "",
         "earlier_notes": _earlier_notes(db, row["id"], notes),
         "folder": folder,
         "prep_folder": prep_folder,
@@ -358,10 +401,12 @@ def job_page(
         "day_of": _saved_day,
         "panel": panel,
         "action_notice": action_notice,
+        "notes_notice": notes_notice,
         "toast_message": toast_message,
         "hide_phrase": job_actions.hide_phrase(shown_title),
         "hide_pattern": draft_title_pattern(shown_title),
         "labels": job_actions,
+        "in_flight": _research_in_flight(db, row["id"], stage),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
 
@@ -382,6 +427,7 @@ def job_page(
 # cards already passed; ``_answer`` adds one only when the deck moves on to the next card.
 
 _ACTIONS_ANCHOR = "#actions"
+_NOTES_ANCHOR = "#notes"
 
 # Outcomes that map to a fixed error code whatever the action.
 _OUTCOME_CODES = {
@@ -691,6 +737,22 @@ def keep_as_backup(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -
 @router.post("/jobs/{fingerprint}/keep")
 def keep(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
     return _back(fingerprint, error=_error_code(actions.request_promote(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/notes")
+def save_notes(
+    fingerprint: str,
+    notes: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Save the job's notes from the job page's form: always a history row, then back to the notes.
+
+    The board's own writer (``/board/jobs/{fp}/notes``) calls the same ``actions.save_notes``.
+    """
+    if actions.save_notes(db, fingerprint, notes, history=True) == "not_found":
+        raise HTTPException(status_code=404, detail="job not found")
+    url = f"{job_page_url(fingerprint)}?{urlencode({'done': 'notes_saved'})}{_NOTES_ANCHOR}"
+    return RedirectResponse(url, status_code=303)
 
 
 @router.post("/jobs/{fingerprint}/hide-like-this")

@@ -143,7 +143,7 @@ VIEWS: tuple[View, ...] = (
     View("offer", "Offer", _stage("offer")),
     View("later", "Later", _stage("waitlisted")),
     View("backup", "Backup", _stage("withdrawn_fallback")),
-    View("check", "Check this one", _check),
+    View("check", job_story.CHECK_LABEL, _check),
     View("you-passed", "You passed", _you_passed),
     View("they-passed", "They passed", _stage("not_selected")),
     View("withdrew", "Withdrew", _stage("withdrawn")),
@@ -441,6 +441,20 @@ _BLOCKED_SQL = (
 )
 
 
+def _match_group_sql(kept: frozenset[str]) -> Where:
+    """A ``CASE`` naming the chip a row's pill follows: "new", "check" or "other".
+
+    It is built from the New and Check chips' own conditions (``_new``, ``_check``), so the pill
+    and the chip cannot disagree.
+    """
+    new_sql, new_params = _new(kept)
+    check_sql, check_params = _check(kept)
+    return f"CASE WHEN {new_sql} THEN 'new' WHEN {check_sql} THEN 'check' ELSE 'other' END", (
+        *new_params,
+        *check_params,
+    )
+
+
 def list_query(
     db: sqlite3.Connection, state: ListState, kept: frozenset[str], offset: int
 ) -> tuple[list[sqlite3.Row], bool]:
@@ -451,13 +465,14 @@ def list_query(
     """
     view_sql, view_params = _BY_ID[state.view].where(kept)
     extra_sql, extra_params = _state_clauses(state)
+    group_sql, group_params = _match_group_sql(kept)
     query = (
         f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
-        f"{_BLOCKED_SQL} AS blocked "
+        f"{_BLOCKED_SQL} AS blocked, {group_sql} AS match_group "
         f"FROM jobs WHERE ({view_sql}){extra_sql} "
         f"ORDER BY {SORTS[state.effective_sort].order_by} LIMIT ? OFFSET ?"
     )
-    rows = db.execute(query, (*view_params, *extra_params, PAGE_SIZE + 1, offset)).fetchall()
+    rows = db.execute(query, (*group_params, *view_params, *extra_params, PAGE_SIZE + 1, offset)).fetchall()
     return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
 
@@ -602,6 +617,7 @@ def row_view(
         has_briefing=kept_briefing,
         drafting=drafting,
         set_aside=bool(row["set_aside"]),
+        match_group=row["match_group"],
     )
     step, when = _step_and_when(row, stage, synthetic, pill)
     ago = job_story.days_ago(when, today=today, tz=tz)

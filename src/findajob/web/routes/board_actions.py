@@ -897,22 +897,8 @@ def notes(
     injected client-side by hx-on::config-request reading event.type from
     the DOM event; HTMX request headers don't carry event type.
     """
-    row = db.execute(
-        "SELECT id, fingerprint, user_notes FROM jobs WHERE fingerprint=?",
-        (fingerprint,),
-    ).fetchone()
-    if row is None:
+    if actions_module.save_notes(db, fingerprint, notes, history=event_type == "blur") == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
-    db.execute(
-        "UPDATE jobs SET user_notes=?, updated_at=datetime('now') WHERE fingerprint=?",
-        (notes, fingerprint),
-    )
-    if event_type == "blur":
-        db.execute(
-            "INSERT INTO notes_history (job_id, notes) VALUES (?, ?)",
-            (row["id"], notes),
-        )
-    db.commit()
     updated = db.execute(
         "SELECT fingerprint, user_notes FROM jobs WHERE fingerprint=?",
         (fingerprint,),

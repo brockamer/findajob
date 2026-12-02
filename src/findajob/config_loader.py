@@ -1301,3 +1301,17 @@ def _compile_patterns(patterns: list[str], path: Path, label: str) -> re.Pattern
         except re.error as e:
             raise ConfigError(f"{path.name}: invalid regex in {label}: {p!r} — {e}") from e
     return re.compile("|".join(f"(?:{p})" for p in patterns), re.IGNORECASE)
+
+
+def title_pattern_matches(pattern: str, title: str) -> bool:
+    """Whether the one title rule ``pattern`` matches ``title``, the way the prefilter's reject rule does.
+
+    It compiles through :func:`_compile_patterns` (the prefilter's own compile: one case-insensitive
+    ``(?:...)`` alternation, searched, not anchored). Context suppressors are not applied, so this
+    answers "does the rule match?", not "would Stage 1 reject?". A pattern that does not compile
+    matches nothing.
+    """
+    try:
+        return _compile_patterns([pattern], _RULES_PATH, "hard_rejects").search(title) is not None
+    except ConfigError:
+        return False

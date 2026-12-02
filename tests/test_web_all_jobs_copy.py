@@ -469,12 +469,12 @@ COMPACT_WORDS: dict[str, tuple[str, ...]] = {
     "offer": ("Offer", "yesterday"),
     "later": ("Later", "3 days ago", "7 days ago"),
     "backup": ("Backup", "8 days ago"),
-    "check": ("New", "2 days ago"),
+    "check": ("Check this one", "2 days ago"),
     "you-passed": ("You passed", "4 days ago"),
     "they-passed": ("They passed", "9 days ago"),
     "withdrew": ("Withdrew", "10 days ago"),
-    "fair": ("New", "2 days ago"),
-    "weak": ("New", "30 days ago"),
+    "fair": ("2 days ago",),  # no pill: only the New chip's rows read "New"
+    "weak": ("30 days ago",),
 }
 # Words that belong to another chip's rows. Each is absent from the chip named, full and compact.
 OTHER_CHIPS_WORDS: dict[str, tuple[str, ...]] = {
@@ -1066,7 +1066,7 @@ PILLS = (
     ("discovered", "New"),
     ("enriched", "New"),
     ("scored", "New"),
-    ("manual_review", "New"),
+    ("manual_review", "Check this one"),
     ("briefing_ready", "Briefing ready"),
     ("materials_drafted", "Drafts ready"),
     ("prep_in_progress", "Researching…"),

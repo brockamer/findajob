@@ -2,10 +2,11 @@
   The interview prep pack on the Interviewing step (#1400): Interview notes, Study guide,
   Flashcards (each as a document row when the file exists), the buttons that write the study
   guide and flashcards, and the flashcard viewer. Context: step, fp, can_edit, day_of.
-  step.extra.pack: writing_notes, study (None past the interview step), cards, error.
+  step.extra.pack: writing_notes, can_redo (the Interviewing stage, no run writing the notes), study (None past the interview step), cards, error.
   Each document appears once: this block replaces the step's generic document list.
 #}
 {% from "jobs/_doc.html" import doc_row %}
+{% from "ui/_components.html" import sheet, sheet_trigger %}
 {% set pack = step.extra.pack %}
 <div class="prep-pack">
   {% if pack.error %}<p role="alert" class="job-notice">{{ pack.error }}</p>{% endif %}
@@ -64,4 +65,14 @@
   </div>
   {% endif %}
   {% endfor %}
+  {% if pack.can_redo %}
+  <div class="pack-action">{{ sheet_trigger("redo-prep-pack", "Redo the prep pack", "ghost sm") }}</div>
+  {% call sheet("redo-prep-pack", "Redo the prep pack?") %}
+  <p>findajob writes your interview notes again from what it knows now.</p>
+  <div class="sheet-actions">
+    <form class="inline-form" method="post" action="/jobs/{{ fp | urlencode }}/interview"><button class="btn primary" type="submit">Redo it</button></form>
+    <form class="inline-form" method="dialog"><button class="btn ghost" type="submit">Cancel</button></form>
+  </div>
+  {% endcall %}
+  {% endif %}
 </div>

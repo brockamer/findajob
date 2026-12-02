@@ -314,8 +314,12 @@ def applied_before_line(
     return f"{prefix}, {days} days ago."
 
 
-def card_facts(db: sqlite3.Connection, row: sqlite3.Row, *, today: date | None = None) -> CardFacts:
-    """The facts for one card, all from the ``jobs`` row. None is a score."""
+def card_facts(db: sqlite3.Connection, row: sqlite3.Row, *, group: str, today: date | None = None) -> CardFacts:
+    """The facts for one card, all from the ``jobs`` row. None is a score.
+
+    ``group`` is the queue item's group. A "check" card has no "Why it matched": the job was not
+    judged a match, so its card says why it needs a look and nothing about a fit.
+    """
     synthetic = bool(row["synthetic"])
     return CardFacts(
         place=(row["location"] or "").strip(),
@@ -323,6 +327,8 @@ def card_facts(db: sqlite3.Connection, row: sqlite3.Row, *, today: date | None =
         found=job_story.found_ago(row["created_at"], today=today),
         pay=(row["comp_estimate"] or "").strip(),
         people=PEOPLE_YOU_KNOW if (row["known_contacts"] or "").strip() else "",
-        why=job_story.why_it_matched(row["strengths_alignment"], row["ai_notes"], synthetic=synthetic),
+        why=""
+        if group == "check"
+        else job_story.why_it_matched(row["strengths_alignment"], row["ai_notes"], synthetic=synthetic),
         applied_before=applied_before_line(db, row, today=today),
     )

@@ -31,13 +31,18 @@ _NOISE = frozenset(
 )
 
 
+# What a drafted rule allows between two words: the separators the tokens were split on, so the
+# rule matches the title it came from ("Operations/Logistics Coordinator", "Sales & Marketing").
+TOKEN_JOIN = r"[\s/&,-]+"
+
+
 def draft_title_tokens(title: str) -> list[str]:
     """The first 2-4 content words of a title, lowercased, with seniority and locale noise dropped.
 
     One content word is kept as it is; with two or more, at most four are kept. A title
     with no content word gives ``[]``.
     """
-    tokens = [t for t in re.split(r"[\s,/\-]+", title.lower()) if t and t not in _NOISE]
+    tokens = [t for t in re.split(r"[\s,/&\-]+", title.lower()) if t and t not in _NOISE]
     return tokens[:4] if len(tokens) >= 2 else tokens
 
 
@@ -53,4 +58,4 @@ def draft_title_pattern(title: str) -> str:
     head = draft_title_tokens(title)
     if not head:
         return ""
-    return r"\b" + r"\s+".join(re.escape(t) for t in head) + r"\b"
+    return r"\b" + TOKEN_JOIN.join(re.escape(t) for t in head) + r"\b"

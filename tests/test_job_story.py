@@ -101,6 +101,21 @@ def test_pill_exact_values(stage, kwargs, expected):
     assert js.status_pill(stage, **kwargs) == expected
 
 
+def test_match_group_decides_the_scored_and_check_pills():
+    # The job page passes no group and keeps "New" for a job it has no chip for.
+    assert js.status_pill("scored") == ("New", "")
+    assert js.status_pill("scored", match_group="new") == ("New", "")
+    assert js.status_pill("scored", match_group="other") == ("", "")
+    assert js.status_pill("manual_review", match_group="check") == ("Check this one", "")
+    # A kept briefing is its own pill whatever the group says.
+    assert js.status_pill("scored", has_briefing=True, match_group="other") == ("Briefing ready", "accent")
+
+
+@pytest.mark.parametrize("stage", [s for s in js.STAGES if s != "scored"])
+def test_match_group_other_changes_only_the_scored_pill(stage):
+    assert js.status_pill(stage, match_group="other") == js.status_pill(stage)
+
+
 @pytest.mark.parametrize("stage", [s for s in js.STAGES if s != "rejected"])
 def test_set_aside_changes_only_the_rejected_pill(stage):
     assert js.status_pill(stage, set_aside=True) == js.status_pill(stage)

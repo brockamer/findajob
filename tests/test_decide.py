@@ -306,7 +306,7 @@ def test_card_facts(base: Path):
     )
     conn = _db(base)
     try:
-        facts = decide.card_facts(conn, _row(conn, "c"), today=date(2026, 3, 13))
+        facts = decide.card_facts(conn, _row(conn, "c"), group="match", today=date(2026, 3, 13))
     finally:
         conn.close()
     assert facts.place == "Springfield"
@@ -316,6 +316,22 @@ def test_card_facts(base: Path):
     assert facts.people == decide.PEOPLE_YOU_KNOW == "People you know"
     assert facts.why == "Ran shipping for two sites."
     assert facts.applied_before == ""
+
+
+def test_card_facts_of_a_check_card_have_no_why(base: Path):
+    seed_job(
+        base,
+        fingerprint="c",
+        created_at="2026-03-12T14:00:00+00:00",
+        strengths_alignment="Ran shipping for two sites.",
+    )
+    conn = _db(base)
+    try:
+        facts = decide.card_facts(conn, _row(conn, "c"), group="check", today=date(2026, 3, 13))
+    finally:
+        conn.close()
+    assert facts.why == ""
+    assert facts.found == "Found yesterday"
 
 
 def test_card_facts_leave_out_what_is_empty_and_never_show_a_number(base: Path):
@@ -331,7 +347,7 @@ def test_card_facts_leave_out_what_is_empty_and_never_show_a_number(base: Path):
     )
     conn = _db(base)
     try:
-        facts = decide.card_facts(conn, _row(conn, "c"), today=date(2026, 3, 13))
+        facts = decide.card_facts(conn, _row(conn, "c"), group="match", today=date(2026, 3, 13))
     finally:
         conn.close()
     assert facts.work_mode == ""

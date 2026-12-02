@@ -8,23 +8,29 @@ window.jobPage = {
   // of the single-quoted Alpine attribute that uses it.
   LOAD_FAILED: "This document didn't load. Reload the page to try again.",
 
-  // Fetch a text file and put it on the clipboard, byte for byte.
+  // Shown when a copy did not happen.
+  COPY_FAILED: "Copy didn't work.",
+
+  // Put text on the clipboard through clipboard.js (loaded first by the page), which also works
+  // on a plain-http host. Resolves to null when copied, or to the sentence to show when not.
+  // With the helper missing, nothing is copied and the user sees the same sentence.
+  copyText: function (text) {
+    if (!window.findajobCopyText) return Promise.resolve(window.jobPage.COPY_FAILED);
+    return Promise.resolve()
+      .then(function () { return window.findajobCopyText(text); })
+      .then(function (copied) { return copied ? null : window.jobPage.COPY_FAILED; })
+      .catch(function () { return window.jobPage.COPY_FAILED; });
+  },
+
+  // Fetch a text file and copy it, byte for byte.
   copyUrl: function (url) {
     return fetch(url, { credentials: 'same-origin' })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.text();
       })
-      .then(function (text) { return navigator.clipboard.writeText(text); })
-      .then(function () { return null; })
-      .catch(function () { return "Copy didn't work."; });
-  },
-
-  copyText: function (text) {
-    return Promise.resolve()
-      .then(function () { return navigator.clipboard.writeText(text); })
-      .then(function () { return null; })
-      .catch(function () { return "Copy didn't work."; });
+      .then(function (text) { return window.jobPage.copyText(text); })
+      .catch(function () { return window.jobPage.COPY_FAILED; });
   },
 
   // Save a file through a Blob. A plain link can be rewritten by a reverse
