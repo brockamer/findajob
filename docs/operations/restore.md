@@ -21,7 +21,11 @@ It carries no credentials: each instance keeps its own API keys and sign-in
    form also asks for the one-time setup token; the container prints it at
    start-up (`docker compose logs scheduler | grep FINDAJOB_SETUP_TOKEN`, newest
    line). The app validates the tarball structure, extracts it atomically,
-   fixes permissions, and redirects to the dashboard.
+   fixes permissions, and redirects to the dashboard. The restore also
+   cancels every Gmail setup link that was still unused (see
+   [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)),
+   so no link from before the restore keeps working. If that fails, the whole
+   restore rolls back.
 4. On a new instance, set its credentials (next section).
 5. Verify the dashboard renders, job counts match the source, and the cron
    schedule is active.
@@ -160,6 +164,10 @@ Use this only if the web UI is unreachable (e.g., the instance won't boot).
     sudo chmod 600 state/config/gmail.json   # if present
     docker compose pull
     docker compose up -d
+
+After `up -d`, open `/config/gmail/` and cancel any Gmail setup link the panel
+shows as unused: the restored database can hold one, and only the in-app
+restore cancels it for you. Create a new link if you still need one.
 
 Delete `state.pre-restore/` once the verification below passes.
 

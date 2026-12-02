@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Connect your Gmail to findajob{% endblock %}</title>
+  {# The page where a password is typed: no script, no stylesheet link, no instance
+     navigation. All styles are inline here, and cover the elements the shared
+     disclosure partial uses, because Tailwind is not loaded. #}
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; }
+    main { max-width: 42rem; margin: 0 auto; padding: 2rem 1rem; line-height: 1.5; }
+    h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+    p { margin: .5rem 0; }
+    ul { margin: .5rem 0; padding-left: 1.5rem; }
+    li { margin: .25rem 0; }
+    strong { font-weight: 600; }
+    details { margin-top: .75rem; }
+    summary { cursor: pointer; font-weight: 600; }
+    code { font-size: .9em; background: #e2e8f0; padding: 0 .2rem; border-radius: .2rem; word-break: break-word; }
+    a { color: #1d4ed8; }
+    .box { border: 2px solid #cbd5e1; background: #fff; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+    .box h2 { font-size: 1rem; margin: 0 0 .5rem; }
+    .err { background: #fff1f2; color: #9f1239; border-radius: .25rem; padding: .5rem; }
+    .help { font-size: .9rem; color: #334155; font-weight: 400; }
+    label { display: block; margin: .75rem 0; font-weight: 600; }
+    input { display: block; width: 100%; box-sizing: border-box; padding: .5rem; margin: .25rem 0;
+            border: 1px solid #94a3b8; border-radius: .25rem; font: inherit; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: .25rem; padding: .6rem 1.2rem; font: inherit; cursor: pointer; }
+    .mb-6 { margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

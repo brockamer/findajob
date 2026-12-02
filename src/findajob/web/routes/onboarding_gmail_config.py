@@ -18,11 +18,15 @@ onboarding template.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+import sqlite3
+
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import gmail_imap
 from findajob.web import constants
+from findajob.web.routes.gmail_config import link_panel_context
+from findajob.web.routes.materials import get_db
 
 router = APIRouter(prefix="/onboarding/gmail-config", tags=["onboarding"])
 
@@ -59,17 +63,25 @@ def _ctx(
 
 
 @router.get("/{session_id}/", response_class=HTMLResponse)
-def get_gmail_gate(session_id: str, request: Request, voice_redact_failed: int = 0) -> HTMLResponse:
+def get_gmail_gate(
+    session_id: str,
+    request: Request,
+    voice_redact_failed: int = 0,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> HTMLResponse:
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
         name="onboarding_gmail_config/index.html",
-        context=_ctx(
-            request,
-            session_id=session_id,
-            status=_derive_status(),
-            voice_redact_failed=bool(voice_redact_failed),
-        ),
+        context={
+            **_ctx(
+                request,
+                session_id=session_id,
+                status=_derive_status(),
+                voice_redact_failed=bool(voice_redact_failed),
+            ),
+            **link_panel_context(request, db),
+        },
     )
 
 

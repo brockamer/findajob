@@ -192,3 +192,50 @@ def test_pre_commit_hook_blocks_gmail_creds():
         "(docs/getting-started/pre-commit-hook.example.sh), whose SECRET_PATHS array "
         "blocks them; see docs/operations/config-reference.md."
     )
+
+
+# --- The shared Gmail disclosure is true for the operator AND the mailbox owner (#1077) ---
+
+DISCLOSURE = REPO / "src" / "findajob" / "web" / "templates" / "_gmail_disclosure.html"
+
+
+def _disclosure_text() -> str:
+    """The partial as a reader sees it: Jinja comments and tags gone, whitespace flat."""
+    src = DISCLOSURE.read_text(encoding="utf-8")
+    src = re.sub(r"\{#.*?#\}", "", src, flags=re.DOTALL)
+    src = re.sub(r"<[^>]+>", "", src)
+    src = src.replace("&nbsp;", " ")
+    return re.sub(r"\s+", " ", src)
+
+
+def test_disclosure_names_every_recipient_of_mail_derived_data():
+    text = _disclosure_text()
+    assert "What findajob sends to other services" in text
+    for name in ("Google", "RapidAPI", "OpenRouter", "free AI models", "ntfy.sh", "speech service", "backup"):
+        assert name in text, f"disclosure does not name {name!r}"
+
+
+def test_disclosure_says_rejection_mail_is_not_sent():
+    text = _disclosure_text()
+    assert "Rejection emails themselves are not sent to any of these services." in text
+
+
+def test_disclosure_is_true_for_a_mailbox_owner():
+    text = _disclosure_text()
+    for stale in ("senders you list", "Never transmitted off this machine", "the job goes to the AI model"):
+        assert stale not in text, f"disclosure still says {stale!r}"
+    # The owner never signs in to findajob, so the word "instance" must not reach them.
+    assert "instance" not in text.lower()
+    assert "the senders listed for this findajob" in text
+    assert "Sent only to Google, when findajob signs in to Gmail." in text
+    assert "the person who runs findajob can click" in text
+
+
+def test_disclosure_links_send_no_referrer():
+    src = DISCLOSURE.read_text(encoding="utf-8")
+    assert 'rel="noopener"' not in src
+    anchors = re.findall(r"<a\b[^>]*>", src)
+    outbound = [a for a in anchors if 'target="_blank"' in a]
+    assert outbound, "expected outbound links in the disclosure"
+    for anchor in outbound:
+        assert 'rel="noopener noreferrer"' in anchor, anchor

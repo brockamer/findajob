@@ -11,6 +11,20 @@ gets 503, because the file may hold a pair that is not known.
 Threat model: drive-by scanning of internet-exposed instances. Defense
 layers upstream are TLS termination + geo-IP restriction. This is
 shared-secret auth, not identity.
+
+One path is conditionally exempt (#1077): exactly ``/gmail-link/<token>``, a single
+segment of ``[A-Za-z0-9_-]{1,64}``, on GET and POST. It skips sign-in only while a
+complete pair is in force and readable (:func:`pair_in_force`), because the page there
+lets a mailbox owner enter their own Gmail app password without the instance login. In
+every other state (no pair, half a pair, ``data/.env`` unreadable with no pair in the
+environment) that path gets a bare 503 and is never passed on, so a link cannot open an
+instance that is not behind a login. Every other path shape under ``/gmail-link/`` keeps
+the normal gate. While the pair is in force, a POST there is also refused before its body
+is read unless it has no ``Transfer-Encoding`` header, declares a ``Content-Length`` of at
+most ``LINK_MAX_BODY`` (16 KiB; 411 when a ``Transfer-Encoding`` is present or the length
+is missing or malformed, 413 when over) and is ``application/x-www-form-urlencoded`` (415
+otherwise). The refusal is the
+same plain text as the 503, with ``Cache-Control: no-store``, and logs nothing.
 """
 
 from __future__ import annotations
@@ -18,6 +32,7 @@ from __future__ import annotations
 import base64
 import hmac
 import logging
+import re
 import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -35,6 +50,50 @@ logger = logging.getLogger(__name__)
 
 _ALLOWLIST_PREFIXES: tuple[str, ...] = ("/static/",)
 _ALLOWLIST_EXACT: frozenset[str] = frozenset({"/healthz", "/favicon.ico"})
+
+# Matched with ``fullmatch`` against the decoded request path, so a trailing dot, a second
+# segment or a percent-decoded non-ASCII character falls out of the class.
+_LINK_PATH_RE = re.compile(r"/gmail-link/[A-Za-z0-9_-]{1,64}")
+LINK_MAX_BODY = 16384
+LINK_UNAVAILABLE_TEXT = "This link can't be used right now. Ask the person who sent it to you."
+
+
+def pair_in_force(state: Any) -> bool:
+    """A complete pair is enforced and readable: the only state in which the link path may skip sign-in."""
+    return (
+        bool(getattr(state, "auth_user", ""))
+        and bool(getattr(state, "auth_pass", ""))
+        and not getattr(state, "auth_unavailable", False)
+    )
+
+
+def _link_refusal(status: int) -> Response:
+    return Response(
+        content=LINK_UNAVAILABLE_TEXT,
+        status_code=status,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _link_body_refusal(headers: Any) -> int | None:
+    """The status that refuses a link-path POST before its body is read, or ``None``.
+
+    411 for any ``Transfer-Encoding`` header (the body would not be framed by the declared
+    length, whichever HTTP parser runs) and for a missing or malformed ``Content-Length``,
+    413 above :data:`LINK_MAX_BODY`, 415 for any media type but urlencoded form data.
+    """
+    if "transfer-encoding" in headers:
+        return 411
+    length = headers.get("content-length")
+    if length is None or not (length.isascii() and length.isdigit()):
+        return 411
+    if int(length) > LINK_MAX_BODY:
+        return 413
+    media_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type != "application/x-www-form-urlencoded":
+        return 415
+    return None
 
 
 class BasicAuthMiddleware(BaseHTTPMiddleware):
@@ -65,6 +124,14 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         if _is_allowlisted(request.url.path):
+            return await call_next(request)
+        if request.method in ("GET", "POST") and _LINK_PATH_RE.fullmatch(request.url.path):
+            if not pair_in_force(request.app.state):
+                return _link_refusal(503)
+            if request.method == "POST":
+                refused = _link_body_refusal(request.headers)
+                if refused:
+                    return _link_refusal(refused)
             return await call_next(request)
         if getattr(request.app.state, "auth_unavailable", False):
             return Response(

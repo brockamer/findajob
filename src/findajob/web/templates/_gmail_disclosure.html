@@ -1,19 +1,39 @@
 {# Single source of truth for the Gmail disclosure language. Rendered by
-   /config/gmail/ AND by docs/getting-started/gmail.md. Edits here propagate to both
-   surfaces; tests/test_gmail_disclosure_sync.py guards against drift. #}
+   /config/gmail/, the onboarding Gmail step and the public /gmail-link/ setup page,
+   and repeated in docs/getting-started/gmail.md. The mailbox owner reads this text
+   too and never signs in to findajob, so it must stay true for both readers and
+   must not assume a reader who runs findajob. tests/test_gmail_disclosure_sync.py
+   guards the two files against drift. #}
 <div class="rounded-lg border-2 border-slate-300 bg-slate-50 p-4 mb-6">
   <p class="font-semibold text-slate-900">
     ⓘ&nbsp; What findajob does — and doesn't do — with your Gmail.
   </p>
   <p class="mt-2 text-sm text-slate-700">
     findajob reads your Gmail inbox for two purposes. It reads job-alert
-    emails from senders you list (LinkedIn by default) so it can score
-    them and surface them on your board. Every 30 minutes by default it also looks for rejection emails: it reads mail from a built-in list of hiring-system and employer senders, and mail from any sender that contains one of a few fixed rejection phrases. For each rejection it finds, it keeps the sender, subject, date, a short excerpt, and the company and role it names, for you to review. From job alerts it keeps each job's title, company and link, and the job goes to the AI model that scores it. It <strong>does not</strong> send mail, modify labels, or move
-    messages. Your app password is stored only on the findajob instance
+    emails from the senders listed for this findajob (LinkedIn by default) so it can score
+    them and surface them on your board. Every 30 minutes by default it also looks for rejection emails: it reads mail from a built-in list of hiring-system and employer senders, and mail from any sender that contains one of a few fixed rejection phrases. For each rejection it finds, it keeps the sender, subject, date, a short excerpt, and the company and role it names, for you to review. From job alerts it keeps each job's title, company and link. It <strong>does not</strong> send mail, modify labels, or move
+    messages. Your app password is stored only on the findajob server
     you use; the findajob project never receives it. If someone else
-    operates that instance for you, the password and what findajob keeps from your mail are stored on their server, and they are able to read both.
+    runs that findajob for you, the password and what findajob keeps from your mail are stored on their server, and they are able to read both.
   </p>
+  <p class="mt-3 text-sm font-semibold text-slate-900">
+    What findajob sends to other services
+  </p>
+  <ul class="mt-1 list-disc pl-6 text-sm text-slate-700">
+    <li>Google receives your app password when findajob signs in to Gmail; no one else receives it.</li>
+    <li>To look up a LinkedIn job from an alert, findajob sends the job's LinkedIn number to a job-lookup service (RapidAPI).</li>
+    <li>For other jobs, findajob opens the link in the alert from its own server, as if the link had been clicked. Links in alert emails are often unique to you, so the sender can see that the link was opened.</li>
+    <li>OpenRouter receives each job's title, company, location and description to score it, and again if an application is prepared for it. findajob asks OpenRouter to use only AI companies that don't keep it or train on it. If free AI models are turned on or chosen, they may keep or learn from what they receive.</li>
+    <li>If notifications are turned on, ntfy.sh receives the company and job title in some notifications, and only the number of rejection emails found, never their content. Anyone who knows the notification topic name can read them.</li>
+    <li>If an audio briefing is made for a job, Google's speech service receives its script.</li>
+  </ul>
   <p class="mt-2 text-sm text-slate-700">
+    Rejection emails themselves are not sent to any of these services.
+  </p>
+  <p class="mt-1 text-sm text-slate-700">
+    What findajob keeps from your mail (not your app password) is included in any backup that the person who runs findajob downloads.
+  </p>
+  <p class="mt-3 text-sm text-slate-700">
     findajob is open source. You can audit the exact code that touches
     your mailbox before granting access:
   </p>
@@ -21,25 +41,25 @@
     <li>
       <a class="text-blue-700 underline"
          href="{{ github_blob_url('src/findajob/gmail_imap.py') }}"
-         target="_blank" rel="noopener">
+         target="_blank" rel="noopener noreferrer">
         src/findajob/gmail_imap.py</a> — IMAP client
     </li>
     <li>
       <a class="text-blue-700 underline"
          href="{{ github_blob_url('src/findajob/fetchers/adapters/gmail.py') }}"
-         target="_blank" rel="noopener">
+         target="_blank" rel="noopener noreferrer">
         src/findajob/fetchers/adapters/gmail.py:GmailLinkedInAdapter</a>
     </li>
     <li>
       <a class="text-blue-700 underline"
          href="{{ github_blob_url('scripts/detect_rejections.py') }}"
-         target="_blank" rel="noopener">
+         target="_blank" rel="noopener noreferrer">
         scripts/detect_rejections.py</a> — rejection reader
     </li>
     <li>
       <a class="text-blue-700 underline"
          href="{{ github_blob_url('src/findajob/rejection_detector/classifier.py') }}"
-         target="_blank" rel="noopener">
+         target="_blank" rel="noopener noreferrer">
         src/findajob/rejection_detector/classifier.py</a> — rejection classifier
     </li>
   </ul>
@@ -60,7 +80,7 @@
         <p class="mt-2">Job-alert reader (when the job search runs):</p>
         <ul class="list-disc pl-6">
           <li><code>SEARCH (UID &lt;last seen + 1&gt;:* FROM "&lt;sender&gt;")</code>
-            for each sender you list.</li>
+            for each sender listed for this findajob.</li>
           <li>On the first connection, or after Gmail resets the mailbox's
             message IDs, <code>SEARCH (SINCE &lt;30 days ago&gt; FROM "&lt;sender&gt;")</code>
             instead.</li>
@@ -69,7 +89,7 @@
         <ul class="list-disc pl-6">
           <li><code>SEARCH (UID &lt;last seen + 1&gt;:* FROM "&lt;domain&gt;")</code>
             for each built-in hiring-system domain (Greenhouse, Ashby, Lever,
-            Workday, SmartRecruiters and a few employer domains). Whoever runs the instance can add domains by editing <code>config/gmail.json</code>; nobody can remove the built-in ones.</li>
+            Workday, SmartRecruiters and a few employer domains). The person who runs findajob can add domains by editing <code>config/gmail.json</code>; nobody can remove the built-in ones.</li>
           <li><code>SEARCH (UID &lt;last seen + 1&gt;:* BODY "&lt;phrase&gt;")</code>
             for each of 7 fixed rejection phrases, with no sender filter.</li>
           <li>On its first run, and again after Gmail is disconnected and
@@ -77,7 +97,7 @@
             instead.</li>
         </ul>
         <p class="mt-1">
-          Whoever runs the instance can also re-run either reader by hand
+          The person who runs findajob can also re-run either reader by hand
           over a longer window: the rejection reader up to 60 days back, the
           job-alert reader with no limit.
         </p>
@@ -103,11 +123,10 @@
       <div>
         <p class="font-semibold">3. Where your credentials live</p>
         <ul class="list-disc pl-6">
-          <li><code>config/gmail.json</code> in your findajob only (chmod 600).
-            Bind-mounted to the host filesystem at
-            <code>state/config/gmail.json</code>. Never transmitted off this
-            machine. Never logged. Never sent to any LLM, scoring service, or
-            external API.</li>
+          <li><code>config/gmail.json</code> on the findajob server only (chmod 600),
+            at <code>state/config/gmail.json</code> on the host. Sent only to
+            Google, when findajob signs in to Gmail. Never logged. Never sent
+            to any AI model, scoring service or other outside service.</li>
           <li>Both <code>config/gmail.json</code> and
             <code>config/gmail_state.json</code> are gitignored — they cannot
             be accidentally committed.</li>
@@ -120,11 +139,11 @@
           <li><strong>At Google (instant, total revocation):</strong>
             <a class="text-blue-700 underline"
                href="https://myaccount.google.com/apppasswords"
-               target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>
-            → revoke the app password labeled <code>findajob-&lt;your-handle&gt;</code>.</li>
-          <li><strong>In findajob (instant, your copy only):</strong>
-            click <em>Disconnect Gmail integration</em> on
-            <code>/config/gmail/</code>. Wipes both config files. Rejection records and jobs already kept stay on the instance.
+               target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>
+            → revoke the app password you created for findajob.</li>
+          <li><strong>In findajob (instant, removes this copy only):</strong>
+            the person who runs findajob can click <em>Disconnect Gmail integration</em> on
+            <code>/config/gmail/</code>. Wipes both config files. Rejection records and jobs already kept stay.
             Google-side app password remains valid until separately
             revoked there.</li>
           <li><strong>Recommendation:</strong> revoke at Google for any "I
