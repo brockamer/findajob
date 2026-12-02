@@ -160,7 +160,9 @@ def _fetch() -> CreditLookup:
         return _UNKNOWN
     try:
         body = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    # ValueError covers JSONDecodeError, UnicodeDecodeError and the int digit limit;
+    # RecursionError is a body nested deeper than the parser allows.
+    except (ValueError, RecursionError):
         return _UNKNOWN
     if not isinstance(body, dict):
         return _UNKNOWN
@@ -170,9 +172,13 @@ def _fetch() -> CreditLookup:
     remaining = data["limit_remaining"]
     if remaining is None:
         return CreditLookup(status="no_limit", info=None)
+    if isinstance(remaining, bool):
+        return _UNKNOWN
     try:
         remaining_f = float(remaining)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return _UNKNOWN
+    if not math.isfinite(remaining_f):
         return _UNKNOWN
     info = CreditInfo(remaining_usd=remaining_f, state=_classify(remaining_f))
     return CreditLookup(status="ok", info=info)

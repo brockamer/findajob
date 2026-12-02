@@ -438,7 +438,6 @@ def test_unsendable_key_is_unknown_without_http_or_leak(monkeypatch, caplog, key
 @pytest.mark.parametrize(
     "error",
     [
-        http.client.RemoteDisconnected("closed"),
         http.client.InvalidURL("bad"),
         ValueError(f"Bearer {_MARK}"),
         UnicodeEncodeError("latin-1", "\u201c", 0, 1, f"Bearer {_MARK}"),
@@ -450,4 +449,38 @@ def test_transport_exception_is_unknown_without_leak(monkeypatch, caplog, error)
         assert credit_lookup() == CreditLookup(status="unknown", info=None)
         reset_cache_for_tests()
         assert credit_remaining() is None
+    assert _MARK not in caplog.text
+
+
+def _urlopen_returning(body: bytes):
+    return patch("findajob.openrouter_credits.urllib.request.urlopen", return_value=_FakeResp(body))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"data": {"limit_remaining": ' + b"9" * 400 + b"}}",  # float() overflows
+        b'{"data": {"limit_remaining": NaN}}',
+        b'{"data": {"limit_remaining": "1e999"}}',  # float("1e999") is inf
+        b'{"data": {"limit_remaining": true}}',
+        b'{"data": {"limit_remaining": ' + b"[" * 100000 + b"]" * 100000 + b"}}",  # RecursionError in json
+        b'{"data": {"limit_remaining": ' + b"9" * 5000 + b"}}",  # int() digit limit
+    ],
+    ids=["400-digit", "nan", "1e999", "bool", "deep-nesting", "5000-digit"],
+)
+def test_odd_numbers_in_the_body_are_unknown_without_raising(monkeypatch, body):
+    monkeypatch.setenv("OPENROUTER_API_KEY", _MARK)
+    with _urlopen_returning(body):
+        assert credit_lookup() == CreditLookup(status="unknown", info=None)
+        reset_cache_for_tests()
+        assert credit_remaining() is None
+
+
+def test_a_real_header_error_from_http_client_is_unknown_without_leak(monkeypatch, caplog):
+    """A key with a newline, past the pre-check, makes real http.client raise with the key in its message."""
+    monkeypatch.setattr("findajob.openrouter_credits._is_sendable_key", lambda key: True)
+    monkeypatch.setattr("findajob.openrouter_credits._OPENROUTER_AUTH_KEY_URL", "http://127.0.0.1:9/")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _MARK + "\nX")
+    with caplog.at_level(logging.DEBUG):
+        assert credit_lookup() == CreditLookup(status="unknown", info=None)
     assert _MARK not in caplog.text

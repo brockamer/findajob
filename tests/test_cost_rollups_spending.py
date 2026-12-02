@@ -77,6 +77,21 @@ def test_likely_with_no_spend_in_last_7_days(conn: sqlite3.Connection) -> None:
     assert spend_this_month(conn, "UTC", now=UTC_NOW) == pytest.approx(3.0)
 
 
+def test_likely_with_so_far_gives_the_same_figure_with_one_statement_fewer(conn: sqlite3.Connection) -> None:
+    _add(conn, UTC_NOW - timedelta(hours=1), 7.0)
+    so_far = spend_this_month(conn, "UTC", now=UTC_NOW)
+    plain: list[str] = []
+    conn.set_trace_callback(plain.append)
+    without = likely_this_month(conn, "UTC", now=UTC_NOW)
+    conn.set_trace_callback(None)
+    given: list[str] = []
+    conn.set_trace_callback(given.append)
+    with_so_far = likely_this_month(conn, "UTC", now=UTC_NOW, so_far=so_far)
+    conn.set_trace_callback(None)
+    assert with_so_far == pytest.approx(without)
+    assert len(given) == len(plain) - 1
+
+
 def test_likely_is_never_below_month_so_far(conn: sqlite3.Connection) -> None:
     # Spend in the last 7 days that began in the previous month: the rate counts it,
     # month so far does not. The figure still never reads below month so far.
@@ -298,7 +313,7 @@ def test_typical_job_cost_leaves_out_jobs_with_only_zero_dollar_runs(conn: sqlit
 
 def test_weekly_spend_now_anchors_the_week_in_the_local_zone(conn: sqlite3.Connection) -> None:
     tz = ZoneInfo("America/Los_Angeles")
-    now = datetime(2026, 3, 15, 1, 0, tzinfo=tz)  # Sunday 01:00 PDT, the day DST began
+    now = datetime(2026, 3, 15, 1, 0, tzinfo=tz)  # Sunday 01:00 PDT; DST began the Sunday before (2026-03-08)
     _add(conn, datetime(2026, 3, 15, 0, 30, tzinfo=tz), 2.0)  # Sunday 00:30: this week
     _add(conn, datetime(2026, 3, 14, 23, 30, tzinfo=tz), 5.0)  # Saturday 23:30: last week
     this_week = weekly_spend(conn, weeks=2, tz="America/Los_Angeles", now=now)

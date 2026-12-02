@@ -279,6 +279,7 @@ def likely_this_month(
     tz: str = "UTC",
     *,
     now: datetime | None = None,
+    so_far: float | None = None,
 ) -> float:
     """What the current calendar month will probably cost, in USD.
 
@@ -290,10 +291,13 @@ def likely_this_month(
     history the rate reads low; that is the honest figure, not an extrapolation.
 
     ``now`` is a test seam: a tz-aware datetime used in place of
-    ``datetime.now(ZoneInfo(tz))``.
+    ``datetime.now(ZoneInfo(tz))``. ``so_far`` is the caller's own
+    :func:`spend_this_month` figure for the same ``tz`` and ``now``; passing it
+    saves one query.
     """
     now_local = now if now is not None else datetime.now(ZoneInfo(tz))
-    so_far = spend_this_month(conn, tz, now=now_local)
+    if so_far is None:
+        so_far = spend_this_month(conn, tz, now=now_local)
     _, next_start_utc = _month_anchors_utc(now_local)
     next_start = datetime.strptime(next_start_utc, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
     days_left = max((next_start - now_local.astimezone(UTC)).total_seconds() / 86400.0, 0.0)

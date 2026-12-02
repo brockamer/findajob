@@ -373,6 +373,7 @@ def test_a_stack_that_has_not_onboarded_is_sent_to_onboarding(tmp_path: Path) ->
 @pytest.mark.parametrize("url", ["/", "/board/dashboard", "/next/", "/jobs/", "/learned/"])
 def test_no_page_links_to_spending_yet(client: TestClient, url: str) -> None:
     response = client.get(url)
+    assert response.status_code == 200, url
     assert not any(h.startswith("/spending") for h in _hrefs(response.text)), url
     assert 'href="/spending/' not in response.text, url
 

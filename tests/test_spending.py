@@ -145,6 +145,12 @@ def test_no_budget_sub_line_and_button(base: Path, tmp_path: Path):
     assert result.budget_state == "none"
     assert result.notice == ""
     assert result.budget_button == "Set a budget"
+    assert [(t.button_label, t.button_url) for t in result.tiles] == [
+        ("", ""),
+        ("Set a budget", "/settings/spend-ceiling/"),
+        ("", ""),
+        ("", ""),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -170,12 +176,14 @@ def test_budget_notice_cards(base: Path, tmp_path: Path, spent: float, state: st
     assert result.budget_state == state
     assert result.notice == notice
     assert result.budget_button == "Change budget"
+    assert all(t.button_label == "" and t.button_url == "" for t in result.tiles)  # the notice holds the button
 
 
 def test_ok_budget_has_no_notice_and_no_button(base: Path, tmp_path: Path):
     result = _build(base, _roles(tmp_path), ceiling=10.0)
     assert result.notice == ""
     assert result.budget_button == ""
+    assert all(t.button_label == "" for t in result.tiles)
     assert "nearly" not in result.notice and "used up" not in result.notice
 
 

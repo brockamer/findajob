@@ -98,6 +98,8 @@ class Tile:
     figure: str
     sub: str
     pill: str = ""
+    button_label: str = ""  # a small button under the figure, when both fields are set
+    button_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -237,8 +239,10 @@ def build(
     """Everything /spending/ shows. ``now`` is tz-aware; ``ceiling`` is the monthly budget or ``None``."""
     week = cost_rollups.weekly_spend(db, weeks=1, tz=tz, now=now)[-1]
     so_far = cost_rollups.spend_this_month(db, tz, now=now)
-    likely = cost_rollups.likely_this_month(db, tz, now=now)
+    likely = cost_rollups.likely_this_month(db, tz, now=now, so_far=so_far)
     state = budget_state(so_far, ceiling)
+    notice = {"used_up": NOTICE_USED_UP, "nearly": NOTICE_NEARLY}.get(state, "")
+    button = {"none": BUTTON_SET_BUDGET, "nearly": BUTTON_CHANGE_BUDGET, "used_up": BUTTON_CHANGE_BUDGET}.get(state, "")
 
     tiles = (
         Tile(LABEL_WEEK, format_cost(week.prep_usd + week.scoring_usd), WEEK_SUB),
@@ -246,12 +250,12 @@ def build(
             LABEL_MONTH,
             format_cost(so_far),
             budget_sub(ceiling) if ceiling is not None and ceiling > 0 else NO_BUDGET_SUB,
+            button_label=BUTTON_SET_BUDGET if state == "none" else "",
+            button_url=BUDGET_URL if state == "none" else "",
         ),
         Tile(LABEL_LIKELY, f"about {format_cost(likely)}", LIKELY_SUB),
         _credit_tile(credit),
     )
-    notice = {"used_up": NOTICE_USED_UP, "nearly": NOTICE_NEARLY}.get(state, "")
-    button = {"none": BUTTON_SET_BUDGET, "nearly": BUTTON_CHANGE_BUDGET, "used_up": BUTTON_CHANGE_BUDGET}.get(state, "")
 
     jobs, counted = _job_rows(db, groups)
     typical_usd = cost_rollups.typical_job_cost(db, since_utc=day_window_start_utc(TYPICAL_DAYS, tz, now))
