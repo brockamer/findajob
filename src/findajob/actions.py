@@ -2152,6 +2152,26 @@ def request_un_apply(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     return ActionResult("done", stage=restored[0] if restored else None)
 
 
+def save_notes(db: sqlite3.Connection, fingerprint: str, notes: str, *, history: bool) -> Literal["done", "not_found"]:
+    """Write the user's free-text notes for a job. Board ``/notes`` and job-page ``/jobs/{fp}/notes``.
+
+    Always overwrites ``jobs.user_notes`` and bumps ``updated_at``. With ``history`` it also appends
+    one ``notes_history`` row (the board's keyup saves pass ``False`` so mid-edit keystrokes do not
+    flood the table). An unknown fingerprint is ``not_found`` and writes nothing. One commit.
+    """
+    row = db.execute("SELECT id FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
+    if row is None:
+        return "not_found"
+    db.execute(
+        "UPDATE jobs SET user_notes=?, updated_at=datetime('now') WHERE fingerprint=?",
+        (notes, fingerprint),
+    )
+    if history:
+        db.execute("INSERT INTO notes_history (job_id, notes) VALUES (?, ?)", (row[0], notes))
+    db.commit()
+    return "done"
+
+
 def request_waitlist(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Defer a job to the Waitlist and move its folder to ``companies/_waitlisted/``. Board ``/waitlist``.
 

@@ -79,7 +79,10 @@ NOTICES: dict[str, str] = {
 }
 
 # The words for a fixed ``?done=<code>`` that shows a message (``applied`` is the toast).
-DONE_NOTICES: dict[str, str] = {"hidden": "findajob will hide jobs like this from now on."}
+DONE_NOTICES: dict[str, str] = {
+    "hidden": "findajob will hide jobs like this from now on.",
+    "notes_saved": "Notes saved.",
+}
 
 # The task kinds each free-mode refusal code speaks for (``materials._free_mode_notice``).
 FREE_KINDS: dict[str, tuple[str, ...]] = {

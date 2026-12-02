@@ -263,6 +263,7 @@ JOB_ROUTE_STAGES: dict[str, str] = {
     "keep-as-backup": "withdrawn",
     "keep": "manual_review",
     "hide-like-this": "scored",
+    "notes": "scored",
 }
 EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -291,6 +292,7 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/keep-as-backup"),
         ("POST", "/jobs/{fingerprint}/keep"),
         ("POST", "/jobs/{fingerprint}/hide-like-this"),
+        ("POST", "/jobs/{fingerprint}/notes"),
     }
 )
 _HTMX_JOB_ROUTES = frozenset({"undo-applied"})
@@ -405,7 +407,7 @@ def test_every_job_page_post_rejects_cross_site(
     def snapshot() -> tuple[object, ...]:
         conn = sqlite3.connect(base / "pipeline.db")
         try:
-            tables = ("jobs", "audit_log", "feedback_log", "background_tasks")
+            tables = ("jobs", "audit_log", "feedback_log", "background_tasks", "notes_history")
             rows = tuple(tuple(map(tuple, conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall())) for t in tables)
         finally:
             conn.close()
@@ -421,6 +423,7 @@ def test_every_job_page_post_rejects_cross_site(
         "choice": choice,
         "pattern": r"\bdock\s+supervisor\b",
         "sentence": "Night shifts",
+        "notes": "Written by another site",
     }
     with patch("subprocess.Popen") as popen:
         resp = TestClient(_job_app(base), follow_redirects=False).post(f"/jobs/fp/{route}", data=data, headers=headers)

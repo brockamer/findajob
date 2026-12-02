@@ -358,6 +358,10 @@ def job_page(
     )
     query = request.query_params
     action_notice = _action_notice(query.get("action_error", "")) or job_actions.done_notice(query.get("done", ""))
+    # "Notes saved." shows by the notes (the redirect lands there), not in the actions block.
+    notes_notice = ""
+    if query.get("done") == "notes_saved":
+        notes_notice, action_notice = action_notice, ""
     # "Marked as applied" shows only while the undo window is open, so a reload after it shows nothing.
     toast_message = (
         job_actions.applied_toast(synthetic)
@@ -391,6 +395,7 @@ def job_page(
         "day_of": _saved_day,
         "panel": panel,
         "action_notice": action_notice,
+        "notes_notice": notes_notice,
         "toast_message": toast_message,
         "hide_phrase": job_actions.hide_phrase(shown_title),
         "hide_pattern": draft_title_pattern(shown_title),
@@ -416,6 +421,7 @@ def job_page(
 # cards already passed; ``_answer`` adds one only when the deck moves on to the next card.
 
 _ACTIONS_ANCHOR = "#actions"
+_NOTES_ANCHOR = "#notes"
 
 # Outcomes that map to a fixed error code whatever the action.
 _OUTCOME_CODES = {
@@ -725,6 +731,22 @@ def keep_as_backup(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -
 @router.post("/jobs/{fingerprint}/keep")
 def keep(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
     return _back(fingerprint, error=_error_code(actions.request_promote(db, fingerprint)))
+
+
+@router.post("/jobs/{fingerprint}/notes")
+def save_notes(
+    fingerprint: str,
+    notes: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Save the job's notes from the job page's form: always a history row, then back to the notes.
+
+    The board's own writer (``/board/jobs/{fp}/notes``) calls the same ``actions.save_notes``.
+    """
+    if actions.save_notes(db, fingerprint, notes, history=True) == "not_found":
+        raise HTTPException(status_code=404, detail="job not found")
+    url = f"{job_page_url(fingerprint)}?{urlencode({'done': 'notes_saved'})}{_NOTES_ANCHOR}"
+    return RedirectResponse(url, status_code=303)
 
 
 @router.post("/jobs/{fingerprint}/hide-like-this")

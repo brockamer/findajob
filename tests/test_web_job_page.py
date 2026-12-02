@@ -302,7 +302,8 @@ def test_repeated_saves_of_the_current_text_are_not_earlier_versions(base: Path)
 def test_no_notes(base: Path) -> None:
     seed_job(base)
     html = _page(base)
-    assert "No notes yet." in html
+    # No notes: the form is empty (the form itself is tested in test_web_job_page_notes.py).
+    assert re.search(r'<textarea[^>]*name="notes"[^>]*>\s*</textarea>', html)
     assert "Earlier versions" not in html
 
 

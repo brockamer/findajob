@@ -3,7 +3,7 @@
   Context: fp, title, where, status (label, tone), score, posting_url, steps, learned,
   pay, people, applied_before, found_on, notes, earlier_notes, can_edit, marked,
   no_documents, other_files, day_of, and for the actions block (_actions.html, #1401):
-  panel, action_notice, toast_message, hide_phrase, hide_pattern, labels, in_flight.
+  panel, action_notice, notes_notice, toast_message, hide_phrase, hide_pattern, labels, in_flight.
   While in_flight (research or the interview notes are being written) an empty element polls
   GET /jobs/{fp}/progress every 10 s, only while the tab is visible and no sheet is open; the
   answer is 204 until the work ends, then an empty 200 with HX-Refresh, which reloads the page.
@@ -141,9 +141,13 @@
   </dl>
 </section>
 
-<section class="notes card pad" aria-labelledby="notes-h">
+<section id="notes" class="notes card pad" aria-labelledby="notes-h">
   <h2 id="notes-h">Your notes</h2>
-  {% if notes %}<p class="note-text">{{ notes }}</p>{% else %}<p class="muted">No notes yet.</p>{% endif %}
+  {% if notes_notice %}<p class="job-notice" role="status">{{ notes_notice }}</p>{% endif %}
+  <form class="notes-form" method="post" action="/jobs/{{ fp | urlencode }}/notes">
+    <textarea name="notes" rows="6" aria-labelledby="notes-h">{{ notes }}</textarea>
+    <p><button class="btn primary" type="submit">Save notes</button></p>
+  </form>
   {% if earlier_notes %}
   <details>
     <summary>Earlier versions</summary>

@@ -46,7 +46,7 @@ Some transitions also spawn detached generator subprocesses:
 | Promote from Fallback | `POST /board/jobs/{fp}/promote-from-fallback` | Fallback tab button (#358). Restores prior stage from audit_log. Clears reject_reason. |
 | Un-withdraw | `POST /board/jobs/{fp}/un-withdraw` | Archive actions cell (#701) |
 | Reattribute | `POST /board/jobs/{fp}/reattribute-from-archive` | Archive reattribute modal (#701) |
-| Edit user_notes | `POST /board/jobs/{fp}/notes` | Notes input on any tab that surfaces the column (Dashboard / Review / Waitlist / Fallback / Applied). 800ms debounce. Blur writes `notes_history`; keyup only writes `jobs.user_notes`. |
+| Edit user_notes | `POST /board/jobs/{fp}/notes` | Notes input on any tab that surfaces the column (Dashboard / Review / Waitlist / Fallback / Applied). 800ms debounce. Blur writes `notes_history`; keyup only writes `jobs.user_notes`. Both this route and the job page's `POST /jobs/{fp}/notes` call `actions.save_notes(db, fingerprint, notes, history=...)`, the one writer of `user_notes` and `notes_history`; the board passes `history = (event_type == "blur")`, the job page always `True`. |
 | Confirm rejection email | `POST /board/rejections-review/{id}/confirm` | Rejections-review queue (#362) |
 | Dismiss rejection email | `POST /board/rejections-review/{id}/dismiss` | Rejections-review queue (#362) |
 | Reattribute rejection email | `POST /board/rejections-review/{id}/reattribute` | Rejections-review queue (#362) |
@@ -124,6 +124,7 @@ The decide deck (`GET /decide/`, #1402) posts to `research`, `later`, `pass` and
 | `pass-reason` | `request_change_reject_reason` | `/change-reject-reason` |
 | `keep` | `request_promote` | `/promote` |
 | `hide-like-this` | `config_loader.add_prefilter_title_pattern` or `append_profile_excluded_category` | `/board/jobs/{fp}/exclude` |
+| `notes` | `save_notes(history=True)` (not a transition: no stage change; answers 303 to `/jobs/{fp}/?done=notes_saved#notes`) | `/board/jobs/{fp}/notes` |
 
 Which buttons a state shows is `web/job_actions.build_panel`; the routes do not repeat that check, so a stale page's click meets the gate function (`wrong_stage` → `?action_error=stale`).
 

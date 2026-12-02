@@ -812,10 +812,17 @@ button.chip:hover {
   margin: 4px 0 0;
   padding-left: 1.4em;
 }
-.note-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 0 0 8px;
+.notes-form textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.notes-form p {
+  margin: 8px 0;
 }
 @media (max-width: 560px) {
   .details dl {
