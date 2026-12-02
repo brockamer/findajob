@@ -134,8 +134,11 @@ def test_the_field_starts_masked_and_a_submit_masks_it_again() -> None:
     html = _render("password")
     assert 'x-data="{ show: false }"' in html
     assert '@submit.window="show = false"' in html
-    # An HTMX button (the Gmail card's Save) sends no submit event: mask on its request too.
-    assert 'x-on:htmx:before-request.window="show = false"' in html
+    # An HTMX button (the Gmail card's Save) sends no submit event: mask on a request from
+    # the field's own form too, but not on other requests (the nav bell polls every 60 s).
+    assert (
+        "x-on:htmx:before-request.window=\"if ($el.closest('form')?.contains($event.detail.elt)) show = false\"" in html
+    )
 
 
 def test_the_settings_page_renders_the_control(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
