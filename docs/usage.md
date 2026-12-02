@@ -16,7 +16,7 @@ A normal morning is five steps, usually under 30 minutes:
 4. **Review materials** (`/materials/<folder>`). Read the briefing, then click *Continue prep* to run Phase B. A tailored resume, cover letter, recruiter critique, and network-outreach drafts join the company briefing in a folder per job. Read them in the browser; download the resume as `.docx` when you're ready to submit.
 5. **Submit applications, mark them Applied.** STATUS → *Applied* moves the job to the Applied tab with a days-since-applied timer running.
 
-Rejections come later — from the Applied tab when a company comes back "no", or from the Dashboard when you decide a listing isn't worth prepping. Each rejection has a reason, and reasons feed back into tomorrow's scoring.
+Rejections come later — from the Applied tab when a company comes back "no", or from the Dashboard when you decide a listing isn't worth prepping. Each rejection has a reason. findajob records it. Once a week it can turn the reasons you gave for a job title into a proposed rule that hides similar titles; a rule applies only after you approve it on `/board/filter-proposals/`. Reasons do not change tomorrow's scores by themselves.
 
 ---
 
@@ -206,7 +206,7 @@ The options depend on the job's stage.
 | **Applied** | Briefing ready or materials drafted | Moves the job to the Applied tab. It is not offered before the briefing exists. (**Sent Outreach** replaces it on speculative rows.) |
 | **Waitlist** | Any stage except while prep runs | Defer. The job stays in the DB but moves off the Dashboard. Not a rejection — see *Waitlist* below. |
 
-Rejecting is a separate control: the reject-reason dropdown next to STATUS removes the job with a reason. Reasons feed the next day's scorer as negative examples. It is not offered while prep runs.
+Rejecting is a separate control: the reject-reason dropdown next to STATUS removes the job with a reason. findajob records the reason for the weekly filter proposals and for the learning trial (see *The Materials viewer*); it does not change the next day's scores by itself. It is not offered while prep runs.
 
 ### REJECT_REASON — your reject reasons
 
@@ -227,7 +227,7 @@ The dropdown sorts the fit reasons by how often you've used them, most-used firs
 
 If the reason you want isn't here, use *Other* and put the detail in the notes column.
 
-The list is editable. Open **Settings → Reject reasons** in the top nav (`/settings/reject-reasons/`) to add, remove, or rename entries. Changes apply on the next page load — no container restart needed. Tick **title-signal** for reasons that mean the scorer misread the job title (e.g., "Skills Mismatch", "Wrong Domain") — those reasons feed the prefilter-tuning analysis and tell the scorer's feedback loop that the underlying job title was a false positive.
+The list is editable. Open **Settings → Reject reasons** in the top nav (`/settings/reject-reasons/`) to add, remove, or rename entries. Changes apply on the next page load — no container restart needed. Tick **title-signal** for reasons that mean the scorer misread the job title (e.g., "Skills Mismatch", "Wrong Domain") — those reasons feed the weekly analysis that proposes hide-titles rules.
 
 Under each reason the page asks: *When you pick "…", what are you saying no to?* Answer **The kind of job** when similar jobs should score lower, **The company** when it is that employer you don't want, or **Just this posting** when the reason says nothing about the role or the employer — location, pay, or a posting that had closed. The answer tells the learning trial (see *The Materials viewer*) what it may learn from that reason. The ten default reasons come with answers already filled in. A reason you add has none until you pick one; until then the page shows "Answer this so findajob knows what to learn from it." and findajob learns nothing from that reason.
 

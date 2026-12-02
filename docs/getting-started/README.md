@@ -8,7 +8,7 @@ Allow ~2 hours end-to-end: ~20 minutes setup (install + API key signups), a 60�
 
 ## 1. Install → [`install-docker.md`](../operations/install-docker.md)
 
-findajob runs as one Docker container on a Linux host you operate (Docker 24+ with Compose v2). The guide covers the stack directory, the compose template and `.env`, first start and sign-in. You also need an OpenRouter API key (and optionally a RapidAPI key and an ntfy topic); [`api-keys.md`](api-keys.md) walks through the sign-ups.
+findajob runs as one Docker container on a Linux host you operate (Docker 24+ with Compose v2). The guide covers the stack directory, the compose template and `.env`, first start and sign-in. You also need an OpenRouter account (and optionally a RapidAPI key and a Gemini key); [`api-keys.md`](api-keys.md) walks through the sign-ups. Phone notifications through an ntfy topic are optional and are set up in [`notifications.md`](notifications.md).
 
 ## 2. Configure → in-app interview (or manual)
 
@@ -16,7 +16,7 @@ After the container is up, open `http://<your-host>:${FINDAJOB_MATERIALS_PORT}/`
 
 The page presents three numbered steps. Between the interview and the last step come a few short setup pages:
 
-**Step 1 — API keys.** Collects your OpenRouter (required) and RapidAPI (optional, for LinkedIn / Indeed search) keys. **Connect OpenRouter** signs you in (or creates a free account) and saves the key for you. If the account has no credit yet, **Use free models** runs part of findajob on OpenRouter's free models ([Free models](api-keys.md#free-models-optional)). The sign-up walkthrough is at [`api-keys.md`](api-keys.md). Keys are stored in your instance's `data/.env`. The findajob project never receives them: the code has no telemetry and no phone-home. Whoever runs the instance can read them. If someone else runs yours, or you run one for someone else, see [Data handling for operator-run instances](../operations/data-handling.md).
+**Step 1 — API keys.** Collects your OpenRouter (required), RapidAPI (optional, for LinkedIn / Indeed search) and Google Gemini (optional, for interview-prep podcasts) keys. **Connect OpenRouter** signs you in (or creates a free account) and saves the key for you. If the account has no credit yet, **Use free models** runs part of findajob on OpenRouter's free models ([Free models](api-keys.md#free-models-optional)). The sign-up walkthrough is at [`api-keys.md`](api-keys.md). Keys are stored in your instance's `data/.env`. The findajob project never receives them: the code has no telemetry and no phone-home. Whoever runs the instance can read them. If someone else runs yours, or you run one for someone else, see [Data handling for operator-run instances](../operations/data-handling.md).
 
 **Step 2 — Run the interview.** Once Step 1 is saved, a "Start interview" button enables. Clicking it opens a chat surface inside findajob where you have a structured 60–90 minute conversation with an LLM (Claude Sonnet 5.5, billed against your own OpenRouter key). Server-side persistent: close the tab anytime and the index page surfaces a "Resume your interview" affordance. When the LLM finishes emitting your config blocks, a green Finalize button appears — click it and findajob writes your files, runs initial company discovery, and moves on to the setup pages below.
 
@@ -69,5 +69,5 @@ or the entrypoint.
 ## 6. What's next
 
 - [`../usage.md`](../usage.md) — the daily workflow: web UI tab by tab.
-- `/config/` in the web UI — edit `profile.md`, `prefilter_rules.yaml`, `jsearch_queries.txt`, and the role prompts without touching disk.
+- `/config/` in the web UI — edit `profile.md`, `prefilter_rules.yaml`, `jsearch_queries.txt`, `search_settings.yaml` (the country, seniority and job types the searches ask for), and the role prompts without touching disk.
 - [`../usage.md` → Tuning your config without re-onboarding](../usage.md#tuning-your-config-without-re-onboarding) — adjust `profile.md`, the prefilter and the scorer as the search goes.
