@@ -428,3 +428,108 @@ def test_restore_without_a_pair_keeps_the_gate_in_force(
     restarted = _client(fresh_base)
     assert restarted.get("/board/dashboard").status_code == 401
     assert restarted.get("/board/dashboard", auth=("operator", "operator-pass-1")).status_code != 401
+
+
+def _tarball_with_db(db_bytes: bytes, env: bytes) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        entries = {
+            "state/data/pipeline.db": db_bytes,
+            "state/data/.onboarding-complete": b"2026-05-24T00:00:00Z\n",
+            "state/data/.env": env,
+        }
+        for name, data in entries.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _db_bytes_with_unused_link() -> tuple[bytes, str]:
+    """A real DB holding one unused, unexpired Gmail setup link, and its raw token."""
+    from findajob import gmail_credential_links as links
+
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+        init_test_db(Path(tmp.name))
+        conn = sqlite3.connect(tmp.name)
+        try:
+            _link_id, token = links.create_link(conn, sender_allowlist=["owner@example.com"])
+        finally:
+            conn.close()
+        return Path(tmp.name).read_bytes(), token
+
+
+_PAIR_ENV = b"FINDAJOB_AUTH_USER=restored\nFINDAJOB_AUTH_PASS=restored-pass-1\n"
+
+
+def test_restore_revokes_outstanding_gmail_links(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob import gmail_credential_links as links
+
+    _clear_auth_env(monkeypatch)
+    db_bytes, token = _db_bytes_with_unused_link()
+    client = _client(fresh_base)
+    r = _post_restore(client, _tarball_with_db(db_bytes, _PAIR_ENV), data={"setup_token": _setup_token(client)})
+    assert r.status_code == 303  # type: ignore[attr-defined]
+
+    conn = sqlite3.connect(str(fresh_base / "data" / "pipeline.db"))
+    try:
+        row = conn.execute("SELECT revoked_at, revoked_reason, used_at FROM gmail_credential_links").fetchall()
+        assert len(row) == 1
+        assert row[0][0] is not None
+        assert row[0][1] == "restore"
+        assert row[0][2] is None
+        assert links.check(conn, token) is None
+        latest = links.latest(conn)
+        assert latest is not None and latest.state == "revoked"
+    finally:
+        conn.close()
+
+    # The public page gives the one invalid page, with a sign-in pair now in force.
+    public = TestClient(client.app, base_url="https://testserver", follow_redirects=False)
+    got = public.get(f"/gmail-link/{token}")
+    assert got.status_code == 404
+    assert got.text == public.get("/gmail-link/" + "x" * 43).text
+
+
+def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_auth_env(monkeypatch)
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+        init_test_db(Path(tmp.name))
+        conn = sqlite3.connect(tmp.name)
+        try:
+            conn.executescript(
+                "DROP TABLE gmail_credential_links; UPDATE _meta SET value = '20' WHERE key = 'schema_version';"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        old_bytes = Path(tmp.name).read_bytes()
+    client = _client(fresh_base)
+    r = _post_restore(client, _tarball_with_db(old_bytes, _PAIR_ENV), data={"setup_token": _setup_token(client)})
+    assert r.status_code == 303  # type: ignore[attr-defined]
+    conn = sqlite3.connect(str(fresh_base / "data" / "pipeline.db"))
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM gmail_credential_links").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_failed_revoke_rolls_the_restore_back(onboarded_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A revoke that raises must fail closed: the restore reports failure and the old DB is back."""
+    from findajob import gmail_credential_links as links
+
+    def boom(*_a: object, **_k: object) -> int:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(links, "revoke_outstanding", boom)
+    db_bytes, _token = _db_bytes_with_unused_link()
+    before = (onboarded_base / "data" / "pipeline.db").read_bytes()
+    client = _client(onboarded_base)
+    r = _post_restore(
+        client,
+        _tarball_with_db(db_bytes, b"OPENROUTER_API_KEY=sk-test\n"),
+        data={"setup_token": _setup_token(client), "confirm_overwrite": "yes"},
+    )
+    assert r.status_code != 303  # type: ignore[attr-defined]
+    assert "Schema migration failed after restore" in r.text  # type: ignore[attr-defined]
+    assert (onboarded_base / "data" / "pipeline.db").read_bytes() == before

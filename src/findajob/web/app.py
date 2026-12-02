@@ -29,6 +29,7 @@ from findajob.web.helpers import (
     remote_cell_class,
     stage_row_class,
 )
+from findajob.web.log_redaction import install_access_log_redaction, redact_link_path
 from findajob.web.middleware import (
     CrossSiteRequestMiddleware,
     DisconnectStateMiddleware,
@@ -167,7 +168,7 @@ def create_app(
         if exc.status_code >= 500:
             log_event(
                 "http_5xx",
-                path=request.url.path,
+                path=redact_link_path(request.url.path),
                 status=exc.status_code,
                 detail=str(exc.detail),
             )
@@ -225,6 +226,8 @@ def create_app(
     # the 401 challenge first, and a browser that replays Basic Auth on a
     # cross-site post is stopped here. Always on, regardless of auth state.
     app.add_middleware(CrossSiteRequestMiddleware)
+    # The setup-link token is a credential: keep it out of uvicorn's access line (#1077).
+    install_access_log_redaction()
     install_basic_auth(app, base_root=app.state.base_root)
     # Content-Security-Policy on every response, including the auth gate's
     # 401 challenge: registered after install_basic_auth so it wraps the gate,

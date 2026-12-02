@@ -88,7 +88,7 @@ While no pair is set, `/onboarding/` shows a form for a username and a password.
 
 On save, findajob writes both values to `state/data/.env` and turns the gate on at once. Then do steps 4–6 above, and run the check in [Verify after every start](#verify-after-every-start). The form is not shown again once a pair is set. A username or password cannot start or end with a quote mark, because readers of `state/data/.env` strip surrounding quotes.
 
-If `state/data/.env` exists but cannot be read, and the container environment holds no pair, every request except the [allowlisted paths](#allowlist) gets `503`. The container log names the file. Make it readable, then restart the container.
+If `state/data/.env` exists but cannot be read, and the container environment holds no pair, every request except the [allowlisted paths](#allowlist) gets `503`. The container log names the file. Make it readable, then restart the container. In that state the Gmail setup link page also answers `503`, because a link must never open an instance whose sign-in cannot be read.
 
 ## Verify after every start
 
@@ -113,7 +113,15 @@ Three paths bypass the auth gate even when the env vars are set:
 - `/static/*` — CSS/JS the browser must fetch *before* it can render the auth-prompt page. Contains no PII.
 - `/favicon.ico` — same rationale as `/static/`.
 
-Every other path requires the credential.
+Every other path requires the credential, with one conditional exception: `/gmail-link/<token>`, the page where a mailbox owner enters their own Gmail app password through a single-use link the operator created (see [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)). The rules are narrow:
+
+- It is open only while a complete `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair is in force and readable. With no pair, half a pair, or an unreadable `state/data/.env` and no pair in the container environment, the path answers a bare `503` and passes nothing on, so a link cannot open an instance that is not behind a login. A POST there is refused before its body is read unless it declares a `Content-Length` of at most 16 KiB and is urlencoded form data (`411`, `413` or `415`).
+- It is one path segment of letters, digits, `-` and `_` (up to 64 characters), on `GET` and `POST`. Any other path under `/gmail-link/` needs the credential.
+- It can only write the Gmail configuration, once, and only with a link the operator created: an unknown, used, expired or cancelled link gets the same `404` page. A link allows at most 20 tries in total, and it is cancelled once 5 rejected passwords are recorded.
+- It refuses to open over plain http. findajob reads the scheme from `X-Forwarded-Proto`, which the proxy must send exactly once, as `https`. A missing header, or the header sent twice, reads as http, and the page refuses. Check this with a real link before you send it.
+- A geo-IP filter in front of the instance must admit the person who opens the link, wherever they are.
+
+findajob's own access log shows the link as `/gmail-link/<redacted>`. Your reverse proxy's access log does not: it holds the live link, which is a credential until it is used or expires. Keep that log private, or exclude `/gmail-link/` from it.
 
 ## Rotation
 

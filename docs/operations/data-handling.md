@@ -16,7 +16,7 @@ the operator's job, and the code does not enforce it. The steps are in
 | Party | Controls |
 |---|---|
 | Operator | The host, the `state/` directory, every API key in `state/data/.env`, the sign-in pair, and the backups. |
-| Data owner | Their own materials and decisions. They hold no technical control unless the operator hands over the sign-in pair. |
+| Data owner | Their own materials and decisions. They hold no technical control unless the operator hands over the sign-in pair. They may connect their own Gmail through a single-use setup link, so the operator does not handle the app password. Once saved, it is stored on the operator's host, and the operator can read it. |
 | findajob project | Nothing at run time. The code has no telemetry and no phone-home. |
 
 When the operator and the data owner are different people, the operator
@@ -45,9 +45,10 @@ Only the services you configure are called. Each row is a separate recipient.
 |---|---|---|
 | OpenRouter, and the model vendors it routes to | Every AI task: scoring, briefings, cover letters, resume tailoring, outreach, interview prep, company research, the onboarding interview | Profile, master resume, writing samples, job descriptions, contact names and companies for outreach, and the data owner's interview answers |
 | Google Gemini (direct) | Podcast audio, only when a Gemini key is set | The podcast script text, built from the job and briefing content |
-| RapidAPI | Job search | Search terms and locations |
+| RapidAPI | Job search, and looking up a LinkedIn job found in a job-alert email | Search terms and locations. When Gmail is connected, also the LinkedIn job numbers in job-alert emails. |
 | Public job boards and company career APIs | Fetching job listings | The search term, company name or board identifier. No candidate content. |
 | Gmail over IMAP | Job-alert ingestion and rejection detection, only when Gmail is connected | The app password. The scan uses read-only commands and nothing is sent back. |
+| Sites that job-alert links point to | Fetching the description of a job found in an alert that is not from LinkedIn | A request from the host to the link in the alert, as if it had been clicked. Links in alert emails are often unique to the recipient, so the site can see that this one was opened. |
 | ntfy.sh | Push notifications | The notification text, sent to a topic name that works as a shared secret |
 | GitHub | Update check | A request for the latest release. No instance data. |
 
@@ -75,6 +76,7 @@ for each key before you use it for a client.
 - Anyone who can sign in can download a backup. A backup holds the candidate
   materials and the database. It holds no credentials. See
   [Restore from backup](restore.md#credentials-are-not-in-a-backup).
+- A Gmail setup link opens one page without the sign-in. It works only while a sign-in pair is set, only once, and it can do nothing but save a Gmail address and app password for this instance. The operator creates it at `/config/gmail/` and can cancel it there. See [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else).
 - If you expose the instance to the internet, follow
   [`internet-exposure.md`](internet-exposure.md).
 

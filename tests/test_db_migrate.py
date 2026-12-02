@@ -122,6 +122,7 @@ def test_0012_drops_recall_audit_on_existing_stack(tmp_path: Path) -> None:
         # changes are undone too, since a version-11 stack lacks them (0013).
         conn.executescript(
             """
+            DROP TABLE gmail_credential_links;
             ALTER TABLE view_prefs DROP COLUMN cols_ordered;
             CREATE TABLE recall_audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
