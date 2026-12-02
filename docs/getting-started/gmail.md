@@ -66,7 +66,7 @@ Rejection reader (`scripts/detect_rejections.py`, every 30 minutes by default):
 
 - `SEARCH (UID <last seen + 1>:* FROM "<domain>")` for each built-in hiring-system domain (Greenhouse, Ashby, Lever, Workday, SmartRecruiters and a few employer domains). The person who runs findajob can add domains by editing `config/gmail.json`; nobody can remove the built-in ones.
 - `SEARCH (UID <last seen + 1>:* BODY "<phrase>")` for each of 7 fixed rejection phrases, with no sender filter.
-- On its first run, and again after Gmail is disconnected and reconnected, both searches use `SINCE <30 days ago>` instead.
+- The first time it reads a mailbox (also after a reconnect or a switch to a different mailbox), and if Gmail renumbers the mailbox's messages, both searches use `SINCE <30 days ago>` instead.
 
 The person who runs findajob can also re-run either reader by hand over a longer window: the rejection reader up to 60 days back, the job-alert reader with no limit.
 

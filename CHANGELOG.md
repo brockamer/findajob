@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.41.0] — 2026-12-02
+
 ### Migration required
 
 - **Migration 0021 adds the `gmail_credential_links` table** (#1077). It applies itself when the container starts (`init_db`), in one transaction; there is no operator step. The table holds a hash of each Gmail setup link and its status, never the link, the mailbox owner's address or a password; it stores the sender list chosen for the link. Back up `data/pipeline.db` (or take a full backup from `/settings/backup/`) before upgrading, as for any migration. Optional new setting `FINDAJOB_GMAIL_LINK_ALLOW_HTTP` (see `docs/operations/config-reference.md`); nothing changes if you leave it unset. Rollback is an image swap: the previous image skips migrations above its own, never reads the table, and has no link page, so an unused link stops working.
@@ -28,6 +30,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **Typing a different Gmail address on the Gmail page now starts reading the new mailbox fresh** (#1435). Before, findajob kept reading from where it stopped in the old mailbox, so the rejection check could miss emails in the new one. The rejection check also starts over when Gmail renumbers a mailbox's messages, as the job-alert check already did.
 - **A key or token with a space, a line break or a curly quote in it is refused with a plain message.** findajob checks the OpenRouter, RapidAPI and Gemini keys and the Watchtower token before it sends a request with them. Onboarding asks you to copy the key again, the dashboard says why **Update now** did nothing, and the job-search fetchers treat such a RapidAPI key as unset. A check that fails for an unexpected reason now says "Couldn't check the key right now" instead of showing the error. A Gemini key findajob can't use no longer counts as set: podcasts are not offered or made with it, and `/settings/gemini/` and onboarding refuse to save it. No operator step and no migration.
 
 ## [0.40.0] — 2026-12-02
@@ -1946,7 +1949,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/brockamer/findajob/releases/tag/v0.41.0
 [0.40.0]: https://github.com/brockamer/findajob/releases/tag/v0.40.0
 [0.39.1]: https://github.com/brockamer/findajob/releases/tag/v0.39.1
 [0.39.0]: https://github.com/brockamer/findajob/releases/tag/v0.39.0
