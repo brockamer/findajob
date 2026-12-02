@@ -332,7 +332,7 @@ def test_post_save_blank_password_without_saved_config_is_rejected(client):
         },
     )
     assert r.status_code == 200
-    assert "App password must be 16 characters" in r.text
+    assert "Enter the app password." in r.text
     assert gmail_imap.load_config() is None
 
 

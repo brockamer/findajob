@@ -528,7 +528,8 @@ def test_missing_form_fields_render_form_not_422(env: Env) -> None:
         assert "<form" in r.text
     r = client.post(f"/gmail-link/{token}", data={"address": ADDRESS})
     assert r.status_code == 400
-    assert "Enter the app password." in r.text or "The app password is 16 letters." in r.text
+    assert "Enter the app password." in r.text
+    assert "The app password is 16 letters." not in r.text
     assert env.calls == []
 
 

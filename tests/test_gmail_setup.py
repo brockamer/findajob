@@ -30,6 +30,7 @@ def test_normalize_password_strips_spaces_and_newlines():
 
 
 _OPERATOR_PW_MSG = "App password must be 16 characters. Generate one at myaccount.google.com/apppasswords."
+_BLANK_PW_MSG = "Enter the app password."
 _OWNER_PW_MSG = "The app password is 16 letters. Spaces don't count. Create one at myaccount.google.com/apppasswords."
 
 
@@ -42,12 +43,18 @@ _OWNER_PW_MSG = "The app password is 16 letters. Spaces don't count. Create one 
         ("a" * 250 + "@x.com", _PW16, False, False, "Enter a valid email address."),
         ("owner@example.com", "short", False, False, _OPERATOR_PW_MSG),
         ("owner@example.com", "abcdabcdabcdabc!", False, False, _OPERATOR_PW_MSG),
-        ("owner@example.com", "", False, False, _OPERATOR_PW_MSG),
+        ("owner@example.com", "", False, False, _BLANK_PW_MSG),
+        ("owner@example.com", " \n\t ", False, False, _BLANK_PW_MSG),
         ("owner@example.com", "", True, False, None),
         ("owner@example.com", "   ", True, False, None),
         ("owner@example.com", "short", True, False, _OPERATOR_PW_MSG),
         ("owner@example.com", "short", False, True, _OWNER_PW_MSG),
-        ("owner@example.com", "", False, True, _OWNER_PW_MSG),
+        ("owner@example.com", "", False, True, _BLANK_PW_MSG),
+        ("owner@example.com", "  \n ", False, True, _BLANK_PW_MSG),
+        # A bad address is reported before a blank password.
+        ("nope", "", False, True, "Enter a valid email address."),
+        # The operator's blank-keeps-the-saved-password rule is unchanged, owner or not.
+        ("owner@example.com", "  ", True, True, None),
         # The address message is the same on the owner path.
         ("owner.example.com", _PW16, False, True, "Enter a valid email address."),
         ("owner@example.com", "abcd abcd abcd abcd", False, True, None),

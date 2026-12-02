@@ -22,6 +22,7 @@ _PASSWORD_ERROR_OPERATOR = "App password must be 16 characters. Generate one at 
 _PASSWORD_ERROR_OWNER = (
     "The app password is 16 letters. Spaces don't count. Create one at myaccount.google.com/apppasswords."
 )
+_PASSWORD_BLANK = "Enter the app password."
 _MAX_SENDERS = 20
 _BAD_ADDRESS_CHARS = frozenset("\"'\\")
 
@@ -60,7 +61,8 @@ def validate_credentials(
     """Return the first error message, or ``None``.
 
     ``allow_blank_password`` skips the password check when the field is empty
-    (the caller keeps a saved password). ``owner`` selects the wording shown to
+    (the caller keeps a saved password); with it off, a blank or whitespace-only
+    password gets "Enter the app password." ``owner`` selects the wording shown to
     a mailbox owner on the link page for a wrong-length password.
     """
     err = validate_address(address)
@@ -69,6 +71,8 @@ def validate_credentials(
     pw = normalize_password(app_password)
     if not pw and allow_blank_password:
         return None
+    if not pw:
+        return _PASSWORD_BLANK
     if len(pw) != 16 or not pw.isalnum():
         return _PASSWORD_ERROR_OWNER if owner else _PASSWORD_ERROR_OPERATOR
     return None
