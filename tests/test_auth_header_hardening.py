@@ -43,6 +43,29 @@ def _chain_text(err: BaseException) -> str:
     return "".join(traceback.format_exception(err))
 
 
+# Modules whose pipeline log lines (log_event, not `logging`) a test here can reach.
+_LOG_EVENT_MODULES = [
+    "findajob.llm.openrouter",
+    "findajob.llm.tts",
+    "findajob.onboarding.openrouter_smoke",
+    "findajob.onboarding.rapidapi_smoke",
+    "findajob.fetchers",
+    "findajob.fetchers.adapters._keys",
+]
+
+
+@pytest.fixture(autouse=True)
+def _no_marker_in_pipeline_log(monkeypatch):
+    """Capture every log_event a test causes in the modules above; fail if a marker is in one."""
+    events: list[tuple[str, dict]] = []
+    for mod in _LOG_EVENT_MODULES:
+        monkeypatch.setattr(f"{mod}.log_event", lambda e, **f: events.append((e, f)))
+    yield events
+    logged = repr(events)
+    for mark in (OR_MARK, RAPID_MARK, GEMINI_MARK, WT_MARK):
+        assert mark not in logged
+
+
 def test_tree_under_test_is_this_worktree() -> None:
     import findajob
 
@@ -509,3 +532,30 @@ def test_credit_fetch_transport_error_is_none(monkeypatch, error) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", OR_MARK + "abc")
     with patch("findajob.openrouter_credits.urllib.request.urlopen", side_effect=error):
         assert openrouter_credits._fetch() is None
+
+
+# ── follow-ups: URL errors, LinkedIn get errors ─────────────────────────
+
+
+@pytest.mark.parametrize("url", ["watchtower", "watchtower/api", "//watchtower:8080", "http://[bad"])
+def test_watchtower_trigger_never_raises_on_a_bad_url(monkeypatch, url) -> None:
+    from findajob.web import watchtower
+
+    monkeypatch.setenv("FINDAJOB_WATCHTOWER_HTTP_URL", url)
+    monkeypatch.setenv("FINDAJOB_WATCHTOWER_HTTP_TOKEN", WT_MARK)
+    with patch("findajob.web.watchtower.urllib.request.urlopen") as urlopen:
+        assert watchtower.trigger_watchtower_update() is False
+    urlopen.assert_not_called()
+
+
+def test_linkedin_get_error_text_never_surfaces(monkeypatch, _no_marker_in_pipeline_log) -> None:
+    import requests
+
+    from findajob import fetchers
+
+    monkeypatch.setenv("RAPIDAPI_KEY", RAPID_MARK + "abc")
+    monkeypatch.setattr(fetchers.time, "sleep", lambda _s: None)
+    err = requests.exceptions.InvalidHeader(f"Invalid header value {RAPID_MARK}")
+    with patch.object(requests, "get", side_effect=err):
+        assert fetchers.fetch_linkedin_job_data("123") == {"description": None, "company": None, "title": None}
+    assert [e for e, _ in _no_marker_in_pipeline_log] == ["linkedin_get_error"]

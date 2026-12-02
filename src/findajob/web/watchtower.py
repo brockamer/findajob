@@ -49,12 +49,13 @@ def trigger_watchtower_update() -> bool:
         return False
     base, token = cfg
     url = f"{base.rstrip('/')}/v1/update?image={_IMAGE}"
-    req = urllib.request.Request(  # noqa: S310 — operator-configured Watchtower URL
-        url,
-        method="POST",
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "findajob-update"},
-    )
     try:
+        # Built inside the try: Request() raises ValueError on a URL with no scheme or a bad host.
+        req = urllib.request.Request(  # noqa: S310 — operator-configured Watchtower URL
+            url,
+            method="POST",
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "findajob-update"},
+        )
         with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT_S) as resp:  # noqa: S310
             return 200 <= resp.status < 300
     # ValueError (UnicodeEncodeError is one) and HTTPException cover a bad URL or

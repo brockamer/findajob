@@ -894,7 +894,7 @@ def complete_stream(
             resp.close()
         except Exception:  # noqa: BLE001
             pass
-        yield StreamError(type="error", kind=err_kind, message=f"{type(e).__name__}: {str(e)[:200]}")
+        yield StreamError(type="error", kind=err_kind, message=f"{type(e).__name__}.")
         return
     finally:
         try:
