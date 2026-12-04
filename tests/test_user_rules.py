@@ -170,6 +170,35 @@ def test_an_os_error_from_the_remover_propagates_and_records_nothing(
     assert MINE_A in rules.read_text()
 
 
+def test_a_failed_history_write_on_undo_still_answers_done(
+    base: Path, rules: Path, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object, **_kw: object) -> typing.NoReturn:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(user_rules, "record_lever", boom)
+    rule = user_rules.title_rules()[0]
+    assert user_rules.request_remove_title_rule(conn, rule.id) == "done"
+    assert MINE_A not in rules.read_text() and MINE_B in rules.read_text()
+    assert _changes(base) == []
+    events = (base / "events.jsonl").read_text()
+    assert "user_rule_provenance_failed" in events and "database is locked" not in events
+    assert user_rules.request_remove_title_rule(conn, rule.id) == "gone"
+
+
+def test_a_padded_hand_edited_rule_is_listed_stripped_and_can_be_undone(
+    base: Path, rules: Path, conn: sqlite3.Connection
+) -> None:
+    padded = r"\bdock\s+supervisor\b"
+    rules.write_text(f"hard_rejects:\n  operator_added:\n    - '  {padded} '\n    - '   '\n    - '{MINE_A}'\n")
+    listed = user_rules.title_rules()
+    assert [r.pattern for r in listed] == [padded, MINE_A]
+    assert listed[0].id == user_rules._rule_id(padded)
+    assert user_rules.request_remove_title_rule(conn, listed[0].id) == "done"
+    assert [r.pattern for r in user_rules.title_rules()] == [MINE_A]
+    assert [x["changed_by"] for x in _changes(base)] == ["user_rule_undo"]
+
+
 # ── Hide jobs like this (job page) ─────────────────────────────────────────────
 
 

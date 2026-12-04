@@ -1101,10 +1101,10 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
         raise ConfigError(
             f"prefilter_rules.yaml: hard_rejects['{category}'] must be a list, got {type(cat_list).__name__}"
         )
-    if cleaned not in cat_list:
+    # An entry matches on its stripped text, so a hand-edited entry with padding can be removed.
+    new_cat_list = [p for p in cat_list if not (isinstance(p, str) and p.strip() == cleaned)]
+    if len(new_cat_list) == len(cat_list):
         raise ConfigError(f"prefilter_rules: pattern {cleaned!r} not found in category '{category}'")
-
-    new_cat_list = [p for p in cat_list if p != cleaned]
     if new_cat_list:
         new_hard_rejects = {**hard_rejects, category: new_cat_list}
     else:

@@ -42,13 +42,15 @@ def title_rules() -> list[UserRule]:
 
     Reads that category only: ``auto_added``, ``spam`` and every other category are not user
     rules. A missing file or category reads as no rules; a YAML error raises ``ConfigError``.
-    Entries that are not strings are skipped.
+    Entries that are not strings, or are empty after stripping, are skipped. A pattern is read
+    stripped, as the writers store it, and the id is computed from the stripped text.
     """
     hard_rejects = config_loader._read_rules_mapping().get("hard_rejects") or {}
     patterns = hard_rejects.get(CATEGORY) if isinstance(hard_rejects, dict) else None
     if not isinstance(patterns, list):
         return []
-    return [UserRule(id=_rule_id(p), pattern=p) for p in patterns if isinstance(p, str)]
+    stripped = [p.strip() for p in patterns if isinstance(p, str)]
+    return [UserRule(id=_rule_id(p), pattern=p) for p in stripped if p]
 
 
 def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["done", "gone"]:
@@ -56,8 +58,10 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal
 
     Re-reads the rules, so an id that is no longer there answers ``"gone"``; so does a
     ``ConfigError`` from the remover (the rule left between the read and the write, or the file
-    cannot be read as rules). ``OSError`` propagates: the write failed and the rule is still
-    there. After the rule is removed, one ``config_changes`` row records the removal.
+    cannot be read as rules). ``OSError`` from the remover propagates: the write failed and the
+    rule is still there. After the rule is removed, one ``config_changes`` row records the
+    removal; a failure to write that row is logged as ``user_rule_provenance_failed`` and the
+    answer is still ``"done"``, because the rule is gone.
     """
     try:
         rules = title_rules()
@@ -70,20 +74,15 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal
         config_loader.remove_prefilter_title_pattern(rule.pattern, CATEGORY)
     except ConfigError:
         return "gone"
-    record_lever(
-        conn,
-        "prefilter_rules",
-        changed_by=REMOVED_BY,
-        change_summary=f"removed your title rule: {rule.pattern}",
-    )
+    _record(conn, "prefilter_rules", REMOVED_BY, f"removed your title rule: {rule.pattern}")
     return "done"
 
 
-def _record_added(conn: sqlite3.Connection, lever: str, summary: str) -> None:
+def _record(conn: sqlite3.Connection, lever: str, changed_by: str, summary: str) -> None:
     try:
-        record_lever(conn, lever, changed_by=ADDED_BY, change_summary=summary)
+        record_lever(conn, lever, changed_by=changed_by, change_summary=summary)
     except (sqlite3.Error, OSError) as exc:
-        # The rule is already saved; its history row must not turn that into a failure.
+        # The change is already saved; its history row must not turn that into a failure.
         log_event("user_rule_provenance_failed", lever=lever, error=type(exc).__name__)
 
 
@@ -93,7 +92,7 @@ def record_title_rule_added(conn: sqlite3.Connection, pattern: str) -> None:
     A failure to write the row (``sqlite3.Error`` or ``OSError``) is logged as
     ``user_rule_provenance_failed`` and swallowed: it never undoes or fails the add.
     """
-    _record_added(conn, "prefilter_rules", f"added your title rule: {pattern.strip()}")
+    _record(conn, "prefilter_rules", ADDED_BY, f"added your title rule: {pattern.strip()}")
 
 
 def record_exclusion_added(conn: sqlite3.Connection, sentence: str) -> None:
@@ -101,4 +100,4 @@ def record_exclusion_added(conn: sqlite3.Connection, sentence: str) -> None:
 
     Failures are handled as in :func:`record_title_rule_added`.
     """
-    _record_added(conn, "profile", f"added your exclusion: {' '.join(sentence.split())}")
+    _record(conn, "profile", ADDED_BY, f"added your exclusion: {' '.join(sentence.split())}")
