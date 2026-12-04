@@ -52,7 +52,8 @@ Some transitions also spawn detached generator subprocesses:
 | Reattribute rejection email | `POST /board/rejections-review/{id}/reattribute` | Rejections-review queue (#362) |
 | Apply filter proposal | `POST /board/filter-proposals/{id}/apply` | Filter-proposals queue; danger-recompute confirm gate; writes hard_rejects.auto_added + re-scores matches |
 | Skip filter proposal | `POST /board/filter-proposals/{id}/skip` | Filter-proposals queue |
-| Revert filter proposal | `POST /board/filter-proposals/{id}/revert` | Filter-proposals queue "Applied rules" section |
+| Revert filter proposal | `POST /board/filter-proposals/{id}/revert` | Undo on the rules page's In use section (`next=rules`) or on Learned (`next=learned`); a non-HTMX request is answered with a 303 and a notice code |
+| Undo your own rule | `POST /learned/my-rules/{rule_id}/undo` | Undo on Learned or the rules page; removes one `hard_rejects.operator_added` pattern through `user_rules.request_remove_title_rule` |
 
 ## Gate functions (#1401)
 

@@ -23,6 +23,7 @@ from typing import Any
 from findajob.calibration import ScoreCheck, Verdict, score_check
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
+from findajob.user_rules import UserRule
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.job_story import days_ago, format_day
 from findajob.web.title_drafting import TOKEN_JOIN
@@ -42,8 +43,12 @@ VERDICT_SENTENCES: dict[Verdict, str] = {
 
 NOTICES: dict[str, str] = {
     "rule_undone": "Rule undone. Those jobs are back.",
+    "my_rule_undone": "Rule undone. New jobs like this will show again.",
     "rule_gone": "That rule was already undone.",
 }
+# Which query parameter may carry which code: a success is ``?done=``, a failure is ``?action_error=``.
+DONE_CODES = frozenset({"rule_undone", "my_rule_undone"})
+ERROR_CODES = frozenset({"rule_gone"})
 
 NO_PASSED_JOBS = "You haven't passed on any jobs yet."
 NO_RULES = "No rules hide jobs yet. findajob suggests one when it spots a pattern in the jobs you pass on."
@@ -51,6 +56,8 @@ COMPANIES_NEVER_RUN = "findajob looks for companies once a week. The first list 
 COMPANIES_STALE_NOTE = " The weekly search for companies may have been skipped."
 NO_EMAILS = "No rejections recorded from your inbox this month."
 EDITED_RULE = "A rule you edited"
+USER_RULE_FALLBACK = "A title rule you wrote"
+USER_RULE_TAG = "You added this"
 
 # The card lists this many reasons; "See all" shows when there are more.
 REASONS_ON_CARD = 3
@@ -168,7 +175,26 @@ def rules_in_use(db: sqlite3.Connection, *, today: date | None = None, tz: str |
     return out
 
 
+@dataclass(frozen=True)
+class UserRuleInUse:
+    """A title rule the user added: opaque id, plain words, and the pattern (shown only under Advanced)."""
+
+    id: str
+    words: str
+    pattern: str
+
+
+def user_rules_in_use(rules: Sequence[UserRule]) -> list[UserRuleInUse]:
+    """The user's title rules in plain words, in file order. A pattern without words reads as the fallback sentence."""
+    out: list[UserRuleInUse] = []
+    for rule in rules:
+        words = rule_words(rule.pattern, [])
+        out.append(UserRuleInUse(rule.id, USER_RULE_FALLBACK if words == EDITED_RULE else words, rule.pattern))
+    return out
+
+
 def rules_line(n: int) -> str:
+    """The Rules card's sentence for ``n`` rules, suggested and user-added together."""
     if n == 0:
         return NO_RULES
     if n == 1:
@@ -247,6 +273,19 @@ def emails_confirmed(db: sqlite3.Connection, *, now: datetime | None = None, tz:
 
 
 # ── Notices ───────────────────────────────────────────────────────────────────
+
+
+def page_notice(done: str | None, error: str | None) -> str:
+    """The sentence for the ``done`` and ``action_error`` query values of Learned or the rules page.
+
+    ``done`` shows only a success code and ``action_error`` only a failure code, so a code in the wrong
+    parameter, and any unknown value, shows nothing and is never echoed.
+    """
+    if error in ERROR_CODES:
+        return notice(error)
+    if done in DONE_CODES:
+        return notice(done)
+    return ""
 
 
 def notice(code: str | None) -> str:

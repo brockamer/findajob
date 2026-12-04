@@ -15,9 +15,12 @@ from urllib.parse import quote, urlencode
 JOB_PAGE = "job"
 DECIDE = "decide"
 LEARNED = "learned"
+RULES = "rules"
 
 DECIDE_PATH = "/decide/"
 LEARNED_PATH = "/learned/"
+RULES_PATH = "/board/filter-proposals/"
+RULES_FRAGMENT = "#in-use"
 MAX_N = 1000
 MAX_SKIPS = 200
 _N_RE = re.compile(r"[0-9]{1,4}")
@@ -55,6 +58,25 @@ def learned_url(*, done: str | None = None, error: str | None = None) -> str:
     if error:
         params.append(("action_error", error))
     return f"{LEARNED_PATH}?{urlencode(params)}" if params else LEARNED_PATH
+
+
+def wants_rules(next_name: str | None) -> bool:
+    """True only for the exact name ``"rules"`` (Undo on the rules page, #1406)."""
+    return next_name == RULES
+
+
+def rules_url(*, done: str | None = None, error: str | None = None) -> str:
+    """The rules page at its In use section: the fixed path plus ``done`` or ``action_error`` and ``#in-use``.
+
+    The values go through ``urlencode``, so none can change the path or reach another host.
+    """
+    params: list[tuple[str, str]] = []
+    if done:
+        params.append(("done", done))
+    if error:
+        params.append(("action_error", error))
+    query = f"?{urlencode(params)}" if params else ""
+    return f"{RULES_PATH}{query}{RULES_FRAGMENT}"
 
 
 def parse_n(raw: str | None) -> int | None:

@@ -1,12 +1,15 @@
 """The Learned page, ``GET /learned/`` (#1405): what findajob has learned, as five cards.
 
-One GET route that only reads: no cookie, no write, no unsafe route. The rules behind each card, and
-nearly every word, are in :mod:`findajob.web.learned`. The page is not linked from any page yet (#1406).
+``GET /learned/`` only reads: no cookie, no write. The rules behind each card, and nearly every word, are in
+:mod:`findajob.web.learned`.
 
-Undo on the Rules card is a plain form to the existing ``POST /board/filter-proposals/{id}/revert`` with
-``next=learned``; that route answers a non-HTMX request with a 303 back here and a fixed notice code
-(``?done=rule_undone`` or ``?action_error=rule_gone``). Only those two codes show a sentence, and any other
-value shows nothing and is never echoed.
+The one unsafe route under ``/learned`` is ``POST /learned/my-rules/{rule_id}/undo`` (#1406): a plain form that
+removes a rule the user added, through ``user_rules.request_remove_title_rule``, and answers 303 to this page
+(``next=learned``) or to the rules page (``next=rules``). Undo of a suggested rule is a plain form to the
+existing ``POST /board/filter-proposals/{id}/revert`` with ``next=learned`` or ``next=rules``. Both routes
+answer with a fixed notice code (``?done=rule_undone``, ``?done=my_rule_undone`` or ``?action_error=rule_gone``);
+:func:`findajob.web.learned.page_notice` turns only those into a sentence, and any other value shows nothing
+and is never echoed.
 
 The file read for the companies card runs before the database snapshot, so the page stays correct when it
 lands mid-request. The snapshot covers the database only.
@@ -14,16 +17,20 @@ lands mid-request. The snapshot covers the database only.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import sys
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from findajob import user_rules
+from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, local_zoneinfo, today_local
 from findajob.web import learned
+from findajob.web.return_to import learned_url, rules_url, wants_learned
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -44,15 +51,17 @@ UNDO = "Undo"
 UNDO_TITLE = "Undo this rule?"
 UNDO_BODY = "Jobs it hid come back as they were. findajob won't suggest this rule again."
 UNDO_SUBMIT = "Undo rule"
+USER_RULE_TAG = learned.USER_RULE_TAG
+MY_UNDO_BODY = "findajob will show new jobs like this again. Jobs it already hid stay hidden."
 
 # Where each card's button goes: pages that already exist.
 SCORE_CHECK_URL = "/board/score-check/"
 PASSED_URL = "/board/filter-proposals/#passed"
 EMAILS_URL = "/board/rejections-review/"
 REVERT_URL = "/board/filter-proposals/{id}/revert"
+MY_UNDO_URL = "/learned/my-rules/{id}/undo"
 
-_DONE_CODE = "rule_undone"
-_ERROR_CODE = "rule_gone"
+_RULE_ID = re.compile(r"[0-9a-f]{16}")
 
 
 def _now() -> datetime:
@@ -60,13 +69,12 @@ def _now() -> datetime:
     return datetime.now(local_zoneinfo())
 
 
-def page_notice(done: str, error: str) -> str:
-    """The sentence for the one code each query value may carry; anything else gives "" and is not echoed."""
-    if error == _ERROR_CODE:
-        return learned.notice(error)
-    if done == _DONE_CODE:
-        return learned.notice(done)
-    return ""
+def my_rules() -> list[learned.UserRuleInUse]:
+    """The user's title rules in plain words. A rules file that cannot be read shows none."""
+    try:
+        return learned.user_rules_in_use(user_rules.title_rules())
+    except ConfigError:
+        return []
 
 
 @router.get("/learned/", response_class=HTMLResponse)
@@ -80,6 +88,7 @@ def learned_page(
     tz = local_tz()
     today = today_local(tz, now)
     companies = learned.companies(request.app.state.base_root, today=today, tz=tz)
+    mine = my_rules()
     with read_snapshot(db):
         match = learned.match_summary(db)
         reasons = learned.passed_reasons(db)
@@ -91,13 +100,36 @@ def learned_page(
         context={
             "w": learned,
             "t": sys.modules[__name__],
-            "notice": page_notice(done, action_error),
+            "notice": learned.page_notice(done, action_error),
             "match": match,
             "passed_line": learned.why_passed_line(reasons),
             "passed_more": learned.has_more_reasons(reasons),
             "rules": rules,
-            "rules_line": learned.rules_line(len(rules)),
+            "my_rules": mine,
+            "rules_line": learned.rules_line(len(rules) + len(mine)),
             "companies": companies,
             "emails": emails,
         },
     )
+
+
+@router.post("/learned/my-rules/{rule_id}/undo", response_model=None)
+def undo_my_rule(
+    rule_id: str,
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Remove one rule the user added, then 303 back with a fixed notice code.
+
+    A plain form: there is no HTMX answer. ``next`` is a name, never a URL: ``learned`` goes to the Learned
+    page and anything else, the same as the suggested-rule revert, to the rules page. ``rule_id`` is the opaque
+    id from ``user_rules.title_rules`` (16 lowercase hex characters); any other shape is a 404.
+    """
+    if _RULE_ID.fullmatch(rule_id) is None:
+        raise HTTPException(status_code=404)
+    removed = user_rules.request_remove_title_rule(db, rule_id) == "done"
+    if wants_learned(next):
+        target = learned_url(done="my_rule_undone") if removed else learned_url(error="rule_gone")
+    else:
+        target = rules_url(done="my_rule_undone") if removed else rules_url(error="rule_gone")
+    return RedirectResponse(url=target, status_code=303)

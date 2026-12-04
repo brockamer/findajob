@@ -1,11 +1,11 @@
 {#
   The Learned page (#1405). Context: t (the route's words), w (findajob.web.learned), notice, match,
-  passed_line, passed_more, rules, rules_line, companies, emails. Five cards, two columns on a wide
+  passed_line, passed_more, rules, my_rules, rules_line, companies, emails. Five cards, two columns on a wide
   screen and one on a phone. No money here: that is on Spending. Every link goes to a page that exists.
 #}
 {% extends "ui/base.html" %}
 {% from "ui/_components.html" import button %}
-{% from "learned/_undo_sheet.html" import undo_trigger, undo_sheet %}
+{% from "learned/_undo_sheet.html" import undo_trigger, undo_sheet, my_undo_trigger, my_undo_sheet %}
 {% block title %}{{ t.TITLE }}{% endblock %}
 {% block content %}
 <h1>{{ t.HEADING }}</h1>
@@ -29,7 +29,7 @@
   <section class="card pad learned-card">
     <h2 class="label">{{ t.RULES_TITLE }}</h2>
     <p>{{ rules_line }}</p>
-    {% if rules %}
+    {% if rules or my_rules %}
     <ul class="learned-rules">
       {%- for rule in rules %}
       <li>
@@ -38,6 +38,15 @@
           {% if rule.added %}<span class="muted small">{{ rule.added }}</span>{% endif %}
         </div>
         {{ undo_trigger(rule, t) }}
+      </li>
+      {%- endfor %}
+      {%- for rule in my_rules %}
+      <li>
+        <div>
+          <span>{{ rule.words }}</span>
+          <span class="muted small">{{ t.USER_RULE_TAG }}</span>
+        </div>
+        {{ my_undo_trigger(rule, t) }}
       </li>
       {%- endfor %}
     </ul>
@@ -59,4 +68,5 @@
 </div>
 
 {% for rule in rules %}{{ undo_sheet(rule, t) }}{% endfor %}
+{% for rule in my_rules %}{{ my_undo_sheet(rule, t) }}{% endfor %}
 {% endblock %}

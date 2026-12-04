@@ -17,7 +17,7 @@ import json
 import sqlite3
 import sys
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import filter_proposals
@@ -25,7 +25,7 @@ from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, today_local
 from findajob.web import learned
-from findajob.web.return_to import learned_url, wants_learned
+from findajob.web.return_to import learned_url, rules_url, wants_learned, wants_rules
 from findajob.web.routes import learned as learned_route
 from findajob.web.routes.materials import get_db
 
@@ -38,6 +38,9 @@ UNDO_TITLE = learned_route.UNDO_TITLE
 UNDO_BODY = learned_route.UNDO_BODY
 UNDO_SUBMIT = learned_route.UNDO_SUBMIT
 REVERT_URL = learned_route.REVERT_URL
+MY_UNDO_URL = learned_route.MY_UNDO_URL
+MY_UNDO_BODY = learned_route.MY_UNDO_BODY
+USER_RULE_TAG = learned_route.USER_RULE_TAG
 TITLE = "Rules - findajob"
 HEADING = "Rules that hide jobs"
 SUBLINE = (
@@ -124,9 +127,12 @@ def _path_a(db: sqlite3.Connection) -> list[dict]:
 @router.get("/board/filter-proposals/", response_class=HTMLResponse)
 def index(
     request: Request,
+    done: str = Query(""),
+    action_error: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     tz = local_tz()
+    mine = learned_route.my_rules()
     with read_snapshot(db):
         rows = db.execute(
             "SELECT * FROM filter_proposals WHERE status='pending' ORDER BY created_at DESC, id DESC"
@@ -143,6 +149,8 @@ def index(
             "items": items,
             "pending_count": len(items),
             "rules": rules,
+            "my_rules": mine,
+            "notice": learned.page_notice(done, action_error),
             "passed": [{"line": learned.reason_item(c), "titles": c["sample"][:PASSED_TITLES]} for c in passed],
             "no_passed": learned.NO_PASSED_JOBS,
         },
@@ -239,12 +247,16 @@ def revert(
 ) -> HTMLResponse | RedirectResponse:
     """Undo an applied rule through the one revert gate.
 
-    ``next=learned`` (Undo on the Learned page, #1405) changes the answer of a non-HTMX request only:
-    303 to ``/learned/`` with a fixed notice code. ``next`` is a name, never a URL; any other value, and
-    every HTMX request, is answered exactly as before.
+    ``next=learned`` (Undo on the Learned page, #1405) and ``next=rules`` (Undo on the rules page, #1406)
+    change the answer of a non-HTMX request only: 303 to ``/learned/`` or to the rules page's In use section,
+    with a fixed notice code. ``next`` is a name, never a URL; any other value, and every HTMX request, is
+    answered exactly as before.
     """
     reverted = filter_proposals.revert_proposal(db, proposal_id)
-    if not request.headers.get("HX-Request") and wants_learned(next):
-        target = learned_url(done="rule_undone") if reverted else learned_url(error="rule_gone")
-        return RedirectResponse(url=target, status_code=303)
+    if not request.headers.get("HX-Request"):
+        done, error = ("rule_undone", None) if reverted else (None, "rule_gone")
+        if wants_learned(next):
+            return RedirectResponse(url=learned_url(done=done, error=error), status_code=303)
+        if wants_rules(next):
+            return RedirectResponse(url=rules_url(done=done, error=error), status_code=303)
     return _hx_or_redirect(request)
