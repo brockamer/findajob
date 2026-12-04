@@ -744,30 +744,113 @@ def _proposal(base: Path, n: int, status: str = "pending") -> None:
         conn.close()
 
 
+def _rule(base: Path, pattern: str, *, danger: int = 0, sample: str = "[]", created: str | None = None) -> int:
+    """One pending proposal with a readable pattern, a preview danger count and support titles."""
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        cur = conn.execute(
+            "INSERT INTO filter_proposals (pattern, pattern_norm, status, preview_danger_count, support_sample, "
+            "created_at) VALUES (?, ?, 'pending', ?, ?, COALESCE(?, datetime('now')))",
+            (pattern, pattern, danger, sample, created),
+        )
+        conn.commit()
+        return int(cur.lastrowid or 0)
+    finally:
+        conn.close()
+
+
 def test_no_pending_proposal_means_no_rule_card(base: Path, db: sqlite3.Connection) -> None:
-    assert next_steps.rule_step(db) is None
+    assert next_steps.rule_steps(db) == ()
     _proposal(base, 1, status="applied")
-    assert next_steps.rule_step(db) is None
+    assert next_steps.rule_steps(db) == ()
 
 
-def test_one_proposal_reads_as_a_rule(base: Path, db: sqlite3.Connection) -> None:
-    _proposal(base, 1)
+def test_one_proposal_is_one_card_in_plain_words(base: Path, db: sqlite3.Connection) -> None:
+    pid = _rule(base, r"\boffice\s+manager\b")
     _proposal(base, 2, status="applied")
-    step = next_steps.rule_step(db)
-    assert step is not None
+    (step,) = next_steps.rule_steps(db)
+    assert step.kind == next_steps.RULE
+    assert step.key == str(pid)
     assert step.title == "findajob suggests a rule"
+    assert step.line == (
+        "Hides titles with \u201coffice manager\u201d. "
+        "Based on jobs you passed on. Nothing is hidden until you say yes."
+    )
+    assert step.actions == (
+        next_steps.Action("Hide them", f"{RULES_URL}{pid}/apply", "primary", method="post", fields=(("next", "next"),)),
+        next_steps.Action("Skip", f"{RULES_URL}{pid}/skip", "", method="post", fields=(("next", "next"),)),
+    )
+
+
+def test_the_card_never_carries_the_pattern(base: Path, db: sqlite3.Connection) -> None:
+    _rule(base, r"\boffice\s+manager\b")
+    _rule(base, r"(?:odd|weird)\d+", sample='["Operations Coordinator"]')
+    for step in next_steps.rule_steps(db):
+        text = " ".join([step.title, step.line, *(a.label + a.href + repr(a.fields) for a in step.actions)])
+        assert "\\b" not in text
+        assert "\\s" not in text
+        assert "(?:" not in text
+
+
+def test_a_rule_with_danger_keeps_have_a_look_and_no_hide_them(base: Path, db: sqlite3.Connection) -> None:
+    pid = _rule(base, r"\boffice\s+manager\b", danger=2)
+    (step,) = next_steps.rule_steps(db)
+    assert step.actions == (next_steps.Action("Have a look", RULES_URL, "primary"),)
+    assert pid  # the card is still that rule's
+    assert step.key == str(pid)
+    assert "Hide them" not in [a.label for a in step.actions]
+
+
+def test_a_rule_whose_danger_is_unknown_is_not_offered_for_hiding(base: Path, db: sqlite3.Connection) -> None:
+    pid = _rule(base, r"\boffice\s+manager\b")
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("UPDATE filter_proposals SET preview_danger_count = NULL WHERE id = ?", (pid,))
+        conn.commit()
+    finally:
+        conn.close()
+    (step,) = next_steps.rule_steps(db)
+    assert [a.label for a in step.actions] == ["Have a look"]
+
+
+def test_an_unreadable_pattern_falls_back_to_an_example_title_or_the_edited_words(
+    base: Path, db: sqlite3.Connection
+) -> None:
+    _rule(base, r"(?:odd|weird)\d+", sample='["Operations Coordinator"]')
+    _rule(base, r"(?:other|thing)\d+")
+    lines = [s.line for s in next_steps.rule_steps(db)]
+    assert sorted(lines) == sorted(
+        [
+            "Hides titles like \u201cOperations Coordinator\u201d. " + next_steps.RULE_LINE,
+            "A rule you edited. " + next_steps.RULE_LINE,
+        ]
+    )
+
+
+def test_up_to_three_rules_are_one_card_each_newest_first(base: Path, db: sqlite3.Connection) -> None:
+    ids = [
+        _rule(base, rf"\btitle{word}\b", created=f"2026-03-0{i + 1} 10:00:00")
+        for i, word in enumerate(["alpha", "bravo", "charlie"])
+    ]
+    cards = next_steps.rule_steps(db)
+    assert [c.key for c in cards] == [str(i) for i in reversed(ids)]
+    assert {c.title for c in cards} == {"findajob suggests a rule"}
+    assert [c.line.split(".")[0] for c in cards] == [
+        "Hides titles with \u201ctitlecharlie\u201d",
+        "Hides titles with \u201ctitlebravo\u201d",
+        "Hides titles with \u201ctitlealpha\u201d",
+    ]
+
+
+def test_more_than_three_rules_are_one_summary_card(base: Path, db: sqlite3.Connection) -> None:
+    for n in range(4):
+        _proposal(base, n)
+    (step,) = next_steps.rule_steps(db)
+    assert step.kind == next_steps.RULE
+    assert step.key == "rules"
+    assert step.title == "findajob suggests 4 rules"
     assert step.line == "Based on jobs you passed on. Nothing is hidden until you say yes."
     assert step.actions == (next_steps.Action("Have a look", RULES_URL),)
-    assert step.kind == next_steps.RULE
-    assert "rules" not in step.title
-
-
-def test_two_proposals_read_as_two_rules_and_the_pattern_is_never_shown(base: Path, db: sqlite3.Connection) -> None:
-    _proposal(base, 1)
-    _proposal(base, 2)
-    step = next_steps.rule_step(db)
-    assert step is not None
-    assert step.title == "findajob suggests 2 rules"
     text = " ".join([step.title, step.line, *(a.label + a.href for a in step.actions)])
     assert "warehouse" not in text
     assert "\\b" not in text
@@ -1132,7 +1215,7 @@ def test_the_also_cards_come_in_the_rulings_order(base: Path, db: sqlite3.Connec
     _proposal(base, 1)
     home = _build(base, db, update=UPDATE, timezone=ZONE, budget=True, sources=(True, 3))
     assert [(c.kind, c.key) for c in home.also] == [
-        (next_steps.RULE, "rules"),
+        (next_steps.RULE, "1"),
         (next_steps.UPDATE, "update"),
         (next_steps.SETUP, "sources"),
     ]
@@ -1178,6 +1261,22 @@ def test_the_digest_changes_when_research_finishes_or_a_count_moves(base: Path, 
     assert done.digest != before.digest
     seed_job(base, fingerprint="a", stage="applied")
     assert _build(base, db).digest != done.digest
+
+
+def test_the_digest_changes_when_a_rule_is_skipped(base: Path, db: sqlite3.Connection) -> None:
+    keep = _rule(base, r"\boffice\s+manager\b")
+    skip = _rule(base, r"\boperations\s+coordinator\b")
+    before = _build(base, db)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("UPDATE filter_proposals SET status = 'skipped' WHERE id = ?", (skip,))
+        conn.commit()
+    finally:
+        conn.close()
+    after = _build(base, db)
+    assert [c.key for c in after.also] == [str(keep)]
+    assert len(before.also) == 2
+    assert after.digest != before.digest
 
 
 def test_the_digest_ignores_the_time_of_day_and_the_empty_text(base: Path, db: sqlite3.Connection) -> None:

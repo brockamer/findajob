@@ -51,6 +51,7 @@ from findajob.web import (
     job_actions,
     job_documents,
     job_story,
+    learned,
     new_matches,
     rejection_words,
     spending,
@@ -144,6 +145,8 @@ RULE_TITLE_ONE = "findajob suggests a rule"
 RULE_TITLE = "findajob suggests {n} rules"
 RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
 HAVE_A_LOOK = "Have a look"
+HIDE_THEM = "Hide them"
+SKIP = "Skip"
 
 # The notices after an action on this page (#1406c, plan rows 26, 27 and 30). A finished step shows
 # as its card leaving, so the only ``done`` code is the update request.
@@ -701,13 +704,51 @@ def rejection_steps(
 # ── Suggested rules ───────────────────────────────────────────────────────────
 
 
-def rule_step(db: sqlite3.Connection) -> Step | None:
-    """One card for the rules findajob suggests, or ``None``. The rule's pattern is never shown."""
+def _rule_card(row: Sequence[object]) -> Step:
+    """One suggested rule as a card: its words, and "Hide them" and "Skip" when hiding is safe.
+
+    ``row`` is ``(id, pattern, support_sample, preview_danger_count)``. The line is the rule in plain
+    words (``learned.rule_words``) and the shipped sentence; the pattern itself is never shown, and the
+    "Hide them" form carries only ``next=next``, so the rules route applies the stored pattern. A rule that
+    would hide a job the user has not acted on and may want (a danger count above zero, or one that
+    cannot be read) keeps one "Have a look" button to the rules page, where the confirm lives.
+    """
+    pid = int(row[0])  # type: ignore[call-overload]
+    try:
+        loaded = json.loads(str(row[2] or "[]"))
+    except (TypeError, ValueError):
+        loaded = []
+    sample = loaded if isinstance(loaded, list) else []
+    line = f"{learned.rule_words(str(row[1] or ''), sample)}. {RULE_LINE}"
+    buttons: tuple[Action, ...]
+    if row[3] == 0:
+        buttons = (
+            Action(HIDE_THEM, f"{RULES_URL}{pid}/apply", "primary", method="post", fields=IN_PLACE),
+            Action(SKIP, f"{RULES_URL}{pid}/skip", "", method="post", fields=IN_PLACE),
+        )
+    else:
+        buttons = (Action(HAVE_A_LOOK, RULES_URL, "primary"),)
+    return _step(RULE, str(pid), RULE_TITLE_ONE, line, *buttons)
+
+
+def rule_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
+    """A card per pending rule, newest first (the rules page's order), or one summary card.
+
+    Up to ``PER_KIND_MAX`` rules each get a card in plain words that can be answered in place. More than
+    that become one summary card ("findajob suggests N rules") that opens the rules page. The summary's
+    key is ``rules``, a rule card's is the rule's id, so the digest changes when a rule is decided.
+    """
     n = int(db.execute("SELECT COUNT(*) FROM filter_proposals WHERE status = 'pending'").fetchone()[0])
     if n == 0:
-        return None
-    title = RULE_TITLE_ONE if n == 1 else RULE_TITLE.format(n=n)
-    return _step(RULE, "rules", title, RULE_LINE, Action(HAVE_A_LOOK, RULES_URL))
+        return ()
+    if n > PER_KIND_MAX:
+        return (_step(RULE, "rules", RULE_TITLE.format(n=n), RULE_LINE, Action(HAVE_A_LOOK, RULES_URL)),)
+    rows = db.execute(
+        "SELECT id, pattern, support_sample, preview_danger_count FROM filter_proposals "
+        "WHERE status = 'pending' ORDER BY created_at DESC, id DESC LIMIT ?",
+        (PER_KIND_MAX,),
+    ).fetchall()
+    return tuple(_rule_card(r) for r in rows)
 
 
 # ── The money cards (D8) ──────────────────────────────────────────────────────
@@ -941,13 +982,13 @@ def build(
         *rejection_steps(db, email_targets),
     )
     researching = researching_steps(db, kept, writing=ready.writing)
-    rule = rule_step(db)
+    rules = rule_steps(db)
     zone = tz or local_tz()
     spent = (
         cost_rollups.spend_this_month(db, zone, now=now.replace(tzinfo=ZoneInfo(zone))) if ceiling is not None else 0.0
     )
     also = (
-        *((rule,) if rule else ()),
+        *rules,
         *money_steps(spending.budget_state(spent, ceiling), credit),
         *setup_steps(update=update, timezone=timezone, budget=budget, sources=sources, can_update=can_update),
     )

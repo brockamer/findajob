@@ -16,9 +16,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from findajob.web import job_actions, next_steps, rejection_words, return_to, watchtower
-from findajob.web.routes import rejections_review
+from findajob.web.routes import filter_proposals, rejections_review
 from tests.job_page_seed import add_stage, seed_job
+from tests.plain_copy import visible_text
 from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by name
+    _anchors,
     _clock,
     _config,
     _credit,
@@ -26,6 +28,7 @@ from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by na
     _page,
     _proposal,
     _sql,
+    _tags,
     base,
     client,
 )
@@ -530,6 +533,73 @@ def _proposal_id(base: Path) -> int:
 
 def _status(base: Path, pid: int) -> str:
     return str(_one(base, "SELECT status FROM filter_proposals WHERE id = ?", pid))
+
+
+def _set_danger(base: Path, pid: int, danger: int) -> None:
+    _sql(base, "UPDATE filter_proposals SET preview_danger_count = ? WHERE id = ?", danger, pid)
+
+
+def test_a_rule_card_hides_or_skips_in_place_with_no_pattern_in_the_page(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    html = _page(client)
+    assert _forms_to(html, f"/board/filter-proposals/{pid}/apply") == [({"next": "next"}, ["Hide them"])]
+    assert _forms_to(html, f"/board/filter-proposals/{pid}/skip") == [({"next": "next"}, ["Skip"])]
+    assert "Hides titles with \u201cwarehouse associate1\u201d." in visible_text(html)
+    assert "\\b" not in html
+    assert "/board/filter-proposals/" not in [a.get("href") for t, a in _tags(html) if t == "a"]
+
+
+def test_the_hide_them_form_applies_the_stored_pattern_and_the_card_leaves(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    stored = str(_one(base, "SELECT pattern FROM filter_proposals WHERE id = ?", pid))
+    [(fields, _)] = _forms_to(_page(client), f"/board/filter-proposals/{pid}/apply")
+    response = _post(client, f"/board/filter-proposals/{pid}/apply", fields)
+    assert _where(response) == "/next/"
+    assert _status(base, pid) == "applied"
+    assert str(_one(base, "SELECT pattern FROM filter_proposals WHERE id = ?", pid)) == stored
+    assert "findajob suggests" not in visible_text(_page(client))
+
+
+def test_the_skip_form_skips_and_the_card_leaves(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    [(fields, _)] = _forms_to(_page(client), f"/board/filter-proposals/{pid}/skip")
+    assert _where(_post(client, f"/board/filter-proposals/{pid}/skip", fields)) == "/next/"
+    assert _status(base, pid) == "skipped"
+    assert "findajob suggests" not in visible_text(_page(client))
+
+
+def test_a_rule_card_with_danger_shows_have_a_look_and_no_hide_them(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    _set_danger(base, pid, 2)
+    html = _page(client)
+    assert _forms_to(html, f"/board/filter-proposals/{pid}/apply") == []
+    assert _forms_to(html, f"/board/filter-proposals/{pid}/skip") == []
+    text = visible_text(html)
+    assert "Hide them" not in text
+    assert "Skip" not in text
+    look = [a for a, label in _anchors(html) if label == "Have a look"]
+    assert [a["href"] for a in look] == ["/board/filter-proposals/"]
+
+
+def test_a_rule_card_reads_the_danger_count_of_each_rule(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    safe = _proposal_id(base)
+    _proposal(base, 2)
+    risky = _proposal_id(base)
+    _set_danger(base, risky, 1)
+    html = _page(client)
+    assert len(_forms_to(html, f"/board/filter-proposals/{safe}/apply")) == 1
+    assert _forms_to(html, f"/board/filter-proposals/{risky}/apply") == []
+    assert [label for _, label in _anchors(html) if label == "Have a look"] == ["Have a look"]
+
+
+def test_the_words_of_a_rule_card_are_the_rules_page_words(base: Path) -> None:
+    assert next_steps.HIDE_THEM == filter_proposals.HIDE_THEM
+    assert next_steps.SKIP == filter_proposals.SKIP
 
 
 def test_apply_in_place_goes_back_to_next_steps_with_the_stored_pattern(base: Path, client: TestClient) -> None:
