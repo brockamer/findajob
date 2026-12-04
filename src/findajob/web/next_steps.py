@@ -43,7 +43,7 @@ from findajob import cost_rollups
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
-from findajob.web import all_jobs, decide, job_documents, job_story, new_matches, spending, update_check
+from findajob.web import all_jobs, decide, job_actions, job_documents, job_story, new_matches, spending, update_check
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.return_to import DECIDE_PATH, job_page_url
 
@@ -120,6 +120,19 @@ RULE_TITLE_ONE = "findajob suggests a rule"
 RULE_TITLE = "findajob suggests {n} rules"
 RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
 HAVE_A_LOOK = "Have a look"
+
+# The notices after an action on this page (#1406c, plan rows 26, 27 and 30). A finished step shows
+# as its card leaving, so the only ``done`` code is the update request.
+UPDATE_STARTED = "Update requested. findajob restarts in a minute or two."
+UPDATE_FAILED = "The update didn't start. Use How to update instead."
+EMAIL_MOVED = "That job isn't waiting on a reply any more, so findajob didn't record it. Reload the page."
+
+# The error codes this page owns. Every other code is read from ``job_actions.NOTICES`` (``pick_job``).
+NOTICES: dict[str, str] = {
+    "email_moved": EMAIL_MOVED,
+    "update_failed": UPDATE_FAILED,
+}
+DONE_NOTICES: dict[str, str] = {"update_started": UPDATE_STARTED}
 
 # The money cards (plan row 64, D8). No figure and no "$": the amounts are on Spending.
 BUDGET_USED_UP_TITLE = "Your monthly budget is used up"
@@ -287,6 +300,23 @@ def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: s
         )
         for r in rows
     ]
+
+
+# ── The notice after an action (#1406c) ────────────────────────────────────────
+
+
+def page_notice(done: str | None, error: str | None) -> str:
+    """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
+
+    An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows only
+    ``update_started``. A code in the wrong parameter and any unknown value show nothing and are never
+    echoed. An error wins over ``done``.
+    """
+    if error:
+        sentence = NOTICES.get(error) or job_actions.notice(error)
+        if sentence:
+            return sentence
+    return DONE_NOTICES.get(done or "", "")
 
 
 # ── Building blocks ───────────────────────────────────────────────────────────

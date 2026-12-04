@@ -10,6 +10,10 @@ in flight: a research or a set of interview notes is being written. The fragment
 - 200 with the fresh wrapper otherwise. The wrapper carries the poll only while work is in flight,
   so a poll whose digest did not move but whose work has ended still stops. ``v`` is never echoed.
 
+``GET /next/`` also reads ``?done=`` and ``?action_error=``, the fixed codes an action answers with
+(``return_to.next_url``); :func:`findajob.web.next_steps.page_notice` turns only the known ones into a
+sentence, above the polled body so the poll does not replace it.
+
 Both routes only read: no cookie, no write, no unsafe route. Every step button is a link to the page
 that already does the job, except Search now, a plain form to ``POST /board/trigger-triage`` with
 ``next=decide`` (already in ``PLAIN_FORM_ROUTES``). The rules are in :mod:`findajob.web.next_steps`.
@@ -34,12 +38,12 @@ from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
+from findajob.web.return_to import NEXT_PATH
 from findajob.web.routes.decide import SEARCH_NOW_URL
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
 
-NEXT_PATH = "/next/"
 _DIGEST_RE = re.compile(r"[0-9a-f]{16}")
 
 
@@ -108,12 +112,14 @@ def _context(home: next_steps.Home) -> dict[str, Any]:
 def next_page(
     request: Request,
     background_tasks: BackgroundTasks,
+    done: str = Query(""),
+    action_error: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
+    """The page. ``done`` and ``action_error`` are fixed codes: only a known one shows its sentence."""
     home = _home(request, background_tasks, db)
-    return request.app.state.templates.TemplateResponse(
-        request=request, name="next_steps/next.html", context=_context(home)
-    )
+    context = {**_context(home), "notice": next_steps.page_notice(done, action_error)}
+    return request.app.state.templates.TemplateResponse(request=request, name="next_steps/next.html", context=context)
 
 
 @router.get("/next/steps", response_class=HTMLResponse)
