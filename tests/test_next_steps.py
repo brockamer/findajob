@@ -387,7 +387,10 @@ def test_no_reply_only_inside_the_window(base: Path, db: sqlite3.Connection) -> 
     assert by_key["a14"].title == "No reply from Lakeside Supply in 14 days"
     assert by_key["a21"].title == "No reply from Lakeside Supply in 21 days"
     assert by_key["a14"].line == "Operations Coordinator. Follow up, or record that they passed."
-    assert by_key["a14"].actions == (next_steps.Action("Open", return_to.job_page_url("a14"), "primary"),)
+    assert by_key["a14"].actions == (
+        next_steps.Action("Open", return_to.job_page_url("a14"), "primary"),
+        next_steps.Action("They passed", "/jobs/a14/they-passed", "ghost", method="post", fields=(("next", "next"),)),
+    )
     assert (next_steps.NO_REPLY_MIN_DAYS, next_steps.NO_REPLY_MAX_DAYS) == (14, 21)
 
 
@@ -629,7 +632,13 @@ def test_a_matched_email_names_the_subject_the_company_and_the_title(base: Path,
         card.line
         == "\u201cUpdate on your application\u201d from Lakeside Supply looks like a no for Operations Coordinator."
     )
-    assert card.actions == (next_steps.Action("Answer", REVIEW_URL, "primary"),)
+    review = f"{REVIEW_URL}1/"
+    assert [(a.label, a.href, a.method, a.fields) for a in card.actions] == [
+        ("Yes, it's a rejection", f"{review}confirm", "post", (("next", "next"),)),
+        ("No", f"{review}dismiss", "post", (("next", "next"),)),
+        ("Different job\u2026", f"{review}reattribute", "post", (("next", "next"),)),
+    ]
+    assert card.actions[2].sheet is not None
     assert card.kind == next_steps.REJECTION
     assert "Someone Else" not in card.line  # the matched job's company wins over the guess
 

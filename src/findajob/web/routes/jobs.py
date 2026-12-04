@@ -34,7 +34,7 @@ from findajob.web import decide, job_actions, job_documents, job_story
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
-from findajob.web.return_to import decide_url, job_page_url, parse_n, wants_decide
+from findajob.web.return_to import decide_url, job_page_url, next_url, parse_n, wants_decide, wants_next
 from findajob.web.routes.materials import (
     POST_APPLIED_STAGES,
     _build_podcast_context,
@@ -425,6 +425,11 @@ def job_page(
 # (#1402). Only ``next=decide`` changes the answer: the same action runs, then the route answers
 # 303 to the decide deck (``/decide/?n=…&skip=…``) instead of the job page. ``n`` is the count of
 # cards already passed; ``_answer`` adds one only when the deck moves on to the next card.
+#
+# ``pass`` and ``they-passed`` also take ``next=next`` (the Pass and They passed buttons of a Next steps
+# card, #1406). It changes the answer of a non-HTMX request only: the same action runs, then the route
+# answers 303 to ``/next/`` (with the fixed error code when refused). Any other ``next`` and every HTMX
+# request are answered as before.
 
 _ACTIONS_ANCHOR = "#actions"
 _NOTES_ANCHOR = "#notes"
@@ -480,14 +485,18 @@ def _answer(
     moved_on: bool,
     done: str | None = None,
     error: str | None = None,
+    htmx: bool = False,
 ) -> RedirectResponse:
-    """The job page's answer, or with ``next=decide`` the deck's (#1402).
+    """The job page's answer, or with ``next=decide`` the deck's (#1402), or with ``next=next`` Next steps' (#1406).
 
-    Any other ``next`` is the job page, byte for byte. With ``next=decide``, ``stale`` and
-    ``prep_running`` read as ``moved``, ``n`` rises by one only when ``moved_on`` is true, and
-    ``return_to.decide_url`` validates ``n`` and ``skip`` and builds the URL. A bad ``n`` is dropped,
-    not counted.
+    Any other ``next`` is the job page, byte for byte. ``next=next`` answers 303 to ``/next/`` with the
+    ``done`` or ``error`` code, and only for a request that is not HTMX (``htmx`` is False). With
+    ``next=decide``, ``stale`` and ``prep_running`` read as ``moved``, ``n`` rises by one only when
+    ``moved_on`` is true, and ``return_to.decide_url`` validates ``n`` and ``skip`` and builds the URL.
+    A bad ``n`` is dropped, not counted.
     """
+    if wants_next(next_name) and not htmx:
+        return RedirectResponse(next_url(done=done, error=error), status_code=303)
     if not wants_decide(next_name):
         return _back(fingerprint, done=done, error=error)
     passed = parse_n(n)
@@ -543,6 +552,7 @@ def later(
 
 @router.post("/jobs/{fingerprint}/pass")
 def pass_job(
+    request: Request,
     fingerprint: str,
     reason: str = Form(""),
     next: str = Form(""),
@@ -551,7 +561,8 @@ def pass_job(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
     error = _error_code(actions.request_reject(db, fingerprint, reason))
-    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
+    htmx = bool(request.headers.get("HX-Request"))
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error, htmx=htmx)
 
 
 @router.post("/jobs/{fingerprint}/write")
@@ -598,11 +609,16 @@ def offer(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> Redirec
 
 @router.post("/jobs/{fingerprint}/they-passed")
 def they_passed(
+    request: Request,
     fingerprint: str,
     reason: str = Form(""),
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
-    return _back(fingerprint, error=_error_code(actions.request_not_selected(db, fingerprint, reason)))
+    error = _error_code(actions.request_not_selected(db, fingerprint, reason))
+    if wants_next(next) and not request.headers.get("HX-Request"):
+        return RedirectResponse(next_url(error=error), status_code=303)
+    return _back(fingerprint, error=error)
 
 
 @router.post("/jobs/{fingerprint}/withdrew")

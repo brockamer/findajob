@@ -33,7 +33,7 @@ from tests.job_page_seed import add_stage, client_for, make_base, make_folder, s
 from tests.plain_copy import assert_plain, visible_text
 
 HX = {"HX-Request": "true"}
-TRIGGER = "every 10s [document.visibilityState === 'visible']"
+TRIGGER = "every 10s [document.visibilityState === 'visible' && !document.querySelector('#next-body dialog[open]')]"
 CHANGELOG = "https://example.org/changelog"
 PREP_PACK = "Pat Doe Lakeside Supply Interview Prep - 20260310.md"
 WHEN = "tonight at 2:00 AM"
@@ -321,14 +321,21 @@ def test_the_cards_link_to_the_pages_that_act(base: Path, client: TestClient) ->
         "/jobs/rd/",
         "/jobs/ap/",
         "/jobs/pi/",
-        "/board/rejections-review/",
         "/board/filter-proposals/",
     ):
         assert expected in hrefs, expected
     assert "/jobs/rj/" not in hrefs
-    # Every card is the step macro's, and every button is a link: no form but Search now (none here).
+    # Every card is the step macro's. The buttons that act in place are forms (#1406c): Pass, They passed
+    # and the email's three answers; the other buttons are links, and Search now is not shown here.
     assert html.count('class="card step"') == 8
-    assert "<form" not in html.split("<main", 1)[1].split("</main>", 1)[0]
+    main = html.split("<main", 1)[1].split("</main>", 1)[0]
+    actions = [a.get("action") or "" for t, a in _tags(main) if t == "form" and a.get("method") == "post"]
+    assert "/jobs/ap/they-passed" in actions
+    assert "/jobs/rd/pass" in actions
+    # The email is not matched to a job, so it has No and the job sheet but no "Yes".
+    assert "/board/rejections-review/1/dismiss" in actions
+    assert "/board/rejections-review/1/confirm" not in actions
+    assert all(act.startswith(("/jobs/", "/board/rejections-review/")) for act in actions)
 
 
 def test_the_researching_cards_follow_the_steps_and_the_also_group_comes_last(base: Path, client: TestClient) -> None:

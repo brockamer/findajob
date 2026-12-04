@@ -31,6 +31,10 @@ confidence word, reason code or stage.
 HTMX support: confirm/dismiss/reattribute return an empty 200 on
 HX-Request so the calling card swaps out (``hx-target`` removes itself);
 non-HTMX POSTs redirect back to the index.
+
+``next=next`` (the buttons of a Next steps email card, #1406) changes the answer of a non-HTMX request
+only: 303 to ``/next/``, and a refusal goes to ``/next/?action_error=pick_job`` or ``email_moved`` instead of
+the plain 409. ``next`` is a name, never a URL; any other value and every HTMX request are answered as before.
 """
 
 from __future__ import annotations
@@ -44,8 +48,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions
 from findajob.audit import log_event
-from findajob.web import job_actions, job_story
+from findajob.web import job_actions, job_story, rejection_words
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+from findajob.web.return_to import next_url, wants_next
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -61,20 +66,21 @@ FROM_ABOUT = "From {company}, about {title}."
 ABOUT = "About {title}."  # string 45b: a matched job with an empty company
 CANNOT_TELL = "findajob couldn't tell which job this is about."
 SHOW_EMAIL = "Show the email"
-YES = "Yes, it's a rejection"
-NO = "No"
-DIFFERENT_JOB = "Different job…"
-DIFFERENT_TITLE = "Which job is this about?"
-JOB_LABEL = "Job"
+YES = rejection_words.YES
+NO = rejection_words.NO
+DIFFERENT_JOB = rejection_words.DIFFERENT_JOB
+DIFFERENT_TITLE = rejection_words.DIFFERENT_TITLE
+JOB_LABEL = rejection_words.JOB_LABEL
 JOB_OPTION = "{title} at {company}"
-CHOOSE = "Choose…"
-RECORD = "Record rejection"
-NO_JOBS = "No jobs are waiting on a reply, so there is nothing to choose."
+CHOOSE = rejection_words.CHOOSE
+RECORD = rejection_words.RECORD
+NO_JOBS = rejection_words.NO_JOBS
 
 # The two 409 sentences (plan strings 26 and 27). Both are approved user copy, so the 409
 # carries TOAST_DETAIL_HEADER and the toast shows them as written.
 PICK_JOB = job_actions.NOTICES["pick_job"]
-EMAIL_MOVED = "That job isn't waiting on a reply any more, so findajob didn't record it. Reload the page."
+# String 27 and the answer words of the email card live in ``findajob.web.rejection_words``: Next steps shows them too.
+EMAIL_MOVED = rejection_words.EMAIL_MOVED
 
 
 # The page's words, and only those, as the ``t`` the template reads.
@@ -146,10 +152,17 @@ def _load_legal_reattribute_targets(db: sqlite3.Connection) -> list[dict[str, st
     return targets
 
 
-def _hx_or_redirect(request: Request, status: int = 200) -> HTMLResponse | RedirectResponse:
-    """Return an HTMX-friendly empty fragment, or redirect back to the index."""
+def _in_place(request: Request, next_name: str) -> bool:
+    """True for ``next=next`` on a request that is not HTMX: the answer goes back to Next steps."""
+    return wants_next(next_name) and not request.headers.get("HX-Request")
+
+
+def _hx_or_redirect(request: Request, next_name: str = "", status: int = 200) -> HTMLResponse | RedirectResponse:
+    """Return an HTMX-friendly empty fragment, or redirect back to Next steps or to the index."""
     if request.headers.get("HX-Request"):
         return HTMLResponse("", status_code=status)
+    if wants_next(next_name):
+        return RedirectResponse(url=next_url(), status_code=303)
     return RedirectResponse(url="/board/rejections-review/", status_code=303)
 
 
@@ -212,39 +225,48 @@ def index(
     )
 
 
-def _answer(request: Request, result: actions.ActionResult) -> HTMLResponse | RedirectResponse:
-    """Map the gate's result to the card's answer; a refusal is a 404 or a plain 409 for the toast."""
+def _answer(request: Request, result: actions.ActionResult, next_name: str = "") -> HTMLResponse | RedirectResponse:
+    """Map the gate's result to the card's answer; a refusal is a 404 or a plain 409 for the toast.
+
+    With ``next=next`` and no HTMX, a refusal is a 303 to Next steps with its fixed error code instead.
+    """
     if result.outcome == "not_found" and result.missing == "source":
         raise HTTPException(status_code=404, detail="Suggestion not found.")
     if result.outcome in ("not_found", "bad_target"):
+        if _in_place(request, next_name):
+            return RedirectResponse(url=next_url(error="pick_job"), status_code=303)
         raise HTTPException(status_code=409, detail=PICK_JOB, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "wrong_stage":
+        if _in_place(request, next_name):
+            return RedirectResponse(url=next_url(error="email_moved"), status_code=303)
         raise HTTPException(status_code=409, detail=EMAIL_MOVED, headers={TOAST_DETAIL_HEADER: "1"})
     # ``done``, and ``already`` (a double click or an HTMX retry): the card leaves.
-    return _hx_or_redirect(request)
+    return _hx_or_redirect(request, next_name)
 
 
 @router.post("/board/rejections-review/{suggestion_id}/confirm", response_model=None)
 def confirm(
     suggestion_id: int,
     request: Request,
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
     """Record the rejection against the matched job (the gate does the work)."""
-    return _answer(request, actions.request_record_rejection_email(db, suggestion_id, job_id=None))
+    return _answer(request, actions.request_record_rejection_email(db, suggestion_id, job_id=None), next)
 
 
 @router.post("/board/rejections-review/{suggestion_id}/dismiss", response_model=None)
 def dismiss(
     suggestion_id: int,
     request: Request,
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
     """Operator-rejected the suggestion. Leave the job's stage; mark the row dismissed."""
     suggestion = _load_suggestion(db, suggestion_id)
 
     if suggestion["user_action"] != "pending":
-        return _hx_or_redirect(request)
+        return _hx_or_redirect(request, next)
 
     # Only a still-pending row: a Confirm that committed first keeps its answer.
     cur = db.execute(
@@ -254,11 +276,11 @@ def dismiss(
     )
     db.commit()
     if cur.rowcount == 0:
-        return _hx_or_redirect(request)
+        return _hx_or_redirect(request, next)
 
     log_event("rejection_suggestion_dismissed", suggestion_id=suggestion_id)
 
-    return _hx_or_redirect(request)
+    return _hx_or_redirect(request, next)
 
 
 @router.post("/board/rejections-review/{suggestion_id}/reattribute", response_model=None)
@@ -266,10 +288,11 @@ def reattribute(
     suggestion_id: int,
     request: Request,
     job_id: str = Form(...),
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
     """Record the rejection against the job the operator picked (the gate does the work)."""
-    return _answer(request, actions.request_record_rejection_email(db, suggestion_id, job_id=job_id))
+    return _answer(request, actions.request_record_rejection_email(db, suggestion_id, job_id=job_id), next)
 
 
 @router.get("/board/rejections-review/widget", response_class=HTMLResponse)

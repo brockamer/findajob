@@ -14,9 +14,12 @@ in flight: a research or a set of interview notes is being written. The fragment
 (``return_to.next_url``); :func:`findajob.web.next_steps.page_notice` turns only the known ones into a
 sentence, above the polled body so the poll does not replace it.
 
-Both routes only read: no cookie, no write, no unsafe route. Every step button is a link to the page
-that already does the job, except Search now, a plain form to ``POST /board/trigger-triage`` with
-``next=decide`` (already in ``PLAIN_FORM_ROUTES``). The rules are in :mod:`findajob.web.next_steps`.
+Both routes only read: no cookie, no write, no unsafe route. A step button is a link to the page that
+already does the job, or (#1406c) a plain form post to an existing route with a hidden ``next=next``
+(Pass, They passed, the three answers to a rejection email, Update now), which answers 303 back to
+``/next/`` for a request that is not HTMX. Search now is a plain form to ``POST /board/trigger-triage`` with
+``next=decide``. Every one of those routes is already in ``PLAIN_FORM_ROUTES``; none is added. The rules are
+in :mod:`findajob.web.next_steps`.
 The page is not linked from any page yet but decide's "Done for now" (#1406 adds the nav). Its one link
 to Spending is the "See spending" button of a money card (budget nearly used or used up, credit low),
 never shown in the default state (#1405).
@@ -36,11 +39,13 @@ from findajob import openrouter_credits
 from findajob.config_loader import load_spend_ceiling
 from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
-from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check
+from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check, watchtower
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.return_to import NEXT_PATH
 from findajob.web.routes.decide import SEARCH_NOW_URL
+from findajob.web.routes.decide import _reasons as reject_reasons
 from findajob.web.routes.materials import get_db
+from findajob.web.routes.rejections_review import _load_legal_reattribute_targets
 
 router = APIRouter()
 
@@ -84,6 +89,8 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     ceiling = load_spend_ceiling()
     # The setup card and the money cards read the one value, so they cannot disagree about a budget.
     budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
+    reasons = reject_reasons()
+    can_update = watchtower.watchtower_button_enabled()
     with read_snapshot(db):
         return next_steps.build(
             db,
@@ -101,6 +108,9 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
             searching=lambda: is_currently_running("triage", base_root),
             ceiling=ceiling,
             credit=credit,
+            reasons=reasons,
+            email_targets=lambda: _load_legal_reattribute_targets(db),
+            can_update=can_update,
         )
 
 

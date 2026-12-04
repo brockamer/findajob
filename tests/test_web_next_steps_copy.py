@@ -499,7 +499,8 @@ VARIANTS: tuple[Variant, ...] = (
         (
             "Help findajob learn: is this a rejection?",
             "“Update on your application” from Lakeside Supply looks like a no for Operations Coordinator.",
-            "Answer",
+            "Yes, it's a rejection",
+            "Different job…",
         ),
         ("Riverbend Goods", "emails look like rejections", "Answer them"),
         (SENDER, "We went another way."),
@@ -511,7 +512,7 @@ VARIANTS: tuple[Variant, ...] = (
         (
             "Help findajob learn: is this a rejection?",
             "“Update on your application” from Riverbend Goods looks like a no.",
-            "Answer",
+            "Different job…",
         ),
         ("looks like a no for", "Answer them"),
         (SENDER, "We went another way."),
@@ -523,7 +524,7 @@ VARIANTS: tuple[Variant, ...] = (
         (
             "Help findajob learn: is this a rejection?",
             "“Update on your application” looks like a no.",
-            "Answer",
+            "Different job…",
         ),
         ("from Riverbend Goods", "looks like a no for", "Answer them"),
         (SENDER, "We went another way."),
