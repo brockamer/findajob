@@ -1,0 +1,104 @@
+"""The title rules a user added themselves, and the one gate that removes one.
+
+A user rule is a pattern in ``hard_rejects.operator_added`` of ``prefilter_rules.yaml``: the
+category the "Hide jobs like this" paths write. Rules the app suggested live in ``auto_added``
+and are handled by ``findajob.filter_proposals``; they never appear here.
+
+Every add and every removal leaves one ``config_changes`` row, so the rule's history shows who
+changed it: ``user_hide_rule`` for an add, ``user_rule_undo`` for a removal. No FastAPI imports.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from dataclasses import dataclass
+from typing import Literal
+
+from findajob import config_loader
+from findajob.audit import log_event
+from findajob.config_loader import ConfigError
+from findajob.metrics.config_changes import record_lever
+
+CATEGORY = "operator_added"
+ADDED_BY = "user_hide_rule"
+REMOVED_BY = "user_rule_undo"
+
+
+@dataclass(frozen=True)
+class UserRule:
+    """One user title rule: an opaque, stable ``id`` (16 hex characters) and its regex ``pattern``."""
+
+    id: str
+    pattern: str
+
+
+def _rule_id(pattern: str) -> str:
+    return hashlib.sha256(pattern.encode()).hexdigest()[:16]
+
+
+def title_rules() -> list[UserRule]:
+    """The patterns in ``hard_rejects.operator_added``, in file order.
+
+    Reads that category only: ``auto_added``, ``spam`` and every other category are not user
+    rules. A missing file or category reads as no rules; a YAML error raises ``ConfigError``.
+    Entries that are not strings are skipped.
+    """
+    hard_rejects = config_loader._read_rules_mapping().get("hard_rejects") or {}
+    patterns = hard_rejects.get(CATEGORY) if isinstance(hard_rejects, dict) else None
+    if not isinstance(patterns, list):
+        return []
+    return [UserRule(id=_rule_id(p), pattern=p) for p in patterns if isinstance(p, str)]
+
+
+def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["done", "gone"]:
+    """Remove the user title rule with ``rule_id``; the one gate every removal passes.
+
+    Re-reads the rules, so an id that is no longer there answers ``"gone"``; so does a
+    ``ConfigError`` from the remover (the rule left between the read and the write, or the file
+    cannot be read as rules). ``OSError`` propagates: the write failed and the rule is still
+    there. After the rule is removed, one ``config_changes`` row records the removal.
+    """
+    try:
+        rules = title_rules()
+    except ConfigError:
+        return "gone"
+    rule = next((r for r in rules if r.id == rule_id), None)
+    if rule is None:
+        return "gone"
+    try:
+        config_loader.remove_prefilter_title_pattern(rule.pattern, CATEGORY)
+    except ConfigError:
+        return "gone"
+    record_lever(
+        conn,
+        "prefilter_rules",
+        changed_by=REMOVED_BY,
+        change_summary=f"removed your title rule: {rule.pattern}",
+    )
+    return "done"
+
+
+def _record_added(conn: sqlite3.Connection, lever: str, summary: str) -> None:
+    try:
+        record_lever(conn, lever, changed_by=ADDED_BY, change_summary=summary)
+    except (sqlite3.Error, OSError) as exc:
+        # The rule is already saved; its history row must not turn that into a failure.
+        log_event("user_rule_provenance_failed", lever=lever, error=type(exc).__name__)
+
+
+def record_title_rule_added(conn: sqlite3.Connection, pattern: str) -> None:
+    """Record that the user added the title rule ``pattern``. Call after a successful add only.
+
+    A failure to write the row (``sqlite3.Error`` or ``OSError``) is logged as
+    ``user_rule_provenance_failed`` and swallowed: it never undoes or fails the add.
+    """
+    _record_added(conn, "prefilter_rules", f"added your title rule: {pattern.strip()}")
+
+
+def record_exclusion_added(conn: sqlite3.Connection, sentence: str) -> None:
+    """Record that the user added the excluded-category ``sentence`` to the profile. Call after a successful add only.
+
+    Failures are handled as in :func:`record_title_rule_added`.
+    """
+    _record_added(conn, "profile", f"added your exclusion: {' '.join(sentence.split())}")

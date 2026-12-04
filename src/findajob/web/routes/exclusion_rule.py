@@ -26,6 +26,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from findajob import user_rules
 from findajob.config_loader import (
     ConfigError,
     add_prefilter_title_pattern,
@@ -119,5 +120,10 @@ def exclude_apply(
             append_profile_excluded_category(entry)
     except ConfigError as e:
         return _render_error(request, row, str(e))
+
+    if locus == "title":
+        user_rules.record_title_rule_added(db, pattern)
+    else:
+        user_rules.record_exclusion_added(db, entry)
 
     return _render_cell(request, row)

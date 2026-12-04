@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader, urlcheck
+from findajob import actions, config_loader, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
@@ -797,13 +797,16 @@ def hide_like_this(
             re.compile(value)
         except re.error:
             return answer(error="hide_pattern")
+    added = False
     try:
         if choice == "title":
             # The rule is already there: the user's goal is met, so it is not an error.
             if not config_loader.prefilter_title_pattern_present(value):
                 config_loader.add_prefilter_title_pattern(value)
+                added = True
         elif not config_loader.profile_excluded_category_present(value):
             config_loader.append_profile_excluded_category(value)
+            added = True
     except PatternError:
         return answer(error="hide_pattern")
     except ProfileSectionMissing:
@@ -811,4 +814,9 @@ def hide_like_this(
     except (ConfigError, OSError) as exc:
         logger.warning("job_page_hide_failed: %s", type(exc).__name__)  # never the message: it can quote a file
         return answer(error="hide_failed")
+    if added:
+        if choice == "title":
+            user_rules.record_title_rule_added(db, value)
+        else:
+            user_rules.record_exclusion_added(db, value)
     return answer(done="hidden")
