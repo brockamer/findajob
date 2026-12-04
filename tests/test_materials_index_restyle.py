@@ -73,6 +73,7 @@ def test_stage_badge_known_and_unknown():
     assert materials.stage_badge(None)[0] == ""
 
 
+@pytest.mark.classic_pages
 def test_known_stage_shows_label_not_raw_code(index_client):
     client, db_path = index_client
     _insert(db_path, "fp-int", stage="interview", company="Initech", title="Ops Lead")
@@ -90,6 +91,7 @@ def test_known_stage_shows_label_not_raw_code(index_client):
     assert "(materials_drafted)" not in html
 
 
+@pytest.mark.classic_pages
 def test_unknown_stage_still_renders_with_raw_code(index_client, monkeypatch):
     """A stage with no badge label (here `manual_review`, which the schema
     allows but no index section lists) renders with its raw code."""
@@ -110,6 +112,7 @@ def test_unknown_stage_still_renders_with_raw_code(index_client, monkeypatch):
     assert "manual_review" in _BADGE_RE.findall(section)
 
 
+@pytest.mark.classic_pages
 def test_score_chip_has_label_and_tooltip_and_null_score_is_muted(index_client):
     client, db_path = index_client
     _insert(db_path, "fp-scored", stage="applied", fit_score=8.5, company="Initech", title="Ops Lead")
@@ -123,6 +126,7 @@ def test_score_chip_has_label_and_tooltip_and_null_score_is_muted(index_client):
     assert "[8.5]" not in html
 
 
+@pytest.mark.classic_pages
 def test_date_is_date_only(index_client):
     client, db_path = index_client
     _insert(db_path, "fp-a", stage="applied", stage_updated="2026-05-03T09:30:00")
@@ -145,6 +149,7 @@ def test_date_is_date_only(index_client):
     assert "T08:15:00" not in html
 
 
+@pytest.mark.classic_pages
 def test_headings_counts_intro_and_empty_section(index_client):
     client, db_path = index_client
     _insert(db_path, "fp-1", stage="applied", company="Initech", title="Ops Lead")
@@ -163,6 +168,7 @@ def test_headings_counts_intro_and_empty_section(index_client):
     assert order == sorted(order)
 
 
+@pytest.mark.classic_pages
 def test_overflow_note_and_collapsed_rejected(index_client, monkeypatch):
     client, db_path = index_client
     monkeypatch.setattr(materials, "_PER_SECTION_CAP", 2)
@@ -182,6 +188,7 @@ def test_overflow_note_and_collapsed_rejected(index_client, monkeypatch):
     assert "…and more" in rejected
 
 
+@pytest.mark.classic_pages
 def test_date_falls_back_to_created_when_stage_never_updated(index_client):
     client, db_path = index_client
     _insert(db_path, "fp-new", stage="applied", created_at="2026-04-11T07:00:00", stage_updated=None)

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -41,6 +41,7 @@ from findajob.web.onboarding_guard import onboarding_complete
 from findajob.web.restore import MAX_UPLOAD_BYTES
 from findajob.web.routes import materials as _materials_routes
 from findajob.web.routes import router as _aggregated_router
+from findajob.web.switch_over import MovedToNewPage
 
 
 def create_app(
@@ -173,6 +174,11 @@ def create_app(
                 detail=str(exc.detail),
             )
         return await http_exception_handler(request, exc)
+
+    # #1406: an old board or materials page answers a GET with a 302 to its new page (see switch_over).
+    @app.exception_handler(MovedToNewPage)
+    async def _moved_to_new_page(request: Request, exc: MovedToNewPage) -> Response:
+        return RedirectResponse(exc.location, status_code=302)
 
     app.state.companies_root = companies_root
     app.state.db_path = db_path

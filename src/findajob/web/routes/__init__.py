@@ -54,15 +54,20 @@ from findajob.web.routes import (
     ui,
     update,
 )
+from findajob.web.switch_over import redirect_old_page
 
 _guard = [Depends(require_onboarding_complete)]
+# #1406: the old board, materials and home pages answer a GET with a 302 to the redesigned page. After
+# _guard on purpose: dependencies run in order, so a fresh stack still goes to /onboarding/ first.
+# FINDAJOB_CLASSIC_PAGES=1 turns it off (temporary rollback switch; #1407 removes it).
+_moved = [Depends(redirect_old_page)]
 # HX-Request gate for routers whose every POST is HTMX-driven (no plain
 # <form> reaches them). Mixed modules apply it per route instead. The
 # inventory in tests/test_web_htmx_guard.py enforces both directions.
 _htmx = [Depends(require_htmx)]
 
 router = APIRouter()
-router.include_router(materials.router, dependencies=_guard)
+router.include_router(materials.router, dependencies=_guard + _moved)
 router.include_router(healthz.router)
 # #339 Task 9: landing route is now guarded so a fresh stack — where the
 # user lands by typing the bare URL — redirects directly into onboarding
@@ -71,8 +76,8 @@ router.include_router(healthz.router)
 # /onboarding/ the user can navigate freely via the top nav to /tools/,
 # /docs/, etc. The cached app.state.onboarding_complete flag makes the
 # redirect zero-cost on every request after the first post-onboarding hit.
-router.include_router(landing.router, dependencies=_guard)
-router.include_router(board.router, dependencies=_guard)
+router.include_router(landing.router, dependencies=_guard + _moved)
+router.include_router(board.router, dependencies=_guard + _moved)
 router.include_router(update.router, dependencies=_guard)
 router.include_router(board_actions.router, dependencies=_guard)
 router.include_router(exclusion_rule.router, dependencies=_guard + _htmx)

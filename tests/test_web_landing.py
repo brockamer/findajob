@@ -53,6 +53,7 @@ def client_no_sentinel(tmp_path: Path) -> TestClient:
     return TestClient(app, follow_redirects=False)
 
 
+@pytest.mark.classic_pages
 def test_landing_shows_stage_counts(client: TestClient) -> None:
     r = client.get("/")
     assert r.status_code == 200
@@ -61,6 +62,7 @@ def test_landing_shows_stage_counts(client: TestClient) -> None:
     assert ">3<" in r.text and "rejected" in r.text
 
 
+@pytest.mark.classic_pages
 def test_landing_renders_cost_widget_with_prep_and_scoring(tmp_path: Path) -> None:
     """Widget renders both 'This week — prep' and 'This week — scoring' rows
     when cost_log has both flavors. Regression guard for #606 — the widget
@@ -96,6 +98,7 @@ def test_landing_renders_cost_widget_with_prep_and_scoring(tmp_path: Path) -> No
     assert "$0.40" in r.text  # scoring total
 
 
+@pytest.mark.classic_pages
 def test_landing_nav_home_active(client: TestClient) -> None:
     r = client.get("/")
     assert r.status_code == 200

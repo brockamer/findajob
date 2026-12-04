@@ -48,6 +48,9 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "classic_pages: runs with FINDAJOB_CLASSIC_PAGES=1 so the old board and materials pages render instead of redirecting (#1406); #1407 deletes these tests with the pages",
+]
 
 [tool.mypy]
 # Default config — applies to scripts/ and any module not covered by
