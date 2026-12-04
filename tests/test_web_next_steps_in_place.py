@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob.web import job_actions, next_steps, rejection_words, return_to, watchtower
+from findajob.web import job_actions, next_steps, rejection_words, return_to, rule_button_words, watchtower
 from findajob.web.routes import filter_proposals, rejections_review
 from tests.job_page_seed import add_stage, seed_job
 from tests.plain_copy import visible_text
@@ -350,6 +350,25 @@ def test_pass_with_next_decide_still_goes_to_the_deck(base: Path, client: TestCl
     assert _where(response).startswith("/decide/")
 
 
+def test_the_other_job_routes_ignore_next_next_as_before(base: Path, client: TestClient) -> None:
+    """Research, Later and "Hide jobs like this" are not Next steps buttons: ``next=next`` is an unknown name there."""
+    seed_job(base, fingerprint="ap", stage="applied")  # both gates refuse it (stale): no prep is started
+    routes = {
+        "research": {},
+        "later": {},
+        "hide-like-this": {"choice": "nonsense"},  # a fixed refusal, nothing is written
+    }
+    for route, data in routes.items():
+        url = f"/jobs/ap/{route}"
+        expected = _where(_post(client, url, {**data, "next": ""}))
+        assert expected.startswith("/jobs/ap/"), route
+        for hx in (False, True):
+            response = _post(client, url, {**data, **NEXT}, hx=hx)
+            assert response.status_code == 303, (route, hx)  # type: ignore[attr-defined]
+            assert _where(response) == expected, (route, hx)
+    assert _stage(base, "ap") == "applied"
+
+
 # Family 2: They passed on a no-reply card ───────────────────────────────────
 
 
@@ -598,8 +617,10 @@ def test_a_rule_card_reads_the_danger_count_of_each_rule(base: Path, client: Tes
 
 
 def test_the_words_of_a_rule_card_are_the_rules_page_words(base: Path) -> None:
-    assert next_steps.HIDE_THEM == filter_proposals.HIDE_THEM
-    assert next_steps.SKIP == filter_proposals.SKIP
+    assert next_steps.HIDE_THEM is rule_button_words.HIDE_THEM
+    assert filter_proposals.HIDE_THEM is rule_button_words.HIDE_THEM
+    assert next_steps.SKIP is rule_button_words.SKIP
+    assert filter_proposals.SKIP is rule_button_words.SKIP
 
 
 def test_apply_in_place_goes_back_to_next_steps_with_the_stored_pattern(base: Path, client: TestClient) -> None:
@@ -668,7 +689,7 @@ def test_rule_answers_with_html_or_another_next_are_answered_as_before(base: Pat
     seed_job(base, fingerprint="d2", title="Warehouse Associate10 Lead", stage="scored", relevance_score=9)
     confirm = _post(client, f"/board/filter-proposals/{pid}/apply", NEXT, hx=True)
     assert confirm.status_code == 200  # type: ignore[attr-defined]
-    assert "dialog" in confirm.text or "hide" in confirm.text.lower()  # type: ignore[attr-defined]
+    assert 'name="confirm" value="1"' in confirm.text  # type: ignore[attr-defined]
     assert _status(base, pid) == "pending"
 
 

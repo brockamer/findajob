@@ -42,10 +42,9 @@ from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check, watchtower
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.return_to import NEXT_PATH
-from findajob.web.routes.decide import SEARCH_NOW_URL
-from findajob.web.routes.decide import _reasons as reject_reasons
+from findajob.web.routes.decide import SEARCH_NOW_URL, reject_reasons
 from findajob.web.routes.materials import get_db
-from findajob.web.routes.rejections_review import _load_legal_reattribute_targets
+from findajob.web.routes.rejections_review import legal_reattribute_targets
 
 router = APIRouter()
 
@@ -109,7 +108,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
             ceiling=ceiling,
             credit=credit,
             reasons=reasons,
-            email_targets=lambda: _load_legal_reattribute_targets(db),
+            email_targets=lambda: legal_reattribute_targets(db),
             can_update=can_update,
         )
 

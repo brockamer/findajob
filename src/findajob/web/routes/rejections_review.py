@@ -127,7 +127,7 @@ def _load_suggestion(db: sqlite3.Connection, suggestion_id: int) -> sqlite3.Row:
     return row
 
 
-def _load_legal_reattribute_targets(db: sqlite3.Connection) -> list[dict[str, str]]:
+def legal_reattribute_targets(db: sqlite3.Connection) -> list[dict[str, str]]:
     """Rows the operator can legally pick as a reattribute target.
 
     Mirrors the stage gate in ``confirm`` / ``reattribute`` so the dropdown
@@ -210,7 +210,7 @@ def index(
         for r in rows
     ]
 
-    reattribute_targets = _load_legal_reattribute_targets(db)
+    reattribute_targets = legal_reattribute_targets(db)
 
     templates = request.app.state.templates
     return templates.TemplateResponse(

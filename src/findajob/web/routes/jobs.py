@@ -485,18 +485,14 @@ def _answer(
     moved_on: bool,
     done: str | None = None,
     error: str | None = None,
-    htmx: bool = False,
 ) -> RedirectResponse:
-    """The job page's answer, or with ``next=decide`` the deck's (#1402), or with ``next=next`` Next steps' (#1406).
+    """The job page's answer, or with ``next=decide`` the deck's (#1402).
 
-    Any other ``next`` is the job page, byte for byte. ``next=next`` answers 303 to ``/next/`` with the
-    ``done`` or ``error`` code, and only for a request that is not HTMX (``htmx`` is False). With
-    ``next=decide``, ``stale`` and ``prep_running`` read as ``moved``, ``n`` rises by one only when
-    ``moved_on`` is true, and ``return_to.decide_url`` validates ``n`` and ``skip`` and builds the URL.
-    A bad ``n`` is dropped, not counted.
+    Any other ``next`` is the job page, byte for byte. With ``next=decide``, ``stale`` and
+    ``prep_running`` read as ``moved``, ``n`` rises by one only when ``moved_on`` is true, and
+    ``return_to.decide_url`` validates ``n`` and ``skip`` and builds the URL. A bad ``n`` is dropped,
+    not counted.
     """
-    if wants_next(next_name) and not htmx:
-        return RedirectResponse(next_url(done=done, error=error), status_code=303)
     if not wants_decide(next_name):
         return _back(fingerprint, done=done, error=error)
     passed = parse_n(n)
@@ -561,8 +557,9 @@ def pass_job(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
     error = _error_code(actions.request_reject(db, fingerprint, reason))
-    htmx = bool(request.headers.get("HX-Request"))
-    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error, htmx=htmx)
+    if wants_next(next) and not request.headers.get("HX-Request"):
+        return RedirectResponse(next_url(error=error), status_code=303)
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
 
 
 @router.post("/jobs/{fingerprint}/write")

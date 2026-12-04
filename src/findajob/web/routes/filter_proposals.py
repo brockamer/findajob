@@ -24,7 +24,7 @@ from findajob import filter_proposals
 from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, today_local
-from findajob.web import learned
+from findajob.web import learned, rule_button_words
 from findajob.web.return_to import RULES_PATH, learned_url, next_url, rules_url, wants_learned, wants_next, wants_rules
 from findajob.web.routes import learned as learned_route
 from findajob.web.routes.materials import get_db
@@ -54,8 +54,8 @@ NO_RULES_IN_USE = "No rules hide jobs yet."
 PASSED_NOTE = "Grouped by reason. Nothing here hides a job on its own."
 ADVANCED = "Advanced"
 PATTERN_LABEL = "The rule's pattern. Edit with care."
-HIDE_THEM = "Hide them"
-SKIP = "Skip"
+HIDE_THEM = rule_button_words.HIDE_THEM
+SKIP = rule_button_words.SKIP
 CONFIRM_ALSO_HIDE = "This would also hide {d} good or strong matches"
 CONFIRM_ALSO_HIDE_ONE = "This would also hide 1 good or strong match"
 CONFIRM_NOT_ACTED = "You haven't acted on them yet:"

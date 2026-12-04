@@ -54,6 +54,7 @@ from findajob.web import (
     learned,
     new_matches,
     rejection_words,
+    rule_button_words,
     spending,
     update_check,
 )
@@ -145,8 +146,8 @@ RULE_TITLE_ONE = "findajob suggests a rule"
 RULE_TITLE = "findajob suggests {n} rules"
 RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
 HAVE_A_LOOK = "Have a look"
-HIDE_THEM = "Hide them"
-SKIP = "Skip"
+HIDE_THEM = rule_button_words.HIDE_THEM
+SKIP = rule_button_words.SKIP
 
 # The notices after an action on this page (#1406c, plan rows 26, 27 and 30). A finished step shows
 # as its card leaving, so the only ``done`` code is the update request.
