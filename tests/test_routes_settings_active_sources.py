@@ -212,6 +212,7 @@ def test_post_atomic_write_via_tmp_rename(
 # ───────────────────── Dashboard banner ─────────────────────
 
 
+@pytest.mark.classic_pages
 def test_dashboard_banner_appears_when_file_absent(client: TestClient, active_sources_path: Path) -> None:
     """Stack using default adapter selection → banner surfaces on dashboard."""
     assert not active_sources_path.exists()
@@ -223,6 +224,7 @@ def test_dashboard_banner_appears_when_file_absent(client: TestClient, active_so
     assert "default" in resp.text.lower()
 
 
+@pytest.mark.classic_pages
 def test_dashboard_banner_suppressed_when_file_present(client: TestClient, active_sources_path: Path) -> None:
     """File exists → operator made an explicit choice → banner suppressed."""
     active_sources_path.write_text("jobs-api14\n")
@@ -236,6 +238,7 @@ def test_dashboard_banner_suppressed_when_file_present(client: TestClient, activ
     assert "default adapter selection" not in body.lower()
 
 
+@pytest.mark.classic_pages
 def test_dashboard_banner_suppressed_when_dismissed_cookie_set(client: TestClient, active_sources_path: Path) -> None:
     """Operator clicked 'Don't show again' → cookie suppresses even when file absent."""
     assert not active_sources_path.exists()

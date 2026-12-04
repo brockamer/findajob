@@ -300,6 +300,7 @@ def test_copy_is_plain_in_every_job_state(base: Path, name: str, build: Callable
     assert "Low Fit" not in html and "Reattributed" not in html
 
 
+@pytest.mark.classic_pages
 def test_the_materials_page_still_shows_its_cost_breakdown(base: Path) -> None:
     _drafts_ready(base)
     seed_cost(base, "id-fp")

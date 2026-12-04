@@ -72,6 +72,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_rejected_lists_both_user_and_company_rejections(client: TestClient) -> None:
     r = client.get("/board/rejected")
     assert r.status_code == 200
@@ -85,6 +86,7 @@ def test_rejected_lists_both_user_and_company_rejections(client: TestClient) -> 
     assert "No Response" in r.text
 
 
+@pytest.mark.classic_pages
 def test_rejected_excludes_active_applications(client: TestClient) -> None:
     r = client.get("/board/rejected")
     assert r.status_code == 200
@@ -92,6 +94,7 @@ def test_rejected_excludes_active_applications(client: TestClient) -> None:
     assert "Staff Eng" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_rejected_company_hyperlinks_to_materials(client: TestClient) -> None:
     r = client.get("/board/rejected")
     assert r.status_code == 200
@@ -127,6 +130,7 @@ def _add_triage_dupe(client: TestClient) -> None:
     conn.close()
 
 
+@pytest.mark.classic_pages
 def test_rejected_excludes_triage_duplicates(client: TestClient) -> None:
     """A triage duplicate is not a user rejection: it must not appear on the
     Rejected tab (labelled 'user', with an un-reject button) next to real passes."""
@@ -138,6 +142,7 @@ def test_rejected_excludes_triage_duplicates(client: TestClient) -> None:
     assert "Syndicated Copy Role" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_materials_rejected_section_excludes_triage_duplicates(client: TestClient) -> None:
     """The /materials/ Rejected section lists newest-first under a cap, so
     duplicates from one large triage run would push every real rejection out."""

@@ -73,6 +73,7 @@ def folder_client(tmp_path: Path, monkeypatch):
 # ── Render gating ────────────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_buttons_render_at_interview_stage(folder_client):
     client = folder_client(stage="interview")
     resp = client.get("/materials/fp")
@@ -83,6 +84,7 @@ def test_buttons_render_at_interview_stage(folder_client):
     assert "Generate Flashcards" in resp.text
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("stage", ["applied", "materials_drafted", "scored", "offer"])
 def test_buttons_absent_at_non_interview_stages(stage, folder_client):
     client = folder_client(stage=stage)
@@ -92,6 +94,7 @@ def test_buttons_absent_at_non_interview_stages(stage, folder_client):
     assert "Generate Flashcards" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_existing_artifact_renders_regenerate_label(tmp_path, monkeypatch):
     """When a study-guide artifact already exists, the button reads
     'Regenerate' (exists=True Jinja branch) — the runtime-only path the
@@ -206,6 +209,7 @@ def test_post_missing_artifacts_redirects(route, missing, folder_client):
     assert "study_materials_error=missing_artifacts" in resp.headers["location"]
 
 
+@pytest.mark.classic_pages
 def test_study_missing_artifacts_banner_renders(folder_client):
     """The 303 lands here; the folder page must render a readable banner."""
     client = folder_client(stage="interview")
@@ -218,6 +222,7 @@ def test_study_missing_artifacts_banner_renders(folder_client):
 # ── a free-mode pause is not a failed generation (#1355) ─────────────────
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize(
     ("route", "kind", "target"),
     [

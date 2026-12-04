@@ -75,6 +75,7 @@ def folder_client(tmp_path: Path, monkeypatch):
 # ── gate panel presence / absence ─────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_gate_panel_renders_at_briefing_ready(folder_client):
     """At stage='briefing_ready', the folder view shows the decision panel."""
     client = folder_client(stage="briefing_ready")
@@ -87,6 +88,7 @@ def test_gate_panel_renders_at_briefing_ready(folder_client):
     assert "scorer learns" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_gate_panel_absent_for_materials_drafted(folder_client):
     """Other stages don't get the gate panel — only briefing_ready triggers it."""
     client = folder_client(stage="materials_drafted")
@@ -96,6 +98,7 @@ def test_gate_panel_absent_for_materials_drafted(folder_client):
     assert "decide before continuing prep" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_gate_panel_absent_for_scored_without_briefing(folder_client):
     client = folder_client(stage="scored", briefing=False)
     resp = client.get("/materials/fp")
@@ -103,6 +106,7 @@ def test_gate_panel_absent_for_scored_without_briefing(folder_client):
     assert "decide before continuing prep" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_gate_panel_renders_for_scored_row_with_briefing(folder_client):
     """#1222: the decision-window reaper resets briefing_ready to scored but
     keeps the folder. The dashboard links that briefing here, so the page must
@@ -114,6 +118,7 @@ def test_gate_panel_renders_for_scored_row_with_briefing(folder_client):
     assert 'action="/materials/fp/continue-prep"' in resp.text
 
 
+@pytest.mark.classic_pages
 def test_gate_panel_absent_for_unflagged_synthetic_row(tmp_path, monkeypatch):
     """A synthetic row sits at scored with only its speculative briefing folder
     (prep_folder_path is NULL until Flag for Prep). The folder view falls back
@@ -145,6 +150,7 @@ def test_gate_panel_absent_for_unflagged_synthetic_row(tmp_path, monkeypatch):
 # ── POST targets ──────────────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_continue_prep_button_points_at_materials_flow_endpoint(folder_client):
     """The Continue-prep form MUST post to the materials-flow wrapper
     (/materials/{fp}/continue-prep), NOT the dashboard-flow endpoint
@@ -159,6 +165,7 @@ def test_continue_prep_button_points_at_materials_flow_endpoint(folder_client):
     assert 'action="/board/jobs/fp/continue-prep"' not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_reject_form_posts_to_materials_flow_endpoint(folder_client):
     """Same reasoning as continue-prep: the dashboard-flow /reject returns
     HTMLResponse(""), which renders as a blank page on plain-form POST.
@@ -173,6 +180,7 @@ def test_reject_form_posts_to_materials_flow_endpoint(folder_client):
 # ── reject_reasons surface ────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_reject_form_shows_dropdown_when_reasons_configured(folder_client):
     """When reject_reasons.yaml is present, the form surfaces the configured
     options + an "Other" escape hatch."""
@@ -193,6 +201,7 @@ title_signal_reasons: []
     assert ">Other<" in resp.text
 
 
+@pytest.mark.classic_pages
 def test_reject_form_uses_default_reasons_when_yaml_missing(folder_client):
     """No reject_reasons.yaml → load_reject_reasons returns the field-agnostic
     defaults so the dropdown still renders with sensible options. The empty
@@ -205,6 +214,7 @@ def test_reject_form_uses_default_reasons_when_yaml_missing(folder_client):
     assert 'name="reason"' in resp.text
 
 
+@pytest.mark.classic_pages
 def test_reject_form_falls_back_to_text_input_on_load_failure(folder_client, monkeypatch):
     """Defensive path: if load_reject_reasons raises (e.g. malformed yaml on
     a freshly-edited /settings/reject-reasons/ save), the gate still
@@ -229,6 +239,7 @@ def test_reject_form_falls_back_to_text_input_on_load_failure(folder_client, mon
 # ── stage badge ───────────────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_stage_badge_uses_briefing_ready_class(folder_client):
     """The stage badge at the top of the page must pick up the new
     briefing_ready color class so the operator can distinguish it from
@@ -482,6 +493,7 @@ def _start_phase_b(client: TestClient) -> None:
     conn.close()
 
 
+@pytest.mark.classic_pages
 def test_briefing_ready_with_a_running_phase_b_shows_prep_in_progress_and_no_decision_forms(folder_client):
     client = folder_client(stage="briefing_ready")
     _start_phase_b(client)
@@ -497,6 +509,7 @@ def test_briefing_ready_with_a_running_phase_b_shows_prep_in_progress_and_no_dec
     assert "decide before continuing prep" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_materials_drafted_with_a_running_task_shows_prep_in_progress_not_regenerate(folder_client):
     client = folder_client(stage="materials_drafted")
     _start_phase_b(client)
@@ -508,6 +521,7 @@ def test_materials_drafted_with_a_running_task_shows_prep_in_progress_not_regene
     assert 'action="/materials/fp/regenerate"' not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_briefing_ready_with_a_finished_task_keeps_the_gate_and_regenerate(folder_client):
     client = folder_client(stage="briefing_ready")
     conn = sqlite3.connect(client.app.state.db_path)

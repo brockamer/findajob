@@ -466,6 +466,7 @@ def test_widget_empty_when_zero_pending(tmp_path):
     assert "Rejection emails detected" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_inline_when_pending(tmp_path):
     conn, client = _make_client(tmp_path)
     _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, match_status="unmatched")
@@ -475,6 +476,7 @@ def test_dashboard_widget_inline_when_pending(tmp_path):
     assert "1 pending review" in resp.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_absent_when_zero(tmp_path):
     _, client = _make_client(tmp_path)
     resp = client.get("/board/dashboard")

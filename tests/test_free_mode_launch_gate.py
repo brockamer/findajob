@@ -599,6 +599,7 @@ def _first_podcast_format() -> str:
     return next(iter(PODCAST_FORMATS))
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize(("path", "param", "stage"), MATERIALS_ROUTES)
 def test_materials_launches_redirect_with_the_sentence_and_claim_nothing(client, tmp_path, cfg, path, param, stage):
     path = path.replace("deep_dive", _first_podcast_format())
@@ -616,6 +617,7 @@ def test_materials_launches_redirect_with_the_sentence_and_claim_nothing(client,
     assert html_escape(sentence) in page.text
 
 
+@pytest.mark.classic_pages
 def test_materials_d6_refusal_shows_the_sentence(client, tmp_path, cfg, monkeypatch):
     _free_on(cfg)
     _credit(monkeypatch, no_credit=True)
@@ -625,6 +627,7 @@ def test_materials_d6_refusal_shows_the_sentence(client, tmp_path, cfg, monkeypa
     assert html_escape(D6_SENTENCE) in page.text
 
 
+@pytest.mark.classic_pages
 def test_materials_regenerate_is_refused_during_a_pause(client, tmp_path, cfg):
     sentence = _pause_everything(tmp_path, cfg)
     resp = client.post("/materials/fp_scored/regenerate")
@@ -666,6 +669,7 @@ def test_materials_continue_prep_refusal_runs_before_the_resurface(client, tmp_p
     assert _stage(tmp_path, "fp_scored_brief") != "scored"
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize(
     "query",
     [

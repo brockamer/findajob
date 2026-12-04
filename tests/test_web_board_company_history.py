@@ -79,6 +79,7 @@ def empty_history_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_empty_history_renders_dash(empty_history_client: TestClient) -> None:
     """AC2: empty history renders a subtle dash, not a zero, so high-signal rows stand out."""
     r = empty_history_client.get("/board/dashboard")
@@ -120,6 +121,7 @@ def pending_only_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_pending_count_shows(pending_only_client: TestClient) -> None:
     """AC1: 'N pending' for applied/interview/offer siblings at the same company."""
     r = pending_only_client.get("/board/dashboard")
@@ -152,6 +154,7 @@ def not_selected_only_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_not_selected_count_shows(not_selected_only_client: TestClient) -> None:
     """AC1: 'N not selected' for company-rejection siblings."""
     r = not_selected_only_client.get("/board/dashboard")
@@ -161,6 +164,7 @@ def test_dashboard_not_selected_count_shows(not_selected_only_client: TestClient
     assert "1 not selected" in row
 
 
+@pytest.mark.classic_pages
 def test_dashboard_recent_not_selected_flagged_yellow(not_selected_only_client: TestClient) -> None:
     """AC3: not_selected within 90d renders a yellow flag class."""
     r = not_selected_only_client.get("/board/dashboard")
@@ -191,6 +195,7 @@ def old_not_selected_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_old_not_selected_counts_but_no_yellow(old_not_selected_client: TestClient) -> None:
     """AC3: not_selected >90d ago counts in the tally but does NOT trigger yellow."""
     r = old_not_selected_client.get("/board/dashboard")
@@ -226,6 +231,7 @@ def offer_green_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_offer_flagged_green(offer_green_client: TestClient) -> None:
     """AC3: offer anywhere at the company renders a strong green signal."""
     r = offer_green_client.get("/board/dashboard")
@@ -263,6 +269,7 @@ def mixed_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_mixed_history_shows_both_counts(mixed_client: TestClient) -> None:
     r = mixed_client.get("/board/dashboard")
     idx = r.text.find('data-fingerprint="fp-dash"')
@@ -297,6 +304,7 @@ def loose_match_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_loose_company_match(loose_match_client: TestClient) -> None:
     """AC5: 'Meta' and 'Meta Platforms' collapse via first-normalized-word match."""
     r = loose_match_client.get("/board/dashboard")
@@ -331,6 +339,7 @@ def rejected_excluded_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_dashboard_operator_rejected_not_counted(rejected_excluded_client: TestClient) -> None:
     """AC7: operator-rejected rows are noise for this decision, not signal."""
     r = rejected_excluded_client.get("/board/dashboard")
@@ -359,6 +368,7 @@ def self_exclusion_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_waitlist_self_not_in_own_history(self_exclusion_client: TestClient) -> None:
     r = self_exclusion_client.get("/board/waitlist")
     idx = r.text.find('data-fingerprint="fp-sole"')
@@ -387,6 +397,7 @@ def waitlist_history_client(tmp_path: Path) -> TestClient:
     return _finalize(tmp_path, conn, db)
 
 
+@pytest.mark.classic_pages
 def test_waitlist_history_cell_present_and_loose_match(waitlist_history_client: TestClient) -> None:
     r = waitlist_history_client.get("/board/waitlist")
     assert r.status_code == 200

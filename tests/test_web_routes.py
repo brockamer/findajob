@@ -58,6 +58,7 @@ def test_healthz_returns_ok(client: TestClient) -> None:
     assert r.text == "ok"
 
 
+@pytest.mark.classic_pages
 def test_folder_route_lists_files(client: TestClient, companies_root: Path, db_path: Path) -> None:
     folder = companies_root / "Meta_SWE_2026-04-20_120000"
     folder.mkdir()
@@ -75,6 +76,7 @@ def test_folder_route_lists_files(client: TestClient, companies_root: Path, db_p
     assert "cover_letter.md" in r.text
 
 
+@pytest.mark.classic_pages
 def test_folder_route_404_on_unknown_fingerprint(client: TestClient) -> None:
     r = client.get("/materials/fp-does-not-exist")
     assert r.status_code == 404
@@ -359,6 +361,7 @@ def test_file_serve_speculative_404_when_briefing_folder_missing(
     assert r.status_code == 404
 
 
+@pytest.mark.classic_pages
 def test_index_groups_jobs_by_stage(client: TestClient, companies_root: Path, db_path: Path) -> None:
     for folder_name in ("M1", "_applied/M2", "_waitlisted/M3", "_rejected/M4"):
         (companies_root / folder_name).mkdir(parents=True)

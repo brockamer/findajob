@@ -697,6 +697,7 @@ def test_no_unsafe_route_lives_under_next(client: TestClient) -> None:
     assert client.post("/next/steps").status_code == 405
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("path", ["/", "/board/dashboard", "/jobs/"])
 def test_the_old_pages_still_answer(base: Path, client: TestClient, path: str) -> None:
     seed_job(base, fingerprint="s9", relevance_score=9)

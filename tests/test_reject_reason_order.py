@@ -95,6 +95,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_dashboard_dropdown_uses_the_ordered_reasons(client: TestClient) -> None:
     html = client.get("/board/dashboard").text
     select = html.split('aria-label="Reject with reason"', 1)[1].split("</select>", 1)[0]

@@ -13,6 +13,8 @@ from findajob import audit
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 
+pytestmark = pytest.mark.classic_pages
+
 MASTER = (
     "# Jane Candidate\n\n"
     "## Experience\n"

@@ -112,6 +112,7 @@ def test_app_css_styles_unclassed_anchors_in_main(client: TestClient) -> None:
     assert ".prose a" in " ".join(sel for sel, _ in rules if sel.startswith("main a:not([class])"))
 
 
+@pytest.mark.classic_pages
 def test_materials_job_entries_are_unclassed_anchors_in_main(client: TestClient) -> None:
     r = client.get("/materials/")
     assert r.status_code == 200
@@ -123,6 +124,7 @@ def test_materials_job_entries_are_unclassed_anchors_in_main(client: TestClient)
         assert "class" not in a["attrs"], f"{text!r} carries a class, so `a:not([class])` no longer matches it"
 
 
+@pytest.mark.classic_pages
 def test_nav_and_classed_links_are_outside_the_rule(client: TestClient) -> None:
     anchors = _anchors(client.get("/materials/").text)
     nav = [a for a in anchors if not a["in_main"]]
@@ -132,6 +134,7 @@ def test_nav_and_classed_links_are_outside_the_rule(client: TestClient) -> None:
         assert a["attrs"].get("class"), f"nav link {a['attrs'].get('href')!r} has no class"
 
 
+@pytest.mark.classic_pages
 def test_table_header_sort_links_keep_their_plain_look(client: TestClient) -> None:
     # Column-header sort links are inside <main>; they carry a class so the
     # link rule leaves their look unchanged.

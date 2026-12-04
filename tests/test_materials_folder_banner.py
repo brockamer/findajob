@@ -79,6 +79,7 @@ def folder_client(tmp_path: Path, monkeypatch):
     return _make
 
 
+@pytest.mark.classic_pages
 def test_banner_renders_with_apply_date_when_post_applied(folder_client):
     client = folder_client(stage="applied", snapshot_dates=["2026-05-13"])
     resp = client.get("/materials/fp")
@@ -88,6 +89,7 @@ def test_banner_renders_with_apply_date_when_post_applied(folder_client):
     assert "2026-05-13" in resp.text
 
 
+@pytest.mark.classic_pages
 def test_banner_renders_without_date_when_no_snapshot(folder_client):
     """Backwards-compat: jobs applied before #210 shipped have no snapshot file."""
     client = folder_client(stage="applied", snapshot_dates=[])
@@ -97,6 +99,7 @@ def test_banner_renders_without_date_when_no_snapshot(folder_client):
     assert "No as-sent snapshot" in resp.text
 
 
+@pytest.mark.classic_pages
 def test_no_banner_when_pre_applied_stage(folder_client):
     client = folder_client(stage="materials_drafted", snapshot_dates=[])
     resp = client.get("/materials/fp")
@@ -104,6 +107,7 @@ def test_no_banner_when_pre_applied_stage(folder_client):
     assert "Already sent" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_banner_uses_latest_when_multiple_snapshots(folder_client):
     client = folder_client(stage="interview", snapshot_dates=["2026-04-15", "2026-05-13"])
     resp = client.get("/materials/fp")
@@ -111,6 +115,7 @@ def test_banner_uses_latest_when_multiple_snapshots(folder_client):
     assert "2026-04-15" not in resp.text  # only the latest shows
 
 
+@pytest.mark.classic_pages
 def test_edit_button_present_on_md_rows(folder_client):
     client = folder_client(stage="materials_drafted", snapshot_dates=[])
     resp = client.get("/materials/fp")
@@ -120,6 +125,7 @@ def test_edit_button_present_on_md_rows(folder_client):
     assert 'hx-post="/materials/fp/files/' in resp.text
 
 
+@pytest.mark.classic_pages
 def test_save_result_span_ids_are_unique_across_groups(folder_client):
     """Regression: smoke caught that ``loop.index`` inside Jinja always refers
     to the innermost loop, so first-file-in-group IDs collided ('save-result-0-1')
@@ -138,6 +144,7 @@ def test_save_result_span_ids_are_unique_across_groups(folder_client):
     assert set(target_ids) == set(span_ids)
 
 
+@pytest.mark.classic_pages
 def test_save_button_does_not_toggle_saving_on_click(folder_client):
     """Regression: a click-time @click="saving = true" makes Alpine flip
     :disabled before the form's default-submit fires, killing the HTMX request

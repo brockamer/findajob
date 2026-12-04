@@ -324,6 +324,7 @@ _NON_HTTP_TITLE_URLS: list[tuple[str, str]] = [
 ]
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("path", ["/board/dashboard", "/board/dashboard/rows"])
 def test_job_row_title_link_renders_href_only_for_http_urls(tmp_path: Path, path: str) -> None:
     db = tmp_path / "pipeline.db"

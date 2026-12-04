@@ -122,6 +122,7 @@ def _header_labels(html: str) -> list[str]:
     return [re.sub(r"<[^>]+>|[▲▼●]", "", c).strip() for c in cells]
 
 
+@pytest.mark.classic_pages
 def test_dashboard_header_starts_with_status_then_title_company_location(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -132,6 +133,7 @@ def test_dashboard_header_starts_with_status_then_title_company_location(
     assert labels[-1] == "Rule"
 
 
+@pytest.mark.classic_pages
 def test_dashboard_row_cells_follow_the_header(client_and_db: tuple[TestClient, Path]) -> None:
     client, _ = client_and_db
     html = client.get("/board/dashboard").text
@@ -140,6 +142,7 @@ def test_dashboard_row_cells_follow_the_header(client_and_db: tuple[TestClient, 
     assert row.index("CityGamma") < row.rindex("/exclude/modal")
 
 
+@pytest.mark.classic_pages
 def test_cols_order_drives_header_and_rows(client_and_db: tuple[TestClient, Path]) -> None:
     client, _ = client_and_db
     html = client.get("/board/dashboard?cols=location,company,title").text
@@ -148,6 +151,7 @@ def test_cols_order_drives_header_and_rows(client_and_db: tuple[TestClient, Path
     assert row.index("CityGamma") < row.index("CompanyBeta") < row.index("TitleAlpha")
 
 
+@pytest.mark.classic_pages
 def test_columns_dropdown_lists_columns_in_current_order_with_move_buttons(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -159,6 +163,7 @@ def test_columns_dropdown_lists_columns_in_current_order_with_move_buttons(
     assert 'data-col-move="down"' in html
 
 
+@pytest.mark.classic_pages
 def test_reordered_cols_persist_and_reload(client_and_db: tuple[TestClient, Path]) -> None:
     client, db = client_and_db
     defaults = [s.name for s in registry.DASHBOARD_COLUMNS if s.default_visible]
@@ -174,6 +179,7 @@ def test_reordered_cols_persist_and_reload(client_and_db: tuple[TestClient, Path
     assert _header_labels(r.text)[2:4] == ["Company", "Title"]
 
 
+@pytest.mark.classic_pages
 def test_action_row_rerender_uses_the_persisted_column_order(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -264,6 +270,7 @@ def test_save_marks_a_legacy_row(client_and_db: tuple[TestClient, Path]) -> None
     assert _stored(db, "dashboard") == ("cols=company%2Ctitle", 1)
 
 
+@pytest.mark.classic_pages
 def test_cold_load_of_a_legacy_view_shows_the_new_order(client_and_db: tuple[TestClient, Path]) -> None:
     client, db = client_and_db
     _legacy_row(db, "dashboard", "cols=relevance_score%2Ctitle%2Ccompany%2Clocation")

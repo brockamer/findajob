@@ -86,6 +86,7 @@ def _stored_path(client: TestClient) -> str:
         conn.close()
 
 
+@pytest.mark.classic_pages
 def test_materials_page_opens_for_stale_prefix_row(stale_client: TestClient) -> None:
     resp = stale_client.get("/materials/fp")
     assert resp.status_code == 200

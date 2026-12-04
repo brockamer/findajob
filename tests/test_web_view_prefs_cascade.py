@@ -64,6 +64,7 @@ def _write_view_prefs(db: Path, tab: str, qs: str) -> None:
 # ── Auto-save on URL settle ─────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_page_get_with_filter_persists_to_view_prefs(client_and_db: tuple[TestClient, Path]) -> None:
     client, db = client_and_db
     r = client.get("/board/dashboard?company=meta")
@@ -78,6 +79,7 @@ def test_rows_get_with_filter_persists_to_view_prefs(client_and_db: tuple[TestCl
     assert _read_view_prefs(db, "dashboard") == "company=meta"
 
 
+@pytest.mark.classic_pages
 def test_density_param_alone_does_not_persist(client_and_db: tuple[TestClient, Path]) -> None:
     """Density is deliberately excluded from #277 — it's URL-param only.
     A page visit carrying only ?density= must not clear existing prefs
@@ -92,6 +94,7 @@ def test_density_param_alone_does_not_persist(client_and_db: tuple[TestClient, P
     assert _read_view_prefs(db, "dashboard") == "company=meta"
 
 
+@pytest.mark.classic_pages
 def test_cols_param_persists_with_url_encoding(client_and_db: tuple[TestClient, Path]) -> None:
     client, db = client_and_db
     r = client.get("/board/dashboard?cols=title,company,relevance_score")
@@ -99,6 +102,7 @@ def test_cols_param_persists_with_url_encoding(client_and_db: tuple[TestClient, 
     assert _read_view_prefs(db, "dashboard") == "cols=title%2Ccompany%2Crelevance_score"
 
 
+@pytest.mark.classic_pages
 def test_each_tab_persists_independently(client_and_db: tuple[TestClient, Path]) -> None:
     """Two tabs persist independently — clearing one leaves the other intact.
 
@@ -119,6 +123,7 @@ def test_each_tab_persists_independently(client_and_db: tuple[TestClient, Path])
 # ── Cold-load redirect ──────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_cold_load_with_persisted_state_redirects(client_and_db: tuple[TestClient, Path]) -> None:
     client, db = client_and_db
     _write_view_prefs(db, "dashboard", "company=meta")
@@ -127,6 +132,7 @@ def test_cold_load_with_persisted_state_redirects(client_and_db: tuple[TestClien
     assert r.headers["location"] == "/board/dashboard?company=meta"
 
 
+@pytest.mark.classic_pages
 def test_cold_load_with_no_persisted_state_renders_defaults(client_and_db: tuple[TestClient, Path]) -> None:
     client, db = client_and_db
     r = client.get("/board/dashboard")
@@ -135,6 +141,7 @@ def test_cold_load_with_no_persisted_state_renders_defaults(client_and_db: tuple
     assert _read_view_prefs(db, "dashboard") is None
 
 
+@pytest.mark.classic_pages
 def test_cold_load_redirect_landing_renders_persisted_filters(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -151,6 +158,7 @@ def test_cold_load_redirect_landing_renders_persisted_filters(
 # ── URL wins over persisted ─────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_url_param_overrides_persisted_state(client_and_db: tuple[TestClient, Path]) -> None:
     """Bookmark / deep-link must surface its own state, not the persisted one."""
     client, db = client_and_db
@@ -162,6 +170,7 @@ def test_url_param_overrides_persisted_state(client_and_db: tuple[TestClient, Pa
     assert _read_view_prefs(db, "dashboard") == "company=anthropic"
 
 
+@pytest.mark.classic_pages
 def test_url_with_only_density_still_triggers_cold_load_redirect(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -239,6 +248,7 @@ def test_reset_filter_clears_only_filter_and_resets_persistence(
     assert _read_view_prefs(db, "dashboard") is None
 
 
+@pytest.mark.classic_pages
 def test_reset_filter_then_cold_load_renders_defaults_no_snap_back(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -326,6 +336,7 @@ def test_reset_filter_handles_hyphenated_url_tab(
 # ── Default-aware cols persistence (#844) ───────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_cols_matching_defaults_not_persisted(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -344,6 +355,7 @@ def test_cols_matching_defaults_not_persisted(
     assert _read_view_prefs(db, "dashboard") is None
 
 
+@pytest.mark.classic_pages
 def test_cols_subset_of_defaults_is_persisted(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -359,6 +371,7 @@ def test_cols_subset_of_defaults_is_persisted(
 # ── Cols pill rendering (#844) ──────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_cols_pill_does_not_render_when_cols_match_defaults(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -378,6 +391,7 @@ def test_cols_pill_does_not_render_when_cols_match_defaults(
     assert chip_marker not in r.text
 
 
+@pytest.mark.classic_pages
 def test_cols_pill_renders_when_cols_off_default(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -393,6 +407,7 @@ def test_cols_pill_renders_when_cols_off_default(
 # ── Chip ✕ buttons are POST forms (#844) ───────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_chip_close_buttons_are_post_forms_not_get_anchors(
     client_and_db: tuple[TestClient, Path],
 ) -> None:
@@ -414,6 +429,7 @@ def test_chip_close_buttons_are_post_forms_not_get_anchors(
 # ── Update-flash param survives the cold-load redirect (#1017) ──────────
 
 
+@pytest.mark.classic_pages
 def test_update_flash_renders_and_preserves_persisted_view(
     monkeypatch: pytest.MonkeyPatch, client_and_db: tuple[TestClient, Path]
 ) -> None:

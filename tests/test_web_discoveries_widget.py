@@ -119,12 +119,14 @@ def client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_empty_never_run(client: TestClient) -> None:
     r = client.get("/board/dashboard")
     assert r.status_code == 200
     assert "cron runs weekly Sundays" in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_empty_zero_hits(client: TestClient, tmp_path: Path) -> None:
     today = date.today().isoformat()
     _write_json(tmp_path, {"generated_at": today, "companies": []})
@@ -135,6 +137,7 @@ def test_dashboard_widget_empty_zero_hits(client: TestClient, tmp_path: Path) ->
     assert "/config/files/candidate_context/discovered_companies.md" in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_fresh(client: TestClient, tmp_path: Path) -> None:
     today = date.today().isoformat()
     _write_json(
@@ -151,6 +154,7 @@ def test_dashboard_widget_fresh(client: TestClient, tmp_path: Path) -> None:
     assert "weekly cron may have skipped" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_stale(client: TestClient, tmp_path: Path) -> None:
     """Past-threshold runs render the stale variant with the warning text."""
     from datetime import timedelta
@@ -166,6 +170,7 @@ def test_dashboard_widget_stale(client: TestClient, tmp_path: Path) -> None:
     assert stale_date in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_link_target(client: TestClient, tmp_path: Path) -> None:
     """All non-empty states render the canonical config-editor link."""
     _write_json(

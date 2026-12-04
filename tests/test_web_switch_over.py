@@ -87,6 +87,11 @@ KEPT = [
     "/board/dashboard/rows",
     "/board/applied/rows",
     "/board/archive/rows",
+    "/board/review/rows",
+    "/board/waitlist/rows",
+    "/board/fallback/rows",
+    "/board/rejected/rows",
+    "/board/not-selected/rows",
     f"/materials/{FP}/resume.md",
     f"/jobs/{FP}/jd",
     "/board/score-check/",
@@ -105,7 +110,7 @@ def test_kept_routes_are_not_redirected(client: TestClient, path: str) -> None:
 def test_a_file_whose_name_holds_an_encoded_slash_stays_on_the_file_route(client: TestClient) -> None:
     """``%2F`` in the fingerprint segment routes to the kept file route, not to a job-page redirect."""
     response = client.get("/materials/a%2Fb", follow_redirects=False)
-    assert response.status_code != 302
+    assert response.status_code == 404  # file route: fingerprint "a", file "b", no such job
     assert "location" not in response.headers
 
 
@@ -116,6 +121,14 @@ def test_posts_under_board_are_untouched(client: TestClient) -> None:
     assert response.status_code == 200
     assert "location" not in response.headers
     assert 'name="notes"' in response.text
+
+
+def test_post_on_a_moved_router_is_untouched(client: TestClient) -> None:
+    """``/board/{tab}/reset-view`` sits on a router that carries the redirect dependency."""
+    response = client.post("/board/dashboard/reset-view", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/board/dashboard"
+    assert not response.headers["location"].startswith("/jobs/")
 
 
 def test_anonymous_request_gets_401_before_any_redirect(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -141,14 +154,26 @@ def test_fresh_stack_goes_to_onboarding_not_to_a_new_page(tmp_path: Path, monkey
         assert response.headers["location"] == "/onboarding/", old
 
 
-@pytest.mark.parametrize("old", ["/", "/board/dashboard", "/materials/"])
+# The title only the old page carries, and the page its redirect lands on.
+CLASSIC_TITLES = {
+    "/": "findajob — pipeline",
+    "/board/dashboard": "Dashboard — findajob",
+    "/materials/": "findajob — materials",
+    f"/materials/{FP}": "Lakeside Supply — Operations Coordinator",
+}
+
+
+@pytest.mark.parametrize("old", list(CLASSIC_TITLES))
 def test_classic_pages_switch_renders_the_old_page(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, old: str
 ) -> None:
+    redirected = client.get(old)  # production default: followed to the new page
+    assert f"<title>{CLASSIC_TITLES[old]}</title>" not in redirected.text
     monkeypatch.setenv("FINDAJOB_CLASSIC_PAGES", "1")
     response = client.get(old, follow_redirects=False)
     assert response.status_code == 200
     assert "location" not in response.headers
+    assert f"<title>{CLASSIC_TITLES[old]}</title>" in response.text
 
 
 @pytest.mark.parametrize("value", ["", "0", "true", "yes"])

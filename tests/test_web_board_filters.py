@@ -84,6 +84,7 @@ def _audit_log(db_path: Path, *, job_id: str, new_value: str, changed_at: str) -
 # ─── Dashboard ────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_dashboard_default_landing_shows_score_7_plus_only(
     app_with_db: tuple[TestClient, Path],
 ) -> None:
@@ -115,6 +116,7 @@ def test_archive_score_min_5_surfaces_buried_gems(
     assert "fp-b3" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_score_min_5_surfaces_buried_gems_on_dashboard(
     app_with_db: tuple[TestClient, Path],
 ) -> None:
@@ -143,6 +145,7 @@ def test_dashboard_score_min_5_surfaces_buried_gems_on_dashboard(
     assert "fp-bg4" not in r2.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_score_min_0_disables_default_floor(
     app_with_db: tuple[TestClient, Path],
 ) -> None:
@@ -184,6 +187,7 @@ def test_dashboard_sort_changes_preserve_filter(
     assert "fp-d2" in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_cols_replaces_default_set(
     app_with_db: tuple[TestClient, Path],
 ) -> None:
@@ -322,6 +326,7 @@ def test_rejected_new_label_pick_also_matches_the_stored_old_label(
     assert "fp-lf2" not in r.text
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("path", ["/board/rejected/", "/board/not-selected/"])
 def test_old_default_label_is_never_offered_as_an_option(
     app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
@@ -336,6 +341,7 @@ def test_old_default_label_is_never_offered_as_an_option(
     assert "Low Fit Score" not in options
 
 
+@pytest.mark.classic_pages
 def test_mapped_old_label_pick_shows_the_new_label_in_the_active_filter_summary(
     app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -347,6 +353,7 @@ def test_mapped_old_label_pick_shows_the_new_label_in_the_active_filter_summary(
     assert "<span>Not a good fit</span>" in r.text
 
 
+@pytest.mark.classic_pages
 def test_old_label_listed_in_the_file_is_its_own_independent_reason(
     app_with_db: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -413,6 +420,7 @@ def test_invalid_param_silently_dropped(
     assert r.status_code == 200
 
 
+@pytest.mark.classic_pages
 def test_filter_input_attrs_render_for_htmx_include(
     app_with_db: tuple[TestClient, Path],
 ) -> None:
