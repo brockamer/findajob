@@ -24,8 +24,8 @@ from findajob import filter_proposals
 from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, today_local
-from findajob.web import learned
-from findajob.web.return_to import learned_url, rules_url, wants_learned, wants_rules
+from findajob.web import learned, rule_button_words
+from findajob.web.return_to import RULES_PATH, learned_url, next_url, rules_url, wants_learned, wants_next, wants_rules
 from findajob.web.routes import learned as learned_route
 from findajob.web.routes.materials import get_db
 
@@ -54,8 +54,8 @@ NO_RULES_IN_USE = "No rules hide jobs yet."
 PASSED_NOTE = "Grouped by reason. Nothing here hides a job on its own."
 ADVANCED = "Advanced"
 PATTERN_LABEL = "The rule's pattern. Edit with care."
-HIDE_THEM = "Hide them"
-SKIP = "Skip"
+HIDE_THEM = rule_button_words.HIDE_THEM
+SKIP = rule_button_words.SKIP
 CONFIRM_ALSO_HIDE = "This would also hide {d} good or strong matches"
 CONFIRM_ALSO_HIDE_ONE = "This would also hide 1 good or strong match"
 CONFIRM_NOT_ACTED = "You haven't acted on them yet:"
@@ -93,10 +93,17 @@ def _words() -> object:
     return sys.modules[__name__]
 
 
-def _hx_or_redirect(request: Request, status: int = 200) -> HTMLResponse | RedirectResponse:
+def _in_place(request: Request, next_name: str) -> bool:
+    """True for ``next=next`` on a request that is not HTMX: the answer goes back to Next steps."""
+    return wants_next(next_name) and not request.headers.get("HX-Request")
+
+
+def _hx_or_redirect(request: Request, next_name: str = "", status: int = 200) -> HTMLResponse | RedirectResponse:
     if request.headers.get("HX-Request"):
         return HTMLResponse("", status_code=status)
-    return RedirectResponse(url="/board/filter-proposals/", status_code=303)
+    if wants_next(next_name):
+        return RedirectResponse(url=next_url(), status_code=303)
+    return RedirectResponse(url=RULES_PATH, status_code=303)
 
 
 def _item(r: sqlite3.Row) -> dict:
@@ -193,11 +200,22 @@ def apply(
     request: Request,
     pattern: str = Form(""),
     confirm: str = Form(""),
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
+    """Apply a rule through the one gate. The danger confirm stays on the rules page.
+
+    ``next=next`` (the Hide them button of a Next steps card, #1406) changes the answer of a non-HTMX
+    request only: 303 to ``/next/`` once the rule is applied (or was already decided). A rule that needs the
+    danger confirm, or a pattern that cannot be read, goes 303 to the rules page and applies nothing: the
+    confirm is never bypassed. ``next`` is a name, never a URL; every other request is answered as before.
+    """
+    in_place = _in_place(request, next)
     try:
-        result = filter_proposals.apply_proposal(db, proposal_id, pattern, force=(confirm == "1"))
+        result = filter_proposals.apply_proposal(db, proposal_id, pattern, force=(confirm == "1" and not in_place))
     except ConfigError:
+        if in_place:
+            return RedirectResponse(url=RULES_PATH, status_code=303)
         # One fixed sentence: the exception text quotes the pattern, so it is never echoed. The card
         # comes back with it (Advanced is there to open); a proposal that is gone gets the sentence alone.
         row = db.execute("SELECT * FROM filter_proposals WHERE id=? AND status='pending'", (proposal_id,)).fetchone()
@@ -213,6 +231,8 @@ def apply(
             },
         )
     if result.get("result") == "needs_confirm":
+        if in_place:
+            return RedirectResponse(url=RULES_PATH, status_code=303)
         return request.app.state.templates.TemplateResponse(
             request=request,
             name="learned/_rule_confirm.html",
@@ -225,17 +245,19 @@ def apply(
                 "also_hide": _also_hide(result["danger_count"]),
             },
         )
-    return _hx_or_redirect(request)
+    return _hx_or_redirect(request, next)
 
 
 @router.post("/board/filter-proposals/{proposal_id}/skip", response_model=None)
 def skip(
     proposal_id: int,
     request: Request,
+    next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
+    """Skip a rule. ``next=next`` (a Next steps card, #1406) answers a non-HTMX request 303 to ``/next/``."""
     filter_proposals.skip_proposal(db, proposal_id)
-    return _hx_or_redirect(request)
+    return _hx_or_redirect(request, next)
 
 
 @router.post("/board/filter-proposals/{proposal_id}/revert", response_model=None)

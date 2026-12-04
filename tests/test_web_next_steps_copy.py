@@ -31,7 +31,6 @@ from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by na
     _clock,
     _config,
     _credit,
-    _proposal,
     _sql,
     _task,
     base,
@@ -282,13 +281,26 @@ def _email_long(base: Path, _mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> N
     _mail(base, 1, subject="Your application " + "and our long reply " * 6 + "ENDMARK")
 
 
-def _rules(n: int) -> Setup:
+def _rules(*specs: tuple[str, int]) -> Setup:
+    """One pending rule per ``(pattern, preview danger count)``."""
+
     def setup(base: Path, _mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> None:
         _quiet(base)
-        for i in range(n):
-            _proposal(base, i)
+        for i, (pattern, danger) in enumerate(specs):
+            _sql(
+                base,
+                "INSERT INTO filter_proposals (pattern, pattern_norm, status, preview_danger_count) "
+                "VALUES (?, ?, 'pending', ?)",
+                pattern,
+                f"norm{i}",
+                danger,
+            )
 
     return setup
+
+
+_OFFICE = (r"\boffice\s+manager\b", 0)
+_OPS = (r"\boperations\s+coordinator\b", 0)
 
 
 def _update(base: Path, mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> None:
@@ -499,7 +511,8 @@ VARIANTS: tuple[Variant, ...] = (
         (
             "Help findajob learn: is this a rejection?",
             "“Update on your application” from Lakeside Supply looks like a no for Operations Coordinator.",
-            "Answer",
+            "Yes, it's a rejection",
+            "Different job…",
         ),
         ("Riverbend Goods", "emails look like rejections", "Answer them"),
         (SENDER, "We went another way."),
@@ -511,7 +524,7 @@ VARIANTS: tuple[Variant, ...] = (
         (
             "Help findajob learn: is this a rejection?",
             "“Update on your application” from Riverbend Goods looks like a no.",
-            "Answer",
+            "Different job…",
         ),
         ("looks like a no for", "Answer them"),
         (SENDER, "We went another way."),
@@ -523,7 +536,7 @@ VARIANTS: tuple[Variant, ...] = (
         (
             "Help findajob learn: is this a rejection?",
             "“Update on your application” looks like a no.",
-            "Answer",
+            "Different job…",
         ),
         ("from Riverbend Goods", "looks like a no for", "Answer them"),
         (SENDER, "We went another way."),
@@ -539,19 +552,52 @@ VARIANTS: tuple[Variant, ...] = (
     # suggested rules
     Variant(
         "one-rule",
-        _rules(1),
+        _rules(_OFFICE),
         _kinds("rule", "empty"),
-        ("findajob suggests a rule", _RULE_LINE, "Have a look", "Also"),
-        ("findajob suggests 1 rules", "suggests 2 rules"),
-        ("warehouse", "associate"),
+        (
+            "findajob suggests a rule",
+            "Hides titles with \u201coffice manager\u201d. " + _RULE_LINE,
+            "Hide them",
+            "Skip",
+            "Also",
+        ),
+        ("Have a look", "suggests 1 rules", "suggests 2 rules"),
+        (r"\b", r"\s+"),
     ),
     Variant(
-        "two-rules",
-        _rules(2),
+        "two-rules-are-two-cards",
+        _rules(_OFFICE, _OPS),
         _kinds("rule", "empty"),
-        ("findajob suggests 2 rules", _RULE_LINE, "Have a look", "Also"),
-        ("findajob suggests a rule",),
-        ("warehouse", "associate"),
+        (
+            "Hides titles with \u201coffice manager\u201d. " + _RULE_LINE,
+            "Hides titles with \u201coperations coordinator\u201d. " + _RULE_LINE,
+            "Hide them",
+            "Skip",
+            "Also",
+        ),
+        ("Have a look", "findajob suggests 2 rules"),
+        (r"\b", r"\s+"),
+    ),
+    Variant(
+        "a-rule-that-would-hide-a-good-match-is-looked-at-first",
+        _rules((r"\boffice\s+manager\b", 2)),
+        _kinds("rule", "empty"),
+        (
+            "findajob suggests a rule",
+            "Hides titles with \u201coffice manager\u201d. " + _RULE_LINE,
+            "Have a look",
+            "Also",
+        ),
+        ("Hide them", "Skip"),
+        (r"\b", r"\s+"),
+    ),
+    Variant(
+        "four-rules-are-one-summary",
+        _rules(_OFFICE, _OPS, (r"\bfront\s+desk\b", 0), (r"\bmail\s+clerk\b", 0)),
+        _kinds("rule", "empty"),
+        ("findajob suggests 4 rules", _RULE_LINE, "Have a look", "Also"),
+        ("Hide them", "Skip", "findajob suggests a rule", "Hides titles", "office manager"),
+        (r"\b", r"\s+"),
     ),
     # the update card
     Variant(

@@ -7,7 +7,9 @@ number is its chip's (no reply counts the aged part of the Applied chip). A rule
 returns frozen :class:`Step` values: the words the page shows and the buttons. No route module is
 imported here and no request is read. The one route-module import is indirect: :mod:`findajob.web.spending`
 takes ``format_cost`` from ``routes.settings_models``, which loads FastAPI with it. Every button is a
-link (D4): the page that already does the job answers it.
+link (D4) except the buttons that act in place (#1406c): a plain form post to a route that already does the job,
+with a hidden ``next=next``, so a non-HTMX answer comes back to this page. Those are Pass, They passed, the three
+answers to a rejection email and Update now.
 
 This part holds the job steps:
 
@@ -43,7 +45,19 @@ from findajob import cost_rollups
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
-from findajob.web import all_jobs, decide, job_documents, job_story, new_matches, spending, update_check
+from findajob.web import (
+    all_jobs,
+    decide,
+    job_actions,
+    job_documents,
+    job_story,
+    learned,
+    new_matches,
+    rejection_words,
+    rule_button_words,
+    spending,
+    update_check,
+)
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.return_to import DECIDE_PATH, job_page_url
 
@@ -88,10 +102,13 @@ REVIEW_AND_SEND = "Review and send"
 
 RESEARCH_DONE_TITLE = "Research done: {company}"
 RESEARCH_DONE_REST = "Read the briefing, then decide whether to write the application."
+PASS = decide.PASS
+WHY_PASS = decide.WHY_PASS
 READ_BRIEFING = "Read briefing"
 
 NO_REPLY_TITLE = "No reply from {company} in {days} days"
 NO_REPLY_REST = "Follow up, or record that they passed."
+THEY_PASSED = "They passed"
 
 RESEARCHING_TITLE = "Researching {company}"
 WRITING_DRAFTS_TITLE = "Writing drafts for {company}"
@@ -112,7 +129,16 @@ REJECTION_LINE = "\u201c{subject}\u201d from {company} looks like a no for {titl
 REJECTION_LINE_COMPANY = "\u201c{subject}\u201d from {company} looks like a no."
 REJECTION_LINE_SUBJECT = "\u201c{subject}\u201d looks like a no."
 SUMMARY_REJECTION = "Help findajob learn: {n} emails look like rejections"
-ANSWER = "Answer"
+# The three answers to a rejection email and the sheet of "Different job…" are read from
+# ``rejection_words``, which the review page reads too, so there is one copy.
+YES_REJECTION = rejection_words.YES
+NOT_REJECTION = rejection_words.NO
+DIFFERENT_JOB = rejection_words.DIFFERENT_JOB
+DIFFERENT_TITLE = rejection_words.DIFFERENT_TITLE
+JOB_LABEL = rejection_words.JOB_LABEL
+CHOOSE = rejection_words.CHOOSE
+RECORD = rejection_words.RECORD
+NO_JOBS = rejection_words.NO_JOBS
 ANSWER_THEM = "Answer them"
 SUBJECT_MAX = 80
 
@@ -120,6 +146,21 @@ RULE_TITLE_ONE = "findajob suggests a rule"
 RULE_TITLE = "findajob suggests {n} rules"
 RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
 HAVE_A_LOOK = "Have a look"
+HIDE_THEM = rule_button_words.HIDE_THEM
+SKIP = rule_button_words.SKIP
+
+# The notices after an action on this page (#1406c, plan rows 26, 27 and 30). A finished step shows
+# as its card leaving, so the only ``done`` code is the update request.
+UPDATE_STARTED = "Update requested. findajob restarts in a minute or two."
+UPDATE_FAILED = "The update didn't start. Use How to update instead."
+EMAIL_MOVED = rejection_words.EMAIL_MOVED
+
+# The error codes this page owns. Every other code is read from ``job_actions.NOTICES`` (``pick_job``).
+NOTICES: dict[str, str] = {
+    "email_moved": EMAIL_MOVED,
+    "update_failed": UPDATE_FAILED,
+}
+DONE_NOTICES: dict[str, str] = {"update_started": UPDATE_STARTED}
 
 # The money cards (plan row 64, D8). No figure and no "$": the amounts are on Spending.
 BUDGET_USED_UP_TITLE = "Your monthly budget is used up"
@@ -134,6 +175,7 @@ UPDATE_TITLE = "A new version is ready"
 UPDATE_LINE = "See what's new, then update when it suits you."
 WHATS_NEW = "What's new"
 HOW_TO_UPDATE = "How to update"
+UPDATE_NOW = "Update now"
 
 SOURCES_TITLE = "Choose where findajob looks for jobs"
 SOURCES_LINE = "It is using its starting list of job sites."
@@ -150,6 +192,7 @@ TWO_MORE_SETUP = " Two more setup items are waiting."
 REJECTIONS_URL = "/board/rejections-review/"
 RULES_URL = "/board/filter-proposals/"
 HOW_TO_UPDATE_URL = "/docs/operations/install-docker#updating"
+UPDATE_NOW_URL = "/update/now"
 SOURCES_URL = "/settings/active-sources/"
 BUDGET_URL = "/settings/spend-ceiling/"
 SPENDING_URL = "/spending/"
@@ -193,13 +236,46 @@ _LOOK: dict[str, tuple[str, str]] = {
 
 
 @dataclass(frozen=True)
+class Pick:
+    """A sheet's choice of one job: a labelled ``<select>`` of ``(job id, label)`` and a submit button.
+
+    With no ``options`` the sheet shows ``empty`` instead of the form.
+    """
+
+    label: str
+    placeholder: str
+    submit: str
+    empty: str
+    options: tuple[tuple[str, str], ...] = ()
+    field: str = "job_id"
+
+
+@dataclass(frozen=True)
+class Sheet:
+    """The dialog a button opens: ``chips`` (each a form button) or one :class:`Pick`, under ``title``."""
+
+    title: str
+    chips: tuple[Action, ...] = ()
+    pick: Pick | None = None
+
+
+@dataclass(frozen=True)
 class Action:
-    """One button: a link. ``kind`` is the button macro's style (``primary``, ``ghost`` or ``""``)."""
+    """One button. ``kind`` is the button macro's style (``primary``, ``ghost``, ``chip`` or ``""``).
+
+    ``method`` ``"get"`` is a link to ``href``. ``"post"`` is a form post to ``href`` carrying the hidden
+    ``fields`` (``(name, value)`` pairs; an in-place button carries ``next=next``). With a ``sheet`` the
+    button opens that dialog instead: a ``"post"`` button's ``href`` and ``fields`` are then the dialog's
+    own form (the :class:`Pick`), and a sheet of chips needs neither.
+    """
 
     label: str
     href: str
     kind: str = ""
     external: bool = False  # opens in a new tab, with ``rel="noopener"``
+    method: str = "get"
+    fields: tuple[tuple[str, str], ...] = ()
+    sheet: Sheet | None = None
 
 
 @dataclass(frozen=True)
@@ -289,6 +365,23 @@ def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: s
     ]
 
 
+# ── The notice after an action (#1406c) ────────────────────────────────────────
+
+
+def page_notice(done: str | None, error: str | None) -> str:
+    """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
+
+    An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows only
+    ``update_started``. A code in the wrong parameter and any unknown value show nothing and are never
+    echoed. An error wins over ``done``.
+    """
+    if error:
+        sentence = NOTICES.get(error) or job_actions.notice(error)
+        if sentence:
+            return sentence
+    return DONE_NOTICES.get(done or "", "")
+
+
 # ── Building blocks ───────────────────────────────────────────────────────────
 
 
@@ -311,6 +404,30 @@ def _line(job: _Job, rest: str = "") -> str:
 
 def _open_job(job: _Job, label: str = OPEN, kind: str = "primary") -> Action:
     return Action(label, job_page_url(job.fingerprint), kind)
+
+
+IN_PLACE: tuple[tuple[str, str], ...] = (("next", "next"),)  # the hidden field of an in-place button
+
+
+def _pass_action(job: _Job, reasons: Sequence[str]) -> Action | None:
+    """Pass: opens a sheet of the user's reason chips, each a form post to ``/jobs/{fp}/pass``.
+
+    The labels are decide's (``PASS``, ``WHY_PASS``) and the reasons are the user's own, in the order the
+    decide card shows them. With no reasons there is nothing to choose, so there is no button.
+    """
+    chips = job_actions.pass_reason_chips(reasons)
+    if not chips:
+        return None
+    url = f"{job_page_url(job.fingerprint)}pass"
+    return Action(
+        PASS,
+        "",
+        "",
+        sheet=Sheet(
+            WHY_PASS,
+            chips=tuple(Action(r, url, "chip", method="post", fields=(*IN_PLACE, ("reason", r))) for r in chips),
+        ),
+    )
 
 
 def _kind_cards(
@@ -359,13 +476,16 @@ def decide_step(db: sqlite3.Connection, kept: frozenset[str] | None = None) -> S
 # ── Ready, split (D7) ─────────────────────────────────────────────────────────
 
 
-def ready_steps(db: sqlite3.Connection, kept: frozenset[str]) -> ReadySteps:
+def ready_steps(db: sqlite3.Connection, kept: frozenset[str], reasons: Sequence[str] = ()) -> ReadySteps:
     """The Ready chip's jobs as research done and drafts ready, oldest waiting first.
 
     A job in the chip whose prep is still running (a ``--phase=all`` run in its Phase B) is in
     neither: it is a "Writing drafts for" card in ``writing``, which :func:`researching_steps` shows.
     So research done, drafts and ``writing`` add up to the chip's count, except that a job with nothing
     to show has no card while a kind is at most ``PER_KIND_MAX``. The Ready query runs once.
+
+    ``reasons`` are the user's pass reasons: a research done card gets a Pass button that opens them as
+    chips (none given, no button).
     """
     ready = _jobs(db, all_jobs.view_where("ready", kept), _WAITING_LONGEST)
     idle = [j for j in ready if not j.running]
@@ -380,6 +500,7 @@ def ready_steps(db: sqlite3.Connection, kept: frozenset[str]) -> ReadySteps:
                 RESEARCH_DONE_TITLE.format(company=_who(j)),
                 _line(j, RESEARCH_DONE_REST),
                 _open_job(j, READ_BRIEFING),
+                *((pass_action,) if (pass_action := _pass_action(j, reasons)) else ()),
             ),
             lambda n: _summary(RESEARCH_DONE, SUMMARY_RESEARCH_DONE.format(n=n), "ready"),
         ),
@@ -499,6 +620,7 @@ def no_reply_steps(
             NO_REPLY_TITLE.format(company=_who(job), days=days),
             _line(job, NO_REPLY_REST),
             _open_job(job),
+            Action(THEY_PASSED, f"{job_page_url(job.fingerprint)}they-passed", "ghost", method="post", fields=IN_PLACE),
         )
         for days, job in aged
         if not job.blank
@@ -510,7 +632,7 @@ def no_reply_steps(
 _PENDING_EMAILS_SQL = "SELECT COUNT(*) FROM rejection_suggestions WHERE user_action = 'pending'"
 # The columns the review page reads, without the sender: its address is never shown.
 _EMAILS_SQL = (
-    "SELECT s.id, s.subject, s.extracted_company, j.company, j.title, j.synthetic "
+    "SELECT s.id, s.subject, s.extracted_company, j.company, j.title, j.synthetic, j.id "
     "FROM rejection_suggestions s LEFT JOIN jobs j ON j.id = s.matched_job_id "
     "WHERE s.user_action = 'pending' ORDER BY s.detected_at DESC, s.id DESC LIMIT ?"
 )
@@ -522,12 +644,23 @@ def _subject(raw: object) -> str:
     return text if len(text) <= SUBJECT_MAX else text[:SUBJECT_MAX] + "\u2026"
 
 
-def rejection_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
+def _pick_sheet(targets: Sequence[Mapping[str, str]]) -> Sheet:
+    options = tuple((t["id"], t["label"]) for t in targets)
+    return Sheet(DIFFERENT_TITLE, pick=Pick(JOB_LABEL, CHOOSE, RECORD, NO_JOBS, options))
+
+
+def rejection_steps(
+    db: sqlite3.Connection, targets: Callable[[], Sequence[Mapping[str, str]]] | None = None
+) -> tuple[Step, ...]:
     """A card per email that looks like a rejection and waits for an answer, newest first.
 
     The line names the subject, and the company and title when the email is matched to a job (or
-    names a company). More than ``PER_KIND_MAX`` become one summary card. The sender's address is
-    never read, so it cannot be shown. The button opens the review page, which does the answering.
+    names a company). More than ``PER_KIND_MAX`` become one summary card, which opens the review page.
+    The sender's address is never read, so it cannot be shown. A card answers in place: "Yes, it's a
+    rejection" (only for an email matched to a job) and "No" are form posts to the review routes, and
+    "Different job…" opens a sheet to choose the job. ``targets`` (called once, only when a card shows)
+    gives the jobs the sheet may offer as ``{"id", "label"}``; with none the sheet says there is nothing
+    to choose.
     """
     pending = int(db.execute(_PENDING_EMAILS_SQL).fetchone()[0])
     if pending == 0:
@@ -543,6 +676,7 @@ def rejection_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
             ),
         )
     cards = []
+    sheet = _pick_sheet(targets() if targets is not None else ())
     for row in db.execute(_EMAILS_SQL, (PER_KIND_MAX,)).fetchall():
         subject = _subject(row[1])
         company = str(row[3] or row[2] or "").strip()
@@ -553,20 +687,69 @@ def rejection_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
             line = REJECTION_LINE_COMPANY.format(subject=subject, company=company)
         else:
             line = REJECTION_LINE_SUBJECT.format(subject=subject)
-        cards.append(_step(REJECTION, str(row[0]), REJECTION_TITLE, line, Action(ANSWER, REJECTIONS_URL, "primary")))
+        review = f"{REJECTIONS_URL}{row[0]}/"
+        matched = row[6] is not None  # the job row exists (a gone job reads as unmatched, as on the review page)
+        buttons = (
+            *(
+                (Action(YES_REJECTION, f"{review}confirm", "primary", method="post", fields=IN_PLACE),)
+                if matched
+                else ()
+            ),
+            Action(NOT_REJECTION, f"{review}dismiss", "", method="post", fields=IN_PLACE),
+            Action(DIFFERENT_JOB, f"{review}reattribute", "ghost", method="post", fields=IN_PLACE, sheet=sheet),
+        )
+        cards.append(_step(REJECTION, str(row[0]), REJECTION_TITLE, line, *buttons))
     return tuple(cards)
 
 
 # ── Suggested rules ───────────────────────────────────────────────────────────
 
 
-def rule_step(db: sqlite3.Connection) -> Step | None:
-    """One card for the rules findajob suggests, or ``None``. The rule's pattern is never shown."""
+def _rule_card(row: Sequence[object]) -> Step:
+    """One suggested rule as a card: its words, and "Hide them" and "Skip" when hiding is safe.
+
+    ``row`` is ``(id, pattern, support_sample, preview_danger_count)``. The line is the rule in plain
+    words (``learned.rule_words``) and the shipped sentence; the pattern itself is never shown, and the
+    "Hide them" form carries only ``next=next``, so the rules route applies the stored pattern. A rule that
+    would hide a job the user has not acted on and may want (a danger count above zero, or one that
+    cannot be read) keeps one "Have a look" button to the rules page, where the confirm lives.
+    """
+    pid = int(row[0])  # type: ignore[call-overload]
+    try:
+        loaded = json.loads(str(row[2] or "[]"))
+    except (TypeError, ValueError):
+        loaded = []
+    sample = loaded if isinstance(loaded, list) else []
+    line = f"{learned.rule_words(str(row[1] or ''), sample)}. {RULE_LINE}"
+    buttons: tuple[Action, ...]
+    if row[3] == 0:
+        buttons = (
+            Action(HIDE_THEM, f"{RULES_URL}{pid}/apply", "primary", method="post", fields=IN_PLACE),
+            Action(SKIP, f"{RULES_URL}{pid}/skip", "", method="post", fields=IN_PLACE),
+        )
+    else:
+        buttons = (Action(HAVE_A_LOOK, RULES_URL, "primary"),)
+    return _step(RULE, str(pid), RULE_TITLE_ONE, line, *buttons)
+
+
+def rule_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
+    """A card per pending rule, newest first (the rules page's order), or one summary card.
+
+    Up to ``PER_KIND_MAX`` rules each get a card in plain words that can be answered in place. More than
+    that become one summary card ("findajob suggests N rules") that opens the rules page. The summary's
+    key is ``rules``, a rule card's is the rule's id, so the digest changes when a rule is decided.
+    """
     n = int(db.execute("SELECT COUNT(*) FROM filter_proposals WHERE status = 'pending'").fetchone()[0])
     if n == 0:
-        return None
-    title = RULE_TITLE_ONE if n == 1 else RULE_TITLE.format(n=n)
-    return _step(RULE, "rules", title, RULE_LINE, Action(HAVE_A_LOOK, RULES_URL))
+        return ()
+    if n > PER_KIND_MAX:
+        return (_step(RULE, "rules", RULE_TITLE.format(n=n), RULE_LINE, Action(HAVE_A_LOOK, RULES_URL)),)
+    rows = db.execute(
+        "SELECT id, pattern, support_sample, preview_danger_count FROM filter_proposals "
+        "WHERE status = 'pending' ORDER BY created_at DESC, id DESC LIMIT ?",
+        (PER_KIND_MAX,),
+    ).fetchall()
+    return tuple(_rule_card(r) for r in rows)
 
 
 # ── The money cards (D8) ──────────────────────────────────────────────────────
@@ -599,8 +782,12 @@ def setup_steps(
     timezone: str | None,
     budget: bool,
     sources: tuple[bool, int],
+    can_update: bool = False,
 ) -> tuple[Step, ...]:
     """The update card, then one setup card. The inputs are the plain results of the reminders.
+
+    The update card has "Update now", a form post to ``/update/now``, only when ``can_update`` is true
+    (the operator set up the Watchtower trigger).
 
     "A new version is ready" is its own card. Of the setup items (sources, budget, time zone, in that
     order) only the first pending one is a card; when others wait, its line says how many, as plain
@@ -615,7 +802,14 @@ def setup_steps(
                 UPDATE_TITLE,
                 UPDATE_LINE,
                 Action(WHATS_NEW, update.changelog_url, "ghost", external=True),
-                Action(HOW_TO_UPDATE, HOW_TO_UPDATE_URL, "primary"),
+                *(
+                    (
+                        Action(HOW_TO_UPDATE, HOW_TO_UPDATE_URL),
+                        Action(UPDATE_NOW, UPDATE_NOW_URL, "primary", method="post", fields=IN_PLACE),
+                    )
+                    if can_update
+                    else (Action(HOW_TO_UPDATE, HOW_TO_UPDATE_URL, "primary"),)
+                ),
             )
         )
     pending: list[Step] = []
@@ -757,6 +951,9 @@ def build(
     searching: Callable[[], bool],
     ceiling: float | None = None,
     credit: CreditLookup | None = None,
+    reasons: Sequence[str] = (),
+    email_targets: Callable[[], Sequence[Mapping[str, str]]] | None = None,
+    can_update: bool = False,
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
@@ -769,9 +966,13 @@ def build(
     ``openrouter_credits.credit_lookup()``, both read by the route before its snapshot (the credit lookup
     is a cached HTTP call). With no ceiling the month's spend is not read, and with no credit there is no
     credit card.
+    The buttons that act in place need three more inputs, all optional: ``reasons`` (the user's pass
+    reasons, for the Pass sheet of a research done card), ``email_targets`` (a callable that gives the jobs
+    a rejection email may be recorded against, read only when an email card shows) and ``can_update``
+    (the Watchtower trigger is set up, so the update card has "Update now").
     The main cards come in the order of D2, and ``count`` is how many there are.
     """
-    ready = ready_steps(db, kept)
+    ready = ready_steps(db, kept, reasons)
     decide_card = decide_step(db, kept)
     main = (
         *((decide_card,) if decide_card else ()),
@@ -779,18 +980,18 @@ def build(
         *ready.drafts,
         *ready.research_done,
         *no_reply_steps(db, kept, today, tz),
-        *rejection_steps(db),
+        *rejection_steps(db, email_targets),
     )
     researching = researching_steps(db, kept, writing=ready.writing)
-    rule = rule_step(db)
+    rules = rule_steps(db)
     zone = tz or local_tz()
     spent = (
         cost_rollups.spend_this_month(db, zone, now=now.replace(tzinfo=ZoneInfo(zone))) if ceiling is not None else 0.0
     )
     also = (
-        *((rule,) if rule else ()),
+        *rules,
         *money_steps(spending.budget_state(spent, ceiling), credit),
-        *setup_steps(update=update, timezone=timezone, budget=budget, sources=sources),
+        *setup_steps(update=update, timezone=timezone, budget=budget, sources=sources, can_update=can_update),
     )
     n = len(main)
     word = greeting(now)

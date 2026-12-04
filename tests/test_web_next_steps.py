@@ -33,7 +33,8 @@ from tests.job_page_seed import add_stage, client_for, make_base, make_folder, s
 from tests.plain_copy import assert_plain, visible_text
 
 HX = {"HX-Request": "true"}
-TRIGGER = "every 10s [document.visibilityState === 'visible']"
+BEFORE_SWAP_KEY = "hx-on::before-swap"
+TRIGGER = "every 10s [document.visibilityState === 'visible' && !document.querySelector('#next-body dialog[open]')]"
 CHANGELOG = "https://example.org/changelog"
 PREP_PACK = "Pat Doe Lakeside Supply Interview Prep - 20260310.md"
 WHEN = "tonight at 2:00 AM"
@@ -303,11 +304,12 @@ def test_every_step_kind_reaches_the_user_and_a_rejected_job_does_not(base: Path
         "Help findajob learn: is this a rejection?",
         "Researching Westfield Mills",
         "findajob suggests a rule",
+        "Hides titles with \u201cwarehouse associate1\u201d. Based on jobs you passed on.",
     ):
         assert expected in text, expected
     assert "Quarry Street Works" not in text
     assert "Harbor Freight Co-op" not in text  # the decide card names no job
-    assert "warehouse" not in text  # the rule's pattern is never shown
+    assert "\\b" not in text  # the rule is in words, never as its pattern
 
 
 def test_the_cards_link_to_the_pages_that_act(base: Path, client: TestClient) -> None:
@@ -321,14 +323,24 @@ def test_the_cards_link_to_the_pages_that_act(base: Path, client: TestClient) ->
         "/jobs/rd/",
         "/jobs/ap/",
         "/jobs/pi/",
-        "/board/rejections-review/",
-        "/board/filter-proposals/",
     ):
         assert expected in hrefs, expected
     assert "/jobs/rj/" not in hrefs
-    # Every card is the step macro's, and every button is a link: no form but Search now (none here).
+    # Every card is the step macro's. The buttons that act in place are forms (#1406c): Pass, They passed
+    # and the email's three answers; the other buttons are links, and Search now is not shown here.
     assert html.count('class="card step"') == 8
-    assert "<form" not in html.split("<main", 1)[1].split("</main>", 1)[0]
+    main = html.split("<main", 1)[1].split("</main>", 1)[0]
+    actions = [a.get("action") or "" for t, a in _tags(main) if t == "form" and a.get("method") == "post"]
+    assert "/jobs/ap/they-passed" in actions
+    assert "/jobs/rd/pass" in actions
+    # The email is not matched to a job, so it has No and the job sheet but no "Yes".
+    assert "/board/rejections-review/1/dismiss" in actions
+    assert "/board/rejections-review/1/confirm" not in actions
+    # The rule is safe to hide, so its card has Hide them and Skip (forms) and no link to the rules page.
+    assert "/board/filter-proposals/1/apply" in actions
+    assert "/board/filter-proposals/1/skip" in actions
+    assert "/board/filter-proposals/" not in hrefs
+    assert all(act.startswith(("/jobs/", "/board/rejections-review/", "/board/filter-proposals/")) for act in actions)
 
 
 def test_the_researching_cards_follow_the_steps_and_the_also_group_comes_last(base: Path, client: TestClient) -> None:
@@ -528,12 +540,43 @@ def test_no_update_card_without_a_newer_version(base: Path, client: TestClient) 
 def test_the_wrapper_polls_only_while_work_is_in_flight(base: Path, client: TestClient) -> None:
     job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
     quiet = _body_attrs(_page(client))
-    assert not {"hx-get", "hx-trigger", "hx-swap"} & set(quiet)
+    assert not {"hx-get", "hx-trigger", "hx-swap", BEFORE_SWAP_KEY} & set(quiet)
     _task(base, job_id, "prep")
     attrs = _body_attrs(_page(client))
     assert re.fullmatch(r"/next/steps\?v=[0-9a-f]{16}", attrs["hx-get"] or "")
     assert attrs["hx-trigger"] == TRIGGER
     assert attrs["hx-swap"] == "outerHTML"
+
+
+def test_the_poll_waits_while_a_sheet_is_open(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
+    _task(base, job_id, "prep")
+    trigger = _body_attrs(_page(client))["hx-trigger"] or ""
+    assert "dialog[open]" in trigger
+    assert "#next-body dialog[open]" in trigger
+    assert "document.visibilityState === 'visible'" in trigger
+
+
+def test_a_poll_that_returns_after_a_sheet_opened_does_not_swap(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
+    _task(base, job_id, "prep")
+    guard = _body_attrs(_page(client)).get(BEFORE_SWAP_KEY) or ""
+    assert "document.querySelector('#next-body dialog[open]')" in guard
+    assert "event.detail.shouldSwap = false" in guard
+
+
+def test_skipping_a_rule_changes_what_the_poll_asks_about(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
+    _task(base, job_id, "prep")
+    _proposal(base, 1)
+    _proposal(base, 2)
+    url = _body_attrs(_page(client))["hx-get"] or ""
+    assert client.get(url, headers=HX).status_code == 204
+    skip = client.post("/board/filter-proposals/1/skip", data={"next": "next"}, follow_redirects=False)
+    assert skip.status_code == 303
+    changed = client.get(url, headers=HX)
+    assert changed.status_code == 200  # the digest includes each rule card's key
+    assert changed.text.count("findajob suggests a rule") == 1
 
 
 def _poll_url(client: TestClient) -> str:
@@ -564,7 +607,7 @@ def test_research_finishing_swaps_in_research_done_and_stops_the_poll(base: Path
     assert "Research done: Westfield Mills" in text
     assert "Researching Westfield Mills" not in text
     attrs = _body_attrs(response.text)
-    assert "hx-trigger" not in attrs and "hx-get" not in attrs
+    assert "hx-trigger" not in attrs and "hx-get" not in attrs and BEFORE_SWAP_KEY not in attrs
     assert "hx-trigger" not in response.text
 
 

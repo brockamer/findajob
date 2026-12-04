@@ -97,7 +97,7 @@ def _notice(error: str, done: str) -> str:
     return decide.error_notice(error) or decide.done_notice(done)
 
 
-def _reasons() -> list[str]:
+def reject_reasons() -> list[str]:
     try:
         return list(load_reject_reasons()[0])
     except ConfigError:
@@ -121,7 +121,7 @@ def _card(db: sqlite3.Connection, item: new_matches.QueueItem) -> dict[str, Any]
         interrupted=job_actions.interrupted_prep(db, row["id"], stage, False),
         set_aside=False,
         prep_running=False,  # the queue holds no job with a running prep task (D1)
-        reasons=_reasons(),
+        reasons=reject_reasons(),
         short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
         weak_match=actions.is_weak_match(row["relevance_score"]),
     )

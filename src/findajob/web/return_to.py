@@ -16,8 +16,10 @@ JOB_PAGE = "job"
 DECIDE = "decide"
 LEARNED = "learned"
 RULES = "rules"
+NEXT = "next"
 
 DECIDE_PATH = "/decide/"
+NEXT_PATH = "/next/"
 LEARNED_PATH = "/learned/"
 RULES_PATH = "/board/filter-proposals/"
 RULES_FRAGMENT = "#in-use"
@@ -77,6 +79,24 @@ def rules_url(*, done: str | None = None, error: str | None = None) -> str:
         params.append(("action_error", error))
     query = f"?{urlencode(params)}" if params else ""
     return f"{RULES_PATH}{query}{RULES_FRAGMENT}"
+
+
+def wants_next(next_name: str | None) -> bool:
+    """True only for the exact name ``"next"`` (an action taken on the Next steps page, #1406)."""
+    return next_name == NEXT
+
+
+def next_url(*, done: str | None = None, error: str | None = None) -> str:
+    """The Next steps page: the fixed path ``/next/`` plus ``done`` or ``action_error`` when set.
+
+    The values go through ``urlencode``, so none can change the path or reach another host.
+    """
+    params: list[tuple[str, str]] = []
+    if done:
+        params.append(("done", done))
+    if error:
+        params.append(("action_error", error))
+    return f"{NEXT_PATH}?{urlencode(params)}" if params else NEXT_PATH
 
 
 def parse_n(raw: str | None) -> int | None:
