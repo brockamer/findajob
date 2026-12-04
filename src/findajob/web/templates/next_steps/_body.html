@@ -52,7 +52,7 @@
     {%- endfor %}
   {% endcall %}
 {%- endmacro %}
-<div id="next-body"{% if home.in_flight %} hx-get="/next/steps?v={{ home.digest }}" hx-trigger="every 10s [document.visibilityState === 'visible' && !document.querySelector('#next-body dialog[open]')]" hx-swap="outerHTML"{% endif %}>
+<div id="next-body"{% if home.in_flight %} hx-get="/next/steps?v={{ home.digest }}" hx-trigger="every 10s [document.visibilityState === 'visible' && !document.querySelector('#next-body dialog[open]')]" hx-swap="outerHTML" hx-on::before-swap="if (document.querySelector('#next-body dialog[open]')) event.detail.shouldSwap = false"{% endif %}>
   <h1>{{ home.heading }}</h1>
   {% if home.subline %}<p class="muted">{{ home.subline }}</p>{% endif %}
   {% if home.strip %}

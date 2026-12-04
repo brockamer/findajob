@@ -33,6 +33,7 @@ from tests.job_page_seed import add_stage, client_for, make_base, make_folder, s
 from tests.plain_copy import assert_plain, visible_text
 
 HX = {"HX-Request": "true"}
+BEFORE_SWAP_KEY = "hx-on::before-swap"
 TRIGGER = "every 10s [document.visibilityState === 'visible' && !document.querySelector('#next-body dialog[open]')]"
 CHANGELOG = "https://example.org/changelog"
 PREP_PACK = "Pat Doe Lakeside Supply Interview Prep - 20260310.md"
@@ -539,7 +540,7 @@ def test_no_update_card_without_a_newer_version(base: Path, client: TestClient) 
 def test_the_wrapper_polls_only_while_work_is_in_flight(base: Path, client: TestClient) -> None:
     job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
     quiet = _body_attrs(_page(client))
-    assert not {"hx-get", "hx-trigger", "hx-swap"} & set(quiet)
+    assert not {"hx-get", "hx-trigger", "hx-swap", BEFORE_SWAP_KEY} & set(quiet)
     _task(base, job_id, "prep")
     attrs = _body_attrs(_page(client))
     assert re.fullmatch(r"/next/steps\?v=[0-9a-f]{16}", attrs["hx-get"] or "")
@@ -554,6 +555,14 @@ def test_the_poll_waits_while_a_sheet_is_open(base: Path, client: TestClient) ->
     assert "dialog[open]" in trigger
     assert "#next-body dialog[open]" in trigger
     assert "document.visibilityState === 'visible'" in trigger
+
+
+def test_a_poll_that_returns_after_a_sheet_opened_does_not_swap(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, fingerprint="pi", stage="prep_in_progress", company="Westfield Mills")
+    _task(base, job_id, "prep")
+    guard = _body_attrs(_page(client)).get(BEFORE_SWAP_KEY) or ""
+    assert "document.querySelector('#next-body dialog[open]')" in guard
+    assert "event.detail.shouldSwap = false" in guard
 
 
 def test_skipping_a_rule_changes_what_the_poll_asks_about(base: Path, client: TestClient) -> None:
@@ -598,7 +607,7 @@ def test_research_finishing_swaps_in_research_done_and_stops_the_poll(base: Path
     assert "Research done: Westfield Mills" in text
     assert "Researching Westfield Mills" not in text
     attrs = _body_attrs(response.text)
-    assert "hx-trigger" not in attrs and "hx-get" not in attrs
+    assert "hx-trigger" not in attrs and "hx-get" not in attrs and BEFORE_SWAP_KEY not in attrs
     assert "hx-trigger" not in response.text
 
 
