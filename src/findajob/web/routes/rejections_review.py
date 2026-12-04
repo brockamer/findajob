@@ -5,9 +5,11 @@ rows into ``rejection_suggestions`` whenever Gmail flags a likely company
 rejection. This module renders the operator's review queue and exposes the
 three confirm/dismiss/reattribute endpoints.
 
-Per spec §4.5: never auto-flips; always operator-in-loop. Confirm calls
-``handle_not_selected(..., changed_by='gmail_rejection_detector')`` so the
-audit trail distinguishes Gmail-confirmed transitions from manual flips.
+Per spec §4.5: never auto-flips; always operator-in-loop. Confirm and reattribute
+both call ``actions.request_record_rejection_email`` (#1406), which runs the gates
+and ``handle_not_selected(..., changed_by='gmail_rejection_detector')`` so the
+audit trail distinguishes Gmail-confirmed transitions from manual flips. The routes
+only map its ``ActionResult`` to a response.
 
 Routes:
     GET  /board/rejections-review/
@@ -19,8 +21,8 @@ Routes:
         alone, mark the suggestion ``user_action='dismissed'``.
     POST /board/rejections-review/{id}/reattribute
         Operator picks a different ``jobs.id`` (form field ``job_id``).
-        Updates ``user_chose_job_id``, applies ``handle_not_selected``
-        to that job, marks the suggestion ``user_action='reassigned'``.
+        The gate records ``user_chose_job_id``, marks that job not selected
+        and marks the suggestion ``user_action='reassigned'``.
 
 The page renders on the new shell (``learned/emails.html``, #1405); the old ``rejections_review.html`` stays in
 the tree for rollback. Routes, form fields, HTMX ids and targets are as they were. The page shows no sender,
@@ -40,14 +42,13 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from findajob.actions import handle_not_selected
+from findajob import actions
 from findajob.audit import log_event
-from findajob.web import job_story
+from findajob.web import job_actions, job_story
+from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
-
-_AUDIT_TAG = "gmail_rejection_detector"
 
 # Visible words of the page on the new shell (plan strings 43 to 47; "Answer" lives on the Learned page).
 # The template reads them off ``t``. ``{n}``, ``{company}``, ``{title}`` are filled at render time.
@@ -69,6 +70,11 @@ JOB_OPTION = "{title} at {company}"
 CHOOSE = "Choose…"
 RECORD = "Record rejection"
 NO_JOBS = "No jobs are waiting on a reply, so there is nothing to choose."
+
+# The two 409 sentences (plan strings 26 and 27). Both are approved user copy, so the 409
+# carries TOAST_DETAIL_HEADER and the toast shows them as written.
+PICK_JOB = job_actions.NOTICES["pick_job"]
+EMAIL_MOVED = "That job isn't waiting on a reply any more, so findajob didn't record it. Reload the page."
 
 
 # The page's words, and only those, as the ``t`` the template reads.
@@ -112,16 +118,6 @@ def _load_suggestion(db: sqlite3.Connection, suggestion_id: int) -> sqlite3.Row:
     ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Suggestion not found.")
-    return row
-
-
-def _load_job(db: sqlite3.Connection, job_id: str) -> sqlite3.Row:
-    row = db.execute(
-        "SELECT id, title, company, stage, prep_folder_path FROM jobs WHERE id = ?",
-        (job_id,),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found.")
     return row
 
 
@@ -216,50 +212,26 @@ def index(
     )
 
 
+def _answer(request: Request, result: actions.ActionResult) -> HTMLResponse | RedirectResponse:
+    """Map the gate's result to the card's answer; a refusal is a 404 or a plain 409 for the toast."""
+    if result.outcome == "not_found" and result.missing == "source":
+        raise HTTPException(status_code=404, detail="Suggestion not found.")
+    if result.outcome in ("not_found", "bad_target"):
+        raise HTTPException(status_code=409, detail=PICK_JOB, headers={TOAST_DETAIL_HEADER: "1"})
+    if result.outcome == "wrong_stage":
+        raise HTTPException(status_code=409, detail=EMAIL_MOVED, headers={TOAST_DETAIL_HEADER: "1"})
+    # ``done``, and ``already`` (a double click or an HTMX retry): the card leaves.
+    return _hx_or_redirect(request)
+
+
 @router.post("/board/rejections-review/{suggestion_id}/confirm", response_model=None)
 def confirm(
     suggestion_id: int,
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
-    """Apply ``not_selected`` to the matched job and mark the suggestion confirmed."""
-    suggestion = _load_suggestion(db, suggestion_id)
-
-    if suggestion["user_action"] != "pending":
-        # Idempotent — operator double-clicked or HTMX retried.
-        return _hx_or_redirect(request)
-
-    job_id = suggestion["matched_job_id"]
-    if not job_id:
-        raise HTTPException(
-            status_code=409,
-            detail="No matched job: pick one with the Different job button before confirming.",
-        )
-    job = _load_job(db, job_id)
-
-    if job["stage"] not in ("applied", "interview", "offer"):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Job stage is '{job['stage']}'; only applied/interview/offer can be marked not_selected.",
-        )
-
-    handle_not_selected(db, job, suggestion["suggested_reason"], changed_by=_AUDIT_TAG)
-
-    db.execute(
-        "UPDATE rejection_suggestions SET user_action = 'confirmed', user_action_at = ? WHERE id = ?",
-        (_now_iso(), suggestion_id),
-    )
-    db.commit()
-
-    log_event(
-        "rejection_suggestion_confirmed",
-        suggestion_id=suggestion_id,
-        job_id=job_id,
-        reason=suggestion["suggested_reason"],
-        confidence=suggestion["confidence"],
-    )
-
-    return _hx_or_redirect(request)
+    """Record the rejection against the matched job (the gate does the work)."""
+    return _answer(request, actions.request_record_rejection_email(db, suggestion_id, job_id=None))
 
 
 @router.post("/board/rejections-review/{suggestion_id}/dismiss", response_model=None)
@@ -292,41 +264,8 @@ def reattribute(
     job_id: str = Form(...),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
-    """Apply ``not_selected`` to a job the operator picked; mark the suggestion reassigned."""
-    suggestion = _load_suggestion(db, suggestion_id)
-
-    if suggestion["user_action"] != "pending":
-        return _hx_or_redirect(request)
-
-    job = _load_job(db, job_id)
-
-    if job["stage"] not in ("applied", "interview", "offer"):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Job stage is '{job['stage']}'; only applied/interview/offer can be marked not_selected.",
-        )
-
-    handle_not_selected(db, job, suggestion["suggested_reason"], changed_by=_AUDIT_TAG)
-
-    db.execute(
-        """
-        UPDATE rejection_suggestions
-        SET user_action = 'reassigned', user_action_at = ?, user_chose_job_id = ?
-        WHERE id = ?
-        """,
-        (_now_iso(), job_id, suggestion_id),
-    )
-    db.commit()
-
-    log_event(
-        "rejection_suggestion_reassigned",
-        suggestion_id=suggestion_id,
-        original_matched_job_id=suggestion["matched_job_id"],
-        operator_chose_job_id=job_id,
-        reason=suggestion["suggested_reason"],
-    )
-
-    return _hx_or_redirect(request)
+    """Record the rejection against the job the operator picked (the gate does the work)."""
+    return _answer(request, actions.request_record_rejection_email(db, suggestion_id, job_id=job_id))
 
 
 @router.get("/board/rejections-review/widget", response_class=HTMLResponse)

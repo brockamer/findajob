@@ -1795,7 +1795,9 @@ class ActionResult:
     launch_note: Literal["free_refused", "already_running"] | None = None
     """``request_interview`` only: why no interview-prep run was started."""
     missing: Literal["source", "target"] | None = None
-    """``request_reattribute`` only: which of the two jobs a ``not_found`` is about."""
+    """``request_reattribute`` and ``request_record_rejection_email``: what a ``not_found`` is about.
+
+    ``source`` is the job being moved (or the rejection suggestion); ``target`` is the job it goes to."""
 
 
 def _spend_refusal(db: sqlite3.Connection) -> ActionResult | None:
@@ -2664,6 +2666,90 @@ def request_reattribute(
     for fs_op in deferred_fs:
         fs_op()
     return ActionResult("done", stage=restored)
+
+
+def request_record_rejection_email(db: sqlite3.Connection, suggestion_id: int, *, job_id: str | None) -> ActionResult:
+    """Record a company rejection the Gmail detector found (#362, #1406). Rejections review confirm and reattribute.
+
+    ``job_id=None`` is Confirm: the target is the job the detector matched. A value is Different
+    job: the target is the job the operator picked. Gate order: the suggestion (``not_found`` with
+    ``missing='source'``) -> it must still be pending (``already``) -> a target id, or the matched
+    one (``bad_target``) -> the target job (``not_found`` with ``missing='target'``) -> not an
+    outreach job (``bad_target``) -> the target's stage must be one of
+    :data:`POST_APPLICATION_STAGES` (``wrong_stage``, with that stage).
+
+    Then :func:`handle_not_selected` (``changed_by='gmail_rejection_detector'``) and the suggestion's
+    ``confirmed`` or ``reassigned`` update share one commit. A failure, or a suggestion answered
+    meanwhile (``already``), rolls both back, and no file operation has run. The marker file
+    is written after the commit. No waitlist notice: the detector's path never sent one.
+    ``stage`` on ``done`` is ``not_selected``.
+    """
+    from findajob.classification import is_synthetic_job
+
+    suggestion = db.execute(
+        "SELECT user_action, matched_job_id, suggested_reason, confidence FROM rejection_suggestions WHERE id = ?",
+        (suggestion_id,),
+    ).fetchone()
+    if suggestion is None:
+        return ActionResult("not_found", missing="source")
+    if suggestion["user_action"] != "pending":
+        return ActionResult("already")
+    target_id = job_id if job_id is not None else suggestion["matched_job_id"]
+    if not target_id:
+        return ActionResult("bad_target")
+    job = db.execute(
+        "SELECT id, title, company, stage, prep_folder_path, synthetic FROM jobs WHERE id = ?", (target_id,)
+    ).fetchone()
+    if job is None:
+        return ActionResult("not_found", missing="target")
+    if is_synthetic_job(job):
+        return ActionResult("bad_target")
+    if job["stage"] not in POST_APPLICATION_STAGES:
+        return ActionResult("wrong_stage", stage=job["stage"])
+
+    reason = suggestion["suggested_reason"]
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    deferred_fs: list[FsOp] = []
+    try:
+        handle_not_selected(db, job, reason, changed_by="gmail_rejection_detector", deferred_fs=deferred_fs)
+        if job_id is None:
+            cur = db.execute(
+                "UPDATE rejection_suggestions SET user_action = 'confirmed', user_action_at = ? "
+                "WHERE id = ? AND user_action = 'pending'",
+                (now, suggestion_id),
+            )
+        else:
+            cur = db.execute(
+                "UPDATE rejection_suggestions SET user_action = 'reassigned', user_action_at = ?, "
+                "user_chose_job_id = ? WHERE id = ? AND user_action = 'pending'",
+                (now, job_id, suggestion_id),
+            )
+        if cur.rowcount == 0:
+            db.rollback()
+            return ActionResult("already")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    for fs_op in deferred_fs:
+        fs_op()
+    if job_id is None:
+        log_event(
+            "rejection_suggestion_confirmed",
+            suggestion_id=suggestion_id,
+            job_id=target_id,
+            reason=reason,
+            confidence=suggestion["confidence"],
+        )
+    else:
+        log_event(
+            "rejection_suggestion_reassigned",
+            suggestion_id=suggestion_id,
+            original_matched_job_id=suggestion["matched_job_id"],
+            operator_chose_job_id=job_id,
+            reason=reason,
+        )
+    return ActionResult("done", stage="not_selected")
 
 
 def reattribute_candidates(db: sqlite3.Connection, q: str, exclude: str) -> list[sqlite3.Row]:
