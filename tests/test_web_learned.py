@@ -439,7 +439,7 @@ def test_without_onboarding_the_page_goes_to_onboarding(tmp_path: Path) -> None:
     assert response.status_code == 307
 
 
-def test_no_unsafe_route_lives_under_learned(base: Path) -> None:
+def test_only_the_user_rule_undo_is_unsafe_under_learned(base: Path) -> None:
     app = create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
     found = [
         (method, route.path)  # type: ignore[attr-defined]
@@ -447,9 +447,9 @@ def test_no_unsafe_route_lives_under_learned(base: Path) -> None:
         for method in (getattr(route, "methods", None) or ())
         if route.path.startswith("/learned") and method not in ("GET", "HEAD")  # type: ignore[attr-defined]
     ]
-    assert found == []
-    paths = [route.path for route in app.routes if route.path.startswith("/learned")]  # type: ignore[attr-defined]
-    assert paths == ["/learned/"]
+    assert found == [("POST", "/learned/my-rules/{rule_id}/undo")]
+    paths = sorted(route.path for route in app.routes if route.path.startswith("/learned"))  # type: ignore[attr-defined]
+    assert paths == ["/learned/", "/learned/my-rules/{rule_id}/undo"]
 
 
 def test_the_page_writes_nothing(base: Path, client: TestClient) -> None:

@@ -894,8 +894,9 @@ FILTER_CASES = [
             'hx-post="/board/filter-proposals/1/apply"',
             'hx-target="#proposal-1"',
             "/board/filter-proposals/2/revert",
+            'name="next" value="rules"',
         ),
-        markup_absent=('name="next"',),
+        markup_absent=('value="learned"',),
         pattern_absent=("foo|bar",),
     ),
     # The suggestion card and its preview sentence in each form.

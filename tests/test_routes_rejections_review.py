@@ -20,6 +20,8 @@ from fastapi.testclient import TestClient
 from findajob.db.migrate import apply_pending
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
+from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+from findajob.web.routes import rejections_review
 from tests.plain_copy import assert_plain, visible_text
 
 
@@ -94,6 +96,17 @@ def _seed_suggestion(
         ),
     )
     conn.commit()
+
+
+def _assert_plain_409(resp, sentence: str) -> None:
+    """A refusal the toast shows as written: the marker header, the approved sentence, no internal words."""
+    assert resp.status_code == 409
+    assert resp.headers[TOAST_DETAIL_HEADER] == "1"
+    detail = resp.json()["detail"]
+    assert detail == sentence
+    assert "stage" not in detail.lower()
+    assert "not_selected" not in detail
+    assert "<html" not in resp.text.lower()
 
 
 # ── index ────────────────────────────────────────────────────────────────────
@@ -265,6 +278,87 @@ def test_confirm_non_htmx_redirects(tmp_path):
     assert resp.headers["location"] == "/board/rejections-review/"
 
 
+def test_confirm_unmatched_is_a_plain_409_with_the_pick_a_job_sentence(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, match_status="unmatched")
+    resp = client.post("/board/rejections-review/1/confirm", headers={"HX-Request": "true"})
+    _assert_plain_409(resp, "Choose the job this rejection was for.")
+
+
+def test_confirm_with_the_matched_job_gone_is_a_plain_409_with_the_pick_a_job_sentence(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="gone")
+    resp = client.post("/board/rejections-review/1/confirm", headers={"HX-Request": "true"})
+    _assert_plain_409(resp, "Choose the job this rejection was for.")
+
+
+def test_confirm_wrong_stage_is_a_plain_409_with_the_moved_on_sentence(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="rejected")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    resp = client.post("/board/rejections-review/1/confirm", headers={"HX-Request": "true"})
+    _assert_plain_409(
+        resp, "That job isn't waiting on a reply any more, so findajob didn't record it. Reload the page."
+    )
+
+
+def test_reattribute_wrong_stage_is_a_plain_409_with_the_moved_on_sentence(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_job(conn, job_id="job-2", stage="scored")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    resp = client.post(
+        "/board/rejections-review/1/reattribute", data={"job_id": "job-2"}, headers={"HX-Request": "true"}
+    )
+    _assert_plain_409(resp, rejections_review.EMAIL_MOVED)
+    assert conn.execute("SELECT stage FROM jobs WHERE id='job-2'").fetchone()[0] == "scored"
+
+
+def test_reattribute_blank_job_is_refused_and_does_not_confirm_the_match(tmp_path):
+    """FastAPI refuses an empty ``job_id`` field before the gate (as it always did); the match stays put."""
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    resp = client.post("/board/rejections-review/1/reattribute", data={"job_id": ""}, headers={"HX-Request": "true"})
+    assert resp.status_code == 422
+    assert conn.execute("SELECT stage FROM jobs WHERE id='job-1'").fetchone()[0] == "applied"
+
+
+def test_reattribute_to_an_outreach_job_by_direct_post_is_refused(tmp_path):
+    """The dropdown never offers a synthetic job; a hand-made POST still must not move it."""
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_job(conn, job_id="job-outreach", stage="applied")
+    conn.execute("UPDATE jobs SET synthetic = 1 WHERE id = 'job-outreach'")
+    conn.commit()
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    resp = client.post(
+        "/board/rejections-review/1/reattribute", data={"job_id": "job-outreach"}, headers={"HX-Request": "true"}
+    )
+    _assert_plain_409(resp, rejections_review.PICK_JOB)
+    assert conn.execute("SELECT stage FROM jobs WHERE id='job-outreach'").fetchone()[0] == "applied"
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE job_id='job-outreach'").fetchone()[0] == 0
+    assert conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()[0] == "pending"
+
+
+def test_confirm_and_reattribute_answer_already_with_an_empty_200_or_a_303(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1", user_action="dismissed")
+    for path, data in (("confirm", None), ("reattribute", {"job_id": "job-1"})):
+        hx = client.post(f"/board/rejections-review/1/{path}", data=data, headers={"HX-Request": "true"})
+        assert (hx.status_code, hx.text) == (200, "")
+        plain = client.post(f"/board/rejections-review/1/{path}", data=data, follow_redirects=False)
+        assert (plain.status_code, plain.headers["location"]) == (303, "/board/rejections-review/")
+    assert conn.execute("SELECT stage FROM jobs WHERE id='job-1'").fetchone()[0] == "applied"
+
+
+def test_reattribute_unknown_suggestion_is_404(tmp_path):
+    _, client = _make_client(tmp_path)
+    resp = client.post("/board/rejections-review/999/reattribute", data={"job_id": "x"}, headers={"HX-Request": "true"})
+    assert resp.status_code == 404
+
+
 # ── dismiss ──────────────────────────────────────────────────────────────────
 
 
@@ -286,6 +380,27 @@ def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path):
     # No audit rows from a dismiss.
     audits = conn.execute("SELECT COUNT(*) FROM audit_log WHERE job_id='job-1'").fetchone()[0]
     assert audits == 0
+
+
+def test_dismiss_after_a_confirm_committed_keeps_the_confirm(tmp_path, monkeypatch):
+    # The dismiss read the row as pending, then a Confirm committed first: the dismiss writes nothing.
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    real_load = rejections_review._load_suggestion
+
+    def load_then_lose_the_race(db, suggestion_id):
+        row = dict(real_load(db, suggestion_id))
+        db.execute("UPDATE rejection_suggestions SET user_action = 'confirmed' WHERE id = ?", (suggestion_id,))
+        db.commit()
+        return row
+
+    monkeypatch.setattr(rejections_review, "_load_suggestion", load_then_lose_the_race)
+    resp = client.post("/board/rejections-review/1/dismiss", headers={"HX-Request": "true"})
+    assert resp.status_code == 200
+    sug = conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()
+    assert sug["user_action"] == "confirmed"
+    assert sug["user_action"] != "dismissed"
 
 
 # ── reattribute ──────────────────────────────────────────────────────────────
@@ -320,7 +435,7 @@ def test_reattribute_applies_to_chosen_job_and_records_user_chose(tmp_path):
     assert all(a["changed_by"] == "gmail_rejection_detector" for a in audits)
 
 
-def test_reattribute_404_unknown_target_job(tmp_path):
+def test_reattribute_unknown_target_job_is_a_plain_409(tmp_path):
     conn, client = _make_client(tmp_path)
     _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, match_status="unmatched")
     resp = client.post(
@@ -328,7 +443,8 @@ def test_reattribute_404_unknown_target_job(tmp_path):
         data={"job_id": "does-not-exist"},
         headers={"HX-Request": "true"},
     )
-    assert resp.status_code == 404
+    _assert_plain_409(resp, rejections_review.PICK_JOB)
+    assert conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()[0] == "pending"
 
 
 # ── widget ───────────────────────────────────────────────────────────────────
@@ -490,13 +606,12 @@ def test_old_widget_link_is_not_boosted(tmp_path):
 
 
 def test_409_still_answers_for_the_toast(tmp_path):
-    """htmx_errors.js shows the toast for an HTMX 4xx; the detail text is the old one."""
+    """htmx_errors.js shows the toast for an HTMX 4xx; a plain-words 409 carries the marker so the toast shows it."""
     conn, client = _make_client(tmp_path)
     _seed_job(conn, job_id="job-1", stage="scored")
     _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
     resp = client.post("/board/rejections-review/1/confirm", headers={"HX-Request": "true"})
-    assert resp.status_code == 409
-    assert "only applied/interview/offer" in resp.json()["detail"]
+    _assert_plain_409(resp, rejections_review.EMAIL_MOVED)
     # The refusal changed nothing: the suggestion is still pending and the job did not move.
     assert conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()[0] == "pending"
     assert conn.execute("SELECT stage FROM jobs WHERE id='job-1'").fetchone()[0] == "scored"

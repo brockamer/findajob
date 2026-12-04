@@ -375,17 +375,20 @@ def test_in_use_list_is_not_capped_at_twenty(tmp_path, monkeypatch):
     assert html.count('data-sheet="undo-rule-') == 25
 
 
-def test_undo_form_posts_without_next_and_comes_back_here(tmp_path, monkeypatch):
+def test_undo_form_posts_next_rules_and_comes_back_here(tmp_path, monkeypatch):
     conn, client = _make_client(tmp_path, monkeypatch)
     pid = _seed_applied(conn, APPLIED_RULE)
     html = client.get("/board/filter-proposals/").text
     assert f'action="/board/filter-proposals/{pid}/revert"' in html
-    assert 'name="next"' not in html
+    assert re.search(r'<input[^>]*name="next"[^>]*value="rules"', html)
     text = visible_text(html)
     assert "Undo this rule?" in text and "Undo rule" in text
     assert "Jobs it hid come back as they were. findajob won't suggest this rule again." in text
-    r = client.post(f"/board/filter-proposals/{pid}/revert", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/board/filter-proposals/"
+    r = client.post(f"/board/filter-proposals/{pid}/revert", data={"next": "rules"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/board/filter-proposals/?done=rule_undone#in-use"
+    # Without a next the answer is as it always was.
+    again = client.post(f"/board/filter-proposals/{pid}/revert", follow_redirects=False)
+    assert again.status_code == 303 and again.headers["location"] == "/board/filter-proposals/"
     assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()["status"] == "reverted"
 
 

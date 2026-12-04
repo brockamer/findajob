@@ -2,7 +2,10 @@
   Undo for one rule in use (#1405). Context: rule (findajob.web.learned.RuleInUse), t (the Learned
   route's words). A sheet with a plain form to the existing revert route; next=learned sends the
   answer back to the Learned page. Import and call it: {{ undo_sheet(rule, t) }}.
-  With next="" the form carries no next, so the revert route answers as it always did (the Rules page).
+  next="learned" sends the answer back to Learned and next="rules" to the rules page's In use section; with
+  next="" the form carries no next, so the revert route answers as it always did.
+  A rule the user added has its own pair, my_undo_trigger and my_undo_sheet (rule: findajob.web.learned.UserRuleInUse),
+  which post to /learned/my-rules/{id}/undo; that form always carries next, "learned" or "rules".
 #}
 {% from "ui/_components.html" import sheet, sheet_trigger %}
 {% macro undo_trigger(rule, t) -%}
@@ -13,6 +16,18 @@
 <p>{{ t.UNDO_BODY }}</p>
 <form method="post" action="{{ t.REVERT_URL.format(id=rule.id) }}">
   {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <div class="sheet-actions"><button class="btn primary" type="submit">{{ t.UNDO_SUBMIT }}</button></div>
+</form>
+{% endcall %}
+{%- endmacro %}
+{% macro my_undo_trigger(rule, t) -%}
+  {{ sheet_trigger("undo-my-rule-" ~ rule.id, t.UNDO) }}
+{%- endmacro %}
+{% macro my_undo_sheet(rule, t, next="learned") -%}
+{% call sheet("undo-my-rule-" ~ rule.id, t.UNDO_TITLE) %}
+<p>{{ t.MY_UNDO_BODY }}</p>
+<form method="post" action="{{ t.MY_UNDO_URL.format(id=rule.id) }}">
+  <input type="hidden" name="next" value="{{ next }}">
   <div class="sheet-actions"><button class="btn primary" type="submit">{{ t.UNDO_SUBMIT }}</button></div>
 </form>
 {% endcall %}

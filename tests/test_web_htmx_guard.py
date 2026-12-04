@@ -79,6 +79,7 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/board/filter-proposals/{proposal_id}/apply"),
         ("POST", "/board/filter-proposals/{proposal_id}/skip"),
         ("POST", "/board/filter-proposals/{proposal_id}/revert"),
+        ("POST", "/learned/my-rules/{rule_id}/undo"),
         ("POST", "/board/rejections-review/{suggestion_id}/confirm"),
         ("POST", "/board/rejections-review/{suggestion_id}/dismiss"),
         ("POST", "/board/rejections-review/{suggestion_id}/reattribute"),
