@@ -12,12 +12,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Changed
 
-- **You can undo a title rule you added yourself** (#1406). Rules you added with "Hide jobs like this" or Exclude now appear on Learned and on the suggested-rules page, after the suggested rules, tagged "You added this", each with an Undo button. Undo stops hiding new jobs like it; jobs it already hid stay hidden. Undo works the same way on both pages and shows its notice on the page you used. Adding or undoing one of your rules is now recorded in the settings history. No step is needed when you upgrade, and there is no migration.
+- **You can undo a title rule you added yourself** (#1406). Rules you added with "Hide jobs like this" or Exclude now appear on Learned and on the suggested-rules page, after the suggested rules, tagged "You added this", each with an Undo button. Undo stops hiding new jobs like it; jobs it already hid stay hidden. Undo works the same way on both pages and shows its notice on the page you used. No step is needed when you upgrade, and there is no migration.
 - **Confirming a rejection email checks the job first** (#1406). "Yes, it's a rejection" and "Different job…" no longer record a rejection for an outreach-only job or for a job that is no longer waiting on a reply. Instead, the page asks you to choose the job, or says the job has moved on and to reload. Answering the same email twice at once records it once. No step is needed when you upgrade, and there is no migration.
 
 ### Fixed
 
-- **A title rule you edited by hand with extra spaces around it can now be removed** (#1406). Before, Undo on such a rule said it was already gone.
+- **Undo on a suggested rule that was edited by hand with extra spaces around it now removes the rule** (#1406). Before, the page said the rule was undone but the rule stayed in use.
 
 ## [0.42.0] — 2026-12-04
 

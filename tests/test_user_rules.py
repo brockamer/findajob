@@ -199,6 +199,17 @@ def test_a_padded_hand_edited_rule_is_listed_stripped_and_can_be_undone(
     assert [x["changed_by"] for x in _changes(base)] == ["user_rule_undo"]
 
 
+def test_a_padded_copy_of_a_rule_is_listed_once_and_one_undo_removes_both(
+    base: Path, rules: Path, conn: sqlite3.Connection
+) -> None:
+    rules.write_text(f"hard_rejects:\n  operator_added:\n    - ' {MINE_A} '\n    - '{MINE_A}'\n")
+    listed = user_rules.title_rules()
+    assert [r.pattern for r in listed] == [MINE_A]
+    assert user_rules.request_remove_title_rule(conn, listed[0].id) == "done"
+    assert user_rules.title_rules() == []
+    assert MINE_A not in rules.read_text()
+
+
 # ── Hide jobs like this (job page) ─────────────────────────────────────────────
 
 

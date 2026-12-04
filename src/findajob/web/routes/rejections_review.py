@@ -246,11 +246,15 @@ def dismiss(
     if suggestion["user_action"] != "pending":
         return _hx_or_redirect(request)
 
-    db.execute(
-        "UPDATE rejection_suggestions SET user_action = 'dismissed', user_action_at = ? WHERE id = ?",
+    # Only a still-pending row: a Confirm that committed first keeps its answer.
+    cur = db.execute(
+        "UPDATE rejection_suggestions SET user_action = 'dismissed', user_action_at = ? "
+        "WHERE id = ? AND user_action = 'pending'",
         (_now_iso(), suggestion_id),
     )
     db.commit()
+    if cur.rowcount == 0:
+        return _hx_or_redirect(request)
 
     log_event("rejection_suggestion_dismissed", suggestion_id=suggestion_id)
 

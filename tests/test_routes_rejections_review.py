@@ -382,6 +382,27 @@ def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path):
     assert audits == 0
 
 
+def test_dismiss_after_a_confirm_committed_keeps_the_confirm(tmp_path, monkeypatch):
+    # The dismiss read the row as pending, then a Confirm committed first: the dismiss writes nothing.
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    real_load = rejections_review._load_suggestion
+
+    def load_then_lose_the_race(db, suggestion_id):
+        row = dict(real_load(db, suggestion_id))
+        db.execute("UPDATE rejection_suggestions SET user_action = 'confirmed' WHERE id = ?", (suggestion_id,))
+        db.commit()
+        return row
+
+    monkeypatch.setattr(rejections_review, "_load_suggestion", load_then_lose_the_race)
+    resp = client.post("/board/rejections-review/1/dismiss", headers={"HX-Request": "true"})
+    assert resp.status_code == 200
+    sug = conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()
+    assert sug["user_action"] == "confirmed"
+    assert sug["user_action"] != "dismissed"
+
+
 # ── reattribute ──────────────────────────────────────────────────────────────
 
 

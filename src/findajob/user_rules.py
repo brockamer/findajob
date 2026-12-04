@@ -42,14 +42,16 @@ def title_rules() -> list[UserRule]:
 
     Reads that category only: ``auto_added``, ``spam`` and every other category are not user
     rules. A missing file or category reads as no rules; a YAML error raises ``ConfigError``.
-    Entries that are not strings, or are empty after stripping, are skipped. A pattern is read
+    Entries that are not strings, or are empty after stripping, are skipped, and an entry that
+    repeats an earlier one after stripping is listed once. A pattern is read
     stripped, as the writers store it, and the id is computed from the stripped text.
     """
     hard_rejects = config_loader._read_rules_mapping().get("hard_rejects") or {}
     patterns = hard_rejects.get(CATEGORY) if isinstance(hard_rejects, dict) else None
     if not isinstance(patterns, list):
         return []
-    stripped = [p.strip() for p in patterns if isinstance(p, str)]
+    # Duplicates after stripping are one rule: one row, one id, and one Undo removes every copy.
+    stripped = list(dict.fromkeys(p.strip() for p in patterns if isinstance(p, str)))
     return [UserRule(id=_rule_id(p), pattern=p) for p in stripped if p]
 
 
@@ -83,6 +85,7 @@ def _record(conn: sqlite3.Connection, lever: str, changed_by: str, summary: str)
         record_lever(conn, lever, changed_by=changed_by, change_summary=summary)
     except (sqlite3.Error, OSError) as exc:
         # The change is already saved; its history row must not turn that into a failure.
+        conn.rollback()
         log_event("user_rule_provenance_failed", lever=lever, error=type(exc).__name__)
 
 
