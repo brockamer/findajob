@@ -87,7 +87,7 @@ def test_learned_is_marked_on_the_review_pages_and_all_jobs_on_the_list(client: 
         assert marked(path) == ["Learned"], path
     assert marked("/jobs/") == ["All jobs"]
     assert marked("/next/") == ["Next steps"]
-    # A classic board page marks no item of the new bar.
+    # A classic board page does not render at all: it answers a 302 to the new pages.
     classic = client.get("/board/dashboard", follow_redirects=False)
     assert classic.status_code == 302
 

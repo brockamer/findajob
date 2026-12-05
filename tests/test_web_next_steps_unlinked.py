@@ -58,10 +58,6 @@ def client(base: Path) -> TestClient:
     return client_for(base)
 
 
-# Any way a page can point at Next steps: a link, a poll or a form, with either quote.
-_POINTS_AT_NEXT = re.compile(r"""(href|hx-get|action)=["']/next(/|["'?])""")
-
-
 @pytest.mark.parametrize(
     "path",
     [
@@ -87,13 +83,14 @@ def test_the_top_bar_links_to_next_steps_on_both_layouts(client: TestClient, pat
     assert len(re.findall(r'href="/next/"', bar.group(0))) == 2, path  # the brand and the item
 
 
-def test_only_the_decide_deck_links_to_next_steps(client: TestClient) -> None:
+def test_the_decide_deck_links_to_next_steps_in_its_own_body(client: TestClient) -> None:
+    """Inside ``<main>`` (the top bar aside), the deck links to ``/next/`` and never to the bare ``/``."""
     r = client.get("/decide/")
     assert r.status_code == 200
-    assert 'href="/next/"' in r.text
-    assert _POINTS_AT_NEXT.search(r.text)  # the check above catches the spelling the deck uses
+    body = r.text.split("<main", 1)[1].split("</main>", 1)[0]
+    assert 'href="/next/"' in body
+    assert 'href="/"' not in body
     assert client.get("/next/").status_code == 200  # the link goes somewhere
-    assert 'href="/"' not in r.text.split("<main", 1)[1].split("</main>", 1)[0]
 
 
 def test_the_nav_entry_points_at_next_steps_and_the_bare_root() -> None:

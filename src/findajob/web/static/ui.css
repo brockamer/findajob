@@ -462,7 +462,7 @@ button.chip:hover {
   font-size: 14px;
 }
 
-/* --- layout: top bar, main column, footer --- */
+/* --- layout: top bar, main column --- */
 .ui-top {
   display: flex;
   align-items: center;
@@ -578,13 +578,6 @@ button.chip:hover {
   margin: 0 auto;
   padding: 6px 22px 80px;
 }
-.ui-foot {
-  max-width: 980px;
-  margin: 0 auto;
-  padding: 0 22px 24px;
-  font-size: 12px;
-  color: var(--ink-3);
-}
 
 /* --- sample page helpers (templates/ui/sample.html) --- */
 .sample-row {
@@ -617,9 +610,6 @@ button.chip:hover {
   }
   .ui-main {
     padding: 4px 14px 80px;
-  }
-  .ui-foot {
-    padding: 0 14px 24px;
   }
   .step {
     grid-template-columns: 40px 1fr;

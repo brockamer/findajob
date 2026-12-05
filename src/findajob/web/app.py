@@ -66,7 +66,8 @@ def create_app(
     templates.env.globals["nav_items"] = NAV_ITEMS
     templates.env.globals["setup_items"] = SETUP_ITEMS
     templates.env.globals["active_nav_href"] = active_href
-    # Footer version line on every page (#1061). Read once: it is fixed for the process.
+    # The version line: the About page and the classic layout's footer (#1061). Read once: it is fixed
+    # for the process.
     # It reads the image's CHANGELOG.md at findajob.paths.IMAGE_ROOT; the image_root
     # argument is a test hook for docs and script paths and does not apply here.
     templates.env.globals["app_version"] = findajob_version()
