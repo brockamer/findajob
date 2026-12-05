@@ -1,7 +1,12 @@
 """findajob.fetchers.adapters — pluggable JobSourceAdapter framework (#408)."""
 
 from .base import JobSourceAdapter, LiveTestResult, QueryResult
-from .registry import REGISTERED_ADAPTERS, iter_configured_adapters, log_unknown_sources
+from .registry import (
+    REGISTERED_ADAPTERS,
+    iter_configured_adapters,
+    log_unknown_sources,
+    skipped_sources,
+)
 
 __all__ = (
     "JobSourceAdapter",
@@ -10,4 +15,5 @@ __all__ = (
     "REGISTERED_ADAPTERS",
     "iter_configured_adapters",
     "log_unknown_sources",
+    "skipped_sources",
 )

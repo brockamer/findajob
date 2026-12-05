@@ -167,3 +167,25 @@ def test_retired_source_skip_is_logged_once_per_run_across_fetch_retries(tmp_pat
     assert [(r["adapter"], r["message"]) for r in skipped] == [
         ("jsearch", "Skipped jsearch: findajob no longer supports this source.")
     ]
+
+
+def test_triage_leaves_a_retired_source_in_the_file(tmp_path: Path, monkeypatch) -> None:
+    """#1460: findajob never swaps a retired source for its replacement, because
+    the replacement can start paid calls. The file stays byte-for-byte as it was,
+    and no config_changes row names it."""
+    from unittest.mock import patch
+
+    active = tmp_path / "config" / "active_sources.txt"
+    active.parent.mkdir(parents=True)
+    before = "# my sources\njsearch\ngreenhouse\n"
+    active.write_text(before)
+
+    with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
+        _run_triage(tmp_path, monkeypatch, [_WorkingAdapter()])
+
+    assert active.read_text() == before
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    rows = conn.execute("SELECT lever, changed_by, change_summary FROM config_changes").fetchall()
+    conn.close()
+    assert not [r for r in rows if "jsearch" in (r[2] or "") or r[0] == "active_sources"]
+    assert "jobs-api14" not in active.read_text()

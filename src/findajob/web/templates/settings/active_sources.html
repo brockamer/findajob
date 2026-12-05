@@ -23,6 +23,23 @@
     {% endif %}
   </p>
 
+  {% if skipped %}
+  <div class="mb-6 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="skipped-sources">
+    <p class="font-medium mb-1">Some sources in your list are not searched:</p>
+    <ul class="list-disc pl-5 space-y-1">
+      {% for s in skipped %}
+      {% if s.successor %}
+      <li>{{ s.plain_name }} search has shut down, so nothing is searched there. To switch to {{ s.successor_plain_name }}, tick it below and save. It uses your RapidAPI key, and each search counts toward its monthly limit.</li>
+      {% elif s.retired %}
+      <li>{{ s.plain_name }} is no longer available, so nothing is searched there. Tick another source below and save.</li>
+      {% else %}
+      <li>&ldquo;{{ s.name }}&rdquo; is not a source findajob knows, so nothing is searched there. Save this page to remove it.</li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
   <form
     hx-post="/settings/active-sources/"
     hx-target="#save-result"

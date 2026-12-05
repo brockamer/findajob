@@ -248,3 +248,49 @@ def test_dashboard_banner_suppressed_when_dismissed_cookie_set(client: TestClien
     )
     assert resp.status_code == 200
     assert "default adapter selection" not in resp.text.lower()
+
+
+# ───────────────────── Skipped-sources notice (#1460) ─────────────────────
+
+
+def _notice(html: str) -> str:
+    from bs4 import BeautifulSoup
+
+    box = BeautifulSoup(html, "html.parser").find(attrs={"data-testid": "skipped-sources"})
+    return box.get_text(" ", strip=True) if box else ""
+
+
+def test_get_names_a_retired_source_and_its_replacement(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("jsearch\ngreenhouse\n")
+    html = client.get("/settings/active-sources/").text
+    assert _notice(html) == (
+        "Some sources in your list are not searched: Google Jobs search has shut down, so nothing is searched "
+        "there. To switch to Jobs API, tick it below and save. It uses your RapidAPI key, and each search counts "
+        "toward its monthly limit."
+    )
+    assert 'value="jsearch"' not in html  # still no checkbox
+    # Not pre-ticked: an unrelated save must not switch on a paid source (#1460).
+    assert _checked_adapters(html) == {"greenhouse"}
+    assert active_sources_path.read_text() == "jsearch\ngreenhouse\n"
+
+
+def test_get_names_a_retired_source_without_replacement(
+    client: TestClient, active_sources_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delitem(registry.RETIRED_SUCCESSORS, "jsearch")
+    active_sources_path.write_text("jsearch\n")
+    notice = _notice(client.get("/settings/active-sources/").text)
+    assert "Google Jobs is no longer available, so nothing is searched there." in notice
+    assert "Tick another source below and save." in notice
+
+
+def test_get_names_an_unknown_source(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("jobs-api14\njobs-apl4\n")
+    notice = _notice(client.get("/settings/active-sources/").text)
+    assert "“jobs-apl4” is not a source findajob knows" in notice
+    assert "Save this page to remove it." in notice
+
+
+def test_get_shows_no_notice_when_every_source_is_known(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("jobs-api14\ngreenhouse\n")
+    assert _notice(client.get("/settings/active-sources/").text) == ""

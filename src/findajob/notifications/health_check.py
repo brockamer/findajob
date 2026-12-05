@@ -3,6 +3,7 @@
 import os
 import re
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
@@ -261,6 +262,57 @@ def _read_profile_text(base: str) -> str:
         return ""
 
 
+def _source_issues(
+    events: list[dict],
+    skipped: list,
+    active: list[str],
+    configured: Callable[[str], bool] | None = None,
+) -> list[str]:
+    """Plain-words lines for each active-sources name triage skips, a ticked
+    replacement that has no key, and searches RapidAPI refused (#1460).
+
+    ``events`` is the health-check window; ``skipped`` is
+    ``registry.skipped_sources()``; ``active`` is the active-sources list;
+    ``configured`` defaults to ``registry.source_is_configured``. Nothing here
+    changes the list: the user picks a replacement, because it can cost money.
+    """
+    from findajob.fetchers.adapters.registry import plain_name, source_is_configured
+
+    is_configured = configured or source_is_configured
+    lines: list[str] = []
+    for s in skipped:
+        if s.successor:
+            lines.append(
+                f"WARN: {s.plain_name} search has shut down, so nothing is searched there. "
+                f"To switch to {s.successor_plain_name} (uses your RapidAPI key), tick it on Settings → Active sources."
+            )
+        elif s.retired:
+            lines.append(
+                f"WARN: {s.plain_name} is no longer available, so nothing is searched there. "
+                "Pick another source on Settings → Active sources."
+            )
+        else:
+            lines.append(
+                f'WARN: "{s.name}" in your active sources is not a source findajob knows, so nothing is '
+                "searched there. Open Settings → Active sources and save to fix the list."
+            )
+    # A replacement the user ticked but cannot run: a key set only under the
+    # retired source's own variable (JSEARCH_API_KEY) does not carry over.
+    for name in dict.fromkeys(s.successor for s in skipped if s.successor):
+        if name in active and not is_configured(name):
+            lines.append(
+                f"WARN: {plain_name(name)} has no RapidAPI key, so it searches nothing. "
+                "Set RAPIDAPI_KEY in data/.env and restart findajob."
+            )
+    refused = sum(1 for e in events if e.get("event") == "jobsapi_403")
+    if refused:
+        lines.append(
+            f"WARN: RapidAPI refused {refused} Jobs API search(es) in the last 25h, so they found nothing. "
+            "Check that your RapidAPI account is subscribed to Jobs API and that RAPIDAPI_KEY is right."
+        )
+    return lines
+
+
 def cmd_health_check() -> None:
     events = recent_log_events(hours=25)
 
@@ -342,6 +394,13 @@ def cmd_health_check() -> None:
     # Target Role section would silently score-1 a job the candidate wants —
     # surface it so the operator can edit the rule or the profile.
     issues.extend(_prefilter_target_overlap_issues(_read_profile_text(BASE)))
+
+    # ── Retired or unknown job sources (#1460) ───────────────────────────
+    # A stale name in active_sources.txt turns a search off with only a log
+    # line; say so here, with what to pick instead.
+    from findajob.fetchers.adapters import registry as _sources
+
+    issues.extend(_source_issues(events, _sources.skipped_sources(), _sources._read_active_sources()))
 
     # ── System resource checks ──────────────────────────────────────────
     try:

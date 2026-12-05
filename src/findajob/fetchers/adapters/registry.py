@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from findajob.audit import log_event
@@ -49,12 +50,31 @@ REGISTERED_ADAPTERS: list[type[JobSourceAdapter]] = [
 # A retired adapter keeps its module and unit tests but no stack runs it: it is
 # not in REGISTERED_ADAPTERS, so it is not offered on /settings/active-sources/
 # and iter_configured_adapters() never builds it. A stale name in
-# active_sources.txt is skipped with an `adapter_unknown` event. Re-registering
+# active_sources.txt is skipped with an `adapter_unknown` event and named, with
+# what to pick instead, by the health check and the Active sources page
+# (#1460). The file is never rewritten for the user: turning on a replacement
+# can start paid calls, so the user ticks it. Re-registering
 # is a one-line move from this list to REGISTERED_ADAPTERS (see the module
 # docstring of the adapter being brought back for what else it needs).
 RETIRED_ADAPTERS: list[type[JobSourceAdapter]] = [
     JSearchAdapter,  # type: ignore[list-item]  # #1095 — RapidAPI takes no new JSearch subscriptions
 ]
+
+# The registered source to suggest in place of a retired one (#1460). Only
+# suggested: nothing writes it into active_sources.txt, because switching can
+# start paid calls on the user's key. Every key is a RETIRED_ADAPTERS name and
+# every value a REGISTERED_ADAPTERS name (tests/test_retired_source_warning.py).
+RETIRED_SUCCESSORS: dict[str, str] = {
+    "jsearch": "jobs-api14",
+}
+
+# The names users see for a source in health-check and Active sources wording,
+# where it differs from the adapter's display_name. "jsearch" jobs show as
+# "Google Jobs" on the job page (findajob.web.job_story).
+_PLAIN_NAMES: dict[str, str] = {
+    "jsearch": "Google Jobs",
+    "jobs-api14": "Jobs API",
+}
 
 # Default when config/active_sources.txt is missing or empty: every adapter
 # whose pre-#410.5 behavior was "fired by the orchestrator regardless of
@@ -130,6 +150,66 @@ def _read_active_sources(
     if sentinel.exists():
         return []
     return list(_DEFAULT_ACTIVE_SOURCES)
+
+
+@dataclass(frozen=True)
+class SkippedSource:
+    """An active-sources name that triage skips, and what to pick instead."""
+
+    name: str
+    retired: bool
+    successor: str | None  # registered name that replaces it, when one is known
+
+    @property
+    def plain_name(self) -> str:
+        """The name users see for this source; the raw name for an unknown one."""
+        return plain_name(self.name)
+
+    @property
+    def successor_plain_name(self) -> str | None:
+        return plain_name(self.successor) if self.successor else None
+
+
+def plain_name(name: str) -> str:
+    """The name users see for ``name`` in warnings: a plain name, else the display name, else ``name``."""
+    return _PLAIN_NAMES.get(name) or display_name_for(name) or name
+
+
+def display_name_for(name: str) -> str | None:
+    """Display name of a registered or retired adapter, or None for an unknown name."""
+    for cls in (*REGISTERED_ADAPTERS, *RETIRED_ADAPTERS):
+        if cls.name == name:
+            return cls.display_name
+    return None
+
+
+def source_is_configured(name: str) -> bool:
+    """True when the registered adapter ``name`` has what it needs to fetch (its key).
+
+    False for an unknown name or an adapter whose setup raises.
+    """
+    for cls in REGISTERED_ADAPTERS:
+        if cls.name == name:
+            try:
+                return bool(cls().is_configured())
+            except Exception:
+                return False
+    return False
+
+
+def skipped_sources(path: Path | None = None) -> list[SkippedSource]:
+    """Return each active name no registered adapter has, in file order, once.
+
+    Reads `config/active_sources.txt` (not the log), so the health check and
+    the Active sources page report a skipped name whether or not triage has run.
+    """
+    registered_names = {cls.name for cls in REGISTERED_ADAPTERS}
+    retired_names = {cls.name for cls in RETIRED_ADAPTERS}
+    return [
+        SkippedSource(name=name, retired=name in retired_names, successor=RETIRED_SUCCESSORS.get(name))
+        for name in dict.fromkeys(_read_active_sources(path))
+        if name not in registered_names
+    ]
 
 
 def log_unknown_sources() -> None:

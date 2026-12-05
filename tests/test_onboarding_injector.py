@@ -875,8 +875,8 @@ def test_derive_active_sources_rapidapi_first_non_blank_line_only() -> None:
 
     Take the first non-comment, non-blank line.
     """
-    found = {"rapidapi_feed.txt": "\n# a comment\njsearch\n# more chatter\n"}
-    assert _derive_active_sources(found) == ["jsearch"]
+    found = {"rapidapi_feed.txt": "\n# a comment\njobs-api14-indeed\n# more chatter\n"}
+    assert _derive_active_sources(found) == ["jobs-api14-indeed"]
 
 
 # ── inject() integration: derived active_sources.txt (#680) ─────────────────
@@ -1029,3 +1029,25 @@ def test_inject_with_free_mode_off_keeps_the_paid_smoke_check(tmp_path: Path, mo
     monkeypatch.setattr(openrouter_credits, "check_key", lambda _k: pytest.fail("check_key called with free mode off"))
     inject(tmp_path, _MIN_FILES, openrouter_api_key="sk-or-v1-good")
     assert calls == ["sk-or-v1-good"]
+
+
+def test_derive_active_sources_replaces_an_unregistered_rapidapi_name(monkeypatch) -> None:
+    """#1460: a retired or unknown emitted name falls back to jobs-api14 and is logged."""
+    from findajob.onboarding import injector
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(injector, "log_event", lambda name, **kw: events.append((name, kw)))
+    for emitted in ("jsearch", "not-a-source"):
+        events.clear()
+        found = {"rapidapi_feed.txt": f"{emitted}\n", "linkedin-alerts.md": "alerts\n"}
+        assert _derive_active_sources(found) == ["jobs-api14", "gmail"]
+        assert events == [("onboarding_source_replaced", {"emitted": emitted, "used": "jobs-api14"})]
+
+
+def test_derive_active_sources_keeps_a_registered_rapidapi_name(monkeypatch) -> None:
+    from findajob.onboarding import injector
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(injector, "log_event", lambda name, **kw: events.append((name, kw)))
+    assert _derive_active_sources({"rapidapi_feed.txt": "jobs-api14-indeed\n"}) == ["jobs-api14-indeed"]
+    assert events == []
