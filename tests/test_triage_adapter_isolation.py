@@ -58,6 +58,12 @@ def _run_triage(tmp_path: Path, monkeypatch, adapters: list) -> list[tuple[str, 
     monkeypatch.setattr(orchestrator, "iter_configured_adapters", lambda: iter(adapters))
     monkeypatch.setattr(orchestrator, "fetch_jd", lambda job: "A usable job description. " * 10)
     monkeypatch.setattr(orchestrator, "find_contacts", lambda company: [])
+    # Never send a real Jobs API key check from a test (#1460); tests that
+    # exercise the swap patch registry.successor_ready themselves.
+    from findajob.fetchers.adapters import registry
+
+    if registry.successor_ready.__module__ == registry.__name__:
+        monkeypatch.setattr(registry, "successor_ready", lambda _name: (False, "no_key"))
     monkeypatch.setattr(orchestrator, "log_event", _capture)
 
     orchestrator.main()
@@ -147,8 +153,11 @@ def test_retired_source_skip_is_logged_once_per_run_across_fetch_retries(tmp_pat
     from unittest.mock import patch
 
     from findajob import audit
+    from findajob.fetchers.adapters import registry
     from findajob.triage import orchestrator
 
+    # #1460: no working Jobs API key here, so jsearch stays listed and is skipped.
+    monkeypatch.setattr(registry, "successor_ready", lambda _name: (False, "no_key"))
     log = tmp_path / "logs" / "pipeline.jsonl"
     monkeypatch.setattr(audit, "LOG_PATH", str(log))
     monkeypatch.setattr(orchestrator.time, "sleep", lambda _s: None)
@@ -167,3 +176,61 @@ def test_retired_source_skip_is_logged_once_per_run_across_fetch_retries(tmp_pat
     assert [(r["adapter"], r["message"]) for r in skipped] == [
         ("jsearch", "Skipped jsearch: findajob no longer supports this source.")
     ]
+
+
+def test_triage_without_a_key_leaves_a_retired_source_in_the_file(tmp_path: Path, monkeypatch) -> None:
+    """#1460: no RapidAPI key, so the swap to jobs-api14 is not made: the file
+    stays byte-for-byte, no config_changes row names it, and no request is sent."""
+    from unittest.mock import patch
+
+    monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
+    monkeypatch.delenv("JOBS_API14_KEY", raising=False)
+
+    def no_network(_key: str):
+        raise AssertionError("no key check request without a key")
+
+    monkeypatch.setattr("findajob.onboarding.rapidapi_smoke.verify_rapidapi_key", no_network)
+    active = tmp_path / "config" / "active_sources.txt"
+    active.parent.mkdir(parents=True)
+    before = "# my sources\njsearch\ngreenhouse\n"
+    active.write_text(before)
+
+    with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
+        events = _run_triage(tmp_path, monkeypatch, [_WorkingAdapter()])
+
+    assert active.read_text() == before
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    rows = conn.execute("SELECT changed_by FROM config_changes WHERE lever = 'active_sources'").fetchall()
+    conn.close()
+    assert rows == []
+    assert "adapter_replaced" not in [name for name, _ in events]
+
+
+def test_triage_with_a_working_key_swaps_a_retired_source_once(tmp_path: Path, monkeypatch) -> None:
+    """#1460: a key that passes the Jobs API check gets jsearch replaced by
+    jobs-api14 before fetching, with exactly one config_changes row."""
+    from unittest.mock import patch
+
+    from findajob.fetchers.adapters import registry
+
+    checks: list[str] = []
+
+    def ready(name: str) -> tuple[bool, str]:
+        checks.append(name)
+        return True, ""
+
+    monkeypatch.setattr(registry, "successor_ready", ready)
+    active = tmp_path / "config" / "active_sources.txt"
+    active.parent.mkdir(parents=True)
+    active.write_text("jsearch\ngreenhouse\n")
+
+    with patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active):
+        events = _run_triage(tmp_path, monkeypatch, [_WorkingAdapter()])
+
+    assert active.read_text() == "jobs-api14\ngreenhouse\n"
+    assert checks == ["jobs-api14"]
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    rows = conn.execute("SELECT changed_by FROM config_changes WHERE lever = 'active_sources'").fetchall()
+    conn.close()
+    assert rows == [(registry.REPLACED_BY,)]
+    assert "adapter_unknown" not in [name for name, _ in events]

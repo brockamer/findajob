@@ -38,7 +38,7 @@ from findajob.fetchers import (
     get_linkedin_rate_limit_stats,
     reset_linkedin_rate_limit_stats,
 )
-from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources
+from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources, replace_retired_sources
 from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
@@ -210,8 +210,10 @@ def main(gmail_since_days: int | None = None):
     MAX_FETCH_ATTEMPTS = 3
     FETCH_RETRY_DELAY = 120  # seconds
 
-    # A stale name in active_sources.txt (a retired source, a typo) gets one
-    # log line per run, not one per fetch attempt (#1095).
+    # A retired source whose successor is ready is swapped for it first
+    # (#1460); any other stale name (a retired source that could not be
+    # swapped, a typo) gets one log line per run, not one per fetch attempt (#1095).
+    replace_retired_sources(conn)
     log_unknown_sources()
 
     for attempt in range(1, MAX_FETCH_ATTEMPTS + 1):

@@ -29,6 +29,7 @@ from typing import NamedTuple
 from findajob import openrouter_credits
 from findajob.audit import log_event
 from findajob.env_file import check_value
+from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS
 from findajob.llm.model_resolver import free_mode_enabled
 
 # Imported lazily inside inject() to avoid a circular import on the
@@ -181,6 +182,9 @@ _DERIVED_ACTIVE_SOURCES_RELPATH = "config/active_sources.txt"
 # {RapidAPI, company feeds, Gmail alerts}; each branch emits its own file. The
 # interview itself does not write active_sources.txt — this helper derives it
 # from what the candidate actually selected. See #680.
+_RAPIDAPI_FALLBACK = "jobs-api14"
+
+
 def _derive_active_sources(found: dict[str, str]) -> list[str]:
     """Return the ordered adapter list to write to ``config/active_sources.txt``.
 
@@ -197,6 +201,12 @@ def _derive_active_sources(found: dict[str, str]) -> list[str]:
         "",
     )
     if rapidapi_name:
+        # The role prompt pins jobs-api14, but code enforces it: a name no
+        # registered adapter has would leave the keyword search off (#1460).
+        registered = {cls.name for cls in REGISTERED_ADAPTERS}
+        if rapidapi_name not in registered:
+            log_event("onboarding_source_replaced", emitted=rapidapi_name[:100], used=_RAPIDAPI_FALLBACK)
+            rapidapi_name = _RAPIDAPI_FALLBACK
         sources.append(rapidapi_name)
 
     feed_urls_body = found.get("feed-urls.txt", "")

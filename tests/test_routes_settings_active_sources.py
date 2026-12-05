@@ -248,3 +248,112 @@ def test_dashboard_banner_suppressed_when_dismissed_cookie_set(client: TestClien
     )
     assert resp.status_code == 200
     assert "default adapter selection" not in resp.text.lower()
+
+
+# ───────────────────── After-swap line (#1460) ─────────────────────
+
+
+def _swap_lines(html: str) -> list[str]:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    return [p.get_text(" ", strip=True) for p in soup.find_all(attrs={"data-testid": "swap-notice"})]
+
+
+def _record(tmp_path: Path, changed_by: str, summary: str | None) -> None:
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "pipeline.db") as conn:
+        conn.execute(
+            "INSERT INTO config_changes (lever, changed_by, change_summary) VALUES ('active_sources', ?, ?)",
+            (changed_by, summary),
+        )
+
+
+def test_after_a_swap_the_page_says_so_in_one_line(client: TestClient, active_sources_path: Path, tmp_path) -> None:
+    active_sources_path.write_text("jobs-api14\ngreenhouse\n")
+    _record(tmp_path, registry.REPLACED_BY, "Replaced retired source jsearch with jobs-api14")
+    html = client.get("/settings/active-sources/").text
+    assert _swap_lines(html) == [
+        "Google Jobs search has shut down, so findajob now searches LinkedIn instead. Nothing for you to do."
+    ]
+    assert "jobs-api14" in _checked_adapters(html)
+
+
+def test_the_line_goes_after_a_later_change(client: TestClient, active_sources_path: Path, tmp_path) -> None:
+    active_sources_path.write_text("greenhouse\n")
+    _record(tmp_path, registry.REPLACED_BY, "Replaced retired source jsearch with jobs-api14")
+    _record(tmp_path, "manual", None)
+    assert _swap_lines(client.get("/settings/active-sources/").text) == []
+
+
+def test_user_is_not_asked_to_act_on_a_stale_or_unknown_name(client: TestClient, active_sources_path: Path) -> None:
+    """A retired name the swap could not replace, or a typo, goes to the operator's
+    health check; the page shows the user nothing about it (#1460)."""
+    active_sources_path.write_text("jsearch\njobs-apl4\ngreenhouse\n")
+    html = client.get("/settings/active-sources/").text
+    assert _swap_lines(html) == []
+    assert "Google Jobs" not in html
+    assert "jobs-apl4" not in html
+    assert active_sources_path.read_text() == "jsearch\njobs-apl4\ngreenhouse\n"
+
+
+def test_save_keeps_a_retired_source_triage_has_not_swapped(client: TestClient, active_sources_path: Path) -> None:
+    """Advisor finding: the page writes only registered names; dropping jsearch
+    before triage could swap it would end the swap and the operator's WARN."""
+    active_sources_path.write_text("jsearch\ngreenhouse\n")
+    resp = client.post("/settings/active-sources/", data={"adapter": ["greenhouse"]})
+    assert resp.status_code == 200
+    assert registry.listed_sources(active_sources_path) == ["greenhouse", "jsearch"]
+
+
+def test_save_drops_the_retired_source_when_its_successor_is_ticked(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    active_sources_path.write_text("jsearch\ngreenhouse\n")
+    client.post("/settings/active-sources/", data={"adapter": ["jobs-api14", "greenhouse"]})
+    assert registry.listed_sources(active_sources_path) == ["jobs-api14", "greenhouse"]
+
+
+def test_save_with_only_a_retired_source_is_not_the_default_list(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("jsearch\n")
+    client.post("/settings/active-sources/", data={})
+    assert registry.listed_sources(active_sources_path) == ["jsearch"]
+    assert "jobs-api14" not in registry._read_active_sources(active_sources_path)
+
+
+def test_save_writes_while_holding_the_shared_lock(client: TestClient, active_sources_path: Path, monkeypatch) -> None:
+    """Fable finding: prove the lock is held during the write, not just taken."""
+    import fcntl
+
+    lock_file = active_sources_path.with_name("." + active_sources_path.name + ".lock")
+    held: list[bool] = []
+    real_write = registry._write_active_sources
+
+    def write_and_probe(names, path=None):
+        with open(lock_file) as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held.append(True)
+            else:
+                fcntl.flock(probe, fcntl.LOCK_UN)
+                held.append(False)
+        real_write(names, path)
+
+    monkeypatch.setattr(registry, "_write_active_sources", write_and_probe)
+    client.post("/settings/active-sources/", data={"adapter": ["greenhouse"]})
+    assert held == [True]
+    assert registry.listed_sources(active_sources_path) == ["greenhouse"]
+
+
+def test_save_goes_ahead_when_the_lock_cannot_be_taken(
+    client: TestClient, active_sources_path: Path, monkeypatch
+) -> None:
+    def no_lock(_path=None):
+        raise PermissionError("no lock")
+
+    monkeypatch.setattr(registry, "active_sources_lock", no_lock)
+    resp = client.post("/settings/active-sources/", data={"adapter": ["greenhouse"]})
+    assert "Could not write file" not in resp.text
+    assert registry.listed_sources(active_sources_path) == ["greenhouse"]

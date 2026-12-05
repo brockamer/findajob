@@ -38,6 +38,7 @@ _LEVERS: dict[str, str] = {
     "model_overrides": "config/model_overrides.yaml",
     "free_mode": "config/free_mode.yaml",
     "search_settings": "config/search_settings.yaml",
+    "active_sources": "config/active_sources.txt",
 }
 
 

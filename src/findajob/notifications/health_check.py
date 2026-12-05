@@ -3,9 +3,11 @@
 import os
 import re
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
+from findajob.fetchers.adapters.registry import SkippedSource
 from findajob.notifications.ntfy import db_connect, recent_log_events, send
 from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
@@ -261,6 +263,90 @@ def _read_profile_text(base: str) -> str:
         return ""
 
 
+def _source_issues(
+    events: list[dict],
+    skipped: list[SkippedSource],
+    active: list[str],
+    configured: Callable[[str], bool] | None = None,
+) -> list[str]:
+    """Operator lines about job sources (#1460): a retired source triage swapped,
+    one it could not swap and why, a name findajob ignores, a ticked Jobs API
+    with no key, and searches RapidAPI refused.
+
+    ``events`` is the health-check window; ``skipped`` is
+    ``registry.skipped_sources()``; ``active`` is ``registry.listed_sources()``
+    (the names written in the file, never the default list);
+    ``configured`` defaults to ``registry.source_is_configured``. These lines
+    are for whoever runs the stack: the user is never asked to act on them.
+    """
+    from findajob.fetchers.adapters.registry import RETIRED_SUCCESSORS, plain_name, source_is_configured
+
+    is_configured = configured or source_is_configured
+    lines: list[str] = []
+    for e in events:
+        if e.get("event") == "adapter_replaced":
+            old, new = str(e.get("adapter", "?")), str(e.get("successor", "?"))
+            lines.append(
+                f"NOTE: findajob switched {plain_name(old)} ({old}) to {plain_name(new)} ({new}) in "
+                f"config/active_sources.txt. To undo, untick {plain_name(new)} on Settings → Active sources."
+            )
+    last_skip: dict[str, str] = {}
+    for e in events:
+        if e.get("event") == "adapter_replace_skipped":
+            last_skip[str(e.get("adapter", ""))] = str(e.get("reason", ""))
+        elif e.get("event") == "adapter_replace_failed":
+            # A check that raised, or a read/write that failed, applies to every retired name.
+            for s in skipped:
+                last_skip[s.name] = f"failed: {e.get('phase', '?')}"
+    only_skipped = bool(skipped) and set(active) <= {s.name for s in skipped}
+    for s in skipped:
+        if s.successor:
+            reason = last_skip.get(s.name)
+            if reason == "no_key":
+                why = "this stack has no RapidAPI key (RAPIDAPI_KEY)"
+            elif reason and reason.startswith("check_failed: "):
+                why = f"the Jobs API key check failed ({reason.removeprefix('check_failed: ')})"
+            elif reason and reason.startswith("failed: "):
+                why = f"the swap failed at the {reason.removeprefix('failed: ')} step (see adapter_replace_failed)"
+            else:
+                why = "triage has not tried yet"
+            lines.append(
+                f"WARN: config/active_sources.txt still lists {s.name} ({s.plain_name}, shut down), so nothing is "
+                f"searched there, and findajob could not switch it to {s.successor} ({s.successor_plain_name}): "
+                f"{why}. The next triage switches it once a working RAPIDAPI_KEY is set."
+            )
+        elif s.retired:
+            lines.append(
+                f"WARN: config/active_sources.txt lists {s.name} ({s.plain_name}), which findajob no longer "
+                "supports; it is ignored. Pick another source on Settings → Active sources."
+            )
+        else:
+            lines.append(
+                f'WARN: "{s.name}" in config/active_sources.txt is not a source findajob knows; it is ignored. '
+                "Remove it on Settings → Active sources."
+            )
+    if only_skipped:
+        lines.append(
+            "WARN: no source in config/active_sources.txt is searched, so this stack finds no new jobs. "
+            "Tick at least one source it should use on Settings → Active sources and save."
+        )
+    # A replacement source that is ticked but cannot run: a key set only under
+    # the retired source's own variable (JSEARCH_API_KEY) does not carry over.
+    for name in dict.fromkeys(RETIRED_SUCCESSORS.values()):
+        if name in active and not is_configured(name):
+            lines.append(
+                f"WARN: {plain_name(name)} has no RapidAPI key, so it searches nothing. "
+                "Set RAPIDAPI_KEY in data/.env and restart findajob."
+            )
+    refused = sum(1 for e in events if e.get("event") == "jobsapi_403")
+    if refused:
+        lines.append(
+            f"WARN: RapidAPI refused {refused} Jobs API search(es) in the last 25h, so they found nothing. "
+            "Check that your RapidAPI account is subscribed to Jobs API and that RAPIDAPI_KEY is right."
+        )
+    return lines
+
+
 def cmd_health_check() -> None:
     events = recent_log_events(hours=25)
 
@@ -342,6 +428,19 @@ def cmd_health_check() -> None:
     # Target Role section would silently score-1 a job the candidate wants —
     # surface it so the operator can edit the rule or the profile.
     issues.extend(_prefilter_target_overlap_issues(_read_profile_text(BASE)))
+
+    # ── Retired or unknown job sources (#1460) ───────────────────────────
+    # A stale name in active_sources.txt turns a search off with only a log
+    # line; tell the operator here (#1460).
+    from findajob.fetchers.adapters import registry as _sources
+
+    try:
+        issues.extend(_source_issues(events, _sources.skipped_sources(), _sources.listed_sources()))
+    except (OSError, UnicodeDecodeError):
+        issues.append(
+            "WARN: findajob couldn't read your list of active sources, "
+            "so it skipped the check for sources that aren't searched."
+        )
 
     # ── System resource checks ──────────────────────────────────────────
     try:

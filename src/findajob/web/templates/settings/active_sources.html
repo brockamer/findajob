@@ -23,6 +23,10 @@
     {% endif %}
   </p>
 
+  {% for line in swap_notices %}
+  <p class="mb-6 text-sm text-slate-700" data-testid="swap-notice">{{ line }}</p>
+  {% endfor %}
+
   <form
     hx-post="/settings/active-sources/"
     hx-target="#save-result"

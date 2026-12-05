@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- **A retired job source in your list no longer turns a search off without anyone knowing** (#1460). If `config/active_sources.txt` still lists `jsearch` (Google Jobs, retired in #1095), the next triage run replaces it with `jobs-api14` (Jobs API, which searches LinkedIn), but only when the stack has a RapidAPI key that passes the Jobs API check; the swap is recorded as a `config_changes` row, and `/settings/active-sources/` tells the user "Google Jobs search has shut down, so findajob now searches LinkedIn instead. Nothing for you to do." Undo it by unticking Jobs API on that page. Without a working key the file is left alone and the daily health check tells the operator why. A name findajob does not know, such as a typo, is ignored and reported in the health check; the user is not asked to do anything. The health check also warns when Jobs API is ticked but has no `RAPIDAPI_KEY` (a key set only as `JSEARCH_API_KEY` does not carry over), when RapidAPI refuses Jobs API searches, which usually means the account is not subscribed to it, and when the list cannot be read. Onboarding now writes only a source findajob has, and uses Jobs API in place of any other name the interview gives. No migration and no operator step.
+
 ## [0.43.0] — 2026-12-05
 
 This release switches findajob to the redesigned pages. findajob now opens on **Next steps**, and the top bar leads to Next steps, All jobs and Learned. Bookmarks to the old pages still work: each one takes you to the matching new page.

@@ -64,12 +64,12 @@ def test_picker_emission_writes_active_sources_txt(tmp_path: Path) -> None:
     (tmp_path / "data").mkdir()
     (tmp_path / "candidate_context").mkdir()
 
-    parsed = parse_emission(_emission_with_picker("jsearch"))
+    parsed = parse_emission(_emission_with_picker("jobs-api14-indeed"))
     inject(tmp_path, parsed.found, skip_smoke_check=True)
 
     active_sources = tmp_path / "config" / "active_sources.txt"
     assert active_sources.exists()
-    assert active_sources.read_text().strip() == "jsearch"
+    assert active_sources.read_text().strip() == "jobs-api14-indeed"
 
 
 def test_picker_emission_jobs_api14(tmp_path: Path) -> None:
@@ -164,10 +164,11 @@ def test_inject_does_not_gate_to_feed_config_when_active_adapter_configured(
     assert result.decision.gate_to_feed_config is False
 
 
-def test_inject_does_not_gate_when_emission_names_retired_adapter(tmp_path: Path) -> None:
-    """#1095: JSearch is retired, so a stale emission naming it is an unknown name.
-    It must not crash and must not send the candidate to a key form for a source
-    that no longer runs."""
+def test_inject_replaces_a_retired_adapter_in_the_emission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1095 retired JSearch; #1460: a stale emission naming it writes jobs-api14
+    instead, so the keyword search runs, and the key form asks for jobs-api14's key."""
+    monkeypatch.delenv("JOBS_API14_KEY", raising=False)
+    monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
     (tmp_path / "config").mkdir()
     (tmp_path / "data").mkdir()
     (tmp_path / "candidate_context").mkdir()
@@ -175,5 +176,6 @@ def test_inject_does_not_gate_when_emission_names_retired_adapter(tmp_path: Path
     parsed = parse_emission(_emission_with_picker("jsearch"))
     result = inject(tmp_path, parsed.found, skip_smoke_check=True)
 
-    assert result.decision.gate_to_feed_config is False
-    assert result.decision.pending_adapter is None
+    assert (tmp_path / "config" / "active_sources.txt").read_text().strip() == "jobs-api14"
+    assert result.decision.gate_to_feed_config is True
+    assert result.decision.pending_adapter == "jobs-api14"
