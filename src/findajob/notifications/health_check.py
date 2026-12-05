@@ -294,6 +294,10 @@ def _source_issues(
     for e in events:
         if e.get("event") == "adapter_replace_skipped":
             last_skip[str(e.get("adapter", ""))] = str(e.get("reason", ""))
+        elif e.get("event") == "adapter_replace_failed":
+            # A check that raised, or a read/write that failed, applies to every retired name.
+            for s in skipped:
+                last_skip[s.name] = f"failed: {e.get('phase', '?')}"
     only_skipped = bool(skipped) and set(active) <= {s.name for s in skipped}
     for s in skipped:
         if s.successor:
@@ -302,6 +306,8 @@ def _source_issues(
                 why = "this stack has no RapidAPI key (RAPIDAPI_KEY)"
             elif reason and reason.startswith("check_failed: "):
                 why = f"the Jobs API key check failed ({reason.removeprefix('check_failed: ')})"
+            elif reason and reason.startswith("failed: "):
+                why = f"the swap failed at the {reason.removeprefix('failed: ')} step (see adapter_replace_failed)"
             else:
                 why = "triage has not tried yet"
             lines.append(
@@ -322,8 +328,7 @@ def _source_issues(
     if only_skipped:
         lines.append(
             "WARN: no source in config/active_sources.txt is searched, so this stack finds no new jobs. "
-            "Tick the sources it should use on Settings → Active sources and save (saving with nothing "
-            "ticked falls back to the default list)."
+            "Tick at least one source it should use on Settings → Active sources and save."
         )
     # A replacement source that is ticked but cannot run: a key set only under
     # the retired source's own variable (JSEARCH_API_KEY) does not carry over.

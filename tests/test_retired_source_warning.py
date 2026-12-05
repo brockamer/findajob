@@ -142,7 +142,7 @@ def test_failed_write_keeps_the_file_and_logs(stack, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr("findajob.fetchers.adapters.registry.os.replace", boom)
     assert replace_retired_sources(conn, active, _ok) == []
     assert active.read_text() == "jsearch\n"
-    assert not active.with_suffix(".txt.tmp").exists()
+    assert not active.with_suffix(".txt.swap.tmp").exists()
     assert conn.execute("SELECT COUNT(*) FROM config_changes").fetchone()[0] == 0
     assert [e["phase"] for e in _events(log, "adapter_replace_failed")] == ["write"]
 
@@ -237,3 +237,17 @@ def test_listed_sources_never_returns_the_defaults(tmp_path: Path) -> None:
     assert registry.listed_sources(active) == []
     active.write_text("# h\njsearch\n\ngreenhouse\n")
     assert registry.listed_sources(active) == ["jsearch", "greenhouse"]
+
+
+def test_a_save_during_the_check_is_not_overwritten(stack) -> None:
+    """Review finding: the check is a network call; a page save in that window
+    must survive, and the swap applies to what is on disk after the check."""
+    conn, active, _ = stack
+    active.write_text("jsearch\ngreenhouse\n")
+
+    def ready(_n: str) -> tuple[bool, str]:
+        active.write_text("jsearch\nashby\n")  # the user saved meanwhile
+        return True, ""
+
+    assert replace_retired_sources(conn, active, ready) == [("jsearch", "jobs-api14")]
+    assert active.read_text() == "jobs-api14\nashby\n"

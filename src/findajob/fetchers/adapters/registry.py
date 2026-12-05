@@ -309,6 +309,14 @@ def replace_retired_sources(
                 log_event("adapter_replace_skipped", adapter=old, successor=successor, reason=reason[:300])
     if not usable:
         return []
+    # Re-read after the check (a network call): a save on the Active sources
+    # page while it ran must not be overwritten with the older copy.
+    try:
+        lines = target.read_text().splitlines(keepends=True)
+    except (OSError, UnicodeDecodeError) as exc:
+        log_event("adapter_replace_failed", phase="read", error_type=type(exc).__name__, error=str(exc)[:500])
+        return []
+    listed = [line.strip() for line in lines]
 
     present = {n for n in listed if n and not n.startswith("#")}
     swaps: list[tuple[str, str]] = []
@@ -326,7 +334,8 @@ def replace_retired_sources(
         present.add(new)
         out.append(new + ("\n" if line.endswith("\n") else ""))
 
-    tmp = target.with_suffix(target.suffix + ".tmp")
+    # Its own temp name, so it cannot interleave with the settings page's writer.
+    tmp = target.with_suffix(target.suffix + ".swap.tmp")
     try:
         tmp.write_text("".join(out))
         shutil.copymode(target, tmp)

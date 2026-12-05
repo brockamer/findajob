@@ -70,8 +70,7 @@ def test_a_list_with_nothing_searched_gets_one_more_line() -> None:
     lines = _source_issues([], [SkippedSource(name="jobs-apl4", retired=False, successor=None)], ["jobs-apl4"], _yes)
     assert lines[-1] == (
         "WARN: no source in config/active_sources.txt is searched, so this stack finds no new jobs. "
-        "Tick the sources it should use on Settings → Active sources and save (saving with nothing ticked "
-        "falls back to the default list)."
+        "Tick at least one source it should use on Settings → Active sources and save."
     )
 
 
@@ -171,3 +170,10 @@ def test_no_key_line_for_a_stack_on_the_default_list(monkeypatch, tmp_path) -> N
     monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
     health_check.cmd_health_check()
     assert not any("has no RapidAPI key" in body for body in sent)
+
+
+def test_a_failed_swap_names_the_failed_step() -> None:
+    events = [{"event": "adapter_replace_failed", "phase": "check", "error_type": "RuntimeError"}]
+    line = _source_issues(events, [JSEARCH], ["jsearch", "greenhouse"], _yes)[0]
+    assert "the swap failed at the check step (see adapter_replace_failed)." in line
+    assert "triage has not tried yet" not in line
