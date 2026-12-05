@@ -20,7 +20,7 @@ def _no(_name: str) -> bool:
 
 
 def test_nothing_skipped_says_nothing() -> None:
-    assert _source_issues([{"event": "jobs_fetched"}], [], ["jobs-api14"], configured=_no) == []
+    assert _source_issues([{"event": "jobs_fetched"}], [], ["jobs-api14"], configured=_yes) == []
 
 
 def test_each_kind_of_skipped_name_gets_its_own_line() -> None:
@@ -89,3 +89,44 @@ def test_cmd_health_check_sends_the_line_and_leaves_the_file(monkeypatch, tmp_pa
     health_check.cmd_health_check()
     assert sent and "WARN: Google Jobs search has shut down, so nothing is searched there." in sent[0]
     assert active.read_text() == "jsearch\ngreenhouse\n"
+
+
+def test_key_line_after_the_user_saved_the_switch() -> None:
+    """Review finding: saving Active sources drops jsearch from the file, so the
+    key check must not depend on the retired name still being listed."""
+    lines = _source_issues([], [], ["jobs-api14", "greenhouse"], configured=_no)
+    assert lines == [
+        "WARN: Jobs API has no RapidAPI key, so it searches nothing. "
+        "Set RAPIDAPI_KEY in data/.env and restart findajob."
+    ]
+    assert _source_issues([], [], ["jobs-api14"], configured=_yes) == []
+
+
+def test_unreadable_file_gives_one_line_not_a_crash(monkeypatch, tmp_path) -> None:
+    from findajob.fetchers.adapters import registry
+
+    def boom(*_a, **_k):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(registry, "skipped_sources", boom)
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT)"
+    )
+    (tmp_path / "companies").mkdir()
+    sent: list[str] = []
+    monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: [])
+    monkeypatch.setattr(health_check, "db_connect", lambda: conn)
+    monkeypatch.setattr(health_check, "BASE", str(tmp_path))
+    monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
+    health_check.cmd_health_check()
+    assert (
+        sent
+        and (
+            "WARN: findajob couldn't read your list of active sources, "
+            "so it skipped the check for sources that aren't searched."
+        )
+        in sent[0]
+    )

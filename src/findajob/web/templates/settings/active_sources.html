@@ -33,7 +33,7 @@
       {% elif s.retired %}
       <li>{{ s.plain_name }} is no longer available, so nothing is searched there. Tick another source below and save.</li>
       {% else %}
-      <li>&ldquo;{{ s.name }}&rdquo; is not a source findajob knows, so nothing is searched there. Save this page to remove it.</li>
+      <li>&ldquo;{{ s.name }}&rdquo; is not a source findajob knows, so nothing is searched there. {% if only_skipped %}Tick the sources you want below and save.{% else %}Save this page to remove it.{% endif %}</li>
       {% endif %}
       {% endfor %}
     </ul>

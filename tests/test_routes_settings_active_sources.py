@@ -294,3 +294,21 @@ def test_get_names_an_unknown_source(client: TestClient, active_sources_path: Pa
 def test_get_shows_no_notice_when_every_source_is_known(client: TestClient, active_sources_path: Path) -> None:
     active_sources_path.write_text("jobs-api14\ngreenhouse\n")
     assert _notice(client.get("/settings/active-sources/").text) == ""
+
+
+def test_notice_escapes_a_name_from_the_file(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("<script>x</script>\n")
+    html = client.get("/settings/active-sources/").text
+    assert "<script>x</script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_only_unsearched_names_asks_to_tick_not_to_save(client: TestClient, active_sources_path: Path) -> None:
+    """Saving with nothing ticked falls back to the default list (paid sources
+    included), so the notice must not tell the user to just save (#1460)."""
+    active_sources_path.write_text("jobs-apl4\n")
+    html = client.get("/settings/active-sources/").text
+    notice = _notice(html)
+    assert "Tick the sources you want below and save." in notice
+    assert "Save this page to remove it." not in notice
+    assert _checked_adapters(html) == set()

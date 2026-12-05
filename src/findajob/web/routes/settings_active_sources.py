@@ -59,11 +59,16 @@ def get_active_sources_editor(request: Request) -> HTMLResponse:
     file_present = _registry._active_sources_path().exists()
     # Names in the file that triage skips (a retired source, a typo), #1460.
     skipped = _registry.skipped_sources() if file_present else []
+    # When nothing in the file is searched, no box is ticked, and saving with
+    # nothing ticked falls back to the default list, which includes paid
+    # sources. The notice then asks the user to tick sources rather than to
+    # save the page as it is.
+    only_skipped = bool(skipped) and not any(row["checked"] for row in rows)
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
         name="settings/active_sources.html",
-        context={"rows": rows, "file_present": file_present, "skipped": skipped},
+        context={"rows": rows, "file_present": file_present, "skipped": skipped, "only_skipped": only_skipped},
     )
 
 

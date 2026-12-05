@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
+from findajob.fetchers.adapters.registry import SkippedSource
 from findajob.notifications.ntfy import db_connect, recent_log_events, send
 from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
@@ -264,7 +265,7 @@ def _read_profile_text(base: str) -> str:
 
 def _source_issues(
     events: list[dict],
-    skipped: list,
+    skipped: list[SkippedSource],
     active: list[str],
     configured: Callable[[str], bool] | None = None,
 ) -> list[str]:
@@ -272,11 +273,13 @@ def _source_issues(
     replacement that has no key, and searches RapidAPI refused (#1460).
 
     ``events`` is the health-check window; ``skipped`` is
-    ``registry.skipped_sources()``; ``active`` is the active-sources list;
+    ``registry.skipped_sources()``; ``active`` is the active-sources list
+    (a key-missing line names a ticked replacement whether or not the retired
+    name is still listed);
     ``configured`` defaults to ``registry.source_is_configured``. Nothing here
     changes the list: the user picks a replacement, because it can cost money.
     """
-    from findajob.fetchers.adapters.registry import plain_name, source_is_configured
+    from findajob.fetchers.adapters.registry import RETIRED_SUCCESSORS, plain_name, source_is_configured
 
     is_configured = configured or source_is_configured
     lines: list[str] = []
@@ -296,9 +299,11 @@ def _source_issues(
                 f'WARN: "{s.name}" in your active sources is not a source findajob knows, so nothing is '
                 "searched there. Open Settings → Active sources and save to fix the list."
             )
-    # A replacement the user ticked but cannot run: a key set only under the
-    # retired source's own variable (JSEARCH_API_KEY) does not carry over.
-    for name in dict.fromkeys(s.successor for s in skipped if s.successor):
+    # A replacement source that is ticked but cannot run: a key set only under
+    # the retired source's own variable (JSEARCH_API_KEY) does not carry over.
+    # Checked against the active list, not the skipped names, because saving
+    # Settings → Active sources drops the retired name from the file.
+    for name in dict.fromkeys(RETIRED_SUCCESSORS.values()):
         if name in active and not is_configured(name):
             lines.append(
                 f"WARN: {plain_name(name)} has no RapidAPI key, so it searches nothing. "
@@ -400,7 +405,13 @@ def cmd_health_check() -> None:
     # line; say so here, with what to pick instead.
     from findajob.fetchers.adapters import registry as _sources
 
-    issues.extend(_source_issues(events, _sources.skipped_sources(), _sources._read_active_sources()))
+    try:
+        issues.extend(_source_issues(events, _sources.skipped_sources(), _sources._read_active_sources()))
+    except (OSError, UnicodeDecodeError):
+        issues.append(
+            "WARN: findajob couldn't read your list of active sources, "
+            "so it skipped the check for sources that aren't searched."
+        )
 
     # ── System resource checks ──────────────────────────────────────────
     try:
