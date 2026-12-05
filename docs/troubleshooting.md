@@ -103,7 +103,7 @@ Common causes: an OpenRouter error (rate limit, no balance, a model outage) or a
 
 ### "A job shows 'Briefing ready (N days)' but is back in the scored list"
 
-After Research it, a briefing waits for you to choose Write my application or Pass. If you do not choose within the decision window (14 days by default, set by `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` in `data/.env`; `0` turns it off), the watchdog returns the job to `scored`. The briefing is kept. Open it from the job's page and choose Write my application or Pass there, or use Research it on the job: either one brings the briefing back without running the research again or paying for it twice.
+After Research it, a briefing waits for you to choose Write my application or Pass. If you do not choose within the decision window (14 days by default, set by `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` in `data/.env`; `0` turns it off), the watchdog returns the job to `scored`. The briefing is kept. Open the job's page: it reads Briefing ready again. Choose Write my application, which continues from the kept briefing without running the research again or paying for it twice, or choose Pass.
 
 ```bash
 jq -c 'select(.event == "briefing_ready_stale_reset" or .event == "briefing_resurfaced")' state/logs/pipeline.jsonl | tail -5

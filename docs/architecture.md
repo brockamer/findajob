@@ -157,7 +157,7 @@ User chooses "Research it" on a job page, a Next steps card or the decide deck
 POST /jobs/{fp}/research  (findajob.web.routes.jobs; the classic board calls the same
   gate from POST /board/jobs/{fp}/prep) → findajob.actions.request_prep
   idempotency guard: no-op if stage in (prep_in_progress, materials_drafted)
-  concurrency cap: 429 if 3 preps already in flight
+  concurrency cap: 3 preps in flight (the job page shows the "findajob is already working on other jobs" notice; the classic board route answers 429)
   stage → prep_in_progress; spawns scripts/prep_application.py --phase=a via Popen
           │
           ▼
@@ -255,7 +255,8 @@ briefing, otherwise to `scored` (#1424).
 The same watchdog run also ends the briefing decision window: a job left at
 `briefing_ready` for longer than `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` (default
 14; `0` turns this off) returns to `scored`. `prep_folder_path` is kept, so the
-job page still shows the briefing, and Research it moves the job straight
+job page still shows the briefing, Write my application continues from it, and the
+classic board's Flag for Prep moves the job straight
 back to `briefing_ready` without running Phase A again
 (`findajob.actions.resurface_briefing`, #1222).
 

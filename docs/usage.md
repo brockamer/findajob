@@ -232,7 +232,7 @@ The buttons depend on where the job is.
 
 For a speculative job, **I sent it** replaces **I applied**. A job that findajob is researching, or that is a duplicate, has no buttons.
 
-**Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Learned](#learned-learned)); it does not change the next day's scores by itself. It is not offered while research runs.
+**Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Similar to jobs you turned down](#materials-on-the-job-page)); it does not change the next day's scores by itself. It is not offered while research runs.
 
 **Interview scheduled** also writes interview-prep materials in the job's folder. **They passed** records why in the reason list; the reason you record there doesn't count the way your own passes do: it never feeds rule suggestions or counts as a turned-down job. The buttons in the table that start with **Undo** take a move back.
 
@@ -266,7 +266,7 @@ If the reason you want isn't here, use *Other* and put the detail in your notes.
 
 The list is editable. Open **Settings** in the Setup menu (`/settings/reject-reasons/`) to add, remove, or rename entries. Changes apply on the next page load — no container restart needed. Tick **title-signal** for reasons that mean the scorer misread the job title (e.g., "Skills Mismatch", "Wrong Domain") — those reasons feed the weekly analysis that proposes hide-titles rules.
 
-Under each reason the page asks: *When you pick "…", what are you saying no to?* Answer **The kind of job** when similar jobs should score lower, **The company** when it is that employer you don't want, or **Just this posting** when the reason says nothing about the role or the employer — location, pay, or a posting that had closed. The answer tells the learning trial (see *The Materials viewer*) what it may learn from that reason. The ten default reasons come with answers already filled in. A reason you add has none until you pick one; until then the page shows "Answer this so findajob knows what to learn from it." and findajob learns nothing from that reason.
+Under each reason the page asks: *When you pick "…", what are you saying no to?* Answer **The kind of job** when similar jobs should score lower, **The company** when it is that employer you don't want, or **Just this posting** when the reason says nothing about the role or the employer — location, pay, or a posting that had closed. The answer tells the learning trial (see [Similar to jobs you turned down](#materials-on-the-job-page)) what it may learn from that reason. The ten default reasons come with answers already filled in. A reason you add has none until you pick one; until then the page shows "Answer this so findajob knows what to learn from it." and findajob learns nothing from that reason.
 
 A reason you remove from the taxonomy doesn't break older rejections that used it — the You passed list shows historical entries even if the reason no longer appears in the current list.
 
@@ -302,7 +302,7 @@ Prep runs in two phases in the background. **Research it** runs Phase A (company
 
 **Waitlist resurface:** when an active application at the same company ends in rejection or withdrawal, ntfy fires a notification pointing back at the later job. ("You waitlisted *Acme — Ops Lead*. Your *Acme — Site Manager* application was just rejected. Reconsider?")
 
-**Backup** holds jobs you withdrew from but might revisit if your other opportunities fall through. **I withdrew — keep as a backup** (on an applied or interviewing job) puts a job there instead of on the Withdrew chip, where there is no easy way back. **Back in play** restores the job to its prior stage (usually Applied or Interviewing). **Backup is not rejection.** Your backup jobs never feed back into the scorer's training.
+**Backup** holds jobs you withdrew from but might revisit if your other opportunities fall through. **I withdrew — keep as a backup** (on an applied or interviewing job) puts a job there instead of on the Withdrew chip, which is for applications you have closed out. **Back in play** restores the job to its prior stage (usually Applied or Interviewing). **Backup is not rejection.** Your backup jobs never feed back into the scorer's training.
 
 **They passed** (a company's no) keeps the job's folder with your other application materials. **Undo — they didn't pass** moves the job back to the stage it had before (usually Applied) and takes away the marker file, and **Change reason** edits the reason. A company's rejection does not count as one of your own rejections when findajob learns from the jobs you turn down. The default reason is "Company passed"; for a company that went quiet, record "Other" with a note.
 
@@ -347,7 +347,7 @@ cobot: collaborative robotics
 
 Everything prep writes is on the job's page, under the step that made it, and renders inline: Markdown is styled, the JD is linked back to the original posting URL, and `.docx` files are offered as downloads. Each folder file also has an address of its own under `/materials/<fingerprint>/<file>`, which **Read** opens as a plain read view with **Back to the job**. All served locally. `/materials/` and `/materials/<fingerprint>/` themselves redirect, to the Ready for you list and to the job's page.
 
-**Briefing gate:** a job waiting at Briefing ready (Phase A done) shows **Write my application**, which runs Phase B, next to **Pass ▾**, which asks for a reason and removes the job the same way a pass anywhere does, so it still counts as a job you turned down. A job the decision window returned to New with its briefing kept shows the same buttons.
+**Briefing gate:** a job waiting at Briefing ready (Phase A done) shows **Write my application**, which runs Phase B, next to **Pass ▾**, which asks for a reason and removes the job the same way a pass anywhere does, so it still counts as a job you turned down. A job whose decision window ran out shows Briefing ready again, with its briefing kept and the same buttons.
 
 **Similar to jobs you turned down:** under a job's header, a line such as "Similar to 3 jobs you turned down." can appear. It means findajob found this job resembles jobs you rejected, or comes from a company you rejected. Click **Why?** to see up to three of them, by title and company; the list names only jobs you turned down. Interviews and offers count the other way:
 
