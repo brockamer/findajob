@@ -45,9 +45,9 @@ def cmd_apply_reminder() -> None:
     checklist = (
         f"\n---\n"
         f"1. {_p(n_dashboard, 'strong match', 'strong matches')} waiting — "
-        f"flag the keepers, pass on the rest\n"
+        f"Research it or Pass on each\n"
         f"2. {_p(n_ready, 'application')} ready to send — review and submit\n"
-        f"3. {_p(n_review, 'job')} for you to review — promote or pass\n"
+        f"3. {_p(n_review, 'job')} for you to check\n"
         f"---\n"
         f"Applications submitted to date: {n_applied}\n"
         f"Set aside for later: {n_waitlisted}"
