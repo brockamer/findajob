@@ -11,6 +11,11 @@ query string is reflected.
 
 ``FINDAJOB_CLASSIC_PAGES=1`` turns the redirects off and every old page renders again at its own
 address. It is a temporary rollback switch, read at request time; #1407 removes it.
+
+``full_page_only`` is the other half. The classic layout boosts its links and forms, and htmx would swap
+a redesigned page's body under the classic ``<head>``. A boosted GET to a redesigned page therefore
+answers ``HX-Redirect`` to its own address, so the browser does one full load. It does not read the
+classic-pages switch: the redesigned pages exist in both modes.
 """
 
 from __future__ import annotations
@@ -28,6 +33,14 @@ CLASSIC_PAGES_ENV = "FINDAJOB_CLASSIC_PAGES"
 
 class MovedToNewPage(Exception):
     """Raised by ``redirect_old_page``; ``create_app`` answers it with a 302 to ``location``."""
+
+    def __init__(self, location: str) -> None:
+        super().__init__(location)
+        self.location = location
+
+
+class NeedsFullPage(Exception):
+    """Raised by ``full_page_only``; ``create_app`` answers it with ``HX-Redirect: location``."""
 
     def __init__(self, location: str) -> None:
         super().__init__(location)
@@ -79,3 +92,19 @@ def redirect_old_page(request: Request) -> None:
     location = target_for(request)
     if location is not None:
         raise MovedToNewPage(location)
+
+
+def full_page_only(request: Request) -> None:
+    """Dependency: raise ``NeedsFullPage`` for a boosted GET (``HX-Boosted: true``) to a redesigned page.
+
+    The location is the request's own path and query, as a same-origin path with exactly one leading
+    slash.
+    """
+    if request.method != "GET" or request.headers.get("HX-Boosted", "").strip().lower() != "true":
+        return
+    # scope["path"], not request.url.path: a path starting "//" parses as a host in a URL.
+    location = "/" + str(request.scope["path"]).lstrip("/\\")
+    query = request.scope.get("query_string", b"").decode("latin-1")
+    if query:
+        location += "?" + query
+    raise NeedsFullPage(location)

@@ -189,3 +189,88 @@ def test_the_marker_turns_the_switch_on(client: TestClient) -> None:
 
 def test_without_the_marker_the_switch_is_off(client: TestClient) -> None:
     assert client.get("/board/dashboard", follow_redirects=False).status_code == 302
+
+
+# --- #1406 d3: a boosted click from an old page into a new page loads it in full -------------------
+
+BOOSTED = {"HX-Request": "true", "HX-Boosted": "true"}
+# Pages of the new shell, one per router family the safety net covers.
+NEW_PAGES = ["/next/", "/jobs/", "/board/filter-proposals/"]
+
+
+@pytest.mark.parametrize("path", NEW_PAGES)
+def test_boosted_get_into_a_new_page_answers_hx_redirect(client: TestClient, path: str) -> None:
+    response = client.get(path, headers=BOOSTED, follow_redirects=False)
+    assert response.status_code == 200
+    assert response.text == ""
+    assert response.headers["hx-redirect"] == path
+
+
+def test_boosted_redirect_keeps_the_query(client: TestClient) -> None:
+    response = client.get("/jobs/?view=applied", headers=BOOSTED, follow_redirects=False)
+    assert response.status_code == 200
+    assert response.text == ""
+    assert response.headers["hx-redirect"] == "/jobs/?view=applied"
+
+
+def test_boosted_redirect_holds_in_classic_mode_too(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FINDAJOB_CLASSIC_PAGES", "1")
+    response = client.get("/next/", headers=BOOSTED, follow_redirects=False)
+    assert response.status_code == 200
+    assert response.text == ""
+    assert response.headers["hx-redirect"] == "/next/"
+
+
+@pytest.mark.parametrize("path", ["/next/steps", "/jobs/rows"])
+def test_plain_fragments_are_not_redirected(client: TestClient, path: str) -> None:
+    response = client.get(path, headers=HX, follow_redirects=False)
+    assert response.status_code == 200
+    assert "hx-redirect" not in response.headers
+    assert response.text != ""
+
+
+def test_plain_get_of_a_new_page_renders_it(client: TestClient) -> None:
+    response = client.get("/next/", follow_redirects=False)
+    assert response.status_code == 200
+    assert "hx-redirect" not in response.headers
+    assert "<html" in response.text.lower()
+
+
+def test_boosted_post_on_a_new_page_router_is_not_turned_into_hx_redirect(client: TestClient) -> None:
+    """Only a GET reloads: a boosted POST to a covered router answers as it always did."""
+    response = client.post(
+        "/jobs/view-prefs", data={"view": "new", "do": "reset"}, headers=BOOSTED, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert "hx-redirect" not in response.headers
+    assert response.headers["location"].startswith("/jobs/")
+
+
+def test_boosted_get_that_is_not_true_is_untouched(client: TestClient) -> None:
+    response = client.get("/next/", headers={"HX-Request": "true", "HX-Boosted": "false"}, follow_redirects=False)
+    assert response.status_code == 200
+    assert "hx-redirect" not in response.headers
+
+
+def test_boosted_get_of_an_old_page_is_still_a_redirect_not_a_reload(client: TestClient) -> None:
+    """The old pages keep their own answer: the 302 of d1, which htmx follows with the right swap."""
+    response = client.get("/board/dashboard", headers=BOOSTED, follow_redirects=False)
+    assert response.status_code == 302
+    assert "hx-redirect" not in response.headers
+
+
+def test_full_page_location_collapses_a_leading_double_slash() -> None:
+    from starlette.requests import Request
+
+    from findajob.web.switch_over import NeedsFullPage, full_page_only
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "//x",
+        "query_string": b"a=1",
+        "headers": [(b"hx-boosted", b"true")],
+    }
+    with pytest.raises(NeedsFullPage) as caught:
+        full_page_only(Request(scope))
+    assert caught.value.location == "/x?a=1"

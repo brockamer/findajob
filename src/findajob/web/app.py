@@ -42,7 +42,7 @@ from findajob.web.onboarding_guard import onboarding_complete
 from findajob.web.restore import MAX_UPLOAD_BYTES
 from findajob.web.routes import materials as _materials_routes
 from findajob.web.routes import router as _aggregated_router
-from findajob.web.switch_over import MovedToNewPage
+from findajob.web.switch_over import MovedToNewPage, NeedsFullPage
 
 
 def create_app(
@@ -184,6 +184,12 @@ def create_app(
     @app.exception_handler(MovedToNewPage)
     async def _moved_to_new_page(request: Request, exc: MovedToNewPage) -> Response:
         return RedirectResponse(exc.location, status_code=302)
+
+    # #1406: a boosted click from a classic page into a redesigned page reloads it in full: htmx follows
+    # HX-Redirect with a plain page load, so the new page keeps its own head.
+    @app.exception_handler(NeedsFullPage)
+    async def _needs_full_page(request: Request, exc: NeedsFullPage) -> Response:
+        return Response(status_code=200, headers={"HX-Redirect": exc.location})
 
     app.state.companies_root = companies_root
     app.state.db_path = db_path
