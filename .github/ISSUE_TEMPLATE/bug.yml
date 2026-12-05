@@ -14,7 +14,7 @@ body:
     attributes:
       label: What happened
       description: A clear, concise description of the bug — what you tried, what broke.
-      placeholder: e.g. "Clicking 'Flag for Prep' on the dashboard returned a 500 instead of starting prep."
+      placeholder: e.g. "Clicking 'Research it' on a new match returned a 500 instead of starting research."
     validations:
       required: true
 
