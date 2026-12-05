@@ -89,10 +89,10 @@ The ratio of "hits" to "noise" varies by field. A reasonable starting target is 
 After you've added a few alerts:
 
 1. Wait for LinkedIn's first email (Daily alerts arrive between 6am and 9am local time).
-2. The next pipeline triage pass picks them up. The morning ntfy summary has no per-source breakdown; to see what arrived, filter the Archive tab (`/board/archive`) by Source `gmail_linkedin`.
-3. Spot-check the Dashboard for jobs whose company / title looks like it came from a search you just added.
+2. The next pipeline triage pass picks them up. The morning ntfy summary has no per-source breakdown; to see what arrived, open All jobs (`/jobs/`) sorted by newest found; a job's page says where it was found (under **Details**).
+3. Spot-check the New list in All jobs (`/jobs/?view=new`) for jobs whose company / title looks like it came from a search you just added.
 
-If a search runs for several days without producing any jobs in the Dashboard:
+If a search runs for several days without producing any jobs in your lists:
 - Verify the alert is still active in [LinkedIn → Job Alerts](https://www.linkedin.com/jobs/job-alerts/).
 - Confirm the email is reaching the configured Gmail address's Inbox. findajob reads only the Inbox, so mail that a Gmail filter moves out of it is never seen.
 - Check the pipeline's IMAP fetch state at `/config/gmail/` for auth failures.

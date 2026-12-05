@@ -1,8 +1,8 @@
 # Daily Usage
 
-findajob runs overnight. You wake up, triage, prep a handful of applications, submit, and mark what you sent. Everything happens in a web browser.
+findajob runs overnight. You wake up, decide on the new matches, prep a handful of applications, submit, and mark what you sent. Everything happens in a web browser.
 
-This page walks through each `/board/` tab in the order you'll use them. If you're setting up for the first time, read [`getting-started/README.md`](getting-started/README.md) first.
+This page walks through the pages in the order you'll use them: Next steps, deciding on new matches, All jobs, the job page, Learned, Spending and the Setup menu. If you're setting up for the first time, read [`getting-started/README.md`](getting-started/README.md) first.
 
 ---
 
@@ -11,12 +11,12 @@ This page walks through each `/board/` tab in the order you'll use them. If you'
 A normal morning is five steps, usually under 30 minutes:
 
 1. **Check ntfy.** At 06:00 the apply reminder arrives, and at 06:15 the daily-stats push with counts of jobs ranked overnight and strong matches waiting. Triage itself sends no push.
-2. **Open the Dashboard** (`/board/dashboard`). Scan the jobs sorted by score. Each row has four scores, the people you know at the company, and a set of AI notes.
-3. **Flag prep-worthy jobs.** Choose *Flag for Prep* from the STATUS dropdown. Phase A (company research, briefing, fit analysis) runs in the background; ntfy pings you when the briefing is ready.
-4. **Review materials** (`/materials/<folder>`). Read the briefing, then click *Continue prep* to run Phase B. A tailored resume, cover letter, recruiter critique, and network-outreach drafts join the company briefing in a folder per job. Read them in the browser; download the resume as `.docx` when you're ready to submit.
-5. **Submit applications, mark them Applied.** STATUS → *Applied* moves the job to the Applied tab with a days-since-applied timer running.
+2. **Open Next steps** (`/next/`, the home page). It lists what needs you, most important first. When new matches are waiting, the first card is **Decide on N new matches**; **Start deciding** shows them one at a time, each with the facts, why it matched and the people you know at the company.
+3. **Research the ones worth it.** Choose **Research it** on a card, or on the job's page. Phase A (company research, briefing, fit analysis) runs in the background; ntfy pings you when the briefing is ready.
+4. **Review the drafts.** Open the job's page (`/jobs/<fingerprint>/`). Read the briefing, then click **Write my application** to run Phase B. A tailored resume, cover letter, recruiter critique, and network-outreach drafts join the company briefing in a folder per job. Read them in the browser; download the resume as `.docx` when you're ready to submit.
+5. **Submit applications, mark them applied.** **I applied** moves the job to Applied. If no reply comes in two weeks, a card on Next steps reminds you.
 
-Rejections come later — from the Applied tab when a company comes back "no", or from the Dashboard when you decide a listing isn't worth prepping. Each rejection has a reason. findajob records it. Once a week it can turn the reasons you gave for a job title into a proposed rule that hides similar titles; a rule applies only after you approve it on `/board/filter-proposals/`, where each suggestion reads in plain words with **Hide them** and **Skip** (the rule's pattern is under **Advanced**) and each rule in use has an **Undo**. Reasons do not change tomorrow's scores by themselves.
+Rejections come later: **They passed** on the job's page when a company comes back "no", or **Pass** when you decide a listing isn't worth prepping. Each pass has a reason. findajob records it. Once a week it can turn the reasons you gave for a job title into a suggested rule that hides similar titles; a rule applies only after you approve it, with **Hide them** on a Next steps card or on `/board/filter-proposals/`, where each suggestion reads in plain words with **Hide them** and **Skip** (the rule's pattern is under **Advanced**). Each rule in use has an **Undo** on Learned. Reasons do not change tomorrow's scores by themselves.
 
 ---
 
@@ -142,75 +142,112 @@ source line it came from, and organizes the findings into three parts:
 
 ---
 
-## The Dashboard (`/board/dashboard`)
+## Next steps (`/next/`)
 
-The Dashboard shows every scored job worth your attention — usually `score >= 7` plus anything you've flagged manually. A job is also hidden while another listing with the same company and title is at Applied, Interviewing, Offer or Not Selected, so a re-posting of a role you already pursued does not come back. You'll spend more time here than anywhere else.
+Next steps is the home page: `/` opens it, and so does the first item of the top bar. It lists what needs you, most important first, with a line such as "Most important first. Each one takes a minute or two." Each step is a card with one sentence and its buttons. A button that does a small job, such as **Pass**, **They passed**, **Hide them** or **Yes, it's a rejection**, acts in place: the page reloads and the card is gone. When a button could not act, a sentence above the cards says why, for example that the job changed since the page loaded.
 
-### Filtering and sorting
-
-A filter row sits directly under each column header. TEXT columns (Title, Company, Location, Contacts, AI notes) accept a substring; the match is case-insensitive. SCORE columns (Rel, Likelihood, Fit, Prob) show a min/max range pair. ENUM columns (Remote, Stage) and DATE columns (Date) open a popover (▾) with value checkboxes or from/to date pickers. Pressing Enter or clicking away applies the filter.
-
-Below the table header, active filters appear as a chip strip — click ✕ on any chip to remove that filter, or **Clear all** to reset everything. The 🔗 Copy link button in the top-right copies the current URL (with all active filters and sort) to the clipboard, making any view bookmarkable and shareable.
-
-To browse lower-scored jobs that the default cutoff hides (useful for triage), visit:
-`/board/dashboard?relevance_score_min=5&stage=scored,manual_review`
-
-Sort is sticky with filters — changing the sort column preserves all active filters, and adding a filter preserves the current sort.
-
-### Column meaning, in plain English
-
-| Column | What it tells you |
+| Card | What it asks of you |
 |---|---|
-| **Rel** (`relevance_score`, 1–10) | Does this job match the kind of work you want? |
-| **Likelihood** (`interview_likelihood`, 1–10) | If you applied, how likely is an interview? |
-| **Fit** (`fit_score`, 0–100) | How well the role maps to what's on your resume. The average of the fit-analysis dimensions in the briefing, so it stays empty until Phase A has run |
-| **Prob** (`probability_score`, 0–100) | How likely you are to get through the whole process: the average of the briefing's resume-screen, interview and offer estimates, empty until Phase A has run |
-| **History** | Your earlier applications at the same company, such as "2 pending · 1 not selected", or a dash when there are none. Pending means Applied, Interviewing or Offer; the job in the row and any job you rejected yourself are left out. Click the count to list each application with its stage. The count is highlighted green when another of your jobs there is at Offer, or yellow when the company turned you down in the last 90 days. Two names that start with the same word count as one company (a company and its subsidiary). Not sortable or filterable |
-| **Contacts** | The people in your LinkedIn connections list who work at this company, as "name (title)" |
-| **Comp** | Published compensation range (empty if the posting doesn't list one). Hidden by default; open **Columns ▾** to show it |
-| **Remote** | Onsite / hybrid / remote / unclear |
-| **AI notes** | One-sentence AI-generated comment on anything unusual about the listing |
+| **Decide on N new matches** | **Start deciding** opens the [deck](#deciding-on-new-matches-decide). With no strong or good match it offers the jobs findajob wasn't sure about instead |
+| **Interviewing at {Company}** | **Open prep pack** or **Open** the job's page |
+| **Drafts ready for {Company}** | **Review and send** opens the job's page |
+| **Research done: {Company}** | **Read briefing** opens the job's page; **Pass** asks why |
+| **No reply from {Company} in N days** | Shows 14 to 21 days after you applied. **Open** the job, or **They passed** |
+| **Help findajob learn: is this a rejection?** | A possible rejection email. **Yes, it's a rejection**, **No**, or **Different job…** (see [Auto-detected company rejections](#auto-detected-company-rejections-boardrejections-review)) |
+| **Researching {Company}** / **Writing drafts for {Company}** | Work in progress; the page refreshes itself every 10 seconds while it runs |
+| **findajob suggests a rule** | **Hide them** or **Skip**. A rule that would also hide good matches you haven't looked at yet opens the rules page first, which says so, and nothing is hidden until you confirm |
+| **Your monthly budget is used up** or **nearly used**; **Your AI credit is running low** | **See spending** opens the Spending page. These cards can't be dismissed; they go when the budget or the credit does |
+| **A new version is ready** | **What's new**, **How to update**, and **Update now** when your instance is set up for it (see [Updating](operations/install-docker.md#updating)) |
+| **A setup item** | **Set up** or **Time zone settings**, for the first reminder that applies (job sources, monthly budget, time zone) |
 
-Rel and Likelihood come from the scorer at triage. Fit and Prob come from the fit analysis in the briefing, so they reflect your resume against the full posting.
+A strip of six counts sits above the cards (Found, Researching, Ready for you, Applied, Interviewing, Offer); each opens the matching list in All jobs. When nothing needs you, the page says "All done for today." and when the next search runs; **Search now** starts one.
 
-The last column of each Dashboard row, **Rule**, holds a 🚫 button for blocking more jobs like that one. It opens a small form in the cell with two choices:
+---
 
-- **Title only** — block a title pattern before the AI scores anything. The form suggests a pattern from the job's title; edit it, then save. A new job whose title matches scores 1 with no AI call. The rule is saved to `config/prefilter_rules.yaml`.
-- **Content in the JD** — write a short sentence, such as "Reject roles requiring on-call rotation.", that is added to the *Excluded Categories* section of your profile. The AI scorer reads it for every job.
+## Deciding on new matches (`/decide/`)
 
-**Save** closes the form; **Cancel** closes it without saving. If the rule can't be saved (an invalid pattern, or one already in the list), the reason shows in the cell. A saved rule applies to jobs scored from then on; it doesn't re-score this row or the jobs already on the board.
+Decide shows new matches one at a time: a card with the job's place, work mode, when it was found, pay when it has one, why it matched, and the people you know there. Strong matches come first, then good ones, then the jobs marked **Check this one** (findajob couldn't finish judging them; the card says why in plain words). Three choices:
 
-### Is the match working? (`/board/score-check/`)
+- **Research it** — runs Phase A (company research, briefing, fit analysis); you'll get an ntfy ping when the briefing is ready (about 3–5 minutes).
+- **Later** — set it aside without rejecting it.
+- **Pass** — opens your reasons; choose one and the job is passed on.
 
-A link under the board tabs on the Dashboard, **Do higher scores lead to interviews?**, opens a read-only page titled **Is the match working?** that compares your Rel scores with what happened to your applications. It uses only findajob's own records, makes no AI calls and sends nothing anywhere.
+**Hide jobs like this…** blocks more jobs like the one on the card (see [Hide jobs like this](#hide-jobs-like-this)). A line such as "2 of 6" shows progress. **Done for now** returns to Next steps, and **See all as a list** opens the same jobs in All jobs on its New chip. When the budget is used up, the notice has a **See spending** button.
 
-It counts the jobs you applied to that have an answer: an interview, an offer, a rejection, or no reply after 30 days. The page opens with one sentence, followed by "Based on N applications with an answer.":
+---
 
-- **Yes** — your stronger matches have led to more interviews.
-- **No clear difference yet** — stronger matches haven't clearly led to more interviews than weaker ones.
-- **Not so far** — your weaker matches have led to more interviews.
-- **Not enough answers yet** — there isn't enough to say.
+## All jobs (`/jobs/`)
 
-Under **Details**, one line per group of matches gives the jobs with an answer, and the interviews and offers among them. The groups are Weak or fair matches (Rel 6 or lower), Good matches (7), Strong matches (8) and Very strong matches (9–10). An offer also counts as an interview. A group with fewer than five answered jobs reads "not enough answers yet". When any are waiting, a last line says how many applications are still waiting to hear back.
+All jobs lists every job in one list. A row for each job shows the title and company, a status pill, and a match mark (a word and three bars, never a number); open a job to see its page. Chips along the top choose a group. A chip whose count is 0 is hidden, except **All** and the chip you're on.
 
-**When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two of the groups above with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
+| Chip | What it holds |
+|---|---|
+| **All** | Every job that isn't a duplicate |
+| **New** | Scored 7 or higher and not yet acted on. Hidden while another listing with the same company and title is at Applied, Interviewing, Offer or Not Selected, so a re-posting of a role you already pursued does not come back |
+| **Ready for you** | Briefing ready or drafts ready |
+| **Researching** | Research or drafts being written now |
+| **Applied** | Applied, or the company has replied |
+| **Interviewing** / **Offer** | Jobs at those stages |
+| **Later** | Jobs you set aside. Not a rejection: they never feed back into the scorer's training |
+| **Backup** | Applications you withdrew from but may revisit. Not a rejection either |
+| **Check this one** | Jobs the scorer couldn't confidently judge: it asked for a human look, returned a low-confidence split, or the posting was thin. A healthy pipeline has a small steady state here; when it grows past 100, the health check warns |
+| **You passed** | Jobs you rejected |
+| **They passed** | Applications where the company passed |
+| **Withdrew** | Applications you withdrew |
+| **Fair matches** / **Weak matches** | Scored 5 or 6, and scored below 5, that you haven't acted on. These are what the default cutoff hides, useful when you want to browse lower-scored jobs |
 
-### STATUS dropdown
+Above the list: a search box (title, company, location and your notes), **Sort** (best match, newest found, company, last changed, recently applied), **Filters** (match strength, remote, found date, applied date, people you know, has documents) and **Show on each row**, where you choose the extra details and compact rows for each chip. An active filter appears as a chip you remove with ✕, and **Clear all** resets the search and filters. **Copy link** copies the address, so any view can be bookmarked and shared. A page holds 50 rows; **Show more** loads the next 50.
 
-The options depend on the job's stage.
+The old board pages (Dashboard, Applied, Review, Waitlist, Fallback, Rejected, Not Selected and Archive) and the materials index redirect to the matching chip, so old bookmarks keep working.
 
-| Option | When it appears | What happens |
-|---|---|---|
-| **Flag for Prep** | Scored or in Review | Runs Phase A in the background: company research, briefing, fit analysis. You'll get an ntfy ping when the briefing is ready (~3–5 min); the job waits at Briefing ready. Click **Continue prep** on its materials page to run Phase B (resume, cover letter, critique, outreach). |
-| **Regenerate** | While prep runs, or once materials are drafted | Re-runs both phases of prep with fresh output (profile changed, model flaked, first pass was off). Asks you to confirm first. |
-| **Applied** | Briefing ready or materials drafted | Moves the job to the Applied tab. It is not offered before the briefing exists. (**Sent Outreach** replaces it on speculative rows.) |
-| **Waitlist** | Any stage except while prep runs | Defer. The job stays in the DB but moves off the Dashboard. Not a rejection — see *Waitlist* below. |
+---
 
-Rejecting is a separate control: the reject-reason dropdown next to STATUS removes the job with a reason. findajob records the reason for the weekly filter proposals and for the learning trial (see *The Materials viewer*); it does not change the next day's scores by itself. It is not offered while prep runs.
+## The job page (`/jobs/<fingerprint>/`)
 
-### REJECT_REASON — your reject reasons
+A job's page tells its story as steps (found, researched, drafts written, applied, interviewing, offer, and how it closed), with each step's date. It has:
 
-Onboarding writes your own reject reasons, in your words, to `config/reject_reasons.yaml`; edit them at `/settings/reject-reasons/`. Reasons are fixed labels so they can be counted and charted over time. When that file is missing or lists no reasons, the dropdown uses these ten defaults:
+- the title, company, place, a status pill and the match mark, and **Open the posting**;
+- the documents each step made, with **Read**, **Edit**, **Copy** and **Download** (Edit is offered for Markdown files while no research is running), older versions under "Earlier versions", and the posting itself;
+- **Details**: pay when the posting lists it, the people you know there, your earlier applications at the company, and where findajob found the job;
+- **Your notes**: type, then **Save notes**; earlier versions are kept below.
+
+### What you can do with a job
+
+The buttons depend on where the job is.
+
+| Where the job is | Buttons |
+|---|---|
+| **New** | **Research it**, **Later**, **Pass ▾**; **Looks fine — keep it** when the job scored below the default cutoff |
+| **Check this one** | **Looks fine — keep it**, **Research it**, **Later**, **Pass ▾** |
+| **Briefing ready** | **Write my application** (Phase B: resume, cover letter, critique, outreach), **I applied**, **Later**, **Pass ▾** |
+| **Drafts ready** | **I applied**, **Redo my drafts…** (asks first), **Later**, **Pass ▾** |
+| **Later** | **Bring back**, **Bring back and research**, **Pass ▾** |
+| **Applied** | **Interview scheduled**, **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup** |
+| **Interviewing** | **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup**, **Undo interview** |
+| **Offer** | **Interview scheduled**, **They passed**, **I withdrew**, **I withdrew — keep as a backup** |
+| **You passed** | **Undo pass**, **Change reason** |
+| **They passed** | **Undo — they didn't pass**, **Change reason**, **This rejection was for a different job…** |
+| **Withdrew** | **Undo withdraw**, **Keep as a backup** |
+| **Backup** | **Back in play**, **Pass ▾** |
+
+For a speculative job, **I sent it** replaces **I applied**. A job that findajob is researching, or that is a duplicate, has no buttons.
+
+**Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Learned](#learned-learned)); it does not change the next day's scores by itself. It is not offered while research runs.
+
+**Interview scheduled** also writes interview-prep materials in the job's folder. **They passed** records why in the reason list; the reason you record there doesn't count the way your own passes do: it never feeds rule suggestions or counts as a turned-down job. The buttons in the table that start with **Undo** take a move back.
+
+### Hide jobs like this
+
+**Hide jobs like this…**, on the job page and on the deck, opens a small sheet with two choices:
+
+- **Hide titles like '<words>'** — block a title pattern before the AI scores anything. The sheet suggests the words from the job's title and, under **Advanced**, the pattern, which you can edit. A new job whose title matches scores 1 with no AI call. The rule is saved to `config/prefilter_rules.yaml`.
+- **Describe what to avoid** — write a short sentence, such as "Reject roles requiring on-call rotation.", that is added to the *Excluded Categories* section of your profile. The AI scorer reads it for every job.
+
+If the rule can't be saved, the page says why. A saved rule applies to jobs scored from then on; it doesn't re-score this job or the jobs already in your lists. A title rule you added yourself appears on Learned with an **Undo**.
+
+### Your reject reasons
+
+Onboarding writes your own reject reasons, in your words, to `config/reject_reasons.yaml`; edit them at `/settings/reject-reasons/`. Reasons are fixed labels so they can be counted and charted over time. When that file is missing or lists no reasons, the Pass menu uses these ten defaults:
 
 1. **Not relevant** — the role isn't the kind of work you're after.
 2. **Skills Mismatch** — title matches, but the actual stack or domain doesn't.
@@ -220,26 +257,26 @@ Onboarding writes your own reject reasons, in your words, to `config/reject_reas
 6. **Stale/Closed** — posting is dead.
 7. **Already Applied** — duplicate of one you've already sent.
 8. **Not a good fit** — findajob rated it low and you agree. Passes from before this label changed keep the old name, "Low Fit Score", and still teach findajob the same thing.
-9. **Company passed** — the company turned you down; the default reason when you mark a job Not Selected.
+9. **Company passed** — the company turned you down; the default reason when you record that a company passed.
 10. **Other** — free-form; pair with a note.
 
-The dropdown sorts the fit reasons by how often you've used them, most-used first, and always puts **Already Applied**, **Stale/Closed**, **Company passed** and **Other** last.
+The Pass menu sorts the fit reasons by how often you've used them, most-used first, and always puts **Already Applied**, **Stale/Closed**, **Company passed** and **Other** last.
 
-If the reason you want isn't here, use *Other* and put the detail in the notes column.
+If the reason you want isn't here, use *Other* and put the detail in your notes.
 
-The list is editable. Open **Settings → Reject reasons** in the top nav (`/settings/reject-reasons/`) to add, remove, or rename entries. Changes apply on the next page load — no container restart needed. Tick **title-signal** for reasons that mean the scorer misread the job title (e.g., "Skills Mismatch", "Wrong Domain") — those reasons feed the weekly analysis that proposes hide-titles rules.
+The list is editable. Open **Settings** in the Setup menu (`/settings/reject-reasons/`) to add, remove, or rename entries. Changes apply on the next page load — no container restart needed. Tick **title-signal** for reasons that mean the scorer misread the job title (e.g., "Skills Mismatch", "Wrong Domain") — those reasons feed the weekly analysis that proposes hide-titles rules.
 
 Under each reason the page asks: *When you pick "…", what are you saying no to?* Answer **The kind of job** when similar jobs should score lower, **The company** when it is that employer you don't want, or **Just this posting** when the reason says nothing about the role or the employer — location, pay, or a posting that had closed. The answer tells the learning trial (see *The Materials viewer*) what it may learn from that reason. The ten default reasons come with answers already filled in. A reason you add has none until you pick one; until then the page shows "Answer this so findajob knows what to learn from it." and findajob learns nothing from that reason.
 
-A reason you remove from the taxonomy doesn't break older rejections that used it — `/board/rejected/` renders historical entries even if the reason no longer appears in the current dropdown.
+A reason you remove from the taxonomy doesn't break older rejections that used it — the You passed list shows historical entries even if the reason no longer appears in the current list.
 
 ---
 
-## What happens when you Flag for Prep
+## What happens when you research a job
 
 Prep is the heaviest AI step: it researches the company, writes a tailored resume and cover letter, and drafts the outreach messages, each with an AI model chosen for that step. You pick the model for each step at **Settings → Models** (`/settings/models/`), where each step shows an estimated cost per use when one is available, and a change applies from the next call for that step, so a prep that is already running can use the new model at a later step. For what prep adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
 
-Prep runs in two phases in the background. **Flag for Prep** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's materials page, then click **Continue prep** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or reject the job. **Regenerate** and **Flag for Prep** on the Waitlist tab run both phases in one go. If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your dashboard, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
+Prep runs in two phases in the background. **Research it** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's page, then click **Write my application** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or pass on the job. **Redo my drafts…** and **Bring back and research** (on a later job) run both phases in one go. If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your new matches, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
 
 **Output:** a folder under `companies/{Company}_{AbbrevTitle}_{YYYY-MM-DD}_{HHMMSS}/` containing the files below. `{Prefix}` is the name prefix onboarding set from your name, and `{stamp}` is `YYYYMMDD-HHMMSS`:
 
@@ -255,130 +292,37 @@ Prep runs in two phases in the background. **Flag for Prep** runs Phase A (compa
 | `JD - {Company} - {Title}.txt` | JD snapshot from ingest (so you don't re-fetch the URL) |
 | `Review Checklist - {Company} - {Title}.md` | Items to check before you send |
 
-**Viewing materials:** the web UI at `/materials/<folder>/` renders everything inline — Markdown is styled, the JD is linked, `.docx` is offered as a download. You don't need to sync or copy anything. If a tailored resume contains text from a master-resume section you marked "not for submitted resumes", the page shows a red warning that lists it; edit the resume and the warning goes away.
+**Viewing materials:** the job's page (`/jobs/<fingerprint>/`) renders everything inline — Markdown is styled, the JD is linked, `.docx` is offered as a download. You don't need to sync or copy anything. If a tailored resume contains text from a master-resume section you marked "not for submitted resumes", the job's page shows an alert that lists it; edit the resume and the warning goes away.
 
 ---
 
-## The Review tab (`/board/review`)
+## Later, Backup and company passes
 
-Jobs land here when the scorer's output couldn't be confidently validated — the AI said "needs human review," or returned a low-confidence fit/probability split, or the JD was thin.
+**Later** holds jobs you didn't want to reject: the role is good but you're interviewing somewhere else, the pay wasn't disclosed and you want to see if a similar listing surfaces, or the company is a "yes, but only if another option falls through." **Bring back** returns a job to New, and **Bring back and research** also starts Phase A. **Later is not rejection.** Your later jobs never feed back into the scorer's training.
 
-The tab has the same per-column filter row as the Dashboard: substring inputs for Title and Company, a popover (▾) for Source and Date. Active-filter chips appear below the header with ✕ to dismiss individually or **Clear all** to reset. The 🔗 Copy link button copies the current filtered URL to the clipboard.
+**Waitlist resurface:** when an active application at the same company ends in rejection or withdrawal, ntfy fires a notification pointing back at the later job. ("You waitlisted *Acme — Ops Lead*. Your *Acme — Site Manager* application was just rejected. Reconsider?")
 
-Use the tab to:
+**Backup** holds jobs you withdrew from but might revisit if your other opportunities fall through. **I withdrew — keep as a backup** (on an applied or interviewing job) puts a job there instead of on the Withdrew chip, where there is no easy way back. **Back in play** restores the job to its prior stage (usually Applied or Interviewing). **Backup is not rejection.** Your backup jobs never feed back into the scorer's training.
 
-- **Promote** → move the job to your Dashboard for consideration.
-- **Reject** → same rejection flow as the Dashboard; pick a reason.
+**They passed** (a company's no) keeps the job's folder with your other application materials. **Undo — they didn't pass** moves the job back to the stage it had before (usually Applied) and takes away the marker file, and **Change reason** edits the reason. A company's rejection does not count as one of your own rejections when findajob learns from the jobs you turn down. The default reason is "Company passed"; for a company that went quiet, record "Other" with a note.
 
-A healthy pipeline has a small (under 20) steady state on Review. If the queue grows past 100, the health check fires a warning — tune the profile or adjust the scoring threshold.
-
----
-
-## The Applied tab (`/board/applied`)
-
-Everything you've applied to, ordered by how long ago you applied.
-
-A filter row sits under each column header: substring inputs for Title, Company, and Location; a min/max range input for Days since applied; a popover (▾) for Stage, Remote, and Date. The Applied tab has no score filters. Active-filter chips appear below the header — click ✕ to clear individual filters or **Clear all** to reset. The 🔗 Copy link button copies the current filtered+sorted URL to the clipboard.
-
-### Post-application STATUS options
-
-| Option | What it means |
-|---|---|
-| **Interviewing** | Got a reply, scheduled something. Row turns purple. findajob also generates interview-prep materials in your folder for that job. |
-| **Offer** | Got the offer. Row turns gold. |
-| **Not Selected** | Company passed. Use the REJECT_REASON dropdown to record why (ghosted → "Other" with a note, formal rejection → pick the closest reason). The job moves to the Not Selected tab (`/board/not-selected`). The reason you record there doesn't count the way your own rejections do: it never feeds filter proposals or counts as a turned-down job. |
-| **Withdrew** | You pulled out. |
-
-### Row color coding (silent = likely ghosted)
-
-| Days since applied | Color | Meaning |
-|---|---|---|
-| 0–6 | Green | Fresh; normal to not hear back yet. |
-| 7–13 | Yellow | First week over; most movement happens in this window. |
-| 14–20 | Red | Lagging; consider a follow-up note. |
-| 21+ | Gray | Likely ghosted. Safe to move on. |
-| (any) | Purple | Interviewing — overrides days-since color. |
-| (any) | Gold | Offer — overrides everything else. |
-
-### `days_since_applied` is live
-
-The column renders from the database on every page load, so it's always current.
-
-### `user_notes` — free text
-
-The notes field saves on 800 ms debounce. Type, pause, it's written. Useful for logging follow-up dates, interview feedback, or "Alex gave me a referral link 2026-05-02."
-
----
-
-## The Waitlist tab (`/board/waitlist`)
-
-Waitlisted jobs are jobs you didn't want to reject — maybe the role is good but you're interviewing somewhere else, maybe the comp wasn't disclosed and you want to see if a similar listing surfaces, maybe the company is a "yes but only if another option falls through."
-
-The tab has the same per-column filter row: substring inputs for Title, Company, and Location; min/max range inputs for Rel, Likelihood, Fit, and Prob; a popover (▾) for Remote and Date. Active-filter chips and the 🔗 Copy link button work the same way as on the Dashboard.
-
-Two columns tell you whether the company is already in play. **History** works as it does on the Dashboard. **Blocking app** names another job at a company with exactly the same name that is already moving, written as "Title (stage)", for example "Project Lead (applied)". The stage shows as findajob's internal stage name, such as `interview` or `materials_drafted`. It looks at your jobs at Applied, Interviewing or Offer, and at jobs with materials drafted or prep running, and shows the most recently changed one. It is empty when there is none, and it can't be sorted or filtered.
-
-**Waitlist is not rejection.** Your waitlisted jobs never feed back into the scorer's training.
-
-From the tab:
-
-- **Reactivate** → back on the Dashboard again.
-- **Reject** → standard reject flow; pick a reason.
-
-**Waitlist resurface:** when an active application at the same company ends in rejection or withdrawal, ntfy fires a notification pointing back at the waitlisted job. ("You waitlisted *Acme — Ops Lead*. Your *Acme — Site Manager* application was just rejected. Reconsider?")
-
----
-
-## The Fallback tab (`/board/fallback`)
-
-Jobs you withdrew from but might revisit if your other opportunities fall through. The difference between Withdraw and Fallback: a plain "Withdrew" sends the job to Archive with no easy way back. "Withdrew (Fallback)" moves it to this dedicated tab where you can see it at a glance.
-
-**Entry points:**
-- On the Applied tab, select **Withdrew (Fallback)** from the status dropdown.
-- On the Archive tab, click the **Fallback** button next to any already-withdrawn job.
-
-**What you see:** title, company, withdraw reason, withdraw date, relevance score, location, remote status, and notes. The same per-column filter framework as other tabs.
-
-**Actions:**
-- **Promote** — restores the job to its prior stage (usually Applied or Interviewing). The row leaves the Fallback tab.
-- **Reject** — rejects the job normally (the reason is recorded for filter proposals and the learning trial).
-
-**Fallback is not rejection.** Your fallback jobs never feed back into the scorer's training.
-
----
-
-## The Archive tab (`/board/archive`)
-
-Every job the pipeline has ever ingested, in one paginated, filterable, sortable table. A per-column filter row provides: substring inputs for Title, Company, and Location; a min/max range input for Rel (the only score column on this tab); popovers (▾) for Stage, Source, Remote, and Date. Active-filter chips appear below the header with ✕ to clear individual filters or **Clear all** to reset. The 🔗 Copy link button copies the current filtered+sorted+paginated URL to the clipboard. This is the backstop — if you can't find a job anywhere else, it's here.
-
----
-
-## The Rejected tab (`/board/rejected`)
-
-Every rejection, including rejections *from* you and rejections *from companies*. The per-column filter row lets you narrow by Title, Company, Location (substring), Rel (min/max), Reason, Remote and Source (popover multi-select; Source is you or the company), and the Rejected date range. Active-filter chips appear below the header with ✕ to clear individual filters or **Clear all** to reset. The 🔗 Copy link button copies the current filtered URL. Useful for catching patterns — if `Skills Mismatch` is spiking, the profile's wrong; if `Geography` is spiking, the search queries are.
-
----
-
-## The Not Selected tab (`/board/not-selected`)
-
-Applications where the company passed. The per-column filter row lets you narrow by Title, Company, Location (substring), Rel (min/max), Reason and Remote (popover multi-select), and the Not selected date range; AI notes and Notes can be turned on as columns. Active-filter chips and the 🔗 Copy link button work the same way as on the Rejected tab. The default sort is the newest company rejection first.
-
-The job's folder stays with your other application materials. Each row has an **Un-not-selected** button that moves the job back to the stage it had before (usually Applied) and takes away the marker file, and an inline dropdown to change the reason. A company rejection does not count as one of your own rejections when findajob learns from the jobs you turn down. Rejections you make yourself are on the [Rejected tab](#the-rejected-tab-boardrejected).
+**You passed** lists every rejection from you. Useful for catching patterns: if `Skills Mismatch` is spiking, the profile's wrong; if `Geography` is spiking, the search queries are.
 
 ---
 
 ## Auto-detected company rejections (`/board/rejections-review/`)
 
-When Gmail integration is configured, a background scan runs every 30 minutes against your inbox looking for company rejection emails (Greenhouse, Ashby, Lever, Workday-style, and in-house ATS senders). Hits are matched against your active applications and surfaced as a review queue — **never auto-applied**. You confirm with one click and the row transitions to Not Selected the same way the manual button does. The page is titled **Is this a rejection?** and shows each email as a card with the company and job it matched.
+When Gmail integration is configured, a background scan runs every 30 minutes against your inbox looking for company rejection emails (Greenhouse, Ashby, Lever, Workday-style, and in-house ATS senders). Hits are matched against your active applications and surfaced as a review queue — **never auto-applied**. You confirm with one click and the job moves to They passed the same way the button on its page does. The page is titled **Is this a rejection?** and shows each email as a card with the company and job it matched.
 
 **Where to find it:**
 
-- An info bar (📨 Rejection emails detected) appears above the dashboard queue when there are pending suggestions; click **review →** to jump to the queue.
+- Next steps shows each pending email as a card, **Help findajob learn: is this a rejection?**, with the three buttons below acting in place.
+- Learned's **Emails you confirmed** card has an **Answer** button when emails are waiting.
 - Or navigate directly to `/board/rejections-review/`.
 
 **Per-card actions:**
 
-- **Yes, it's a rejection** — marks the matched job as Not Selected.
+- **Yes, it's a rejection** — marks the matched job as They passed. findajob checks the job first: an outreach-only job, or a job that is no longer waiting on a reply, is not recorded, and the page asks you to choose the job or says the job has moved on.
 - **No** — says "this isn't a rejection." The job's stage stays put; the suggestion is archived.
 - **Different job…** — opens a list of your applications waiting on a reply; choose the right one if the matcher picked the wrong row (e.g. a duplicate application at the same company), then **Record rejection**.
 - **Show the email** — opens an excerpt of the email.
@@ -395,21 +339,15 @@ cobot: collaborative robotics
 - **LinkedIn doesn't relay rejection emails** — applications submitted via LinkedIn's apply-on-LinkedIn flow get application receipts but not company-side rejections. This is a structural coverage gap, not a detector flaw. For LinkedIn-applied jobs, manual flips remain the path.
 - **HTML-only senders** (some Microsoft / Oracle / Smartrecruiters templates) are handled by a fallback parser; if a particular sender shape produces empty bodies, you'll see it in the pipeline log and the suggestion just won't surface — log a follow-up issue.
 - **Confirmed and dismissed rows are kept** as a dedup log so re-running the scan doesn't re-suggest the same email. They don't appear in the queue.
-- **Already-handled rejections** (you already moved the job to Not Selected before the detector caught up) are skipped silently, so the review surface stays focused on actionable rows.
+- **Already-handled rejections** (you already marked the job as passed by the company before the detector caught up) are skipped silently, so the review surface stays focused on actionable rows.
 
 ---
 
-## The Materials viewer (`/materials/`)
+## Materials on the job page
 
-Three ways to get here:
+Everything prep writes is on the job's page, under the step that made it, and renders inline: Markdown is styled, the JD is linked back to the original posting URL, and `.docx` files are offered as downloads. Each folder file also has an address of its own under `/materials/<fingerprint>/<file>`, which **Read** opens as a plain read view with **Back to the job**. All served locally. `/materials/` and `/materials/<fingerprint>/` themselves redirect, to the Ready for you list and to the job's page.
 
-- Click the company name on any Dashboard / Applied / Waitlist row — the cell is a link to the materials folder.
-- Click a materials-folder name directly in the URL bar.
-- `/materials/` root → index of every folder ever created.
-
-Each folder renders its Markdown files inline and offers `.docx` downloads. The JD is linked back to the original posting URL. All served locally.
-
-**Briefing gate:** a job waiting at Briefing ready (Phase A done) shows a banner at the top of its folder with two choices. **Continue prep** runs Phase B. **Reject…** asks for a reason, then removes the job the same way the Dashboard reject does, so it still counts as a job you turned down. A job the decision window returned to the Dashboard with its briefing kept shows the same banner.
+**Briefing gate:** a job waiting at Briefing ready (Phase A done) shows **Write my application**, which runs Phase B, next to **Pass ▾**, which asks for a reason and removes the job the same way a pass anywhere does, so it still counts as a job you turned down. A job the decision window returned to New with its briefing kept shows the same buttons.
 
 **Similar to jobs you turned down:** under a job's header, a line such as "Similar to 3 jobs you turned down." can appear. It means findajob found this job resembles jobs you rejected, or comes from a company you rejected. Click **Why?** to see up to three of them, by title and company; the list names only jobs you turned down. Interviews and offers count the other way:
 
@@ -418,11 +356,50 @@ Each folder renders its Markdown files inline and offers `.docx` downloads. The 
 
 This is still a trial. It changes no score and moves no job; the line is only a note. The weekly feedback message may say how many new jobs the trial would have ranked lower, and for which reason; these outcomes can change both.
 
-**Interview prep:** when you mark a job as Interviewing, findajob generates an interview-prep document in the folder — company background, likely question themes, and talking-point prompts tailored to the role. If a recruiter sends updated panel details or you want a fresh pass, click **Re-run interview prep** on the materials page to regenerate it. The button appears whenever the job is at the Interviewing stage.
+**Interview prep:** when you mark a job as Interviewing, findajob generates an interview-prep document in the folder — company background, likely question themes, and talking-point prompts tailored to the role. If a recruiter sends updated panel details or you want a fresh pass, click **Redo the prep pack** on the Interviewing step to regenerate it (it asks first).
 
-At the Interviewing stage the page also has a study-materials section. **Generate study guide** and **Generate flashcards** build a condensed study guide or a flashcard deck from the prep you already have, without re-running the full interview prep. Once a deck exists you can study it in the browser on the same page.
+The Interviewing step also builds study materials. **Write the study guide** and **Make flashcards** build a condensed study guide or a flashcard deck from the prep you already have, without re-running the full interview prep. Once a deck exists you can study it in the browser on the same page.
 
-With `GEMINI_API_KEY` set, the page also has a podcasts section. It generates conversational audio from your briefing and interview prep, so it works once interview prep has run.
+With `GEMINI_API_KEY` set, the page also has a **Listen** section. It generates conversational audio from your briefing and interview prep, so it works once interview prep has run.
+
+---
+
+## Learned (`/learned/`)
+
+Learned keeps the record of what findajob has learned from your choices; its questions show up in Next steps. Five cards:
+
+- **Is the match working?** — one sentence on whether your stronger matches have led to more interviews, with **Details** (see below).
+- **Why you passed** — the reasons you gave most, with **See all** for the full list of jobs you passed on.
+- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden.
+- **Companies found for you** — the companies the weekly company search suggested.
+- **Emails you confirmed** — how many company rejections from your inbox you confirmed, with **Answer** when some are waiting.
+
+### Is the match working? (`/board/score-check/`)
+
+**Details** on the first card opens a read-only page titled **Is the match working?** that compares your match scores with what happened to your applications. It uses only findajob's own records, makes no AI calls and sends nothing anywhere.
+
+It counts the jobs you applied to that have an answer: an interview, an offer, a rejection, or no reply after 30 days. The page opens with one sentence, followed by "Based on N applications with an answer.":
+
+- **Yes** — your stronger matches have led to more interviews.
+- **No clear difference yet** — stronger matches haven't clearly led to more interviews than weaker ones.
+- **Not so far** — your weaker matches have led to more interviews.
+- **Not enough answers yet** — there isn't enough to say.
+
+Under **Details**, one line per group of matches gives the jobs with an answer, and the interviews and offers among them. The groups are Weak or fair matches (score 6 or lower), Good matches (7), Strong matches (8) and Very strong matches (9–10). An offer also counts as an interview. A group with fewer than five answered jobs reads "not enough answers yet". When any are waiting, a last line says how many applications are still waiting to hear back.
+
+**When it has nothing to show:** the page says "Not enough answers yet" until you have at least 30 answered applications, at least five interviews, and at least two of the groups above with five answered jobs each. A new instance, or one with few applications, stays on that sentence; it fills in as more applications get a reply or go 30 days without one.
+
+---
+
+## Spending (`/spending/`)
+
+Spending shows what findajob's AI work has cost, each figure as your AI provider charged it: **This week**, **This month so far**, **Likely this month** (if the last seven days' pace keeps up) and **Credit left**. When your monthly budget is nearly or fully used, a notice says so with **Change budget**; with no budget set the page offers **Set a budget**. **Cost per job** lists the 20 most recent jobs researched for you, each with a **What it paid for** disclosure, and says what researching and writing a job usually costs. Checking each new job costs a little too; that is in the totals, not in the list. For what findajob adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
+
+---
+
+## The Setup menu
+
+**Setup** in the top bar holds everything that isn't a daily page: **Add a job** (`/ingest/`), **Your profile and search files** (`/config/`), **Settings**, **Spending**, **Tools**, **Help** (these docs) and **About**, which shows the version you run, what is new in it and a link to Help. The bell next to it lists notifications.
 
 ---
 
@@ -440,11 +417,11 @@ When you want to reach out to a company that isn't currently posting a matching 
    - The full briefing markdown (collapsed by default — expand if you want to read it).
    - 1–5 synthesized role cards. Each has a **Keep** checkbox (default checked); uncheck cards that don't look right.
 5. Three actions:
-   - **Approve kept cards** — each kept card becomes a `[SPEC]`-prefixed row on the dashboard, ready for prep. Trashed cards are dropped silently.
+   - **Approve kept cards** — each kept card becomes a speculative job, ready for prep, and you land on Next steps. Trashed cards are dropped silently.
    - **Regenerate** — re-runs the synthesizer (briefing is preserved on retries to save the expensive Deep Research call). Status page polls again.
    - **Trash** — drops the whole submission. No rows are written.
-6. Approved rows show on the **Dashboard** with a small purple **SPEC** badge and the `[SPEC]` title prefix. Flag them for prep just like a real row. The cover letter and outreach draft will be written in cold-outreach mode automatically (acknowledges no posting exists, leads with hiring-signal from the briefing, ends with a low-pressure ask).
-7. Send the outreach. Then click **Sent Outreach** on that row (replaces the **Applied** dropdown option for speculative rows). The transition is recorded the same way a normal application is.
+6. Approved jobs show in your New list. Research them just like a real job. The cover letter and outreach draft will be written in cold-outreach mode automatically (acknowledges no posting exists, leads with hiring-signal from the briefing, ends with a low-pressure ask).
+7. Send the outreach. Then click **I sent it** on the job's page (it replaces **I applied** for speculative jobs). The transition is recorded the same way a normal application is.
 
 **Costs:** ~$0.25–$0.75 per speculative submission (Perplexity Deep Research is more expensive than the regular search option). The form soft-warns you if you've already submitted today; there's no hard cap.
 
@@ -452,4 +429,4 @@ When you want to reach out to a company that isn't currently posting a matching 
 - If research fails (AI error, rate limit), the status page shows the error with **Retry** and **Trash** buttons. Retry skips the briefing call if it already succeeded; only the cheaper synthesis step re-runs.
 - If the process stops unexpectedly (server restart), the watchdog surfaces a retry option within 10 minutes instead of leaving the status page polling forever.
 
-**Speculative rejections don't affect your scorer:** rejecting a `[SPEC]` row never feeds filter proposals or the learning trial, so synthesizer guesses can't distort your future recommendations.
+**Speculative rejections don't affect your scorer:** passing on a speculative job never feeds filter proposals or the learning trial, so synthesizer guesses can't distort your future recommendations.

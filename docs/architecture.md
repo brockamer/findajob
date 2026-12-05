@@ -43,7 +43,7 @@ Two distinct workflows, both scheduler-driven:
 | Workflow | Trigger | Duration | Output |
 |---|---|---|---|
 | **Daily Triage** | 00:00 daily (supercronic) | 30–60 min | 100–500 jobs scored and written to SQLite |
-| **Prep** | User flags a job in the Dashboard (Phase A), then clicks Continue prep (Phase B) | 5–10 min | Briefing after Phase A; folder with resume, cover letter, briefing, outreach drafts after Phase B |
+| **Prep** | User chooses Research it on a job (Phase A), then Write my application (Phase B) | 5–10 min | Briefing after Phase A; folder with resume, cover letter, briefing, outreach drafts after Phase B |
 
 Everything between them is mediated by SQLite.
 
@@ -100,9 +100,9 @@ Everything between them is mediated by SQLite.
           └────────────┬────────────────┘
                        │
           ┌────────────▼────────────────┐
-          │  Web UI (/board/*)          │
-          │  Dashboard, Applied,        │
-          │  Review, Waitlist tabs      │
+          │  Web UI                     │
+          │  Next steps, All jobs,      │
+          │  job pages, Learned         │
           └─────────────────────────────┘
 ```
 
@@ -133,7 +133,7 @@ counts as off. The pass never raises into triage. It logs `shadow_pass_complete`
 `corpus_size`, `outcome_records`, `duration_ms`) when it finishes, `shadow_history_unavailable` when it cannot read
 its history, and `shadow_pass_failed` when it fails.
 
-The read-only `/board/score-check/` page compares interview rates across score bands for decided applications, using `findajob.outcomes` (#1339). The same reader (`findajob.calibration`) also bands `llm_relevance_score` and the frozen would-score as measurement data for #1331 and the switch-on check; that data is never shown on the board.
+The read-only `/board/score-check/` page (opened from Learned) compares interview rates across score bands for decided applications, using `findajob.outcomes` (#1339). The same reader (`findajob.calibration`) also bands `llm_relevance_score` and the frozen would-score as measurement data for #1331 and the switch-on check; that data is never shown on a page.
 
 The #1331 harness (`findajob.evals`) runs the scorer with and without the hint on made-up data and replays the shadow code over both. The results are in `docs/evals.md`.
 
@@ -151,10 +151,11 @@ for the rationale behind "direct injection, not RAG".
 ### Entry path
 
 ```
-User clicks "Flag for Prep" in /board/dashboard
+User chooses "Research it" on a job page, a Next steps card or the decide deck
           │
           ▼
-POST /board/jobs/{fp}/prep  (findajob.web.routes.board_actions)
+POST /jobs/{fp}/research  (findajob.web.routes.jobs; the classic board calls the same
+  gate from POST /board/jobs/{fp}/prep) → findajob.actions.request_prep
   idempotency guard: no-op if stage in (prep_in_progress, materials_drafted)
   concurrency cap: 429 if 3 preps already in flight
   stage → prep_in_progress; spawns scripts/prep_application.py --phase=a via Popen
@@ -168,12 +169,13 @@ scripts/prep_application.py (18-line entry-point shim, detached subprocess)
   Runs stages 1–3 and the merge, then stops: stage → briefing_ready
           │
           ▼
-Operator reads the briefing on /materials/{fp}/ and clicks "Continue prep"
-POST /board/jobs/{fp}/continue-prep → scripts/prep_application.py --phase=b
+Operator reads the briefing on the job page /jobs/{fp}/ and clicks "Write my application"
+POST /jobs/{fp}/write (or POST /board/jobs/{fp}/continue-prep) → scripts/prep_application.py --phase=b
   Runs stages 4–7 and the outreach sidecar: stage → materials_drafted
 ```
 
-Flag for Prep runs Phase A only. `/regenerate` and `/reactivate-and-prep` run
+Research it runs Phase A only. `/regenerate` and `/reactivate-and-prep` (the job page's
+**Redo my drafts…** and **Bring back and research**) run
 both phases in one subprocess (`--phase=all`, the CLI default).
 
 ### Sequential LLM stages
@@ -253,7 +255,7 @@ briefing, otherwise to `scored` (#1424).
 The same watchdog run also ends the briefing decision window: a job left at
 `briefing_ready` for longer than `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` (default
 14; `0` turns this off) returns to `scored`. `prep_folder_path` is kept, so the
-dashboard still links the briefing, and Flag for Prep moves the job straight
+job page still shows the briefing, and Research it moves the job straight
 back to `briefing_ready` without running Phase A again
 (`findajob.actions.resurface_briefing`, #1222).
 

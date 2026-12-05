@@ -10,7 +10,7 @@ There are two entry points for the one-time setup:
   timezone and spend-ceiling steps, and any feed-source key collection). You
   can save+verify your IMAP credentials there or click **Skip for now** to
   defer; either way you continue to the LinkedIn connections upload, which
-  writes the onboarding sentinel and opens the dashboard.
+  writes the onboarding sentinel and opens Next steps.
 - **At any later time** — `/config/gmail/` on your stack is the same page
   outside the onboarding chrome. You can also re-enter the onboarding gate
   via `/onboarding/?mode=rerun` if you'd rather walk the structured flow.

@@ -186,23 +186,23 @@ FINDAJOB_MATERIALS_PORT=8090
 ```
 
 The container publishes the viewer at `http://<docker-host>:<port>/`. On a LAN or the perimeter VPN
-this is reachable from any device. The web UI is the write surface: you flag, apply, waitlist
-and reject jobs from it. `/materials/` shows prep-folder contents in the sections Briefing ready,
-In flight, Applied, Waitlisted and Rejected, renders Markdown inline, and offers `.docx` files
-for download.
+this is reachable from any device. The web UI is the write surface: you research, apply, set aside
+and pass on jobs from it. A job's page shows its prep-folder contents under the step that
+made them, renders Markdown inline, and offers `.docx` files for download.
 
-The viewer has a top nav linking all feature groups. `/` is a pipeline-at-a-glance landing
-page with stage counts; `/materials/` is the prep-folder index (previously served at `/`).
+The viewer has one top bar with Next steps, All jobs, Learned and the Setup menu. `/` opens
+Next steps, the list of what needs you; `/jobs/` lists every job in groups with counts.
+The old board pages and the materials index redirect to the matching list for now; setting
+`FINDAJOB_CLASSIC_PAGES=1` in `data/.env` brings them back at their own addresses
+([`config-reference.md`](config-reference.md)).
 
 ```bash
 # Quick smoke test after first deploy
 curl http://<deployment-host>:8090/healthz    # expect: ok
 ```
 
-The viewer also serves eight board pages under `/board/`: Dashboard, Applied,
-Waitlist, Fallback, Review, Rejected, Not Selected, Archive. The Archive page covers every job in
-the DB (10k+) with infinite-scroll pagination, per-column sort, and a
-live text filter.
+All jobs (`/jobs/`) covers every job in the database, 50 rows at a time, with a search box,
+sorts, and filters.
 
 ## 4. Configure Gmail integration (optional)
 
@@ -283,7 +283,7 @@ your LinkedIn connections export so the outreach drafter can name real
 contacts at target companies. Skippable; can be uploaded later at
 `/settings/connections/`. The connections gate writes
 `data/.onboarding-complete` (the sentinel that lets `onboarding_guard`
-stop redirecting), then lands you on the dashboard.
+stop redirecting), then lands you on Next steps.
 
 After the connections gate, the next scheduled triage run (00:00 in your
 configured `TZ`) ingests its first batch of jobs.
@@ -303,22 +303,20 @@ appear only on `/notifications/`.
 
 ## Driving the pipeline
 
-Once the scheduler is running, your daily workflow happens at `/board/*`
-in the web UI. Open
-`http://<host>:<FINDAJOB_MATERIALS_PORT>/board/dashboard` in a browser.
-The Dashboard tab lists high-scoring jobs; click **Flag for Prep** on the
-ones you want materials for. Flag for Prep runs Phase A only (company
-research, briefing, fit analysis) and stops at Briefing ready. Open the job's
-materials page and click **Continue prep** to run Phase B (resume, cover
-letter, critique, outreach). When prep completes, switch the status to
-**Applied** to move the job to the Applied tab, then track it through
-**Interviewing / Offer / Withdrew / Not Selected**. Review and Waitlist
-tabs handle triage and deferred jobs respectively. Every click writes to
+Once the scheduler is running, your daily workflow happens in the web UI. Open
+`http://<host>:<FINDAJOB_MATERIALS_PORT>/` in a browser; it opens Next steps.
+Its first card lists your new matches: **Start deciding** goes through them, and
+**Research it** asks for materials on the ones you want. Research it runs Phase A only
+(company research, briefing, fit analysis) and stops at Briefing ready. Open the job's
+page and click **Write my application** to run Phase B (resume, cover
+letter, critique, outreach). When prep completes, choose **I applied**, then
+track the job through **Interview scheduled**, **Got an offer**, **I withdrew** or
+**They passed**. **Later** and **Pass** handle deferred and rejected jobs. Every click writes to
 the DB in the same request — no polling delay.
 
 `scripts/watchdog.py` runs every 10 min and cleans up work that died or was never decided:
 
-- A job stuck in `prep_in_progress` for more than 60 min is reset. A stuck Phase A prep returns to `scored` so you can re-flag it; a stuck Phase B prep returns to `briefing_ready` and keeps its briefing.
+- A job stuck in `prep_in_progress` for more than 60 min is reset. A stuck Phase A prep returns to `scored` so you can research it again; a stuck Phase B prep returns to `briefing_ready` and keeps its briefing.
 - A `briefing_ready` job left undecided for 14 days returns to `scored`, with its briefing kept (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS` changes the window; `0` turns the reset off).
 - Interview prep, speculative research, podcast and study-guide or flashcard runs that are stuck past their time limit are marked failed. The limits are `KIND_TIMEOUT_MINUTES` in `src/findajob/background_tasks.py`.
 - A folder in `companies/` that no job points to, and that is over 2 hours old, moves to `companies/.stale/`.
@@ -460,11 +458,11 @@ If your compose stack runs Watchtower and it watches the `scheduler` service, a 
 
 Automatic updates skip the "Action required" check above, so a stack that pins a release tag (see [Tag pinning strategy](#tag-pinning-strategy)) should carry that label and update by hand.
 
-**Optional: an "Update now" button in the dashboard.** To trigger an update on demand instead of waiting for Watchtower's poll, enable Watchtower's HTTP API and tell findajob about it:
+**Optional: an "Update now" button on Next steps.** To trigger an update on demand instead of waiting for Watchtower's poll, enable Watchtower's HTTP API and tell findajob about it:
 
 1. Start Watchtower with `--http-api-update`, a token via `WATCHTOWER_HTTP_API_TOKEN`, and `--http-api-periodic-polls` (so scheduled polling still runs).
 2. Set two env vars on the findajob container: `FINDAJOB_WATCHTOWER_HTTP_URL` (for example `http://watchtower:8080`) and `FINDAJOB_WATCHTOWER_HTTP_TOKEN` (the same token).
-3. When both are set and an update is available, the dashboard banner shows an **Update now** button. It asks Watchtower, which runs outside the container, to pull and recreate the findajob image only.
+3. When both are set and an update is available, the new-version card on Next steps shows an **Update now** button. It asks Watchtower, which runs outside the container, to pull and recreate the findajob image only.
 
 ### Optional tuning: RapidAPI multi-page
 

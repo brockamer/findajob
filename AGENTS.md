@@ -94,7 +94,11 @@ the job-page route (`/jobs/{fp}/…`, plain form posts classified in
 SQLite is the single source of truth. Do not add new transition logic to
 `watchdog.py` or to any out-of-band path, and copy no gate into a route — a new
 action is the `request_*` gate function first (built on a `findajob.actions`
-helper), then the web handlers.
+helper), then the web handlers. Confirming a rejection email, with or without
+a different job picked, is one gate, `request_record_rejection_email`, called by
+both the rejection-email page and the Next steps card. Removing a title rule the
+user added goes through `findajob.user_rules.request_remove_title_rule`, the one
+removal gate, from both Learned and the rules page.
 Which transitions spawn generator subprocesses (prep, interview prep, speculative research) is in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md).
 
 ### Path Resolution
@@ -125,7 +129,7 @@ it off. Keep it that way — a wrong Stage-1 reject is never seen by the LLM or 
 Never rely on LLM prompt instructions alone for boolean classification tasks.
 
 ### Cost Tracking Is Native
-Every LLM call goes through `findajob.llm.openrouter.complete()`, which returns OpenRouter's `response.usage.cost` as `CompletionResult.cost_usd` (authoritative — no heuristic, no calibration, no multiplier); the caller writes it to `cost_log.cost_usd` through `findajob.cost_tracking.log_call`. UI surfaces (dashboard burn-rate widget, Materials breakdown and the Spending page at `/spending/`) sum directly from `cost_log` via `findajob.cost_rollups` helpers; the Applied cost cell sums `cost_log` in its own query. If a new surface needs cost data, add a helper to `cost_rollups.py` so the math stays in one place. The one sanctioned exception to the transport is podcast text-to-speech (`findajob.llm.tts`, Gemini called directly): it shares the spend gate and `log_call`, takes its model and rates from `config/model_pricing.yaml`, and computes cost from Gemini's token counts.
+Every LLM call goes through `findajob.llm.openrouter.complete()`, which returns OpenRouter's `response.usage.cost` as `CompletionResult.cost_usd` (authoritative — no heuristic, no calibration, no multiplier); the caller writes it to `cost_log.cost_usd` through `findajob.cost_tracking.log_call`. UI surfaces (the Spending page at `/spending/`, the Next steps money cards, the Materials breakdown and the classic dashboard's burn-rate widget) sum directly from `cost_log` via `findajob.cost_rollups` helpers; the Applied cost cell sums `cost_log` in its own query. If a new surface needs cost data, add a helper to `cost_rollups.py` so the math stays in one place. The one sanctioned exception to the transport is podcast text-to-speech (`findajob.llm.tts`, Gemini called directly): it shares the spend gate and `log_call`, takes its model and rates from `config/model_pricing.yaml`, and computes cost from Gemini's token counts.
 
 A `cost_log` row records the model the transport reports it sent: `CompletionResult.model` (or `StreamFinish.model` on a stream), and `OpenRouterError.model` on a billed failure. Never log a re-read of the role file, and never cache a role's model in a module constant, because the role file can change between the call and the log. `role_model()` is for a row where no call happened (a prefilter hit or an unbilled error, which logs an explicit zero) and for pre-call estimates. A billed error whose `model` is `None` breaks the transport's contract: `cost_tracking.billed_error_model()` emits `cost_log_model_missing` and falls back to the role file.
 
