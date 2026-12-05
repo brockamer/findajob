@@ -21,6 +21,7 @@ from contextlib import closing
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from findajob.audit import log_event
 from findajob.db import connect
 from findajob.fetchers.adapters import registry as _registry
 
@@ -101,20 +102,31 @@ async def post_active_sources_editor(request: Request) -> HTMLResponse:
     # A retired source that triage has not swapped yet stays in the file, so
     # the swap and the operator's health-check line keep working, unless the
     # user ticked its successor here (#1460).
-    # The read and the write share the lock the triage swap takes (#1460).
+    # The read and the write share the lock the triage swap takes (#1460). A
+    # lock that cannot be taken is logged and the save goes ahead unlocked, as
+    # it did before the lock existed.
     try:
-        with _registry.active_sources_lock():
-            try:
-                listed = _registry.listed_sources()
-            except (OSError, UnicodeDecodeError):
-                listed = []
-            for name in dict.fromkeys(listed):
-                successor = _registry.RETIRED_SUCCESSORS.get(name)
-                if successor and successor not in ordered:
-                    ordered.append(name)
-            _registry._write_active_sources(ordered)
+        lock = _registry.active_sources_lock()
+        lock.__enter__()
+        locked = True
+    except OSError as exc:
+        log_event("active_sources_lock_failed", error_type=type(exc).__name__)
+        locked = False
+    try:
+        try:
+            listed = _registry.listed_sources()
+        except (OSError, UnicodeDecodeError):
+            listed = []
+        for name in dict.fromkeys(listed):
+            successor = _registry.RETIRED_SUCCESSORS.get(name)
+            if successor and successor not in ordered:
+                ordered.append(name)
+        _registry._write_active_sources(ordered)
     except OSError as e:
         return _render_save_result(request, "error", f"Could not write file: {e}")
+    finally:
+        if locked:
+            lock.__exit__(None, None, None)
 
     return _render_save_result(request, "success", "")
 

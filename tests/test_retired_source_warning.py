@@ -259,7 +259,13 @@ def test_the_swap_waits_for_a_save_holding_the_lock(stack) -> None:
     import threading
     import time
 
-    conn, active, _ = stack
+    _, active, log = stack
+    # The worker runs in its own thread, so it needs a connection it may use there.
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.execute(
+        "CREATE TABLE config_changes (id INTEGER PRIMARY KEY, lever TEXT, changed_by TEXT,"
+        " change_summary TEXT, content_hash TEXT)"
+    )
     active.write_text("jsearch\ngreenhouse\n")
     result: list = []
     with registry.active_sources_lock(active):
@@ -272,6 +278,8 @@ def test_the_swap_waits_for_a_save_holding_the_lock(stack) -> None:
     worker.join(timeout=5)
     assert result == [[("jsearch", "jobs-api14")]]
     assert active.read_text() == "jobs-api14\nashby\n"
+    assert _events(log, "adapter_replace_failed") == []
+    assert conn.execute("SELECT COUNT(*) FROM config_changes").fetchone()[0] == 1
 
 
 def test_a_save_that_removed_the_retired_name_means_no_write(stack) -> None:
@@ -299,3 +307,14 @@ def test_a_lock_failure_is_logged_not_raised(stack, monkeypatch: pytest.MonkeyPa
     assert replace_retired_sources(conn, active, _ok) == []
     assert active.read_text() == "jsearch\n"
     assert [e["phase"] for e in _events(log, "adapter_replace_failed")] == ["lock"]
+
+
+def test_a_lock_file_owned_by_someone_else_still_locks(tmp_path: Path) -> None:
+    """Fable finding: a read-only lock file (e.g. created by a root triage) must
+    not make the lock fail for the app user."""
+    active = tmp_path / "active_sources.txt"
+    lock_file = tmp_path / ".active_sources.txt.lock"
+    lock_file.write_text("")
+    lock_file.chmod(0o444)
+    with registry.active_sources_lock(active):
+        pass

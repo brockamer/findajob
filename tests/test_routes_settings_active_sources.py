@@ -322,19 +322,38 @@ def test_save_with_only_a_retired_source_is_not_the_default_list(client: TestCli
     assert "jobs-api14" not in registry._read_active_sources(active_sources_path)
 
 
-def test_save_takes_the_shared_lock(client: TestClient, active_sources_path: Path, monkeypatch) -> None:
-    from contextlib import contextmanager
+def test_save_writes_while_holding_the_shared_lock(client: TestClient, active_sources_path: Path, monkeypatch) -> None:
+    """Fable finding: prove the lock is held during the write, not just taken."""
+    import fcntl
 
-    taken: list[bool] = []
-    real = registry.active_sources_lock
+    lock_file = active_sources_path.with_name("." + active_sources_path.name + ".lock")
+    held: list[bool] = []
+    real_write = registry._write_active_sources
 
-    @contextmanager
-    def spy(path=None):
-        with real(path):
-            taken.append(True)
-            yield
+    def write_and_probe(names, path=None):
+        with open(lock_file) as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held.append(True)
+            else:
+                fcntl.flock(probe, fcntl.LOCK_UN)
+                held.append(False)
+        real_write(names, path)
 
-    monkeypatch.setattr(registry, "active_sources_lock", spy)
+    monkeypatch.setattr(registry, "_write_active_sources", write_and_probe)
     client.post("/settings/active-sources/", data={"adapter": ["greenhouse"]})
-    assert taken == [True]
+    assert held == [True]
+    assert registry.listed_sources(active_sources_path) == ["greenhouse"]
+
+
+def test_save_goes_ahead_when_the_lock_cannot_be_taken(
+    client: TestClient, active_sources_path: Path, monkeypatch
+) -> None:
+    def no_lock(_path=None):
+        raise PermissionError("no lock")
+
+    monkeypatch.setattr(registry, "active_sources_lock", no_lock)
+    resp = client.post("/settings/active-sources/", data={"adapter": ["greenhouse"]})
+    assert "Could not write file" not in resp.text
     assert registry.listed_sources(active_sources_path) == ["greenhouse"]

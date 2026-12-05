@@ -225,13 +225,17 @@ def active_sources_lock(path: Path | None = None) -> Iterator[None]:
     """
     target = path or _active_sources_path()
     lock_path = target.with_name("." + target.name + ".lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a") as fd:
+    # Read-only open: flock needs no write access, so a lock file created by
+    # another user (a root `docker exec` triage) does not block the app user.
+    fd = os.open(lock_path, os.O_RDONLY | os.O_CREAT, 0o664)
+    try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
             yield
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def listed_sources(path: Path | None = None) -> list[str]:
