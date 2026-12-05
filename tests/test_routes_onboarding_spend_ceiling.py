@@ -144,6 +144,13 @@ def test_post_skip_does_not_write_file_and_redirects(client: TestClient, base_ro
     assert not _ceiling_file(base_root).exists()
 
 
+def test_get_names_the_next_steps_card_not_a_dashboard_banner(client: TestClient) -> None:
+    resp = client.get(f"/onboarding/spend-ceiling/{SID}/")
+    assert resp.status_code == 200
+    assert "A card on Next steps reminds you until you set one." in resp.text
+    assert "dashboard" not in resp.text.lower()
+
+
 # ── /finish redirect logic ────────────────────────────────────────────────────
 
 

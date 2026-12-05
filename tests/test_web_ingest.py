@@ -137,6 +137,10 @@ def test_get_renders_form(client: TestClient) -> None:
     # Speculative mode (#131) is now wired — toggle and form should be present.
     assert 'action="/ingest/speculative"' in html
     assert "Submit speculative" in html
+    assert "Rows land in All jobs as new matches with a score of 8, the same as the old Google Form." in " ".join(
+        html.split()
+    )
+    assert "Dashboard" not in html
 
 
 def test_post_success_inserts_row(client: TestClient) -> None:
@@ -184,6 +188,8 @@ def test_post_duplicate_returns_resurfaced_partial(client: TestClient) -> None:
     second = client.post("/ingest/manual", data=_VALID_FORM)
     assert second.status_code == 200
     assert 'data-outcome="resurfaced"' in second.text
+    assert "Back in your new matches — Acme Data Centers / Senior Operations Engineer (was scored)." in second.text
+    assert "Dashboard" not in second.text
     assert _job_count(client) == 1
 
 
