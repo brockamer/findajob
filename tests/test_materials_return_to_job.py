@@ -221,6 +221,34 @@ def test_raw_wins_over_next_job(read_client):
         assert "/static/ui.css" not in resp.text
 
 
+@pytest.mark.parametrize("name", [RESUME, OUTREACH])
+def test_a_boosted_get_of_the_read_view_reloads_in_full(read_client, name):
+    """The read view is a redesigned page: a boosted click from a classic page answers HX-Redirect (#1406)."""
+    from urllib.parse import quote
+
+    resp = read_client.get(f"/materials/fp/{name}?next=job", headers={"HX-Boosted": "true"})
+    assert resp.status_code == 200
+    assert resp.headers["HX-Redirect"] == f"/materials/fp/{quote(name)}?next=job"
+    assert resp.text == ""
+    # A plain (unboosted) GET renders the page as before.
+    assert "HX-Redirect" not in read_client.get(f"/materials/fp/{name}?next=job").headers
+
+
+@pytest.mark.parametrize("query", ["", "?next=evil", "?raw=1", "?raw=1&next=job"])
+def test_a_boosted_get_of_a_classic_file_view_is_unaffected(read_client, query):
+    """Only the branch that renders read.html reloads; the classic md view, raw text and downloads stay as they were."""
+    for name in (RESUME, OUTREACH):
+        resp = read_client.get(f"/materials/fp/{name}{query}", headers={"HX-Boosted": "true"})
+        assert resp.status_code == 200, (name, query)
+        assert "HX-Redirect" not in resp.headers, (name, query)
+
+
+def test_a_boosted_get_of_a_missing_file_with_next_job_is_a_404(read_client):
+    resp = read_client.get("/materials/fp/nope.md?next=job", headers={"HX-Boosted": "true"})
+    assert resp.status_code == 404
+    assert "HX-Redirect" not in resp.headers
+
+
 def test_document_label_names_each_kind_and_falls_back():
     from findajob.web.job_documents import DOC_KINDS, document_label
 

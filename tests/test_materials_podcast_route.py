@@ -124,6 +124,7 @@ def test_podcast_post_unknown_format_is_refused(mock_gen, folder_client):
 # ── Banner render ────────────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
     """The 303 lands here; the folder page must render a readable banner
     (the podcast section requires GEMINI_API_KEY to be configured)."""
@@ -135,6 +136,7 @@ def test_podcast_missing_artifacts_banner_renders(folder_client, monkeypatch):
     assert "Request failed" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_an_unusable_key_keeps_existing_podcasts_and_hides_the_make_buttons(folder_client, tmp_path, monkeypatch):
     """Playing a podcast already made needs no key; making one needs a key findajob can send."""
     monkeypatch.setenv("GEMINI_API_KEY", "test key")
@@ -149,6 +151,7 @@ def test_an_unusable_key_keeps_existing_podcasts_and_hides_the_make_buttons(fold
     assert "New podcasts can't be made: the Gemini key in settings can't be used." in text
 
 
+@pytest.mark.classic_pages
 def test_a_usable_key_shows_the_make_buttons(folder_client, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     resp = folder_client().get("/materials/fp")
@@ -181,6 +184,7 @@ def test_podcast_post_with_any_other_failure_keeps_generation_failed(mock_gen, f
     assert "podcast_error=generation_failed" in resp.headers["location"]
 
 
+@pytest.mark.classic_pages
 def test_podcasts_unavailable_banner_says_the_approved_sentence(folder_client, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     client = folder_client()
@@ -317,6 +321,7 @@ def _logged_events(tmp_path: Path) -> list[str]:
     return [json.loads(line)["event"] for line in path.read_text().splitlines()] if path.exists() else []
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("reason", ["daily_cap", "model_unavailable", "busy", "no_credit"])
 @patch("findajob.interview.orchestrator.generate_podcast_for_job")
 def test_a_podcast_pause_records_paused_and_says_why_not_failed(mock_gen, reason, folder_client, tmp_path, monkeypatch):

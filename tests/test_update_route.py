@@ -27,11 +27,23 @@ def test_update_now_redirects_with_success(client: TestClient, monkeypatch) -> N
     monkeypatch.setattr(watchtower, "trigger_watchtower_update", lambda: True)
     resp = client.post("/update/now")
     assert resp.status_code == 303
-    assert "update_triggered=1" in resp.headers["location"]
+    assert resp.headers["location"] == "/next/?done=update_started"
 
 
 def test_update_now_redirects_with_failure(client: TestClient, monkeypatch) -> None:
     monkeypatch.setattr(watchtower, "trigger_watchtower_update", lambda: False)
     resp = client.post("/update/now")
     assert resp.status_code == 303
-    assert "update_failed=1" in resp.headers["location"]
+    assert resp.headers["location"] == "/next/?action_error=update_failed"
+
+
+def test_update_now_answers_the_same_with_htmx_and_any_next(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(watchtower, "trigger_watchtower_update", lambda: True)
+    for form, headers in (
+        ({"next": "next"}, {}),
+        ({"next": "next"}, {"HX-Request": "true"}),
+        ({"next": "https://example.org/"}, {}),
+    ):
+        resp = client.post("/update/now", data=form, headers=headers)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/next/?done=update_started"

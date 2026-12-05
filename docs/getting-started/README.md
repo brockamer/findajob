@@ -30,13 +30,13 @@ The page presents three numbered steps. Between the interview and the last step 
 
 **Gmail-config gate (optional).** Configure IMAP credentials so findajob can ingest LinkedIn / Indeed / etc. job-alert emails directly, plus auto-detect ATS rejection emails (#362). Save to advance (Save runs the connection test), or Skip if you don't want Gmail ingestion — it's always opt-out. See [`gmail.md`](gmail.md) for the 2FA + app-password walkthrough.
 
-**Step 3 — Upload LinkedIn connections.** The terminal step; it writes the `data/.onboarding-complete` sentinel. Upload your `Connections.csv` from a LinkedIn data export — findajob uses it to find people in your network at companies a job was posted by, and drafts outreach. Skippable; the explainer on the page walks through the export procedure. Headers are validated strictly against the canonical LinkedIn shape, so if your export has a `Notes:` preamble at the top, delete those lines before uploading (the error message reminds you). On upload or Skip, you land on the dashboard.
+**Step 3 — Upload LinkedIn connections.** The terminal step; it writes the `data/.onboarding-complete` sentinel. Upload your `Connections.csv` from a LinkedIn data export — findajob uses it to find people in your network at companies a job was posted by, and drafts outreach. Skippable; the explainer on the page walks through the export procedure. Headers are validated strictly against the canonical LinkedIn shape, so if your export has a `Notes:` preamble at the top, delete those lines before uploading (the error message reminds you). On upload or Skip, you land on Next steps.
 
 Cost runs ~$3-6 per onboarding even with prompt caching enabled (the system prompt is cached server-side at OpenRouter so subsequent turns are billed at ~10% of the system tokens, but voice-samples emission and the cumulative chat history dominate the bill in long interviews).
 
 **Manual:** Skip the interview and edit the config files by hand. See [`config-reference.md`](../operations/config-reference.md) for the file-by-file walkthrough — which fields matter most, which have sensible defaults, and which you can safely leave blank.
 
-Once onboarding is done, the web UI unlocks `/board/` and `/materials/`. `/config/` is reachable from the start. The in-browser editor at `/config/` is how you edit these same files later without shelling in — it's the primary surface for ongoing tweaks.
+Once onboarding is done, the web UI unlocks Next steps, All jobs, Learned and the rest of the pages in the top bar. `/config/` is reachable from the start. The in-browser editor at `/config/` is how you edit these same files later without shelling in — it's the primary surface for ongoing tweaks.
 
 ## 3. Verify
 

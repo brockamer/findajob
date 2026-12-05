@@ -8,6 +8,7 @@
   searching line, the first run or the plain end.
 #}
 {% extends "ui/base.html" %}
+{% from "ui/_components.html" import button %}
 {% block title %}{{ labels.PAGE_TITLE }}{% endblock %}
 {% block content %}
 <script src="/static/decide.js" defer></script>
@@ -19,7 +20,10 @@
     <span id="decide-progress">{{ progress }}</span>
     {% endif %}
   </div>
-  {% if notice %}<p class="card pad deck-notice job-notice" role="status">{{ notice }}</p>{% endif %}
+  {% if notice %}
+  <p class="card pad deck-notice job-notice" role="status">{{ notice }}</p>
+  {% if job_labels.is_budget_notice(notice) %}<p>{{ button(job_labels.SEE_SPENDING, "ghost", href=job_labels.SPENDING_URL, size="sm") }}</p>{% endif %}
+  {% endif %}
   {% if card %}
   {% include "decide/_card.html" %}
   {% else %}

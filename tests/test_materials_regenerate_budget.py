@@ -86,12 +86,14 @@ def test_budget_used_up_redirects_with_the_error_and_changes_nothing(client, tmp
         conn.close()
 
 
+@pytest.mark.classic_pages
 def test_index_banner_says_the_budget_is_used_up(client):
     page = client.get("/materials/?regen_error=spend_ceiling")
     assert page.status_code == 200
     assert "Your monthly budget is used up." in page.text
 
 
+@pytest.mark.classic_pages
 def test_index_banner_says_the_budget_is_used_up_after_continue_prep_too(client):
     """The continue-prep refusal redirects with ``continue_prep_error=spend_ceiling``; the page shows the same line."""
     page = client.get("/materials/?continue_prep_error=spend_ceiling")
@@ -99,12 +101,14 @@ def test_index_banner_says_the_budget_is_used_up_after_continue_prep_too(client)
     assert page.text.count("Your monthly budget is used up.") == 1
 
 
+@pytest.mark.classic_pages
 def test_index_shows_no_budget_banner_for_another_continue_prep_error(client):
     page = client.get("/materials/?continue_prep_error=something_else")
     assert page.status_code == 200
     assert "Your monthly budget is used up." not in page.text
 
 
+@pytest.mark.classic_pages
 def test_index_banner_is_absent_without_the_error(client):
     assert "Your monthly budget is used up." not in client.get("/materials/").text
 

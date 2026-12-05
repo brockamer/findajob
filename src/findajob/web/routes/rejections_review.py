@@ -24,9 +24,10 @@ Routes:
         The gate records ``user_chose_job_id``, marks that job not selected
         and marks the suggestion ``user_action='reassigned'``.
 
-The page renders on the new shell (``learned/emails.html``, #1405); the old ``rejections_review.html`` stays in
-the tree for rollback. Routes, form fields, HTMX ids and targets are as they were. The page shows no sender,
-confidence word, reason code or stage.
+The page renders on the new shell (``learned/emails.html``, #1405) and is reached from Next steps' email cards and
+Learned's "Emails you confirmed" card (#1406); the old ``rejections_review.html`` stays in the tree for
+rollback. Routes, form fields, HTMX ids and targets are as they were. The page shows no sender, confidence
+word, reason code or stage.
 
 HTMX support: confirm/dismiss/reattribute return an empty 200 on
 HX-Request so the calling card swaps out (``hx-target`` removes itself);

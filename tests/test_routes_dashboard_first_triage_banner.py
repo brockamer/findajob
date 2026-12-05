@@ -103,6 +103,7 @@ def _insert_job(db_path: Path) -> None:
 # ── banner present in the happy path ─────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_banner_appears_on_fresh_dashboard(client: TestClient, tmp_path: Path) -> None:
     """Empty jobs + sentinel fresh + no cookie → banner renders."""
     resp = client.get("/board/dashboard")
@@ -114,6 +115,7 @@ def test_banner_appears_on_fresh_dashboard(client: TestClient, tmp_path: Path) -
 # ── banner self-suppresses once jobs land ────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_banner_absent_when_jobs_table_has_rows(client: TestClient, tmp_path: Path) -> None:
     """First triage landed a row → banner self-suppresses (no logic needed)."""
     _insert_job(tmp_path / "pipeline.db")
@@ -125,6 +127,7 @@ def test_banner_absent_when_jobs_table_has_rows(client: TestClient, tmp_path: Pa
 # ── banner absent past the first-visit window ────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_banner_absent_when_sentinel_older_than_48h(client: TestClient, tmp_path: Path) -> None:
     """Onboarding-sentinel mtime > 48h ago → banner suppressed (user past first-visit window)."""
     s = _sentinel(tmp_path)
@@ -160,6 +163,7 @@ def test_banner_absent_when_sentinel_missing(client: TestClient, tmp_path: Path)
 # ── banner absent when dismiss cookie set ────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_banner_absent_when_dismiss_cookie_set(client: TestClient) -> None:
     """Cookie suppresses even within the first-visit window."""
     client.cookies.set("first_triage_banner_dismissed", "1")
@@ -171,6 +175,7 @@ def test_banner_absent_when_dismiss_cookie_set(client: TestClient) -> None:
 # ── dismiss redirect ─────────────────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_dismiss_redirect_sets_cookie(client: TestClient) -> None:
     """?dismiss_first_triage_banner=1 → 303 + cookie set."""
     resp = client.get("/board/dashboard?dismiss_first_triage_banner=1", follow_redirects=False)
@@ -233,6 +238,7 @@ def test_trigger_triage_blocked_by_spend_ceiling_refusal(
 # ── triage_launched query param ──────────────────────────────────────────────
 
 
+@pytest.mark.classic_pages
 def test_triage_launched_renders_confirmation_copy(client: TestClient) -> None:
     """After 303 to ?triage_launched=1 → banner shows 'Triage started' copy."""
     resp = client.get("/board/dashboard?triage_launched=1")

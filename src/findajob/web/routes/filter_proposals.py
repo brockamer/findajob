@@ -25,7 +25,16 @@ from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, today_local
 from findajob.web import learned, rule_button_words
-from findajob.web.return_to import RULES_PATH, learned_url, next_url, rules_url, wants_learned, wants_next, wants_rules
+from findajob.web.return_to import (
+    RULES_PATH,
+    learned_url,
+    next_url,
+    rules_page_url,
+    rules_url,
+    wants_learned,
+    wants_next,
+    wants_rules,
+)
 from findajob.web.routes import learned as learned_route
 from findajob.web.routes.materials import get_db
 
@@ -62,6 +71,13 @@ CONFIRM_NOT_ACTED = "You haven't acted on them yet:"
 CONFIRM_LEAVE = "They will leave your list. Hide them only if that's what you want."
 HIDE_ANYWAY = "Hide them anyway"
 CANCEL = "Cancel"
+# The notice on the rules page after Hide them on a Next steps card hit the confirm (``?action_error=needs_confirm``).
+# Only this page reads the code: Learned shows nothing for it.
+NEEDS_CONFIRM_CODE = "needs_confirm"
+NEEDS_CONFIRM = (
+    "This rule would also hide some good matches you haven't looked at yet. "
+    "Choose Hide them to see them first; nothing is hidden until you confirm."
+)
 PATTERN_ERROR = "findajob couldn't use that pattern. Check it under Advanced, or skip this rule."
 # The passed-on rows name this many example titles.
 PASSED_TITLES = 3
@@ -158,6 +174,7 @@ def index(
             "rules": rules,
             "my_rules": mine,
             "notice": learned.page_notice(done, action_error),
+            "top_notice": NEEDS_CONFIRM if action_error == NEEDS_CONFIRM_CODE else "",
             "passed": [{"line": learned.reason_item(c), "titles": c["sample"][:PASSED_TITLES]} for c in passed],
             "no_passed": learned.NO_PASSED_JOBS,
         },
@@ -208,7 +225,8 @@ def apply(
     ``next=next`` (the Hide them button of a Next steps card, #1406) changes the answer of a non-HTMX
     request only: 303 to ``/next/`` once the rule is applied (or was already decided). A rule that needs the
     danger confirm, or a pattern that cannot be read, goes 303 to the rules page and applies nothing: the
-    confirm is never bypassed. ``next`` is a name, never a URL; every other request is answered as before.
+    confirm is never bypassed. The confirm lands with ``action_error=needs_confirm``, which the page says in words.
+    ``next`` is a name, never a URL; every other request is answered as before.
     """
     in_place = _in_place(request, next)
     try:
@@ -232,7 +250,7 @@ def apply(
         )
     if result.get("result") == "needs_confirm":
         if in_place:
-            return RedirectResponse(url=RULES_PATH, status_code=303)
+            return RedirectResponse(url=rules_page_url(error=NEEDS_CONFIRM_CODE), status_code=303)
         return request.app.state.templates.TemplateResponse(
             request=request,
             name="learned/_rule_confirm.html",

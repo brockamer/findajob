@@ -12,13 +12,13 @@ Day-to-day operation of the pipeline. The `ghcr.io/brockamer/findajob` image run
 
 The pipeline is mostly autonomous. Your job is:
 
-1. **Morning** — check the ntfy notification and open the Dashboard
-2. **Review** — look at new jobs with score ≥ 7
-3. **Action** — set STATUS in the Dashboard:
-   - `Flag for Prep` → runs Phase A (company research, briefing, fit analysis) and stops at Briefing ready (~5–10 min)
-   - `REJECT_REASON` (any value) → rejects, logs, moves to `_rejected/`
-4. **Apply** — review the briefing on the job's Materials page and click **Continue prep** to run Phase B (resume, cover letter, critique, outreach). When it finishes, review the drafted materials, then submit
-5. **Track** — set STATUS to `Applied` / `Interviewing` / `Offer` / `Withdrew` as appropriate
+1. **Morning** — check the ntfy notification and open Next steps (`/next/`)
+2. **Review** — go through the new matches (score ≥ 7) with **Start deciding**
+3. **Action** — on each match:
+   - **Research it** → runs Phase A (company research, briefing, fit analysis) and stops at Briefing ready (~5–10 min)
+   - **Pass** with a reason → rejects, logs, moves to `_rejected/`
+4. **Apply** — review the briefing on the job's page and click **Write my application** to run Phase B (resume, cover letter, critique, outreach). When it finishes, review the drafted materials, then submit
+5. **Track** — use **I applied**, **Interview scheduled**, **Got an offer** and **I withdrew** on the job's page as appropriate
 
 ---
 
@@ -30,7 +30,7 @@ docker compose exec scheduler python3 scripts/triage.py
 ```
 
 ### Prep a specific job
-Use **Flag for Prep** on the Dashboard. `scripts/prep_application.py` runs only on a job the web app has already claimed (stage `prep_in_progress`); run by hand on an unclaimed job, it exits with a `prep_not_claimed` event. To prep a job from the shell, use `scripts/manual_prep.py` (see "Inject a job manually" below), which inserts the job already claimed.
+Use **Research it** on the job's page. `scripts/prep_application.py` runs only on a job the web app has already claimed (stage `prep_in_progress`); run by hand on an unclaimed job, it exits with a `prep_not_claimed` event. To prep a job from the shell, use `scripts/manual_prep.py` (see "Inject a job manually" below), which inserts the job already claimed.
 
 ### Inject a job manually
 
@@ -148,13 +148,13 @@ Safe to re-run — skips already-renamed folders.
 
 ## Web UI + Materials Viewer
 
-The container publishes the full web UI (board, ingest, materials viewer, config editor) on `FINDAJOB_MATERIALS_PORT` (default `8090`). Access at `http://<host>:<port>/` on your LAN or via reverse proxy (see [`internet-exposure.md`](internet-exposure.md)).
+The container publishes the full web UI (Next steps, All jobs, the job pages, Learned, Spending, ingest, config editor) on `FINDAJOB_MATERIALS_PORT` (default `8090`). Access at `http://<host>:<port>/` on your LAN or via reverse proxy (see [`internet-exposure.md`](internet-exposure.md)).
 
 ```bash
 curl http://localhost:8090/healthz    # expect: ok
 ```
 
-The web UI is the write surface: every stage change is a button on a board or materials page. The materials sub-view (`/materials/`) renders prep-folder contents in the sections Briefing ready, In flight, Applied, Waitlisted and Rejected, Markdown inline, `.docx` as download.
+The web UI is the write surface: every stage change is a button on a job's page, on a Next steps card or on the decide deck. A job's page (`/jobs/<fingerprint>/`) renders its prep folder inline, Markdown styled, `.docx` as download; `/jobs/` lists every job in groups such as Ready for you, Researching and Applied.
 
 ---
 

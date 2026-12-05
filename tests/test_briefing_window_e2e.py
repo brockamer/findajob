@@ -23,6 +23,8 @@ from findajob.db.migrate import apply_pending
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 
+pytestmark = pytest.mark.classic_pages
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import watchdog  # noqa: E402
 

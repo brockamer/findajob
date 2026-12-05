@@ -11,6 +11,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from findajob.db.migrate import apply_pending
 
 # ── unit: helper function ─────────────────────────────────────────────────────
@@ -61,6 +63,7 @@ def _make_client(tmp_path: Path, monkeypatch):
     return conn, client
 
 
+@pytest.mark.classic_pages
 def test_dashboard_surfaces_filter_proposals_banner(tmp_path, monkeypatch):
     conn, client = _make_client(tmp_path, monkeypatch)
     conn.execute("INSERT INTO filter_proposals (pattern, pattern_norm, status) VALUES ('x','x','pending')")

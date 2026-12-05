@@ -8,7 +8,10 @@
 {% from "ui/_components.html" import button, sheet_trigger, toast %}
 {% set base = "/jobs/" ~ (fp | urlencode) %}
 <section id="actions" class="job-actions">
-  {% if action_notice %}<p class="job-notice" role="status">{{ action_notice }}</p>{% endif %}
+  {% if action_notice %}
+  <p class="job-notice" role="status">{{ action_notice }}</p>
+  {% if labels.is_budget_notice(action_notice) %}<p>{{ button(labels.SEE_SPENDING, "ghost", href=labels.SPENDING_URL, size="sm") }}</p>{% endif %}
+  {% endif %}
   {% if toast_message %}{{ toast(toast_message, base ~ "/undo-applied") }}{% endif %}
   {% if panel.heading %}<h2>{{ panel.heading }}</h2>{% endif %}
   {% if panel.line %}<p>{{ panel.line }}</p>{% endif %}

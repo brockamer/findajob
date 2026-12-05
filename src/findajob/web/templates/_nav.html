@@ -1,42 +1,34 @@
-{# Top navigation. Highlights the active group via aria-current="page".
-
-   `active_prefix` is the URL prefix that marks the group active — distinct
-   from `href` because e.g. the Board link points at /board/dashboard (the
-   landing view) but should highlight on every /board/* page. Previously all
-   non-dashboard board pages failed to highlight the Board tab (#138). #}
-{% set groups = [
-  ("/", "Home", "/"),
-  ("/board/dashboard", "Board", "/board/"),
-  ("/materials/", "Materials", "/materials/"),
-  ("/ingest/", "Ingest", "/ingest/"),
-  ("/tools/", "Tools", "/tools/"),
-  ("/config/", "Config", "/config/"),
-  ("/settings/reject-reasons/", "Settings", "/settings/"),
-  ("/docs/", "Docs", "/docs/"),
-] %}
-<nav class="bg-slate-800 text-slate-100 px-4 py-2 shadow-sm">
+{# Top navigation for the classic pages. The same three items and the same Setup menu as
+   ui/base.html, from the lists in findajob/web/nav.py (#1406). The active item gets
+   aria-current="page". hx-boost="false": base.html boosts its links, and a boosted click
+   into a redesigned page would keep this layout's head, so every link here is a full load. #}
+{% set nav_active = active_nav_href(request.url.path) %}
+<nav class="bg-slate-800 text-slate-100 px-4 py-2 shadow-sm" hx-boost="false">
   <ul class="flex flex-wrap gap-4 items-center">
-    <li class="font-bold mr-4">findajob</li>
-    {% for href, label, active_prefix in groups %}
-      {% set active = (active_prefix == "/" and request.url.path == "/")
-           or (active_prefix != "/" and request.url.path.startswith(active_prefix)) %}
+    <li class="font-bold mr-4"><a href="/next/" class="hover:text-white">findajob</a></li>
+    {% for item in nav_items %}
+      {% set active = item.href == nav_active %}
       <li>
-        <a href="{{ href }}"
+        <a href="{{ item.href }}"
            {% if active %}aria-current="page"{% endif %}
            class="px-2 py-1 rounded {% if active %}bg-slate-600{% else %}hover:bg-slate-700{% endif %}">
-          {{ label }}
+          {{ item.label }}
         </a>
       </li>
     {% endfor %}
-    {# #87 — credits-remaining chip; replaces legacy onboarding-cost chip. #}
-    {% include "_nav_credits.html" %}
+    <li class="relative">
+      <details x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
+        <summary class="px-2 py-1 rounded cursor-pointer hover:bg-slate-700">Setup <span aria-hidden="true">▾</span></summary>
+        <div class="absolute left-0 mt-1 z-10 min-w-max rounded bg-slate-800 py-1 shadow-lg">
+          {% for href, label in setup_items %}
+          <a href="{{ href }}" class="block px-4 py-1 hover:bg-slate-700">{{ label }}</a>
+          {% endfor %}
+        </div>
+      </details>
+    </li>
     {# Notifications bell — links to /notifications/, polls /notifications/badge
        every 60s for the unread count. #440. ml-auto here pushes the right-cluster
-       (chip when present, bell) to the nav's right edge whenever the credits
-       chip is absent — _nav_credits.html only emits an <li> for poll_status='ok' or
-       'stale', so we can't rely on it to anchor the layout. Putting ml-auto on both
-       is safe: a second auto-margin in a flex row collapses to 0 once the first one
-       has consumed remaining space (#475).
+       (bell) to the nav's right edge.
        Suppressed pre-onboarding: the badge endpoint is behind the onboarding
        guard, so the HTMX poll would 307 → /onboarding/ and HTMX swaps the full
        onboarding page body into the badge slot, looping on `hx-trigger="load"`

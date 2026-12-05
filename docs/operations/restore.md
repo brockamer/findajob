@@ -21,13 +21,13 @@ It carries no credentials: each instance keeps its own API keys and sign-in
    form also asks for the one-time setup token; the container prints it at
    start-up (`docker compose logs scheduler | grep FINDAJOB_SETUP_TOKEN`, newest
    line). The app validates the tarball structure, extracts it atomically,
-   fixes permissions, and redirects to the dashboard. The restore also
+   fixes permissions, and redirects to Next steps. The restore also
    cancels every Gmail setup link that was still unused (see
    [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)),
    so no link from before the restore keeps working. If that fails, the whole
    restore rolls back.
 4. On a new instance, set its credentials (next section).
-5. Verify the dashboard renders, job counts match the source, and the cron
+5. Verify Next steps renders, job counts match the source, and the cron
    schedule is active.
 
 To restore onto an already-onboarded instance: navigate directly to
@@ -178,7 +178,7 @@ Delete `state.pre-restore/` once the verification below passes.
 
 After any restore — in-app or manual:
 
-1. Dashboard renders without redirect to `/onboarding/`.
+1. Next steps (`/next/`) renders without redirect to `/onboarding/`.
 2. Job counts match the source stack.
 3. Cron schedule is active (`supercronic` running, crontab rendered).
 4. A scored job can be re-scored end-to-end (LLM call succeeds). On a new

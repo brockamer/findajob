@@ -92,7 +92,7 @@ def test_post_skip_writes_sentinel_and_redirects(client: TestClient, base_root: 
     assert not (base_root / "data" / ".onboarding-complete").exists()
     response = client.post(f"/onboarding/connections/{SID}/skip")
     assert response.status_code == 303
-    assert response.headers["location"] == "/board/dashboard"
+    assert response.headers["location"] == "/next/"
     assert (base_root / "data" / ".onboarding-complete").is_file()
     # No connections.csv was written on skip.
     assert not (base_root / "data" / "connections.csv").exists()
@@ -107,7 +107,7 @@ def test_post_upload_happy_path_writes_file_and_sentinel(client: TestClient, bas
         files={"connections_csv": ("Connections.csv", io.BytesIO(payload), "text/csv")},
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/board/dashboard"
+    assert response.headers["location"] == "/next/"
     dest = base_root / "data" / "connections.csv"
     assert dest.is_file()
     assert dest.read_bytes() == payload

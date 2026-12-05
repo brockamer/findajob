@@ -83,6 +83,7 @@ def test_page_request_without_query_redirects_to_bare_page(client: TestClient) -
     assert r.headers["location"] == "/board/dashboard"
 
 
+@pytest.mark.classic_pages
 def test_stale_rows_url_reload_renders_full_page(client: TestClient) -> None:
     """A bookmark or history entry saved before the fix still renders a page."""
     r = client.get("/board/dashboard/rows?cols=title,company")
@@ -92,6 +93,7 @@ def test_stale_rows_url_reload_renders_full_page(client: TestClient) -> None:
     assert "Columns" in r.text
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("tab", TABS)
 def test_page_renders_one_cols_input(client: TestClient, tmp_path: Path, tab: str) -> None:
     """The Columns dropdown's input is the only ``cols`` the filter inputs send.

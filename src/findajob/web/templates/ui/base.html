@@ -5,28 +5,11 @@
   Blocks: title, content. The top bar marks the item whose prefix is the
   longest match for the request path.
 
-  The nav targets live in the two lists below and nowhere else. Until each
-  replacement page lands they point at today's pages, so no link is dead.
+  The top bar's items live in findajob/web/nav.py (the Jinja globals nav_items, setup_items
+  and active_nav_href), shared with the classic pages' _nav.html. This file only loops and compares.
 #}
-{% set nav_items = [
-  ("/", "Next steps", "/"),
-  ("/board/dashboard", "All jobs", "/board/"),
-  ("/board/score-check/", "Learned", "/board/score-check/"),
-] %}
-{% set setup_items = [
-  ("/ingest/", "Add a job"),
-  ("/config/", "Your profile and search files"),
-  ("/settings/reject-reasons/", "Settings"),
-  ("/tools/", "Tools"),
-  ("/docs/", "Help"),
-] %}
 {% set path = request.url.path if request is defined else "" %}
-{% set best = namespace(prefix="") %}
-{% for href, label, prefix in nav_items %}
-  {% if (prefix == "/" and path == "/") or (prefix != "/" and path.startswith(prefix)) %}
-    {% if prefix | length > best.prefix | length %}{% set best.prefix = prefix %}{% endif %}
-  {% endif %}
-{% endfor %}
+{% set nav_active = active_nav_href(path) %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -40,18 +23,18 @@
   <script src="/static/htmx_errors.js" defer></script>
   <link rel="stylesheet" href="/static/ui.css">
 </head>
-{# No hx-boost: the old layout boosts its links, and htmx drops <head> from a
+{# No hx-boost: the classic layout boosts its links, and htmx drops <head> from a
    boosted response, so a boosted click between the two layouts would keep the
-   wrong stylesheet and scripts. Until the switch-over (#1406), links between
-   them are full page loads. #}
+   wrong stylesheet and scripts. The classic <nav> is hx-boost="false", so links
+   between the layouts are full page loads. #}
 <body>
   <div id="htmx-error-toast" class="toast hidden" role="alert"></div>
   <div id="undo-toast"></div>
   <header class="ui-top">
-    <a class="brand" href="/">find<i>a</i>job</a>
+    <a class="brand" href="/next/">find<i>a</i>job</a>
     <nav class="seg" aria-label="Main">
-      {% for href, label, prefix in nav_items %}
-      <a href="{{ href }}"{% if prefix == best.prefix %} class="on" aria-current="page"{% endif %}>{{ label }}</a>
+      {% for item in nav_items %}
+      <a href="{{ item.href }}"{% if item.href == nav_active %} class="on" aria-current="page"{% endif %}>{{ item.label }}</a>
       {% endfor %}
     </nav>
     <div class="ui-tools">
@@ -88,8 +71,5 @@
     {% endif %}
     {% block content %}{% endblock %}
   </main>
-  <footer class="ui-foot" data-testid="app-version">
-    {% if app_version and app_version != "unknown" %}findajob v{{ app_version }}{% else %}findajob version unknown{% endif %}
-  </footer>
 </body>
 </html>

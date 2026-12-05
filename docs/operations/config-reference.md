@@ -380,18 +380,21 @@ RAPIDAPI_KEY=...        # canonical key for all RapidAPI feeds (optional; set by
 # JOBS_API14_KEY=...   # legacy per-adapter fallback — still works; RAPIDAPI_KEY preferred (#414)
 NTFY_TOPIC=your-topic-name
 # GEMINI_API_KEY=...   # Google AI API key for podcast generation (optional; enables interview-prep podcasts #870)
-# OPENROUTER_CREDIT_AMBER_USD=5   # nav credit chip turns amber below this (default $5)  #665
-# OPENROUTER_CREDIT_RED_USD=1     # nav credit chip turns red below this (default $1)    #665
+# OPENROUTER_CREDIT_AMBER_USD=5   # AI credit counts as getting low below this (default $5); Spending marks the credit figure and Next steps shows a card  #665
+# OPENROUTER_CREDIT_RED_USD=1     # AI credit counts as nearly gone below this (default $1)  #665
 # FINDAJOB_WEB_URL=https://findajob.example   # the address you type into a browser to reach this instance; notification links, the Connect OpenRouter return address and the Gmail setup link use it (an http(s) address with no user info, query or fragment; unset or invalid keeps the request-derived return address) #1413
 # FINDAJOB_GMAIL_LINK_ALLOW_HTTP=1                     # lets a Gmail setup link open over plain http; private networks only (default: https only) #1077
-# FINDAJOB_WATCHTOWER_HTTP_URL=http://watchtower:8080  # Watchtower HTTP API base URL (optional; enables the dashboard "Update now" button #1017)
+# FINDAJOB_WATCHTOWER_HTTP_URL=http://watchtower:8080  # Watchtower HTTP API base URL (optional; enables the "Update now" button on the Next steps update card #1017)
 # FINDAJOB_WATCHTOWER_HTTP_TOKEN=...                   # Watchtower HTTP API token (optional; required with FINDAJOB_WATCHTOWER_HTTP_URL; no spaces: an unusable token logs watchtower_token_unusable)
-# FINDAJOB_BRIEFING_READY_WINDOW_DAYS=14               # days a briefing waits for Continue prep / Reject before the job returns to scored (default 14; 0 = never) #1222
+# FINDAJOB_BRIEFING_READY_WINDOW_DAYS=14               # days a briefing waits for Write my application / Pass before the job returns to scored (default 14; 0 = never) #1222
 # FINDAJOB_LOCATION_GATE=off                           # turns the scoring location gate off and keeps config/target_locations.txt (default on when the file exists) #1217
 # FINDAJOB_LEARNED_ADJUSTMENT=off                      # turns the shadow learning pass off (default shadow; any value other than shadow or off counts as off and logs learned_adjustment_invalid) #1337
+# FINDAJOB_CLASSIC_PAGES=1                            # temporary rollback switch: the old home, board and materials pages render at their own addresses instead of redirecting to the new pages (default off; #1407 removes it) #1406
 ```
 
 `FINDAJOB_GMAIL_LINK_ALLOW_HTTP` (#1077) applies to the Gmail setup link (see [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)). By default the link page opens only over https, and the panel at `/config/gmail/` does not create a link whose address starts with `http://`. Set it to `1`, `true` or `yes`, and restart findajob, to allow http. Do it only when the owner is on the same private network, because their app password then crosses the network unencrypted. The panel shows a warning while it is on. Unset or any other value keeps the https rule.
+
+`FINDAJOB_CLASSIC_PAGES` (#1406) is a temporary rollback switch. By default the old home, board and materials pages answer a page request with a redirect to the redesigned page (Next steps, or All jobs with the matching view, or the job page). Set it to `1` and restart findajob, and each old page renders again at its own address. Then open `/board/dashboard` for the board or `/materials/` for the drafts; the top bar does not link to them. Any other value, or unset, keeps the redirects. Pages and fragments that the new pages still use are not redirected. The switch and the old pages are removed in #1407.
 
 Protect this file: `chmod 600 data/.env`
 

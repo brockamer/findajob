@@ -10,8 +10,19 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade.
+
+### Added
+
+- **A redesigned job page, decide mode, All jobs, Next steps, Learned and Spending** (#1400, #1401, #1402, #1403, #1404, #1405). Each job has its own page with its story, its documents and its buttons; decide mode goes through new matches one at a time; All jobs lists every job with a chip for each stage; Next steps lists what needs you, most important first, and its buttons act in place; Learned shows what findajob has learned from your choices; Spending shows what findajob has spent.
+- **One top bar on every page, with a Setup menu and an About page** (#1399, #1406). The top bar has Next steps, All jobs and Learned, the bell and the Setup menu: Add a job, Your profile and search files, Settings, Spending, Tools, Help and About. The classic pages show the same bar. About shows the version you run, what is new in it and a link to Help.
+
 ### Changed
 
+- **findajob opens on Next steps, and the old board and materials pages redirect to the new pages** (#1406). `/` opens Next steps. The old Dashboard, Applied, Review, Waitlist, Fallback, Rejected, Not Selected and Archive pages, the materials index and a job's materials page answer with a redirect to the matching list in All jobs or to the job's page, so bookmarks keep working. Only a page request redirects: the routes that the buttons post to are unchanged. To get the old pages back at their own addresses for now, set `FINDAJOB_CLASSIC_PAGES=1` in `data/.env` and restart findajob; this switch is temporary and goes away with the old pages. Then open `/board/dashboard` for the board or `/materials/` for the drafts; the top bar does not link to them.
+- **The top bar no longer shows the spend and credit figures, and the version moved to About** (#1406). Spending shows what findajob has spent, and Next steps shows a card when your budget is nearly or fully used or your AI credit is low. The version line that closed every classic page is on About.
+- **Answers that went to the Dashboard now go to Next steps** (#1406). Update now, finishing onboarding, a restore and approving a speculative request end on Next steps; the add-a-job result links to the job's page or to All jobs; the feedback message links to the list of jobs you passed on; the notice for a used-up budget on a job page and on decide has a **See spending** button.
+- **Next steps shows why a button did not act** (#1406). When a job changed since the page loaded, or the rules page needs your confirmation first, the page says so in a sentence. **Update now** shows only when findajob can send the request to Watchtower.
 - **You can undo a title rule you added yourself** (#1406). Rules you added with "Hide jobs like this" or Exclude now appear on Learned and on the suggested-rules page, after the suggested rules, tagged "You added this", each with an Undo button. Undo stops hiding new jobs like it; jobs it already hid stay hidden. Undo works the same way on both pages and shows its notice on the page you used. No step is needed when you upgrade, and there is no migration.
 - **Confirming a rejection email checks the job first** (#1406). "Yes, it's a rejection" and "Different job…" no longer record a rejection for an outreach-only job or for a job that is no longer waiting on a reply. Instead, the page asks you to choose the job, or says the job has moved on and to reload. Answering the same email twice at once records it once. No step is needed when you upgrade, and there is no migration.
 

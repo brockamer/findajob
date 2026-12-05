@@ -6,6 +6,7 @@ TestClient-backed FastAPI app + on-disk SQLite.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -136,6 +137,10 @@ def test_get_renders_form(client: TestClient) -> None:
     # Speculative mode (#131) is now wired — toggle and form should be present.
     assert 'action="/ingest/speculative"' in html
     assert "Submit speculative" in html
+    assert "Rows land in All jobs as new matches with a score of 8, the same as the old Google Form." in " ".join(
+        html.split()
+    )
+    assert "Dashboard" not in html
 
 
 def test_post_success_inserts_row(client: TestClient) -> None:
@@ -143,9 +148,14 @@ def test_post_success_inserts_row(client: TestClient) -> None:
     assert resp.status_code == 200
     assert 'data-outcome="success"' in resp.text
     assert "Ingested" in resp.text
+    assert "View on Dashboard" not in resp.text and "/board/dashboard" not in resp.text
 
     assert _job_count(client) == 1
     row = _fetch_one(client)
+    # The link opens the job's own page; hx-boost is off so the partial's link is a full page load.
+    assert _result_links(resp.text) == [(f"/jobs/{row['fingerprint']}/", "Open the job →", "false")]
+    # The link goes somewhere: the job page answers for the job just saved.
+    assert client.get(_result_links(resp.text)[0][0]).status_code == 200
     assert row["source"] == "web_manual"
     assert row["stage"] == "scored"
     assert row["relevance_score"] == 8
@@ -178,7 +188,38 @@ def test_post_duplicate_returns_resurfaced_partial(client: TestClient) -> None:
     second = client.post("/ingest/manual", data=_VALID_FORM)
     assert second.status_code == 200
     assert 'data-outcome="resurfaced"' in second.text
+    assert "Back in your new matches — Acme Data Centers / Senior Operations Engineer (was scored)." in second.text
+    assert "Dashboard" not in second.text
     assert _job_count(client) == 1
+
+
+def _result_links(html: str) -> list[tuple[str, str, str | None]]:
+    """The result panel's links as (href, text, hx-boost)."""
+    links: list[tuple[str, str, str | None]] = []
+    for href, rest, text in re.findall(r'<a href="([^"]*)"([^>]*)>([^<]*)</a>', html):
+        boost = re.search(r'hx-boost="([^"]*)"', rest)
+        links.append((href, text, boost.group(1) if boost else None))
+    return links
+
+
+def test_a_result_without_a_job_page_links_to_all_jobs(client: TestClient) -> None:
+    from findajob.ingest import IngestResult
+
+    templates = client.app.state.templates  # type: ignore[attr-defined]
+    for outcome in ("success", "resurfaced", "already_applied", "not_selected"):
+        html = templates.get_template("ingest/_result.html").render(
+            outcome=outcome,
+            message="x",
+            result=IngestResult(status="ingested", job_id="j", company="c", title="t"),
+            job_url="",
+        )
+        assert _result_links(html) == [("/jobs/", "See all jobs →", "false")], outcome
+    # An error or a duplicate links nowhere.
+    for outcome in ("error", "duplicate"):
+        html = templates.get_template("ingest/_result.html").render(
+            outcome=outcome, message="x", result=None, job_url=""
+        )
+        assert _result_links(html) == [], outcome
 
 
 def _insert_existing_job(db_path: str, *, stage: str, score: int = 8, folder: str | None = None) -> None:
@@ -214,7 +255,9 @@ def test_duplicate_applied_returns_already_applied_partial(client: TestClient) -
     assert resp.status_code == 200
     assert 'data-outcome="already_applied"' in resp.text
     assert "Already applied" in resp.text
-    assert "/board/applied" in resp.text
+    assert "/board/applied" not in resp.text
+    assert "View on Applied board" not in resp.text
+    assert _result_links(resp.text) == [(f"/jobs/{_fetch_one(client)['fingerprint']}/", "Open the job →", "false")]
     # DB row count unchanged (1 pre-existing row, no new insert)
     assert _job_count(client) == 1
 
@@ -244,7 +287,10 @@ def test_duplicate_not_selected_returns_not_selected_partial(client: TestClient)
     assert resp.status_code == 200
     assert 'data-outcome="not_selected"' in resp.text
     assert "not selected" in resp.text.lower()
-    assert "/board/rejected" in resp.text
+    assert "/board/rejected" not in resp.text
+    assert "Materials folder" not in resp.text
+    assert "Rejected Applications" not in resp.text
+    assert _result_links(resp.text) == [(f"/jobs/{_fetch_one(client)['fingerprint']}/", "Open the job →", "false")]
     assert _job_count(client) == 1
 
 
@@ -255,7 +301,9 @@ def test_duplicate_rejected_returns_resurfaced_and_updates_db(client: TestClient
     resp = client.post("/ingest/manual", data=data)
     assert resp.status_code == 200
     assert 'data-outcome="resurfaced"' in resp.text
-    assert "/board/dashboard" in resp.text
+    assert "/board/dashboard" not in resp.text
+    assert "View on Dashboard" not in resp.text
+    assert _result_links(resp.text) == [(f"/jobs/{_fetch_one(client)['fingerprint']}/", "Open the job →", "false")]
     # Stage must be updated in DB
     conn = sqlite3.connect(client._db_path)  # type: ignore[attr-defined]
     conn.row_factory = sqlite3.Row

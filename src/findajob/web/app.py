@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -37,10 +37,12 @@ from findajob.web.middleware import (
     RestoreGateMiddleware,
     SecurityHeadersMiddleware,
 )
+from findajob.web.nav import NAV_ITEMS, SETUP_ITEMS, active_href
 from findajob.web.onboarding_guard import onboarding_complete
 from findajob.web.restore import MAX_UPLOAD_BYTES
 from findajob.web.routes import materials as _materials_routes
 from findajob.web.routes import router as _aggregated_router
+from findajob.web.switch_over import MovedToNewPage, NeedsFullPage
 
 
 def create_app(
@@ -60,7 +62,12 @@ def create_app(
     templates.env.globals["filter_qs_with"] = filter_qs_with
     templates.env.globals["briefing_age_days"] = briefing_age_days
     templates.env.globals["is_http_url"] = is_http_url
-    # Footer version line on every page (#1061). Read once: it is fixed for the process.
+    # The top bar, one list for both layouts (#1406).
+    templates.env.globals["nav_items"] = NAV_ITEMS
+    templates.env.globals["setup_items"] = SETUP_ITEMS
+    templates.env.globals["active_nav_href"] = active_href
+    # The version line: the About page and the classic layout's footer (#1061). Read once: it is fixed
+    # for the process.
     # It reads the image's CHANGELOG.md at findajob.paths.IMAGE_ROOT; the image_root
     # argument is a test hook for docs and script paths and does not apply here.
     templates.env.globals["app_version"] = findajob_version()
@@ -173,6 +180,17 @@ def create_app(
                 detail=str(exc.detail),
             )
         return await http_exception_handler(request, exc)
+
+    # #1406: an old board or materials page answers a GET with a 302 to its new page (see switch_over).
+    @app.exception_handler(MovedToNewPage)
+    async def _moved_to_new_page(request: Request, exc: MovedToNewPage) -> Response:
+        return RedirectResponse(exc.location, status_code=302)
+
+    # #1406: a boosted click from a classic page into a redesigned page reloads it in full: htmx follows
+    # HX-Redirect with a plain page load, so the new page keeps its own head.
+    @app.exception_handler(NeedsFullPage)
+    async def _needs_full_page(request: Request, exc: NeedsFullPage) -> Response:
+        return Response(status_code=200, headers={"HX-Redirect": exc.location, "Cache-Control": "no-store"})
 
     app.state.companies_root = companies_root
     app.state.db_path = db_path

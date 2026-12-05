@@ -36,6 +36,7 @@ def client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_dashboard_shows_in_scope_jobs(client: TestClient) -> None:
     r = client.get("/board/dashboard")
     assert r.status_code == 200
@@ -47,6 +48,7 @@ def test_dashboard_shows_in_scope_jobs(client: TestClient) -> None:
     assert 'data-fingerprint="fp3"' not in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_defaults_to_compact_density(client: TestClient) -> None:
     r = client.get("/board/dashboard")
     assert r.status_code == 200
@@ -55,6 +57,7 @@ def test_dashboard_defaults_to_compact_density(client: TestClient) -> None:
     assert "bg-slate-900 text-white" in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_expanded_density_param(client: TestClient) -> None:
     r = client.get("/board/dashboard?density=expanded")
     assert r.status_code == 200
@@ -62,6 +65,7 @@ def test_dashboard_expanded_density_param(client: TestClient) -> None:
     assert "density-compact" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_rejects_invalid_density(client: TestClient) -> None:
     """Unknown density value falls back to the default (compact)."""
     r = client.get("/board/dashboard?density=nonsense")
@@ -70,6 +74,7 @@ def test_dashboard_rejects_invalid_density(client: TestClient) -> None:
     assert "density-nonsense" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_rows_have_cell_text_wrapper_with_title(client: TestClient) -> None:
     """Each text cell wraps its content in .cell-text-wrap with a title tooltip."""
     r = client.get("/board/dashboard")
@@ -78,6 +83,7 @@ def test_dashboard_rows_have_cell_text_wrapper_with_title(client: TestClient) ->
     assert 'title="Senior DC Ops"' in r.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_title_links_to_job_url(client: TestClient) -> None:
     """Title cell on each row hyperlinks to the original job URL, opens in new tab."""
     r = client.get("/board/dashboard")
@@ -86,6 +92,7 @@ def test_dashboard_title_links_to_job_url(client: TestClient) -> None:
     assert 'rel="noopener noreferrer"' in r.text
 
 
+@pytest.mark.classic_pages
 def test_speculative_title_links_to_internal_jd_viewer(tmp_path: Path) -> None:
     """[SPEC]-prefixed rows must NOT render the speculative:// sentinel as an href.
     Regression for the title-click-goes-nowhere bug."""
@@ -156,6 +163,7 @@ def test_jd_viewer_renders_raw_jd_text(tmp_path: Path) -> None:
     assert "Lead capacity planning for clusters." in r.text
 
 
+@pytest.mark.classic_pages
 def test_materials_redirects_synthetic_row_to_jd_viewer(tmp_path: Path) -> None:
     """Synthetic rows with no spec_briefing_folder fall back to the JD viewer
     (the role-card description). Real (non-synthetic) rows with no prep folder
@@ -203,6 +211,7 @@ def test_materials_redirects_synthetic_row_to_jd_viewer(tmp_path: Path) -> None:
     assert r.status_code == 404
 
 
+@pytest.mark.classic_pages
 def test_materials_serves_spec_folder_when_synthetic_pre_prep(tmp_path: Path) -> None:
     """Synthetic row with a populated speculative_briefing_folder pointing to
     a real on-disk folder containing briefing.md serves that folder via the
@@ -304,6 +313,7 @@ def briefing_client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_scored_row_with_briefing_links_it_with_its_age(briefing_client: TestClient) -> None:
     """The reset row must not look like a bare scored row: it links the
     briefing, aged from the briefing file, not from the reset's stage_updated."""
@@ -314,6 +324,7 @@ def test_scored_row_with_briefing_links_it_with_its_age(briefing_client: TestCli
     assert "Briefing ready (10 days)" in r.text
 
 
+@pytest.mark.classic_pages
 def test_scored_row_whose_folder_is_gone_shows_no_briefing_link(briefing_client: TestClient) -> None:
     r = briefing_client.get("/board/dashboard")
 
@@ -321,6 +332,7 @@ def test_scored_row_whose_folder_is_gone_shows_no_briefing_link(briefing_client:
     assert 'href="/materials/fpG"' not in r.text
 
 
+@pytest.mark.classic_pages
 def test_briefing_ready_row_shows_briefing_link_with_age(briefing_client: TestClient) -> None:
     r = briefing_client.get("/board/dashboard")
 
@@ -335,6 +347,7 @@ def _dashboard_row(client: TestClient, fingerprint: str) -> str:
     return text[anchor : text.find("</tr>", anchor)]
 
 
+@pytest.mark.classic_pages
 def test_dashboard_hides_waitlist_and_reject_while_prep_runs(client: TestClient) -> None:
     """#1141: /waitlist and /reject return 409 for prep_in_progress, so the
     row offers neither."""
@@ -350,6 +363,7 @@ def test_dashboard_hides_waitlist_and_reject_while_prep_runs(client: TestClient)
     assert "Prep is running" in row
 
 
+@pytest.mark.classic_pages
 def test_dashboard_offers_waitlist_and_reject_for_a_scored_row(client: TestClient) -> None:
     row = _dashboard_row(client, "fp1")
 
@@ -388,6 +402,7 @@ def _assert_row_owned_by_prep(html: str) -> None:
     assert _RUNNING_PREP_TITLE in html
 
 
+@pytest.mark.classic_pages
 def test_dashboard_briefing_ready_row_with_a_running_phase_b_offers_nothing_the_server_refuses(
     client: TestClient,
 ) -> None:
@@ -396,6 +411,7 @@ def test_dashboard_briefing_ready_row_with_a_running_phase_b_offers_nothing_the_
     _assert_row_owned_by_prep(_dashboard_row(client, "fpB"))
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("task_status", [None, "succeeded"])
 def test_dashboard_briefing_ready_row_without_a_running_task_still_offers_the_decisions(
     client: TestClient, task_status: str | None
@@ -459,6 +475,7 @@ def test_prep_route_row_for_a_briefing_ready_job_with_a_running_phase_b_offers_n
     _assert_row_owned_by_prep(response.text)
 
 
+@pytest.mark.classic_pages
 def test_review_and_waitlist_tab_rows_still_offer_waitlist_and_reject(client: TestClient) -> None:
     """Those tabs' SELECTs carry no prep_running column; a missing key renders as not running."""
     conn = sqlite3.connect(client.app.state.db_path)
@@ -477,6 +494,7 @@ def test_review_and_waitlist_tab_rows_still_offer_waitlist_and_reject(client: Te
     assert _RUNNING_PREP_TITLE not in review + waitlist
 
 
+@pytest.mark.classic_pages
 def test_dashboard_materials_drafted_row_offers_regenerate_unless_prep_runs(client: TestClient) -> None:
     """The server refuses Regenerate while a prep task of the job runs, so the cell hides it."""
     assert 'value="regenerate"' in _dashboard_row(client, "fp2")
@@ -493,6 +511,7 @@ def test_dashboard_materials_drafted_row_offers_regenerate_unless_prep_runs(clie
     assert 'value="waitlist"' not in row
 
 
+@pytest.mark.classic_pages
 def test_dashboard_materials_drafted_row_with_a_finished_task_still_offers_regenerate(client: TestClient) -> None:
     conn = sqlite3.connect(client.app.state.db_path)
     conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('jid2', 'prep', 'succeeded')")
@@ -502,6 +521,7 @@ def test_dashboard_materials_drafted_row_with_a_finished_task_still_offers_regen
     assert 'value="regenerate"' in _dashboard_row(client, "fp2")
 
 
+@pytest.mark.classic_pages
 def test_dashboard_prep_in_progress_row_does_not_offer_regenerate(client: TestClient) -> None:
     conn = sqlite3.connect(client.app.state.db_path)
     conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE fingerprint='fp2'")

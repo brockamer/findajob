@@ -65,7 +65,7 @@ def test_protected_route_without_creds_returns_401(auth_client: TestClient) -> N
 
 def test_protected_route_with_correct_creds_passes(auth_client: TestClient) -> None:
     r = auth_client.get(
-        "/",
+        "/docs/",
         headers={"Authorization": _basic("tester", "s3cret-token-xyz")},
         follow_redirects=False,
     )
@@ -107,7 +107,7 @@ def test_favicon_is_allowlisted(auth_client: TestClient) -> None:
 
 
 def test_no_env_vars_means_no_auth(open_client: TestClient) -> None:
-    r = open_client.get("/", follow_redirects=False)
+    r = open_client.get("/docs/", follow_redirects=False)
     assert r.status_code == 200
 
 
@@ -122,7 +122,7 @@ def test_only_user_env_set_means_no_auth_with_warning(
     with caplog.at_level(logging.WARNING, logger="findajob.web.auth"):
         app = _make_app(tmp_path)
     client = TestClient(app)
-    r = client.get("/", follow_redirects=False)
+    r = client.get("/docs/", follow_redirects=False)
     assert r.status_code == 200
     assert any(
         rec.levelno == logging.WARNING
@@ -143,7 +143,7 @@ def test_only_pass_env_set_means_no_auth_with_warning(
     with caplog.at_level(logging.WARNING, logger="findajob.web.auth"):
         app = _make_app(tmp_path)
     client = TestClient(app)
-    r = client.get("/", follow_redirects=False)
+    r = client.get("/docs/", follow_redirects=False)
     assert r.status_code == 200
     assert any(rec.levelno == logging.WARNING and "DISABLED" in rec.message for rec in caplog.records)
 
@@ -178,7 +178,7 @@ def test_empty_string_env_vars_mean_no_auth(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setenv("FINDAJOB_AUTH_PASS", "")
     app = _make_app(tmp_path)
     client = TestClient(app)
-    r = client.get("/", follow_redirects=False)
+    r = client.get("/docs/", follow_redirects=False)
     assert r.status_code == 200
 
 
@@ -193,7 +193,7 @@ def test_whitespace_only_env_vars_mean_no_auth(tmp_path: Path, monkeypatch: pyte
     monkeypatch.setenv("FINDAJOB_AUTH_PASS", "\t  \n")
     app = _make_app(tmp_path)
     client = TestClient(app)
-    r = client.get("/", follow_redirects=False)
+    r = client.get("/docs/", follow_redirects=False)
     assert r.status_code == 200
 
 

@@ -64,6 +64,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_applied_shows_row_with_age_class(client: TestClient) -> None:
     r = client.get("/board/applied")
     assert r.status_code == 200
@@ -75,6 +76,7 @@ def test_applied_shows_row_with_age_class(client: TestClient) -> None:
     assert 'href="/materials/fp-app"' in r.text
 
 
+@pytest.mark.classic_pages
 def test_applied_recruiter_flow_captures_interview_as_applied_date(client: TestClient) -> None:
     """A job that skipped 'applied' and went straight to 'interview' still
     gets an applied_date so row-aging works."""
@@ -87,6 +89,7 @@ def test_applied_recruiter_flow_captures_interview_as_applied_date(client: TestC
     assert "row-applied-fresh" in r.text
 
 
+@pytest.mark.classic_pages
 def test_applied_status_cell_fires_not_selected_one_click(client: TestClient) -> None:
     """#391 — picking 'Not Selected' on the Applied tab fires
     /not-selected immediately, no two-step reason picker. The earlier
@@ -117,6 +120,7 @@ def test_applied_status_cell_fires_not_selected_one_click(client: TestClient) ->
     assert "js-status-hint" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_applied_reject_cell_renders_inert_dash(client: TestClient) -> None:
     """#391 — every transition off Applied is now one-click via the
     status cell. The reject cell's role on Applied (collect a reason
@@ -158,6 +162,7 @@ def test_base_template_surfaces_htmx_response_errors(client: TestClient) -> None
     assert "/static/htmx_errors.js" in r.text
 
 
+@pytest.mark.classic_pages
 def test_applied_renders_cost_cell_for_jobs_with_cost_log(client: TestClient) -> None:
     """Cost subquery × multiplier renders as $X.XX in the Applied row."""
     db_path = client.app.state.db_path  # type: ignore[attr-defined]
@@ -189,6 +194,7 @@ def test_applied_renders_cost_cell_for_jobs_with_cost_log(client: TestClient) ->
     assert "$0.50" in r.text
 
 
+@pytest.mark.classic_pages
 def test_applied_renders_dash_for_jobs_without_cost_log(client: TestClient) -> None:
     """Jobs with no cost_log rows render '—' (slate-400) in the Cost cell."""
     db_path = client.app.state.db_path  # type: ignore[attr-defined]

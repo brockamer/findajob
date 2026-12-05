@@ -372,10 +372,8 @@ def test_approve_writes_jobs_and_redirects_to_board(tmp_path):
     client = TestClient(app)
     resp = client.post("/speculative/approve/1", data={"keep": ["1"]}, follow_redirects=False)
     assert resp.status_code == 303
-    # /board/ is not a registered route; canonical landing is /board/dashboard
-    # (#485). Without this, the 303 → GET /board/ 404s with the FastAPI
-    # default JSON detail.
-    assert resp.headers["location"] == "/board/dashboard"
+    # Straight to Next steps (the home page): no hop through a redirecting old page (#1406).
+    assert resp.headers["location"] == "/next/"
 
     conn = sqlite3.connect(str(db))
     titles = [r[0] for r in conn.execute("SELECT title FROM jobs").fetchall()]

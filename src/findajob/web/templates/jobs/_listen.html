@@ -1,12 +1,16 @@
 {#
   Listen (#1400): podcast episodes, one row per format, on the job's current step.
   Context: step, fp. step.extra.listen: rows (format_key, format_label, filename, exists,
-  generating), can_make, error. It shows no length, size or time.
+  generating), can_make, error. It shows no length, size or time. labels: findajob.web.job_actions.
 #}
+{% from "ui/_components.html" import button %}
 {% set listen = step.extra.listen %}
 <div class="listen" id="listen">
   <h3>Listen</h3>
-  {% if listen.error %}<p role="alert" class="job-notice">{{ listen.error }}</p>{% endif %}
+  {% if listen.error %}
+  <p role="alert" class="job-notice">{{ listen.error }}</p>
+  {% if labels.is_budget_notice(listen.error) %}<p>{{ button(labels.SEE_SPENDING, "ghost", href=labels.SPENDING_URL, size="sm") }}</p>{% endif %}
+  {% endif %}
   {% for fmt in listen.rows %}
   {% set file_url = "/materials/" ~ (fp | urlencode) ~ "/" ~ (fmt.filename | urlencode) %}
   <div class="doc-row" x-data="{ busy: false, msg: '' }">

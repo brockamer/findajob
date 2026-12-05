@@ -273,7 +273,7 @@ def test_full_interview_flow_writes_all_files_and_sentinel(
     # redirects to the dashboard.
     resp_conn_skip = client.post(f"/onboarding/connections/{sid}/skip")
     assert resp_conn_skip.status_code == 303, resp_conn_skip.text
-    assert resp_conn_skip.headers["location"] == "/board/dashboard"
+    assert resp_conn_skip.headers["location"] == "/next/"
     assert (base_root / "data" / ".onboarding-complete").is_file()
 
     # Session is marked complete

@@ -20,7 +20,7 @@ already does the job, or (#1406c) a plain form post to an existing route with a 
 ``/next/`` for a request that is not HTMX. Search now is a plain form to ``POST /board/trigger-triage`` with
 ``next=decide``. Every one of those routes is already in ``PLAIN_FORM_ROUTES``; none is added. The rules are
 in :mod:`findajob.web.next_steps`.
-The page is not linked from any page yet but decide's "Done for now" (#1406 adds the nav). Its one link
+The top bar links to the page (Next steps), and so does decide's "Done for now". Its one link
 to Spending is the "See spending" button of a money card (budget nearly used or used up, credit low),
 never shown in the default state (#1405).
 """
@@ -89,7 +89,8 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     # The setup card and the money cards read the one value, so they cannot disagree about a budget.
     budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     reasons = reject_reasons()
-    can_update = watchtower.watchtower_button_enabled()
+    # Configured and sendable: a token that cannot go in a header would only make the button fail.
+    can_update = watchtower.watchtower_token_usable()
     with read_snapshot(db):
         return next_steps.build(
             db,

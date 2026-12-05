@@ -1,4 +1,9 @@
-"""Landing page at /."""
+"""The old pipeline-at-a-glance page at ``/`` (#1406).
+
+``GET /`` answers a 302 to Next steps (``/next/``), the home page, through the ``redirect_old_page``
+dependency on this router (``findajob.web.switch_over``). The page below renders only while
+``FINDAJOB_CLASSIC_PAGES=1``, the temporary rollback switch; #1407 removes it with the switch.
+"""
 
 from __future__ import annotations
 

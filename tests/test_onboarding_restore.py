@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import sqlite3
 import tarfile
 import tempfile
@@ -100,7 +101,7 @@ class TestPostRestore:
             follow_redirects=False,
         )
         assert r.status_code == 303
-        assert r.headers["location"] == "/board/dashboard"
+        assert r.headers["location"] == "/next/"
         assert (fresh_base / "data" / ".onboarding-complete").exists()
         assert (fresh_base / "data" / ".env").exists()
 
@@ -115,6 +116,9 @@ class TestPostRestore:
         )
         assert r.status_code == 409
         assert "already" in r.text.lower() or "overwrite" in r.text.lower()
+        # Cancel goes to Next steps, the home page (#1406), not through an old page.
+        assert re.search(r'<a href="/next/"[^>]*>Cancel</a>', r.text)
+        assert "/board/dashboard" not in r.text
 
     def test_onboarded_stack_with_confirm(self, onboarded_base: Path) -> None:
         client = _client(onboarded_base)

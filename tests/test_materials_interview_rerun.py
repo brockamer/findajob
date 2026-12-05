@@ -55,6 +55,7 @@ def folder_client(tmp_path: Path, monkeypatch):
     return _make
 
 
+@pytest.mark.classic_pages
 def test_button_renders_at_interview_stage(folder_client):
     client = folder_client(stage="interview")
     resp = client.get("/materials/fp")
@@ -63,6 +64,7 @@ def test_button_renders_at_interview_stage(folder_client):
     assert "Re-run interview prep" in resp.text
 
 
+@pytest.mark.classic_pages
 @pytest.mark.parametrize("stage", ["applied", "materials_drafted", "scored", "offer"])
 def test_button_absent_at_non_interview_stages(stage, tmp_path, monkeypatch):
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))

@@ -130,10 +130,14 @@ def test_sample_page_is_not_linked_from_the_old_pages(client: TestClient) -> Non
         assert 'href="/ui/"' not in client.get(path, follow_redirects=True).text
 
 
-def test_footer_shows_the_version(client: TestClient) -> None:
+def test_the_layout_has_no_footer_and_about_shows_the_version(client: TestClient) -> None:
+    """The version left the layout's footer (#1406): it is on the About page."""
     html = client.get("/ui/").text
-    assert 'data-testid="app-version"' in html
-    assert re.search(r"findajob (v\S+|version unknown)", visible_text(html))
+    assert 'data-testid="app-version"' not in html
+    assert "<footer" not in html
+    about = client.get("/about/").text
+    assert 'data-testid="app-version"' in about
+    assert re.search(r"findajob (v\S+|version unknown)", visible_text(about))
 
 
 # --- layout chrome shared with base.html -------------------------------------
@@ -182,7 +186,18 @@ def _nav_hrefs(html: str) -> list[str]:
 
 def test_every_nav_and_setup_link_is_a_registered_get_route(app, client: TestClient) -> None:
     hrefs = _nav_hrefs(client.get("/ui/").text)
-    assert {"/", "/board/dashboard", "/board/score-check/", "/ingest/", "/config/", "/tools/", "/docs/"} <= set(hrefs)
+    assert {
+        "/next/",
+        "/jobs/",
+        "/learned/",
+        "/ingest/",
+        "/config/",
+        "/settings/reject-reasons/",
+        "/spending/",
+        "/tools/",
+        "/docs/",
+        "/about/",
+    } <= set(hrefs)
     for href in hrefs:
         scope = {"type": "http", "method": "GET", "path": href}
         assert any(route.matches(scope)[0] == Match.FULL for route in app.routes), f"{href} is not a GET route"
@@ -192,10 +207,19 @@ def test_every_nav_and_setup_link_is_a_registered_get_route(app, client: TestCli
     ("path", "active"),
     [
         ("/", "Next steps"),
-        ("/board/dashboard", "All jobs"),
-        ("/board/applied", "All jobs"),
+        ("/next/", "Next steps"),
+        ("/decide/", "Next steps"),
+        ("/jobs/", "All jobs"),
+        ("/jobs/s9/", "All jobs"),
+        ("/learned/", "Learned"),
         ("/board/score-check/", "Learned"),
+        ("/board/filter-proposals/", "Learned"),
+        ("/board/rejections-review/", "Learned"),
+        ("/board/dashboard", None),
+        ("/board/applied", None),
         ("/tools/", None),
+        ("/ingest/", None),
+        ("/about/", None),
     ],
 )
 def test_the_nav_marks_the_longest_matching_item(app, path: str, active: str | None) -> None:

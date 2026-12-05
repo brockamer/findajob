@@ -3,10 +3,8 @@
 {% block content %}
 <h1 class="text-2xl font-semibold mb-1">Ingest a job</h1>
 <p class="text-sm text-slate-600 mb-4">
-  Paste a job description directly into the pipeline. Rows land on the
-  Dashboard at <code class="bg-slate-100 px-1 rounded">stage=scored</code>
-  with <code class="bg-slate-100 px-1 rounded">relevance_score=8</code>,
-  the same as the old Google Form.
+  Paste a job description directly into the pipeline. Rows land in All jobs
+  as new matches with a score of 8, the same as the old Google Form.
 </p>
 
 {# Mode toggle (#131). Switches between real-JD form and speculative form. #}
@@ -52,7 +50,7 @@
     <span class="text-sm font-medium text-slate-700">URL <span class="text-red-600">*</span></span>
     <input type="url" name="url" required placeholder="https://…" autocomplete="off"
            class="mt-1 block w-full rounded border-slate-300 shadow-sm focus:border-slate-500 focus:ring-slate-500 text-sm">
-    <span class="text-xs text-slate-500 mt-1 block">Even for auth-walled listings, paste the URL you saw the posting at — it shows up in the Dashboard cell and outreach drafts.</span>
+    <span class="text-xs text-slate-500 mt-1 block">Even for auth-walled listings, paste the URL you saw the posting at — it shows up on the job's page and in outreach drafts.</span>
   </label>
 
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">

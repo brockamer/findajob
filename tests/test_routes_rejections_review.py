@@ -466,6 +466,7 @@ def test_widget_empty_when_zero_pending(tmp_path):
     assert "Rejection emails detected" not in resp.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_inline_when_pending(tmp_path):
     conn, client = _make_client(tmp_path)
     _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, match_status="unmatched")
@@ -475,6 +476,7 @@ def test_dashboard_widget_inline_when_pending(tmp_path):
     assert "1 pending review" in resp.text
 
 
+@pytest.mark.classic_pages
 def test_dashboard_widget_absent_when_zero(tmp_path):
     _, client = _make_client(tmp_path)
     resp = client.get("/board/dashboard")
@@ -588,11 +590,12 @@ def test_email_body_is_escaped_and_under_a_disclosure(tmp_path):
     assert re.search(r"<details[^>]*>\s*<summary>Show the email</summary>\s*<p>&lt;img", html)
 
 
-def test_page_does_not_link_to_learned_or_spending(tmp_path):
+def test_page_links_to_learned_and_spending_from_the_top_bar(tmp_path):
     conn, client = _make_client(tmp_path)
     _seed_page(conn)
     html = client.get("/board/rejections-review/").text
-    assert 'href="/learned/' not in html and 'href="/spending/' not in html
+    top_bar = html.split("<main")[0]
+    assert 'href="/learned/"' in top_bar and 'href="/spending/"' in top_bar
 
 
 def test_old_widget_link_is_not_boosted(tmp_path):

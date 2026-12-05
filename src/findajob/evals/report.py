@@ -525,7 +525,7 @@ def render_page(results: Mapping[str, Any], summary: Summary) -> str:
         "reports it, would pass that amount. It uses only the made-up data in `evals/learning_loop/` and a scratch "
         "folder it deletes after a run it publishes; a run it cannot publish keeps the folder and prints where it "
         "is. It records no cost in any findajob instance. The spend shows on your OpenRouter account, not on "
-        "findajob's spend chip.",
+        "findajob's Spending page.",
         "",
         "Changing only the learning trial's settings needs no new AI calls: "
         "`uv run python scripts/eval_learning_loop.py --replay evals/learning_loop/results/<date>.json` "

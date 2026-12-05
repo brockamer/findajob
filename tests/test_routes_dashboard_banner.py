@@ -20,6 +20,8 @@ from findajob import config_loader
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 
+pytestmark = pytest.mark.classic_pages
+
 
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:

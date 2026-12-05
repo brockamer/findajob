@@ -70,6 +70,8 @@ def test_get_renders_onboarding_wrapper_around_existing_card(client: TestClient)
     # Skip + Continue buttons target the gate's POST endpoints
     assert f"/onboarding/gmail-config/{SID}/skip" in body
     assert f"/onboarding/gmail-config/{SID}/finish" in body
+    assert "Continue →" in body or "Continue &rarr;" in body
+    assert "dashboard" not in body.lower()
 
 
 def test_get_does_not_render_saved_app_password(client: TestClient) -> None:

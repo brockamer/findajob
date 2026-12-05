@@ -38,6 +38,11 @@ from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by na
 UPDATE_STARTED = "Update requested. findajob restarts in a minute or two."
 UPDATE_FAILED = "The update didn't start. Use How to update instead."
 PICK_JOB = "Choose the job this rejection was for."
+NEEDS_CONFIRM = (
+    "This rule would also hide some good matches you haven't looked at yet. "
+    "Choose Hide them to see them first; nothing is hidden until you confirm."
+)
+STALE = "That job changed since the page loaded, so findajob didn't do it. The list below is up to date."
 EMAIL_MOVED = "That job isn't waiting on a reply any more, so findajob didn't record it. Reload the page."
 
 
@@ -121,6 +126,8 @@ def test_page_notice_maps_only_the_fixed_codes() -> None:
     assert next_steps.page_notice(None, "update_failed") == UPDATE_FAILED
     assert next_steps.page_notice(None, "email_moved") == EMAIL_MOVED
     assert next_steps.page_notice(None, "pick_job") == PICK_JOB
+    assert next_steps.page_notice(None, "stale") == STALE
+    assert job_actions.notice("stale") != STALE  # the job page keeps its own sentence
     assert next_steps.page_notice(None, "pick_job") == job_actions.notice("pick_job")
 
 
@@ -151,6 +158,7 @@ def test_the_moved_sentence_has_one_copy() -> None:
         ("action_error=update_failed", "status", UPDATE_FAILED),
         ("action_error=email_moved", "status", EMAIL_MOVED),
         ("action_error=pick_job", "status", PICK_JOB),
+        ("action_error=stale", "status", STALE),
     ],
 )
 def test_a_fixed_code_shows_its_sentence(client: TestClient, query: str, role: str, sentence: str) -> None:
@@ -317,6 +325,9 @@ def test_pass_in_place_refused_comes_back_with_the_fixed_code(base: Path, client
     assert response.status_code == 303  # type: ignore[attr-defined]
     assert _where(response) == "/next/?action_error=stale"
     assert _stage(base, "ap") == "applied"
+    # The notice is the page's own words, not the job page's "Here's where it is now".
+    assert _notices(client.get(_where(response)).text) == [("status", STALE)]
+    assert "Here's where it is now" not in client.get(_where(response)).text
 
 
 def test_pass_with_html_or_another_next_is_answered_as_before(base: Path, client: TestClient) -> None:
@@ -398,6 +409,7 @@ def test_they_passed_refused_comes_back_with_the_fixed_code(base: Path, client: 
     response = _post(client, "/jobs/sc/they-passed", NEXT)
     assert _where(response) == "/next/?action_error=stale"
     assert _stage(base, "sc") == "scored"
+    assert _notices(client.get(_where(response)).text) == [("status", STALE)]
 
 
 def test_they_passed_with_html_or_another_next_is_answered_as_before(base: Path, client: TestClient) -> None:
@@ -641,8 +653,11 @@ def test_apply_in_place_never_bypasses_the_danger_confirm(base: Path, client: Te
     for data in (NEXT, {**NEXT, "confirm": "1"}):
         response = _post(client, f"/board/filter-proposals/{pid}/apply", data)
         assert response.status_code == 303  # type: ignore[attr-defined]
-        assert _where(response) == "/board/filter-proposals/"
+        assert _where(response) == "/board/filter-proposals/?action_error=needs_confirm"
         assert _status(base, pid) == "pending"
+        # The rules page says why the rule is still waiting (M3); Learned stays silent for the code.
+        assert _notices(client.get(_where(response)).text) == [("status", NEEDS_CONFIRM)]
+        assert "Choose Hide them to see them first" not in client.get("/learned/?action_error=needs_confirm").text
     assert _one(base, "SELECT relevance_score FROM jobs WHERE fingerprint = 'd1'") == 9
 
 
@@ -712,6 +727,7 @@ def banner(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _can_update(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
     monkeypatch.setattr(watchtower, "watchtower_button_enabled", lambda: enabled)
+    monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: enabled)
 
 
 def test_the_update_card_has_update_now_only_when_the_trigger_is_set_up(
@@ -722,6 +738,18 @@ def test_the_update_card_has_update_now_only_when_the_trigger_is_set_up(
     assert _forms_to(html, "/update/now") == [({"next": "next"}, ["Update now"])]
     assert "How to update" in html
     _can_update(monkeypatch, False)
+    html = _page(client)
+    assert _forms_to(html, "/update/now") == []
+    assert "Update now" not in html
+    assert "How to update" in html
+
+
+def test_a_token_that_cannot_be_sent_gets_no_update_now_button(
+    client: TestClient, banner: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The trigger is set up but its token cannot go in a header: the button could only fail."""
+    monkeypatch.setattr(watchtower, "watchtower_button_enabled", lambda: True)
+    monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: False)
     html = _page(client)
     assert _forms_to(html, "/update/now") == []
     assert "Update now" not in html
@@ -749,20 +777,21 @@ def test_update_now_in_place_answers_failed(monkeypatch: pytest.MonkeyPatch, cli
     assert _where(_post(client, "/update/now", NEXT)) == "/next/?action_error=update_failed"
 
 
-def test_update_now_with_html_or_another_next_is_answered_as_before(
+def test_update_now_with_html_or_another_next_lands_on_next_steps_too(
     monkeypatch: pytest.MonkeyPatch, client: TestClient
 ) -> None:
+    """The old dashboard banner is gone, so every answer lands on Next steps, whatever ``next`` says."""
     _can_update(monkeypatch, True)
     monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: True)
     monkeypatch.setattr(watchtower, "trigger_watchtower_update", lambda: True)
-    assert _where(_post(client, "/update/now")) == "/board/dashboard?update_triggered=1"
-    assert _where(_post(client, "/update/now", NEXT, hx=True)) == "/board/dashboard?update_triggered=1"
+    assert _where(_post(client, "/update/now")) == "/next/?done=update_started"
+    assert _where(_post(client, "/update/now", NEXT, hx=True)) == "/next/?done=update_started"
     for other in ("decide", "Next", "https://example.org/next/"):
-        assert _where(_post(client, "/update/now", {"next": other})) == "/board/dashboard?update_triggered=1"
+        assert _where(_post(client, "/update/now", {"next": other})) == "/next/?done=update_started"
     monkeypatch.setattr(watchtower, "trigger_watchtower_update", lambda: False)
-    assert _where(_post(client, "/update/now")) == "/board/dashboard?update_failed=1"
+    assert _where(_post(client, "/update/now")) == "/next/?action_error=update_failed"
     monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: False)
-    assert _where(_post(client, "/update/now")) == "/board/dashboard?update_bad_token=1"
+    assert _where(_post(client, "/update/now")) == "/next/?action_error=update_failed"
 
 
 # The poll and the inventory ─────────────────────────────────────────────────

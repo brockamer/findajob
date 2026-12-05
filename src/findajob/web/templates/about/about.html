@@ -1,0 +1,12 @@
+{#
+  The About page (#1406). Context: version (the running version, or "unknown"), whats_new (the
+  link's label), release_notes_url. The version line is the one place the version is shown.
+#}
+{% extends "ui/base.html" %}
+{% block title %}About findajob - findajob{% endblock %}
+{% block content %}
+<h1>About findajob</h1>
+<p data-testid="app-version">{% if version and version != "unknown" %}findajob v{{ version }}{% else %}findajob version unknown{% endif %}</p>
+<p><a href="{{ release_notes_url }}" target="_blank" rel="noopener">{{ whats_new }}</a></p>
+<p><a href="/docs/">Help</a></p>
+{% endblock %}

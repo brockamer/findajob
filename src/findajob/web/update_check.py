@@ -14,17 +14,30 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from findajob.version import findajob_version, is_newer
+from findajob.version import findajob_version, is_newer, version_tuple
 from findajob.web.watchtower import watchtower_button_enabled
 
 _RELEASES_URL = "https://api.github.com/repos/brockamer/findajob/releases/latest"
-_CHANGELOG_URL = "https://github.com/brockamer/findajob/blob/main/CHANGELOG.md"
+_REPO_URL = "https://github.com/brockamer/findajob"
+_CHANGELOG_URL = f"{_REPO_URL}/blob/main/CHANGELOG.md"
 _HTTP_TIMEOUT_S = 4
 _CACHE_TTL = timedelta(hours=24)
 
 # Module-level cache. Single-process uvicorn; a restart re-fetches once (one
 # anonymous GitHub call — the 60/hr/IP anon limit is never approached).
 _cache: dict[str, object] = {"checked_at": None, "latest": None}
+
+
+def release_notes_url(version: str) -> str:
+    """Where the release notes for ``version`` are published.
+
+    The GitHub release page for the tag ``v{version}`` when ``version`` is a plain release
+    (dotted numbers); the list of all releases for anything else (``"unknown"``, a pre-release
+    or dev suffix), because such a version has no release page of its own.
+    """
+    if version_tuple(version) is None:
+        return f"{_REPO_URL}/releases"
+    return f"{_REPO_URL}/releases/tag/v{version.strip().lstrip('v')}"
 
 
 def _now() -> datetime:

@@ -1,9 +1,11 @@
-"""Where a generate route sends the operator afterwards (#1400).
+"""Where a route sends the operator afterwards (#1400, #1402, #1405, #1406).
 
-``next`` on a form is a NAME, never a URL: only the exact value ``"job"``
-selects the job page, and any other value (absent, empty, a URL, a path)
-means "no next", so the route redirects where it always did. This is the
-same rule as ``routes.settings_free_mode.NEXT_TARGETS``.
+``next`` on a form is a NAME, never a URL: only the exact values ``"job"``, ``"decide"``, ``"learned"``,
+``"rules"`` and ``"next"`` select the job page, the decide deck, Learned, the rules page's In use section
+and Next steps, and any other value (absent, empty, a URL, a path) means "no next", so the route redirects
+where it always did. This is the same rule as ``routes.settings_free_mode.NEXT_TARGETS``. Each target's
+address is built here (``job_page_url``, ``decide_url``, ``learned_url``, ``rules_url``, ``next_url``), so a
+route never builds one from a request value.
 """
 
 from __future__ import annotations
@@ -79,6 +81,14 @@ def rules_url(*, done: str | None = None, error: str | None = None) -> str:
         params.append(("action_error", error))
     query = f"?{urlencode(params)}" if params else ""
     return f"{RULES_PATH}{query}{RULES_FRAGMENT}"
+
+
+def rules_page_url(*, error: str | None = None) -> str:
+    """The rules page at the top (no section fragment): the fixed path plus ``action_error`` when set.
+
+    The value goes through ``urlencode``, so it cannot change the path or reach another host.
+    """
+    return f"{RULES_PATH}?{urlencode([('action_error', error)])}" if error else RULES_PATH
 
 
 def wants_next(next_name: str | None) -> bool:

@@ -94,7 +94,7 @@ def test_ungated_page_does_not_poll_guarded_badge(unconfigured_client: TestClien
 
 
 def test_guarded_page_still_renders_badge_when_configured(configured_client: TestClient) -> None:
-    resp = configured_client.get("/board/dashboard")
+    resp = configured_client.get("/next/")
     assert resp.status_code == 200
     assert 'id="nav-notif-badge"' in resp.text
     assert 'hx-get="/notifications/badge"' in resp.text

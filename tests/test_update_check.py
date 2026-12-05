@@ -155,8 +155,8 @@ def test_banner_state_reports_watchtower_enabled(monkeypatch):
     assert banner is not None and banner.watchtower_enabled is True
 
 
-def test_dashboard_renders_update_banner(tmp_path, monkeypatch):
-    """Integration: banner text appears on the dashboard when an update is available."""
+def test_next_steps_renders_update_card(tmp_path, monkeypatch):
+    """Integration: the update card appears on Next steps (the home page) when an update is available."""
 
     from fastapi.testclient import TestClient
 
@@ -179,7 +179,12 @@ def test_dashboard_renders_update_banner(tmp_path, monkeypatch):
     monkeypatch.delenv("FLY_APP_NAME", raising=False)
 
     client = TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
-    resp = client.get("/board/dashboard")
+    resp = client.get("/next/")
     assert resp.status_code == 200
-    assert "Update available" in resp.text
-    assert "0.34.0" in resp.text
+    assert "A new version is ready" in resp.text
+    # A version number shows on About only.
+    assert "0.34.0" not in resp.text
+    # Home answers with the same page.
+    home = client.get("/", follow_redirects=True)
+    assert home.status_code == 200
+    assert "A new version is ready" in home.text

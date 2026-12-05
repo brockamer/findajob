@@ -1,4 +1,7 @@
-"""Every page shows the version it runs in a footer (#1061, M1 done-test)."""
+"""Every classic page shows the version it runs in a footer (#1061, M1 done-test).
+
+The redesigned layout has no footer (#1406): its pages show the version on /about/ (tests/test_web_about.py).
+"""
 
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ def _client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(app, follow_redirects=True)
 
 
-@pytest.mark.parametrize("path", ["/board/review", "/settings/timezone/", "/materials/"])
+@pytest.mark.parametrize("path", ["/docs/", "/settings/timezone/", "/ingest/"])
 def test_page_footer_shows_running_version(tmp_path, monkeypatch, path):
     monkeypatch.setattr("findajob.web.app.findajob_version", lambda: "9.8.7")
     resp = _client(tmp_path, monkeypatch).get(path)
@@ -34,6 +37,6 @@ def test_page_footer_shows_running_version(tmp_path, monkeypatch, path):
 
 def test_footer_says_unknown_plainly(tmp_path, monkeypatch):
     monkeypatch.setattr("findajob.web.app.findajob_version", lambda: "unknown")
-    resp = _client(tmp_path, monkeypatch).get("/board/review")
+    resp = _client(tmp_path, monkeypatch).get("/docs/")
     assert "findajob version unknown" in resp.text
     assert "findajob vunknown" not in resp.text

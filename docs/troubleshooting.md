@@ -46,7 +46,7 @@ The command prints nothing. A healthy stack sends nothing either. When the check
 
 ## Symptom index
 
-### "No new jobs appearing on the Dashboard"
+### "No new jobs appearing in New"
 
 Triage runs at 00:00 local time and writes a `pipeline_complete` event on success.
 
@@ -87,7 +87,7 @@ jq -c 'select(.event == "score_error" or .event == "score_validation_failed")' s
 
 ### "Prep is stuck in 'Prep in Progress'"
 
-Prep normally finishes in 3–5 minutes. If a job stays in `prep_in_progress` beyond 60 minutes, the watchdog rolls it back automatically. A stuck Phase A prep returns to `scored`; a stuck Phase B prep (after Continue prep) returns to `briefing_ready` and keeps its briefing.
+Prep normally finishes in 3–5 minutes. If a job stays in `prep_in_progress` beyond 60 minutes, the watchdog rolls it back automatically. A stuck Phase A prep returns to `scored`; a stuck Phase B prep (after Write my application) returns to `briefing_ready` and keeps its briefing.
 
 ```bash
 jq -c 'select(.event == "watchdog_run")' state/logs/pipeline.jsonl | tail -5
@@ -103,7 +103,7 @@ Common causes: an OpenRouter error (rate limit, no balance, a model outage) or a
 
 ### "A job shows 'Briefing ready (N days)' but is back in the scored list"
 
-After Flag for Prep, a briefing waits for you to choose Continue prep or Reject. If you do not choose within the decision window (14 days by default, set by `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` in `data/.env`; `0` turns it off), the watchdog returns the job to `scored`. The briefing is kept. Open it from the dashboard link and choose Continue prep or Reject there, or use Flag for Prep on the dashboard: either one brings the briefing back without running the research again or paying for it twice.
+After Research it, a briefing waits for you to choose Write my application or Pass. If you do not choose within the decision window (14 days by default, set by `FINDAJOB_BRIEFING_READY_WINDOW_DAYS` in `data/.env`; `0` turns it off), the watchdog returns the job to `scored`. The briefing is kept. Open the job's page: it reads Briefing ready again. Choose Write my application, which continues from the kept briefing without running the research again or paying for it twice, or choose Pass.
 
 ```bash
 jq -c 'select(.event == "briefing_ready_stale_reset" or .event == "briefing_resurfaced")' state/logs/pipeline.jsonl | tail -5
@@ -175,7 +175,7 @@ Typical failures on first boot:
 | **WARN: low memory — N MB available of M MB** | Container is memory-starved | Increase host RAM, or reduce parallelism in config |
 | **WARN: high swap usage — N/M MB used** | Swap over 50% utilized | Same: investigate memory pressure |
 | **WARN: N null-score jobs in manual_review (scorer failure — check OpenRouter / pipeline.jsonl)** | Jobs were shunted to review because scoring returned null | Smoke-test the OpenRouter wrapper (above); inspect `score_error` events in `pipeline.jsonl` |
-| **WARN: N real-flag jobs in manual_review backlog (threshold: 100)** | Queue growing past threshold | Triage the Review tab; tune profile if scorer is flagging too much |
+| **WARN: N real-flag jobs in manual_review backlog (threshold: 100)** | Queue growing past threshold | Work through the Check this one list in All jobs; tune profile if scorer is flagging too much |
 | **REVIEW: N target-company job(s) scored 3-6 in last 7d:** | Scorer rated jobs from a company in the Tier 1 section of `config/target_companies.md` low (still in `scored` or `manual_review`) | Review each; if you disagree with the score, rescore it |
 | **WARN: N duplicate company folder set(s):** | Several folders in `companies/` share the same company, title and date prefix | Keep the folder the job's `prep_folder_path` points to; the extra copies are leftovers |
 | **WARN: N folder(s) in companies/ with no matching DB record:** | A top-level folder in `companies/` that no job's `prep_folder_path` points to | Inspect the named folders. The watchdog moves old orphans to `companies/.stale/` |

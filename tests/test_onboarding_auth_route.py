@@ -121,7 +121,7 @@ def test_auth_activates_middleware_immediately(
 
     mark_complete(base_root)
 
-    r = client.get("/board/dashboard", follow_redirects=False)
+    r = client.get("/next/", follow_redirects=False)
     assert r.status_code == 200
 
     client.post(
@@ -134,7 +134,7 @@ def test_auth_activates_middleware_immediately(
         },
     )
 
-    r = client.get("/board/dashboard", follow_redirects=False)
+    r = client.get("/next/", follow_redirects=False)
     assert r.status_code == 401
 
 

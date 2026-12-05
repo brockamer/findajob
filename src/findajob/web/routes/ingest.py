@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
 
 from findajob.ingest import IngestResult, InvalidJobUrl, ingest_manual_job
+from findajob.web.return_to import job_page_url
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -114,7 +115,7 @@ def submit_manual(
         return _render_result(
             request,
             outcome="resurfaced",
-            message=(f"Re-surfaced to Dashboard — {result.company} / {result.title} (was {stage_label})."),
+            message=(f"Back in your new matches — {result.company} / {result.title} (was {stage_label})."),
             result=result,
         )
 
@@ -145,5 +146,10 @@ def _render_result(
     return templates.TemplateResponse(
         request=request,
         name="ingest/_result.html",
-        context={"outcome": outcome, "message": message, "result": result},
+        context={
+            "outcome": outcome,
+            "message": message,
+            "result": result,
+            "job_url": job_page_url(result.fingerprint) if result and result.fingerprint else "",
+        },
     )

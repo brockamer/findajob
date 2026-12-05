@@ -91,14 +91,14 @@ The monthly spend ceiling counts only what OpenRouter bills, so free calls do no
 
 ## Capping the spend
 
-findajob has a built-in **monthly spend ceiling** you can configure in the web UI at `/settings/spend-ceiling/`. The dashboard nudges you to set one on first visit if it's unset.
+findajob has a built-in **monthly spend ceiling** you can configure in the web UI at `/settings/spend-ceiling/`. Next steps shows a card that nudges you to set one if it's unset.
 
 When the running monthly OpenRouter total crosses your configured cap:
 
 - **Triage continues to ingest; scoring halts.** New jobs keep landing in your database from every configured source — ingest itself makes no LLM calls. But every score call fails until the cap is raised or the month resets. Unscored jobs sit at `enriched` stage and re-enter the scoring queue automatically on the next triage after LLM calls resume. No data loss, but no scored shortlist either until then.
-- **New prep, interview-prep, and speculative-ingest requests are refused** with an HTTP 402 PaymentRequired response. The "Flag for Prep" button shows a friendly error pointing you at `/settings/spend-ceiling/` to adjust the cap or wait until the next calendar month.
-- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job is reset at once, without waiting for the watchdog: a Phase A run returns to `scored`, and a Phase B run returns to `briefing_ready` with its briefing kept. You can then re-flag the job (or click Continue prep) after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk in the prep folder under `companies/` and are cleaned up automatically the next time you flag the same job for prep.
-- The top-nav cost chip turns amber at ≥90% of cap, rose at ≥100%.
+- **New prep, interview-prep, and speculative-ingest requests are refused** with an HTTP 402 PaymentRequired response. The job page and the decide deck show "Your monthly budget is used up." with a **See spending** button; **Change budget** on Spending opens `/settings/spend-ceiling/` to adjust the cap, or wait until the next calendar month.
+- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job is reset at once, without waiting for the watchdog: a Phase A run returns to `scored`, and a Phase B run returns to `briefing_ready` with its briefing kept. You can then research the job again (or click Write my application) after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk in the prep folder under `companies/` and are cleaned up automatically the next time you research the same job.
+- Spending says when your budget is nearly used (at 80% of the cap) or used up (at the cap), and Next steps shows a matching card.
 
 Reset is automatic at the start of each calendar month in your stack's local timezone — no action required.
 
@@ -112,9 +112,9 @@ The Settings page shows a suggested ceiling based on your expected weekly prep c
 - 3 preps / week → ~$32
 - 1 prep / day → ~$69
 - 3 preps / day (sprint mode) → ~$170
-- Heavier than that → either set a ceiling near the upper bound of your scenario row, or disable the cap and watch the cost chip in the top nav
+- Heavier than that → either set a ceiling near the upper bound of your scenario row, or disable the cap and watch the Spending page
 
-You can change the cap any time; resetting it doesn't lose state. If you'd rather not have a hard cap at all, the cost chip in the top nav shows running month-to-date spend regardless.
+You can change the cap any time; resetting it doesn't lose state. If you'd rather not have a hard cap at all, the Spending page shows running month-to-date spend regardless.
 
 ---
 
@@ -122,15 +122,15 @@ You can change the cap any time; resetting it doesn't lose state. If you'd rathe
 
 Three things move LLM spend most:
 
-1. **Manual preps.** A full prep costs ~$1: "Flag for Prep" runs Phase A (research, briefing, fit analysis) and "Continue prep" runs Phase B (resume, cover letter, critique, outreach). Cheap individually, accumulates with volume. The dominant lever on monthly spend.
+1. **Manual preps.** A full prep costs ~$1: "Research it" runs Phase A (research, briefing, fit analysis) and "Write my application" runs Phase B (resume, cover letter, critique, outreach). Cheap individually, accumulates with volume. The dominant lever on monthly spend.
 2. **Triage cadence and ingest volume.** Default triage runs once daily at 00:00 stack-time. Adding more frequent triage, more search queries, or more job sources scales scoring cost proportionally — but each individual score is so cheap that going from 200 to 500 jobs/day only adds ~$3/month.
 3. **Speculative cold-outreach.** Each speculative ingest runs `candidate_led_briefing` (~$1) plus a `speculative_roles_synth` step. Used sparingly is fine; used as the primary workflow gets expensive.
 
 Cost-reducing levers:
 
 - **Tune your prefilter.** Jobs that match `prefilter_rules.yaml` deny patterns are rejected before scoring — no LLM call. A well-tuned prefilter can cut triage cost in half. Edit it in the web UI at `/config/files/config/prefilter_rules.yaml`.
-- **Adjust scoring model.** Default is a small/cheap model. You won't drop below $0.0015/score without losing quality, but you can check what each call costs in the per-job cost breakdown on `/materials/<folder>` and in the dashboard burn-rate widget.
-- **Skip preps you won't apply to.** The flagged-for-prep queue isn't a bookmark list. Flag for Prep stops at Briefing ready, so you can decide there before paying for Phase B; a full prep is ~$1.
+- **Adjust scoring model.** Default is a small/cheap model. You won't drop below $0.0015/score without losing quality, but you can check what each call costs in **Cost per job** on the Spending page (`/spending/`).
+- **Skip preps you won't apply to.** The flagged-for-prep queue isn't a bookmark list. Research it stops at Briefing ready, so you can decide there before paying for Phase B; a full prep is ~$1.
 
 ---
 
@@ -144,7 +144,7 @@ Every dollar in the ranges above is grounded in `cost_log` — findajob's per-ca
 
 - **n = 1 instance.** All numbers come from one running stack. A user with a different job-search shape — different ingest volume, different role mix, heavy speculative use, different scoring model — will see different totals.
 - **The window was prep-active.** Roughly 4 prep runs/day across the 10-day window puts the data closer to the "sprint mode" row of the TL;DR table than the "active user" row. The per-operation `$/call` rates are properties of the prompt + model combination and travel cleanly to any instance; the monthly scenarios in the table above extrapolate per-pattern, not from the window's full monthly run-rate.
-- **OpenRouter model swaps shift costs.** When a model deprecates or a new one drops in, prompt cache hits and per-token rates can move materially. Re-check the nav spend chip and the dashboard burn-rate widget after major model migrations.
+- **OpenRouter model swaps shift costs.** When a model deprecates or a new one drops in, prompt cache hits and per-token rates can move materially. Re-check the Spending page after major model migrations.
 - **Prompt caching is on by default.** OpenRouter's prompt cache discounts repeated system-prompt tokens at ~10% of base rate. Without caching, the numbers above would be 2–3× higher. Don't disable caching unless you have a specific reason.
 
 ---
@@ -153,4 +153,4 @@ Every dollar in the ranges above is grounded in `cost_log` — findajob's per-ca
 
 - [Capping the spend](#capping-the-spend) — set a monthly limit
 - [`install-docker.md`](../operations/install-docker.md) — the install guide
-- The nav spend chip and the `/board/dashboard` burn-rate widget in your running stack — real-time cost data for your own instance
+- The Spending page (`/spending/`) in your running stack — real-time cost data for your own instance

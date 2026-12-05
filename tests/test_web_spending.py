@@ -3,7 +3,7 @@
 Every job here is fictional. The figures and rules are tested in ``tests/test_spending.py``; these tests
 pin what reaches the user: the page, the four tiles, the budget and credit words, the per-job list, the
 order of the reads (credit before the snapshot, never inside it), that the page reads and writes nothing,
-and that no page links to it yet (#1406).
+and that the Setup menu of every page links to it (#1406).
 """
 
 from __future__ import annotations
@@ -112,6 +112,11 @@ def _hrefs(html: str) -> list[str]:
     parser = _Links()
     parser.feed(html)
     return parser.hrefs
+
+
+def _main(html: str) -> str:
+    """The page's own markup, without the top bar (which links to Spending from the Setup menu)."""
+    return html.split("<main", 1)[1].split("</main>", 1)[0]
 
 
 def _get(client: TestClient) -> str:
@@ -371,18 +376,20 @@ def test_a_stack_that_has_not_onboarded_is_sent_to_onboarding(tmp_path: Path) ->
     assert "Spending" not in visible_text(response.text)
 
 
-@pytest.mark.parametrize("url", ["/", "/board/dashboard", "/jobs/", "/learned/"])
-def test_no_page_links_to_spending_yet(client: TestClient, url: str) -> None:
+@pytest.mark.parametrize("url", ["/", "/next/", "/jobs/", "/learned/", "/docs/", "/ingest/", "/spending/", "/about/"])
+def test_the_setup_menu_links_to_spending_in_both_layouts(client: TestClient, url: str) -> None:
+    """Spending is the fourth Setup item, on a classic page and on a redesigned one (#1406)."""
     response = client.get(url)
     assert response.status_code == 200, url
-    assert not any(h.startswith("/spending") for h in _hrefs(response.text)), url
-    assert 'href="/spending/' not in response.text, url
+    bar = re.search(r'<header class="ui-top">.*?</header>|<nav\b.*?</nav>', response.text, flags=re.S)
+    assert bar, url
+    assert '<a href="/spending/"' in bar.group(0), url
 
 
 def test_next_steps_does_not_link_to_spending_in_its_default_state(
     base: Path, _ceiling: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No budget, or a budget that is fine, with credit unknown: no money card, so no link (#1406 adds the nav)."""
+    """No budget, or a budget that is fine, with credit unknown: no money card, so no See spending button."""
     monkeypatch.setattr(next_route, "_now", lambda: NOW.replace(tzinfo=None))
     for ceiling in (None, "50\n"):
         if ceiling is not None:
@@ -398,8 +405,8 @@ def test_next_steps_does_not_link_to_spending_in_its_default_state(
             finally:
                 conn.close()
             assert "monthly budget" not in visible_text(response.text)
-        assert not any(h.startswith("/spending") for h in _hrefs(response.text)), ceiling
-        assert 'href="/spending/' not in response.text, ceiling
+        assert not any(h.startswith("/spending") for h in _hrefs(_main(response.text))), ceiling
+        assert 'href="/spending/' not in _main(response.text), ceiling
 
 
 @pytest.mark.parametrize(
@@ -426,9 +433,9 @@ def test_next_steps_links_to_spending_only_from_a_money_card(
         _lookup(monkeypatch, CreditLookup(status="ok", info=CreditInfo(remaining_usd=2.0, state=credit_state)))  # type: ignore[arg-type]
     html = client.get("/next/").text
     assert title in visible_text(html)
-    assert [h for h in _hrefs(html) if h.startswith("/spending")] == ["/spending/"]
-    # The link sits in the card: its button is the only place the page names Spending.
-    assert html.count("/spending") == 1
+    assert [h for h in _hrefs(_main(html)) if h.startswith("/spending")] == ["/spending/"]
+    # The link sits in the card: its button is the only place the page's own content names Spending.
+    assert _main(html).count("/spending") == 1
     assert "See spending" in visible_text(html)
 
 

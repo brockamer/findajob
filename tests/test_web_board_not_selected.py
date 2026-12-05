@@ -83,6 +83,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_not_selected_lists_only_not_selected_rows(client: TestClient) -> None:
     r = client.get("/board/not-selected")
     assert r.status_code == 200
@@ -94,6 +95,7 @@ def test_not_selected_lists_only_not_selected_rows(client: TestClient) -> None:
     assert "Staff Eng" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_not_selected_excludes_active_applications(client: TestClient) -> None:
     r = client.get("/board/not-selected")
     assert r.status_code == 200
@@ -101,6 +103,7 @@ def test_not_selected_excludes_active_applications(client: TestClient) -> None:
     assert 'data-fingerprint="fp-rej"' not in r.text
 
 
+@pytest.mark.classic_pages
 def test_not_selected_renders_audit_log_date(client: TestClient) -> None:
     """The audit_log JOIN populates `not_selected_date` for the row with an
     audit row; rows without one render an empty date cell rather than crashing."""

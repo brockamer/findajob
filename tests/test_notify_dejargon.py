@@ -327,6 +327,24 @@ def test_feedback_review_learning_sentence_on_the_fallback_body(fixtured_db, mon
     _assert_copy_rules(_learning_sentence(body))
 
 
+def test_feedback_review_links_to_the_you_passed_list(fixtured_db, monkeypatch):
+    """Both bodies (the full analysis and the short fallback) end with the All jobs "You passed" link (#1406)."""
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.delenv("FINDAJOB_LEARNED_ADJUSTMENT", raising=False)
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _seed_rejects(db, real=15)
+    for stdout in (_ANALYSIS_JSON, ""):
+        sent.clear()
+        _stub_analysis(monkeypatch, feedback_review, stdout=stdout)
+        feedback_review.cmd_feedback_review()
+        body = sent[0]["body"]
+        assert "Review your passes: " in body
+        assert re.search(r"Review your passes: \S*/jobs/\?view=you-passed(\n|$)", body)
+        assert "/board/rejected" not in body
+
+
 def test_feedback_review_no_learning_sentence_without_would_lower(fixtured_db, monkeypatch):
     db, sent, fake_send = fixtured_db
     from findajob.notifications import feedback_review

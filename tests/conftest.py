@@ -105,6 +105,18 @@ def _location_gate_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _classic_pages_switch(request, monkeypatch):
+    """Run with the production default (old pages redirect, #1406) unless the test is marked ``classic_pages``.
+
+    A marked test sets ``FINDAJOB_CLASSIC_PAGES=1`` so the old page renders. Every other test starts
+    with the variable unset, so neither a developer's shell nor an earlier test can change the answer.
+    """
+    monkeypatch.delenv("FINDAJOB_CLASSIC_PAGES", raising=False)
+    if request.node.get_closest_marker("classic_pages") is not None:
+        monkeypatch.setenv("FINDAJOB_CLASSIC_PAGES", "1")
+
+
+@pytest.fixture(autouse=True)
 def _search_settings_absent(monkeypatch):
     """Start every test with no ``config/search_settings.yaml`` (#1168).
 

@@ -81,9 +81,6 @@ _STAGE_CODE_RE = re.compile(
     r"waitlisted|not_selected|interview_prep|prep_phase_b|company_rejection)\b"
 )
 _VERSION_RE = re.compile(r"\b\d+\.\d+\.\d+\b|\bv\d+\.\d+")
-# The shell's footer (``ui/base.html``, #1399) names the running version on every page. It is not a Next
-# steps card, so the version check leaves it out; any other version on the page still fails.
-_SHELL_FOOTER_RE = re.compile(r"findajob v\d+(?:\.\d+)+\S*")
 _INTERNAL_RE = re.compile(r"triage|adapter|regex", re.IGNORECASE)
 
 
@@ -781,8 +778,7 @@ def test_no_state_shows_money_versions_codes_or_internal_words(
     text = visible_text(html)
 
     assert "$" not in text and "USD" not in text, variant.name
-    body = _SHELL_FOOTER_RE.sub("", text)
-    assert not _VERSION_RE.search(body), (variant.name, _VERSION_RE.search(body))
+    assert not _VERSION_RE.search(text), (variant.name, _VERSION_RE.search(text))  # the version is on About only
     assert "weeks ago" not in text, variant.name
     assert not _STAGE_CODE_RE.search(text), (variant.name, _STAGE_CODE_RE.search(text))
     assert not _INTERNAL_RE.search(text), (variant.name, _INTERNAL_RE.search(text))

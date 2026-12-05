@@ -1,7 +1,7 @@
 """The Spending page, ``GET /spending/`` (#1405).
 
 One GET route that only reads: no cookie, no write, no unsafe route. What it shows, and every word of
-it, is in :mod:`findajob.web.spending`. The page is not linked from any page yet (#1406).
+it, is in :mod:`findajob.web.spending`. The Setup menu links to the page.
 
 The slow reads run before the database snapshot, so the page stays correct when one of them lands
 mid-request: the credit lookup (an HTTP call, cached for five minutes), the budget file and the role

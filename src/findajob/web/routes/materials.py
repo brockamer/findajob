@@ -44,6 +44,7 @@ from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.markdown import render_markdown
 from findajob.web.return_to import job_page_url, wants_job_page
+from findajob.web.switch_over import full_page_only
 
 router = APIRouter()
 # HX-Request gate for the HTMX-only POST routes in this module; see
@@ -1365,7 +1366,10 @@ def file_serve(
     if raw and ext in (".md", ".txt"):
         return PlainTextResponse(content=candidate.read_text(encoding="utf-8", errors="replace"))
     if wants_job_page(next) and ext in (".md", ".txt"):
-        # Opened from the job page (#1400): a plain read view with a way back.
+        # Opened from the job page (#1400): a plain read view with a way back. It is a redesigned page
+        # (ui/base.html), so a boosted click from a classic page reloads it in full (#1406). Only this
+        # branch: the route's other answers are classic pages, raw text and downloads.
+        full_page_only(request)
         # Imported here: job_documents is shared with the job page, and a
         # top-level import would make materials and that module cycle.
         from findajob.web.job_documents import document_label

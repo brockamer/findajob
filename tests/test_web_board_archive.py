@@ -31,6 +31,7 @@ def client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_archive_first_page_100_rows_plus_sentinel(client: TestClient) -> None:
     r = client.get("/board/archive")
     assert r.status_code == 200
@@ -86,6 +87,7 @@ def scored_client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_archive_min_score_filters_rows(scored_client: TestClient) -> None:
     """#238: /board/archive?relevance_score_min=6 hides rows with relevance_score < 6."""
     r = scored_client.get("/board/archive?relevance_score_min=6")
@@ -96,6 +98,7 @@ def test_archive_min_score_filters_rows(scored_client: TestClient) -> None:
     assert "Three Only" not in r.text  # score=3 filtered out
 
 
+@pytest.mark.classic_pages
 def test_archive_max_score_filters_rows(scored_client: TestClient) -> None:
     """#238: /board/archive?relevance_score_max=5 hides rows with relevance_score > 5."""
     r = scored_client.get("/board/archive?relevance_score_max=5")
@@ -105,6 +108,7 @@ def test_archive_max_score_filters_rows(scored_client: TestClient) -> None:
     assert "Nine Applied" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_promote_button_on_scored_rows(scored_client: TestClient) -> None:
     """#238: rows at stage='scored' render a Promote button (POST to /board/jobs/.../promote)."""
     r = scored_client.get("/board/archive?relevance_score_min=6")
@@ -113,6 +117,7 @@ def test_archive_promote_button_on_scored_rows(scored_client: TestClient) -> Non
     assert "/board/jobs/fp-6a/promote" in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_no_promote_button_on_non_scored_rows(scored_client: TestClient) -> None:
     """#238: rows at stages other than 'scored' do NOT render a Promote button."""
     r = scored_client.get("/board/archive?relevance_score_min=6")
@@ -129,6 +134,7 @@ def test_archive_rows_htmx_respects_min_score(scored_client: TestClient) -> None
     assert "Three Only" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_shows_relevance_score_column(scored_client: TestClient) -> None:
     """#238: relevance_score is queried and rendered so operators can sort/filter by it."""
     r = scored_client.get("/board/archive?min_score=6")
@@ -159,6 +165,7 @@ def reject_mix_client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(companies_root=companies, db_path=db, base_root=tmp_path))
 
 
+@pytest.mark.classic_pages
 def test_archive_default_excludes_rejected_rows(reject_mix_client: TestClient) -> None:
     """#281: Archive default view excludes stage='rejected' so the score-5/6 triage
     workflow doesn't re-show already-rejected rows."""
@@ -168,6 +175,7 @@ def test_archive_default_excludes_rejected_rows(reject_mix_client: TestClient) -
     assert "Rejected Job" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_explicit_stage_rejected_surfaces_rejected_rows(reject_mix_client: TestClient) -> None:
     """#281: ?stage=rejected explicitly overrides the default exclusion."""
     r = reject_mix_client.get("/board/archive?stage=rejected")
@@ -176,6 +184,7 @@ def test_archive_explicit_stage_rejected_surfaces_rejected_rows(reject_mix_clien
     assert "Scored Job" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_explicit_stage_scored_still_excludes_rejected(reject_mix_client: TestClient) -> None:
     """#281: ?stage=scored is the operator's filter — should hide rejected rows naturally,
     not because of the default-exclude (this verifies the default doesn't double-apply)."""
@@ -193,6 +202,7 @@ def test_archive_rows_htmx_default_excludes_rejected(reject_mix_client: TestClie
     assert "Rejected Job" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_scored_row_renders_hybrid_reject_affordance(scored_client: TestClient) -> None:
     """#281: scored-stage rows render both the ✕ single-click button (default reason)
     and the ▾ alternate-reason dropdown alongside Promote."""
@@ -207,6 +217,7 @@ def test_archive_scored_row_renders_hybrid_reject_affordance(scored_client: Test
     assert '<option value="Skills Mismatch">' in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_non_scored_row_does_not_render_reject_affordance(scored_client: TestClient) -> None:
     """#281: the new reject affordance is on the scored branch only — applied rows
     keep their existing non-scored cell behavior (dash, in this fixture)."""
@@ -215,6 +226,7 @@ def test_archive_non_scored_row_does_not_render_reject_affordance(scored_client:
     assert "/board/jobs/fp-9/reject" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_chip_shows_hidden_rejected_count(reject_mix_client: TestClient) -> None:
     """#718: bare /board/archive renders a chip with the count of default-excluded rejected rows."""
     r = reject_mix_client.get("/board/archive")
@@ -224,6 +236,7 @@ def test_archive_chip_shows_hidden_rejected_count(reject_mix_client: TestClient)
     assert "stage=rejected" in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_chip_suppressed_when_stage_explicit(reject_mix_client: TestClient) -> None:
     """#718: when ?stage= is set, the operator has chosen — no nudge needed."""
     r = reject_mix_client.get("/board/archive?stage=rejected")
@@ -234,6 +247,7 @@ def test_archive_chip_suppressed_when_stage_explicit(reject_mix_client: TestClie
     assert "Hiding" not in r2.text
 
 
+@pytest.mark.classic_pages
 def test_archive_chip_suppressed_when_no_rejected_rows(scored_client: TestClient) -> None:
     """#718: scored_client fixture has no rejected rows — chip must not render."""
     r = scored_client.get("/board/archive")
@@ -241,6 +255,7 @@ def test_archive_chip_suppressed_when_no_rejected_rows(scored_client: TestClient
     assert "Hiding" not in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_chip_show_them_link_preserves_other_filters(reject_mix_client: TestClient) -> None:
     """#718: the [Show them] link must keep other active filters intact alongside stage=rejected."""
     r = reject_mix_client.get("/board/archive?relevance_score_min=5")
@@ -251,6 +266,7 @@ def test_archive_chip_show_them_link_preserves_other_filters(reject_mix_client: 
     assert "stage=rejected" in r.text
 
 
+@pytest.mark.classic_pages
 def test_archive_chip_count_narrows_with_other_filters(reject_mix_client: TestClient) -> None:
     """#718: a filter that excludes the rejected row drops the count to 0 → chip suppressed.
 

@@ -2991,6 +2991,7 @@ class TestAppliedOptionInDashboardDropdown:
 
 
 class TestReviewTabRendersWaitlistButton:
+    @pytest.mark.classic_pages
     def test_review_tab_shows_both_promote_and_waitlist_buttons(self, client: TestClient):
         """Review tab status cell renders Waitlist alongside Promote (#702 G8 gap).
         Today the only affordance was Promote; users with 'interesting-but-not-now'
@@ -3027,6 +3028,7 @@ class TestWaitlistFromReview:
 
 
 class TestWaitlistTabRendersFlagForPrepButton:
+    @pytest.mark.classic_pages
     def test_waitlist_tab_shows_both_reactivate_and_flag_for_prep(self, client: TestClient):
         """Waitlist tab status cell renders Flag-for-Prep alongside Reactivate
         (#702 G9 gap). Today operators had to reactivate-then-prep (two clicks)."""

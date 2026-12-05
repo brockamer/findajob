@@ -6,7 +6,7 @@
   The old rejections_review.html stays in the tree for rollback.
 #}
 {% extends "ui/base.html" %}
-{% from "ui/_components.html" import sheet, sheet_trigger %}
+{% from "ui/_components.html" import email_pick, sheet, sheet_trigger %}
 {% block title %}{{ t.TITLE }}{% endblock %}
 {% block content %}
 <h1>{{ t.HEADING }}</h1>
@@ -43,16 +43,9 @@
     <form hx-post="/board/rejections-review/{{ item.id }}/reattribute"
           hx-target="#suggestion-{{ item.id }}"
           hx-swap="outerHTML">
-      <label class="email-pick">
-        <span class="small">{{ t.JOB_LABEL }}</span>
-        <select name="job_id" required>
-          <option value="" disabled selected>{{ t.CHOOSE }}</option>
-          {%- for j in reattribute_targets %}
-          <option value="{{ j.id }}">{{ j.label }}</option>
-          {%- endfor %}
-        </select>
-      </label>
-      <div class="sheet-actions"><button class="btn primary" type="submit">{{ t.RECORD }}</button></div>
+      {%- call email_pick(t.JOB_LABEL, "job_id", t.CHOOSE, t.RECORD) %}
+      {%- for j in reattribute_targets %}<option value="{{ j.id }}">{{ j.label }}</option>{% endfor %}
+      {%- endcall %}
     </form>
     {% else %}
     <p>{{ t.NO_JOBS }}</p>
