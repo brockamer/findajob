@@ -25,6 +25,7 @@ No migration and no operator step: nothing to change in your files, your `data/.
 - **Next steps shows why a button did not act** (#1406). When a job changed since the page loaded, or the rules page needs your confirmation first, the page says so in a sentence. **Update now** shows only when findajob can send the request to Watchtower.
 - **You can undo a title rule you added yourself** (#1406). Rules you added with "Hide jobs like this" or Exclude now appear on Learned and on the suggested-rules page, after the suggested rules, tagged "You added this", each with an Undo button. Undo stops hiding new jobs like it; jobs it already hid stay hidden. Undo works the same way on both pages and shows its notice on the page you used. No step is needed when you upgrade, and there is no migration.
 - **Confirming a rejection email checks the job first** (#1406). "Yes, it's a rejection" and "Different job…" no longer record a rejection for an outreach-only job or for a job that is no longer waiting on a reply. Instead, the page asks you to choose the job, or says the job has moved on and to reload. Answering the same email twice at once records it once. No step is needed when you upgrade, and there is no migration.
+- **The daily reminder and the podcast settings page use the new pages' words** (#1406). The morning reminder asks you to Research it or Pass on each strong match and counts the jobs for you to check; the podcast settings page points to Listen on the job's page. The README screenshot shows Next steps.
 
 ### Fixed
 

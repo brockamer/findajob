@@ -142,6 +142,11 @@ def test_apply_reminder_is_branded_and_plain_english(fixtured_db, monkeypatch):
     msg = sent[0]
     assert msg["title"].startswith(BRAND), f"title not branded: {msg['title']!r}"
     _assert_no_jargon(msg["body"], "apply-reminder")
+    # The checklist names the buttons the new pages show, not the retired board's verbs (#1406).
+    assert "Research it or Pass on each" in msg["body"]
+    assert "for you to check\n" in msg["body"]
+    for old in ("flag the keepers", "promote or pass", "for you to review"):
+        assert old not in msg["body"]
 
 
 def test_apply_reminder_quips_have_no_tech_specific_jokes():

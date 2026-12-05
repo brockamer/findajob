@@ -22,10 +22,10 @@ body:
     id: repro
     attributes:
       label: Steps to reproduce
-      description: Exact commands, exact URLs, exact tab in the web UI. The more concrete, the faster the fix.
+      description: Exact commands, exact URLs, exact page in the web UI. The more concrete, the faster the fix.
       placeholder: |
-        1. Navigate to /board/dashboard
-        2. Click "Flag for Prep" on a job with score >= 7
+        1. Open /jobs/?view=new
+        2. Click "Research it" on a job
         3. Observe 500 response
     validations:
       required: true

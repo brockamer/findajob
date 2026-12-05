@@ -8,7 +8,7 @@
 
 A job search means hundreds of listings, most of them irrelevant; the same cover letter rewritten at midnight; and rejections that tell you nothing. findajob takes on the sorting, the tailoring and the tracking so your attention goes to the few applications worth sending.
 
-![The board: new matches sorted by score](docs/screenshots/dashboard.png)
+![Next steps: what needs you, most important first](docs/screenshots/next-steps.png)
 
 *Fictional demo data.*
 
