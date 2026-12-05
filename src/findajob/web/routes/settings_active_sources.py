@@ -101,16 +101,18 @@ async def post_active_sources_editor(request: Request) -> HTMLResponse:
     # A retired source that triage has not swapped yet stays in the file, so
     # the swap and the operator's health-check line keep working, unless the
     # user ticked its successor here (#1460).
+    # The read and the write share the lock the triage swap takes (#1460).
     try:
-        listed = _registry.listed_sources()
-    except (OSError, UnicodeDecodeError):
-        listed = []
-    for name in dict.fromkeys(listed):
-        successor = _registry.RETIRED_SUCCESSORS.get(name)
-        if successor and successor not in ordered:
-            ordered.append(name)
-    try:
-        _registry._write_active_sources(ordered)
+        with _registry.active_sources_lock():
+            try:
+                listed = _registry.listed_sources()
+            except (OSError, UnicodeDecodeError):
+                listed = []
+            for name in dict.fromkeys(listed):
+                successor = _registry.RETIRED_SUCCESSORS.get(name)
+                if successor and successor not in ordered:
+                    ordered.append(name)
+            _registry._write_active_sources(ordered)
     except OSError as e:
         return _render_save_result(request, "error", f"Could not write file: {e}")
 

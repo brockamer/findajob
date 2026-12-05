@@ -320,3 +320,21 @@ def test_save_with_only_a_retired_source_is_not_the_default_list(client: TestCli
     client.post("/settings/active-sources/", data={})
     assert registry.listed_sources(active_sources_path) == ["jsearch"]
     assert "jobs-api14" not in registry._read_active_sources(active_sources_path)
+
+
+def test_save_takes_the_shared_lock(client: TestClient, active_sources_path: Path, monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    taken: list[bool] = []
+    real = registry.active_sources_lock
+
+    @contextmanager
+    def spy(path=None):
+        with real(path):
+            taken.append(True)
+            yield
+
+    monkeypatch.setattr(registry, "active_sources_lock", spy)
+    client.post("/settings/active-sources/", data={"adapter": ["greenhouse"]})
+    assert taken == [True]
+    assert registry.listed_sources(active_sources_path) == ["greenhouse"]

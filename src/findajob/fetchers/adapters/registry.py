@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -212,6 +214,26 @@ def source_is_configured(name: str) -> bool:
     return False
 
 
+@contextmanager
+def active_sources_lock(path: Path | None = None) -> Iterator[None]:
+    """Hold an exclusive lock for a read-modify-write of `config/active_sources.txt`.
+
+    The triage swap and the Active sources page save both take it, so neither
+    can overwrite the other's change with a stale copy (#1460). It is a
+    sidecar lock file beside the list; hold it only around the read and the
+    write, never across a network call.
+    """
+    target = path or _active_sources_path()
+    lock_path = target.with_name("." + target.name + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a") as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 def listed_sources(path: Path | None = None) -> list[str]:
     """The names written in `config/active_sources.txt`, without the defaults
     `_read_active_sources` falls back to; empty when the file is absent."""
@@ -309,41 +331,55 @@ def replace_retired_sources(
                 log_event("adapter_replace_skipped", adapter=old, successor=successor, reason=reason[:300])
     if not usable:
         return []
-    # Re-read after the check (a network call): a save on the Active sources
-    # page while it ran must not be overwritten with the older copy.
+    # Re-read and write under the lock the Active sources page save also takes,
+    # so a save made during the check, or between this read and the write, is
+    # never overwritten with an older copy.
     try:
-        lines = target.read_text().splitlines(keepends=True)
-    except (OSError, UnicodeDecodeError) as exc:
-        log_event("adapter_replace_failed", phase="read", error_type=type(exc).__name__, error=str(exc)[:500])
-        return []
-    listed = [line.strip() for line in lines]
-
-    present = {n for n in listed if n and not n.startswith("#")}
-    swaps: list[tuple[str, str]] = []
-    out: list[str] = []
-    for line in lines:
-        name = line.strip()
-        new = RETIRED_SUCCESSORS.get(name)
-        if new is None or new not in usable:
-            out.append(line)
-            continue
-        if (name, new) not in swaps:
-            swaps.append((name, new))
-        if new in present:
-            continue  # already listed: drop the retired line rather than repeat the successor
-        present.add(new)
-        out.append(new + ("\n" if line.endswith("\n") else ""))
-
-    # Its own temp name, so it cannot interleave with the settings page's writer.
-    tmp = target.with_suffix(target.suffix + ".swap.tmp")
-    try:
-        tmp.write_text("".join(out))
-        shutil.copymode(target, tmp)
-        os.replace(tmp, target)
+        lock = active_sources_lock(target)
+        lock.__enter__()
     except OSError as exc:
-        tmp.unlink(missing_ok=True)
-        log_event("adapter_replace_failed", phase="write", error_type=type(exc).__name__, error=str(exc)[:500])
+        log_event("adapter_replace_failed", phase="lock", error_type=type(exc).__name__, error=str(exc)[:500])
         return []
+    try:
+        # Re-read after the check (a network call): a save on the Active sources
+        # page while it ran must not be overwritten with the older copy.
+        try:
+            lines = target.read_text().splitlines(keepends=True)
+        except (OSError, UnicodeDecodeError) as exc:
+            log_event("adapter_replace_failed", phase="read", error_type=type(exc).__name__, error=str(exc)[:500])
+            return []
+        listed = [line.strip() for line in lines]
+
+        present = {n for n in listed if n and not n.startswith("#")}
+        swaps: list[tuple[str, str]] = []
+        out: list[str] = []
+        for line in lines:
+            name = line.strip()
+            new = RETIRED_SUCCESSORS.get(name)
+            if new is None or new not in usable:
+                out.append(line)
+                continue
+            if (name, new) not in swaps:
+                swaps.append((name, new))
+            if new in present:
+                continue  # already listed: drop the retired line rather than repeat the successor
+            present.add(new)
+            out.append(new + ("\n" if line.endswith("\n") else ""))
+        if not swaps:
+            return []  # a save during the check already removed the retired name
+
+        # Its own temp name, so it cannot interleave with the settings page's writer.
+        tmp = target.with_suffix(target.suffix + ".swap.tmp")
+        try:
+            tmp.write_text("".join(out))
+            shutil.copymode(target, tmp)
+            os.replace(tmp, target)
+        except OSError as exc:
+            tmp.unlink(missing_ok=True)
+            log_event("adapter_replace_failed", phase="write", error_type=type(exc).__name__, error=str(exc)[:500])
+            return []
+    finally:
+        lock.__exit__(None, None, None)
 
     for old, new in swaps:
         log_event("adapter_replaced", adapter=old, successor=new)

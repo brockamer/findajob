@@ -251,3 +251,51 @@ def test_a_save_during_the_check_is_not_overwritten(stack) -> None:
 
     assert replace_retired_sources(conn, active, ready) == [("jsearch", "jobs-api14")]
     assert active.read_text() == "jobs-api14\nashby\n"
+
+
+def test_the_swap_waits_for_a_save_holding_the_lock(stack) -> None:
+    """Codex P2: a page save between the swap's read and its write must not be
+    lost. Both take active_sources_lock, so the swap reads after the save."""
+    import threading
+    import time
+
+    conn, active, _ = stack
+    active.write_text("jsearch\ngreenhouse\n")
+    result: list = []
+    with registry.active_sources_lock(active):
+        worker = threading.Thread(target=lambda: result.append(replace_retired_sources(conn, active, _ok)))
+        worker.start()
+        time.sleep(0.3)
+        assert worker.is_alive()  # blocked on the lock, has not written
+        assert active.read_text() == "jsearch\ngreenhouse\n"
+        active.write_text("jsearch\nashby\n")  # the page save, under the lock
+    worker.join(timeout=5)
+    assert result == [[("jsearch", "jobs-api14")]]
+    assert active.read_text() == "jobs-api14\nashby\n"
+
+
+def test_a_save_that_removed_the_retired_name_means_no_write(stack) -> None:
+    conn, active, log = stack
+    active.write_text("jsearch\n")
+
+    def ready(_n: str) -> tuple[bool, str]:
+        active.write_text("greenhouse\n")  # the user saved without jsearch meanwhile
+        return True, ""
+
+    assert replace_retired_sources(conn, active, ready) == []
+    assert active.read_text() == "greenhouse\n"
+    assert conn.execute("SELECT COUNT(*) FROM config_changes").fetchone()[0] == 0
+    assert _events(log, "adapter_replaced") == []
+
+
+def test_a_lock_failure_is_logged_not_raised(stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn, active, log = stack
+    active.write_text("jsearch\n")
+
+    def no_lock(_path=None):
+        raise PermissionError("read-only config dir")
+
+    monkeypatch.setattr(registry, "active_sources_lock", no_lock)
+    assert replace_retired_sources(conn, active, _ok) == []
+    assert active.read_text() == "jsearch\n"
+    assert [e["phase"] for e in _events(log, "adapter_replace_failed")] == ["lock"]
