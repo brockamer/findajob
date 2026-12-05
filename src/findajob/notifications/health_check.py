@@ -283,6 +283,9 @@ def _source_issues(
 
     is_configured = configured or source_is_configured
     lines: list[str] = []
+    # When nothing listed is searched, saving the page with nothing ticked would
+    # fall back to the default list (paid sources included), so ask for a tick.
+    only_skipped = bool(skipped) and set(active) <= {s.name for s in skipped}
     for s in skipped:
         if s.successor:
             lines.append(
@@ -295,9 +298,14 @@ def _source_issues(
                 "Pick another source on Settings → Active sources."
             )
         else:
+            fix = (
+                "Tick the sources you want on Settings → Active sources and save."
+                if only_skipped
+                else "Open Settings → Active sources and save to fix the list."
+            )
             lines.append(
                 f'WARN: "{s.name}" in your active sources is not a source findajob knows, so nothing is '
-                "searched there. Open Settings → Active sources and save to fix the list."
+                f"searched there. {fix}"
             )
     # A replacement source that is ticked but cannot run: a key set only under
     # the retired source's own variable (JSEARCH_API_KEY) does not carry over.

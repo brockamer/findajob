@@ -31,7 +31,7 @@ def test_each_kind_of_skipped_name_gets_its_own_line() -> None:
             SkippedSource(name="jsearch", retired=True, successor=None),
             SkippedSource(name="jobs-apl4", retired=False, successor=None),
         ],
-        ["jsearch", "jobs-apl4"],
+        ["jsearch", "jobs-apl4", "greenhouse"],
         configured=_yes,
     )
     assert lines == [
@@ -130,3 +130,13 @@ def test_unreadable_file_gives_one_line_not_a_crash(monkeypatch, tmp_path) -> No
         )
         in sent[0]
     )
+
+
+def test_only_unknown_names_asks_to_tick_not_to_save() -> None:
+    """Saving with nothing ticked falls back to the default list (paid sources
+    included), so the line must not tell the user to just save (#1460)."""
+    lines = _source_issues([], [SkippedSource(name="jobs-apl4", retired=False, successor=None)], ["jobs-apl4"], _yes)
+    assert lines == [
+        'WARN: "jobs-apl4" in your active sources is not a source findajob knows, so nothing is searched there. '
+        "Tick the sources you want on Settings → Active sources and save."
+    ]
