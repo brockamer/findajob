@@ -89,7 +89,8 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     # The setup card and the money cards read the one value, so they cannot disagree about a budget.
     budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     reasons = reject_reasons()
-    can_update = watchtower.watchtower_button_enabled()
+    # Configured and sendable: a token that cannot go in a header would only make the button fail.
+    can_update = watchtower.watchtower_token_usable()
     with read_snapshot(db):
         return next_steps.build(
             db,

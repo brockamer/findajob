@@ -727,6 +727,7 @@ def banner(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _can_update(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
     monkeypatch.setattr(watchtower, "watchtower_button_enabled", lambda: enabled)
+    monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: enabled)
 
 
 def test_the_update_card_has_update_now_only_when_the_trigger_is_set_up(
@@ -737,6 +738,18 @@ def test_the_update_card_has_update_now_only_when_the_trigger_is_set_up(
     assert _forms_to(html, "/update/now") == [({"next": "next"}, ["Update now"])]
     assert "How to update" in html
     _can_update(monkeypatch, False)
+    html = _page(client)
+    assert _forms_to(html, "/update/now") == []
+    assert "Update now" not in html
+    assert "How to update" in html
+
+
+def test_a_token_that_cannot_be_sent_gets_no_update_now_button(
+    client: TestClient, banner: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The trigger is set up but its token cannot go in a header: the button could only fail."""
+    monkeypatch.setattr(watchtower, "watchtower_button_enabled", lambda: True)
+    monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: False)
     html = _page(client)
     assert _forms_to(html, "/update/now") == []
     assert "Update now" not in html
