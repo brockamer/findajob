@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.43.0] — 2026-12-05
+
+This release switches findajob to the redesigned pages. findajob now opens on **Next steps**, and the top bar leads to Next steps, All jobs and Learned. Bookmarks to the old pages still work: each one takes you to the matching new page.
+
 No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade.
 
 ### Added
@@ -1986,7 +1990,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/brockamer/findajob/releases/tag/v0.43.0
 [0.42.0]: https://github.com/brockamer/findajob/releases/tag/v0.42.0
 [0.41.0]: https://github.com/brockamer/findajob/releases/tag/v0.41.0
 [0.40.0]: https://github.com/brockamer/findajob/releases/tag/v0.40.0
