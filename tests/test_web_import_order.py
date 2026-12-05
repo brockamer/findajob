@@ -19,6 +19,7 @@ MODULES = (
     "findajob.web.decide",
     "findajob.web.all_jobs",
     "findajob.web.routes.about",
+    "findajob.notifications.feedback_review",
 )
 
 

@@ -194,7 +194,8 @@ The viewer has one top bar with Next steps, All jobs, Learned and the Setup menu
 Next steps, the list of what needs you; `/jobs/` lists every job in groups with counts.
 The old board pages and the materials index redirect to the matching list for now; setting
 `FINDAJOB_CLASSIC_PAGES=1` in `data/.env` brings them back at their own addresses
-([`config-reference.md`](config-reference.md)).
+([`config-reference.md`](config-reference.md)). Then open `/board/dashboard` for the board or
+`/materials/` for the drafts; the top bar does not link to them.
 
 ```bash
 # Quick smoke test after first deploy

@@ -345,7 +345,7 @@ cobot: collaborative robotics
 
 ## Materials on the job page
 
-Everything prep writes is on the job's page, under the step that made it, and renders inline: Markdown is styled, the JD is linked back to the original posting URL, and `.docx` files are offered as downloads. Each folder file also has an address of its own under `/materials/<fingerprint>/<file>`, which **Read** opens as a plain read view with **Back to the job**. All served locally. `/materials/` and `/materials/<fingerprint>/` themselves redirect, to the Ready for you list and to the job's page.
+Everything prep writes is on the job's page, under the step that made it, and renders inline: Markdown is styled, the JD is linked back to the original posting URL, and `.docx` files are offered as downloads. Each folder file also has an address of its own under `/materials/<fingerprint>/<file>`, which **Read** opens as a plain read view with **Back to the job**. All served locally. `/materials/` and `/materials/<fingerprint>` themselves redirect, to the Ready for you list and to the job's page.
 
 **Briefing gate:** a job waiting at Briefing ready (Phase A done) shows **Write my application**, which runs Phase B, next to **Pass ▾**, which asks for a reason and removes the job the same way a pass anywhere does, so it still counts as a job you turned down. A job whose decision window ran out shows Briefing ready again, with its briefing kept and the same buttons.
 
