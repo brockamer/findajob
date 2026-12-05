@@ -76,7 +76,7 @@ def test_stats_routes_removed(client: TestClient, path: str) -> None:
 
 
 def test_learned_is_marked_on_the_review_pages_and_all_jobs_on_the_list(client: TestClient) -> None:
-    """The review pages belong to Learned, the job list to All jobs. A board page marks nothing."""
+    """The review pages belong to Learned, the job list to All jobs. A board page answers a 302."""
 
     def marked(path: str) -> list[str]:
         r = client.get(path)

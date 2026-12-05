@@ -102,8 +102,11 @@ def full_page_only(request: Request) -> None:
     """
     if request.method != "GET" or request.headers.get("HX-Boosted", "").strip().lower() != "true":
         return
-    # scope["path"], not request.url.path: a path starting "//" parses as a host in a URL.
-    location = "/" + str(request.scope["path"]).lstrip("/\\")
+    # raw_path, still percent-encoded ASCII: the decoded path can hold a literal ? or # or a character a
+    # header cannot carry. Not request.url.path: a path starting "//" parses as a host in a URL.
+    raw = request.scope.get("raw_path")
+    path = raw.decode("latin-1") if isinstance(raw, bytes) and raw else str(request.scope["path"])
+    location = "/" + path.lstrip("/\\")
     query = request.scope.get("query_string", b"").decode("latin-1")
     if query:
         location += "?" + query

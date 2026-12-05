@@ -190,7 +190,7 @@ def create_app(
     # HX-Redirect with a plain page load, so the new page keeps its own head.
     @app.exception_handler(NeedsFullPage)
     async def _needs_full_page(request: Request, exc: NeedsFullPage) -> Response:
-        return Response(status_code=200, headers={"HX-Redirect": exc.location})
+        return Response(status_code=200, headers={"HX-Redirect": exc.location, "Cache-Control": "no-store"})
 
     app.state.companies_root = companies_root
     app.state.db_path = db_path

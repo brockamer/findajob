@@ -253,10 +253,19 @@ def test_boosted_get_that_is_not_true_is_untouched(client: TestClient) -> None:
 
 
 def test_boosted_get_of_an_old_page_is_still_a_redirect_not_a_reload(client: TestClient) -> None:
-    """The old pages keep their own answer: the 302 of d1, which htmx follows with the right swap."""
+    """The old pages keep their own answer: the 302 of d1. The followed GET reloads in full (next test)."""
     response = client.get("/board/dashboard", headers=BOOSTED, follow_redirects=False)
     assert response.status_code == 302
     assert "hx-redirect" not in response.headers
+
+
+def test_a_boosted_redirect_into_a_new_page_ends_in_a_full_load(client: TestClient) -> None:
+    """The browser follows the 302 with the same headers, so the new page answers HX-Redirect, not a body."""
+    response = client.get("/board/dashboard", headers=BOOSTED, follow_redirects=True)
+    assert response.status_code == 200
+    assert response.headers["hx-redirect"] == "/jobs/?view=new"
+    assert response.text == ""
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_full_page_location_collapses_a_leading_double_slash() -> None:
@@ -274,3 +283,22 @@ def test_full_page_location_collapses_a_leading_double_slash() -> None:
     with pytest.raises(NeedsFullPage) as caught:
         full_page_only(Request(scope))
     assert caught.value.location == "/x?a=1"
+
+
+def test_full_page_location_keeps_the_path_percent_encoded() -> None:
+    """A decoded path could carry a literal ?, # or a non-latin-1 character into the header."""
+    from starlette.requests import Request
+
+    from findajob.web.switch_over import NeedsFullPage, full_page_only
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/jobs/\u20ac?#/",
+        "raw_path": b"/jobs/%E2%82%AC%3F%23/",
+        "query_string": b"",
+        "headers": [(b"hx-boosted", b"true")],
+    }
+    with pytest.raises(NeedsFullPage) as caught:
+        full_page_only(Request(scope))
+    assert caught.value.location == "/jobs/%E2%82%AC%3F%23/"
