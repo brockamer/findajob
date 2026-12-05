@@ -58,6 +58,12 @@ def _run_triage(tmp_path: Path, monkeypatch, adapters: list) -> list[tuple[str, 
     monkeypatch.setattr(orchestrator, "iter_configured_adapters", lambda: iter(adapters))
     monkeypatch.setattr(orchestrator, "fetch_jd", lambda job: "A usable job description. " * 10)
     monkeypatch.setattr(orchestrator, "find_contacts", lambda company: [])
+    # Never send a real Jobs API key check from a test (#1460); tests that
+    # exercise the swap patch registry.successor_ready themselves.
+    from findajob.fetchers.adapters import registry
+
+    if registry.successor_ready.__module__ == registry.__name__:
+        monkeypatch.setattr(registry, "successor_ready", lambda _name: (False, "no_key"))
     monkeypatch.setattr(orchestrator, "log_event", _capture)
 
     orchestrator.main()

@@ -296,3 +296,27 @@ def test_user_is_not_asked_to_act_on_a_stale_or_unknown_name(client: TestClient,
     assert "Google Jobs" not in html
     assert "jobs-apl4" not in html
     assert active_sources_path.read_text() == "jsearch\njobs-apl4\ngreenhouse\n"
+
+
+def test_save_keeps_a_retired_source_triage_has_not_swapped(client: TestClient, active_sources_path: Path) -> None:
+    """Advisor finding: the page writes only registered names; dropping jsearch
+    before triage could swap it would end the swap and the operator's WARN."""
+    active_sources_path.write_text("jsearch\ngreenhouse\n")
+    resp = client.post("/settings/active-sources/", data={"adapter": ["greenhouse"]})
+    assert resp.status_code == 200
+    assert registry.listed_sources(active_sources_path) == ["greenhouse", "jsearch"]
+
+
+def test_save_drops_the_retired_source_when_its_successor_is_ticked(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    active_sources_path.write_text("jsearch\ngreenhouse\n")
+    client.post("/settings/active-sources/", data={"adapter": ["jobs-api14", "greenhouse"]})
+    assert registry.listed_sources(active_sources_path) == ["jobs-api14", "greenhouse"]
+
+
+def test_save_with_only_a_retired_source_is_not_the_default_list(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("jsearch\n")
+    client.post("/settings/active-sources/", data={})
+    assert registry.listed_sources(active_sources_path) == ["jsearch"]
+    assert "jobs-api14" not in registry._read_active_sources(active_sources_path)

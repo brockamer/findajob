@@ -204,3 +204,36 @@ def test_source_is_configured_follows_the_key(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("RAPIDAPI_KEY", "k")
     assert source_is_configured("jobs-api14") is True
     assert source_is_configured("jsearch") is False
+
+
+def test_a_raising_check_does_not_stop_triage(stack) -> None:
+    conn, active, log = stack
+    active.write_text("jsearch\n")
+
+    def boom(_n: str) -> tuple[bool, str]:
+        raise RuntimeError("env broke")
+
+    assert replace_retired_sources(conn, active, boom) == []
+    assert active.read_text() == "jsearch\n"
+    assert [(e["phase"], e["error_type"]) for e in _events(log, "adapter_replace_failed")] == [
+        ("check", "RuntimeError")
+    ]
+
+
+def test_check_failure_reason_is_the_first_sentence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAPIDAPI_KEY", "k")
+    long = (
+        'RapidAPI rejected the request (HTTP 403 Forbidden). Response body: "You are not subscribed". '
+        "This usually means one of: (1) the key is invalid"
+    )
+    monkeypatch.setattr("findajob.onboarding.rapidapi_smoke.verify_rapidapi_key", lambda _k: (False, long))
+    assert successor_ready("jobs-api14") == (False, "check_failed: RapidAPI rejected the request (HTTP 403 Forbidden)")
+
+
+def test_listed_sources_never_returns_the_defaults(tmp_path: Path) -> None:
+    active = tmp_path / "active_sources.txt"
+    assert registry.listed_sources(active) == []  # absent
+    active.write_text("# header only\n")
+    assert registry.listed_sources(active) == []
+    active.write_text("# h\njsearch\n\ngreenhouse\n")
+    assert registry.listed_sources(active) == ["jsearch", "greenhouse"]

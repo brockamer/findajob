@@ -98,6 +98,17 @@ async def post_active_sources_editor(request: Request) -> HTMLResponse:
     # Preserve registry order in the written file (deterministic + matches
     # the order operators see in the UI).
     ordered = [cls.name for cls in _registry.REGISTERED_ADAPTERS if cls.name in set(submitted)]
+    # A retired source that triage has not swapped yet stays in the file, so
+    # the swap and the operator's health-check line keep working, unless the
+    # user ticked its successor here (#1460).
+    try:
+        listed = _registry.listed_sources()
+    except (OSError, UnicodeDecodeError):
+        listed = []
+    for name in dict.fromkeys(listed):
+        successor = _registry.RETIRED_SUCCESSORS.get(name)
+        if successor and successor not in ordered:
+            ordered.append(name)
     try:
         _registry._write_active_sources(ordered)
     except OSError as e:

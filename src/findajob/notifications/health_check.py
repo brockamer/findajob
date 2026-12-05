@@ -274,7 +274,8 @@ def _source_issues(
     with no key, and searches RapidAPI refused.
 
     ``events`` is the health-check window; ``skipped`` is
-    ``registry.skipped_sources()``; ``active`` is the active-sources list;
+    ``registry.skipped_sources()``; ``active`` is ``registry.listed_sources()``
+    (the names written in the file, never the default list);
     ``configured`` defaults to ``registry.source_is_configured``. These lines
     are for whoever runs the stack: the user is never asked to act on them.
     """
@@ -429,7 +430,7 @@ def cmd_health_check() -> None:
     from findajob.fetchers.adapters import registry as _sources
 
     try:
-        issues.extend(_source_issues(events, _sources.skipped_sources(), _sources._read_active_sources()))
+        issues.extend(_source_issues(events, _sources.skipped_sources(), _sources.listed_sources()))
     except (OSError, UnicodeDecodeError):
         issues.append(
             "WARN: findajob couldn't read your list of active sources, "

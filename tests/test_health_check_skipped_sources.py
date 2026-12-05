@@ -145,3 +145,29 @@ def test_unreadable_file_gives_one_line_not_a_crash(monkeypatch, tmp_path) -> No
         )
         in sent[0]
     )
+
+
+def test_no_key_line_for_a_stack_on_the_default_list(monkeypatch, tmp_path) -> None:
+    """Advisor finding: with no file, the default list includes jobs-api14; a
+    stack that runs without RapidAPI on purpose must not get a daily key WARN."""
+    from findajob.fetchers.adapters import registry
+
+    monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
+    monkeypatch.delenv("JOBS_API14_KEY", raising=False)
+    monkeypatch.setattr(registry, "_active_sources_path", lambda: tmp_path / "config" / "active_sources.txt")
+    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: tmp_path / "data" / ".onboarding-complete")
+    assert "jobs-api14" in registry._read_active_sources()  # the default list
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT)"
+    )
+    (tmp_path / "companies").mkdir()
+    sent: list[str] = []
+    monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: [])
+    monkeypatch.setattr(health_check, "db_connect", lambda: conn)
+    monkeypatch.setattr(health_check, "BASE", str(tmp_path))
+    monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
+    health_check.cmd_health_check()
+    assert not any("has no RapidAPI key" in body for body in sent)

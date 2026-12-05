@@ -212,6 +212,17 @@ def source_is_configured(name: str) -> bool:
     return False
 
 
+def listed_sources(path: Path | None = None) -> list[str]:
+    """The names written in `config/active_sources.txt`, without the defaults
+    `_read_active_sources` falls back to; empty when the file is absent."""
+    target = path or _active_sources_path()
+    if not target.exists():
+        return []
+    return [
+        line.strip() for line in target.read_text().splitlines() if line.strip() and not line.strip().startswith("#")
+    ]
+
+
 def skipped_sources(path: Path | None = None) -> list[SkippedSource]:
     """Return each active name no registered adapter has, in file order, once.
 
@@ -244,7 +255,12 @@ def successor_ready(name: str) -> tuple[bool, str]:
     if not key:
         return False, "no_key"
     ok, message = verify_rapidapi_key(key)
-    return (True, "") if ok else (False, f"check_failed: {message or 'unknown error'}")
+    if ok:
+        return True, ""
+    # The first sentence only (for example "RapidAPI rejected the request (HTTP
+    # 403 Forbidden)."): the rest is onboarding help text and a body excerpt.
+    first = (message or "unknown error").split(". ", 1)[0].rstrip(".")
+    return False, f"check_failed: {first}"
 
 
 def replace_retired_sources(
@@ -280,7 +296,11 @@ def replace_retired_sources(
     check = ready or successor_ready
     usable: set[str] = set()
     for successor in sorted(wanted):
-        ok, reason = check(successor)
+        try:
+            ok, reason = check(successor)
+        except Exception as exc:  # noqa: BLE001 - a failed check must not stop triage
+            log_event("adapter_replace_failed", phase="check", error_type=type(exc).__name__)
+            continue
         if ok:
             usable.add(successor)
         else:
