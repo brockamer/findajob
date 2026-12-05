@@ -11,6 +11,7 @@ from findajob.db import connect
 from findajob.notifications.ntfy import DB_PATH, _p, _runtime, db_connect, send
 from findajob.paths import IMAGE_ROOT
 from findajob.scoring_loop import learned_adjustment_mode, weekly_summary
+from findajob.web.all_jobs import view_url
 
 
 def refresh_filter_proposals(db_path: str) -> int:
@@ -67,10 +68,10 @@ def cmd_feedback_review() -> None:
             f"Most common reason for passing: {top_reason[0]} ({top_reason[1]} times)\n"
             f"Company you keep passing on: {top_company[0]} ({top_company[1]} times)\n"
             + (f"Words that often signal a pass: {', '.join(bad_kws)}\n" if bad_kws else "")
-            + f"Review your passes: {web_base_url}/board/rejected"
+            + f"Review your passes: {web_base_url}{view_url('you-passed')}"
         )
     else:
-        body = f"You've passed on {count} jobs so far.\nReview your passes: {web_base_url}/board/rejected"
+        body = f"You've passed on {count} jobs so far.\nReview your passes: {web_base_url}{view_url('you-passed')}"
 
     # What findajob is learning from the passes (#1337). Its own guard: a database
     # without the learning columns must not stop the push.

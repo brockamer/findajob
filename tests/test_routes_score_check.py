@@ -254,12 +254,20 @@ def test_page_reads_only_and_calls_no_llm(env, monkeypatch):
     assert _state() == before
 
 
+@pytest.mark.classic_pages
 def test_dashboard_links_to_score_check(env):
     _conn, client = env
     r = client.get("/board/dashboard")
     assert r.status_code == 200
     assert 'href="/board/score-check/"' in r.text
     assert "Do higher scores lead to interviews?" in r.text
+
+
+def test_learned_links_to_score_check(env):
+    _conn, client = env
+    r = client.get("/learned/")
+    assert r.status_code == 200
+    assert 'href="/board/score-check/"' in r.text
 
 
 def test_page_needs_onboarding(tmp_path):
@@ -399,11 +407,12 @@ def test_band_rows_sit_under_details_with_no_digit_band_label(env, monkeypatch):
         assert old not in page
 
 
-def test_page_links_to_no_unlinked_page(env):
+def test_page_links_to_learned_and_spending_from_the_top_bar(env):
     _conn, client = env
     page = client.get("/board/score-check/").text
-    assert "/learned/" not in page
-    assert "/spending/" not in page
+    top_bar = page.split("<main")[0]
+    assert 'href="/learned/"' in top_bar
+    assert 'href="/spending/"' in top_bar
 
 
 def test_old_template_stays_on_disk_for_rollback():
@@ -411,7 +420,9 @@ def test_old_template_stays_on_disk_for_rollback():
     assert (_TEMPLATES / "learned" / "score_check.html").is_file()
 
 
+@pytest.mark.classic_pages
 def test_old_dashboard_link_is_not_boosted(env):
+    """With the classic pages on (#1406 rollback switch) the old dashboard still links to the check, unboosted."""
     _conn, client = env
     page = client.get("/board/dashboard").text
     link = re.search(r'<a [^>]*href="/board/score-check/"[^>]*>', page)

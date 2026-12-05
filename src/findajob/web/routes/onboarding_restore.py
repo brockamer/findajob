@@ -3,7 +3,7 @@ to the chat-interview onboarding flow.
 
 Reachable on factory-clean stacks (no sentinel) via a link on the onboarding
 splash page. Upload a tarball, validate it, extract atomically, redirect to
-the dashboard.
+Next steps.
 
 Already-onboarded stacks require an explicit confirm-overwrite step (mirrors
 the #700 confirm-modal pattern).
@@ -194,4 +194,4 @@ async def post_restore(
     # The archive may carry a data/.env with a sign-in pair; enforce it now.
     refresh_auth_from_state(request.app.state, base)
 
-    return RedirectResponse("/board/dashboard", status_code=303)
+    return RedirectResponse("/next/", status_code=303)

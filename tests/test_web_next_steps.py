@@ -2,8 +2,8 @@
 
 Every job here is fictional. The rules are tested in ``tests/test_next_steps.py``; these tests
 pin what reaches the user: the page, the count strip, the buttons, the empty states, the setup
-cards, the poll and its stop, and that the page reads and writes nothing. The page is not linked
-from any page yet (#1406).
+cards, the poll and its stop, and that the page reads and writes nothing. The page is the home
+page and the first item of the top bar (#1406).
 """
 
 from __future__ import annotations
@@ -842,6 +842,12 @@ def _spend(base: Path, usd: float, at: str = "2026-03-10 10:00:00") -> None:
     )
 
 
+def _main(html: str) -> str:
+    """The page's <main>: the top bar's Setup menu holds its own Spending link, which is not a card button."""
+    start = html.index("<main")
+    return html[start : html.index("</main>", start)]
+
+
 def _money_page(
     base: Path, client: TestClient, _config: dict[str, Path], *, spent: float, ceiling: str = "10\n"
 ) -> str:
@@ -861,7 +867,7 @@ def test_a_budget_that_is_nearly_used_shows_its_card_with_a_link_to_spending(
     assert "Your monthly budget is used up" not in text
     assert "Your AI credit is running low" not in text
     assert "Set a monthly budget" not in text
-    assert [t for (a, t) in _anchors(html) if a.get("href") == "/spending/"] == ["See spending"]
+    assert [t for (a, t) in _anchors(_main(html)) if a.get("href") == "/spending/"] == ["See spending"]
     assert not any(c in text for c in "$¢")
 
 
@@ -874,7 +880,7 @@ def test_a_budget_that_is_used_up_shows_that_card_only(
     assert "findajob has paused its AI work until next month, or until you raise the budget." in text
     assert "nearly used" not in text
     assert "Your AI credit is running low" not in text
-    assert [t for (a, t) in _anchors(html) if a.get("href") == "/spending/"] == ["See spending"]
+    assert [t for (a, t) in _anchors(_main(html)) if a.get("href") == "/spending/"] == ["See spending"]
     assert not any(c in text for c in "$¢")
 
 
@@ -887,7 +893,7 @@ def test_low_credit_shows_its_card(
     assert "Your AI credit is running low" in text
     assert "Add credit with your AI provider so findajob can keep working." in text
     assert "monthly budget" not in text
-    assert [t for (a, t) in _anchors(html) if a.get("href") == "/spending/"] == ["See spending"]
+    assert [t for (a, t) in _anchors(_main(html)) if a.get("href") == "/spending/"] == ["See spending"]
     assert not any(c in text for c in "$¢")
 
 
@@ -905,16 +911,18 @@ def test_credit_with_no_figure_or_a_normal_state_shows_no_card(
         assert "See spending" not in text
 
 
-def test_in_the_default_state_the_page_does_not_link_to_spending(
+def test_in_the_default_state_the_page_body_does_not_link_to_spending(
     base: Path, client: TestClient, _config: dict[str, Path]
 ) -> None:
+    """No money card, so no button in the page body; the top bar's Setup menu always links to Spending."""
     seed_job(base, fingerprint="s9", relevance_score=9)
     for spent in (0.0, 7.9):
         html = _money_page(base, client, _config, spent=spent)
-        assert "/spending" not in html
-        assert "See spending" not in visible_text(html)
+        assert "/spending" not in _main(html)
+        assert "See spending" not in visible_text(_main(html))
+        assert [t for (a, t) in _anchors(html) if a.get("href") == "/spending/"] == ["Spending"]
     _config["ceiling"].unlink()
-    assert "/spending" not in _page(client)
+    assert "/spending" not in _main(_page(client))
 
 
 def test_no_budget_shows_the_setup_card_and_none_of_the_budget_cards(

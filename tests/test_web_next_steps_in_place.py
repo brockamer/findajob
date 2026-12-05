@@ -749,20 +749,21 @@ def test_update_now_in_place_answers_failed(monkeypatch: pytest.MonkeyPatch, cli
     assert _where(_post(client, "/update/now", NEXT)) == "/next/?action_error=update_failed"
 
 
-def test_update_now_with_html_or_another_next_is_answered_as_before(
+def test_update_now_with_html_or_another_next_lands_on_next_steps_too(
     monkeypatch: pytest.MonkeyPatch, client: TestClient
 ) -> None:
+    """The old dashboard banner is gone, so every answer lands on Next steps, whatever ``next`` says."""
     _can_update(monkeypatch, True)
     monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: True)
     monkeypatch.setattr(watchtower, "trigger_watchtower_update", lambda: True)
-    assert _where(_post(client, "/update/now")) == "/board/dashboard?update_triggered=1"
-    assert _where(_post(client, "/update/now", NEXT, hx=True)) == "/board/dashboard?update_triggered=1"
+    assert _where(_post(client, "/update/now")) == "/next/?done=update_started"
+    assert _where(_post(client, "/update/now", NEXT, hx=True)) == "/next/?done=update_started"
     for other in ("decide", "Next", "https://example.org/next/"):
-        assert _where(_post(client, "/update/now", {"next": other})) == "/board/dashboard?update_triggered=1"
+        assert _where(_post(client, "/update/now", {"next": other})) == "/next/?done=update_started"
     monkeypatch.setattr(watchtower, "trigger_watchtower_update", lambda: False)
-    assert _where(_post(client, "/update/now")) == "/board/dashboard?update_failed=1"
+    assert _where(_post(client, "/update/now")) == "/next/?action_error=update_failed"
     monkeypatch.setattr(watchtower, "watchtower_token_usable", lambda: False)
-    assert _where(_post(client, "/update/now")) == "/board/dashboard?update_bad_token=1"
+    assert _where(_post(client, "/update/now")) == "/next/?action_error=update_failed"
 
 
 # The poll and the inventory ─────────────────────────────────────────────────

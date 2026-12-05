@@ -64,7 +64,7 @@ _NO_DOCS: dict[str, list[job_documents.Document]] = {}
 # (``free_mode_refused``, ``free_paused_<reason>``) come from ``materials._free_mode_notice``.
 _COMMON_ERRORS = {
     "already_generating": "This is already being made. Give it a minute.",
-    "spend_ceiling": "Your monthly budget is used up.",
+    "spend_ceiling": job_actions.BUDGET_USED_UP,
     "generation_failed": "That didn't work. Try again later.",
     "missing_artifacts": (
         "Your briefing and interview notes need to be ready first. "

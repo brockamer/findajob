@@ -3,7 +3,7 @@
 Every job here is fictional. The figures and rules are tested in ``tests/test_spending.py``; these tests
 pin what reaches the user: the page, the four tiles, the budget and credit words, the per-job list, the
 order of the reads (credit before the snapshot, never inside it), that the page reads and writes nothing,
-and that no page links to it yet (#1406).
+and that the Setup menu of every page links to it (#1406).
 """
 
 from __future__ import annotations

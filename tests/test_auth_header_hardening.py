@@ -434,32 +434,20 @@ def board_client(tmp_path: Path) -> TestClient:
     return TestClient(create_app(companies_root=tmp_path / "companies", db_path=db, base_root=tmp_path))
 
 
-def test_update_now_with_unsendable_token_says_why(monkeypatch, board_client) -> None:
+def test_update_now_with_unsendable_token_fails_plainly_on_next_steps(monkeypatch, board_client) -> None:
     monkeypatch.setenv("FINDAJOB_WATCHTOWER_HTTP_URL", "http://watchtower:8080")
     monkeypatch.setenv("FINDAJOB_WATCHTOWER_HTTP_TOKEN", WT_MARK + " X")
-    from findajob.web import update_check
-
-    # The result flash renders inside the update banner, which shows only when a newer release is known.
-    banner = update_check.UpdateBanner(
-        current="0.1.0", latest="0.2.0", substrate="docker", changelog_url="https://example.invalid/c"
-    )
-    monkeypatch.setattr(update_check, "update_banner_state", lambda *_a: banner)
     events: list[tuple[str, dict]] = []
     monkeypatch.setattr("findajob.web.routes.update.log_event", lambda e, **f: events.append((e, f)))
     with patch("findajob.web.watchtower.urllib.request.urlopen") as urlopen:
         r = board_client.post("/update/now", follow_redirects=False)
         assert r.status_code == 303
-        assert "update_bad_token=1" in r.headers["location"]
+        assert r.headers["location"] == "/next/?action_error=update_failed"
         page = board_client.get(r.headers["location"])
     urlopen.assert_not_called()
     text = _visible(page.text)
-    # Whoever opens the dashboard may not run the server: plain words, no setting name, no command.
-    assert (
-        "Update not requested. This server's update token has a space, a line break or a curly quote in it, "
-        "so findajob can't use it. Whoever runs findajob for you needs to set it again, or update by hand "
-        "(see Updating)."
-    ) in text
-    assert 'href="/docs/operations/install-docker#updating"' in page.text
+    assert "The update didn't start. Use How to update instead." in text
+    # Whoever opens the page may not run the server: no setting name, no token.
     assert "FINDAJOB_WATCHTOWER_HTTP_TOKEN" not in page.text
     assert WT_MARK not in page.text
     # The setting's name goes to the log for the operator.

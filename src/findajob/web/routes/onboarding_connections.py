@@ -46,14 +46,14 @@ def get_connections_gate(session_id: str, request: Request) -> HTMLResponse:
 
 @router.post("/{session_id}/skip")
 def post_skip(session_id: str, request: Request) -> Response:
-    """Skip the connections upload; write sentinel; redirect to dashboard.
+    """Skip the connections upload; write sentinel; redirect to Next steps.
 
     Skipping is always allowed — find_contacts handles a missing file
     silently. The user can return via ``/onboarding/?mode=rerun``.
     """
     base = Path(request.app.state.base_root)
     mark_complete(base)
-    return RedirectResponse("/board/dashboard", status_code=303)
+    return RedirectResponse("/next/", status_code=303)
 
 
 @router.post("/{session_id}/upload", response_model=None)
@@ -63,7 +63,7 @@ async def post_upload(
     connections_csv: UploadFile,
 ) -> HTMLResponse | Response:
     """Validate the uploaded CSV header, write the file atomically, write
-    sentinel, redirect to dashboard.
+    sentinel, redirect to Next steps.
 
     Strict header validation: the first row of the CSV must contain every
     column in ``REQUIRED_COLUMNS``. Anything else (LinkedIn preamble,
@@ -86,4 +86,4 @@ async def post_upload(
 
     atomic_write_connections(base, raw)
     mark_complete(base)
-    return RedirectResponse("/board/dashboard", status_code=303)
+    return RedirectResponse("/next/", status_code=303)

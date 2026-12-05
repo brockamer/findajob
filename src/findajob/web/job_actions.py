@@ -63,9 +63,14 @@ TOAST_SENT = "Marked as sent."
 SENT_KEPT = "You already sent these drafts, so findajob kept them."
 """Redo refused: the job's folder holds the drafts it sent (the job page notice and the board's 409)."""
 
+BUDGET_USED_UP = "Your monthly budget is used up."
+"""The notice for a refused generate or research request when the monthly budget is spent."""
+SEE_SPENDING = "See spending"
+SPENDING_URL = "/spending/"
+
 NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
-    "spend_ceiling": "Your monthly budget is used up.",
+    "spend_ceiling": BUDGET_USED_UP,
     "queue_full": "findajob is already working on other jobs. Try again in a few minutes.",
     "prep_running": "findajob is still working on this job. Try again when it finishes.",
     "undo_expired": "It's too late to undo that here.",
@@ -95,6 +100,11 @@ FREE_KINDS: dict[str, tuple[str, ...]] = {
 def notice(code: str) -> str:
     """The sentence for a fixed error code, or ``""`` for anything else (never echoed)."""
     return NOTICES.get(code, "")
+
+
+def is_budget_notice(text: str) -> bool:
+    """True for the budget-used-up sentence: its notice carries a "See spending" button."""
+    return text == BUDGET_USED_UP
 
 
 def done_notice(code: str) -> str:

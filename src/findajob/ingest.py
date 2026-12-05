@@ -50,11 +50,11 @@ class IngestResult:
     - ``status="duplicate"``: existing row matched by an unhandled state
       (should not occur in practice after _handle_duplicate is wired up).
     - ``status="resurfaced"``: existing row was un-rejected / reactivated /
-      refreshed; job is now on the Dashboard.
+      refreshed; job is back in the list.
     - ``status="already_applied"``: existing row is post-application; no
-      mutation. Link to /board/applied.
+      mutation. The result links to the job's page.
     - ``status="not_selected"``: company rejected the application; no
-      mutation. Link to /board/rejected and materials folder.
+      mutation. The result links to the job's page.
     """
 
     status: Literal["ingested", "duplicate", "resurfaced", "already_applied", "not_selected"]

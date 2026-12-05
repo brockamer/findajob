@@ -47,7 +47,7 @@ def _probe_url() -> str:
     ``load_env()`` — which reads ``data/.env`` — is honored.
     """
     port = os.environ.get("FINDAJOB_INTERNAL_PORT", "").strip() or _DEFAULT_INTERNAL_PORT
-    return f"http://127.0.0.1:{port}/board/dashboard"
+    return f"http://127.0.0.1:{port}/next/"
 
 
 def _probe(headers: dict[str, str]) -> tuple[int, dict[str, str]]:

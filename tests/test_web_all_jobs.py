@@ -1,8 +1,7 @@
 """The All jobs list, ``GET /jobs/`` and ``GET /jobs/rows`` (#1403, Task 5).
 
 Every job here is fictional. The page is one plain GET form (search, sort links, a Filters sheet)
-over the list state in the URL; "Show more" is the only HTMX on it. It is not linked from any
-page yet (#1406 adds the nav).
+over the list state in the URL; "Show more" is the only HTMX on it. The top bar links to it (#1406).
 """
 
 from __future__ import annotations
@@ -713,7 +712,7 @@ def test_a_missing_offset_means_the_first_page_and_5000_is_allowed(base: Path, c
     assert 'class="jrow"' not in last.text  # nothing that far in
 
 
-# ── Old pages and the unlinked rule ────────────────────────────────────────────
+# ── Old pages and what links to them ────────────────────────────────────────────
 
 
 def test_the_old_pages_still_answer(base: Path, client: TestClient) -> None:

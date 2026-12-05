@@ -339,6 +339,10 @@ def test_already_onboarded_hint_renders_when_sentinel_present_no_keys(client: Te
     assert r.status_code == 200
     assert "You've already onboarded" in r.text
     assert "No OpenRouter key is saved for this findajob" in r.text
+    # The way out is Next steps, the home page (#1406).
+    assert '<a class="underline" href="/next/">go to Next steps</a>' in r.text
+    assert "go to your dashboard" not in r.text
+    assert "/board/dashboard" not in r.text
 
 
 def test_already_onboarded_hint_absent_on_manual_form_when_key_saved(

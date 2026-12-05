@@ -497,6 +497,9 @@ def test_each_known_notice_shows_its_sentence(client: TestClient, base: Path, qu
     assert words in _text(html)
     assert 'role="status"' in _main(html)
     assert job_actions.NOTICES["stale"] not in html
+    # Only the budget notice carries the "See spending" button (#1406).
+    buttons = re.findall(r'<a class="btn[^"]*" href="/spending/"[^>]*>([^<]*)</a>', html)
+    assert buttons == (["See spending"] if "spend_ceiling" in query else [])
     _no_codes(html)
 
 
@@ -583,16 +586,17 @@ def test_the_page_is_behind_the_onboarding_guard(tmp_path: Path) -> None:
     assert "Done for now" not in r.text
 
 
-def test_the_page_is_linked_from_nowhere_yet(client: TestClient, base: Path) -> None:
+def test_the_page_is_linked_from_next_steps_and_marks_its_top_bar_item(client: TestClient, base: Path) -> None:
+    """Next steps (home) holds the one way in, "Start deciding"; the deck lights the Next steps item."""
     _seed_three(base)
-    for path in ("/", "/board/dashboard", "/board/review", "/tools/", "/jobs/s9/"):
+    for path in ("/", "/next/"):
         r = client.get(path, follow_redirects=True)
         assert r.status_code == 200, path
-        assert 'href="/decide/' not in r.text, path
-    shell = Path(__file__).resolve().parents[1] / "src" / "findajob" / "web" / "templates" / "ui" / "base.html"
-    source = shell.read_text(encoding="utf-8")
-    assert "/decide/" not in source
-    assert '"/board/dashboard"' in source  # the nav list is where the test looks
+        assert re.search(r'<a [^>]*href="/decide/"[^>]*>Start deciding</a>', _main(r.text)), path
+    deck = _page(client)
+    assert re.search(r'<a [^>]*href="/next/"[^>]*aria-current="page"[^>]*>Next steps</a>', deck)
+    # The top bar itself lists no deck link: the deck belongs to the Next steps item.
+    assert 'href="/decide/' not in deck.split("<main")[0]
 
 
 def test_the_top_and_bottom_links(client: TestClient, base: Path) -> None:
@@ -884,6 +888,7 @@ def test_search_now_with_the_budget_used_up(
     html = _page(client, location.removeprefix("/decide/"))
     text = _text(html)
     assert "Your monthly budget is used up." in text
+    assert re.findall(r'<a class="btn[^"]*" href="/spending/"[^>]*>([^<]*)</a>', html) == ["See spending"]
     assert "$" not in text and "12.50" not in html
     _no_codes(html)
 

@@ -414,12 +414,13 @@ def test_jobs_you_passed_on_has_an_anchor_and_up_to_three_titles(tmp_path, monke
     assert_plain(html)
 
 
-def test_page_does_not_link_to_learned_or_spending(tmp_path, monkeypatch):
+def test_page_links_to_learned_and_spending_from_the_top_bar(tmp_path, monkeypatch):
     conn, client = _make_client(tmp_path, monkeypatch)
     _seed_full(conn)
     _seed_applied(conn, APPLIED_RULE)
     html = client.get("/board/filter-proposals/").text
-    assert 'href="/learned/' not in html and 'href="/spending/' not in html
+    top_bar = html.split("<main")[0]
+    assert 'href="/learned/"' in top_bar and 'href="/spending/"' in top_bar
 
 
 def test_old_widget_link_is_not_boosted(tmp_path, monkeypatch):

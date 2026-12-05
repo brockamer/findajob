@@ -6,10 +6,13 @@
   Each document appears once: this block replaces the step's generic document list.
 #}
 {% from "jobs/_doc.html" import doc_row %}
-{% from "ui/_components.html" import sheet, sheet_trigger %}
+{% from "ui/_components.html" import button, sheet, sheet_trigger %}
 {% set pack = step.extra.pack %}
 <div class="prep-pack">
-  {% if pack.error %}<p role="alert" class="job-notice">{{ pack.error }}</p>{% endif %}
+  {% if pack.error %}
+  <p role="alert" class="job-notice">{{ pack.error }}</p>
+  {% if labels.is_budget_notice(pack.error) %}<p>{{ button(labels.SEE_SPENDING, "ghost", href=labels.SPENDING_URL, size="sm") }}</p>{% endif %}
+  {% endif %}
   {% if pack.writing_notes %}<p role="status">findajob is writing your interview notes.</p>{% endif %}
   {% for key, label, make, again, path in [
       ("interview_notes", "Interview notes", "", "", ""),

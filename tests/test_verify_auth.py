@@ -150,13 +150,13 @@ def _urls_probed(monkeypatch: pytest.MonkeyPatch, responses: list[_FakeResponse]
 
 def test_probe_url_defaults_to_8090_when_env_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FINDAJOB_INTERNAL_PORT", raising=False)
-    assert verify_auth._probe_url() == "http://127.0.0.1:8090/board/dashboard"
+    assert verify_auth._probe_url() == "http://127.0.0.1:8090/next/"
 
 
 def test_probe_url_honors_findajob_internal_port(monkeypatch: pytest.MonkeyPatch) -> None:
     """Web-launched Fly apps serve 8080 (#1010/#1011) — probing 8090 is a false exit 5."""
     monkeypatch.setenv("FINDAJOB_INTERNAL_PORT", "8080")
-    assert verify_auth._probe_url() == "http://127.0.0.1:8080/board/dashboard"
+    assert verify_auth._probe_url() == "http://127.0.0.1:8080/next/"
 
 
 def test_probe_url_falls_back_when_env_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,7 +166,7 @@ def test_probe_url_falls_back_when_env_is_empty(monkeypatch: pytest.MonkeyPatch)
     set-but-empty value as a port, it would probe a URL uvicorn never bound.
     """
     monkeypatch.setenv("FINDAJOB_INTERNAL_PORT", "   ")
-    assert verify_auth._probe_url() == "http://127.0.0.1:8090/board/dashboard"
+    assert verify_auth._probe_url() == "http://127.0.0.1:8090/next/"
 
 
 def test_probe_requests_the_env_configured_port(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -174,14 +174,14 @@ def test_probe_requests_the_env_configured_port(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("FINDAJOB_INTERNAL_PORT", "8080")
     seen = _urls_probed(monkeypatch, [_FakeResponse()])
     verify_auth._probe({})
-    assert seen == ["http://127.0.0.1:8080/board/dashboard"]
+    assert seen == ["http://127.0.0.1:8080/next/"]
 
 
 def test_probe_requests_default_port_when_env_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FINDAJOB_INTERNAL_PORT", raising=False)
     seen = _urls_probed(monkeypatch, [_FakeResponse()])
     verify_auth._probe({})
-    assert seen == ["http://127.0.0.1:8090/board/dashboard"]
+    assert seen == ["http://127.0.0.1:8090/next/"]
 
 
 def test_probe_url_is_resolved_after_load_env(creds_set: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,7 +205,7 @@ def test_probe_url_is_resolved_after_load_env(creds_set: None, monkeypatch: pyte
         ],
     )
     assert verify_auth.main() == 0
-    assert seen == ["http://127.0.0.1:8081/board/dashboard"] * 2
+    assert seen == ["http://127.0.0.1:8081/next/"] * 2
 
 
 def test_returns_4_without_authenticated_probe_when_username_has_colon(monkeypatch: pytest.MonkeyPatch) -> None:

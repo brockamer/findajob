@@ -3,7 +3,7 @@
 Every job and company here is fictional. The rules behind each card are tested in ``tests/test_learned.py``;
 these tests pin what reaches the user: the page and its five cards, the Undo form, the revert route's
 additive ``next=learned`` answer (and that any other ``next`` is ignored), the notices, that the page reads
-and writes nothing, that no unsafe route lives under ``/learned``, and that no page links to it yet (#1406).
+and writes nothing, that no unsafe route lives under ``/learned``, and that the top bar links to it (#1406).
 """
 
 from __future__ import annotations
@@ -431,7 +431,7 @@ def test_no_money_on_the_page(base: Path, client: TestClient) -> None:
     assert "1.25" not in text
 
 
-# ── guard, classification, unlinked ──────────────────────────────────────────
+# ── guard, classification, linked ──────────────────────────────────────────
 
 
 def test_without_onboarding_the_page_goes_to_onboarding(tmp_path: Path) -> None:
