@@ -15,9 +15,13 @@ SSH'ing into every stack.
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
+from findajob.db import connect
 from findajob.fetchers.adapters import registry as _registry
 
 router = APIRouter(prefix="/settings/active-sources", tags=["settings"])
@@ -57,19 +61,22 @@ def get_active_sources_editor(request: Request) -> HTMLResponse:
     """Render the active-sources editor with current values + per-row badges."""
     rows = _build_rows()
     file_present = _registry._active_sources_path().exists()
-    # Names in the file that triage skips (a retired source, a typo), #1460.
-    skipped = _registry.skipped_sources() if file_present else []
-    # When nothing in the file is searched, no box is ticked, and saving with
-    # nothing ticked falls back to the default list, which includes paid
-    # sources. The notice then asks the user to tick sources rather than to
-    # save the page as it is.
-    only_skipped = bool(skipped) and not any(row["checked"] for row in rows)
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
         name="settings/active_sources.html",
-        context={"rows": rows, "file_present": file_present, "skipped": skipped, "only_skipped": only_skipped},
+        context={"rows": rows, "file_present": file_present, "swap_notices": _swap_notices(request)},
     )
+
+
+def _swap_notices(request: Request) -> list[str]:
+    """One plain line per retired source triage just replaced (#1460); empty
+    on any database trouble, since the line is only a courtesy."""
+    try:
+        with closing(connect(request.app.state.db_path, ro=True, timeout=5)) as conn:
+            return _registry.swap_notices(conn)
+    except sqlite3.Error:
+        return []
 
 
 @router.post("/", response_class=HTMLResponse)

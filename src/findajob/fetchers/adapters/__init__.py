@@ -5,6 +5,7 @@ from .registry import (
     REGISTERED_ADAPTERS,
     iter_configured_adapters,
     log_unknown_sources,
+    replace_retired_sources,
     skipped_sources,
 )
 
@@ -15,5 +16,6 @@ __all__ = (
     "REGISTERED_ADAPTERS",
     "iter_configured_adapters",
     "log_unknown_sources",
+    "replace_retired_sources",
     "skipped_sources",
 )

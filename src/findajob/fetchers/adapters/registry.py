@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import os
+import shutil
+import sqlite3
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from findajob.audit import log_event
+from findajob.metrics.config_changes import record_lever
 from findajob.paths import BASE
 
 from .algora_bounties import AlgoraBountiesAdapter
@@ -50,22 +54,33 @@ REGISTERED_ADAPTERS: list[type[JobSourceAdapter]] = [
 # A retired adapter keeps its module and unit tests but no stack runs it: it is
 # not in REGISTERED_ADAPTERS, so it is not offered on /settings/active-sources/
 # and iter_configured_adapters() never builds it. A stale name in
-# active_sources.txt is skipped with an `adapter_unknown` event and named, with
-# what to pick instead, by the health check and the Active sources page
-# (#1460). The file is never rewritten for the user: turning on a replacement
-# can start paid calls, so the user ticks it. Re-registering
+# active_sources.txt is swapped for its successor at the start of triage when
+# the successor is ready (`replace_retired_sources`, #1460); otherwise it is
+# skipped with an `adapter_unknown` event and reported to the operator by the
+# health check. Re-registering
 # is a one-line move from this list to REGISTERED_ADAPTERS (see the module
 # docstring of the adapter being brought back for what else it needs).
 RETIRED_ADAPTERS: list[type[JobSourceAdapter]] = [
     JSearchAdapter,  # type: ignore[list-item]  # #1095 — RapidAPI takes no new JSearch subscriptions
 ]
 
-# The registered source to suggest in place of a retired one (#1460). Only
-# suggested: nothing writes it into active_sources.txt, because switching can
-# start paid calls on the user's key. Every key is a RETIRED_ADAPTERS name and
-# every value a REGISTERED_ADAPTERS name (tests/test_retired_source_warning.py).
+# The registered source that replaces a retired one (#1460). Triage writes it
+# in place of the retired name, but only when `successor_ready` passes for it
+# (for jobs-api14: a RapidAPI key that answers one real Jobs API query). The
+# spend belongs to whoever owns the key, and #1094 caps it. Every key is a
+# RETIRED_ADAPTERS name and every value a REGISTERED_ADAPTERS name
+# (tests/test_retired_source_warning.py).
 RETIRED_SUCCESSORS: dict[str, str] = {
     "jsearch": "jobs-api14",
+}
+
+# `config_changes.changed_by` for that swap.
+REPLACED_BY = "retired_source_upgrade"
+
+# The one line the Active sources page shows after a swap: what changed, and
+# that the user has nothing to do.
+SWAP_NOTICES: dict[str, str] = {
+    "jsearch": "Google Jobs search has shut down, so findajob now searches LinkedIn instead. Nothing for you to do.",
 }
 
 # The names users see for a source in health-check and Active sources wording,
@@ -210,6 +225,118 @@ def skipped_sources(path: Path | None = None) -> list[SkippedSource]:
         for name in dict.fromkeys(_read_active_sources(path))
         if name not in registered_names
     ]
+
+
+def successor_ready(name: str) -> tuple[bool, str]:
+    """Whether the successor source ``name`` can run on this stack, and why not.
+
+    Returns ``(True, "")`` or ``(False, reason)`` where reason is ``no_key`` or
+    ``check_failed: <message>``. For jobs-api14 this sends one real query with
+    the stack's RapidAPI key (`verify_rapidapi_key`); never raises.
+    """
+    if name != "jobs-api14":
+        return False, "no_check"
+    from findajob.onboarding.rapidapi_smoke import verify_rapidapi_key
+
+    from .jobs_api14 import JobsApi14Adapter
+
+    key = JobsApi14Adapter()._api_key()
+    if not key:
+        return False, "no_key"
+    ok, message = verify_rapidapi_key(key)
+    return (True, "") if ok else (False, f"check_failed: {message or 'unknown error'}")
+
+
+def replace_retired_sources(
+    conn: sqlite3.Connection,
+    path: Path | None = None,
+    ready: Callable[[str], tuple[bool, str]] | None = None,
+) -> list[tuple[str, str]]:
+    """Swap each retired name whose successor is ready for that successor, in place.
+
+    Rewrites only the matching lines of `config/active_sources.txt` (comments,
+    order and file mode kept; a successor already listed is not added twice),
+    then adds one `config_changes` row for the `active_sources` lever and one
+    `adapter_replaced` event per swap. A successor that is not ready leaves the
+    file unchanged and logs `adapter_replace_skipped` with the reason; the
+    health check reports it to the operator. Returns the `(old, new)` pairs.
+    A failed read or write logs `adapter_replace_failed`; triage goes on.
+    ``ready`` defaults to :func:`successor_ready`, called at most once per
+    successor and only when a retired name is listed.
+    """
+    target = path or _active_sources_path()
+    if not target.exists():
+        return []
+    try:
+        lines = target.read_text().splitlines(keepends=True)
+    except (OSError, UnicodeDecodeError) as exc:
+        log_event("adapter_replace_failed", phase="read", error_type=type(exc).__name__, error=str(exc)[:500])
+        return []
+
+    listed = [line.strip() for line in lines]
+    wanted = {RETIRED_SUCCESSORS[n] for n in listed if n in RETIRED_SUCCESSORS}
+    if not wanted:
+        return []
+    check = ready or successor_ready
+    usable: set[str] = set()
+    for successor in sorted(wanted):
+        ok, reason = check(successor)
+        if ok:
+            usable.add(successor)
+        else:
+            olds = sorted(n for n, s in RETIRED_SUCCESSORS.items() if s == successor and n in listed)
+            for old in olds:
+                log_event("adapter_replace_skipped", adapter=old, successor=successor, reason=reason[:300])
+    if not usable:
+        return []
+
+    present = {n for n in listed if n and not n.startswith("#")}
+    swaps: list[tuple[str, str]] = []
+    out: list[str] = []
+    for line in lines:
+        name = line.strip()
+        new = RETIRED_SUCCESSORS.get(name)
+        if new is None or new not in usable:
+            out.append(line)
+            continue
+        if (name, new) not in swaps:
+            swaps.append((name, new))
+        if new in present:
+            continue  # already listed: drop the retired line rather than repeat the successor
+        present.add(new)
+        out.append(new + ("\n" if line.endswith("\n") else ""))
+
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    try:
+        tmp.write_text("".join(out))
+        shutil.copymode(target, tmp)
+        os.replace(tmp, target)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        log_event("adapter_replace_failed", phase="write", error_type=type(exc).__name__, error=str(exc)[:500])
+        return []
+
+    for old, new in swaps:
+        log_event("adapter_replaced", adapter=old, successor=new)
+    summary = "; ".join(f"Replaced retired source {old} with {new}" for old, new in swaps)
+    try:
+        record_lever(conn, "active_sources", changed_by=REPLACED_BY, change_summary=summary, base=target.parent.parent)
+    except sqlite3.Error as exc:
+        log_event("adapter_replace_failed", phase="record", error_type=type(exc).__name__, error=str(exc)[:500])
+    return swaps
+
+
+def swap_notices(conn: sqlite3.Connection) -> list[str]:
+    """The Active sources page's after-swap lines: one per retired source the
+    latest `active_sources` change replaced. Empty once anything else has
+    changed the file since (the next triage records that change)."""
+    row = conn.execute(
+        "SELECT changed_by, change_summary FROM config_changes WHERE lever = 'active_sources' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if not row or row[0] != REPLACED_BY:
+        return []
+    summary = row[1] or ""
+    return [text for old, text in SWAP_NOTICES.items() if f"source {old} with" in summary]
 
 
 def log_unknown_sources() -> None:

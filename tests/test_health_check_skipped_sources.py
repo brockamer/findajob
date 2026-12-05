@@ -23,38 +23,64 @@ def test_nothing_skipped_says_nothing() -> None:
     assert _source_issues([{"event": "jobs_fetched"}], [], ["jobs-api14"], configured=_yes) == []
 
 
-def test_each_kind_of_skipped_name_gets_its_own_line() -> None:
+def test_a_swap_in_the_window_is_reported() -> None:
+    lines = _source_issues(
+        [{"event": "adapter_replaced", "adapter": "jsearch", "successor": "jobs-api14"}], [], ["jobs-api14"], _yes
+    )
+    assert lines == [
+        "NOTE: findajob switched Google Jobs (jsearch) to Jobs API (jobs-api14) in config/active_sources.txt. "
+        "To undo, untick Jobs API on Settings → Active sources."
+    ]
+
+
+def test_a_swap_that_could_not_happen_names_the_reason() -> None:
+    def line(events: list[dict]) -> str:
+        return _source_issues(events, [JSEARCH], ["jsearch", "greenhouse"], _yes)[0]
+
+    no_key = [{"event": "adapter_replace_skipped", "adapter": "jsearch", "reason": "no_key"}]
+    assert line(no_key) == (
+        "WARN: config/active_sources.txt still lists jsearch (Google Jobs, shut down), so nothing is searched "
+        "there, and findajob could not switch it to jobs-api14 (Jobs API): this stack has no RapidAPI key "
+        "(RAPIDAPI_KEY). The next triage switches it once a working RAPIDAPI_KEY is set."
+    )
+    failed = [{"event": "adapter_replace_skipped", "adapter": "jsearch", "reason": "check_failed: not subscribed"}]
+    assert "the Jobs API key check failed (not subscribed)." in line(failed)
+    assert "triage has not tried yet." in line([])
+
+
+def test_retired_without_successor_and_unknown_names() -> None:
     lines = _source_issues(
         [],
         [
-            JSEARCH,
             SkippedSource(name="jsearch", retired=True, successor=None),
             SkippedSource(name="jobs-apl4", retired=False, successor=None),
         ],
         ["jsearch", "jobs-apl4", "greenhouse"],
-        configured=_yes,
+        _yes,
     )
     assert lines == [
-        "WARN: Google Jobs search has shut down, so nothing is searched there. "
-        "To switch to Jobs API (uses your RapidAPI key), tick it on Settings → Active sources.",
-        "WARN: Google Jobs is no longer available, so nothing is searched there. "
-        "Pick another source on Settings → Active sources.",
-        'WARN: "jobs-apl4" in your active sources is not a source findajob knows, so nothing is searched there. '
-        "Open Settings → Active sources and save to fix the list.",
+        "WARN: config/active_sources.txt lists jsearch (Google Jobs), which findajob no longer supports; "
+        "it is ignored. Pick another source on Settings → Active sources.",
+        'WARN: "jobs-apl4" in config/active_sources.txt is not a source findajob knows; it is ignored. '
+        "Remove it on Settings → Active sources.",
     ]
-    assert not any("(jobs-api14)" in line for line in lines)
 
 
-def test_a_ticked_replacement_without_a_key_is_named() -> None:
-    lines = _source_issues([], [JSEARCH], ["jsearch", "jobs-api14"], configured=_no)
-    assert lines[1:] == [
+def test_a_list_with_nothing_searched_gets_one_more_line() -> None:
+    lines = _source_issues([], [SkippedSource(name="jobs-apl4", retired=False, successor=None)], ["jobs-apl4"], _yes)
+    assert lines[-1] == (
+        "WARN: no source in config/active_sources.txt is searched, so this stack finds no new jobs. "
+        "Tick the sources it should use on Settings → Active sources and save (saving with nothing ticked "
+        "falls back to the default list)."
+    )
+
+
+def test_a_ticked_jobs_api_without_a_key_is_named() -> None:
+    assert _source_issues([], [], ["jobs-api14", "greenhouse"], configured=_no) == [
         "WARN: Jobs API has no RapidAPI key, so it searches nothing. "
         "Set RAPIDAPI_KEY in data/.env and restart findajob."
     ]
-
-
-def test_no_key_line_when_the_replacement_is_not_ticked() -> None:
-    assert len(_source_issues([], [JSEARCH], ["jsearch"], configured=_no)) == 1
+    assert _source_issues([], [], ["greenhouse"], configured=_no) == []
 
 
 def test_refused_searches_are_counted() -> None:
@@ -87,19 +113,8 @@ def test_cmd_health_check_sends_the_line_and_leaves_the_file(monkeypatch, tmp_pa
     monkeypatch.setattr(health_check, "BASE", str(tmp_path))
     monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
     health_check.cmd_health_check()
-    assert sent and "WARN: Google Jobs search has shut down, so nothing is searched there." in sent[0]
+    assert sent and "WARN: config/active_sources.txt still lists jsearch (Google Jobs, shut down)" in sent[0]
     assert active.read_text() == "jsearch\ngreenhouse\n"
-
-
-def test_key_line_after_the_user_saved_the_switch() -> None:
-    """Review finding: saving Active sources drops jsearch from the file, so the
-    key check must not depend on the retired name still being listed."""
-    lines = _source_issues([], [], ["jobs-api14", "greenhouse"], configured=_no)
-    assert lines == [
-        "WARN: Jobs API has no RapidAPI key, so it searches nothing. "
-        "Set RAPIDAPI_KEY in data/.env and restart findajob."
-    ]
-    assert _source_issues([], [], ["jobs-api14"], configured=_yes) == []
 
 
 def test_unreadable_file_gives_one_line_not_a_crash(monkeypatch, tmp_path) -> None:
@@ -130,13 +145,3 @@ def test_unreadable_file_gives_one_line_not_a_crash(monkeypatch, tmp_path) -> No
         )
         in sent[0]
     )
-
-
-def test_only_unknown_names_asks_to_tick_not_to_save() -> None:
-    """Saving with nothing ticked falls back to the default list (paid sources
-    included), so the line must not tell the user to just save (#1460)."""
-    lines = _source_issues([], [SkippedSource(name="jobs-apl4", retired=False, successor=None)], ["jobs-apl4"], _yes)
-    assert lines == [
-        'WARN: "jobs-apl4" in your active sources is not a source findajob knows, so nothing is searched there. '
-        "Tick the sources you want on Settings → Active sources and save."
-    ]

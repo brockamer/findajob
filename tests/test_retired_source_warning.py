@@ -1,22 +1,57 @@
-"""A retired or unknown name in active_sources.txt is named with what to pick instead,
-and never rewritten for the user (#1460)."""
+"""A retired source in active_sources.txt is swapped for its successor when the
+successor is ready, and otherwise left alone and reported to the operator (#1460)."""
 
 from __future__ import annotations
 
+import json
+import sqlite3
+import stat
 from pathlib import Path
 
 import pytest
 
+from findajob import audit
 from findajob.fetchers.adapters import registry
 from findajob.fetchers.adapters.registry import (
     REGISTERED_ADAPTERS,
+    REPLACED_BY,
     RETIRED_ADAPTERS,
     RETIRED_SUCCESSORS,
     SkippedSource,
     plain_name,
+    replace_retired_sources,
     skipped_sources,
     source_is_configured,
+    successor_ready,
+    swap_notices,
 )
+
+JSEARCH_NOTICE = "Google Jobs search has shut down, so findajob now searches LinkedIn instead. Nothing for you to do."
+
+
+def _ok(_name: str) -> tuple[bool, str]:
+    return True, ""
+
+
+@pytest.fixture
+def stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[sqlite3.Connection, Path, Path]:
+    """A base dir with config/, a config_changes table and a captured pipeline log."""
+    base = tmp_path / "base"
+    (base / "config").mkdir(parents=True)
+    log = tmp_path / "pipeline.jsonl"
+    monkeypatch.setattr(audit, "LOG_PATH", str(log))
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE config_changes (id INTEGER PRIMARY KEY, lever TEXT, changed_by TEXT,"
+        " change_summary TEXT, content_hash TEXT)"
+    )
+    return conn, base / "config" / "active_sources.txt", log
+
+
+def _events(log: Path, name: str) -> list[dict]:
+    if not log.exists():
+        return []
+    return [r for r in (json.loads(x) for x in log.read_text().splitlines() if x.strip()) if r["event"] == name]
 
 
 def test_every_successor_maps_a_retired_name_to_a_registered_one() -> None:
@@ -25,51 +60,147 @@ def test_every_successor_maps_a_retired_name_to_a_registered_one() -> None:
     assert set(RETIRED_SUCCESSORS) <= retired
     assert set(RETIRED_SUCCESSORS.values()) <= registered
     assert RETIRED_SUCCESSORS["jsearch"] == "jobs-api14"
+    assert set(registry.SWAP_NOTICES) <= set(RETIRED_SUCCESSORS)
 
 
-def test_plain_names_are_the_names_users_see() -> None:
+def test_plain_names() -> None:
     assert plain_name("jsearch") == "Google Jobs"
     assert plain_name("jobs-api14") == "Jobs API"
-    assert plain_name("greenhouse") == next(c.display_name for c in REGISTERED_ADAPTERS if c.name == "greenhouse")
     assert plain_name("not-a-source") == "not-a-source"
+
+
+def test_working_key_swaps_exactly_once(stack) -> None:
+    conn, active, log = stack
+    active.write_text("# my sources\njsearch\ngreenhouse\n")
+    active.chmod(0o640)
+    calls: list[str] = []
+
+    def ready(name: str) -> tuple[bool, str]:
+        calls.append(name)
+        return True, ""
+
+    assert replace_retired_sources(conn, active, ready) == [("jsearch", "jobs-api14")]
+    assert replace_retired_sources(conn, active, ready) == []  # nothing left to swap
+
+    assert calls == ["jobs-api14"]  # no key check once jsearch is gone
+    assert active.read_text() == "# my sources\njobs-api14\ngreenhouse\n"
+    assert stat.S_IMODE(active.stat().st_mode) == 0o640
+    rows = conn.execute("SELECT lever, changed_by, change_summary, content_hash FROM config_changes").fetchall()
+    assert len(rows) == 1
+    assert rows[0][:2] == ("active_sources", REPLACED_BY)
+    assert rows[0][2] == "Replaced retired source jsearch with jobs-api14"
+    assert rows[0][3]
+    assert [(e["adapter"], e["successor"]) for e in _events(log, "adapter_replaced")] == [("jsearch", "jobs-api14")]
+    assert swap_notices(conn) == [JSEARCH_NOTICE]
+
+
+def test_successor_already_listed_is_not_repeated(stack) -> None:
+    conn, active, _ = stack
+    active.write_text("jobs-api14\njsearch\njsearch\n")
+    assert replace_retired_sources(conn, active, _ok) == [("jsearch", "jobs-api14")]
+    assert active.read_text() == "jobs-api14\n"
+
+
+@pytest.mark.parametrize("reason", ["no_key", "check_failed: RapidAPI rejected the key"])
+def test_not_ready_leaves_the_file_byte_for_byte(stack, reason: str) -> None:
+    conn, active, log = stack
+    before = "# mine\r\njsearch\r\ngreenhouse\r\n"
+    active.write_bytes(before.encode())
+    mtime = active.stat().st_mtime_ns
+    assert replace_retired_sources(conn, active, lambda _n: (False, reason)) == []
+    assert active.read_bytes() == before.encode()
+    assert active.stat().st_mtime_ns == mtime
+    assert conn.execute("SELECT COUNT(*) FROM config_changes").fetchone()[0] == 0
+    assert [(e["adapter"], e["reason"]) for e in _events(log, "adapter_replace_skipped")] == [("jsearch", reason)]
+    assert _events(log, "adapter_replaced") == []
+    assert swap_notices(conn) == []
+
+
+def test_no_retired_name_means_no_key_check(stack) -> None:
+    conn, active, _ = stack
+    active.write_text("jobs-api14\nnot-a-source\n")
+
+    def ready(_n: str) -> tuple[bool, str]:
+        raise AssertionError("no key check without a retired name")
+
+    assert replace_retired_sources(conn, active, ready) == []
+
+
+def test_absent_file_is_left_absent(stack) -> None:
+    conn, active, _ = stack
+    assert replace_retired_sources(conn, active, _ok) == []
+    assert not active.exists()
+
+
+def test_failed_write_keeps_the_file_and_logs(stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn, active, log = stack
+    active.write_text("jsearch\n")
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("findajob.fetchers.adapters.registry.os.replace", boom)
+    assert replace_retired_sources(conn, active, _ok) == []
+    assert active.read_text() == "jsearch\n"
+    assert not active.with_suffix(".txt.tmp").exists()
+    assert conn.execute("SELECT COUNT(*) FROM config_changes").fetchone()[0] == 0
+    assert [e["phase"] for e in _events(log, "adapter_replace_failed")] == ["write"]
+
+
+def test_swap_notice_goes_once_the_file_changes_again(stack) -> None:
+    conn, _, _ = stack
+    conn.execute(
+        "INSERT INTO config_changes (lever, changed_by, change_summary) VALUES (?, ?, ?)",
+        ("active_sources", REPLACED_BY, "Replaced retired source jsearch with jobs-api14"),
+    )
+    assert swap_notices(conn) == [JSEARCH_NOTICE]
+    conn.execute(
+        "INSERT INTO config_changes (lever, changed_by, change_summary) VALUES ('active_sources', 'manual', NULL)"
+    )
+    assert swap_notices(conn) == []
+
+
+def test_successor_ready_without_a_key_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
+    monkeypatch.delenv("JOBS_API14_KEY", raising=False)
+    monkeypatch.setenv("JSEARCH_API_KEY", "old-key")  # does not carry over
+
+    def no_network(_key: str):
+        raise AssertionError("no request without a key")
+
+    monkeypatch.setattr("findajob.onboarding.rapidapi_smoke.verify_rapidapi_key", no_network)
+    assert successor_ready("jobs-api14") == (False, "no_key")
+    assert successor_ready("greenhouse") == (False, "no_check")
+
+
+def test_successor_ready_uses_the_smoke_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAPIDAPI_KEY", "k")
+    seen: list[str] = []
+
+    def fake(key: str):
+        seen.append(key)
+        return (False, "not subscribed") if key == "k" else (True, None)
+
+    monkeypatch.setattr("findajob.onboarding.rapidapi_smoke.verify_rapidapi_key", fake)
+    assert successor_ready("jobs-api14") == (False, "check_failed: not subscribed")
+    monkeypatch.setenv("RAPIDAPI_KEY", "good")
+    assert successor_ready("jobs-api14") == (True, "")
+    assert seen == ["k", "good"]
 
 
 def test_skipped_sources_names_retired_and_unknown_once_in_file_order(tmp_path: Path) -> None:
     active = tmp_path / "active_sources.txt"
     active.write_text("jobs-api14\njsearch\njobs-apl4\njsearch\n")
-    skipped = skipped_sources(active)
-    assert skipped == [
+    assert skipped_sources(active) == [
         SkippedSource(name="jsearch", retired=True, successor="jobs-api14"),
         SkippedSource(name="jobs-apl4", retired=False, successor=None),
     ]
-    assert (skipped[0].plain_name, skipped[0].successor_plain_name) == ("Google Jobs", "Jobs API")
-    assert skipped[1].successor_plain_name is None
-
-
-def test_skipped_sources_is_empty_for_known_names(tmp_path: Path) -> None:
-    active = tmp_path / "active_sources.txt"
-    active.write_text("jobs-api14\ngreenhouse\n")
-    assert skipped_sources(active) == []
-
-
-def test_reading_skipped_sources_does_not_change_the_file(tmp_path: Path) -> None:
-    active = tmp_path / "active_sources.txt"
-    active.write_text("jsearch\n")
-    skipped_sources(active)
-    assert active.read_text() == "jsearch\n"
 
 
 def test_source_is_configured_follows_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
     monkeypatch.delenv("JOBS_API14_KEY", raising=False)
-    monkeypatch.setenv("JSEARCH_API_KEY", "old-key")  # does not carry over
     assert source_is_configured("jobs-api14") is False
     monkeypatch.setenv("RAPIDAPI_KEY", "k")
     assert source_is_configured("jobs-api14") is True
-    assert source_is_configured("jsearch") is False  # retired: not a registered source
-    assert source_is_configured("not-a-source") is False
-
-
-def test_no_rewrite_helper_exists() -> None:
-    """The reversed design (an automatic swap) must not come back unnoticed."""
-    assert not hasattr(registry, "replace_retired_sources")
+    assert source_is_configured("jsearch") is False

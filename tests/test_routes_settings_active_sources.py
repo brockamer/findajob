@@ -250,65 +250,49 @@ def test_dashboard_banner_suppressed_when_dismissed_cookie_set(client: TestClien
     assert "default adapter selection" not in resp.text.lower()
 
 
-# ───────────────────── Skipped-sources notice (#1460) ─────────────────────
+# ───────────────────── After-swap line (#1460) ─────────────────────
 
 
-def _notice(html: str) -> str:
+def _swap_lines(html: str) -> list[str]:
     from bs4 import BeautifulSoup
 
-    box = BeautifulSoup(html, "html.parser").find(attrs={"data-testid": "skipped-sources"})
-    return box.get_text(" ", strip=True) if box else ""
+    soup = BeautifulSoup(html, "html.parser")
+    return [p.get_text(" ", strip=True) for p in soup.find_all(attrs={"data-testid": "swap-notice"})]
 
 
-def test_get_names_a_retired_source_and_its_replacement(client: TestClient, active_sources_path: Path) -> None:
-    active_sources_path.write_text("jsearch\ngreenhouse\n")
-    html = client.get("/settings/active-sources/").text
-    assert _notice(html) == (
-        "Some sources in your list are not searched: Google Jobs search has shut down, so nothing is searched "
-        "there. To switch to Jobs API, tick it below and save. It uses your RapidAPI key, and each search counts "
-        "toward its monthly limit."
-    )
-    assert 'value="jsearch"' not in html  # still no checkbox
-    # Not pre-ticked: an unrelated save must not switch on a paid source (#1460).
-    assert _checked_adapters(html) == {"greenhouse"}
-    assert active_sources_path.read_text() == "jsearch\ngreenhouse\n"
+def _record(tmp_path: Path, changed_by: str, summary: str | None) -> None:
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "pipeline.db") as conn:
+        conn.execute(
+            "INSERT INTO config_changes (lever, changed_by, change_summary) VALUES ('active_sources', ?, ?)",
+            (changed_by, summary),
+        )
 
 
-def test_get_names_a_retired_source_without_replacement(
-    client: TestClient, active_sources_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delitem(registry.RETIRED_SUCCESSORS, "jsearch")
-    active_sources_path.write_text("jsearch\n")
-    notice = _notice(client.get("/settings/active-sources/").text)
-    assert "Google Jobs is no longer available, so nothing is searched there." in notice
-    assert "Tick another source below and save." in notice
-
-
-def test_get_names_an_unknown_source(client: TestClient, active_sources_path: Path) -> None:
-    active_sources_path.write_text("jobs-api14\njobs-apl4\n")
-    notice = _notice(client.get("/settings/active-sources/").text)
-    assert "“jobs-apl4” is not a source findajob knows" in notice
-    assert "Save this page to remove it." in notice
-
-
-def test_get_shows_no_notice_when_every_source_is_known(client: TestClient, active_sources_path: Path) -> None:
+def test_after_a_swap_the_page_says_so_in_one_line(client: TestClient, active_sources_path: Path, tmp_path) -> None:
     active_sources_path.write_text("jobs-api14\ngreenhouse\n")
-    assert _notice(client.get("/settings/active-sources/").text) == ""
-
-
-def test_notice_escapes_a_name_from_the_file(client: TestClient, active_sources_path: Path) -> None:
-    active_sources_path.write_text("<script>x</script>\n")
+    _record(tmp_path, registry.REPLACED_BY, "Replaced retired source jsearch with jobs-api14")
     html = client.get("/settings/active-sources/").text
-    assert "<script>x</script>" not in html
-    assert "&lt;script&gt;" in html
+    assert _swap_lines(html) == [
+        "Google Jobs search has shut down, so findajob now searches LinkedIn instead. Nothing for you to do."
+    ]
+    assert "jobs-api14" in _checked_adapters(html)
 
 
-def test_only_unsearched_names_asks_to_tick_not_to_save(client: TestClient, active_sources_path: Path) -> None:
-    """Saving with nothing ticked falls back to the default list (paid sources
-    included), so the notice must not tell the user to just save (#1460)."""
-    active_sources_path.write_text("jobs-apl4\n")
+def test_the_line_goes_after_a_later_change(client: TestClient, active_sources_path: Path, tmp_path) -> None:
+    active_sources_path.write_text("greenhouse\n")
+    _record(tmp_path, registry.REPLACED_BY, "Replaced retired source jsearch with jobs-api14")
+    _record(tmp_path, "manual", None)
+    assert _swap_lines(client.get("/settings/active-sources/").text) == []
+
+
+def test_user_is_not_asked_to_act_on_a_stale_or_unknown_name(client: TestClient, active_sources_path: Path) -> None:
+    """A retired name the swap could not replace, or a typo, goes to the operator's
+    health check; the page shows the user nothing about it (#1460)."""
+    active_sources_path.write_text("jsearch\njobs-apl4\ngreenhouse\n")
     html = client.get("/settings/active-sources/").text
-    notice = _notice(html)
-    assert "Tick the sources you want below and save." in notice
-    assert "Save this page to remove it." not in notice
-    assert _checked_adapters(html) == set()
+    assert _swap_lines(html) == []
+    assert "Google Jobs" not in html
+    assert "jobs-apl4" not in html
+    assert active_sources_path.read_text() == "jsearch\njobs-apl4\ngreenhouse\n"
