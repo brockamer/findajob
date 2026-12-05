@@ -10,8 +10,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
-from findajob.web import update_check
-from findajob.web.next_steps import WHATS_NEW
+# The module, not the name: next_steps imports the routes package (through spending), so a name
+# import here fails when next_steps is the first module a process imports.
+from findajob.web import next_steps, update_check
 
 router = APIRouter()
 
@@ -25,7 +26,7 @@ def about_page(request: Request) -> Response:
         name="about/about.html",
         context={
             "version": version,
-            "whats_new": WHATS_NEW,
+            "whats_new": next_steps.WHATS_NEW,
             "release_notes_url": update_check.release_notes_url(version),
         },
     )
