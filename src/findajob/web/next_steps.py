@@ -154,10 +154,14 @@ SKIP = rule_button_words.SKIP
 UPDATE_STARTED = "Update requested. findajob restarts in a minute or two."
 UPDATE_FAILED = "The update didn't start. Use How to update instead."
 EMAIL_MOVED = rejection_words.EMAIL_MOVED
+# An in-place action on a job that changed since the page loaded. The job page's own sentence ("Here's where
+# it is now") would be wrong here: the page redirects to itself, and the list it shows is already current.
+STALE = "That job changed since the page loaded, so findajob didn't do it. The list below is up to date."
 
 # The error codes this page owns. Every other code is read from ``job_actions.NOTICES`` (``pick_job``).
 NOTICES: dict[str, str] = {
     "email_moved": EMAIL_MOVED,
+    "stale": STALE,
     "update_failed": UPDATE_FAILED,
 }
 DONE_NOTICES: dict[str, str] = {"update_started": UPDATE_STARTED}

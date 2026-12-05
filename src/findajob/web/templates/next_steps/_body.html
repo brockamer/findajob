@@ -9,7 +9,7 @@
   (Action.sheet) the trigger of a dialog of reason chips or of a job to choose. Search now is a form too.
   Every word comes from Home and Step.
 #}
-{% from "ui/_components.html" import button, chip, step, sheet, sheet_trigger %}
+{% from "ui/_components.html" import button, chip, email_pick, step, sheet, sheet_trigger %}
 {% macro fields(a) -%}
   {%- for name, value in a.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
 {%- endmacro %}
@@ -29,16 +29,9 @@
       {%- elif a.sheet.pick and a.sheet.pick.options %}
       <form method="post" action="{{ a.href }}">
         {{ fields(a) }}
-        <label class="email-pick">
-          <span class="small">{{ a.sheet.pick.label }}</span>
-          <select name="{{ a.sheet.pick.field }}" required>
-            <option value="" disabled selected>{{ a.sheet.pick.placeholder }}</option>
-            {%- for value, label in a.sheet.pick.options %}
-            <option value="{{ value }}">{{ label }}</option>
-            {%- endfor %}
-          </select>
-        </label>
-        <div class="sheet-actions"><button class="btn primary" type="submit">{{ a.sheet.pick.submit }}</button></div>
+        {%- call email_pick(a.sheet.pick.label, a.sheet.pick.field, a.sheet.pick.placeholder, a.sheet.pick.submit) %}
+        {%- for value, label in a.sheet.pick.options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        {%- endcall %}
       </form>
       {%- elif a.sheet.pick %}
       <p>{{ a.sheet.pick.empty }}</p>

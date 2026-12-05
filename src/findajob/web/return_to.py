@@ -81,6 +81,14 @@ def rules_url(*, done: str | None = None, error: str | None = None) -> str:
     return f"{RULES_PATH}{query}{RULES_FRAGMENT}"
 
 
+def rules_page_url(*, error: str | None = None) -> str:
+    """The rules page at the top (no section fragment): the fixed path plus ``action_error`` when set.
+
+    The value goes through ``urlencode``, so it cannot change the path or reach another host.
+    """
+    return f"{RULES_PATH}?{urlencode([('action_error', error)])}" if error else RULES_PATH
+
+
 def wants_next(next_name: str | None) -> bool:
     """True only for the exact name ``"next"`` (an action taken on the Next steps page, #1406)."""
     return next_name == NEXT

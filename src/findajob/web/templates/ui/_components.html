@@ -106,6 +106,20 @@
   </dialog>
 {%- endmacro %}
 
+{# The "which job was it?" part of a rejection-email sheet, shared by Next steps and the emails page: a
+   labelled select, its blank first option, then the options (the call block's, as <option> elements)
+   and the submit button. The page wraps it in its own <form>. #}
+{% macro email_pick(label, field, placeholder, submit) -%}
+  <label class="email-pick">
+    <span class="small">{{ label }}</span>
+    <select name="{{ field }}" required>
+      <option value="" disabled selected>{{ placeholder }}</option>
+      {{ caller() }}
+    </select>
+  </label>
+  <div class="sheet-actions"><button class="btn primary" type="submit">{{ submit }}</button></div>
+{%- endmacro %}
+
 {# The button that opens the sheet with this id. #}
 {% macro sheet_trigger(id, label, kind="") -%}
   <button class="{{ ['btn', kind] | select | join(' ') }}" type="button" x-data data-sheet="{{ id }}" @click="document.getElementById($el.dataset.sheet).showModal()">{{ label }}</button>
