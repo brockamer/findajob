@@ -9,7 +9,7 @@ next offset and swaps itself for the rows. The offset lives on that route only, 
 ``GET`` writes nothing. The one unsafe route is ``POST /jobs/view-prefs``, which saves or resets the
 row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches a job. A cold load of
 a chip whose URL names neither ``show`` nor ``rows`` answers 303 to the same state plus the saved
-choices, so the address bar holds the whole view. The page is not linked from any page yet (#1406).
+choices, so the address bar holds the whole view. The top bar links to the page (All jobs).
 """
 
 from __future__ import annotations

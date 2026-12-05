@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.onboarding_guard import require_onboarding_complete
 from findajob.web.routes import (
+    about,
     all_jobs,
     board,
     board_actions,
@@ -124,12 +125,14 @@ router.include_router(jobs.router, dependencies=_guard)
 # The decide deck (#1402): one GET page, behind the onboarding guard like the job page.
 router.include_router(decide.router, dependencies=_guard)
 # The All jobs list (#1403): GET pages plus one plain-form POST (row choices), behind the onboarding
-# guard. Linked from no page until #1406.
+# guard. Linked from the top bar.
 router.include_router(all_jobs.router, dependencies=_guard)
 # The Next steps home (#1404): two GET routes (the page and its poll fragment), behind the onboarding
-# guard. Linked from no page until #1406, except decide's "Done for now".
+# guard. Linked from the top bar.
 router.include_router(next_steps.router, dependencies=_guard)
-# The Learned page (#1405): one GET route, behind the onboarding guard. Linked from no page until #1406.
+# The Learned page (#1405): one GET route, behind the onboarding guard. Linked from the top bar.
 router.include_router(learned.router, dependencies=_guard)
-# The Spending page (#1405): one GET route, behind the onboarding guard. Linked from no page until #1406.
+# The Spending page (#1405): one GET route, behind the onboarding guard. Linked from the Setup menu.
 router.include_router(spending.router, dependencies=_guard)
+# The About page (#1406): one GET route, behind the onboarding guard. Holds the version line.
+router.include_router(about.router, dependencies=_guard)

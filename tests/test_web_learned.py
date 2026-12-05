@@ -136,6 +136,11 @@ def _hrefs(html: str) -> list[str]:
     return parser.hrefs
 
 
+def _main_hrefs(html: str) -> list[str]:
+    """The links inside <main>: the page's own, not the top bar's."""
+    return _hrefs(html.split("<main", 1)[1].split("</main>", 1)[0])
+
+
 def _get(client: TestClient, url: str = "/learned/") -> str:
     response = client.get(url)
     assert response.status_code == 200, url
@@ -161,7 +166,7 @@ def test_page_has_the_heading_and_the_five_cards(client: TestClient) -> None:
         assert title in text
     assert 'href="/board/score-check/"' in html
     assert "Details" in text
-    assert [h for h in _hrefs(html) if h.startswith("/spending")] == []  # not linked to Spending
+    assert [h for h in _main_hrefs(html) if h.startswith("/spending")] == []  # the page itself links to no Spending
     assert "Undo" not in text and "See all" not in text and "Answer" not in text  # nothing to act on yet
     assert_plain(html)
 
@@ -420,7 +425,7 @@ def test_no_money_on_the_page(base: Path, client: TestClient) -> None:
     _applied(base)
     _suggestion(base, 1, "pending")
     html = _get(client)
-    assert [h for h in _hrefs(html) if h.startswith("/spending")] == []
+    assert [h for h in _main_hrefs(html) if h.startswith("/spending")] == []
     text = visible_text(html)
     assert "$" not in text and "¢" not in text
     assert "1.25" not in text
@@ -467,22 +472,16 @@ def test_the_page_writes_nothing(base: Path, client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     "url",
-    [
-        "/",
-        "/board/dashboard",
-        "/next/",
-        "/jobs/",
-        "/board/score-check/",
-        "/board/filter-proposals/",
-        "/board/rejections-review/",
-    ],
+    ["/", "/next/", "/jobs/", "/docs/", "/ingest/", "/board/score-check/", "/board/filter-proposals/", "/learned/"],
 )
-def test_no_page_links_to_learned_yet(base: Path, client: TestClient, url: str) -> None:
+def test_the_top_bar_links_to_learned_in_both_layouts(base: Path, client: TestClient, url: str) -> None:
+    """Learned is the third item of the top bar on a classic page and on a redesigned one (#1406)."""
     _applied(base)
     response = client.get(url)
     assert response.status_code == 200, url
-    assert not [h for h in _hrefs(response.text) if h.startswith("/learned")], url
-    assert 'hx-get="/learned' not in response.text and 'action="/learned' not in response.text
+    bar = re.search(r'<header class="ui-top">.*?</header>|<nav\b.*?</nav>', response.text, flags=re.S)
+    assert bar, url
+    assert '<a href="/learned/"' in bar.group(0), url
 
 
 # ── cost of a request ─────────────────────────────────────────────────────────

@@ -722,13 +722,15 @@ def test_the_old_pages_still_answer(base: Path, client: TestClient) -> None:
         assert client.get(path, follow_redirects=True).status_code == 200, path
 
 
-def test_no_existing_page_links_to_the_list_yet(base: Path, client: TestClient) -> None:
+def test_the_top_bar_links_to_the_list_on_both_layouts(base: Path, client: TestClient) -> None:
     seed_job(base, fingerprint="s9")
-    for path in ("/", "/board/dashboard", "/board/archive", "/tools/", "/jobs/s9/", "/ui/"):
+    for path in ("/", "/board/dashboard", "/board/archive", "/tools/", "/docs/", "/ingest/", "/jobs/s9/", "/ui/"):
         html = client.get(path, follow_redirects=True).text
-        assert 'href="/jobs/"' not in html and 'href="/jobs/?' not in html, path
+        bar = re.search(r'<header class="ui-top">.*?</header>|<nav\b.*?</nav>', html, flags=re.S)
+        assert bar, path
+        assert '<a href="/jobs/"' in bar.group(0), path
     ui_base = Path(__file__).resolve().parent.parent / "src/findajob/web/templates/ui/base.html"
-    assert '("/board/dashboard", "All jobs", "/board/")' in ui_base.read_text()
+    assert "All jobs" not in ui_base.read_text()  # the label lives in findajob/web/nav.py
 
 
 def test_without_onboarding_the_list_goes_to_onboarding(tmp_path: Path) -> None:

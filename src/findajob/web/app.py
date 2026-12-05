@@ -37,6 +37,7 @@ from findajob.web.middleware import (
     RestoreGateMiddleware,
     SecurityHeadersMiddleware,
 )
+from findajob.web.nav import NAV_ITEMS, SETUP_ITEMS, active_href
 from findajob.web.onboarding_guard import onboarding_complete
 from findajob.web.restore import MAX_UPLOAD_BYTES
 from findajob.web.routes import materials as _materials_routes
@@ -61,6 +62,10 @@ def create_app(
     templates.env.globals["filter_qs_with"] = filter_qs_with
     templates.env.globals["briefing_age_days"] = briefing_age_days
     templates.env.globals["is_http_url"] = is_http_url
+    # The top bar, one list for both layouts (#1406).
+    templates.env.globals["nav_items"] = NAV_ITEMS
+    templates.env.globals["setup_items"] = SETUP_ITEMS
+    templates.env.globals["active_nav_href"] = active_href
     # Footer version line on every page (#1061). Read once: it is fixed for the process.
     # It reads the image's CHANGELOG.md at findajob.paths.IMAGE_ROOT; the image_root
     # argument is a test hook for docs and script paths and does not apply here.

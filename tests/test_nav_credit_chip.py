@@ -1,12 +1,12 @@
-"""Integration tests for the OpenRouter credit chip in the nav (#665).
+"""Integration tests that the OpenRouter credit chip (#665) is gone from the top bar (#1406).
 
-These exercise the full template render path via TestClient, so the test
-fails if the Jinja global is unwired, the template forgets to call the
-helper, or the failure-open contract leaks an exception into the response.
+These exercise the full template render path via TestClient: a layout that includes the chip
+again fails them, and so does a page that raises when the helper has no key.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 from unittest.mock import patch
@@ -45,60 +45,29 @@ def _clear_credit_cache():
     openrouter_credits.reset_cache_for_tests()
 
 
-def test_credit_chip_rendered_when_helper_returns_credit_info(app_client: TestClient) -> None:
-    """Healthy CreditInfo → chip HTML appears with formatted amount and slate (normal) classes."""
-    with patch.object(
-        openrouter_credits,
-        "credit_remaining",
-        return_value=CreditInfo(remaining_usd=42.50, state="normal"),
-    ):
-        r = app_client.get("/docs/")
+@pytest.mark.parametrize(
+    "info",
+    [
+        CreditInfo(remaining_usd=42.50, state="normal"),
+        CreditInfo(remaining_usd=3.42, state="amber"),
+        CreditInfo(remaining_usd=0.42, state="red"),
+        None,
+    ],
+)
+def test_credit_chip_is_no_longer_in_the_top_bar(app_client: TestClient, info: CreditInfo | None) -> None:
+    """The top bar shows no credit or spend chip, whatever the helper says (#1406).
 
-    assert r.status_code == 200
-    assert 'id="nav-credit-remaining"' in r.text
-    assert "$42.50 left" in r.text
-    assert "bg-slate-700/40" in r.text
-
-
-def test_credit_chip_uses_amber_classes_when_state_amber(app_client: TestClient) -> None:
-    """state='amber' → amber Tailwind classes in the chip span."""
-    with patch.object(
-        openrouter_credits,
-        "credit_remaining",
-        return_value=CreditInfo(remaining_usd=3.42, state="amber"),
-    ):
-        r = app_client.get("/docs/")
-
-    assert r.status_code == 200
-    assert 'id="nav-credit-remaining"' in r.text
-    assert "$3.42 left" in r.text
-    assert "bg-amber-600/40" in r.text
-
-
-def test_credit_chip_uses_red_classes_when_state_red(app_client: TestClient) -> None:
-    """state='red' → rose Tailwind classes in the chip span."""
-    with patch.object(
-        openrouter_credits,
-        "credit_remaining",
-        return_value=CreditInfo(remaining_usd=0.42, state="red"),
-    ):
-        r = app_client.get("/docs/")
-
-    assert r.status_code == 200
-    assert 'id="nav-credit-remaining"' in r.text
-    assert "$0.42 left" in r.text
-    assert "bg-rose-700/40" in r.text
-
-
-def test_credit_chip_hidden_when_helper_returns_none(app_client: TestClient) -> None:
-    """Failure-open: helper returns None → no chip in HTML, page still 200."""
-    with patch.object(openrouter_credits, "credit_remaining", return_value=None):
+    The credit left is on /spending/ and on a Next steps card. ``_nav_credits.html`` stays in the tree
+    until #1407 removes it, but no layout includes it, so the helper is not even called from a page.
+    """
+    with patch.object(openrouter_credits, "credit_remaining", return_value=info) as helper:
         r = app_client.get("/docs/")
 
     assert r.status_code == 200
     assert 'id="nav-credit-remaining"' not in r.text
-    # Spend chip should still render (independent helper)
-    assert 'id="nav-credits"' in r.text
+    assert 'id="nav-credits"' not in r.text
+    assert not re.search(r"\$\d", r.text.split("</nav>", 1)[0])  # no amount of credit or spend in the bar
+    helper.assert_not_called()
 
 
 def test_credit_chip_does_not_block_page_when_helper_raises(app_client: TestClient) -> None:

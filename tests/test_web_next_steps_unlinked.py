@@ -1,7 +1,7 @@
-"""Next steps is linked from one page only: decide's "← Done for now" (#1404).
+"""Next steps is the first item of the top bar, on both layouts (#1406); decide's "← Done for now" links to it too.
 
-Every job here is fictional. ``/next/`` stays out of the nav, the landing page and every old page
-until #1406. The one link to it goes from the decide deck, one new page to another.
+Every job here is fictional. Before the switch-over (#1404) nothing but the decide deck linked to
+``/next/``; now the one top bar does, and the brand.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from findajob import config_loader
-from findajob.web import update_check
+from findajob.web import nav, update_check
 from findajob.web.routes import next_steps as next_route
 from tests.job_page_seed import client_for, make_base, seed_job
 
@@ -62,12 +62,29 @@ def client(base: Path) -> TestClient:
 _POINTS_AT_NEXT = re.compile(r"""(href|hx-get|action)=["']/next(/|["'?])""")
 
 
-@pytest.mark.parametrize("path", ["/", "/board/dashboard", "/board/review", "/jobs/", "/jobs/s9/", "/ui/", "/tools/"])
-def test_no_old_page_links_to_next_steps(client: TestClient, path: str) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/next/",
+        "/board/dashboard",
+        "/board/review",
+        "/jobs/",
+        "/jobs/s9/",
+        "/ui/",
+        "/tools/",
+        "/docs/",
+        "/ingest/",
+    ],
+)
+def test_the_top_bar_links_to_next_steps_on_both_layouts(client: TestClient, path: str) -> None:
+    """Next steps is the first item of the one top bar, and the brand links to it too (#1406)."""
     r = client.get(path, follow_redirects=True)
     assert r.status_code == 200, path
     assert "</html>" in r.text, path  # a whole page, not an empty body
-    assert not _POINTS_AT_NEXT.search(r.text), path
+    bar = re.search(r'<header class="ui-top">.*?</header>|<nav\b.*?</nav>', r.text, flags=re.S)
+    assert bar, path
+    assert len(re.findall(r'href="/next/"', bar.group(0))) == 2, path  # the brand and the item
 
 
 def test_only_the_decide_deck_links_to_next_steps(client: TestClient) -> None:
@@ -79,8 +96,9 @@ def test_only_the_decide_deck_links_to_next_steps(client: TestClient) -> None:
     assert 'href="/"' not in r.text.split("<main", 1)[1].split("</main>", 1)[0]
 
 
-def test_the_nav_entry_still_points_at_the_old_home() -> None:
+def test_the_nav_entry_points_at_next_steps_and_the_bare_root() -> None:
+    item = nav.NAV_ITEMS[0]
+    assert (item.href, item.label) == ("/next/", "Next steps")
+    assert {"/", "/next/", "/decide/"} <= set(item.prefixes)
     shell = Path(__file__).resolve().parents[1] / "src" / "findajob" / "web" / "templates" / "ui" / "base.html"
-    source = shell.read_text(encoding="utf-8")
-    assert '("/", "Next steps", "/"),' in source
-    assert "/next/" not in source
+    assert "Next steps" not in shell.read_text(encoding="utf-8")  # the lists live in nav.py, not in the template
