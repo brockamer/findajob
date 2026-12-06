@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.44.0] — 2026-12-06
+
+This release makes cover letters sound less like an AI wrote them, and stops a retired job source from quietly turning a search off.
+
+No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade.
+
 ### Fixed
 
 - **Cover letters sound less like an AI wrote them** (#1478). The cover-letter prompt no longer gives the model sentences to copy (the set opening, the set closing line, the quote "pivot"), and it now bans the sentence shapes that mark AI writing, such as "It's not X. It's Y.", ", not Y" endings, runs of short fragments and summing-up one-liners, whatever punctuation they use. Your writing samples still set your words and tone, but the ban outranks them, and the letter never reuses their phrases. After the letter is written, a check looks for the most common of those shapes (it does not catch every one, such as a contrast with no "not" in it, or a summing-up line); if it finds any, the letter is written once more with those sentences named. If some remain, the job page lists them under the cover letter: "Some sentences in this cover letter may still sound machine-written." A rewrite costs one more cover-letter call. No migration and no operator step.
@@ -1995,7 +2001,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/brockamer/findajob/releases/tag/v0.44.0
 [0.43.0]: https://github.com/brockamer/findajob/releases/tag/v0.43.0
 [0.42.0]: https://github.com/brockamer/findajob/releases/tag/v0.42.0
 [0.41.0]: https://github.com/brockamer/findajob/releases/tag/v0.41.0
