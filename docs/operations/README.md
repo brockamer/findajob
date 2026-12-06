@@ -4,7 +4,9 @@
 
 Day-to-day operation of the pipeline. The `ghcr.io/brockamer/findajob` image runs supercronic + uvicorn co-process inside one container. Setup: [`install-docker.md`](install-docker.md). Running an instance for someone else: [`data-handling.md`](data-handling.md).
 
-**Command form:** `docker compose exec scheduler python3 scripts/<script>.py`
+**Command form:** `docker compose exec -u 1000 scheduler python3 scripts/<script>.py`
+
+`docker compose exec` runs as root unless you pass `-u`. A command run as root can leave root-owned files (the database's `-wal` and `-shm` files, logs, prep folders) that the app cannot write until the container restarts, so pass the UID the container runs as: use your `PUID` for `1000`.
 
 ---
 
@@ -26,7 +28,7 @@ The pipeline is mostly autonomous. Your job is:
 
 ### Run triage
 ```bash
-docker compose exec scheduler python3 scripts/triage.py
+docker compose exec -u 1000 scheduler python3 scripts/triage.py
 ```
 
 ### Prep a specific job
@@ -38,20 +40,20 @@ Preferred: use the `/ingest/` web form at `http://<your-host>:${FINDAJOB_MATERIA
 
 CLI fallback (job file format: `company:`, `title:`, `url:`, `---`, then JD text):
 ```bash
-docker compose exec scheduler python3 scripts/manual_prep.py /path/to/job.txt
+docker compose exec -u 1000 scheduler python3 scripts/manual_prep.py /path/to/job.txt
 ```
 
 ### Fire notifications manually
 ```bash
-docker compose exec scheduler python3 scripts/notify.py daily-stats
-docker compose exec scheduler python3 scripts/notify.py health-check
-docker compose exec scheduler python3 scripts/notify.py apply-reminder
-docker compose exec scheduler python3 scripts/notify.py feedback-review
+docker compose exec -u 1000 scheduler python3 scripts/notify.py daily-stats
+docker compose exec -u 1000 scheduler python3 scripts/notify.py health-check
+docker compose exec -u 1000 scheduler python3 scripts/notify.py apply-reminder
+docker compose exec -u 1000 scheduler python3 scripts/notify.py feedback-review
 ```
 
 ### Re-score all jobs with new scorer
 ```bash
-docker compose exec scheduler python3 scripts/rescore_all.py
+docker compose exec -u 1000 scheduler python3 scripts/rescore_all.py
 ```
 Use after changing the `job_scorer` role or switching models.
 
@@ -65,34 +67,34 @@ bind-mounted from `./state/logs/` on the host. SQLite at `/app/data/pipeline.db`
 
 ### Check recent pipeline events
 ```bash
-docker compose exec scheduler tail -f logs/pipeline.jsonl | python3 -c "import sys,json; [print(json.loads(l)) for l in sys.stdin]"
+docker compose exec -u 1000 scheduler tail -f logs/pipeline.jsonl | python3 -c "import sys,json; [print(json.loads(l)) for l in sys.stdin]"
 ```
 
 ### Check last triage completion
 ```bash
-docker compose exec scheduler bash -c 'grep "pipeline_complete" logs/pipeline.jsonl | tail -3 | python3 -c "import sys,json; [print(json.loads(l)[\"ts\"], json.loads(l).get(\"new\",0), \"new jobs\") for l in sys.stdin]"'
+docker compose exec -u 1000 scheduler bash -c 'grep "pipeline_complete" logs/pipeline.jsonl | tail -3 | python3 -c "import sys,json; [print(json.loads(l)[\"ts\"], json.loads(l).get(\"new\",0), \"new jobs\") for l in sys.stdin]"'
 ```
 
 ### Check for errors in last 24h
 ```bash
-docker compose exec scheduler python3 scripts/notify.py health-check
+docker compose exec -u 1000 scheduler python3 scripts/notify.py health-check
 ```
 The command prints nothing. When the check finds issues it sends one notification (to your ntfy topic and to `/notifications/`); a healthy stack sends nothing.
 
 Or directly against the JSONL log:
 ```bash
-docker compose exec scheduler bash -c 'grep -i "\"event\":\".*error\|exception\|failed\"" logs/pipeline.jsonl | tail -10'
+docker compose exec -u 1000 scheduler bash -c 'grep -i "\"event\":\".*error\|exception\|failed\"" logs/pipeline.jsonl | tail -10'
 ```
 
 ### DB stats
 ```bash
-docker compose exec scheduler sqlite3 data/pipeline.db \
+docker compose exec -u 1000 scheduler sqlite3 data/pipeline.db \
   "SELECT stage, count(*) AS n FROM jobs GROUP BY stage ORDER BY n DESC;"
 ```
 
 ### Check scoring breakdown
 ```bash
-docker compose exec scheduler sqlite3 data/pipeline.db \
+docker compose exec -u 1000 scheduler sqlite3 data/pipeline.db \
   "SELECT score_status, count(*) FROM jobs GROUP BY score_status;"
 ```
 
@@ -128,7 +130,7 @@ docker compose exec scheduler sqlite3 data/pipeline.db \
 ### Export feedback log for analysis
 Free-text columns can shred under naive separator dumps; use `python3 -c` with `csv.QUOTE_ALL` rather than `sqlite3 -separator`.
 ```bash
-docker compose exec scheduler python3 -c '
+docker compose exec -u 1000 scheduler python3 -c '
 import csv, sqlite3, sys
 conn = sqlite3.connect("data/pipeline.db")
 rows = conn.execute("SELECT title, company, relevance_score, reject_reason, created_at FROM feedback_log ORDER BY created_at DESC").fetchall()
@@ -140,7 +142,7 @@ w.writerows(rows)
 
 ### Rename company folders to new format
 ```bash
-docker compose exec scheduler python3 scripts/rename_folders.py
+docker compose exec -u 1000 scheduler python3 scripts/rename_folders.py
 ```
 Safe to re-run — skips already-renamed folders.
 
@@ -176,10 +178,10 @@ docker compose ps
 docker compose logs -f scheduler
 
 # Drop into a shell inside the container
-docker compose exec scheduler bash
+docker compose exec -u 1000 scheduler bash
 
 # Force a one-shot run of a scheduled job (does not touch supercronic)
-docker compose exec scheduler python3 scripts/triage.py
+docker compose exec -u 1000 scheduler python3 scripts/triage.py
 
 # Recreate after editing data/.env or compose.yaml
 # (config/ files are hot-reloaded — no restart needed)
@@ -189,7 +191,7 @@ docker compose up -d --force-recreate
 docker compose pull && docker compose up -d
 
 # Verify auth gate after every deploy (exit non-zero = take the stack down)
-docker compose exec scheduler python -m findajob.web.verify_auth
+docker compose exec -u 1000 scheduler python -m findajob.web.verify_auth
 
 # Stop the stack
 docker compose down
@@ -244,7 +246,7 @@ When at least one new job from the last 7 days looks like jobs you passed on, th
 
 To review manually:
 ```bash
-docker compose exec scheduler python3 -c '
+docker compose exec -u 1000 scheduler python3 -c '
 import csv, sqlite3, sys
 conn = sqlite3.connect("data/pipeline.db")
 rows = conn.execute(
@@ -259,7 +261,7 @@ w.writerow(["reject_reason", "n"]); w.writerows(rows)
 **Manual only.**
 
 ```bash
-docker compose exec scheduler python3 scripts/notify.py send-raw "My Title" "My message body"
+docker compose exec -u 1000 scheduler python3 scripts/notify.py send-raw "My Title" "My message body"
 ```
 
 Useful for testing ntfy connectivity or sending one-off alerts from other scripts.

@@ -160,6 +160,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_switch_over.py     # the old pages' redirects (#1406): every `TARGETS` entry's 302 and location, anonymous 401 before any redirect, a fresh stack to `/onboarding/`, POSTs and fragments untouched, nothing reflected from the query, `FINDAJOB_CLASSIC_PAGES` read per request, the boosted-reload answer (`HX-Redirect`, encoded path, no switch dependence)
 <repo>/tests/test_web_import_order.py     # each page module (`next_steps`, `spending`, `learned`, `decide`, `all_jobs`, `routes.about`) imports on its own in a fresh process (#1406)
 <repo>/tests/plain_copy.py                   # `assert_plain(html)` / `visible_text(html)` — rejects jargon, model ids, signed numbers and marks out of ten in a page's visible text; reused by the redesign page tests (#1399)
+<repo>/tests/test_markdown_links.py         # every relative link and image in tracked Markdown resolves to a file (#1156); fenced code and code spans are skipped, anchors are not checked
 <repo>/tests/job_page_seed.py                # seeding helpers for the job page tests (#1400): app on a temp base, fictional jobs, stage history, prep folders, cost rows
 <repo>/tests/test_job_story.py, test_job_documents.py # the job page's pure modules (#1400): history replay, labels, steps, document grouping
 <repo>/tests/test_web_job_page.py, test_web_job_page_copy.py # the job page route (#1400): sections, no-folder jobs, documents, the interview pack and Listen; plain copy and no money across every job state

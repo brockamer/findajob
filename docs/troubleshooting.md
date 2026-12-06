@@ -37,7 +37,7 @@ jq -c 'select(.event == "pipeline_complete")' state/logs/pipeline.jsonl | tail -
 Runs inside the container:
 
 ```bash
-docker compose exec scheduler python3 /app/scripts/notify.py health-check
+docker compose exec -u 1000 scheduler python3 /app/scripts/notify.py health-check   # your PUID for 1000
 ```
 
 The command prints nothing. A healthy stack sends nothing either. When the check finds issues it sends one notification (to your ntfy topic and to `/notifications/`) with one line per issue. See §"Health check alert reference" below for what each alert means.
@@ -202,15 +202,17 @@ The alert strings above are the ones `src/findajob/notifications/health_check.py
 
 Every stage transition writes to `audit_log`. The table is useful for reconstructing what happened to a specific job.
 
+The commands in this section pass `-u 1000`: use your `PUID` for `1000`. Run as root (a plain `docker compose exec`), even a read that is the first to open the database can leave root-owned `-wal` and `-shm` files beside `pipeline.db` that the app cannot write until the container restarts.
+
 ```bash
-docker compose exec scheduler sqlite3 /app/data/pipeline.db \
+docker compose exec -u 1000 scheduler sqlite3 /app/data/pipeline.db \
   "SELECT changed_at, job_id, field_changed, old_value, new_value, changed_by FROM audit_log ORDER BY changed_at DESC LIMIT 20"
 ```
 
 For one job by fingerprint:
 
 ```bash
-docker compose exec scheduler sqlite3 /app/data/pipeline.db \
+docker compose exec -u 1000 scheduler sqlite3 /app/data/pipeline.db \
   "SELECT a.changed_at, a.field_changed, a.old_value, a.new_value, a.changed_by
      FROM audit_log a JOIN jobs j ON a.job_id = j.id
     WHERE j.fingerprint = '<fp>'
@@ -220,7 +222,7 @@ docker compose exec scheduler sqlite3 /app/data/pipeline.db \
 ### Manually re-triaging
 
 ```bash
-docker compose exec scheduler python3 /app/scripts/triage.py
+docker compose exec -u 1000 scheduler python3 /app/scripts/triage.py
 ```
 
 Fetches from every source, dedupes, scores, writes. Takes 5–15 minutes depending on how many new listings surfaced.
@@ -230,7 +232,7 @@ Fetches from every source, dedupes, scores, writes. Takes 5–15 minutes dependi
 After editing `profile.md`, rescore existing rows:
 
 ```bash
-docker compose exec scheduler python3 /app/scripts/rescore_all.py
+docker compose exec -u 1000 scheduler python3 /app/scripts/rescore_all.py
 ```
 
 Only rescores jobs still in `scored`, `manual_review` or `enriched` that have JD text — won't touch jobs you've already actioned on.
@@ -240,7 +242,7 @@ Only rescores jobs still in `scored`, `manual_review` or `enriched` that have JD
 Use the helper instead of bash-sourcing the file:
 
 ```bash
-docker compose exec scheduler /app/scripts/read_env_value.py --key NTFY_TOPIC
+docker compose exec -u 1000 scheduler /app/scripts/read_env_value.py --key NTFY_TOPIC
 ```
 
 `bash -c 'set -a; . data/.env; set +a; printf %s "$KEY"'` looks tempting but silently fails on values containing shell metacharacters — a path like `/srv/example/state` is treated as a command and exits `Permission denied` while the surrounding script still appears to "succeed". The helper parses values literally and exits non-zero on missing key or missing file.

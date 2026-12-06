@@ -14,6 +14,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - The three prompts on the Tools page (refresh your profile, tune your exclusions, extract your cover-letter voice) now say what to do when you run findajob for someone else: the AI reads "I" and "my" as that person and asks you what it would ask them. (#1111)
 - The getting-started guides now give the correct Gmail onboarding steps (Save, then Continue once the pill shows Authorized), the login-password and setup-token step, how to add a skipped key later, and `docker compose exec -u 1000` (your PUID) for the test commands, and the voice-samples guide says what happens when the privacy pass fails. (#1111)
+- The troubleshooting, operations, internet-exposure and scripts guides now pass `-u 1000` (your PUID) to every `docker compose exec` example. A command run as root could leave files the app could not write until the next restart. (#1156)
+- The agent guide and the models reference no longer say the scorer reads the discovered-companies list; the Learned page shows it. The career-board example file no longer mentions the retired Google Form or a deleted doc, and the local-context example drops its Google Form section. (#1156)
 
 ### Fixed
 
