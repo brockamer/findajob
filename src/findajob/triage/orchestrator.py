@@ -297,10 +297,9 @@ def main(gmail_since_days: int | None = None):
         )
         time.sleep(FETCH_RETRY_DELAY)
 
-    if not raw_jobs:
-        log_event("pipeline_complete", new=0, dupes=0, scored=0)
-        conn.close()
-        return
+    # Zero fetched jobs does not end the run: Phase 2 scores every enriched row,
+    # including ones a paused, crashed or timed-out earlier run left behind, and
+    # the null-score retry runs after it, under the same gates (#1459).
 
     try:
         detect_and_record(conn, changed_by="manual", change_summary="pre-triage drift scan")

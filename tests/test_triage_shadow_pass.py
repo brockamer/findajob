@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -146,10 +147,14 @@ def test_history_read_error_never_crashes_triage(harness, monkeypatch) -> None:
     assert row() == (0, None, 8)
 
 
-def test_no_new_jobs_early_return_skips_the_pass(harness, monkeypatch) -> None:
+def test_no_new_jobs_still_runs_the_pass(harness, monkeypatch) -> None:
+    # A zero-fetch run goes on to scoring and the shadow pass like any other run (#1459).
     orchestrator, events, row = harness
     monkeypatch.setattr(orchestrator, "iter_configured_adapters", lambda: iter([_EmptyAdapter()]))
+    monkeypatch.setattr(orchestrator.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="200"))
     monkeypatch.setattr(orchestrator.time, "sleep", lambda s: None)
     orchestrator.main()
-    assert "shadow_pass_complete" not in events()
-    assert row() == (0, None, 8)
+    delta, _, relevance = row()
+    assert (delta, relevance) == (-2, 8)
+    seen = events()
+    assert seen.index("shadow_pass_complete") < seen.index("pipeline_complete")
