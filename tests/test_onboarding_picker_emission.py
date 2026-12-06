@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from findajob.onboarding.injector import inject
+from findajob.fetchers.adapters.registry import _read_active_sources
+from findajob.onboarding.injector import decide_post_interview_redirect, inject
 from findajob.onboarding.parser import parse_emission
 
 
@@ -83,18 +84,83 @@ def test_picker_emission_jobs_api14(tmp_path: Path) -> None:
     assert (tmp_path / "config" / "active_sources.txt").read_text().strip() == "jobs-api14"
 
 
-def test_no_picker_emission_no_active_sources_file(tmp_path: Path) -> None:
-    """If the candidate didn't pick 'a' in 3g, no rapidapi_feed.txt is emitted, no active_sources.txt is written."""
-    (tmp_path / "config").mkdir()
-    (tmp_path / "data").mkdir()
-    (tmp_path / "candidate_context").mkdir()
+def _emission_with_no_source() -> str:
+    """The emission of a candidate who replied "none" at 3g: no source-config files."""
+    return _emission_with_picker("jobs-api14").rsplit("<<<FILE: rapidapi_feed.txt>>>", 1)[0]
 
-    # emission without rapidapi_feed.txt (drop the trailing block)
-    no_picker = _emission_with_picker("jobs-api14").rsplit("<<<FILE: rapidapi_feed.txt>>>", 1)[0]
-    parsed = parse_emission(no_picker)
-    inject(tmp_path, parsed.found, skip_smoke_check=True)
 
-    assert not (tmp_path / "config" / "active_sources.txt").exists()
+def _make_dirs(base: Path) -> None:
+    for sub in ("config", "data", "candidate_context"):
+        (base / sub).mkdir()
+
+
+def test_first_run_picking_no_source_searches_nothing(tmp_path: Path) -> None:
+    """A first run that picks none searches nothing, before and after /finish
+    writes the sentinel (#1488). The header-only file means the paid defaults
+    never apply, even in the window before the sentinel lands."""
+    _make_dirs(tmp_path)
+    active = tmp_path / "config" / "active_sources.txt"
+    sentinel = tmp_path / "data" / ".onboarding-complete"
+
+    inject(tmp_path, parse_emission(_emission_with_no_source()).found, skip_smoke_check=True)
+
+    assert active.is_file()
+    assert _read_active_sources(path=active, onboarding_complete_path=sentinel) == []
+    sentinel.write_text("")
+    assert _read_active_sources(path=active, onboarding_complete_path=sentinel) == []
+
+
+def test_rerun_picking_no_source_replaces_the_earlier_sources(tmp_path: Path) -> None:
+    """A re-run that picks none over a file that names sources leaves the stack
+    searching nothing (#1488). inject() removes the sentinel until /finish, so
+    both sentinel states are checked."""
+    _make_dirs(tmp_path)
+    active = tmp_path / "config" / "active_sources.txt"
+    sentinel = tmp_path / "data" / ".onboarding-complete"
+    active.write_text("jobs-api14\ngreenhouse\n")
+    sentinel.write_text("")
+
+    result = inject(tmp_path, parse_emission(_emission_with_no_source()).found, skip_smoke_check=True)
+
+    assert not sentinel.exists()  # removed until /finish
+    assert _read_active_sources(path=active, onboarding_complete_path=sentinel) == []
+    sentinel.write_text("")
+    assert _read_active_sources(path=active, onboarding_complete_path=sentinel) == []
+    # Nothing searched means nothing to collect a key for.
+    assert result.decision.gate_to_feed_config is False
+    assert decide_post_interview_redirect(tmp_path).gate_to_feed_config is False
+    # The earlier choice is kept in the backup.
+    assert (result.backup_dir / "config" / "active_sources.txt").read_text() == "jobs-api14\ngreenhouse\n"
+
+
+def test_rerun_picking_sources_overwrites_the_earlier_sources(tmp_path: Path) -> None:
+    """A re-run that picks sources replaces the earlier list; no old name survives."""
+    _make_dirs(tmp_path)
+    active = tmp_path / "config" / "active_sources.txt"
+    active.write_text("greenhouse\nashby\nlever\ngmail\n")
+
+    inject(tmp_path, parse_emission(_emission_with_picker("jobs-api14")).found, skip_smoke_check=True)
+
+    assert active.read_text() == "jobs-api14\n"
+
+
+def test_failed_rerun_picking_no_source_keeps_the_earlier_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A re-run that picks none but fails the OpenRouter check before commit
+    leaves the earlier file byte-for-byte, with no staged tempfile left behind."""
+    import findajob.onboarding.injector as inj_mod
+    from findajob.onboarding import OnboardingSmokeCheckFailed
+
+    _make_dirs(tmp_path)
+    active = tmp_path / "config" / "active_sources.txt"
+    active.write_bytes(b"jobs-api14\ngreenhouse\n")
+    monkeypatch.setattr(inj_mod, "free_mode_enabled", lambda _cfg: False)
+    monkeypatch.setattr(inj_mod, "verify_openrouter_key", lambda _key: (False, "simulated 401"))
+
+    with pytest.raises(OnboardingSmokeCheckFailed):
+        inject(tmp_path, parse_emission(_emission_with_no_source()).found, openrouter_api_key="bad-key")
+
+    assert active.read_bytes() == b"jobs-api14\ngreenhouse\n"
+    assert not list((tmp_path / "config").glob("active_sources.txt.*.tmp"))
 
 
 def test_inject_skips_sentinel_when_active_adapter_unconfigured(
