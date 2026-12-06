@@ -16,10 +16,10 @@ import re
 import markdown as md_lib
 import nh3
 
-from findajob.markdown_lists import normalize_list_indent
+from findajob.markdown_lists import normalize_llm_markdown
 from findajob.onboarding.parser import BLOCK_RE as _FILE_BLOCK_RE
 
-_CENTERED_BLOCK_RE = re.compile(r":::centered\n([\s\S]*?)\n:::")
+_CENTERED_BLOCK_RE = re.compile(r":::[ \t]*centered[ \t]*\n([\s\S]*?)\n:::")
 _LANG_CLASS_RE = re.compile(r'(<code[^>]*?) class="language-[^"]*"')
 _ANCHOR_OPEN_RE = re.compile(r"<a\s+([^>]*?)>", re.IGNORECASE)
 _HREF_ATTR_RE = re.compile(r'href="([^"]+)"', re.IGNORECASE)
@@ -112,7 +112,7 @@ def render_markdown(text: str, *, source: str = "") -> str:
     """Render Markdown to HTML with findajob-specific post-processing.
 
     Post-processing steps applied after Python-Markdown runs:
-    - `:::centered` fenced blocks → centered divs (pre-parse).
+    - `::: centered` / `:::centered` fenced blocks → centered divs (pre-parse).
     - Language class attributes stripped from fenced code (``` blocks).
     - The result is sanitized last (see the module docstring): anything
       outside the allowlist, including every event handler and every
@@ -125,6 +125,11 @@ def render_markdown(text: str, *, source: str = "") -> str:
       the same `source` gate, so embedded screenshots resolve through the
       viewer instead of against the page URL (#1053).
     """
+    if not source:
+        # Materials are LLM-written: centered blocks in any spelling (#1500),
+        # 2-/3-space list nesting (#1494). Docs pages are hand-written and
+        # keep their rendering.
+        text = normalize_llm_markdown(text)
     text = _CENTERED_BLOCK_RE.sub(
         lambda m: f'<div class="text-center" markdown="1">\n{m.group(1)}\n</div>',
         text,
@@ -136,10 +141,7 @@ def render_markdown(text: str, *, source: str = "") -> str:
     if source:
         extensions.append("toc")
     else:
-        # Materials are LLM-written: nest 2-/3-space lists and keep an ordered
-        # list from swallowing an adjacent bullet list (#1494). Docs pages are
-        # hand-written with 4-space nesting and keep their rendering.
-        text = normalize_list_indent(text)
+        # Keep an ordered list from swallowing an adjacent bullet list (#1494).
         extensions.append("sane_lists")
     html = md_lib.markdown(text, extensions=extensions, output_format="html")
     html = _LANG_CLASS_RE.sub(r"\1", html)

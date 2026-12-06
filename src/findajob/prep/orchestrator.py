@@ -27,7 +27,7 @@ from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
-from findajob.llm.role_runner import run_role
+from findajob.llm.role_runner import RoleOutputIncomplete, run_role
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.openrouter_models import fetch_models
 from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
@@ -887,6 +887,8 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         out = {k: os.path.join(outdir, v) for k, v in fn.items()}
 
         # ── Stage 4: resume_tailor ──
+        # #1495: a résumé still cut off after one retry raises before anything
+        # is written, so Phase B fails and the job page offers "Finish my drafts".
         resume_md = run_role(
             "resume_tailor",
             f"COMPANY BRIEFING AND FIT ANALYSIS:\n{briefing_context}",
@@ -894,6 +896,10 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             pin_provider="anthropic",
             conn=conn,
             job_id=job_id,
+            # 16384 tokens can outrun 300 s; a read timeout is retried at the same timeout,
+            # not doubled, so the first attempt gets the longer one (#1495).
+            timeout=600,
+            retry_truncated=True,
         )
         # Strip [VERIFY: ...] lines that appear before the first # header
         rlines = resume_md.split("\n")
@@ -982,6 +988,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             pin_provider="anthropic",
             conn=conn,
             job_id=job_id,
+            retry_truncated=True,
         )
         # #1478: one rewrite when the letter uses a sentence shape the prompt bans,
         # naming the sentences. An empty rewrite (a failed call) keeps the first draft.
@@ -995,14 +1002,19 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
                 hits=len(voice_hits),
                 kinds=sorted({h.kind for h in voice_hits}),
             )
-            rewrite = run_role(
-                "cover_letter_writer",
-                f"{cover_prompt}\n\n{revision_note(voice_hits)}",
-                cached_prefix=shared_with_voice,
-                pin_provider="anthropic",
-                conn=conn,
-                job_id=job_id,
-            )
+            # A rewrite still cut off (#1495) or empty keeps the first draft.
+            try:
+                rewrite = run_role(
+                    "cover_letter_writer",
+                    f"{cover_prompt}\n\n{revision_note(voice_hits)}",
+                    cached_prefix=shared_with_voice,
+                    pin_provider="anthropic",
+                    conn=conn,
+                    job_id=job_id,
+                    retry_truncated=True,
+                )
+            except RoleOutputIncomplete:
+                rewrite = ""
             # Keep the rewrite only when it is a letter (it starts with the "# " heading)
             # and is no worse than the first draft; otherwise keep the first draft.
             rewrite_hits = find_ai_cadence(rewrite) if rewrite else []
@@ -1028,14 +1040,22 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
         _add_cover_letter_spacing(out["cover_docx"])
 
         # ── Stage 7: recruiter_critic ──
-        critique_md = run_role(
-            "recruiter_critic",
-            f"Company: {company}\nTitle: {title}\n\nTAILORED RESUME:\n{resume_md}\n\nCOVER LETTER:\n{cover_md_text}",
-            cached_prefix=f"JD:\n{jd_text}\n\n---\n\n",
-            pin_provider="anthropic",
-            conn=conn,
-            job_id=job_id,
+        # #1495: a critique still cut off is left out; prep carries on without it.
+        critic_prompt = (
+            f"Company: {company}\nTitle: {title}\n\nTAILORED RESUME:\n{resume_md}\n\nCOVER LETTER:\n{cover_md_text}"
         )
+        try:
+            critique_md = run_role(
+                "recruiter_critic",
+                critic_prompt,
+                cached_prefix=f"JD:\n{jd_text}\n\n---\n\n",
+                pin_provider="anthropic",
+                conn=conn,
+                job_id=job_id,
+                retry_truncated=True,
+            )
+        except RoleOutputIncomplete:
+            critique_md = ""
         if critique_md:
             with open(out["critique_md"], "w") as f:
                 f.write(critique_md)
