@@ -423,7 +423,7 @@ When you want to reach out to a company that isn't currently posting a matching 
 6. Approved jobs show in your New list. Research them just like a real job. The cover letter and outreach draft will be written in cold-outreach mode automatically (acknowledges no posting exists, leads with hiring-signal from the briefing, ends with a low-pressure ask).
 7. Send the outreach. Then click **I sent it** on the job's page (it replaces **I applied** for speculative jobs). The transition is recorded the same way a normal application is.
 
-**Costs:** ~$0.25–$0.75 per speculative submission (Perplexity Deep Research is more expensive than the regular search option). The form soft-warns you if you've already submitted today; there's no hard cap.
+**Costs:** about $0.85–$1.35 per speculative submission, almost all of it the Perplexity Deep Research call ([`getting-started/cost.md`](getting-started/cost.md#per-operation-costs)). The form soft-warns you if you've already submitted today; there's no hard cap.
 
 **Failure modes:**
 - If research fails (AI error, rate limit), the status page shows the error with **Retry** and **Trash** buttons. Retry skips the briefing call if it already succeeded; only the cheaper synthesis step re-runs.

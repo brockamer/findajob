@@ -53,7 +53,7 @@
 {% endif %}
 
 {# Briefing-first gate (#691). When Phase A is done and we're waiting for
-   the operator to decide whether to spend ~$0.63–1.80 on Phase B, surface
+   the operator to decide whether to pay for Phase B, surface
    the decision affordances inline: Continue prep (POST /continue-prep)
    or reject from the briefing with a substantive reason (POST /reject —
    handle_rejection writes feedback_log, which feeds filter proposals and
@@ -67,10 +67,10 @@
     <div class="flex-1 min-w-0">
       <h2 class="text-base font-semibold text-teal-900">Briefing ready — decide before continuing prep</h2>
       <p class="text-sm text-slate-700 mt-1">
-        Phase A is complete (company research, briefing, fit analysis).
-        Read the briefing below, then continue to Phase B (resume tailor,
-        cover, recruiter critique, outreach) — typical cost ~$0.63–$1.80 —
-        or reject with a reason so findajob learns what you don't want.
+        Research is done. Read the briefing below, then choose Continue prep
+        for a tailored resume, cover letter and outreach
+        (<a href="/docs/getting-started/cost" class="underline">see what it costs</a>),
+        or reject it with a reason so findajob learns what you don't want.
       </p>
       <div class="mt-3 flex flex-wrap items-center gap-2">
         {# POSTs to the materials-flow wrapper (not /board/jobs/.../continue-prep)
