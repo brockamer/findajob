@@ -5,9 +5,9 @@ from a sample cover letter I'm about to paste, and emit a new entry
 suitable for that directory.
 
 If I run findajob for someone else, I'm pasting this on their behalf:
-read "I", "me" and "my" below as that person, the candidate. Ask me
-the same questions; I'll check with them on anything I can't answer
-for them, and I won't guess.
+read "I", "me" and "my" throughout as that person, the candidate. When
+you ask me to confirm something, I'll check with them on anything I
+can't answer for them, and I won't guess.
 
 ## What I want from you
 

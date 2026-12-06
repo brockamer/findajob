@@ -40,8 +40,8 @@ paste-back injector runs it through a structural-cleaning pass (strips markdown
 headers, image tags, link syntax, footnotes, code fences, etc. without altering
 prose) plus an LLM PII-generalization pass (replaces specific dates, named
 third parties, named places, named institutions with generic equivalents while
-preserving voice). The generalization pass is the `voice_processor` role; pick
-its model on `/settings/models/`. The result lands here as `voice-samples.md`.
+preserving voice). Pick its model on the **Writing style** row of
+`/settings/models/`. The result lands here as `voice-samples.md`.
 To re-trigger, visit `/onboarding/?mode=rerun`.
 
 If the generalization call fails (OpenRouter unreachable or an error),

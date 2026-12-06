@@ -3,8 +3,8 @@ The scorer is matching me to jobs I'd reject on sight. Help me articulate
 the pattern precisely enough to add it to my config.
 
 If I run findajob for someone else, I'm pasting this on their behalf:
-read "I", "me" and "my" below as that person, the candidate. Ask me
-the same questions; I'll check with them on anything I can't answer
+read "I", "me" and "my" throughout as that person, the candidate. Ask
+me the same questions; I'll check with them on anything I can't answer
 for them, and I won't guess.
 
 ## The locus question — always first
