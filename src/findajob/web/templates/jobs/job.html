@@ -91,7 +91,7 @@
     {% include "jobs/_pack.html" %}
     {% else %}
     {% for doc in step.documents %}
-    {{ doc_row(doc, fp, can_edit, day_of) }}
+    {{ doc_row(doc, fp, can_edit, day_of, voice_lines.get(doc.key)) }}
     {% endfor %}
     {% endif %}
     {% if step.extra.listen is defined %}

@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
 from findajob.audit import log_event, write_audit
@@ -35,6 +36,7 @@ from findajob.prep.change_report import check_change_report, resume_diff_summary
 from findajob.prep.cost_projection import compute_projection
 from findajob.prep.docx_postprocess import _add_cover_letter_spacing, _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
+from findajob.prep.letter_voice import find_ai_cadence, flagged_sentences, revision_note, write_flag
 from findajob.prep.quarantine import quarantine_stale_prep_folders
 from findajob.prep.resume_markers import MARKER_RE, find_marked_text, split_marked_sections
 from findajob.prep.resume_sections import drop_invented_education
@@ -955,10 +957,43 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             conn=conn,
             job_id=job_id,
         )
+        # #1478: one rewrite when the letter uses a sentence shape the prompt bans,
+        # naming the sentences. An empty rewrite (a failed call) keeps the first draft.
+        voice_hits = find_ai_cadence(cover_md_text)
+        if voice_hits:
+            log_event(
+                "cover_letter_voice_retry",
+                company=company,
+                title=title,
+                job_id=job_id,
+                hits=len(voice_hits),
+                kinds=sorted({h.kind for h in voice_hits}),
+            )
+            rewrite = run_role(
+                "cover_letter_writer",
+                f"{cover_prompt}\n\n{revision_note(voice_hits)}",
+                cached_prefix=shared_with_voice,
+                pin_provider="anthropic",
+                conn=conn,
+                job_id=job_id,
+            )
+            if rewrite:
+                cover_md_text = rewrite
+                voice_hits = find_ai_cadence(cover_md_text)
         # Strip horizontal rules — LLM inserts "---" between header and body.
         cover_md_text = re.sub(r"\n---\n", "\n\n", cover_md_text)
         with open(out["cover_md"], "w") as f:
             f.write(cover_md_text)
+        if voice_hits:
+            # The job page points the user at the sentences that remain.
+            write_flag(Path(out["cover_md"]), voice_hits)
+            log_event(
+                "cover_letter_voice_flagged",
+                company=company,
+                title=title,
+                job_id=job_id,
+                lines=len(flagged_sentences(voice_hits)),
+            )
         render_md_to_docx(out["cover_md"], out["cover_docx"])
         _add_cover_letter_spacing(out["cover_docx"])
 

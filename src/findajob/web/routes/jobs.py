@@ -398,6 +398,7 @@ def job_page(
         "marked": _marked_text(folder, request.app.state.base_root),
         "no_documents": folder is not None and not any(docs.values()),
         "other_files": docs.get("other", []),
+        "voice_lines": job_documents.cover_voice_lines(folder, docs),
         "day_of": _saved_day,
         "panel": panel,
         "action_notice": action_notice,

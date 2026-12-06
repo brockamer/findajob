@@ -2,12 +2,14 @@
   One document on the job page (#1400): its name, then Read, Edit, Copy and Download.
   doc is a job_documents.Document; day_of turns a file's mtime into its saved day ("Mar 10"). The Edit button shows only when can_edit is true and
   the document is a markdown file. Each row holds its own Alpine state.
+  flag_lines (#1478): the cover letter's sentences that may still sound machine-written;
+  when given, a note under the row lists them. It is never written into the letter.
 
   Values placed inside Alpine expressions go through |tojson in single-quoted
   attributes: tojson turns a quote into an escape, so a file name cannot end the string.
 #}
 {% from "ui/_components.html" import button %}
-{% macro doc_row(doc, fingerprint, can_edit, day_of) -%}
+{% macro doc_row(doc, fingerprint, can_edit, day_of, flag_lines=none) -%}
   {%- set base = "/materials/" ~ (fingerprint | urlencode) -%}
   {%- set label = ("Outreach notes for " ~ doc.recipient) if doc.recipient else doc.label -%}
   {%- set raw_url = (base ~ "/" ~ (doc.read_name | urlencode) ~ "?raw=1") if doc.read_name else none -%}
@@ -33,6 +35,15 @@
       {% endfor %}
     </span>
     <span class="doc-msg" role="status" x-text="msg"></span>
+    {% if flag_lines %}
+    <div class="doc-flag" role="note">
+      <p>Some sentences in this cover letter may still sound machine-written. Read it out loud before you send it, and rewrite any line you wouldn't say yourself.</p>
+      <p>These are the lines to look at:</p>
+      <ul>
+        {% for line in flag_lines %}<li>&ldquo;{{ line }}&rdquo;</li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
     {% if doc.earlier %}
     <details>
       <summary>Earlier versions</summary>

@@ -41,7 +41,7 @@ LLM cost depends almost entirely on **how much you use findajob to prep applicat
 | `score` (triage scoring) | $0.0015–$0.003 | Every job ingested, automatic |
 | `briefing_writer` | $0.20–$0.30 | Once per prep |
 | `resume_tailor` | $0.25–$0.30 | Once per prep |
-| `cover_letter_writer` | $0.25–$0.30 | Once per prep |
+| `cover_letter_writer` | $0.25–$0.30 | Once per prep; twice when the first draft has to be rewritten because it reads as machine-written |
 | `fit_analyst` | $0.05–$0.10 | Once per prep |
 | `recruiter_critic` | $0.03–$0.05 | Once per prep |
 | `outreach_drafter` | $0.04–$0.08 | Once per prep, only if connections.csv uploaded |

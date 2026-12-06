@@ -2369,3 +2369,91 @@ def test_phase_b_missing_folder_sends_no_notice_when_the_reset_raises(
     assert [e["error"] for e in _events(isolate_event_log) if e["event"] == "prep_reset_failed"] == [
         "OperationalError: database is locked"
     ]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# #1478 — one rewrite when the cover letter reads as machine-written
+# ═══════════════════════════════════════════════════════════════════════════
+
+_TROPE_LETTER = (
+    "# Co | Role\n\n**Co Hiring Team**\n\n**Re: Role**\n\n---\n\n"
+    "The audit wasn't a formality. It was the whole job. "
+    + "I ran the depot for four years. " * 30
+    + "\n\nPat Example\n"
+)
+_PLAIN_LETTER = "# Co | Role\n\n**Co Hiring Team**\n\n**Re: Role**\n\n---\n\n" + "I ran the depot for four years. " * 30
+
+
+def _run_with_cover_outputs(base: Path, monkeypatch: pytest.MonkeyPatch, outputs: list[str]) -> list[tuple[str, str]]:
+    import findajob.prep.orchestrator as orch
+
+    queue = list(outputs)
+    calls: list[tuple[str, str]] = []
+
+    def _recording(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            calls.append((role, prompt))
+            return queue.pop(0)
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _recording)
+    _seed_job(str(base / "data" / "pipeline.db"))
+    orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+    orch._run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+    return calls
+
+
+def _cover_and_flags(base: Path) -> tuple[str, list[Path]]:
+    folder = Path(_read_job(str(base / "data" / "pipeline.db"))["prep_folder_path"])
+    cover = next(p for p in folder.glob("*Cover*.md"))
+    return cover.read_text(), sorted(folder.glob(".*.voice.json"))
+
+
+def test_plain_cover_letter_is_written_once_with_no_flag(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    calls = _run_with_cover_outputs(isolated_base, monkeypatch, [_PLAIN_LETTER])
+    assert len(calls) == 1
+    _text, flags = _cover_and_flags(isolated_base)
+    assert flags == []
+
+
+def test_cover_letter_with_a_banned_shape_is_rewritten_once_naming_the_sentence(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    calls = _run_with_cover_outputs(isolated_base, monkeypatch, [_TROPE_LETTER, _PLAIN_LETTER])
+    assert len(calls) == 2
+    assert "REWRITE REQUEST" not in calls[0][1]
+    assert "REWRITE REQUEST" in calls[1][1]
+    assert "The audit wasn't a formality." in calls[1][1]
+    text, flags = _cover_and_flags(isolated_base)
+    assert "wasn't a formality" not in text
+    assert flags == []
+    events = [e["event"] for e in _events(isolate_event_log)]
+    assert "cover_letter_voice_retry" in events
+    assert "cover_letter_voice_flagged" not in events
+
+
+def test_sentences_left_after_the_rewrite_are_flagged_for_the_job_page(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    from findajob.prep.letter_voice import remaining_flagged_lines
+
+    calls = _run_with_cover_outputs(isolated_base, monkeypatch, [_TROPE_LETTER, _TROPE_LETTER])
+    assert len(calls) == 2, "only one rewrite, never a loop"
+    text, flags = _cover_and_flags(isolated_base)
+    assert len(flags) == 1
+    assert "voice.json" not in text, "the flag never goes into the letter"
+    folder = flags[0].parent
+    cover = next(folder.glob("*Cover*.md"))
+    assert remaining_flagged_lines(cover) == ["The audit wasn't a formality."]
+    assert "cover_letter_voice_flagged" in [e["event"] for e in _events(isolate_event_log)]
+
+
+def test_a_failed_rewrite_keeps_the_first_draft(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    _run_with_cover_outputs(isolated_base, monkeypatch, [_TROPE_LETTER, ""])
+    text, flags = _cover_and_flags(isolated_base)
+    assert "wasn't a formality" in text
+    assert len(flags) == 1

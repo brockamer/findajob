@@ -203,3 +203,21 @@ def latest_flashcards(files: list[tuple[str, float]], folder: Path) -> list | No
     except (OSError, ValueError):
         return None
     return data if isinstance(data, list) else None
+
+
+def cover_voice_lines(folder: Path | None, docs_by_step: dict[str, list[Document]]) -> dict[str, list[str]]:
+    """Per document key, the cover letter's sentences that may still sound machine-written (#1478).
+
+    Only the newest cover letter is looked at; an older draft's flag never shows.
+    """
+    from findajob.prep.letter_voice import remaining_flagged_lines
+
+    if folder is None:
+        return {}
+    out: dict[str, list[str]] = {}
+    for doc in docs_by_step.get("drafts", []):
+        if doc.key == "cover" and doc.read_name:
+            lines = remaining_flagged_lines(folder / doc.read_name)
+            if lines:
+                out[doc.key] = lines
+    return out
