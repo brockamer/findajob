@@ -186,7 +186,7 @@ def restore_speculative_folder(conn: sqlite3.Connection, companies_dir: str, fol
     except OSError as e:
         log_event("speculative_folder_restore_failed", folder=folder_name, source="db", error=str(e))
         _remove_own_temp_dir(tmp)
-        return "present"
+        return "present" if os.path.lexists(live) else "unavailable"
     log_event("speculative_folder_restored", folder=folder_name, source="db")
     return "rebuilt_from_db"
 

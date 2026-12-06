@@ -355,6 +355,17 @@ def test_rebuild_does_not_replace_a_folder_that_appears_before_the_rename(db, co
     assert sorted(p.name for p in companies.iterdir()) == [SPEC]
 
 
+def test_rebuild_rename_failure_with_nothing_live_is_unavailable(db, companies, monkeypatch):
+    _add_request(db, SPEC)
+
+    def _failing_rename(src, dst):
+        raise OSError("simulated rename failure")
+
+    monkeypatch.setattr(os, "rename", _failing_rename)
+    assert restore_speculative_folder(db, str(companies), SPEC) == "unavailable"
+    assert list(companies.iterdir()) == []  # no live folder, no leftover temp folder
+
+
 def test_restore_does_not_create_a_missing_companies_dir(db, tmp_path):
     missing = tmp_path / "no_companies"
     _add_request(db, SPEC)
