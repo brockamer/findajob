@@ -19,14 +19,15 @@ def sources_reminder(cookies: Mapping[str, str]) -> tuple[bool, int]:
     """Decide whether to show the #603 banner + how many adapters would
     fetch under the default. Returns ``(show_banner, default_count)``.
 
-    Banner shows iff `config/active_sources.txt` is absent AND the
+    Banner shows iff `config/active_sources.txt` is absent, onboarding has not
+    finished (the only cell that falls back to the default list) AND the
     `active_sources_banner_dismissed` cookie is unset. `default_count`
     is included in the banner copy to give operators a concrete
     "X adapters fetchable" signal even when they choose not to customize.
     """
     if cookies.get("active_sources_banner_dismissed") == "1":
         return False, 0
-    if _adapter_registry._active_sources_path().exists():
+    if not _adapter_registry.using_default_sources():
         return False, 0
     # Count adapters that would actually fetch under the default — i.e.,
     # in _DEFAULT_ACTIVE_SOURCES AND is_configured() True.
@@ -44,9 +45,9 @@ def sources_reminder(cookies: Mapping[str, str]) -> tuple[bool, int]:
 
 
 def sources_empty() -> bool:
-    """True when `config/active_sources.txt` is present and none of its names is a source
-    findajob has (no names, a typo, a retired name): it searches nothing (#1472).
-    The dismissal cookie does not hide it. Unreadable counts as no."""
+    """True when no name findajob resolves from `config/active_sources.txt` is a source it has
+    (a present file with no names, a typo or a retired name, or an absent file after onboarding
+    finished): it searches nothing (#1472). Not cookie-gated. Unreadable counts as no."""
     try:
         return _adapter_registry.searches_no_source()
     except (OSError, UnicodeDecodeError):

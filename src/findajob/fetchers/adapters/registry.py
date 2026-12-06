@@ -252,20 +252,25 @@ def listed_sources(path: Path | None = None) -> list[str]:
     ]
 
 
-def searches_no_source(path: Path | None = None) -> bool:
-    """True when `config/active_sources.txt` is present and none of its names is a
-    registered adapter, so findajob searches nothing by what the file says (#1472).
-
-    That covers a file with no names, one with only unknown names (a typo) and one
-    with only retired names, including `jsearch` before triage swaps it. False when
-    the file is absent: the absent-file cells of `_read_active_sources` have their
-    own meanings.
-    """
+def using_default_sources(path: Path | None = None, onboarding_complete_path: Path | None = None) -> bool:
+    """True when `_read_active_sources` falls back to `_DEFAULT_ACTIVE_SOURCES`: the
+    file is absent and onboarding has not finished (the legacy-stack cell)."""
     target = path or _active_sources_path()
-    if not target.exists():
-        return False
+    sentinel = onboarding_complete_path or _onboarding_complete_path()
+    return not target.exists() and not sentinel.exists()
+
+
+def searches_no_source(path: Path | None = None, onboarding_complete_path: Path | None = None) -> bool:
+    """True when none of the names `_read_active_sources` resolves is a registered
+    adapter, so findajob searches nothing (#1472).
+
+    That covers a present file with no names, only unknown names (a typo) or only
+    retired names (including `jsearch` before triage swaps it), and an absent file
+    after onboarding finished (the user picked none). False for an absent file
+    before onboarding finishes, which resolves to the default list.
+    """
     registered = {cls.name for cls in REGISTERED_ADAPTERS}
-    return not any(name in registered for name in _read_active_sources(target))
+    return not any(name in registered for name in _read_active_sources(path, onboarding_complete_path))
 
 
 def skipped_sources(path: Path | None = None) -> list[SkippedSource]:

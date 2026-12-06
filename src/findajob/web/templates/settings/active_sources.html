@@ -15,7 +15,7 @@
     run in your findajob right now (keys present, config files in place).
     You can still tick a source that's <em>Not configured</em> — it just
     won't return anything until you set up its credentials.
-    {% if not file_present %}
+    {% if using_defaults %}
     <span class="block mt-2 text-amber-700">
       <strong>Currently using defaults.</strong> Saving here writes
       <code>config/active_sources.txt</code> and locks in your choice.

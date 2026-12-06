@@ -146,20 +146,25 @@ def test_cell_onboarded_with_explicit_list(tmp_path: Path) -> None:
     assert result == ["jobs-api14", "jsearch"]
 
 
-def test_searches_no_source_when_the_file_is_present_and_no_listed_name_is_registered(tmp_path: Path) -> None:
-    """#1472: absent is not "none" (its cells keep their meaning); header-only, a typo and a retired
-    name are; one registered name is not."""
-    from findajob.fetchers.adapters.registry import searches_no_source
+def test_searches_no_source_when_no_resolved_name_is_registered(tmp_path: Path) -> None:
+    """#1472: header-only, a typo and a retired name are "none"; one registered name is not.
+    An absent file follows the sentinel: defaults before onboarding, none after."""
+    from findajob.fetchers.adapters.registry import searches_no_source, using_default_sources
 
+    sentinel = tmp_path / "sentinel"
     f = tmp_path / "active.txt"
-    assert searches_no_source(f) is False
-    f.write_text("# header\n")
-    assert searches_no_source(f) is True
-    f.write_text("jobs-apl4\n")  # a typo
-    assert searches_no_source(f) is True
-    f.write_text("jsearch\n")  # retired, not yet swapped
-    assert searches_no_source(f) is True
-    f.write_text("jsearch\ngreenhouse\n")
-    assert searches_no_source(f) is False
-    f.write_text("# header\ngreenhouse\n")
-    assert searches_no_source(f) is False
+    assert searches_no_source(f, sentinel) is False  # absent, not onboarded: the default list
+    assert using_default_sources(f, sentinel) is True
+    sentinel.write_text("ok")
+    assert searches_no_source(f, sentinel) is True  # absent, onboarded: the user picked none
+    assert using_default_sources(f, sentinel) is False
+    for body, expected in [
+        ("# header\n", True),
+        ("jobs-apl4\n", True),  # a typo
+        ("jsearch\n", True),  # retired, not yet swapped
+        ("jsearch\ngreenhouse\n", False),
+        ("# header\ngreenhouse\n", False),
+    ]:
+        f.write_text(body)
+        assert searches_no_source(f, sentinel) is expected, body
+        assert using_default_sources(f, sentinel) is False

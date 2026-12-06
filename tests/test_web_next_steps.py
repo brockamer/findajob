@@ -92,12 +92,14 @@ def _config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     sources.write_text("jobs-api14\n", encoding="utf-8")
     monkeypatch.setattr(config_loader, "_SPEND_CEILING_PATH", ceiling)
     monkeypatch.setattr(registry, "_active_sources_path", lambda: sources)
+    # Absent unless a test writes it: the sentinel the registry reads, kept off the checkout's own data/.
+    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: cfg / "registry-sentinel")
     monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", cfg / "reject_reasons.yaml")
     monkeypatch.setattr(config_loader, "_RULES_PATH", cfg / "prefilter_rules.yaml")
     monkeypatch.setattr(config_loader, "_PROFILE_PATH", tmp_path / "candidate_context" / "profile.md")
     config_loader._reset_cache()
     monkeypatch.setattr(update_check, "update_banner_state", lambda request, background_tasks: None)
-    return {"ceiling": ceiling, "sources": sources}
+    return {"ceiling": ceiling, "sources": sources, "sentinel": cfg / "registry-sentinel"}
 
 
 @pytest.fixture()
@@ -533,6 +535,26 @@ def test_a_sources_file_of_only_unsearched_names_shows_the_nothing_ticked_card(
     seed_job(base, fingerprint="rj", stage="rejected")
     _config["sources"].write_text(listed, encoding="utf-8")
     assert NOTHING_TICKED in visible_text(_page(client))
+
+
+def test_the_dismissed_sources_banner_cookie_does_not_hide_the_nothing_ticked_card(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].write_text("# Managed by /settings/active-sources/.\n", encoding="utf-8")
+    client.cookies.set("active_sources_banner_dismissed", "1")
+    assert NOTHING_TICKED in visible_text(_page(client))
+
+
+def test_an_absent_file_after_onboarding_shows_the_nothing_ticked_card_not_the_starting_list(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].unlink()
+    _config["sentinel"].write_text("ok", encoding="utf-8")
+    text = visible_text(_page(client))
+    assert NOTHING_TICKED in text
+    assert "starting list of job sites" not in text
 
 
 def test_a_registered_name_beside_a_typo_shows_no_nothing_ticked_card(

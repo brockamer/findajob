@@ -86,6 +86,27 @@ def test_duplicated_unknown_name_is_logged_once(tmp_path: Path, monkeypatch: pyt
     assert sorted(e["adapter"] for e in events) == ["jsearch", "nope"]
 
 
+def test_iter_configured_adapters_yields_nothing_for_a_header_only_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1472: triage reads a present file with no names as "search nothing", even with every key set."""
+    monkeypatch.setenv("JOBS_API14_KEY", "k")
+    monkeypatch.setenv("RAPIDAPI_KEY", "k")
+    active = tmp_path / "active.txt"
+    active.write_text("# Managed by /settings/active-sources/. Edit there to keep this file in sync.\n")
+    with (
+        patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active),
+        patch("findajob.fetchers.adapters.registry._onboarding_complete_path", return_value=tmp_path / "none"),
+    ):
+        assert list(iter_configured_adapters()) == []
+    (tmp_path / "sentinel").write_text("ok")
+    with (
+        patch("findajob.fetchers.adapters.registry._active_sources_path", return_value=active),
+        patch("findajob.fetchers.adapters.registry._onboarding_complete_path", return_value=tmp_path / "sentinel"),
+    ):
+        assert list(iter_configured_adapters()) == []
+
+
 def test_iter_configured_adapters_filters_by_active_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JOBS_API14_KEY", "k")
     active = tmp_path / "active.txt"

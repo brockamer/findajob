@@ -40,12 +40,12 @@ def client(tmp_path: Path, active_sources_path: Path, monkeypatch: pytest.Monkey
 
     # Point registry._active_sources_path() at our tmp file.
     monkeypatch.setattr(registry, "_active_sources_path", lambda: active_sources_path)
-    # Point _onboarding_complete_path() at a nonexistent tmp path too (#681) — without
+    # Point _onboarding_complete_path() at a tmp path that does not exist (#681) — without
     # this, tests run in the "active_sources.txt absent + sentinel present" cell on
     # any environment where BASE/data/.onboarding-complete exists, which would flip
-    # several banner/render expectations. The dedicated mark_complete() call below
-    # writes its own sentinel under tmp_path/data/.onboarding-complete.
-    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: tmp_path / "data" / ".onboarding-complete")
+    # several banner/render expectations. Tests for that cell write this file; the
+    # mark_complete() call below writes the app's own sentinel, a different file.
+    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: tmp_path / "registry-sentinel")
 
     # pipeline.db schema via production migration runner.
     db = tmp_path / "pipeline.db"
@@ -226,6 +226,48 @@ def test_get_shows_nothing_ticked_line_for_a_header_only_file(client: TestClient
     assert _checked_adapters(resp.text) == set()
     assert _notice(resp.text)
     assert NOTHING_TICKED in resp.text
+
+
+def test_absent_file_after_onboarding_ticks_nothing_and_shows_the_line(
+    client: TestClient, active_sources_path: Path, tmp_path: Path
+) -> None:
+    """The user picked none in onboarding (#1472): the page shows what is searched, not the defaults."""
+    (tmp_path / "registry-sentinel").write_text("ok")
+    assert not active_sources_path.exists()
+    resp = client.get("/settings/active-sources/")
+    assert _checked_adapters(resp.text) == set()
+    assert "Currently using defaults" not in resp.text
+    assert _notice(resp.text)
+    assert NOTHING_TICKED in resp.text
+
+
+def test_save_with_no_change_after_onboarding_switches_no_paid_source_on(
+    client: TestClient, active_sources_path: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "registry-sentinel").write_text("ok")
+    page = client.get("/settings/active-sources/")
+    ticked = sorted(_checked_adapters(page.text))
+    resp = client.post("/settings/active-sources/", data={"adapter": ticked} if ticked else [])
+    assert resp.status_code == 200
+    assert [ln for ln in active_sources_path.read_text().splitlines() if not ln.startswith("#")] == []
+    parsed = registry._read_active_sources(active_sources_path)
+    assert parsed == []
+    assert not set(parsed) & set(registry._DEFAULT_ACTIVE_SOURCES)
+
+
+def test_absent_file_before_onboarding_ticks_defaults_with_the_note_and_no_line(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    assert not active_sources_path.exists()
+    resp = client.get("/settings/active-sources/")
+    assert _checked_adapters(resp.text) == set(registry._DEFAULT_ACTIVE_SOURCES)
+    assert "Currently using defaults" in resp.text
+    assert not _notice(resp.text)
+
+
+def test_a_present_file_never_shows_the_defaults_note(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("# header only\n")
+    assert "Currently using defaults" not in client.get("/settings/active-sources/").text
 
 
 @pytest.mark.parametrize("listed", ["jobs-apl4\n", "jsearch\n"])

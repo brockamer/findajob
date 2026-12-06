@@ -1,6 +1,8 @@
 # config/active_sources.txt — registered job-source adapters active for
 # this stack. One adapter name per line. Comments and blank lines OK.
-# Default if file missing: ["jobs-api14"] (preserves pre-v0.14 behavior).
+# No file before onboarding finishes: the default list in
+# registry._DEFAULT_ACTIVE_SOURCES applies. No file after onboarding: nothing
+# is searched. A file with no names: nothing is searched.
 #
 # Adapter names match registry identifiers in
 # src/findajob/fetchers/adapters/registry.py — currently:
