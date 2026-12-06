@@ -645,8 +645,12 @@ button.chip:hover {
     padding: 16px;
   }
 }
-.doc-body > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
+.doc-body > :is(p, ul, ol, blockquote, h1, h2, h3, h4, .text-center) {
   max-width: 72ch;
+}
+/* A `::: centered` block, such as a resume's competencies line (#1500). */
+.doc-body .text-center {
+  text-align: center;
 }
 .doc-body h1,
 .doc-body h2,

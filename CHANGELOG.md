@@ -21,6 +21,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- A tailored resume's Core Competencies line is centered again on the job page instead of showing "::: centered" around it, and a competencies line written on one line is centered in the Word file too instead of printing its markers. (#1500)
 - Briefings and other documents opened from a job's page read cleanly again. Lists nested with two spaces now nest instead of running flat, so a story's details sit under its question instead of being numbered as separate items. The briefing's own title no longer repeats the page heading, sections have room above them, and lines stop at a readable width. The Word copy of a briefing gets the same nesting and section spacing the next time it is written or saved. (#1494)
 - Saving the Active sources page with nothing ticked now searches nothing, instead of quietly switching on the default sources, some of which cost money. (#1472)
 - Research findajob does on a company you asked it to look into is no longer cleared away two hours later, so preparing a job from it no longer pays for the same research twice. Research already cleared away is brought back. (#1483)

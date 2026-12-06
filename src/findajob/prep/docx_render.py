@@ -11,7 +11,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from findajob.markdown_lists import normalize_list_indent
+from findajob.markdown_lists import normalize_llm_markdown
 from findajob.paths import BASE, PANDOC
 
 
@@ -35,8 +35,9 @@ def render_md_to_docx(
     """
     md_path = Path(md_path)
     # LLM-written lists nest with 2 or 3 spaces; normalize them so pandoc nests
-    # them the same way the web view does (#1494). The file on disk is unchanged.
-    text = normalize_list_indent(md_path.read_text(encoding="utf-8", errors="replace"))
+    # them the same way the web view does (#1494), and a one-line centered
+    # block becomes a fenced div pandoc reads (#1500). The file on disk is unchanged.
+    text = normalize_llm_markdown(md_path.read_text(encoding="utf-8", errors="replace"))
     cmd: list[str] = [PANDOC]
     if has_yaml_frontmatter:
         cmd += ["-f", "markdown-yaml_metadata_block"]
