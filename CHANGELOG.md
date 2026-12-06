@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.44.1] — 2026-12-06
+
+This release makes briefings read cleanly again on a job's page and in Word, stops an empty Active sources page from turning on the default sources, keeps company research from being cleared away early, and corrects the cost and getting-started guides.
+
+No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade. One behaviour to know: a stack whose Active sources page was saved with nothing ticked used to search the default sources and now searches nothing, and says so on the page.
+
 ### Changed
 
 - The three prompts on the Tools page (refresh your profile, tune your exclusions, extract your cover-letter voice) now say what to do when you run findajob for someone else: the AI reads "I" and "my" as that person and asks you what it would ask them. (#1111)
@@ -2016,7 +2022,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.1...HEAD
+[0.44.1]: https://github.com/brockamer/findajob/releases/tag/v0.44.1
 [0.44.0]: https://github.com/brockamer/findajob/releases/tag/v0.44.0
 [0.43.0]: https://github.com/brockamer/findajob/releases/tag/v0.43.0
 [0.42.0]: https://github.com/brockamer/findajob/releases/tag/v0.42.0
