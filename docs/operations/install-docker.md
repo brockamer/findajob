@@ -292,7 +292,7 @@ configured `TZ`) ingests its first batch of jobs.
 ## 8. Send a test notification
 
 ```bash
-docker compose exec scheduler python3 /app/scripts/notify.py health-check
+docker compose exec -u 1000 scheduler python3 /app/scripts/notify.py health-check   # your PUID for 1000
 # A healthy stack prints nothing and sends nothing. On a fresh stack that
 # has not run triage yet, the check finds "pipeline_complete not seen" and
 # sends one notification.

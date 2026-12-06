@@ -17,7 +17,7 @@ Push notifications via [ntfy.sh](https://ntfy.sh) — free, open source, cross-p
    the stack with `docker compose up -d --force-recreate`.
 5. Test:
    ```bash
-   docker compose exec scheduler python3 scripts/notify.py daily-stats
+   docker compose exec -u 1000 scheduler python3 /app/scripts/notify.py daily-stats   # your PUID for 1000
    ```
 
 With no topic set, nothing is sent to ntfy: every notification still shows
