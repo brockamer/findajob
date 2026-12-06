@@ -37,7 +37,7 @@ from findajob.prep.cost_projection import compute_projection
 from findajob.prep.docx_postprocess import _add_cover_letter_spacing, _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
 from findajob.prep.letter_voice import find_ai_cadence, flagged_sentences, revision_note, write_flag
-from findajob.prep.quarantine import quarantine_stale_prep_folders
+from findajob.prep.quarantine import quarantine_stale_prep_folders, restore_speculative_folder
 from findajob.prep.resume_markers import MARKER_RE, find_marked_text, split_marked_sections
 from findajob.prep.resume_sections import drop_invented_education
 from findajob.prep_naming import abbrev_title, build_prep_filenames
@@ -524,6 +524,18 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         # column is unset, the folder is missing, or briefing.md is empty/absent.
         briefing = ""
         if is_synthetic and speculative_briefing_folder:
+            # The folder may have been tidied into companies/.stale/ (or lost);
+            # bring it back, or rebuild it from the stored research, before
+            # paying for new research (#1483). A recovery failure never fails prep.
+            try:
+                restore_speculative_folder(conn, os.path.join(BASE, "companies"), speculative_briefing_folder)
+            except Exception as e:  # noqa: BLE001 — recovery is best-effort; fall back to fresh research
+                log_event(
+                    "speculative_folder_restore_failed",
+                    job_id=job_id,
+                    folder=speculative_briefing_folder,
+                    error=f"{type(e).__name__}: {e}",
+                )
             spec_briefing_path = os.path.join(BASE, "companies", speculative_briefing_folder, "briefing.md")
             try:
                 with open(spec_briefing_path) as f:

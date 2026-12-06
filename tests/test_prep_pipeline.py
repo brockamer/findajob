@@ -48,8 +48,11 @@ CREATE TABLE jobs (
     fit_score REAL,
     probability_score REAL,
     updated_at TEXT DEFAULT (datetime('now')),
-    synthetic INTEGER NOT NULL DEFAULT 0
+    synthetic INTEGER NOT NULL DEFAULT 0,
+    speculative_briefing_folder TEXT
 );
+
+CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT);
 
 CREATE TABLE audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

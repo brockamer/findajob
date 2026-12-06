@@ -23,7 +23,11 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    row to ``status='failed'`` so the operator's status page stops polling.
 3. **Sweep orphan folders.** Top-level companies/ subdirectories that no
    jobs row references and that are older than ``ORPHAN_FOLDER_MIN_AGE_MIN``
-   move to ``companies/.stale/`` for forensic inspection.
+   move to ``companies/.stale/`` for forensic inspection. Speculative research
+   folders count as referenced while a job's ``speculative_briefing_folder`` or
+   a non-trashed ``speculative_requests.briefing_folder`` names them, and
+   :func:`restore_referenced_speculative_folders` runs first to bring back any
+   such folder that is already missing (#1483).
 
 Pre-M6 this file did stage-time heuristics on ``jobs.stage_updated``;
 M6 swap moved the signal into ``background_tasks`` rows, which gives a
@@ -58,7 +62,11 @@ from findajob.background_tasks import (
 )
 from findajob.db import connect
 from findajob.paths import BASE, load_env
-from findajob.prep.quarantine import tracked_top_level_folder_names
+from findajob.prep.quarantine import (
+    referenced_speculative_folder_names,
+    restore_speculative_folder,
+    tracked_top_level_folder_names,
+)
 from findajob.restore_lock import state_job
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -567,13 +575,36 @@ def reap_study_materials(conn: sqlite3.Connection) -> int:
     return count
 
 
+def restore_referenced_speculative_folders(conn: sqlite3.Connection) -> int:
+    """Bring back every referenced speculative research folder that is missing (#1483).
+
+    A folder named by ``jobs.speculative_briefing_folder`` or a non-trashed
+    ``speculative_requests.briefing_folder`` moves back from ``companies/.stale/``,
+    or is rebuilt from the stored research, so the materials page and prep find
+    it. A live path is never touched. Returns the number of folders restored.
+    """
+    companies_dir = str(Path(BASE) / "companies")
+    count = 0
+    for name in sorted(referenced_speculative_folder_names(conn)):
+        try:
+            result = restore_speculative_folder(conn, companies_dir, name)
+        except Exception as e:  # noqa: BLE001 — one bad folder must not stop the watchdog
+            log_event("speculative_folder_restore_failed", folder=name, error=f"{type(e).__name__}: {e}")
+            continue
+        if result in ("restored_from_stale", "rebuilt_from_db"):
+            count += 1
+    return count
+
+
 def sweep_orphan_folders(conn: sqlite3.Connection) -> int:
     """Move orphan top-level folders in companies/ to companies/.stale/.
 
     An orphan is a top-level subdirectory (not starting with `_` or `.`) whose
     name no `jobs` row's `prep_folder_path` tracks at the top level of
     companies/ (matched by folder name, not exact path — see
-    :func:`findajob.prep.quarantine.tracked_top_level_folder_names`) AND whose
+    :func:`findajob.prep.quarantine.tracked_top_level_folder_names`) and no
+    speculative research reference names (a job's `speculative_briefing_folder`,
+    a non-trashed request's `briefing_folder`) AND whose
     mtime is older than ORPHAN_FOLDER_MIN_AGE_MIN. The age guard prevents
     sweeping a folder mid-prep — a slow in-flight run hasn't yet written
     prep_folder_path.
@@ -644,6 +675,7 @@ def main() -> None:
             spec_count = reap_speculative_research(conn)
             podcast_count = reap_podcast(conn)
             study_materials_count = reap_study_materials(conn)
+            spec_restored = restore_referenced_speculative_folders(conn)
             orphans = sweep_orphan_folders(conn)
         finally:
             conn.close()
@@ -657,6 +689,7 @@ def main() -> None:
             speculative_failed=spec_count,
             podcast_failed=podcast_count,
             study_materials_failed=study_materials_count,
+            speculative_folders_restored=spec_restored,
             orphans_swept=orphans,
         )
 

@@ -320,7 +320,7 @@ the DB in the same request — no polling delay.
 - A job stuck in `prep_in_progress` for more than 60 min is reset. A stuck Phase A prep returns to `scored` so you can research it again; a stuck Phase B prep returns to `briefing_ready` and keeps its briefing.
 - A `briefing_ready` job left undecided for 14 days returns to `scored`, with its briefing kept (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS` changes the window; `0` turns the reset off).
 - Interview prep, speculative research, podcast and study-guide or flashcard runs that are stuck past their time limit are marked failed. The limits are `KIND_TIMEOUT_MINUTES` in `src/findajob/background_tasks.py`.
-- A folder in `companies/` that no job points to, and that is over 2 hours old, moves to `companies/.stale/`.
+- A folder in `companies/` that no job points to, and that no speculative research names, and that is over 2 hours old, moves to `companies/.stale/`. A speculative research folder that was already moved there comes back.
 
 ## Tag pinning strategy
 
