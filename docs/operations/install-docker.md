@@ -236,7 +236,7 @@ path enables. You'll need:
 
 | Key | Required? | What it funds | Free tier? |
 |---|---|---|---|
-| **OpenRouter** | Yes | All pipeline LLM calls + the in-app interview itself | Pay-as-you-go from $0; ~$1–2 per fully-prepped job |
+| **OpenRouter** | Yes | All pipeline LLM calls + the in-app interview itself | Pay-as-you-go from $0; about $1 per fully prepped job ([cost guide](../getting-started/cost.md)) |
 | **RapidAPI feed** (jobs-api14 — onboarding picker chooses the LinkedIn, Indeed or Bing endpoint) | Optional | LinkedIn + Indeed search ingestion | 150 requests/month BASIC (no credit card) |
 
 Skipping RapidAPI means LinkedIn + Indeed search is inactive, but

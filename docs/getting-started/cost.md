@@ -2,6 +2,8 @@
 
 Before signing up, you should know — with reasonable confidence — what running findajob will cost you per month. **OpenRouter** bills you directly for LLM calls, and you run the container on a machine you already operate. There's no findajob bill, no middleman, no usage-based markup. You can cap the LLM spend at any dollar amount you choose.
 
+Two optional services can bill you separately. RapidAPI (the LinkedIn, Indeed and Bing job search) has a free plan; only if you move to a paid plan (PRO, ULTRA or MEGA) does RapidAPI charge you, and the spend ceiling below does not count it ([`api-keys.md`](api-keys.md#rapidapi-optional)). A Gemini key for podcast audio is billed by Google; its spend is logged with the rest.
+
 This page answers three questions:
 
 1. [What does the LLM spend look like?](#llm-spend)
@@ -26,13 +28,13 @@ The figures come from [Monthly scenarios](#monthly-scenarios) below.
 
 Onboarding is a one-time $3–6 LLM cost, separate from monthly.
 
-These are real-data ranges from one production instance over a 10-day window in May 2026. Different patterns (different ingest volume, different role mix, heavy speculative use) will sit outside these ranges. See [Where the numbers come from](#where-the-numbers-come-from) for methodology, caveats, and sample-size honesty.
+These are real-data ranges from one production instance, measured in 2026 on the earlier Claude models (Opus 4.7 and 4.8). The prep steps that run on Claude cost less per token now, so prep spend today is likely lower; scoring runs on a different model and is unchanged. Different patterns (different ingest volume, different role mix, heavy speculative use) will sit outside these ranges. See [Where the numbers come from](#where-the-numbers-come-from) for methodology, caveats, and sample-size honesty.
 
 ---
 
 ## LLM spend
 
-LLM cost depends almost entirely on **how much you use findajob to prep applications**. Daily triage (the LLM scoring of every incoming job) is cheap because scoring is volume-driven but each score is $0.001–$0.003. Prep operations (writing a tailored resume, a cover, a briefing) are more expensive — $0.20–$0.30 each — but only happen when you flag a job for prep.
+LLM cost depends almost entirely on **how much you use findajob to prep applications**. Daily triage (the LLM scoring of every incoming job) is cheap because scoring is volume-driven but each score is $0.0015–$0.003. Prep operations (writing a tailored resume, a cover, a briefing) are more expensive — $0.20–$0.30 each — but only happen when you flag a job for prep.
 
 ### Per-operation costs
 
@@ -53,7 +55,14 @@ LLM cost depends almost entirely on **how much you use findajob to prep applicat
 
 ### Typical totals
 
-**One full prep run** (briefing + resume + cover + fit + critic + outreach + reviewer + company-research-if-uncached) sums to **~$0.80–$1.20**.
+**One full prep** costs **about $1**. Across 60 full preps on one instance (May–October 2026, earlier Claude models), half cost under $0.99, about three in four under $1.17 and about nine in ten under $1.32; the most expensive cost $2.98. It is paid in two steps (the step figures come from 64 Research it runs and 67 Write my application runs on the same instance):
+
+| Step | Roles | Median | About nine in ten under |
+|---|---|---|---|
+| **Research it** | `company_researcher`, `briefing_writer`, `fit_analyst` | $0.33 | $0.62 |
+| **Write my application** (Continue prep) | `resume_tailor`, `resume_change_reviewer`, `cover_letter_writer`, `recruiter_critic`, `outreach_drafter` | $0.63 | $0.96 |
+
+A prep with outreach drafts (only when `connections.csv` is uploaded) had a median of $1.14. Research it stops at Briefing ready, so a job you drop there costs only the first step.
 
 **Daily triage cost** depends on how many jobs are ingested. A typical day pulls 200–400 jobs through the scorer:
 
@@ -97,7 +106,7 @@ When the running monthly OpenRouter total crosses your configured cap:
 
 - **Triage continues to ingest; scoring halts.** New jobs keep landing in your database from every configured source — ingest itself makes no LLM calls. But every score call fails until the cap is raised or the month resets. Unscored jobs sit at `enriched` stage and re-enter the scoring queue automatically on the next triage after LLM calls resume. No data loss, but no scored shortlist either until then.
 - **New prep, interview-prep, and speculative-ingest requests are refused** with an HTTP 402 PaymentRequired response. The job page and the decide deck show "Your monthly budget is used up." with a **See spending** button; **Change budget** on Spending opens `/settings/spend-ceiling/` to adjust the cap, or wait until the next calendar month.
-- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job is reset at once, without waiting for the watchdog: a Phase A run returns to `scored`, and a Phase B run returns to `briefing_ready` with its briefing kept. You can then research the job again (or click Write my application) after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk in the prep folder under `companies/` and are cleaned up automatically the next time you research the same job.
+- **An in-flight prep that crosses the cap mid-run is aborted.** A full prep is a sequence of 6+ LLM calls; if the cap is crossed between calls, the next call raises and the prep stops. The job is reset at once, without waiting for the watchdog: a Phase A run returns to `scored`, and a Phase B run returns to `briefing_ready` with its briefing kept. You can then research the job again (or click Write my application) after raising the cap or when the next month rolls over. Partial artifacts (whatever was generated before the cap was hit) remain on disk under `companies/`. A Research it partial is moved to `companies/.stale/` the next time you research the same job; a Write my application partial stays in the job's folder, and the next Write my application writes into that folder. Nothing is deleted.
 - Spending says when your budget is nearly used (at 80% of the cap) or used up (at the cap), and Next steps shows a matching card.
 
 Reset is automatic at the start of each calendar month in your stack's local timezone — no action required.
@@ -106,13 +115,14 @@ The cap acts on the *next* LLM call: brief overshoots are possible (a call alrea
 
 ### Setting a reasonable cap
 
-The Settings page shows a suggested ceiling based on your expected weekly prep cadence. The recommendation uses a per-prep cost biased above the observed median so the cap covers roughly the upper-quartile of prep runs plus a small buffer for non-prep operations (interview prep, candidate-led briefing). The values it suggests align with the [Monthly scenarios](#monthly-scenarios) table:
+The Settings page suggests a ceiling from the number of applications you plan to submit per week. The suggestion is a fixed $17 a month for scoring and other small calls, plus $1.20 for each prep at 4.3 weeks a month. The $1.20 is above the measured median, so the cap covers about three preps in four. The choices on the page and the ceiling each one suggests:
 
-- 1 prep / week → ~$22
-- 3 preps / week → ~$32
-- 1 prep / day → ~$69
-- 3 preps / day (sprint mode) → ~$170
-- Heavier than that → either set a ceiling near the upper bound of your scenario row, or disable the cap and watch the Spending page
+- 1 application / week → ~$22
+- 3 applications / week → ~$32
+- 5 applications / week → ~$43
+- 10 applications / week → ~$69
+- 20 applications / week → ~$120
+- Heavier than that → set a ceiling near the upper bound of your [Monthly scenarios](#monthly-scenarios) row, or set no cap and watch the Spending page
 
 You can change the cap any time; resetting it doesn't lose state. If you'd rather not have a hard cap at all, the Spending page shows running month-to-date spend regardless.
 
@@ -122,15 +132,15 @@ You can change the cap any time; resetting it doesn't lose state. If you'd rathe
 
 Three things move LLM spend most:
 
-1. **Manual preps.** A full prep costs ~$1: "Research it" runs Phase A (research, briefing, fit analysis) and "Write my application" runs Phase B (resume, cover letter, critique, outreach). Cheap individually, accumulates with volume. The dominant lever on monthly spend.
-2. **Triage cadence and ingest volume.** Default triage runs once daily at 00:00 stack-time. Adding more frequent triage, more search queries, or more job sources scales scoring cost proportionally — but each individual score is so cheap that going from 200 to 500 jobs/day only adds ~$3/month.
+1. **Manual preps.** A full prep costs about $1: "Research it" runs Phase A (research, briefing, fit analysis) and "Write my application" runs Phase B (resume, cover letter, critique, outreach). Cheap individually, accumulates with volume. The dominant lever on monthly spend.
+2. **Triage cadence and ingest volume.** Default triage runs once daily at 00:00 stack-time. Adding more frequent triage, more search queries, or more job sources scales scoring cost proportionally. At $0.0015–$0.003 a score, going from 200 to 500 jobs/day adds about $13.50–$27/month.
 3. **Speculative cold-outreach.** Each speculative ingest runs `candidate_led_briefing` (~$1) plus a `speculative_roles_synth` step. Used sparingly is fine; used as the primary workflow gets expensive.
 
 Cost-reducing levers:
 
 - **Tune your prefilter.** Jobs that match `prefilter_rules.yaml` deny patterns are rejected before scoring — no LLM call. A well-tuned prefilter can cut triage cost in half. Edit it in the web UI at `/config/files/config/prefilter_rules.yaml`.
 - **Adjust scoring model.** Default is a small/cheap model. You won't drop below $0.0015/score without losing quality, but you can check what each call costs in **Cost per job** on the Spending page (`/spending/`).
-- **Skip preps you won't apply to.** The flagged-for-prep queue isn't a bookmark list. Research it stops at Briefing ready, so you can decide there before paying for Phase B; a full prep is ~$1.
+- **Skip preps you won't apply to.** Research it is not a bookmark: it costs about $0.33 and stops at Briefing ready, so you can decide there before paying for the application itself (about $0.63).
 
 ---
 
@@ -138,14 +148,14 @@ Cost-reducing levers:
 
 Every dollar in the ranges above is grounded in `cost_log` — findajob's per-call accounting table, which writes `cost_log.cost_usd` directly from OpenRouter's `response.usage.cost` field on every LLM call. No heuristic, no markup, no calibration: this is what OpenRouter actually charged.
 
-**Source data:** a 10-contiguous-day window in early May 2026 from one production findajob instance. Total in the window: ~2,750 calls across 12 distinct operations, ~40 full prep runs. The averages and ranges in the tables above are computed from that window. The lowest-cost day in the window had ~280 scores but only $0.62 of LLM spend — kept in the range floor but not the central estimate. The cause wasn't investigated; treat it as natural variance, not a target.
+**Source data:** one production findajob instance. The per-operation rates and the monthly scenarios come from a 10-contiguous-day window in early May 2026: ~2,750 calls across 12 distinct operations, ~40 full prep runs. The lowest-cost day in the window had ~280 scores but only $0.62 of LLM spend — kept in the range floor but not the central estimate. The cause wasn't investigated; treat it as natural variance, not a target. The per-prep figures in [Typical totals](#typical-totals) come from every full prep on that instance from 5 May to 30 October 2026 (60 preps). The Claude steps in both data sets ran on Opus 4.7 (Opus 4.8 from June), which cost $5/$25 per million input/output tokens; the current Opus 5.5 costs $4/$20, so a prep today likely costs less. Scoring, company research, fit analysis and the resume change review run on other models whose prices did not change. The cover letter is written twice when the first draft reads as machine-written, which adds back part of that saving. The Spending page shows what a job costs on your own instance.
 
 **Caveats:**
 
 - **n = 1 instance.** All numbers come from one running stack. A user with a different job-search shape — different ingest volume, different role mix, heavy speculative use, different scoring model — will see different totals.
 - **The window was prep-active.** Roughly 4 prep runs/day across the 10-day window puts the data closer to the "sprint mode" row of the TL;DR table than the "active user" row. The per-operation `$/call` rates are properties of the prompt + model combination and travel cleanly to any instance; the monthly scenarios in the table above extrapolate per-pattern, not from the window's full monthly run-rate.
 - **OpenRouter model swaps shift costs.** When a model deprecates or a new one drops in, prompt cache hits and per-token rates can move materially. Re-check the Spending page after major model migrations.
-- **Prompt caching is on by default.** OpenRouter's prompt cache discounts repeated system-prompt tokens at ~10% of base rate. Without caching, the numbers above would be 2–3× higher. Don't disable caching unless you have a specific reason.
+- **Prompt caching applies to the Claude steps only.** findajob marks the repeated part of each prompt for caching, and OpenRouter bills cached tokens at about 10% of the base rate. Only Anthropic models honour the marking; scoring and the Perplexity steps are billed in full.
 
 ---
 
