@@ -156,7 +156,7 @@ def test_searches_no_source_when_no_resolved_name_is_registered(tmp_path: Path) 
     assert searches_no_source(f, sentinel) is False  # absent, not onboarded: the default list
     assert using_default_sources(f, sentinel) is True
     sentinel.write_text("ok")
-    assert searches_no_source(f, sentinel) is True  # absent, onboarded: the user picked none
+    assert searches_no_source(f, sentinel) is True  # absent, onboarded: picked none before #1488
     assert using_default_sources(f, sentinel) is False
     for body, expected in [
         ("# header\n", True),

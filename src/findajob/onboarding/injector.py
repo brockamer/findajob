@@ -534,7 +534,7 @@ def inject(
 
         active_path = base_root / "config" / "active_sources.txt"
         if not active_path.exists():
-            # No picker emission → straight to Gmail-config gate.
+            # Defensive: the commit above always writes the file (#1488).
             decision = InjectionDecision(gate_to_feed_config=False, pending_adapter=None)
         else:
             from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS  # noqa: PLC0415
