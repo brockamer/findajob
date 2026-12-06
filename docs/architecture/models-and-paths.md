@@ -16,7 +16,7 @@ The default each role file ships with. An operator's choice on `/settings/models
 | `interview_prep` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 16384`; fires on `applied → interview` |
 | `study_guide_generator` / `flashcard_generator` | `openrouter:anthropic/claude-sonnet-5.5` | on-demand interview-study artifacts from `/materials/{fp}/` (#873/#1029) |
 | `podcast_scriptwriter` | `openrouter:anthropic/claude-opus-5.5` | interview-prep podcast script artifact |
-| `company_discoverer` | `openrouter:perplexity/sonar-reasoning-pro` | weekly Sun 02:00; emits `candidate_context/discovered_companies.md` + `.json`; field-agnostic, augments static `## Target Companies` |
+| `company_discoverer` | `openrouter:perplexity/sonar-reasoning-pro` | weekly Sun 02:00; emits `candidate_context/discovered_companies.md` + `.json`; field-agnostic; shown on the Learned page, not read by the scorer |
 | `company_researcher` | `openrouter:perplexity/sonar-reasoning-pro` | |
 | `fit_analyst` | `openrouter:perplexity/sonar-reasoning-pro` | appended to company briefing |
 | `candidate_led_briefing` | `openrouter:perplexity/sonar-deep-research` | async (1–5 min); drives speculative briefing pass |

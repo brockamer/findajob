@@ -8,13 +8,13 @@ Every script the scheduler or the web app launches (`triage.py`, `watchdog.py`, 
 
 A run the free-model limit stops (#1355) is not a failure. `discover_companies.py` prints `discovery: paused — <sentence>` and exits 0, as `triage.py` does; `interview_prep.py`, `run_speculative_research.py` and `find_contacts.py` exit 4 (`background_tasks.PAUSED_EXIT_CODE`), which `writeback_subprocess` records as a `paused` task; the prep orchestrator reads `find_contacts.py`'s 4 as a pause, not a failure. `run_speculative_research.py` leaves the request at `status='paused'` rather than `failed`. `rescore_all.py` stops at the first pause that is not a busy model, prints "Stopped early: the remaining jobs were not rescored. Run this again later." and exits 0. Rules and events: [`models-and-paths.md`](models-and-paths.md#free-mode).
 
-**Running a script by hand:** `docker compose exec scheduler <cmd>` from the stack directory.
+**Running a script by hand:** `docker compose exec -u 1000 scheduler <cmd>` from the stack directory. `docker compose exec` runs as root unless you pass `-u`. A command run as root can leave root-owned files (the database's `-wal` and `-shm` files, logs, prep folders) that the app cannot write until the container restarts, so pass the UID the container runs as: use your `PUID` for `1000`.
 
 ## Core pipeline scripts
 
 ### `triage.py`
 **Run by:** scheduler (daily 00:00 in the container's `TZ`). No arguments.
-**Manual run:** `docker compose exec scheduler python3 scripts/triage.py`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/triage.py`
 
 Fetches jobs from all sources, deduplicates, enriches with JD text, then scores with LLM in parallel (6 concurrent threads), writes to SQLite.
 
@@ -29,7 +29,7 @@ Fetches jobs from all sources, deduplicates, enriches with JD text, then scores 
 *Entry-point shim; implementation in `src/findajob/prep/orchestrator.py`.*
 
 **Run by:** `POST /board/jobs/{fp}/prep` (`--phase=a`), `POST /board/jobs/{fp}/continue-prep` (`--phase=b`) or `/regenerate` (both phases) as a detached subprocess; also callable manually (`--phase=all` is the default). Args: `company title url job_id`.
-**Manual run:** `docker compose exec scheduler python3 scripts/prep_application.py "Acme" "Engineer" "https://..." "<job_id>"`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/prep_application.py "Acme" "Engineer" "https://..." "<job_id>"`
 
 The job must already be at `prep_in_progress`. On any other stage the script logs `prep_not_claimed` and exits before it calls a model, because the final stage write is guarded on the claimed stage (#1141). Flag for Prep on the board claims the row and launches its own run, so do not also run this command for that job. `manual_prep.py` inserts its row at `prep_in_progress` for this reason, with `stage_updated` set to now and a `kind='prep'` `background_tasks` row so the watchdog resets the job if the run dies. A run with no task row is reset by the watchdog's stranded-job pass once `stage_updated` is older than the prep timeout (60 minutes): use `manual_prep.py`, or set `stage_updated` to now when you set the stage by hand. A NULL `stage_updated` is aged from `updated_at`, then `created_at`.
 
@@ -53,7 +53,7 @@ After Phase A: updates DB to `stage=briefing_ready`, sends ntfy notification. Af
 
 ### `watchdog.py`
 **Run by:** scheduler (every 10 min). No arguments.
-**Manual run:** `docker compose exec scheduler python3 scripts/watchdog.py`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/watchdog.py`
 
 Works from running `background_tasks` rows older than their kind's timeout, not from the job's stage alone. For each `kind='prep'` or `kind='prep_phase_b'` row older than 60 minutes it stops the run's process (whatever the job's stage, unless a newer prep task exists for the job; `watchdog_prep_signalled`), marks the task `failed`, and resets the job only when it failed that task and the job is still at `prep_in_progress`. One exception: a live `--phase=all` run in its Phase B (a `prep` task, the job at `briefing_ready`) is left running and unsignalled until the task is 120 minutes old (`watchdog_prep_extended`, once per sweep), so its result lands. An error on one row is rolled back and logged as `watchdog_prep_row_error` (with `error_type`), and the sweep continues. The resets are: Phase A rows back to `scored` via `findajob.actions.reset_prep_to_scored()` (writes an `audit_log` row and emits `prep_failed_reset`), Phase B rows back to `briefing_ready` via `reset_prep_to_briefing_ready`. A reset skips a job that a newer prep run has claimed (a newer `prep` or `prep_phase_b` task exists for it). After SIGTERM it waits up to 5 seconds for the process group to exit and sends SIGKILL to one still alive (`watchdog_prep_killed`). A second pass, `reap_stranded_prep`, resets a job that has been at `prep_in_progress` for longer than the prep timeout with no running prep task (`watchdog_stranded_prep_reset`): to `briefing_ready` when its folder holds a briefing, otherwise to `scored` with the folder path cleared. It sends no notice, and `watchdog_run` carries its count as `stranded_prep_reset`. Returns `briefing_ready` jobs older than the decision window (`FINDAJOB_BRIEFING_READY_WINDOW_DAYS`, default 14 days, `0` = off) to `scored`, keeping `prep_folder_path` (`briefing_ready_stale_reset`). Before the orphan sweep, a restore pass brings back any speculative research folder that a job or a non-trashed request names and that is missing (from `companies/.stale/`, or rebuilt from the stored research); the sweep then moves only folders nothing names, and `watchdog_run` carries the restore count as `speculative_folders_restored`. Emits a `watchdog_run` summary event at the end of each run.
 
@@ -61,13 +61,13 @@ Works from running `background_tasks` rows older than their kind's timeout, not 
 *Entry-point shim; implementation in `src/findajob/notifications/`.*
 
 **Run by:** scheduler (4 subcommands; see `docs/operations/README.md` → Notifications for the per-subcommand schedule and content).
-**Manual run:** `docker compose exec scheduler python3 scripts/notify.py <subcommand>`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/notify.py <subcommand>`
 
 ### `scripts/find_contacts.py` (entry-point shim)
 *Entry-point shim; implementation in `src/findajob/find_contacts.py`.*
 
 **Run by:** `scripts/prep_application.py` (step 5). Args: `company jd_text_excerpt outdir`.
-**Manual run:** `docker compose exec scheduler python3 scripts/find_contacts.py "Acme" "<jd-excerpt>" companies/<folder>`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/find_contacts.py "Acme" "<jd-excerpt>" companies/<folder>`
 
 Reads `data/connections.csv`, finds LinkedIn connections at the target company, generates personalized outreach drafts via the OpenRouter wrapper. A free-model pause (#1355) logs `find_contacts_paused` and exits 4.
 
@@ -77,7 +77,7 @@ Reads `data/connections.csv`, finds LinkedIn connections at the target company, 
 
 ### `manual_prep.py`
 **Run by:** manually (when you have a job outside the pipeline). Args: optional path to a job file (default: `manual_job.txt`).
-**Manual run:** `docker compose exec scheduler python3 scripts/manual_prep.py [path/to/job.txt]`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/manual_prep.py [path/to/job.txt]`
 
 File format:
 ```
@@ -92,7 +92,7 @@ Inserts the job into DB and runs `scripts/prep_application.py` at once, with a `
 
 ### `rescore_all.py`
 **Run by:** manually (after model or prompt changes). Optional flags: `--stage {scored,manual_review,enriched}`, `--min-score N`, `--limit N`, `--dry-run`, `--include-operator`.
-**Manual run:** `docker compose exec scheduler python3 scripts/rescore_all.py`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/rescore_all.py`
 
 Re-runs the scorer on jobs that have JD text and sit in `scored`, `manual_review` or `enriched` (`--stage` narrows it to one). Jobs further along (applied, interviewing, …) are not touched. `--dry-run` lists what would be rescored without calling a model.
 
@@ -100,19 +100,19 @@ By default it skips rows whose score the operator set (`scored_by='operator'`: p
 
 ### `backfill_scored_by.py`
 **Run by:** manually. No arguments.
-**Manual run:** `docker compose exec scheduler python3 scripts/backfill_scored_by.py`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/backfill_scored_by.py`
 
 Sets `jobs.scored_by` for existing rows, classifying heuristically from `score_flag_reason` and `ai_notes`; ambiguous rows become `llm`. Idempotent. Rows with `scored_by='operator'` are left alone.
 
 ### `rename_folders.py`
 **Run by:** manually. No arguments.
-**Manual run:** `docker compose exec scheduler python3 scripts/rename_folders.py`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/rename_folders.py`
 
 Renames `companies/` folders from old format (`{Company}_{date}_{time}`) to new format (`{Company}_{AbbrevTitle}_{date}_{time}`). Looks up DB for title, updates `prep_folder_path` in DB. Safe to re-run.
 
 ### `init_db.py`
 **Run by:** the container entrypoint on every start. No arguments.
-**Manual run:** `docker compose exec scheduler python3 scripts/init_db.py`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/init_db.py`
 
 Creates `data/pipeline.db` with all tables and applies any pending migrations. Safe to re-run — a no-op once the database is at the newest migration.
 
@@ -147,4 +147,4 @@ Run manually for debugging. Not part of normal pipeline operation.
 
 ### `debug_contacts.py`
 Shows contact matching diagnostics for a batch of jobs. Useful for debugging false positive/negative company-name matches.
-**Manual run:** `docker compose exec scheduler python3 scripts/diag/debug_contacts.py`
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/diag/debug_contacts.py`
