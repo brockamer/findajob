@@ -88,6 +88,8 @@ _OUTREACH_RECIPIENT_RE = re.compile(r" Outreach to ([^-]+?) - ")
 # files from the per-folder view — they exist for audit/recovery, not day-to-day display.
 _HIDE_FROM_VIEW_RE = re.compile(
     r"\.applied-\d{4}-\d{2}-\d{2}\.md$|\.bak$| Flashcards - .*\.json$|interview_prep_podcast_.*\.mp3$"
+    # The cover letter's voice flag (#1478): read by the job page, never a document.
+    r"|^\..*\.voice\.json$"
 )
 _APPLIED_DATE_RE = re.compile(r"\.applied-(\d{4}-\d{2}-\d{2})\.md$")
 

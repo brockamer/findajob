@@ -1299,3 +1299,44 @@ def test_redo_button_returns_when_the_notes_run_has_finished(base: Path) -> None
     assert "findajob is writing your interview notes." not in text
     assert "Redo the prep pack" in text
     assert _REDO_FORM.search(html)
+
+
+# ── the cover letter's voice flag (#1478) ──────────────────────────────────────
+
+_FLAG_INTRO = "Some sentences in this cover letter may still sound machine-written."
+
+
+def _flagged_job(base: Path, letter: str, lines: list[str]) -> None:
+    stem = Path(_n("Cover", "md")).stem
+    _drafts_job(
+        base,
+        extra_files={
+            _n("Cover", "md"): letter,
+            f".{stem}.voice.json": json.dumps({"lines": lines}),
+        },
+    )
+
+
+def test_the_cover_letter_flag_lists_the_lines_under_the_document(base: Path) -> None:
+    _flagged_job(base, "The audit wasn't a formality. It was the whole job. Thanks.", ["The audit wasn't a formality."])
+    html = _page(base)
+    text = visible_text(html)
+    cover = text.index("Cover letter")
+    assert text.index(_FLAG_INTRO) > cover
+    assert "Read it out loud before you send it, and rewrite any line you wouldn't say yourself." in text
+    assert "These are the lines to look at:" in text
+    assert text.index("The audit wasn't a formality.", text.index("These are the lines to look at:")) > cover
+    # The flag file is never listed as a document of its own.
+    assert "voice.json" not in text
+    assert_plain(html)
+
+
+def test_a_line_the_user_rewrote_drops_out_and_with_none_left_the_flag_is_gone(base: Path) -> None:
+    _flagged_job(base, "The audit took a month. Thanks.", ["The audit wasn't a formality."])
+    text = visible_text(_page(base))
+    assert _FLAG_INTRO not in text
+
+
+def test_no_flag_file_means_no_flag(base: Path) -> None:
+    _drafts_job(base)
+    assert _FLAG_INTRO not in visible_text(_page(base))

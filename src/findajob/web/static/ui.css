@@ -763,6 +763,25 @@ button.chip:hover {
   flex: 1 1 100%;
   order: 3;
 }
+.doc-flag {
+  flex: 1 1 100%;
+  order: 2;
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn);
+  border-radius: var(--r-s);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+.doc-flag p {
+  margin: 0 0 4px;
+}
+.doc-flag ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.doc-flag li {
+  overflow-wrap: anywhere;
+}
 .posting {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

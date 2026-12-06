@@ -184,6 +184,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
 <repo>/src/findajob/prep/resume_sections.py  # remove a tailored-resume Education section that holds only [MISSING: ...] flags (#1224)
+<repo>/src/findajob/prep/letter_voice.py      # find cover-letter sentence shapes that read as machine-written; rewrite request; the job page's flag file (#1478)
 <repo>/src/findajob/prep/change_report.py    # line diff for resume_change_reviewer; check every passage its JSON quotes and render the Resume Changes report (#1099)
 <repo>/src/findajob/find_contacts.py         # find_contacts implementation (called by scripts/find_contacts.py shim)
 <repo>/src/findajob/critique_aggregator/      # recruiter_critic aggregator (#265) — parse, anchor (fuzzy source-line), cluster, corpus, analyze, report, pipeline

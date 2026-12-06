@@ -285,7 +285,7 @@ Prep runs in two phases in the background. **Research it** runs Phase A (company
 | `{Prefix} Resume - {Company} - {Title} - {stamp}.md` | Tailored resume (your master resume reshaped for this posting) |
 | `{Prefix} Resume - … .docx` | Same, converted to Word for submission |
 | `{Prefix} Resume Changes - … .md` | What the tailor changed against your master resume. Every quoted passage is checked against the two resumes; a line marked `[UNVERIFIED]` quotes text that was not found, so do not rely on it |
-| `{Prefix} Cover - … .md` and `.docx` | Cover letter, voice-calibrated against your writing samples |
+| `{Prefix} Cover - … .md` and `.docx` | Cover letter, voice-calibrated against your writing samples. If some sentences may still sound machine-written, the job page lists them under the cover letter so you can rewrite them before you send it |
 | `{Prefix} Briefing - … .md` and `.docx` | Notes on the company — recent news, culture, known fit issues — plus the fit analysis (written in Phase A) |
 | `{Prefix} Critique - … .md` | Recruiter critique of the tailored resume |
 | `{Prefix} Outreach to {Contact} - … .txt` | Drafts for messaging LinkedIn connections at the company |
