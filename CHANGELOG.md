@@ -12,7 +12,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [0.44.1] — 2026-12-06
 
-This release stops tailored résumés and other drafts from being cut off partway, makes briefings read cleanly again on a job's page and in Word, stops an empty Active sources page from turning on the default sources, keeps company research from being cleared away early, and corrects the cost and getting-started guides.
+This release stops tailored résumés and other drafts from being cut off partway, centers a résumé's competencies line instead of showing its "::: centered" markers, makes briefings read cleanly again on a job's page and in Word, stops an empty Active sources page from turning on the default sources, keeps company research from being cleared away early, and corrects the cost and getting-started guides.
 
 No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade. One behaviour to know: a stack whose Active sources page was saved with nothing ticked used to search the default sources and now searches nothing, and says so on the page.
 
