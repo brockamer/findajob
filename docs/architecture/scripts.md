@@ -16,7 +16,7 @@ A run the free-model limit stops (#1355) is not a failure. `discover_companies.p
 **Run by:** scheduler (daily 00:00 in the container's `TZ`). No arguments.
 **Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/triage.py`
 
-Fetches jobs from all sources, deduplicates, enriches with JD text, then scores with LLM in parallel (6 concurrent threads), writes to SQLite. Scoring takes every `enriched` job, including ones an earlier run left unscored, so a run that fetches no jobs still scores them.
+Fetches jobs from all sources, deduplicates, enriches with JD text, then scores with LLM in parallel (6 concurrent threads), writes to SQLite. Scoring takes every `enriched` job, including ones an earlier run left unscored, so a run that fetches no jobs still scores them, unless the network was down for every fetch attempt (`scoring_skipped`, reason `network_down`).
 
 **Sources:**
 - LinkedIn / Indeed via RapidAPI jobs-api14 (per `config/active_sources.txt`).
