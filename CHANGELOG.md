@@ -13,6 +13,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Fixed
 
 - A nightly search that finds no new jobs now still scores the jobs an earlier search left unscored (after a free-model pause, a crash or a timeout), instead of leaving them waiting until a day that finds something. (#1459)
+- Re-running onboarding and picking no job source now searches nothing, instead of keeping the sources you picked before, some of which cost money. (#1488)
 
 ## [0.44.1] — 2026-12-06
 

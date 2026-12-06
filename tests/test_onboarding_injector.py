@@ -929,17 +929,24 @@ def test_inject_derives_active_sources_all_three_branches(tmp_path: Path) -> Non
     ]
 
 
-def test_inject_omits_active_sources_when_no_source_selection(tmp_path: Path) -> None:
-    """3g='none' path: no source files emitted → active_sources.txt does NOT exist.
+def test_inject_writes_header_only_active_sources_when_no_source_selection(tmp_path: Path) -> None:
+    """3g='none' path: no source files emitted → a header-only active_sources.txt (#1488).
 
-    This is what AC#5's `/settings/active-sources/` banner check actually
-    verifies — the banner state at `_active_sources_banner_state` is keyed on
-    file *presence*, not content. A user who picked 'none' must trip the
-    banner so they're prompted to choose adapters explicitly.
+    It names no source, so nothing is searched and the paid defaults never
+    apply, with or without the sentinel. Once onboarding finishes, the Next
+    steps "no sources" card fires (`searches_no_source`) exactly as it did for
+    an absent file, so the user is still prompted to pick sources.
     """
+    from findajob.fetchers.adapters.registry import searches_no_source, using_default_sources
+
     found = _minimal_found_dict()
     inject(tmp_path, found, skip_smoke_check=True)
-    assert not (tmp_path / "config" / "active_sources.txt").exists()
+    active = tmp_path / "config" / "active_sources.txt"
+    sentinel = tmp_path / "data" / ".onboarding-complete"
+    assert active.is_file()
+    assert not using_default_sources(active, sentinel)
+    sentinel.write_text("")
+    assert searches_no_source(active, sentinel)
 
 
 # ── #1355: finishing setup in free mode checks the key without a paid call ────

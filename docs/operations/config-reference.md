@@ -95,7 +95,8 @@ The section runs to the next heading of the same or higher level, so its sub-sec
 > `jobs-api14`, `jobs-api14-indeed`, `greenhouse`, `ashby`, `lever` and
 > `gmail`. After onboarding finishes, a missing `active_sources.txt` means
 > no adapters run. A file that is present but lists no names (the Active
-> sources page saved with nothing ticked) means nothing is searched.
+> sources page saved with nothing ticked, or onboarding with no source
+> picked) means nothing is searched.
 
 LinkedIn and Indeed search queries. One per line. Blank lines and `#` comments ignored.
 
@@ -366,6 +367,9 @@ live connection test against every query in `config/jsearch_queries.txt`.
 
 **To change your active source after onboarding:** visit `/onboarding/?mode=rerun`.
 Section 3h re-runs the picker; the new choice overwrites `config/active_sources.txt`.
+If you pick no source, the file is rewritten with no source names, so nothing is
+searched until you tick a source at `/settings/active-sources/`. The earlier file
+is kept under `.backups/{UTC-stamp}/`.
 
 See `docs/getting-started/api-keys.md` for per-feed sign-up walkthroughs.
 

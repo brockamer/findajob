@@ -29,7 +29,7 @@ from typing import NamedTuple
 from findajob import openrouter_credits
 from findajob.audit import log_event
 from findajob.env_file import check_value
-from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS
+from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS, active_sources_lock
 from findajob.llm.model_resolver import free_mode_enabled
 
 # Imported lazily inside inject() to avoid a circular import on the
@@ -175,6 +175,7 @@ def _emission_consistency_warnings(base_root: Path, found: dict[str, str]) -> No
 
 
 _DERIVED_ACTIVE_SOURCES_RELPATH = "config/active_sources.txt"
+_NO_SOURCE_PICKED_HEADER = "# No job source picked in onboarding. Tick sources on Settings -> Active sources.\n"
 
 
 # Onboarding-time mapping from 3g answer-files (interview source-selection) to
@@ -188,7 +189,9 @@ _RAPIDAPI_FALLBACK = "jobs-api14"
 def _derive_active_sources(found: dict[str, str]) -> list[str]:
     """Return the ordered adapter list to write to ``config/active_sources.txt``.
 
-    Empty list = no file should be written. Each branch contributes only when
+    An empty list means the candidate picked no source: ``inject()`` writes a
+    file with only a comment line, which reads as nothing searched (#1488). Each
+    branch contributes only when
     its emission body has non-blank, non-comment content; an emitted-but-empty
     file is treated as "not selected" (matches the user's lived experience of
     skipping that branch in the interview).
@@ -406,7 +409,7 @@ def inject(
 
     # Derive active_sources.txt content from the source-selection emission
     # files (#680). Empty list = user picked 'none' or skipped every source
-    # branch; no file should be written.
+    # branch; a header-only file is written so nothing is searched (#1488).
     derived_active_sources = _derive_active_sources(found)
 
     # Ensure target directories exist (required + any optional that was provided)
@@ -414,8 +417,7 @@ def inject(
     for opt_name, opt_relpath in _OPTIONAL_DESTINATIONS.items():
         if opt_name in found:
             parent_relpaths.append(opt_relpath)
-    if derived_active_sources:
-        parent_relpaths.append(_DERIVED_ACTIVE_SOURCES_RELPATH)
+    parent_relpaths.append(_DERIVED_ACTIVE_SOURCES_RELPATH)
     if new_env_content is not None:
         parent_relpaths.append(_ENV_FILE_RELPATH)
     for relpath in parent_relpaths:
@@ -468,17 +470,21 @@ def inject(
                 fh.write(body)
 
         # Stage the derived config/active_sources.txt (#680). One line per
-        # adapter name, trailing newline. Skipped entirely when the user
-        # picked 'none' / skipped every source branch — absence is the
-        # signal that /settings/active-sources/ uses to show its banner.
-        if derived_active_sources:
-            active_dest = base_root / _DERIVED_ACTIVE_SOURCES_RELPATH
-            fd, active_tmp_name = tempfile.mkstemp(
-                prefix=active_dest.name + ".", suffix=".tmp", dir=str(active_dest.parent)
-            )
-            tempfiles.append((active_tmp_name, active_dest))
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+        # adapter name, trailing newline. When the user picked 'none' the file
+        # holds only a comment line: a present file with no names searches
+        # nothing (#1472). Leaving the file out would keep a re-run's earlier
+        # sources, and an absent file reads as the paid defaults while
+        # inject() has the sentinel removed (#1488).
+        active_dest = base_root / _DERIVED_ACTIVE_SOURCES_RELPATH
+        fd, active_tmp_name = tempfile.mkstemp(
+            prefix=active_dest.name + ".", suffix=".tmp", dir=str(active_dest.parent)
+        )
+        tempfiles.append((active_tmp_name, active_dest))  # register immediately so rollback sees it
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            if derived_active_sources:
                 fh.write("\n".join(derived_active_sources) + "\n")
+            else:
+                fh.write(_NO_SOURCE_PICKED_HEADER)
 
         # Stage the merged data/.env if there are any env updates
         if new_env_content is not None:
@@ -512,9 +518,12 @@ def inject(
                     status_code=status,
                 )
 
-        # Commit: os.replace every staged tempfile into place
-        for tmp_name, dest in tempfiles:
-            os.replace(tmp_name, dest)
+        # Commit: os.replace every staged tempfile into place. The active-sources
+        # lock is held across the commit so a triage swap of a retired source
+        # cannot write its stale list over this run's choice (#1488).
+        with active_sources_lock(base_root / _DERIVED_ACTIVE_SOURCES_RELPATH):
+            for tmp_name, dest in tempfiles:
+                os.replace(tmp_name, dest)
         tempfiles = []  # all committed
 
         # Decide whether to gate to feed-config first. The sentinel is always
@@ -528,7 +537,7 @@ def inject(
 
         active_path = base_root / "config" / "active_sources.txt"
         if not active_path.exists():
-            # No picker emission → straight to Gmail-config gate.
+            # Defensive: the commit above always writes the file (#1488).
             decision = InjectionDecision(gate_to_feed_config=False, pending_adapter=None)
         else:
             from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS  # noqa: PLC0415
