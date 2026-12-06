@@ -32,11 +32,9 @@ def _build_rows() -> list[dict]:
     """Per-adapter row state for the template — checked + is_configured."""
     # Module-attr lookup (not import-time binding) so test monkeypatches on
     # `registry._active_sources_path` propagate to the route at call time.
-    path = _registry._active_sources_path()
-    if path.exists():
-        active = set(_registry._read_active_sources(path))
-    else:
-        active = set(_registry._DEFAULT_ACTIVE_SOURCES)
+    # What is ticked is what is searched: the defaults only in the absent-file,
+    # not-yet-onboarded cell (#1472).
+    active = set(_registry._read_active_sources())
 
     rows: list[dict] = []
     for cls in _registry.REGISTERED_ADAPTERS:
@@ -61,12 +59,21 @@ def _build_rows() -> list[dict]:
 def get_active_sources_editor(request: Request) -> HTMLResponse:
     """Render the active-sources editor with current values + per-row badges."""
     rows = _build_rows()
-    file_present = _registry._active_sources_path().exists()
+    using_defaults = _registry.using_default_sources()
+    try:
+        nothing_ticked = _registry.searches_no_source()
+    except (OSError, UnicodeDecodeError):
+        nothing_ticked = False
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
         name="settings/active_sources.html",
-        context={"rows": rows, "file_present": file_present, "swap_notices": _swap_notices(request)},
+        context={
+            "rows": rows,
+            "using_defaults": using_defaults,
+            "nothing_ticked": nothing_ticked,
+            "swap_notices": _swap_notices(request),
+        },
     )
 
 

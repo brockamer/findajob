@@ -19,6 +19,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- Saving the Active sources page with nothing ticked now searches nothing, instead of quietly switching on the default sources, some of which cost money. (#1472)
 - Research findajob does on a company you asked it to look into is no longer cleared away two hours later, so preparing a job from it no longer pays for the same research twice. Research already cleared away is brought back. (#1483)
 
 ## [0.44.0] — 2026-12-06

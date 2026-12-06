@@ -40,12 +40,12 @@ def client(tmp_path: Path, active_sources_path: Path, monkeypatch: pytest.Monkey
 
     # Point registry._active_sources_path() at our tmp file.
     monkeypatch.setattr(registry, "_active_sources_path", lambda: active_sources_path)
-    # Point _onboarding_complete_path() at a nonexistent tmp path too (#681) — without
+    # Point _onboarding_complete_path() at a tmp path that does not exist (#681) — without
     # this, tests run in the "active_sources.txt absent + sentinel present" cell on
     # any environment where BASE/data/.onboarding-complete exists, which would flip
-    # several banner/render expectations. The dedicated mark_complete() call below
-    # writes its own sentinel under tmp_path/data/.onboarding-complete.
-    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: tmp_path / "data" / ".onboarding-complete")
+    # several banner/render expectations. Tests for that cell write this file; the
+    # mark_complete() call below writes the app's own sentinel, a different file.
+    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: tmp_path / "registry-sentinel")
 
     # pipeline.db schema via production migration runner.
     db = tmp_path / "pipeline.db"
@@ -171,16 +171,136 @@ def test_post_validates_adapter_names_against_registry(client: TestClient, activ
     assert active_sources_path.read_text() == original  # File untouched
 
 
-def test_post_empty_selection_writes_header_only(client: TestClient, active_sources_path: Path) -> None:
-    """Empty checkbox set → file with only header comment. `_read_active_sources`
-    treats this as empty → falls back to default → banner re-appears."""
+NOTHING_TICKED = "Nothing is ticked, so findajob isn't looking for new jobs."
+
+
+def _notice(html: str) -> bool:
+    from bs4 import BeautifulSoup
+
+    return BeautifulSoup(html, "html.parser").find(attrs={"data-testid": "no-sources-notice"}) is not None
+
+
+def test_post_empty_selection_searches_nothing(client: TestClient, active_sources_path: Path) -> None:
+    """Empty checkbox set → header-only file, which reads as an empty list (#1472), never the
+    defaults; no paid source is switched on, and the page then shows no box ticked."""
     resp = client.post("/settings/active-sources/", data=[])
     assert resp.status_code == 200
     assert "Saved" in resp.text
     assert active_sources_path.exists()
+    assert [ln for ln in active_sources_path.read_text().splitlines() if not ln.startswith("#")] == []
     parsed = registry._read_active_sources(active_sources_path)
-    # Empty file body (header only) falls back to default per existing behavior.
-    assert parsed == list(registry._DEFAULT_ACTIVE_SOURCES)
+    assert parsed == []
+    assert not set(parsed) & set(registry._DEFAULT_ACTIVE_SOURCES)
+    page = client.get("/settings/active-sources/")
+    assert _checked_adapters(page.text) == set()
+
+
+def test_post_empty_selection_drops_unsearched_name_and_searches_nothing(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    """A list that holds only a name with no successor: an empty save drops it and the
+    result is `[]`, not the defaults (#1472)."""
+    active_sources_path.write_text("some-retired-name\n")
+    assert "some-retired-name" not in registry.RETIRED_SUCCESSORS
+    client.post("/settings/active-sources/", data=[])
+    assert registry._read_active_sources(active_sources_path) == []
+    assert "some-retired-name" not in active_sources_path.read_text()
+
+
+def test_post_empty_selection_keeps_retired_name_with_successor_and_adds_nothing_paid(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    """A retired name with a successor stays in the file (#1460) so triage can swap it; an
+    empty save adds nothing else, so no default source is switched on (#1472)."""
+    active_sources_path.write_text("jsearch\n")
+    client.post("/settings/active-sources/", data=[])
+    parsed = registry._read_active_sources(active_sources_path)
+    assert parsed == ["jsearch"]
+    assert not set(parsed) & set(registry._DEFAULT_ACTIVE_SOURCES)
+    assert _checked_adapters(client.get("/settings/active-sources/").text) == set()
+
+
+def test_get_shows_nothing_ticked_line_for_a_header_only_file(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("# header only\n")
+    resp = client.get("/settings/active-sources/")
+    assert _checked_adapters(resp.text) == set()
+    assert _notice(resp.text)
+    assert NOTHING_TICKED in resp.text
+
+
+def test_absent_file_after_onboarding_ticks_nothing_and_shows_the_line(
+    client: TestClient, active_sources_path: Path, tmp_path: Path
+) -> None:
+    """The user picked none in onboarding (#1472): the page shows what is searched, not the defaults."""
+    (tmp_path / "registry-sentinel").write_text("ok")
+    assert not active_sources_path.exists()
+    resp = client.get("/settings/active-sources/")
+    assert _checked_adapters(resp.text) == set()
+    assert "Currently using defaults" not in resp.text
+    assert _notice(resp.text)
+    assert NOTHING_TICKED in resp.text
+
+
+def test_save_with_no_change_after_onboarding_switches_no_paid_source_on(
+    client: TestClient, active_sources_path: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "registry-sentinel").write_text("ok")
+    page = client.get("/settings/active-sources/")
+    ticked = sorted(_checked_adapters(page.text))
+    resp = client.post("/settings/active-sources/", data={"adapter": ticked} if ticked else [])
+    assert resp.status_code == 200
+    assert [ln for ln in active_sources_path.read_text().splitlines() if not ln.startswith("#")] == []
+    parsed = registry._read_active_sources(active_sources_path)
+    assert parsed == []
+    assert not set(parsed) & set(registry._DEFAULT_ACTIVE_SOURCES)
+
+
+def test_absent_file_before_onboarding_ticks_defaults_with_the_note_and_no_line(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    assert not active_sources_path.exists()
+    resp = client.get("/settings/active-sources/")
+    assert _checked_adapters(resp.text) == set(registry._DEFAULT_ACTIVE_SOURCES)
+    assert "Currently using defaults" in resp.text
+    assert not _notice(resp.text)
+
+
+def test_a_present_file_never_shows_the_defaults_note(client: TestClient, active_sources_path: Path) -> None:
+    active_sources_path.write_text("# header only\n")
+    assert "Currently using defaults" not in client.get("/settings/active-sources/").text
+
+
+@pytest.mark.parametrize("listed", ["jobs-apl4\n", "jsearch\n"])
+def test_get_shows_nothing_ticked_line_for_a_file_of_only_unsearched_names(
+    client: TestClient, active_sources_path: Path, listed: str
+) -> None:
+    """A typo-only or retired-only file searches nothing, and no box is ticked (#1472)."""
+    active_sources_path.write_text(listed)
+    resp = client.get("/settings/active-sources/")
+    assert _checked_adapters(resp.text) == set()
+    assert _notice(resp.text)
+    assert NOTHING_TICKED in resp.text
+
+
+def test_get_shows_no_nothing_ticked_line_for_one_registered_name_beside_a_typo(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    active_sources_path.write_text("jobs-apl4\ngreenhouse\n")
+    resp = client.get("/settings/active-sources/")
+    assert not _notice(resp.text)
+
+
+def test_get_shows_no_nothing_ticked_line_when_file_absent_or_has_names(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    assert not active_sources_path.exists()
+    absent = client.get("/settings/active-sources/")
+    assert not _notice(absent.text)
+    assert NOTHING_TICKED not in absent.text
+    active_sources_path.write_text("greenhouse\n")
+    named = client.get("/settings/active-sources/")
+    assert not _notice(named.text)
+    assert NOTHING_TICKED not in named.text
 
 
 def test_post_atomic_write_via_tmp_rename(

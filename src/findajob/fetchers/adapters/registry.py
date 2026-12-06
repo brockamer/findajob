@@ -93,7 +93,8 @@ _PLAIN_NAMES: dict[str, str] = {
     "jobs-api14": "Jobs API",
 }
 
-# Default when config/active_sources.txt is missing or empty: every adapter
+# Default when config/active_sources.txt is missing (a present file, even an
+# empty one, is never replaced by it, #1472): every adapter
 # whose pre-#410.5 behavior was "fired by the orchestrator regardless of
 # active_sources.txt." Pre-#410.5 the orchestrator fired the four
 # fetch_*_jobs wrappers (greenhouse / ashby / lever / gmail) unconditionally
@@ -135,23 +136,25 @@ def _read_active_sources(
 ) -> list[str]:
     """Return the list of adapter names active for this stack.
 
-    Five-cell semantic (#681):
+    Five-cell semantic (#681, #1472):
 
     | `.onboarding-complete` | `active_sources.txt`     | Result                    |
     |------------------------|--------------------------|---------------------------|
     | absent                 | absent                   | `_DEFAULT_ACTIVE_SOURCES` |
     | absent                 | present                  | parse file                |
     | present                | absent                   | `[]`                      |
-    | present                | header-only / empty      | `_DEFAULT_ACTIVE_SOURCES` |
+    | present                | header-only / empty      | `[]`                      |
     | present                | with names               | parse file                |
 
-    The "present + absent → []" cell is the bug fix: post-onboarding, file
-    absent now means "user explicitly picked none in Phase-3g source-selection"
-    rather than "fall back to default". The "absent + absent → default" cell
-    preserves legacy-stack behavior (stacks pre-dating `/settings/active-sources/`
-    in #603 that have never written the file). The "present + header-only →
-    default" cell preserves the `/settings/` "uncheck-everything → revert to
-    default" UX documented at `_write_active_sources` below.
+    A present file is the user's choice and is parsed whatever the sentinel
+    says: no names in it means search nothing, never the defaults, because the
+    defaults include paid RapidAPI sources the user did not tick (#1472). The
+    Active sources page writes a header-only file when nothing is ticked.
+
+    An absent file is read by the sentinel. "present + absent → []" means the
+    user picked none in the onboarding source selection. "absent + absent →
+    default" keeps the behavior of legacy stacks that pre-date
+    `/settings/active-sources/` (#603) and have never written the file.
     """
     target = path or _active_sources_path()
     if target.exists():
@@ -161,7 +164,7 @@ def _read_active_sources(
             if not line or line.startswith("#"):
                 continue
             names.append(line)
-        return names if names else list(_DEFAULT_ACTIVE_SOURCES)
+        return names
 
     sentinel = onboarding_complete_path or _onboarding_complete_path()
     if sentinel.exists():
@@ -247,6 +250,27 @@ def listed_sources(path: Path | None = None) -> list[str]:
     return [
         line.strip() for line in target.read_text().splitlines() if line.strip() and not line.strip().startswith("#")
     ]
+
+
+def using_default_sources(path: Path | None = None, onboarding_complete_path: Path | None = None) -> bool:
+    """True when `_read_active_sources` falls back to `_DEFAULT_ACTIVE_SOURCES`: the
+    file is absent and onboarding has not finished (the legacy-stack cell)."""
+    target = path or _active_sources_path()
+    sentinel = onboarding_complete_path or _onboarding_complete_path()
+    return not target.exists() and not sentinel.exists()
+
+
+def searches_no_source(path: Path | None = None, onboarding_complete_path: Path | None = None) -> bool:
+    """True when none of the names `_read_active_sources` resolves is a registered
+    adapter, so findajob searches nothing (#1472).
+
+    That covers a present file with no names, only unknown names (a typo) or only
+    retired names (including `jsearch` before triage swaps it), and an absent file
+    after onboarding finished (the user picked none). False for an absent file
+    before onboarding finishes, which resolves to the default list.
+    """
+    registered = {cls.name for cls in REGISTERED_ADAPTERS}
+    return not any(name in registered for name in _read_active_sources(path, onboarding_complete_path))
 
 
 def skipped_sources(path: Path | None = None) -> list[SkippedSource]:
@@ -463,9 +487,8 @@ def _write_active_sources(names: list[str], path: Path | None = None) -> None:
     Header comment + one adapter name per line. Atomic via tmp + os.replace
     so a crash mid-write doesn't truncate the file (matches the
     `gmail_imap.save_config` pattern). Empty `names` produces a header-only
-    file — `_read_active_sources` treats that as empty and falls back to
-    `_DEFAULT_ACTIVE_SOURCES`, which is the intentional behavior for the
-    settings UI's "uncheck everything → revert to default" flow.
+    file, which `_read_active_sources` reads as `[]`: nothing is searched, and
+    the defaults are not switched on (#1472).
     """
     import os
 
