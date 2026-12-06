@@ -83,8 +83,9 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _RATHER_THAN = re.compile(r"\brather than\b", re.I)
 _RATHER_THAN_LIMIT = 1
-_FRAGMENT_WORDS = 3
-_FRAGMENT_RUN = 2
+# A run of fragments: three sentences of up to three words in a row, or two of up
+# to two words ("No shortcuts. No guesses."). Two short plain sentences pass.
+_FRAGMENT_RUNS = ((3, 3), (2, 2))  # (run length, max words per sentence)
 
 _DATE_LINE = re.compile(r"^[A-Z][a-z]+ \d{1,2}, \d{4}$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -121,7 +122,7 @@ class Hit:
 
 def letter_body(letter_md: str) -> str:
     """The letter's body: no heading, contact line, date, addressee, Re: line or signature."""
-    lines = [_ITALIC_SPAN.sub("a quote", ln.strip()) for ln in letter_md.splitlines()]
+    lines = [ln.strip() for ln in letter_md.splitlines()]
     kept: list[str] = []
     for ln in lines:
         if not ln or ln.startswith("#") or ln.startswith("**") or ln == "---":
@@ -171,26 +172,35 @@ def find_ai_cadence(letter_md: str) -> list[Hit]:
     """Every flagged shape in the letter's body, in order of position."""
     body = letter_body(letter_md)
     spans = _sentence_spans(body)
+    # A quote in italics is someone else's words: a match that starts inside one is skipped.
+    # The text itself is left alone, so a flagged sentence is quoted exactly as the letter has it.
+    italics = [(m.start(), m.end()) for m in _ITALIC_SPAN.finditer(body)]
+
+    def in_italics(pos: int) -> bool:
+        return any(a <= pos < b for a, b in italics)
+
     found: list[tuple[int, Hit]] = []
     for kind, pattern in _PATTERNS:
         for m in pattern.finditer(body):
-            found.append((m.start(), Hit(kind, _sentence_at(spans, body, m.start()))))
+            if not in_italics(m.start()):
+                found.append((m.start(), Hit(kind, _sentence_at(spans, body, m.start()))))
 
     rather = list(_RATHER_THAN.finditer(body))
     if len(rather) > _RATHER_THAN_LIMIT:
         m = rather[_RATHER_THAN_LIMIT]
         found.append((m.start(), Hit("rather_than", _sentence_at(spans, body, m.start()))))
 
-    run: list[tuple[int, int]] = []
-    for s, e in spans:
-        if run and "\n" in body[run[-1][1] : s]:
-            run = []  # a run never crosses a paragraph break
-        if len(body[s:e].split()) <= _FRAGMENT_WORDS:
-            run.append((s, e))
-            if len(run) == _FRAGMENT_RUN:
-                found.append((run[0][0], Hit("fragments", " ".join(body[a:b] for a, b in run))))
-        else:
-            run = []
+    for run_len, max_words in _FRAGMENT_RUNS:
+        run: list[tuple[int, int]] = []
+        for st, en in spans:
+            if run and "\n" in body[run[-1][1] : st]:
+                run = []  # a run never crosses a paragraph break
+            if len(body[st:en].split()) <= max_words:
+                run.append((st, en))
+                if len(run) == run_len:
+                    found.append((run[0][0], Hit("fragments", " ".join(body[a:b] for a, b in run))))
+            else:
+                run = []
 
     found.sort(key=lambda pair: pair[0])
     return [hit for _, hit in found]

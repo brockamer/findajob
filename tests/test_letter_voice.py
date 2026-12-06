@@ -214,3 +214,28 @@ def test_known_tradeoff_a_gerund_after_was_not_counts_as_a_contrast() -> None:
     The price is this plain narrative counting too; it costs one rewrite.
     """
     assert "contrast" in _kinds("The line was not running when I arrived. It was down for a retool.")
+
+
+def test_a_flagged_sentence_with_italics_is_quoted_as_the_letter_has_it(tmp_path) -> None:
+    """Re-look finding: the stored sentence must be findable in the letter, so the page can show it."""
+    from findajob.prep.letter_voice import remaining_flagged_lines, write_flag
+
+    cover = tmp_path / "c.md"
+    flagged = "As *the plant manager* saw it, the role wasn't paperwork."
+    cover.write_text(_letter(f"{flagged} It was the core of how the plant runs every day."))
+    hits = find_ai_cadence(cover.read_text())
+    assert [h.sentence for h in hits if h.kind == "contrast"] == [flagged]
+    write_flag(cover, hits)
+    assert remaining_flagged_lines(cover) == [flagged]
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["I'm available immediately. Thank you.", "I can relocate. I live nearby. The drive is short and easy."],
+)
+def test_two_short_plain_sentences_are_not_fragments(body: str) -> None:
+    assert "fragments" not in _kinds(f"I ran the depot for four years and kept it on schedule.\n\n{body}")
+
+
+def test_three_short_sentences_in_a_row_are_fragments() -> None:
+    assert "fragments" in _kinds("We counted every pallet. No shortcuts. No guesses. Just counts. It took a week.")
