@@ -155,3 +155,16 @@ def test_drop_repeated_title_matches_whole_words_only() -> None:
     assert drop_repeated_title("<h1>Jane Marsden</h1>", "Mars").startswith("<h1>")
     assert drop_repeated_title("<h1>Cover Letter</h1>", "Co").startswith("<h1>")
     assert drop_repeated_title("<h1>Briefing | Mars | Lead</h1><p>x</p>", "Mars") == "<p>x</p>"
+
+
+def test_type_change_inside_a_nested_list_keeps_the_parent_items_in_place() -> None:
+    out = _squash(render_markdown("1. A\n  - x\n  1. y\n2. B\n"))
+    # B stays a top-level item; nothing is pulled into an inner list.
+    assert out.endswith("<li>B</li></ol>")
+    assert "\n\n" not in normalize_list_indent("1. A\n  - x\n  1. y\n2. B\n")
+
+
+def test_a_reply_that_starts_with_an_indented_list_is_a_list() -> None:
+    out = _squash(render_markdown("    - a\n    - b\nText\n"))
+    assert "<pre>" not in out
+    assert "<li>a</li><li>b" in out

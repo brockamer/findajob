@@ -30,7 +30,9 @@ def normalize_list_indent(text: str) -> str:
     fence: str | None = None  # the opening fence run, e.g. "```" or "````"
     fence_shift = 0  # how far a fence inside a list item was moved; its body moves with it
     in_code = False  # inside a top-level indented (4-space) code block
-    after_blank = True
+    # False at the start: an LLM reply that begins with an indented list is a
+    # list, not a code block.
+    after_blank = False
     for line in text.split("\n"):
         if fence is not None:
             out.append(_shift(line, fence_shift))
@@ -76,10 +78,12 @@ def normalize_list_indent(text: str) -> str:
                 stack.pop()
             level = len(stack)
             kind = "ul" if marker.group(2) in "-*+" else "ol"
-            if not after_blank and kind_at_level.get(level, kind) != kind:
-                # A bullet right after a numbered item at the same level (or the
-                # reverse) starts a new list. A blank line makes both renderers
-                # agree; without it sane_lists glues the line onto the item.
+            if level == 0 and not after_blank and kind_at_level.get(level, kind) != kind:
+                # A bullet right after a numbered item (or the reverse) starts a
+                # new list. A blank line makes both renderers agree; without it
+                # sane_lists glues the line onto the item. Only at the top level:
+                # inside a list item a blank line would pull the parent's next
+                # item into the inner list in Python-Markdown.
                 out.append("")
             kind_at_level[level] = kind
             for deeper in [k for k in kind_at_level if k > level]:
