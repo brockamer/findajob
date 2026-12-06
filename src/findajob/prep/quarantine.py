@@ -101,26 +101,44 @@ def restore_speculative_folder(conn: sqlite3.Connection, companies_dir: str, fol
       file, symlink, even an empty or briefing-less folder); nothing is touched.
     * ``"restored_from_stale"`` — ``companies_dir/.stale/<name>`` was moved back
       with ``os.rename``. Only the exact name is restored, never a suffixed
-      ``.stale/<name>_xxxx`` variant.
-    * ``"rebuilt_from_db"`` — a new folder was created and ``briefing.md``
-      written, byte for byte, from ``speculative_requests.briefing_md``.
-    * ``"unavailable"`` — neither source has the research.
+      ``.stale/<name>_xxxx`` variant, and only when its ``briefing.md`` is a
+      non-empty regular file (otherwise it stays in ``.stale/``).
+    * ``"rebuilt_from_db"`` — ``briefing.md`` was written, byte for byte, from
+      ``speculative_requests.briefing_md`` into a ``.restore-*`` temp folder that
+      was then renamed into place.
+    * ``"unavailable"`` — neither source has the research, ``companies_dir`` is
+      not an existing directory (it is never created), or the write failed.
 
     A live path is never overwritten, merged into or replaced. ``os.rename``
     onto an existing empty directory silently replaces it on Linux, so the
     destination is checked with ``lexists`` (which also sees a dangling
-    symlink) immediately before the move, and the rebuild uses ``os.mkdir``
-    rather than ``makedirs(exist_ok=True)``.
+    symlink) immediately before each move.
+
+    A failed restore logs ``speculative_folder_restore_failed``. The watchdog
+    calls this every run, so the event repeats on each run while the cause
+    persists, and the health check counts it. No log-once state is kept.
     """
     if not _is_safe_bare_name(folder_name):
         return "invalid_name"
+
+    if not os.path.isdir(companies_dir):
+        return "unavailable"
 
     live = os.path.join(companies_dir, folder_name)
     if os.path.lexists(live):
         return "present"
 
+    # A stale copy is restored only when it holds a usable briefing: a regular
+    # file (not a symlink) that is not empty. Otherwise it stays where it is.
     stale = os.path.join(companies_dir, ".stale", folder_name)
-    if os.path.isdir(stale) and not os.path.islink(stale):
+    stale_briefing = os.path.join(stale, "briefing.md")
+    if (
+        os.path.isdir(stale)
+        and not os.path.islink(stale)
+        and os.path.isfile(stale_briefing)
+        and not os.path.islink(stale_briefing)
+        and os.path.getsize(stale_briefing) > 0
+    ):
         try:
             if os.path.lexists(live):
                 return "present"
@@ -141,30 +159,45 @@ def restore_speculative_folder(conn: sqlite3.Connection, companies_dir: str, fol
     if row is None:
         return "unavailable"
 
+    # Build in a dot-named temp folder (the sweep and the quarantine skip dot
+    # names), then rename it into place, so a half-written folder never sits at
+    # the live name.
+    tmp = os.path.join(companies_dir, f".restore-{folder_name}-{os.urandom(4).hex()}")
     try:
         data = row[0].encode("utf-8")
-        os.makedirs(companies_dir, exist_ok=True)
-        os.mkdir(live)
-    except FileExistsError:
-        return "present"
+        os.mkdir(tmp)
     except (OSError, UnicodeError) as e:
         log_event("speculative_folder_restore_failed", folder=folder_name, source="db", error=str(e))
         return "unavailable"
-    briefing_path = os.path.join(live, "briefing.md")
     try:
-        with open(briefing_path, "wb") as f:
+        with open(os.path.join(tmp, "briefing.md"), "xb") as f:
             f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
     except OSError as e:
         log_event("speculative_folder_restore_failed", folder=folder_name, source="db", error=str(e))
-        # Remove only what this call created, so a half-built folder is not left behind.
-        for undo in (lambda: os.remove(briefing_path), lambda: os.rmdir(live)):
-            try:
-                undo()
-            except OSError:
-                pass
+        _remove_own_temp_dir(tmp)
         return "unavailable"
+    try:
+        if os.path.lexists(live):
+            _remove_own_temp_dir(tmp)
+            return "present"
+        os.rename(tmp, live)
+    except OSError as e:
+        log_event("speculative_folder_restore_failed", folder=folder_name, source="db", error=str(e))
+        _remove_own_temp_dir(tmp)
+        return "present"
     log_event("speculative_folder_restored", folder=folder_name, source="db")
     return "rebuilt_from_db"
+
+
+def _remove_own_temp_dir(tmp: str) -> None:
+    """Remove the ``.restore-*`` folder this module created: its ``briefing.md``, then the folder."""
+    for undo in (lambda: os.remove(os.path.join(tmp, "briefing.md")), lambda: os.rmdir(tmp)):
+        try:
+            undo()
+        except OSError:
+            pass
 
 
 def quarantine_stale_prep_folders(

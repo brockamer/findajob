@@ -527,8 +527,11 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             # The folder may have been tidied into companies/.stale/ (or lost);
             # bring it back, or rebuild it from the stored research, before
             # paying for new research (#1483). A recovery failure never fails prep.
+            restore_result = ""
             try:
-                restore_speculative_folder(conn, os.path.join(BASE, "companies"), speculative_briefing_folder)
+                restore_result = restore_speculative_folder(
+                    conn, os.path.join(BASE, "companies"), speculative_briefing_folder
+                )
             except Exception as e:  # noqa: BLE001 — recovery is best-effort; fall back to fresh research
                 log_event(
                     "speculative_folder_restore_failed",
@@ -537,42 +540,52 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                     error=f"{type(e).__name__}: {e}",
                 )
             spec_briefing_path = os.path.join(BASE, "companies", speculative_briefing_folder, "briefing.md")
-            try:
-                with open(spec_briefing_path) as f:
-                    briefing = f.read().strip()
-                if briefing:
-                    log_event(
-                        "speculative_briefing_reused",
-                        job_id=job_id,
-                        company=company,
-                        folder=speculative_briefing_folder,
-                        chars=len(briefing),
-                    )
-                    # Copy into the prep folder so the materials view surfaces the
-                    # raw deep-research briefing as a distinct artifact alongside
-                    # the prep-time merged briefing+fit_analysis. Bare filename
-                    # `briefing.md` is classified as "Briefing (speculative)" by
-                    # findajob.web.routes.materials._classify_file (#485).
-                    try:
-                        shutil.copy2(spec_briefing_path, os.path.join(outdir, "briefing.md"))
-                    except OSError as e:
-                        # Copy failure is non-fatal — the merged briefing still gets
-                        # written and the spec briefing remains in its origin folder.
-                        log_event(
-                            "speculative_briefing_copy_failed",
-                            job_id=job_id,
-                            company=company,
-                            error=f"{type(e).__name__}: {e}",
-                        )
-            except FileNotFoundError:
+            if restore_result == "invalid_name":
+                # Not a safe folder name: never build a path from it. Pay for fresh research.
                 log_event(
                     "speculative_briefing_missing",
                     job_id=job_id,
                     company=company,
                     folder=speculative_briefing_folder,
-                    expected_path=spec_briefing_path,
+                    reason="invalid_name",
                 )
-                briefing = ""
+            else:
+                try:
+                    with open(spec_briefing_path) as f:
+                        briefing = f.read().strip()
+                    if briefing:
+                        log_event(
+                            "speculative_briefing_reused",
+                            job_id=job_id,
+                            company=company,
+                            folder=speculative_briefing_folder,
+                            chars=len(briefing),
+                        )
+                        # Copy into the prep folder so the materials view surfaces the
+                        # raw deep-research briefing as a distinct artifact alongside
+                        # the prep-time merged briefing+fit_analysis. Bare filename
+                        # `briefing.md` is classified as "Briefing (speculative)" by
+                        # findajob.web.routes.materials._classify_file (#485).
+                        try:
+                            shutil.copy2(spec_briefing_path, os.path.join(outdir, "briefing.md"))
+                        except OSError as e:
+                            # Copy failure is non-fatal — the merged briefing still gets
+                            # written and the spec briefing remains in its origin folder.
+                            log_event(
+                                "speculative_briefing_copy_failed",
+                                job_id=job_id,
+                                company=company,
+                                error=f"{type(e).__name__}: {e}",
+                            )
+                except OSError:
+                    log_event(
+                        "speculative_briefing_missing",
+                        job_id=job_id,
+                        company=company,
+                        folder=speculative_briefing_folder,
+                        expected_path=spec_briefing_path,
+                    )
+                    briefing = ""
 
         if not briefing:
             # Real-row flow OR synthetic-fallback when the speculative briefing is missing.

@@ -297,10 +297,75 @@ def test_restore_invalid_name_touches_nothing(db, companies, bad):
     assert list(companies.iterdir()) == []
 
 
+def test_restore_skips_stale_copy_without_briefing_and_rebuilds(db, companies, tmp_path):
+    _add_request(db, SPEC, briefing_md="from db\n")
+    stale = _make_folder(companies / ".stale", SPEC, briefing=None)
+    (stale / "other.txt").write_text("x")
+    assert restore_speculative_folder(db, str(companies), SPEC) == "rebuilt_from_db"
+    assert (companies / SPEC / "briefing.md").read_text() == "from db\n"
+    assert (stale / "other.txt").is_file()  # the stale copy stays where it was
+
+
+def test_restore_skips_stale_copy_with_empty_briefing_and_rebuilds(db, companies):
+    _add_request(db, SPEC, briefing_md="from db\n")
+    stale = _make_folder(companies / ".stale", SPEC, briefing="")
+    assert restore_speculative_folder(db, str(companies), SPEC) == "rebuilt_from_db"
+    assert (companies / SPEC / "briefing.md").read_text() == "from db\n"
+    assert (stale / "briefing.md").is_file()
+
+
+def test_restore_skips_stale_copy_whose_briefing_is_a_symlink(db, companies, tmp_path):
+    target = tmp_path / "real.md"
+    target.write_text("elsewhere")
+    stale = _make_folder(companies / ".stale", SPEC, briefing=None)
+    (stale / "briefing.md").symlink_to(target)
+    assert restore_speculative_folder(db, str(companies), SPEC) == "unavailable"
+    assert not (companies / SPEC).exists()
+    assert stale.is_dir()
+
+
+def test_rebuild_leaves_no_temp_dir_behind(db, companies):
+    _add_request(db, SPEC)
+    assert restore_speculative_folder(db, str(companies), SPEC) == "rebuilt_from_db"
+    assert sorted(p.name for p in companies.iterdir()) == [SPEC]
+
+
+def test_rebuild_write_failure_leaves_nothing_behind(db, companies, monkeypatch):
+    _add_request(db, SPEC)
+
+    def _fail(fd):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "fsync", _fail)
+    assert restore_speculative_folder(db, str(companies), SPEC) == "unavailable"
+    assert list(companies.iterdir()) == []
+
+
+def test_rebuild_does_not_replace_a_folder_that_appears_before_the_rename(db, companies, monkeypatch):
+    _add_request(db, SPEC)
+    real_fsync = os.fsync
+
+    def _fsync_then_race(fd):
+        real_fsync(fd)
+        (companies / SPEC).mkdir()  # the live name appears while the temp folder is being built
+
+    monkeypatch.setattr(os, "fsync", _fsync_then_race)
+    assert restore_speculative_folder(db, str(companies), SPEC) == "present"
+    assert list((companies / SPEC).iterdir()) == []
+    assert sorted(p.name for p in companies.iterdir()) == [SPEC]
+
+
+def test_restore_does_not_create_a_missing_companies_dir(db, tmp_path):
+    missing = tmp_path / "no_companies"
+    _add_request(db, SPEC)
+    assert restore_speculative_folder(db, str(missing), SPEC) == "unavailable"
+    assert not missing.exists()
+
+
 # ── watchdog restore pass ──────────────────────────────────────────────────────
 
 
-def test_watchdog_restores_referenced_folders_before_sweep(db, companies):
+def test_watchdog_restore_pass_counts_only_restored_folders(db, companies):
     _make_folder(companies / ".stale", SPEC)
     rebuilt = "Rebuilt_SPECULATIVE_2026-12-01_000009"
     trashed = "Trash_SPECULATIVE_2026-12-01_000004"
@@ -313,6 +378,64 @@ def test_watchdog_restores_referenced_folders_before_sweep(db, companies):
     assert not (companies / trashed).exists()
     # A second pass finds everything present.
     assert watchdog.restore_referenced_speculative_folders(db) == 0
+
+
+def test_watchdog_restore_pass_survives_a_failing_names_query(db, companies, tmp_path, monkeypatch):
+    def _boom(conn):
+        raise sqlite3.OperationalError("no such table")
+
+    monkeypatch.setattr(watchdog, "referenced_speculative_folder_names", _boom)
+    assert watchdog.restore_referenced_speculative_folders(db) == 0
+    evs = [e for e in _events(tmp_path) if e["event"] == "speculative_folder_restore_failed"]
+    assert evs and evs[-1]["folder"] is None and "no such table" in evs[-1]["error"]
+
+
+class _KeepOpen:
+    """Forwards to the real connection but ignores close(), so main() can run on the test database."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def close(self):
+        pass
+
+
+def test_watchdog_main_restores_then_sweeps_and_reports_the_count(db, companies, tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "load_env", lambda *a, **k: {})
+    monkeypatch.setattr(watchdog, "connect", lambda *a, **kw: _KeepOpen(db))
+    _make_folder(companies / ".stale", SPEC)
+    loose = _make_folder(companies, "Loose_SPECULATIVE_2026-12-01_000005")
+    _add_request(db, SPEC)
+
+    watchdog.main()
+
+    assert (companies / SPEC / "briefing.md").read_text() == BRIEFING
+    assert not (companies / ".stale" / SPEC).exists()
+    assert (companies / ".stale" / loose.name).is_dir()  # the sweep still ran, after the restore
+    runs = [e for e in _events(tmp_path) if e["event"] == "watchdog_run"]
+    assert len(runs) == 1
+    assert runs[0]["speculative_folders_restored"] == 1
+    assert runs[0]["orphans_swept"] == 1
+
+
+def test_watchdog_main_still_reports_when_the_restore_pass_cannot_read_names(db, companies, tmp_path, monkeypatch):
+    monkeypatch.setattr(watchdog, "load_env", lambda *a, **k: {})
+    monkeypatch.setattr(watchdog, "connect", lambda *a, **kw: _KeepOpen(db))
+
+    def _boom(conn):
+        raise sqlite3.OperationalError("boom")
+
+    monkeypatch.setattr(watchdog, "referenced_speculative_folder_names", _boom)
+    loose = _make_folder(companies, "Loose_SPECULATIVE_2026-12-01_000005")
+
+    watchdog.main()
+
+    runs = [e for e in _events(tmp_path) if e["event"] == "watchdog_run"]
+    assert len(runs) == 1 and runs[0]["speculative_folders_restored"] == 0
+    assert (companies / ".stale" / loose.name).is_dir()
 
 
 # ── prep ───────────────────────────────────────────────────────────────────────
@@ -377,4 +500,62 @@ def test_prep_continues_when_recovery_raises(isolated_base, mocked_orchestrator,
     assert "company_researcher" in roles  # existing fallback still runs
     events = [json.loads(line)["event"] for line in isolate_event_log.read_text().splitlines()]
     assert "speculative_folder_restore_failed" in events
+    assert "speculative_briefing_missing" in events
+
+
+def _seed_spec_job(base, folder):
+    conn = sqlite3.connect(base / "data" / "pipeline.db")
+    conn.execute(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, raw_jd_text, synthetic, "
+        "speculative_briefing_folder) VALUES (?, ?, ?, ?, ?, 'web_speculative', 'prep_in_progress', 'jd text', 1, ?)",
+        (JOB_ID, FP, URL, TITLE, COMPANY, folder),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _run_phase_a_recording_roles(orch, monkeypatch):
+    roles: list[str] = []
+    monkeypatch.setattr(orch, "run_role", lambda role, p, **kw: roles.append(role) or _fake_run_role(role, p, **kw))
+    orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+    return roles
+
+
+def test_prep_falls_back_without_reading_a_path_for_an_invalid_folder_name(
+    isolated_base,  # noqa: F811
+    mocked_orchestrator,  # noqa: F811
+    isolate_event_log,  # noqa: F811
+    monkeypatch,
+):
+    import findajob.prep.orchestrator as orch
+
+    (isolated_base / "x").mkdir()
+    (isolated_base / "x" / "briefing.md").write_text("# outside\n\n## Overall Recommendation: Apply\n")
+    _seed_spec_job(isolated_base, "../x")
+
+    roles = _run_phase_a_recording_roles(orch, monkeypatch)
+
+    assert "company_researcher" in roles
+    events = [json.loads(line) for line in isolate_event_log.read_text().splitlines()]
+    missing = [e for e in events if e["event"] == "speculative_briefing_missing"]
+    assert missing and missing[0]["reason"] == "invalid_name"
+    assert "speculative_briefing_reused" not in [e["event"] for e in events]
+
+
+def test_prep_falls_back_when_the_referenced_path_is_a_plain_file(
+    isolated_base,  # noqa: F811
+    mocked_orchestrator,  # noqa: F811
+    isolate_event_log,  # noqa: F811
+    monkeypatch,
+):
+    import findajob.prep.orchestrator as orch
+
+    (isolated_base / "companies" / SPEC).write_text("not a folder")
+    _seed_spec_job(isolated_base, SPEC)
+
+    roles = _run_phase_a_recording_roles(orch, monkeypatch)
+
+    assert "company_researcher" in roles
+    assert (isolated_base / "companies" / SPEC).read_text() == "not a folder"
+    events = [json.loads(line)["event"] for line in isolate_event_log.read_text().splitlines()]
     assert "speculative_briefing_missing" in events

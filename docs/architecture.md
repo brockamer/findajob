@@ -223,7 +223,9 @@ The judgment behind each pick:
 For synthetic rows (cold-outreach via `/ingest/speculative/`), Stages 1–2 are
 **skipped**. The deep-research briefing produced by `candidate_led_briefing` at
 ingest time and approved by the operator on the review page is reused directly
-(#320). If the speculative briefing.md is missing or empty, the orchestrator
+(#320). Before falling back, prep brings the folder back from
+`companies/.stale/` or rebuilds `briefing.md` from the stored research. If the
+speculative briefing.md is still missing or empty, the orchestrator
 falls back to the regular Stages 1–2 flow. The `<<SPECULATIVE_MODE>>` marker
 is prepended to the cover-letter prompt so the role-prompt branches into
 cold-outreach voice.

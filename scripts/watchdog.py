@@ -582,10 +582,21 @@ def restore_referenced_speculative_folders(conn: sqlite3.Connection) -> int:
     ``speculative_requests.briefing_folder`` moves back from ``companies/.stale/``,
     or is rebuilt from the stored research, so the materials page and prep find
     it. A live path is never touched. Returns the number of folders restored.
+
+    This pass never stops the run: a failure reading the names logs
+    ``speculative_folder_restore_failed`` and returns 0, so the sweep and the
+    ``watchdog_run`` event still happen. A failure on one folder logs the same
+    event with that folder's name. Each repeats every run while the cause
+    persists, and the health check counts it.
     """
     companies_dir = str(Path(BASE) / "companies")
+    try:
+        names = sorted(referenced_speculative_folder_names(conn))
+    except Exception as e:  # noqa: BLE001 — this pass must not stop the watchdog
+        log_event("speculative_folder_restore_failed", folder=None, error=f"{type(e).__name__}: {e}")
+        return 0
     count = 0
-    for name in sorted(referenced_speculative_folder_names(conn)):
+    for name in names:
         try:
             result = restore_speculative_folder(conn, companies_dir, name)
         except Exception as e:  # noqa: BLE001 — one bad folder must not stop the watchdog
