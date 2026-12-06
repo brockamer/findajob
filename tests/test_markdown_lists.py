@@ -122,3 +122,36 @@ def test_drop_repeated_title_only_for_a_leading_heading_naming_the_job() -> None
     not_leading = "<p>x</p><h1>Lakeside &amp; Co</h1>"
     assert drop_repeated_title(not_leading, "Lakeside & Co") == not_leading
     assert drop_repeated_title("<h1>Anything</h1>", "", "") == "<h1>Anything</h1>"
+
+
+# ── cases from the #1494 review ──────────────────────────────────────────
+
+
+def test_indented_list_after_a_blank_line_keeps_its_nesting() -> None:
+    out = _squash(render_markdown("**Strengths**\n\n  - a\n    - a1\n  - b\n"))
+    assert "<ul><li>a<ul><li>a1</li></ul></li><li>b</li></ul>" in out
+
+
+def test_top_level_indented_code_block_is_left_alone() -> None:
+    text = "Para\n\n    - this is code\n    - code2\n"
+    assert normalize_list_indent(text) == text
+
+
+def test_flush_left_bullets_after_a_numbered_item_are_not_glued_on() -> None:
+    out = _squash(render_markdown("1. **X**\n- d1\n- d2\n2. **Y**\n- d3\n"))
+    assert "-d1" not in out
+    assert "<li>d1</li><li>d2</li>" in out
+    assert "<li>d3</li>" in out
+
+
+def test_a_longer_fence_is_not_closed_by_a_shorter_one() -> None:
+    text = "- x\n  ````\n  ```\n  y\n  ````\n- z\n"
+    assert normalize_list_indent(text).endswith("````\n- z\n")
+
+
+def test_drop_repeated_title_matches_whole_words_only() -> None:
+    from findajob.web.markdown import drop_repeated_title
+
+    assert drop_repeated_title("<h1>Jane Marsden</h1>", "Mars").startswith("<h1>")
+    assert drop_repeated_title("<h1>Cover Letter</h1>", "Co").startswith("<h1>")
+    assert drop_repeated_title("<h1>Briefing | Mars | Lead</h1><p>x</p>", "Mars") == "<p>x</p>"

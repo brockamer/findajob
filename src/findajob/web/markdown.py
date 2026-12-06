@@ -101,7 +101,9 @@ def drop_repeated_title(html: str, *names: str) -> str:
     if not match:
         return html
     heading = _html_stdlib.unescape(_TAG_RE.sub("", match.group(1))).casefold()
-    if any(name.strip() and name.strip().casefold() in heading for name in names):
+    if any(
+        name.strip() and re.search(rf"(?<!\w){re.escape(name.strip().casefold())}(?!\w)", heading) for name in names
+    ):
         return html[match.end() :]
     return html
 

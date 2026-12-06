@@ -26,43 +26,64 @@ def normalize_list_indent(text: str) -> str:
     out: list[str] = []
     # Open list items, outermost first: (marker indent in the input, output level).
     stack: list[tuple[int, int]] = []
-    fence: str | None = None
+    kind_at_level: dict[int, str] = {}  # "ul" or "ol": the last marker type seen at each level
+    fence: str | None = None  # the opening fence run, e.g. "```" or "````"
     fence_shift = 0  # how far a fence inside a list item was moved; its body moves with it
-    after_blank = False
+    in_code = False  # inside a top-level indented (4-space) code block
+    after_blank = True
     for line in text.split("\n"):
         if fence is not None:
             out.append(_shift(line, fence_shift))
-            if line.strip().startswith(fence):
+            if _closes(line, fence):
                 fence = None
             continue
         expanded = line.expandtabs(_STEP)
         indent = len(expanded) - len(expanded.lstrip(" "))
-        fence_match = _FENCE_RE.match(expanded)
-        if fence_match and (not stack or indent == 0):
-            stack.clear()
-            fence, fence_shift = fence_match.group(1)[:3], 0
+        blank = not expanded.strip()
+        if in_code:
+            if blank or indent >= _STEP:
+                out.append(line)
+                after_blank = blank
+                continue
+            in_code = False
+        if blank:
+            after_blank = True
             out.append(line)
             continue
-        if indent == 0 and expanded.startswith("#"):
-            stack.clear()
+        if not stack and indent >= _STEP and after_blank:
+            # A top-level indented code block: leave it and its lines alone.
+            in_code = True
             out.append(line)
             after_blank = False
             continue
-        if not expanded.strip():
-            after_blank = True
+        fence_match = _FENCE_RE.match(expanded)
+        if fence_match and (not stack or indent == 0):
+            stack.clear()
+            kind_at_level.clear()
+            fence, fence_shift = fence_match.group(1), 0
             out.append(line)
+            after_blank = False
+            continue
+        if indent == 0 and expanded.startswith("#"):
+            stack.clear()
+            kind_at_level.clear()
+            out.append(line)
+            after_blank = False
             continue
         marker = _MARKER_RE.match(expanded)
         if marker:
             while stack and stack[-1][0] >= indent:
                 stack.pop()
-            if not stack and indent > 0 and after_blank:
-                # An indented marker after a blank line with no open list is
-                # an indented block, not a list item: leave it alone.
-                out.append(line)
-                after_blank = False
-                continue
             level = len(stack)
+            kind = "ul" if marker.group(2) in "-*+" else "ol"
+            if not after_blank and kind_at_level.get(level, kind) != kind:
+                # A bullet right after a numbered item at the same level (or the
+                # reverse) starts a new list. A blank line makes both renderers
+                # agree; without it sane_lists glues the line onto the item.
+                out.append("")
+            kind_at_level[level] = kind
+            for deeper in [k for k in kind_at_level if k > level]:
+                del kind_at_level[deeper]
             stack.append((indent, level))
             out.append(" " * (_STEP * level) + expanded.lstrip(" "))
         elif stack and indent > 0:
@@ -73,14 +94,21 @@ def normalize_list_indent(text: str) -> str:
             new_indent = _STEP * (level + 1)
             fence_match = _FENCE_RE.match(expanded.lstrip(" "))
             if fence_match:
-                fence, fence_shift = fence_match.group(1)[:3], new_indent - indent
+                fence, fence_shift = fence_match.group(1), new_indent - indent
             out.append(" " * new_indent + expanded.lstrip(" "))
         else:
             if after_blank or not stack:
                 stack.clear()
+                kind_at_level.clear()
             out.append(line)
         after_blank = False
     return "\n".join(out)
+
+
+def _closes(line: str, fence: str) -> bool:
+    """True when ``line`` closes ``fence``: the same character, at least as many, nothing after."""
+    stripped = line.strip()
+    return len(stripped) >= len(fence) and stripped == fence[0] * len(stripped)
 
 
 def _shift(line: str, by: int) -> str:
