@@ -20,13 +20,15 @@ import sys
 import time
 from collections.abc import Collection
 from datetime import datetime
+from typing import Any
 
 from findajob.audit import log_event
 from findajob.background_tasks import PAUSED_EXIT_CODE, pause_reason_line
 from findajob.config_loader import load_ranking_boost_terms
-from findajob.cost_tracking import log_call
+from findajob.cost_tracking import billed_error_model, log_call
 from findajob.db import connect
-from findajob.llm.openrouter import FreeModelsPaused, OpenRouterError, complete
+from findajob.llm.model_resolver import role_max_tokens
+from findajob.llm.openrouter import DEFAULT_MAX_TOKENS, FreeModelsPaused, OpenRouterError, complete
 from findajob.paths import BASE, load_env
 from findajob.prep_naming import build_outreach_filename
 from findajob.profile import load_voice_samples, read_candidate_name, read_file_prefix
@@ -155,45 +157,90 @@ def generate_outreach(
         f"JD:\n{jd_text}"
     )
 
-    start = time.time()
-    try:
-        result = complete(
-            role="outreach_drafter",
-            prompt=prompt,
-            cached_prefix=cached_prefix,
-            pin_provider="anthropic",
-            timeout_s=300,
-        )
-    except OpenRouterError as e:
-        log_event(
-            "openrouter_failure",
-            role="outreach_drafter",
-            kind=e.kind,
-            status_code=e.status_code,
-            message=str(e)[:300],
-        )
-        return None
-    latency_ms = int((time.time() - start) * 1000)
-
-    draft = result.text.strip()
-    if conn is not None and draft:
+    # #1495: an answer cut off at max_tokens is retried once at twice the limit; one
+    # still cut off writes no draft, because half a message is worse than none.
+    limit = 2 * (role_max_tokens("outreach_drafter") or DEFAULT_MAX_TOKENS)
+    draft = ""
+    for attempt in (1, 2):
+        overrides: dict[str, Any] = {"max_tokens": limit} if attempt == 2 else {}
+        start = time.time()
         try:
-            log_call(
-                conn,
+            result = complete(
+                role="outreach_drafter",
+                prompt=prompt,
+                cached_prefix=cached_prefix,
+                pin_provider="anthropic",
+                timeout_s=300 * attempt,
                 job_id=job_id,
-                operation="outreach_drafter",
-                model=result.model,
-                input_text=prompt,
-                output_text=result.text,
-                latency_ms=latency_ms,
-                success=True,
-                cost_usd_override=result.cost_usd,
-                input_tokens_override=result.prompt_tokens,
-                output_tokens_override=result.completion_tokens,
+                **overrides,
             )
-            conn.commit()
-        except Exception as e:  # noqa: BLE001 — cost tracking is best-effort
-            log_event("cost_log_failed", operation="outreach_drafter", error=f"{type(e).__name__}: {e}")
+        except OpenRouterError as e:
+            log_event(
+                "openrouter_failure",
+                role="outreach_drafter",
+                kind=e.kind,
+                status_code=e.status_code,
+                message=str(e)[:300],
+            )
+            # A billed failure (null content when thinking used the whole budget) still costs.
+            if conn is not None and e.cost_usd is not None:
+                try:
+                    log_call(
+                        conn,
+                        job_id=job_id,
+                        operation="outreach_drafter",
+                        model=billed_error_model(e, "outreach_drafter"),
+                        input_text=prompt,
+                        output_text="",
+                        latency_ms=int((time.time() - start) * 1000),
+                        success=False,
+                        error_message=f"{e.kind}: {str(e)[:200]}",
+                        cost_usd_override=e.cost_usd,
+                        input_tokens_override=e.prompt_tokens or 0,
+                        output_tokens_override=e.completion_tokens or 0,
+                    )
+                    conn.commit()
+                except Exception as log_err:  # noqa: BLE001 — cost tracking is best-effort
+                    log_event(
+                        "cost_log_failed", operation="outreach_drafter", error=f"{type(log_err).__name__}: {log_err}"
+                    )
+            if e.finish_reason == "length" and attempt == 1:
+                log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
+                continue
+            if e.finish_reason == "length":
+                log_event("role_output_incomplete", role="outreach_drafter", job_id=job_id, reason="truncated")
+            return None
+        latency_ms = int((time.time() - start) * 1000)
+
+        draft = result.text.strip()
+        if conn is not None:
+            try:
+                log_call(
+                    conn,
+                    job_id=job_id,
+                    operation="outreach_drafter",
+                    model=result.model,
+                    input_text=prompt,
+                    output_text=result.text,
+                    latency_ms=latency_ms,
+                    success=True,
+                    cost_usd_override=result.cost_usd,
+                    input_tokens_override=result.prompt_tokens,
+                    output_tokens_override=result.completion_tokens,
+                )
+                conn.commit()
+            except Exception as e:  # noqa: BLE001 — cost tracking is best-effort
+                log_event("cost_log_failed", operation="outreach_drafter", error=f"{type(e).__name__}: {e}")
+        if result.finish_reason != "length":
+            break
+        if attempt == 1:
+            log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
+            continue
+        log_event("role_output_incomplete", role="outreach_drafter", job_id=job_id, reason="truncated")
+        return None
+    if not draft:
+        log_event("role_output_incomplete", role="outreach_drafter", job_id=job_id, reason="empty")
+        return None
 
     filename = build_outreach_filename(contact["name"], company, timestamp_fn, file_prefix)
     outpath = os.path.join(outdir, filename)

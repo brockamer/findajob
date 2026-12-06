@@ -1,7 +1,7 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
 temperature: 0.5
-max_tokens: 1024
+max_tokens: 8192
 label: Outreach drafter
 summary: Drafts messages to contacts.
 group: application

@@ -1,6 +1,6 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
-max_tokens: 4096
+max_tokens: 8192
 temperature: 0.6
 label: Cover letter writer
 summary: Writes your cover letter.
