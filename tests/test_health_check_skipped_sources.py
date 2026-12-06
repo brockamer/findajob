@@ -103,8 +103,10 @@ def test_cmd_health_check_sends_the_line_and_leaves_the_file(monkeypatch, tmp_pa
     conn.row_factory = sqlite3.Row
     conn.execute(
         "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
-        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT)"
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
+        "speculative_briefing_folder TEXT)"
     )
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     (tmp_path / "companies").mkdir()
     sent: list[str] = []
     monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: [])
@@ -127,8 +129,10 @@ def test_unreadable_file_gives_one_line_not_a_crash(monkeypatch, tmp_path) -> No
     conn.row_factory = sqlite3.Row
     conn.execute(
         "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
-        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT)"
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
+        "speculative_briefing_folder TEXT)"
     )
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     (tmp_path / "companies").mkdir()
     sent: list[str] = []
     monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: [])
@@ -160,8 +164,10 @@ def test_no_key_line_for_a_stack_on_the_default_list(monkeypatch, tmp_path) -> N
     conn.row_factory = sqlite3.Row
     conn.execute(
         "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
-        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT)"
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
+        "speculative_briefing_folder TEXT)"
     )
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     (tmp_path / "companies").mkdir()
     sent: list[str] = []
     monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: [])

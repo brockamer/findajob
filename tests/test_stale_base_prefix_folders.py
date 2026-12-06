@@ -49,7 +49,8 @@ def _redirect_log(tmp_path, monkeypatch):
 @pytest.fixture()
 def db():
     conn = sqlite3.connect(":memory:")
-    conn.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, prep_folder_path TEXT)")
+    conn.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, prep_folder_path TEXT, speculative_briefing_folder TEXT)")
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     yield conn
     conn.close()
 
@@ -115,7 +116,8 @@ def test_health_check_orphan_count_ignores_stale_base_prefix(tmp_path):
     (companies / "Acme_Ops_Manager_2026-04-23_120000").mkdir()
 
     conn = sqlite3.connect(":memory:")
-    conn.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, prep_folder_path TEXT)")
+    conn.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, prep_folder_path TEXT, speculative_briefing_folder TEXT)")
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     conn.execute(
         "INSERT INTO jobs (prep_folder_path) VALUES (?)",
         ("/old/install/base/companies/Acme_Ops_Manager_2026-04-23_120000",),

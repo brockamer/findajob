@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- Research findajob does on a company you asked it to look into is no longer cleared away two hours later, so preparing a job from it no longer pays for the same research twice. Research already cleared away is brought back. (#1483)
+
 ## [0.44.0] — 2026-12-06
 
 This release makes cover letters sound less like an AI wrote them, and stops a retired job source from quietly turning a search off.
