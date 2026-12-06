@@ -25,7 +25,7 @@ from typing import Any
 from findajob.audit import log_event
 from findajob.background_tasks import PAUSED_EXIT_CODE, pause_reason_line
 from findajob.config_loader import load_ranking_boost_terms
-from findajob.cost_tracking import log_call
+from findajob.cost_tracking import billed_error_model, log_call
 from findajob.db import connect
 from findajob.llm.model_resolver import role_max_tokens
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS, FreeModelsPaused, OpenRouterError, complete
@@ -182,6 +182,28 @@ def generate_outreach(
                 status_code=e.status_code,
                 message=str(e)[:300],
             )
+            # A billed failure (null content when thinking used the whole budget) still costs.
+            if conn is not None and e.cost_usd is not None:
+                try:
+                    log_call(
+                        conn,
+                        job_id=job_id,
+                        operation="outreach_drafter",
+                        model=billed_error_model(e, "outreach_drafter"),
+                        input_text=prompt,
+                        output_text="",
+                        latency_ms=int((time.time() - start) * 1000),
+                        success=False,
+                        error_message=f"{e.kind}: {str(e)[:200]}",
+                        cost_usd_override=e.cost_usd,
+                        input_tokens_override=e.prompt_tokens or 0,
+                        output_tokens_override=e.completion_tokens or 0,
+                    )
+                    conn.commit()
+                except Exception as log_err:  # noqa: BLE001 — cost tracking is best-effort
+                    log_event(
+                        "cost_log_failed", operation="outreach_drafter", error=f"{type(log_err).__name__}: {log_err}"
+                    )
             if e.finish_reason == "length" and attempt == 1:
                 log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
                 continue
@@ -191,7 +213,7 @@ def generate_outreach(
         latency_ms = int((time.time() - start) * 1000)
 
         draft = result.text.strip()
-        if conn is not None and draft:
+        if conn is not None:
             try:
                 log_call(
                     conn,
@@ -215,6 +237,9 @@ def generate_outreach(
             log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
             continue
         log_event("role_output_incomplete", role="outreach_drafter", job_id=job_id, reason="truncated")
+        return None
+    if not draft:
+        log_event("role_output_incomplete", role="outreach_drafter", job_id=job_id, reason="empty")
         return None
 
     filename = build_outreach_filename(contact["name"], company, timestamp_fn, file_prefix)

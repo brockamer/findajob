@@ -2505,9 +2505,9 @@ def _drafts_in(folder: str) -> list[str]:
 def test_cut_off_resume_or_cover_letter_fails_the_drafts_without_saving_them(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, phase_flag, role
 ) -> None:
-    """The job returns to briefing_ready with its briefing, the run is recorded failed, no
-    résumé or cover letter is left in the folder, and the job page reads "Your drafts
-    stopped before they finished." (#1495)."""
+    """The job returns to briefing_ready with its briefing, the run is recorded failed, the
+    cut-off document is not in the folder (a cut résumé also stops the cover letter), and
+    the job page reads "Your drafts stopped before they finished." (#1495)."""
     import findajob.prep.orchestrator as orch
     from findajob.llm.role_runner import RoleOutputIncomplete
     from findajob.prep.orchestrator import _run_prep_phase_a

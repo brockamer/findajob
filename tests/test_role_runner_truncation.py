@@ -109,3 +109,36 @@ def test_every_attempt_writes_a_cost_row(monkeypatch: pytest.MonkeyPatch, limit:
     with pytest.raises(rr.RoleOutputIncomplete):
         rr.run_role("role_a", "p", retry_truncated=True, conn=_Conn())  # type: ignore[arg-type]
     assert len(rows) == 2
+
+
+def test_billed_null_content_attempt_is_costed_and_events_are_logged(
+    monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """The operator sees the retry and the give-up in the log, and the billed empty call is costed."""
+    err = OpenRouterError(
+        "Content not a string",
+        kind="malformed",
+        finish_reason="length",
+        completion_tokens=1000,
+        prompt_tokens=10,
+        cost_usd=0.2,
+        model="openrouter:vendor/model-a",
+    )
+    fake = _Fake(err, _result("# Most", "length"))
+    monkeypatch.setattr(rr, "complete", fake)
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr(rr, "log_call", lambda conn, **kw: rows.append(kw))
+    events: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(rr, "log_event", lambda name, **kw: events.append((name, kw)))
+
+    class _Conn:
+        def commit(self) -> None:
+            pass
+
+    with pytest.raises(rr.RoleOutputIncomplete):
+        rr.run_role("role_a", "p", retry_truncated=True, conn=_Conn(), job_id="j1")  # type: ignore[arg-type]
+    assert [r["success"] for r in rows] == [False, True]
+    assert rows[0]["cost_usd_override"] == 0.2
+    names = [n for n, _ in events]
+    assert "role_output_truncated_retry" in names
+    assert ("role_output_incomplete", {"role": "role_a", "job_id": "j1", "reason": "truncated"}) in events

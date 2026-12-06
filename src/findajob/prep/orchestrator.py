@@ -896,6 +896,9 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             pin_provider="anthropic",
             conn=conn,
             job_id=job_id,
+            # 16384 tokens can outrun 300 s; a read timeout is retried at the same timeout,
+            # not doubled, so the first attempt gets the longer one (#1495).
+            timeout=600,
             retry_truncated=True,
         )
         # Strip [VERIFY: ...] lines that appear before the first # header
