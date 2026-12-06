@@ -16,6 +16,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - The getting-started guides now give the correct Gmail onboarding steps (Save, then Continue once the pill shows Authorized), the login-password and setup-token step, how to add a skipped key later, and `docker compose exec -u 1000` (your PUID) for the test commands, and the voice-samples guide says what happens when the privacy pass fails. (#1111)
 - The troubleshooting, operations, internet-exposure and scripts guides now pass `-u 1000` (your PUID) to every `docker compose exec` example. A command run as root could leave files the app could not write until the next restart. (#1156)
 - The agent guide and the models reference no longer say the scorer reads the discovered-companies list; the Learned page shows it. The career-board example file no longer mentions the retired Google Form or a deleted doc, and the local-context example drops its Google Form section. (#1156)
+- The cost guide now gives one per-prep figure (about $1, split into Research it and Write my application) with the dates and models it was measured on, and the install and daily-use guides point to it. It also lists the spending-limit suggestions the Settings page really offers, gives the correct cost of a speculative submission (about $1, not $0.25–$0.75) and of extra jobs per day, says where partial prep files go, and names RapidAPI's paid plans as a separate bill. (#1104)
+- The "Briefing ready" panel on the materials page now says, in plain words, what Continue prep writes, and links to the cost guide instead of showing a fixed price that no longer matched what a prep costs. (#1104)
 
 ### Fixed
 
