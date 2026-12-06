@@ -977,9 +977,13 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
                 conn=conn,
                 job_id=job_id,
             )
-            if rewrite:
-                cover_md_text = rewrite
-                voice_hits = find_ai_cadence(cover_md_text)
+            # Keep the rewrite only when it is a letter (it starts with the "# " heading)
+            # and is no worse than the first draft; otherwise keep the first draft.
+            rewrite_hits = find_ai_cadence(rewrite) if rewrite else []
+            if rewrite.lstrip().startswith("# ") and len(rewrite_hits) <= len(voice_hits):
+                cover_md_text, voice_hits = rewrite, rewrite_hits
+            else:
+                log_event("cover_letter_voice_rewrite_kept_first", company=company, title=title, job_id=job_id)
         # Strip horizontal rules — LLM inserts "---" between header and body.
         cover_md_text = re.sub(r"\n---\n", "\n\n", cover_md_text)
         with open(out["cover_md"], "w") as f:

@@ -286,3 +286,15 @@ def test_group_files_hides_applied_snapshots_and_bak(tmp_path: Path):
     # Same for Cover.
     cover_names = names_by_group["Cover Letter"]
     assert not any(".applied-" in n for n in cover_names)
+
+
+def test_the_cover_letter_voice_flag_is_hidden_from_the_folder_view(tmp_path: Path) -> None:
+    """#1478: the hidden flag beside a cover letter is never listed as a file."""
+    from findajob.web.routes.materials import _group_files
+
+    stem = "Doe Cover - Co - Role - 20270105-120000"
+    (tmp_path / f"{stem}.md").write_text("Dear team.")
+    (tmp_path / f".{stem}.voice.json").write_text('{"lines": []}')
+    names = [f["name"] for g in _group_files(tmp_path) for f in g["files"]]
+    assert f"{stem}.md" in names
+    assert not any(n.endswith(".voice.json") for n in names)

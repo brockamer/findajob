@@ -91,8 +91,9 @@ exactly as written. Never duplicate or alter the name.
 1. This is a DRAFT, not a final document.
 2. DO NOT fabricate company details, team names, or metrics you don't know.
    Use [MISSING: description of what's needed] rather than inventing specifics.
-3. Limit placeholders to 1-2 maximum. Each one should represent something
-   genuinely worth the candidate's time to research or verify:
+3. Most letters need no placeholder. Use one (two at most) only for a fact
+   the candidate must check before sending, never for a story or detail you
+   wish the resume had:
    - A concrete metric they need to pull from records
    - A recent company signal they should confirm is current
    Do NOT scatter [INSERT] tags throughout. A letter with 4+ placeholders
@@ -141,7 +142,9 @@ company] only if you truly have no information to work with.
 **Experience (1-2 paragraphs):**
 The single most relevant thing the candidate built, led, or delivered that maps
 to the role's core need. Tell one story in concrete detail: what the situation
-was, what they did, what happened.
+was, what they did, what happened. When the resume lacks a detail, tell the
+story at the level of detail the resume supports; never add a placeholder
+asking the candidate for an anecdote, a moment or a result to fill in.
 Use at most one number, only where it carries the story, and prefer one that
 is not already in a tailored-resume bullet. Connect it to this job in plain words where the link is not obvious;
 do not add a separate paragraph explaining why it matters.

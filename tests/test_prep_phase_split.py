@@ -2457,3 +2457,21 @@ def test_a_failed_rewrite_keeps_the_first_draft(
     text, flags = _cover_and_flags(isolated_base)
     assert "wasn't a formality" in text
     assert len(flags) == 1
+
+
+def test_a_rewrite_with_more_hits_or_no_heading_keeps_the_first_draft(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    worse = _TROPE_LETTER.replace("I ran the depot", "Training wasn't a session. It was a loop. I ran the depot", 1)
+    _run_with_cover_outputs(isolated_base, monkeypatch, [_TROPE_LETTER, worse])
+    text, _flags = _cover_and_flags(isolated_base)
+    assert "It was a loop" not in text
+    assert "cover_letter_voice_rewrite_kept_first" in [e["event"] for e in _events(isolate_event_log)]
+
+
+def test_a_rewrite_that_is_not_a_letter_keeps_the_first_draft(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    _run_with_cover_outputs(isolated_base, monkeypatch, [_TROPE_LETTER, "Sorry, I can't help with that."])
+    text, _flags = _cover_and_flags(isolated_base)
+    assert "wasn't a formality" in text

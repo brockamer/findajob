@@ -172,3 +172,45 @@ def test_no_flag_file_reads_as_no_flag(tmp_path) -> None:
     cover = tmp_path / "c.md"
     cover.write_text("x")
     assert remaining_flagged_lines(cover) == []
+
+
+# ── review findings (#1478 Opus review) ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "I ran the depot for four years and kept it on schedule.\n\nThank you. Best regards,",
+        "I ran the depot for four years and kept it on schedule.\n\nThank you.\n\nSincerely,",
+        "I live in Denver. I can relocate. The move would take about a month.",
+        "I worked with Dr. Smith at the U.S. plant for three years on the packaging line.",
+        "I ran the depot for four years.\n\nThanks again.\n\nYes, I can start in March.",
+    ],
+)
+def test_ordinary_closes_logistics_and_abbreviations_are_not_fragments(body: str) -> None:
+    assert "fragments" not in _kinds(body)
+
+
+def test_abbreviations_do_not_split_a_flagged_sentence() -> None:
+    hits = find_ai_cadence(_letter("At the U.S. plant, the audit wasn't a formality. It was the whole job."))
+    assert [h.sentence for h in hits if h.kind == "contrast"] == ["At the U.S. plant, the audit wasn't a formality."]
+
+
+def test_a_plain_didnt_sentence_followed_by_a_long_one_is_not_a_reveal() -> None:
+    body = "We didn't have budget for a new line in 2020. So we rebuilt the old one, as most plants do."
+    assert "reveal" not in _kinds(body)
+
+
+def test_a_quoted_testimonial_in_italics_is_not_checked() -> None:
+    body = (
+        "A former manager put it this way: *She isn't a planner — she's the plan.* I took that as my job description."
+    )
+    assert _kinds(body) == []
+
+
+def test_known_tradeoff_a_gerund_after_was_not_counts_as_a_contrast() -> None:
+    """Pinned trade-off (#1478): gerunds are kept so "isn't staying ... They're living" is caught.
+
+    The price is this plain narrative counting too; it costs one rewrite.
+    """
+    assert "contrast" in _kinds("The line was not running when I arrived. It was down for a retool.")

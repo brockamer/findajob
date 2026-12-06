@@ -23,9 +23,12 @@ from pathlib import Path
 _APOS = "['’]"
 # A negated copula: "isn't", "wasn't", "is not", "it's not", ...
 _NEG_COPULA = rf"(?:(?:is|was|are|were){_APOS}?n{_APOS}t|(?:is|was|are|were|{_APOS}s|{_APOS}re)\s+not)"
-# What follows it in the contrast shape: a noun phrase ("a formality", "paperwork",
-# "staying in a room"). Predicate adjectives and participles ("not able", "not sure",
-# "not finished") stay out, so an ordinary negative sentence passes.
+# What follows it in the contrast shape: a noun phrase ("a formality", "paperwork")
+# or a gerund ("staying in a room"). Predicate adjectives and -ed participles ("not
+# able", "not sure", "not finished") stay out, so most ordinary negatives pass. A
+# gerund is kept on purpose: "isn't staying in a room. They're living ..." is the
+# trope, and the cost is that "was not running ... It was down ..." also counts
+# (one extra rewrite; pinned in tests/test_letter_voice.py).
 _PREDICATE_WORDS = (
     "able|sure|ready|available|possible|clear|certain|enough|easy|hard|likely|alone|aware|"
     "afraid|happy|interested|going|true|right|wrong|there|here|yet|always|very|so|too|as|in|on|at"
@@ -60,7 +63,7 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "reveal",
         re.compile(
-            rf"\b(?:did|does|do){_APOS}?n{_APOS}t\b[^.!?]{{1,80}}[.;]\s+[A-Z][^.!?]{{0,50}}\b(?:did|does|do)[.!]"
+            rf"\b(?:did|does|do){_APOS}?n{_APOS}t\b[^.!?]{{1,80}}[.;]\s+[A-Z](?:[^.!?\s]*\s+){{0,5}}(?:did|does|do)[.!]"
         ),
     ),
     ("dash", re.compile(r"—|\s–\s|\s--\s")),
@@ -80,11 +83,21 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _RATHER_THAN = re.compile(r"\brather than\b", re.I)
 _RATHER_THAN_LIMIT = 1
-_FRAGMENT_WORDS = 4
+_FRAGMENT_WORDS = 3
 _FRAGMENT_RUN = 2
 
 _DATE_LINE = re.compile(r"^[A-Z][a-z]+ \d{1,2}, \d{4}$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# A full stop after one of these does not end a sentence ("Dr. Smith", "the U.S. plant").
+_ABBREV_END = re.compile(r"(?:\b(?:Dr|Mr|Mrs|Ms|St|Jr|Sr|Inc|Co|Corp|Ltd|vs|No|approx|etc)\.|\b(?:[A-Za-z]\.){1,3})$")
+# A sign-off at the end of the body: "Best regards,", "Sincerely,".
+_SIGN_OFF = re.compile(
+    r"\s*\b(?:best regards|kind regards|warm regards|regards|sincerely|best|thanks|thank you|"
+    r"warmly|respectfully|cheers)\s*,\s*$",
+    re.I,
+)
+# A quote in italics: someone else's words, never checked.
+_ITALIC_SPAN = re.compile(r"(?<!\*)\*(?!\*)[^*\n]+?(?<!\*)\*(?!\*)")
 
 # Plain names for the shapes, used in the rewrite request.
 SHAPE_NAMES: dict[str, str] = {
@@ -108,7 +121,7 @@ class Hit:
 
 def letter_body(letter_md: str) -> str:
     """The letter's body: no heading, contact line, date, addressee, Re: line or signature."""
-    lines = [ln.strip() for ln in letter_md.splitlines()]
+    lines = [_ITALIC_SPAN.sub("a quote", ln.strip()) for ln in letter_md.splitlines()]
     kept: list[str] = []
     for ln in lines:
         if not ln or ln.startswith("#") or ln.startswith("**") or ln == "---":
@@ -124,18 +137,26 @@ def letter_body(letter_md: str) -> str:
             if len(kept[i].split()) <= 4 and not kept[i].endswith((".", "!", "?")):
                 kept[i] = ""
             break
+    # Then the sign-off just above it, on its own line or at the end of the last sentence.
+    for i in range(len(kept) - 1, -1, -1):
+        if kept[i]:
+            kept[i] = _SIGN_OFF.sub("", kept[i]).strip()
+            break
     paragraphs = re.split(r"\n\s*\n", "\n".join(kept))
     return "\n\n".join(p.strip().replace("\n", " ") for p in paragraphs if p.strip())
 
 
 def _sentence_spans(body: str) -> list[tuple[int, int]]:
+    """(start, end) of each sentence, by position in ``body``; never across a line break."""
     spans: list[tuple[int, int]] = []
     for para in re.finditer(r"[^\n]+", body):
-        start = para.start()
-        for piece in _SENTENCE_END.split(para.group()):
-            idx = body.index(piece, start)
-            spans.append((idx, idx + len(piece)))
-            start = idx + len(piece)
+        begin = para.start()
+        for gap in _SENTENCE_END.finditer(body, para.start(), para.end()):
+            if _ABBREV_END.search(body[begin : gap.start()]):
+                continue
+            spans.append((begin, gap.start()))
+            begin = gap.end()
+        spans.append((begin, para.end()))
     return spans
 
 
@@ -162,6 +183,8 @@ def find_ai_cadence(letter_md: str) -> list[Hit]:
 
     run: list[tuple[int, int]] = []
     for s, e in spans:
+        if run and "\n" in body[run[-1][1] : s]:
+            run = []  # a run never crosses a paragraph break
         if len(body[s:e].split()) <= _FRAGMENT_WORDS:
             run.append((s, e))
             if len(run) == _FRAGMENT_RUN:
@@ -198,9 +221,9 @@ def revision_note(hits: list[Hit]) -> str:
 
 # ── the flag the job page reads ─────────────────────────────────────────────────
 
-# A dot-file beside the letter: the folder views hide dot-files, so it never shows
-# as a document, and its name carries the letter's own stem, so a later draft of
-# the letter never inherits an earlier draft's flag.
+# A dot-file beside the letter: the job page skips dot-files and the folder view's
+# _HIDE_FROM_VIEW_RE hides this name, so it never shows as a document. Its name
+# carries the letter's own stem, so a later draft never inherits an earlier flag.
 _FLAG_SUFFIX = ".voice.json"
 
 
