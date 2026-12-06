@@ -92,12 +92,14 @@ def _config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     sources.write_text("jobs-api14\n", encoding="utf-8")
     monkeypatch.setattr(config_loader, "_SPEND_CEILING_PATH", ceiling)
     monkeypatch.setattr(registry, "_active_sources_path", lambda: sources)
+    # Absent unless a test writes it: the sentinel the registry reads, kept off the checkout's own data/.
+    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: cfg / "registry-sentinel")
     monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", cfg / "reject_reasons.yaml")
     monkeypatch.setattr(config_loader, "_RULES_PATH", cfg / "prefilter_rules.yaml")
     monkeypatch.setattr(config_loader, "_PROFILE_PATH", tmp_path / "candidate_context" / "profile.md")
     config_loader._reset_cache()
     monkeypatch.setattr(update_check, "update_banner_state", lambda request, background_tasks: None)
-    return {"ceiling": ceiling, "sources": sources}
+    return {"ceiling": ceiling, "sources": sources, "sentinel": cfg / "registry-sentinel"}
 
 
 @pytest.fixture()
@@ -508,6 +510,70 @@ def test_only_the_first_setup_item_is_a_card_with_a_plain_count_of_the_rest(
     assert "One more setup item is waiting." in text
     assert "Set a monthly budget" not in text
     assert "Nothing limits spending yet." not in text
+
+
+NOTHING_TICKED = "Nothing is ticked, so findajob isn't looking for new jobs."
+
+
+def test_a_header_only_sources_file_shows_the_nothing_ticked_card(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].write_text("# Managed by /settings/active-sources/.\n", encoding="utf-8")
+    html = _page(client)
+    text = visible_text(html)
+    assert "Choose where findajob looks for jobs" in text
+    assert NOTHING_TICKED in text
+    assert "starting list of job sites" not in text
+    assert 'href="/settings/active-sources/"' in html
+
+
+@pytest.mark.parametrize("listed", ["jobs-apl4\n", "jsearch\n"])
+def test_a_sources_file_of_only_unsearched_names_shows_the_nothing_ticked_card(
+    base: Path, client: TestClient, _config: dict[str, Path], listed: str
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].write_text(listed, encoding="utf-8")
+    assert NOTHING_TICKED in visible_text(_page(client))
+
+
+def test_the_dismissed_sources_banner_cookie_does_not_hide_the_nothing_ticked_card(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].write_text("# Managed by /settings/active-sources/.\n", encoding="utf-8")
+    client.cookies.set("active_sources_banner_dismissed", "1")
+    assert NOTHING_TICKED in visible_text(_page(client))
+
+
+def test_an_absent_file_after_onboarding_shows_the_nothing_ticked_card_not_the_starting_list(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].unlink()
+    _config["sentinel"].write_text("ok", encoding="utf-8")
+    text = visible_text(_page(client))
+    assert NOTHING_TICKED in text
+    assert "starting list of job sites" not in text
+
+
+def test_a_registered_name_beside_a_typo_shows_no_nothing_ticked_card(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].write_text("jobs-apl4\ngreenhouse\n", encoding="utf-8")
+    assert NOTHING_TICKED not in visible_text(_page(client))
+
+
+def test_no_nothing_ticked_card_for_a_file_with_names_or_an_absent_file(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    assert NOTHING_TICKED not in visible_text(_page(client))  # the fixture file names a source
+    _config["sources"].unlink()
+    absent = visible_text(_page(client))
+    assert NOTHING_TICKED not in absent
+    assert "starting list of job sites" in absent
 
 
 def test_the_update_card_links_to_the_changelog_in_a_new_tab(

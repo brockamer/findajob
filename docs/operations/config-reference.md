@@ -91,10 +91,11 @@ The section runs to the next heading of the same or higher level, so its sub-sec
 > sources. The onboarding picker writes `config/active_sources.txt` for new
 > stacks; to turn a source on or off later, tick the checkbox at
 > `/settings/active-sources/`. When `active_sources.txt` is absent before
-> onboarding finishes, or has no names, the default list applies:
+> onboarding finishes, the default list applies:
 > `jobs-api14`, `jobs-api14-indeed`, `greenhouse`, `ashby`, `lever` and
 > `gmail`. After onboarding finishes, a missing `active_sources.txt` means
-> no adapters run.
+> no adapters run. A file that is present but lists no names (the Active
+> sources page saved with nothing ticked) means nothing is searched.
 
 LinkedIn and Indeed search queries. One per line. Blank lines and `#` comments ignored.
 

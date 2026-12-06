@@ -74,6 +74,56 @@ def test_a_list_with_nothing_searched_gets_one_more_line() -> None:
     )
 
 
+NO_SEARCH_LINE = (
+    "WARN: no source in config/active_sources.txt is searched, so this stack finds no new jobs. "
+    "Tick at least one source it should use on Settings → Active sources and save."
+)
+
+
+def test_a_header_only_list_gets_the_nothing_searched_line_once() -> None:
+    lines = _source_issues([], [], [], _yes, file_present=True)
+    assert lines == [NO_SEARCH_LINE]
+
+
+def test_an_absent_file_does_not_get_the_nothing_searched_line() -> None:
+    assert _source_issues([], [], [], _yes, file_present=False) == []
+
+
+def test_a_list_with_a_searched_name_does_not_get_the_line() -> None:
+    assert _source_issues([], [], ["greenhouse"], _yes, file_present=True) == []
+
+
+def test_cmd_health_check_warns_for_a_header_only_file_not_an_absent_one(monkeypatch, tmp_path) -> None:
+    from findajob.fetchers.adapters import registry
+
+    active = tmp_path / "config" / "active_sources.txt"
+    active.parent.mkdir()
+    monkeypatch.setattr(registry, "_active_sources_path", lambda: active)
+    monkeypatch.setattr(registry, "_onboarding_complete_path", lambda: tmp_path / "data" / ".onboarding-complete")
+
+    def run() -> str:
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
+            "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
+            "speculative_briefing_folder TEXT)"
+        )
+        conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
+        (tmp_path / "companies").mkdir(exist_ok=True)
+        sent: list[str] = []
+        monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: [])
+        monkeypatch.setattr(health_check, "db_connect", lambda: conn)
+        monkeypatch.setattr(health_check, "BASE", str(tmp_path))
+        monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
+        health_check.cmd_health_check()
+        return sent[0]
+
+    assert NO_SEARCH_LINE not in run()  # absent file
+    active.write_text("# Managed by /settings/active-sources/.\n")
+    assert run().count(NO_SEARCH_LINE) == 1
+
+
 def test_a_ticked_jobs_api_without_a_key_is_named() -> None:
     assert _source_issues([], [], ["jobs-api14", "greenhouse"], configured=_no) == [
         "WARN: Jobs API has no RapidAPI key, so it searches nothing. "
