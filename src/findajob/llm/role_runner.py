@@ -16,10 +16,31 @@ This is the canonical surface for any future caller that needs:
 import re
 import sqlite3
 import time
+from typing import Any
 
 from findajob.audit import log_event
 from findajob.cost_tracking import billed_error_model, log_call
-from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded, OpenRouterError, complete
+from findajob.llm.model_resolver import role_max_tokens
+from findajob.llm.openrouter import (
+    DEFAULT_MAX_TOKENS,
+    FreeModelsPaused,
+    LLMSpendCeilingExceeded,
+    OpenRouterError,
+    complete,
+)
+
+
+class RoleOutputIncomplete(Exception):
+    """A role's answer was still cut off after the retry, or came back empty (#1495).
+
+    Raised only by ``run_role(..., retry_truncated=True)``. ``reason`` is
+    ``"truncated"`` or ``"empty"``.
+    """
+
+    def __init__(self, role: str, reason: str) -> None:
+        super().__init__(f"{role}: output {reason}")
+        self.role = role
+        self.reason = reason
 
 
 def run_role(
@@ -31,6 +52,7 @@ def run_role(
     conn: sqlite3.Connection | None = None,
     job_id: str | None = None,
     timeout: int = 300,
+    retry_truncated: bool = False,
 ) -> str:
     """Call openrouter.complete() and return assistant text.
 
@@ -39,7 +61,52 @@ def run_role(
     caller. Each call writes at most one row; caller-side retries
     (e.g. prep's briefing_writer retry) intentionally produce multiple
     rows by invoking run_role() multiple times.
+
+    By default a cut-off answer (``finish_reason == "length"``) is returned
+    as it is and an error returns ``""``. With ``retry_truncated=True`` (#1495)
+    a cut-off answer is discarded and the call is made once more at twice the
+    role's ``max_tokens``, with twice the timeout; an answer still cut off, or
+    an empty one, raises :class:`RoleOutputIncomplete` instead of returning
+    text the caller would save. Every attempt writes its own cost row.
     """
+    text, cut = _call_once(
+        role, prompt, cached_prefix=cached_prefix, pin_provider=pin_provider, conn=conn, job_id=job_id, timeout=timeout
+    )
+    if not retry_truncated:
+        return text
+    if cut:
+        limit = 2 * (role_max_tokens(role) or DEFAULT_MAX_TOKENS)
+        log_event("role_output_truncated_retry", role=role, job_id=job_id, max_tokens=limit)
+        text, cut = _call_once(
+            role,
+            prompt,
+            cached_prefix=cached_prefix,
+            pin_provider=pin_provider,
+            conn=conn,
+            job_id=job_id,
+            timeout=2 * timeout,
+            max_tokens=limit,
+        )
+    if cut or not text:
+        reason = "truncated" if cut else "empty"
+        log_event("role_output_incomplete", role=role, job_id=job_id, reason=reason)
+        raise RoleOutputIncomplete(role, reason)
+    return text
+
+
+def _call_once(
+    role: str,
+    prompt: str,
+    *,
+    cached_prefix: str | None,
+    pin_provider: str | None,
+    conn: sqlite3.Connection | None,
+    job_id: str | None,
+    timeout: int,
+    max_tokens: int | None = None,
+) -> tuple[str, bool]:
+    """One call. Returns the cleaned text and whether the answer was cut off at ``max_tokens``."""
+    overrides: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
     start = time.time()
     try:
         result = complete(
@@ -49,6 +116,7 @@ def run_role(
             pin_provider=pin_provider,
             timeout_s=timeout,
             job_id=job_id,
+            **overrides,
         )
     except (LLMSpendCeilingExceeded, FreeModelsPaused):
         raise
@@ -79,7 +147,7 @@ def run_role(
                 conn.commit()
             except Exception as log_err:  # noqa: BLE001 — cost tracking is best-effort
                 log_event("cost_log_failed", operation=role, error=f"{type(log_err).__name__}: {log_err}")
-        return ""
+        return "", e.finish_reason == "length"
     latency_ms = int((time.time() - start) * 1000)
 
     # #737: openrouter_truncated emission moved into the wrapper so every
@@ -112,4 +180,4 @@ def run_role(
             conn.commit()
         except Exception as e:  # noqa: BLE001 — cost tracking is best-effort
             log_event("cost_log_failed", operation=role, error=f"{type(e).__name__}: {e}")
-    return text
+    return text, result.finish_reason == "length"

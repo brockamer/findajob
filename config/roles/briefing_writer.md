@@ -1,6 +1,6 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
-max_tokens: 8192
+max_tokens: 16384
 temperature: 0.3
 label: Briefing writer
 summary: Writes the brief on the job and the company.
