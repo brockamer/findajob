@@ -38,10 +38,20 @@ If you went through the `/onboarding/` interview, you were prompted in Phase 3f
 to paste long-form prose. The interview emits a `voice-samples.md` block; the
 paste-back injector runs it through a structural-cleaning pass (strips markdown
 headers, image tags, link syntax, footnotes, code fences, etc. without altering
-prose) plus an Opus 5.5 PII-generalization pass (replaces specific dates, named
+prose) plus an LLM PII-generalization pass (replaces specific dates, named
 third parties, named places, named institutions with generic equivalents while
-preserving voice). The result lands here as `voice-samples.md`. To re-trigger,
-visit `/onboarding/?mode=rerun`.
+preserving voice). Pick its model on the **Writing style** row of
+`/settings/models/`. The result lands here as `voice-samples.md`.
+To re-trigger, visit `/onboarding/?mode=rerun`.
+
+If the generalization call fails (OpenRouter unreachable or an error),
+findajob does not write `voice-samples.md` at all, because the cleaned text
+still holds every personal detail that was pasted. Every other onboarding file
+is written as normal, and the next onboarding page shows a "Voice samples were
+dropped" banner. Cover letters and outreach still generate without the file;
+they lose only the voice signal. Rerun the interview with
+`/onboarding/?mode=rerun` once OpenRouter answers again, or add samples by hand
+as described below.
 
 ## Manual addition
 

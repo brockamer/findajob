@@ -138,8 +138,8 @@ If you skip it, findajob still pulls from:
 - Company career portals (Greenhouse, Ashby, Lever) via direct feeds
 - Gmail job-alert emails from LinkedIn and Indeed (see [`gmail.md`](gmail.md))
 
-You can leave the field blank during onboarding and add it later at
-`/onboarding/?mode=rerun`.
+You can leave the field blank during onboarding and add it later with
+**Change keys** on `/onboarding/` (see [Replacing a key later](#replacing-a-key-later)).
 
 ### How to sign up
 
