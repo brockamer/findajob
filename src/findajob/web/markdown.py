@@ -16,6 +16,7 @@ import re
 import markdown as md_lib
 import nh3
 
+from findajob.markdown_lists import normalize_list_indent
 from findajob.onboarding.parser import BLOCK_RE as _FILE_BLOCK_RE
 
 _CENTERED_BLOCK_RE = re.compile(r":::centered\n([\s\S]*?)\n:::")
@@ -84,6 +85,29 @@ _CONTENT_CLEANER = _build_cleaner(heading_ids=False)
 _DOCS_CLEANER = _build_cleaner(heading_ids=True)
 
 
+_LEADING_H1_RE = re.compile(r"\A\s*<h1>(.*?)</h1>\s*", re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def drop_repeated_title(html: str, *names: str) -> str:
+    """Remove a leading ``<h1>`` that names any of ``names`` (#1494).
+
+    A document view already shows the document's name and the job above the
+    card, so a briefing's own ``# Company Briefing | company | role`` heading
+    repeats it at full size. An ``<h1>`` that names neither (a resume's
+    candidate name) is kept.
+    """
+    match = _LEADING_H1_RE.match(html)
+    if not match:
+        return html
+    heading = _html_stdlib.unescape(_TAG_RE.sub("", match.group(1))).casefold()
+    if any(
+        name.strip() and re.search(rf"(?<!\w){re.escape(name.strip().casefold())}(?!\w)", heading) for name in names
+    ):
+        return html[match.end() :]
+    return html
+
+
 def render_markdown(text: str, *, source: str = "") -> str:
     """Render Markdown to HTML with findajob-specific post-processing.
 
@@ -111,6 +135,12 @@ def render_markdown(text: str, *, source: str = "") -> str:
     extensions = ["fenced_code", "tables", "md_in_html"]
     if source:
         extensions.append("toc")
+    else:
+        # Materials are LLM-written: nest 2-/3-space lists and keep an ordered
+        # list from swallowing an adjacent bullet list (#1494). Docs pages are
+        # hand-written with 4-space nesting and keep their rendering.
+        text = normalize_list_indent(text)
+        extensions.append("sane_lists")
     html = md_lib.markdown(text, extensions=extensions, output_format="html")
     html = _LANG_CLASS_RE.sub(r"\1", html)
     html = _ANCHOR_OPEN_RE.sub(lambda m: _rewrite_anchor(m, source=source), html)

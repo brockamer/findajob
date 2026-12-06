@@ -6,6 +6,7 @@ redirect; every other value gives today's redirect byte for byte.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 from unittest.mock import patch
@@ -297,3 +298,26 @@ def test_save_without_next_keeps_todays_message(read_client, tmp_path):
         resp = _save(read_client, tmp_path)
     assert f"Saved {RESUME} at " in resp.text
     assert "UTC" in resp.text
+
+
+BRIEFING = "Tester Briefing - Lakeside Supply - Ops Coordinator - 20260520-120000.md"
+
+
+def test_briefing_read_view_drops_the_repeated_title_and_nests_lists(folder_client, tmp_path):
+    client = folder_client()
+    (_folder(tmp_path) / BRIEFING).write_text(
+        "# Company Briefing | Lakeside Supply | Ops Coordinator\n\n"
+        "## Who you'll likely meet\n\n- **Likely panel:**\n  - Hiring manager\n  - A peer from finance\n\n"
+        "# Fit Analysis\n\nGood fit.\n"
+    )
+    html = client.get(f"/materials/fp/{BRIEFING}?next=job").text
+    body = html[html.index('class="card pad doc-body"') :]
+    assert "Company Briefing | Lakeside Supply" not in body
+    assert "<h1>Fit Analysis</h1>" in body  # only a leading title is dropped
+    squashed = re.sub(r"\s+", "", body)
+    assert "<li><strong>Likelypanel:</strong><ul><li>Hiringmanager</li><li>Apeerfromfinance</li></ul></li>" in squashed
+
+
+def test_resume_read_view_keeps_the_candidate_name_heading(read_client):
+    html = read_client.get(f"/materials/fp/{RESUME}?next=job").text
+    assert "<h1>Pat Tester</h1>" in html
