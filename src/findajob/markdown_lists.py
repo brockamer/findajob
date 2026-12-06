@@ -1,4 +1,15 @@
-"""Normalize list indentation in LLM-written Markdown before rendering (#1494).
+"""Normalize LLM-written Markdown before rendering (#1494, #1500).
+
+``normalize_llm_markdown`` runs both passes below; the web view and pandoc
+call it so the two renderers see the same text.
+
+Centered blocks (#1500). The resume prompt asks for a pandoc fenced div,
+``::: centered`` … ``:::``. Models write it with or without the space and
+sometimes on one line, which pandoc does not read as a div and the web
+renderer did not match. ``normalize_centered_blocks`` rewrites every shape to
+the multi-line form with blank lines around it.
+
+List indentation (#1494).
 
 LLMs nest lists with 2 or 3 spaces. Python-Markdown nests a list only under a
 4-space indent, so those lists flatten, and a numbered list with 2-space ``- ``
@@ -122,3 +133,75 @@ def _shift(line: str, by: int) -> str:
     expanded = line.expandtabs(_STEP)
     lead = len(expanded) - len(expanded.lstrip(" "))
     return expanded[min(lead, -by) :]
+
+
+_CENTER_OPEN_RE = re.compile(r"^ {0,3}:::\s*centered(?![\w-])\s*(.*?)\s*$")
+_CENTER_INLINE_CLOSE_RE = re.compile(r"^(.*?)\s*:::\s*$")
+
+
+def normalize_centered_blocks(text: str) -> str:
+    """Rewrite every ``::: centered`` block to ``\\n\\n::: centered\\n…\\n:::\\n\\n``."""
+    out: list[str] = []
+    fence: str | None = None
+    open_block = False
+    # Where the open block starts in `out`, and the input lines it came from,
+    # so a block that never closes can be put back as it was.
+    open_at = 0
+    open_source: list[str] = []
+    for line in text.split("\n"):
+        if open_block:
+            open_source.append(line)
+        if fence is not None:
+            out.append(line)
+            if _closes(line, fence):
+                fence = None
+            continue
+        fence_match = _FENCE_RE.match(line.expandtabs(_STEP))
+        if fence_match and not open_block:
+            fence = fence_match.group(1)
+            out.append(line)
+            continue
+        if not open_block:
+            opener = _CENTER_OPEN_RE.match(line)
+            if not opener:
+                out.append(line)
+                continue
+            body = opener.group(1)
+            closed = _CENTER_INLINE_CLOSE_RE.match(body) if body else None
+            if closed and not closed.group(1):
+                continue  # an empty one-line block: drop it
+            open_at = len(out)
+            if out and out[-1].strip():
+                out.append("")
+            out.append("::: centered")
+            if closed:
+                out.append(closed.group(1))
+                out.append(":::")
+                out.append("")
+            else:
+                if body:
+                    out.append(body)
+                open_block = True
+                open_source = [line]
+            continue
+        closed = _CENTER_INLINE_CLOSE_RE.match(line)
+        if closed:
+            if closed.group(1).strip():
+                out.append(closed.group(1).strip())
+            out.append(":::")
+            out.append("")
+            open_block = False
+        else:
+            out.append(line)
+    if open_block:
+        # No closing ":::": put the original lines back rather than center
+        # the rest of the document.
+        out[open_at:] = open_source
+    # A blank line added next to an existing one is harmless outside code, and
+    # nothing inside a fenced block is touched, so no collapsing pass is needed.
+    return "\n".join(out)
+
+
+def normalize_llm_markdown(text: str) -> str:
+    """Both passes, centered blocks first: what the web view and pandoc render."""
+    return normalize_list_indent(normalize_centered_blocks(text))
