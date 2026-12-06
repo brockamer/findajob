@@ -151,8 +151,9 @@ def _read_active_sources(
     defaults include paid RapidAPI sources the user did not tick (#1472). The
     Active sources page writes a header-only file when nothing is ticked.
 
-    An absent file is read by the sentinel. "present + absent → []" means the
-    user picked none in the onboarding source selection. "absent + absent →
+    An absent file is read by the sentinel. "present + absent → []" covers a
+    stack that picked none in onboarding before #1488; onboarding now writes a
+    header-only file for that choice. "absent + absent →
     default" keeps the behavior of legacy stacks that pre-date
     `/settings/active-sources/` (#603) and have never written the file.
     """
@@ -266,7 +267,7 @@ def searches_no_source(path: Path | None = None, onboarding_complete_path: Path 
 
     That covers a present file with no names, only unknown names (a typo) or only
     retired names (including `jsearch` before triage swaps it), and an absent file
-    after onboarding finished (the user picked none). False for an absent file
+    after onboarding finished. False for an absent file
     before onboarding finishes, which resolves to the default list.
     """
     registered = {cls.name for cls in REGISTERED_ADAPTERS}

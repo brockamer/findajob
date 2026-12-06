@@ -231,7 +231,7 @@ def test_get_shows_nothing_ticked_line_for_a_header_only_file(client: TestClient
 def test_absent_file_after_onboarding_ticks_nothing_and_shows_the_line(
     client: TestClient, active_sources_path: Path, tmp_path: Path
 ) -> None:
-    """The user picked none in onboarding (#1472): the page shows what is searched, not the defaults."""
+    """The user picked none in onboarding before #1488 (no file): the page shows what is searched, not the defaults."""
     (tmp_path / "registry-sentinel").write_text("ok")
     assert not active_sources_path.exists()
     resp = client.get("/settings/active-sources/")

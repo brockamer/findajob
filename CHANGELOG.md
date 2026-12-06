@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- Re-running onboarding and picking no job source now searches nothing, instead of keeping the sources you picked before, some of which cost money. (#1488)
+
 ## [0.44.1] — 2026-12-06
 
 This release stops tailored résumés and other drafts from being cut off partway, centers a résumé's competencies line instead of showing its "::: centered" markers, makes briefings read cleanly again on a job's page and in Word, stops an empty Active sources page from turning on the default sources, keeps company research from being cleared away early, and corrects the cost and getting-started guides.
