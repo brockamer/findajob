@@ -1,6 +1,6 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
-max_tokens: 4096
+max_tokens: 16384
 temperature: 0.4
 label: Résumé tailor
 summary: Rewrites your résumé for this job.

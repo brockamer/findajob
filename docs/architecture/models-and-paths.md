@@ -9,10 +9,10 @@ The default each role file ships with. An operator's choice on `/settings/models
 | Role | Model | Notes |
 |------|-------|-------|
 | `job_scorer` | `openrouter:deepseek/deepseek-v3.2` | profile.md injected directly (no RAG) |
-| `resume_tailor` / `cover_letter_writer` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 4096` |
-| `briefing_writer` | `openrouter:anthropic/claude-opus-5.5` | cascades into `resume_tailor` + `cover_letter_writer` |
-| `outreach_drafter` | `openrouter:anthropic/claude-opus-5.5` | profile + voice samples injected directly |
-| `recruiter_critic` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 1024`; sees company, title, JD, tailored resume, cover; NOT profile/briefing/fit |
+| `resume_tailor` / `cover_letter_writer` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 16384` / `8192`; a cut-off answer is retried once, then fails the drafts (see below) |
+| `briefing_writer` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 16384`; cascades into `resume_tailor` + `cover_letter_writer` |
+| `outreach_drafter` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 8192`; profile + voice samples injected directly |
+| `recruiter_critic` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 8192`; sees company, title, JD, tailored resume, cover; NOT profile/briefing/fit |
 | `interview_prep` | `openrouter:anthropic/claude-opus-5.5` | `max_tokens: 16384`; fires on `applied → interview` |
 | `study_guide_generator` / `flashcard_generator` | `openrouter:anthropic/claude-sonnet-5.5` | on-demand interview-study artifacts from `/materials/{fp}/` (#873/#1029) |
 | `podcast_scriptwriter` | `openrouter:anthropic/claude-opus-5.5` | interview-prep podcast script artifact |
@@ -22,6 +22,8 @@ The default each role file ships with. An operator's choice on `/settings/models
 | `candidate_led_briefing` | `openrouter:perplexity/sonar-deep-research` | async (1–5 min); drives speculative briefing pass |
 | `speculative_roles_synth` | `openrouter:anthropic/claude-sonnet-5.5` | `max_tokens: 4096`; synthesizes 1–5 candidate-tailored role cards |
 | `resume_change_reviewer` / `network_analyst` | `openrouter:google/gemini-3-flash-preview` | |
+
+> **`max_tokens` covers thinking too (#1495).** The default Opus model thinks before it writes, its thinking cannot be turned off, and the thinking tokens count against `max_tokens`. At 4,096 every tailored résumé was cut off mid-bullet. `tests/test_role_max_tokens_floors.py` pins a floor under each prep role's limit. `run_role(..., retry_truncated=True)` (résumé, cover letter and its voice rewrite, recruiter critique) and the outreach draft in `find_contacts.generate_outreach` treat `finish_reason == "length"` as unfinished: one retry at twice the limit and twice the timeout, then `RoleOutputIncomplete` (or no draft). The résumé's first attempt gets a 600 s timeout, because a read timeout is retried at the same timeout rather than doubled. Every attempt writes its own `cost_log` row, a billed empty one included; the events are `role_output_truncated_retry` and `role_output_incomplete`.
 
 > Every role file carries its own `model:` frontmatter; a role without one raises an `OpenRouterError`, so there is no global default model. Auxiliary/meta roles (`onboarding_interviewer`, `voice_processor`) are intentionally not enumerated here.
 

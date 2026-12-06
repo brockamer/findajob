@@ -25,6 +25,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - Briefings and other documents opened from a job's page read cleanly again. Lists nested with two spaces now nest instead of running flat, so a story's details sit under its question instead of being numbered as separate items. The briefing's own title no longer repeats the page heading, sections have room above them, and lines stop at a readable width. The Word copy of a briefing gets the same nesting and section spacing the next time it is written or saved. (#1494)
 - Saving the Active sources page with nothing ticked now searches nothing, instead of quietly switching on the default sources, some of which cost money. (#1472)
 - Research findajob does on a company you asked it to look into is no longer cleared away two hours later, so preparing a job from it no longer pays for the same research twice. Research already cleared away is brought back. (#1483)
+- Tailored résumés, cover letters, recruiter critiques and outreach drafts are no longer cut off partway. If a résumé or cover letter still comes back unfinished, findajob tries once more, then stops and shows "Your drafts stopped before they finished." rather than saving half a document. (#1495)
 
 ## [0.44.0] — 2026-12-06
 
