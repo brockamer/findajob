@@ -11,6 +11,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from findajob.markdown_lists import normalize_list_indent
 from findajob.paths import BASE, PANDOC
 
 
@@ -32,11 +33,16 @@ def render_md_to_docx(
     Raises:
         subprocess.CalledProcessError: pandoc returned non-zero.
     """
+    md_path = Path(md_path)
+    # LLM-written lists nest with 2 or 3 spaces; normalize them so pandoc nests
+    # them the same way the web view does (#1494). The file on disk is unchanged.
+    text = normalize_list_indent(md_path.read_text(encoding="utf-8", errors="replace"))
     cmd: list[str] = [PANDOC]
     if has_yaml_frontmatter:
         cmd += ["-f", "markdown-yaml_metadata_block"]
     cmd += [
-        str(md_path),
+        "--resource-path",
+        str(md_path.parent),
         "--lua-filter",
         f"{BASE}/config/strip-bookmarks.lua",
         "--reference-doc",
@@ -46,6 +52,7 @@ def render_md_to_docx(
     ]
     subprocess.run(
         cmd,
+        input=text.encode("utf-8"),
         check=True,
         capture_output=True,
     )

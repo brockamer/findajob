@@ -5,6 +5,8 @@
   `config/reference.docx` has `space_after=20 twips` (~1pt), which renders
   too tight; direct paragraph formatting here overrides the style for the
   cover letter only.
+- `_add_briefing_spacing(docx_path)` — room above briefing headings, a
+  little space after body paragraphs, compact list items (#1494).
 - `_linkify_contact_info(md)` — converts bare email + LinkedIn URLs to
   Markdown hyperlinks before pandoc conversion so the docx has
   clickable links.
@@ -20,6 +22,7 @@ import re
 from docx import Document
 from docx.opc.exceptions import OpcError
 from docx.shared import Pt
+from docx.text.paragraph import Paragraph
 
 from findajob.audit import log_event
 
@@ -53,6 +56,56 @@ def _add_cover_letter_spacing(docx_path: str) -> None:
     except (KeyError, AttributeError, ValueError, OSError, OpcError) as exc:
         log_event(
             "cover_letter_spacing_failed",
+            docx_path=docx_path,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+
+
+# Briefing spacing (#1494), in points: room above each heading so sections
+# do not run together, a little air after body paragraphs, list items kept
+# compact. Applied directly, so the shared reference.docx (and with it the
+# resume's tight layout) is unchanged.
+_BRIEFING_SPACE_BEFORE = {"Heading 1": 22, "Heading 2": 16, "Heading 3": 12}
+_BRIEFING_SPACE_AFTER = {"Body Text": 6, "First Paragraph": 6, "Compact": 3}
+
+
+def _is_rule(para: Paragraph) -> bool:
+    """True for pandoc's horizontal rule: a text-less paragraph holding a VML ``o:hr`` shape."""
+    return not para.text.strip() and 'o:hr="t"' in para._element.xml
+
+
+def _add_briefing_spacing(docx_path: str) -> None:
+    """Post-process a briefing .docx so its sections and lists read cleanly.
+
+    The first paragraph (the document title) keeps the theme's spacing. A
+    horizontal rule (an empty paragraph) right before a heading is removed:
+    the heading's space above already separates the sections, and Word would
+    otherwise print the rule alone at the top of a page when the break falls
+    there. Any other rule gets space on both sides.
+    """
+    try:
+        doc = Document(docx_path)
+        paras = doc.paragraphs
+        for para, nxt in zip(paras, paras[1:], strict=False):
+            next_style = nxt.style.name if nxt.style is not None else ""
+            if _is_rule(para) and next_style in _BRIEFING_SPACE_BEFORE:
+                element = para._element
+                element.getparent().remove(element)
+        for index, para in enumerate(doc.paragraphs):
+            style = para.style.name if para.style is not None else ""
+            fmt = para.paragraph_format
+            if style in _BRIEFING_SPACE_BEFORE and index > 0:
+                fmt.space_before = Pt(_BRIEFING_SPACE_BEFORE[style])
+                fmt.space_after = Pt(4)
+            elif style in _BRIEFING_SPACE_AFTER:
+                fmt.space_after = Pt(_BRIEFING_SPACE_AFTER[style])
+            elif _is_rule(para):
+                fmt.space_before = Pt(8)
+                fmt.space_after = Pt(8)
+        doc.save(docx_path)
+    except (KeyError, AttributeError, ValueError, OSError, OpcError) as exc:
+        log_event(
+            "briefing_spacing_failed",
             docx_path=docx_path,
             error=f"{type(exc).__name__}: {exc}",
         )

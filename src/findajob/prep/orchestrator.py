@@ -34,7 +34,7 @@ from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
 from findajob.prep.change_report import check_change_report, resume_diff_summary
 from findajob.prep.cost_projection import compute_projection
-from findajob.prep.docx_postprocess import _add_cover_letter_spacing, _linkify_contact_info
+from findajob.prep.docx_postprocess import _add_briefing_spacing, _add_cover_letter_spacing, _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
 from findajob.prep.letter_voice import find_ai_cadence, flagged_sentences, revision_note, write_flag
 from findajob.prep.quarantine import quarantine_stale_prep_folders, restore_speculative_folder
@@ -683,6 +683,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         with open(out["briefing_md"], "w") as f:
             f.write(full_briefing)
         render_md_to_docx(out["briefing_md"], out["briefing_docx"], has_yaml_frontmatter=True)
+        _add_briefing_spacing(out["briefing_docx"])
 
         # ── Phase A validation ──
         # Briefing must end with an Overall Recommendation verdict.

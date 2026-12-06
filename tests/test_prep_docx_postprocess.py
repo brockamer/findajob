@@ -116,3 +116,54 @@ def test_missing_file_logs_event_does_not_raise(tmp_path):
 
     # Must not raise; an OSError from python-docx open is the expected fail path.
     _add_cover_letter_spacing(nonexistent)
+
+
+# ── briefing spacing (#1494) ─────────────────────────────────────────────
+
+
+def _render_briefing_docx(tmp_path) -> str:
+    """Render a synthetic briefing through the real pandoc path."""
+    import shutil
+
+    import pytest
+
+    if shutil.which("pandoc") is None:
+        pytest.skip("pandoc not installed")
+    from findajob.prep.docx_render import render_md_to_docx
+
+    md = tmp_path / "briefing.md"
+    md.write_text(
+        "# Company Briefing | Lakeside Supply | Ops Lead\n\n"
+        "## Snapshot\n\n- **What they do:** Parts.\n- **Size:** 400.\n\n"
+        "## Why now\n\nThey opened two sites.\n\n---\n\n# Fit Analysis\n\nGood fit.\n"
+    )
+    out = tmp_path / "briefing.docx"
+    render_md_to_docx(md, out, has_yaml_frontmatter=True)
+    return str(out)
+
+
+def test_briefing_headings_get_room_above_and_lists_stay_compact(tmp_path):
+    from findajob.prep.docx_postprocess import _add_briefing_spacing
+
+    path = _render_briefing_docx(tmp_path)
+    _add_briefing_spacing(path)
+    paras = Document(path).paragraphs
+    by_text = {p.text: p for p in paras}
+    assert by_text["Company Briefing | Lakeside Supply | Ops Lead"].paragraph_format.space_before in (None, Pt(0))
+    assert by_text["Snapshot"].paragraph_format.space_before == Pt(16)
+    assert by_text["Fit Analysis"].paragraph_format.space_before == Pt(22)
+    assert by_text["They opened two sites."].paragraph_format.space_after == Pt(6)
+    bullet = next(p for p in paras if p.text.startswith("What they do"))
+    assert bullet.paragraph_format.space_after == Pt(3)
+    # The rule before "# Fit Analysis" is dropped; the heading's space separates the sections.
+    fit = next(i for i, p in enumerate(paras) if p.text == "Fit Analysis")
+    assert paras[fit - 1].text == "They opened two sites."
+
+
+def test_briefing_spacing_missing_file_logs_and_does_not_raise(tmp_path, monkeypatch):
+    from findajob.prep import docx_postprocess
+
+    events = []
+    monkeypatch.setattr(docx_postprocess, "log_event", lambda name, **kw: events.append(name))
+    docx_postprocess._add_briefing_spacing(str(tmp_path / "missing.docx"))
+    assert events == ["briefing_spacing_failed"]
