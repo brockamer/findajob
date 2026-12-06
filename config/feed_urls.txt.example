@@ -22,6 +22,6 @@
 # (/ingest/) for jobs you find yourself.
 #
 # Reference for this file: docs/operations/config-reference.md (config/feed_urls.txt).
-# Adding a new job source: docs/architecture/models-and-paths.md (Pipeline plumbing).
+# Adding a new job source: AGENTS.md (Source Adapters are Pluggable).
 
 [replace these lines with career-board URLs for your target companies, or leave empty]

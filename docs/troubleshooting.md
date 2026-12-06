@@ -202,7 +202,7 @@ The alert strings above are the ones `src/findajob/notifications/health_check.py
 
 Every stage transition writes to `audit_log`. The table is useful for reconstructing what happened to a specific job.
 
-The commands in this section pass `-u 1000`: use your `PUID` for `1000`. Run as root (a plain `docker compose exec`), even a read can leave root-owned `-wal` and `-shm` files beside `pipeline.db` that the app cannot write until the container restarts.
+The commands in this section pass `-u 1000`: use your `PUID` for `1000`. Run as root (a plain `docker compose exec`), even a read that is the first to open the database can leave root-owned `-wal` and `-shm` files beside `pipeline.db` that the app cannot write until the container restarts.
 
 ```bash
 docker compose exec -u 1000 scheduler sqlite3 /app/data/pipeline.db \
