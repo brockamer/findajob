@@ -74,3 +74,31 @@ def test_docs_style_unspaced_block_still_renders_on_docs_pages() -> None:
     html = render_markdown(":::centered\nHello\n:::\n", source="guide/page.md")
     assert '<div class="text-center">' in html
     assert ":::" not in html
+
+
+def test_blank_lines_inside_fenced_code_are_kept() -> None:
+    text = "::: centered A :::\n\n```\nline one\n\n\n\nline two\n```\n"
+    assert "line one\n\n\n\nline two" in normalize_centered_blocks(text)
+
+
+def test_the_read_view_styles_centered_blocks() -> None:
+    # The sanitizer keeps class="text-center"; the redesigned pages have no
+    # Tailwind, so ui.css must center it inside a document.
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parent.parent / "src/findajob/web/static/ui.css").read_text()
+    assert re.search(r"\.doc-body \.text-center \{\s*text-align: center;", css)
+
+
+def test_an_unclosed_block_is_left_as_written() -> None:
+    text = "# N\n::: centered A · B\n\n## Experience\n- one\n\nPara.\n"
+    assert normalize_centered_blocks(text) == text
+
+
+def test_other_class_names_starting_with_centered_are_left_alone() -> None:
+    text = "::: centered-left\nhello\n:::\n"
+    assert normalize_centered_blocks(text) == text
+
+
+def test_an_empty_one_line_block_is_dropped() -> None:
+    assert ":::" not in normalize_centered_blocks("Intro\n\n:::centered:::\n\nAfter\n")
