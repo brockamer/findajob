@@ -62,11 +62,20 @@ def get_active_sources_editor(request: Request) -> HTMLResponse:
     """Render the active-sources editor with current values + per-row badges."""
     rows = _build_rows()
     file_present = _registry._active_sources_path().exists()
+    try:
+        nothing_ticked = _registry.saved_list_is_empty()
+    except (OSError, UnicodeDecodeError):
+        nothing_ticked = False
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
         name="settings/active_sources.html",
-        context={"rows": rows, "file_present": file_present, "swap_notices": _swap_notices(request)},
+        context={
+            "rows": rows,
+            "file_present": file_present,
+            "nothing_ticked": nothing_ticked,
+            "swap_notices": _swap_notices(request),
+        },
     )
 
 

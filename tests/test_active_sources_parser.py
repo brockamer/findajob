@@ -56,11 +56,13 @@ def test_whitespace_trimmed(tmp_path: Path) -> None:
     assert _read_active_sources(f, onboarding_complete_path=tmp_path / "no-sentinel") == ["jobs-api14", "jsearch"]
 
 
-def test_empty_file_falls_back_to_default(tmp_path: Path) -> None:
-    """Empty file (only comments / blank) is treated like missing — default applies."""
+def test_empty_file_searches_nothing(tmp_path: Path) -> None:
+    """A present file with no names (only comments / blank) means search nothing (#1472), not the defaults."""
     f = tmp_path / "active.txt"
     f.write_text("# nothing\n\n# nothing\n")
-    assert _read_active_sources(f, onboarding_complete_path=tmp_path / "no-sentinel") == _DEFAULT_ACTIVE_SOURCES
+    assert _read_active_sources(f, onboarding_complete_path=tmp_path / "no-sentinel") == []
+    f.write_text("")
+    assert _read_active_sources(f, onboarding_complete_path=tmp_path / "no-sentinel") == []
 
 
 # #681 5-cell coverage — explicit assertions for each (.onboarding-complete, active_sources.txt) cell.
@@ -106,20 +108,28 @@ def test_cell_onboarded_none_returns_empty(tmp_path: Path) -> None:
     assert result == []
 
 
-def test_cell_onboarded_uncheck_to_default(tmp_path: Path) -> None:
-    """Cell 4 (#681): file present but header-only + sentinel present → `_DEFAULT_ACTIVE_SOURCES`.
+def test_cell_onboarded_header_only_returns_empty(tmp_path: Path) -> None:
+    """Cell 4 (#1472): file present but header-only + sentinel present → `[]`.
 
-    Preserves the `/settings/active-sources/` "uncheck everything → revert
-    to default" UX documented at `_write_active_sources`. The settings UI
-    writes a header-comment-only file when the operator unchecks every
-    adapter; that must continue to mean "revert to default", not "[]".
+    Saving `/settings/active-sources/` with nothing ticked writes a header-only
+    file; that means "search nothing", never the default list, which holds paid
+    RapidAPI sources.
     """
     sentinel = tmp_path / "onboarding-complete"
     sentinel.write_text("ok")
     f = tmp_path / "active.txt"
     f.write_text("# Managed by /settings/active-sources/. Edit there to keep this file in sync.\n")
-    result = _read_active_sources(f, onboarding_complete_path=sentinel)
-    assert result == _DEFAULT_ACTIVE_SOURCES
+    assert _read_active_sources(f, onboarding_complete_path=sentinel) == []
+
+
+def test_header_only_file_returns_no_paid_default(tmp_path: Path) -> None:
+    f = tmp_path / "active.txt"
+    f.write_text("# header\n")
+    for sentinel in (tmp_path / "no-sentinel", tmp_path / "sentinel"):
+        if sentinel.name == "sentinel":
+            sentinel.write_text("ok")
+        result = _read_active_sources(f, onboarding_complete_path=sentinel)
+        assert not set(result) & set(_DEFAULT_ACTIVE_SOURCES)
 
 
 def test_cell_onboarded_with_explicit_list(tmp_path: Path) -> None:
@@ -134,3 +144,15 @@ def test_cell_onboarded_with_explicit_list(tmp_path: Path) -> None:
     f.write_text("jobs-api14\njsearch\n")
     result = _read_active_sources(f, onboarding_complete_path=sentinel)
     assert result == ["jobs-api14", "jsearch"]
+
+
+def test_saved_list_is_empty_only_for_a_present_file_without_names(tmp_path: Path) -> None:
+    """#1472: absent is not empty (its cells keep their meaning); header-only is; names are not."""
+    from findajob.fetchers.adapters.registry import saved_list_is_empty
+
+    f = tmp_path / "active.txt"
+    assert saved_list_is_empty(f) is False
+    f.write_text("# header\n")
+    assert saved_list_is_empty(f) is True
+    f.write_text("# header\ngreenhouse\n")
+    assert saved_list_is_empty(f) is False

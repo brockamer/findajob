@@ -43,6 +43,15 @@ def sources_reminder(cookies: Mapping[str, str]) -> tuple[bool, int]:
     return True, count
 
 
+def sources_empty() -> bool:
+    """True when `config/active_sources.txt` is present and names no source: findajob
+    searches nothing (#1472). The dismissal cookie does not hide it. Unreadable counts as no."""
+    try:
+        return _adapter_registry.saved_list_is_empty()
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def budget_reminder(cookies: Mapping[str, str], *, ceiling_set: bool | None = None) -> bool:
     """Show the spend-ceiling nudge banner iff no ceiling is configured (#671).
 

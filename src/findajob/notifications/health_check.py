@@ -268,6 +268,7 @@ def _source_issues(
     skipped: list[SkippedSource],
     active: list[str],
     configured: Callable[[str], bool] | None = None,
+    file_present: bool = False,
 ) -> list[str]:
     """Operator lines about job sources (#1460): a retired source triage swapped,
     one it could not swap and why, a name findajob ignores, a ticked Jobs API
@@ -276,7 +277,9 @@ def _source_issues(
     ``events`` is the health-check window; ``skipped`` is
     ``registry.skipped_sources()``; ``active`` is ``registry.listed_sources()``
     (the names written in the file, never the default list);
-    ``configured`` defaults to ``registry.source_is_configured``. These lines
+    ``configured`` defaults to ``registry.source_is_configured``; ``file_present`` is whether
+    ``config/active_sources.txt`` exists (an empty list from a present file means nothing is
+    searched, #1472; an absent file does not). These lines
     are for whoever runs the stack: the user is never asked to act on them.
     """
     from findajob.fetchers.adapters.registry import RETIRED_SUCCESSORS, plain_name, source_is_configured
@@ -298,7 +301,7 @@ def _source_issues(
             # A check that raised, or a read/write that failed, applies to every retired name.
             for s in skipped:
                 last_skip[s.name] = f"failed: {e.get('phase', '?')}"
-    only_skipped = bool(skipped) and set(active) <= {s.name for s in skipped}
+    only_skipped = (bool(skipped) and set(active) <= {s.name for s in skipped}) or (file_present and not active)
     for s in skipped:
         if s.successor:
             reason = last_skip.get(s.name)
@@ -435,7 +438,14 @@ def cmd_health_check() -> None:
     from findajob.fetchers.adapters import registry as _sources
 
     try:
-        issues.extend(_source_issues(events, _sources.skipped_sources(), _sources.listed_sources()))
+        issues.extend(
+            _source_issues(
+                events,
+                _sources.skipped_sources(),
+                _sources.listed_sources(),
+                file_present=_sources._active_sources_path().exists(),
+            )
+        )
     except (OSError, UnicodeDecodeError):
         issues.append(
             "WARN: findajob couldn't read your list of active sources, "

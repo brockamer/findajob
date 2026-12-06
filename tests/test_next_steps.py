@@ -933,6 +933,18 @@ def test_the_budget_card_alone_has_no_extra_sentence() -> None:
     assert "waiting" not in card.line
 
 
+def test_an_empty_saved_sources_list_is_a_sources_card_that_says_nothing_is_ticked() -> None:
+    (card,) = _setup(sources_empty=True)
+    assert card.key == "sources"
+    assert card.title == "Choose where findajob looks for jobs"
+    assert card.line == "Nothing is ticked, so findajob isn't looking for new jobs."
+    assert card.actions == (next_steps.Action("Set up", "/settings/active-sources/"),)
+
+
+def test_no_empty_list_means_no_such_card() -> None:
+    assert _setup(sources_empty=False) == ()
+
+
 def test_the_sources_count_is_not_shown() -> None:
     (card,) = _setup(sources=(True, 7))
     assert "7" not in card.title + card.line

@@ -23,6 +23,10 @@
     {% endif %}
   </p>
 
+  {% if nothing_ticked %}
+  <p class="mb-6 text-sm text-slate-700" data-testid="no-sources-notice">Nothing is ticked, so findajob isn't looking for new jobs.</p>
+  {% endif %}
+
   {% for line in swap_notices %}
   <p class="mb-6 text-sm text-slate-700" data-testid="swap-notice">{{ line }}</p>
   {% endfor %}

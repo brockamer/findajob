@@ -82,6 +82,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     update = update_check.update_banner_state(request, background_tasks)
     timezone = setup_reminders.timezone_reminder(request.cookies, base_root)
     sources = setup_reminders.sources_reminder(request.cookies)
+    sources_empty = setup_reminders.sources_empty()
     # The slow reads come before the snapshot: the credit lookup is an HTTP call, cached for five
     # minutes, so a poll every ten seconds does not call out. The budget is a file.
     credit = openrouter_credits.credit_lookup()
@@ -111,6 +112,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
             reasons=reasons,
             email_targets=lambda: legal_reattribute_targets(db),
             can_update=can_update,
+            sources_empty=sources_empty,
         )
 
 

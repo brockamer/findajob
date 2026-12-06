@@ -183,6 +183,7 @@ UPDATE_NOW = "Update now"
 
 SOURCES_TITLE = "Choose where findajob looks for jobs"
 SOURCES_LINE = "It is using its starting list of job sites."
+SOURCES_EMPTY_LINE = "Nothing is ticked, so findajob isn't looking for new jobs."
 BUDGET_TITLE = "Set a monthly budget"
 BUDGET_LINE = "Nothing limits spending yet."
 SET_UP = "Set up"
@@ -787,6 +788,7 @@ def setup_steps(
     budget: bool,
     sources: tuple[bool, int],
     can_update: bool = False,
+    sources_empty: bool = False,
 ) -> tuple[Step, ...]:
     """The update card, then one setup card. The inputs are the plain results of the reminders.
 
@@ -796,6 +798,7 @@ def setup_steps(
     "A new version is ready" is its own card. Of the setup items (sources, budget, time zone, in that
     order) only the first pending one is a card; when others wait, its line says how many, as plain
     text. The zone name, the version numbers and the sources count are never shown.
+    ``sources_empty`` (a saved list that names no source, #1472) gives the sources card its own line.
     """
     cards: list[Step] = []
     if update is not None:
@@ -819,6 +822,8 @@ def setup_steps(
     pending: list[Step] = []
     if sources[0]:
         pending.append(_step(SETUP, "sources", SOURCES_TITLE, SOURCES_LINE, Action(SET_UP, SOURCES_URL)))
+    elif sources_empty:
+        pending.append(_step(SETUP, "sources", SOURCES_TITLE, SOURCES_EMPTY_LINE, Action(SET_UP, SOURCES_URL)))
     if budget:
         pending.append(_step(SETUP, "budget", BUDGET_TITLE, BUDGET_LINE, Action(SET_UP, BUDGET_URL)))
     if timezone is not None:
@@ -958,6 +963,7 @@ def build(
     reasons: Sequence[str] = (),
     email_targets: Callable[[], Sequence[Mapping[str, str]]] | None = None,
     can_update: bool = False,
+    sources_empty: bool = False,
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
@@ -973,7 +979,8 @@ def build(
     The buttons that act in place need three more inputs, all optional: ``reasons`` (the user's pass
     reasons, for the Pass sheet of a research done card), ``email_targets`` (a callable that gives the jobs
     a rejection email may be recorded against, read only when an email card shows) and ``can_update``
-    (the Watchtower trigger is set up, so the update card has "Update now").
+    (the Watchtower trigger is set up, so the update card has "Update now"). ``sources_empty`` is
+    ``setup_reminders.sources_empty()``: the saved sources list names none.
     The main cards come in the order of D2, and ``count`` is how many there are.
     """
     ready = ready_steps(db, kept, reasons)
@@ -995,7 +1002,14 @@ def build(
     also = (
         *rules,
         *money_steps(spending.budget_state(spent, ceiling), credit),
-        *setup_steps(update=update, timezone=timezone, budget=budget, sources=sources, can_update=can_update),
+        *setup_steps(
+            update=update,
+            timezone=timezone,
+            budget=budget,
+            sources=sources,
+            can_update=can_update,
+            sources_empty=sources_empty,
+        ),
     )
     n = len(main)
     word = greeting(now)
