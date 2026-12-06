@@ -63,7 +63,7 @@ def get_active_sources_editor(request: Request) -> HTMLResponse:
     rows = _build_rows()
     file_present = _registry._active_sources_path().exists()
     try:
-        nothing_ticked = _registry.saved_list_is_empty()
+        nothing_ticked = _registry.searches_no_source()
     except (OSError, UnicodeDecodeError):
         nothing_ticked = False
     templates = request.app.state.templates

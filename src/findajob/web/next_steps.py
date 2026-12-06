@@ -798,7 +798,8 @@ def setup_steps(
     "A new version is ready" is its own card. Of the setup items (sources, budget, time zone, in that
     order) only the first pending one is a card; when others wait, its line says how many, as plain
     text. The zone name, the version numbers and the sources count are never shown.
-    ``sources_empty`` (a saved list that names no source, #1472) gives the sources card its own line.
+    ``sources_empty`` (a saved list in which no name is a source findajob searches, #1472) gives the
+    sources card its own line.
     """
     cards: list[Step] = []
     if update is not None:
@@ -980,7 +981,7 @@ def build(
     reasons, for the Pass sheet of a research done card), ``email_targets`` (a callable that gives the jobs
     a rejection email may be recorded against, read only when an email card shows) and ``can_update``
     (the Watchtower trigger is set up, so the update card has "Update now"). ``sources_empty`` is
-    ``setup_reminders.sources_empty()``: the saved sources list names none.
+    ``setup_reminders.sources_empty()``: no name in the saved sources list is a source findajob searches.
     The main cards come in the order of D2, and ``count`` is how many there are.
     """
     ready = ready_steps(db, kept, reasons)

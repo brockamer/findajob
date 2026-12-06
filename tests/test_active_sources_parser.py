@@ -146,13 +146,20 @@ def test_cell_onboarded_with_explicit_list(tmp_path: Path) -> None:
     assert result == ["jobs-api14", "jsearch"]
 
 
-def test_saved_list_is_empty_only_for_a_present_file_without_names(tmp_path: Path) -> None:
-    """#1472: absent is not empty (its cells keep their meaning); header-only is; names are not."""
-    from findajob.fetchers.adapters.registry import saved_list_is_empty
+def test_searches_no_source_when_the_file_is_present_and_no_listed_name_is_registered(tmp_path: Path) -> None:
+    """#1472: absent is not "none" (its cells keep their meaning); header-only, a typo and a retired
+    name are; one registered name is not."""
+    from findajob.fetchers.adapters.registry import searches_no_source
 
     f = tmp_path / "active.txt"
-    assert saved_list_is_empty(f) is False
+    assert searches_no_source(f) is False
     f.write_text("# header\n")
-    assert saved_list_is_empty(f) is True
+    assert searches_no_source(f) is True
+    f.write_text("jobs-apl4\n")  # a typo
+    assert searches_no_source(f) is True
+    f.write_text("jsearch\n")  # retired, not yet swapped
+    assert searches_no_source(f) is True
+    f.write_text("jsearch\ngreenhouse\n")
+    assert searches_no_source(f) is False
     f.write_text("# header\ngreenhouse\n")
-    assert saved_list_is_empty(f) is False
+    assert searches_no_source(f) is False

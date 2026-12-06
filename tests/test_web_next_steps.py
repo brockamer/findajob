@@ -526,6 +526,23 @@ def test_a_header_only_sources_file_shows_the_nothing_ticked_card(
     assert 'href="/settings/active-sources/"' in html
 
 
+@pytest.mark.parametrize("listed", ["jobs-apl4\n", "jsearch\n"])
+def test_a_sources_file_of_only_unsearched_names_shows_the_nothing_ticked_card(
+    base: Path, client: TestClient, _config: dict[str, Path], listed: str
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].write_text(listed, encoding="utf-8")
+    assert NOTHING_TICKED in visible_text(_page(client))
+
+
+def test_a_registered_name_beside_a_typo_shows_no_nothing_ticked_card(
+    base: Path, client: TestClient, _config: dict[str, Path]
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _config["sources"].write_text("jobs-apl4\ngreenhouse\n", encoding="utf-8")
+    assert NOTHING_TICKED not in visible_text(_page(client))
+
+
 def test_no_nothing_ticked_card_for_a_file_with_names_or_an_absent_file(
     base: Path, client: TestClient, _config: dict[str, Path]
 ) -> None:

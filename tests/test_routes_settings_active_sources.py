@@ -228,6 +228,26 @@ def test_get_shows_nothing_ticked_line_for_a_header_only_file(client: TestClient
     assert NOTHING_TICKED in resp.text
 
 
+@pytest.mark.parametrize("listed", ["jobs-apl4\n", "jsearch\n"])
+def test_get_shows_nothing_ticked_line_for_a_file_of_only_unsearched_names(
+    client: TestClient, active_sources_path: Path, listed: str
+) -> None:
+    """A typo-only or retired-only file searches nothing, and no box is ticked (#1472)."""
+    active_sources_path.write_text(listed)
+    resp = client.get("/settings/active-sources/")
+    assert _checked_adapters(resp.text) == set()
+    assert _notice(resp.text)
+    assert NOTHING_TICKED in resp.text
+
+
+def test_get_shows_no_nothing_ticked_line_for_one_registered_name_beside_a_typo(
+    client: TestClient, active_sources_path: Path
+) -> None:
+    active_sources_path.write_text("jobs-apl4\ngreenhouse\n")
+    resp = client.get("/settings/active-sources/")
+    assert not _notice(resp.text)
+
+
 def test_get_shows_no_nothing_ticked_line_when_file_absent_or_has_names(
     client: TestClient, active_sources_path: Path
 ) -> None:

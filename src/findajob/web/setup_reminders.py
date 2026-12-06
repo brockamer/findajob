@@ -44,10 +44,11 @@ def sources_reminder(cookies: Mapping[str, str]) -> tuple[bool, int]:
 
 
 def sources_empty() -> bool:
-    """True when `config/active_sources.txt` is present and names no source: findajob
-    searches nothing (#1472). The dismissal cookie does not hide it. Unreadable counts as no."""
+    """True when `config/active_sources.txt` is present and none of its names is a source
+    findajob has (no names, a typo, a retired name): it searches nothing (#1472).
+    The dismissal cookie does not hide it. Unreadable counts as no."""
     try:
-        return _adapter_registry.saved_list_is_empty()
+        return _adapter_registry.searches_no_source()
     except (OSError, UnicodeDecodeError):
         return False
 

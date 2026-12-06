@@ -252,12 +252,20 @@ def listed_sources(path: Path | None = None) -> list[str]:
     ]
 
 
-def saved_list_is_empty(path: Path | None = None) -> bool:
-    """True when `config/active_sources.txt` is present and names no source, so
-    findajob searches nothing by the user's save (#1472). False when the file is
-    absent: the absent-file cells of `_read_active_sources` have their own meanings."""
+def searches_no_source(path: Path | None = None) -> bool:
+    """True when `config/active_sources.txt` is present and none of its names is a
+    registered adapter, so findajob searches nothing by what the file says (#1472).
+
+    That covers a file with no names, one with only unknown names (a typo) and one
+    with only retired names, including `jsearch` before triage swaps it. False when
+    the file is absent: the absent-file cells of `_read_active_sources` have their
+    own meanings.
+    """
     target = path or _active_sources_path()
-    return target.exists() and not _read_active_sources(target)
+    if not target.exists():
+        return False
+    registered = {cls.name for cls in REGISTERED_ADAPTERS}
+    return not any(name in registered for name in _read_active_sources(target))
 
 
 def skipped_sources(path: Path | None = None) -> list[SkippedSource]:
