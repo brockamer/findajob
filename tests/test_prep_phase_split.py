@@ -23,6 +23,7 @@ from __future__ import annotations
 import sqlite3
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -2475,3 +2476,131 @@ def test_a_rewrite_that_is_not_a_letter_keeps_the_first_draft(
     _run_with_cover_outputs(isolated_base, monkeypatch, [_TROPE_LETTER, "Sorry, I can't help with that."])
     text, _flags = _cover_and_flags(isolated_base)
     assert "wasn't a formality" in text
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# #1495 — a cut-off answer is never saved as a finished document
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _incomplete_for(*roles: str):
+    """A run_role stand-in that raises for ``roles`` and checks they asked for the retry."""
+    from findajob.llm.role_runner import RoleOutputIncomplete
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role in roles:
+            assert kwargs.get("retry_truncated") is True, f"{role} must ask for the retry"
+            raise RoleOutputIncomplete(role, "truncated")
+        return _fake_run_role(role, prompt, **kwargs)
+
+    return _run_role
+
+
+def _drafts_in(folder: str) -> list[str]:
+    return sorted(p.name for p in Path(folder).iterdir() if "Resume" in p.name or "Cover" in p.name)
+
+
+@pytest.mark.parametrize("phase_flag", ["--phase=b", "--phase=all"])
+@pytest.mark.parametrize("role", ["resume_tailor", "cover_letter_writer"])
+def test_cut_off_resume_or_cover_letter_fails_the_drafts_without_saving_them(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, phase_flag, role
+) -> None:
+    """The job returns to briefing_ready with its briefing, the run is recorded failed, no
+    résumé or cover letter is left in the folder, and the job page reads "Your drafts
+    stopped before they finished." (#1495)."""
+    import findajob.prep.orchestrator as orch
+    from findajob.llm.role_runner import RoleOutputIncomplete
+    from findajob.prep.orchestrator import _run_prep_phase_a
+    from findajob.web.job_actions import LINE_DRAFTS_STOPPED, interrupted_prep
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    if phase_flag == "--phase=b":
+        _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+        conn = sqlite3.connect(db_path)
+        conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
+        conn.commit()
+        conn.close()
+        task_id = _launch_task_env(db_path, monkeypatch, kind="prep_phase_b")
+    else:
+        _claim_prep_slot(db_path)
+        task_id = _launch_task_env(db_path, monkeypatch, kind="prep")
+    monkeypatch.setattr(orch, "run_role", _incomplete_for(role))
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, phase_flag])
+
+    with pytest.raises(RoleOutputIncomplete):
+        orch.main()
+
+    row = _read_job(db_path)
+    assert row["stage"] == "briefing_ready"
+    assert row["prep_folder_path"] and Path(row["prep_folder_path"]).exists()
+    assert _task_status(db_path, task_id) == "failed"
+    if role == "resume_tailor":
+        assert _drafts_in(row["prep_folder_path"]) == []
+    else:
+        assert not [n for n in _drafts_in(row["prep_folder_path"]) if "Cover" in n]
+    conn = sqlite3.connect(db_path)
+    try:
+        assert interrupted_prep(conn, JOB_ID, "briefing_ready", True) == "drafts"
+    finally:
+        conn.close()
+    assert LINE_DRAFTS_STOPPED == "Your drafts stopped before they finished."
+
+
+def test_cut_off_cover_letter_rewrite_keeps_the_first_draft(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """The voice rewrite (#1478) still cut off keeps the first draft and prep finishes."""
+    import findajob.prep.orchestrator as orch
+    from findajob.llm.role_runner import RoleOutputIncomplete
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+    first = "# Cover letter\n\nDear Hiring Manager,\n\n" + "y" * 600
+    calls: list[str] = []
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "cover_letter_writer":
+            calls.append(role)
+            if len(calls) == 2:
+                raise RoleOutputIncomplete(role, "truncated")
+            return first
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+    monkeypatch.setattr(orch, "find_ai_cadence", lambda text: [SimpleNamespace(kind="x")] if text == first else [])
+    monkeypatch.setattr(orch, "revision_note", lambda hits: "Rewrite these.")
+    monkeypatch.setattr(orch, "write_flag", lambda *a, **k: None)
+    monkeypatch.setattr(orch, "flagged_sentences", lambda hits: hits)
+
+    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    row = _read_job(db_path)
+    assert row["stage"] == "materials_drafted"
+    assert len(calls) == 2
+    cover = [p for p in Path(row["prep_folder_path"]).iterdir() if "Cover" in p.name and p.suffix == ".md"]
+    assert len(cover) == 1 and cover[0].read_text() == first
+
+
+def test_cut_off_critique_is_left_out_and_prep_finishes(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A recruiter critique still cut off writes no file; the application is still drafted."""
+    import findajob.prep.orchestrator as orch
+    from findajob.prep.orchestrator import _run_prep_phase_a, _run_prep_phase_b
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+    monkeypatch.setattr(orch, "run_role", _incomplete_for("recruiter_critic"))
+
+    _run_prep_phase_b(COMPANY, TITLE, URL, JOB_ID)
+
+    row = _read_job(db_path)
+    assert row["stage"] == "materials_drafted"
+    names = [p.name for p in Path(row["prep_folder_path"]).iterdir()]
+    assert not [n for n in names if "Critique" in n or "critique" in n]
+    assert [n for n in names if "Resume" in n]

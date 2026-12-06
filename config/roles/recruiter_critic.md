@@ -1,6 +1,6 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
-max_tokens: 1024
+max_tokens: 8192
 temperature: 0.4
 label: Recruiter critic
 summary: Reads your application like a recruiter.

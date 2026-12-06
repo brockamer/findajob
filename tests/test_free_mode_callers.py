@@ -40,7 +40,7 @@ EXCLUDED_FILES = frozenset({"src/findajob/llm/openrouter.py"})
 # "path::enclosing function" -> the test that proves this caller pauses rather than fails.
 FREE_MODE_CALLERS: dict[str, str] = {
     # LLM transport wrappers
-    "src/findajob/llm/role_runner.py::run_role": (
+    "src/findajob/llm/role_runner.py::_call_once": (
         "tests/test_role_runner_free_mode.py::test_run_role_reraises_free_models_paused"
     ),
     "src/findajob/scoring.py::score_job": (

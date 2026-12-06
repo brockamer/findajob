@@ -221,3 +221,54 @@ def test_generate_outreach_does_not_write_on_openrouter_error(tmp_path) -> None:
     assert len(rows) == 0
     # Returns None (or empty string) on error — caller gets no path
     assert not result
+
+
+def _completion(text: str, finish: str):
+    from findajob.llm.openrouter import CompletionResult
+
+    return CompletionResult(
+        text=text,
+        prompt_tokens=100,
+        completion_tokens=8192 if finish == "length" else 300,
+        cached_tokens=0,
+        cost_usd=0.01,
+        generation_id=None,
+        model="openrouter:vendor/model-a",
+        finish_reason=finish,
+    )
+
+
+def _draft(tmp_path, outcomes, calls, conn=None):
+    from findajob.find_contacts import generate_outreach
+
+    def _fake(**kwargs):
+        calls.append(kwargs)
+        return outcomes.pop(0)
+
+    with (
+        patch("findajob.find_contacts.complete", _fake),
+        patch("findajob.find_contacts.role_max_tokens", lambda role: 8192),
+    ):
+        return generate_outreach(
+            _CONTACT, "Acme", "JD", str(tmp_path / "o"), "P", "PR", "20260505-120000", "C", "", conn=conn
+        )
+
+
+def test_cut_off_outreach_draft_is_retried_at_twice_the_limit(tmp_path) -> None:
+    """#1495: a draft cut off at max_tokens is retried once; the complete one is saved."""
+    calls: list[dict] = []
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(COST_LOG_SCHEMA)
+    path = _draft(tmp_path, [_completion("Hi Pat, I", "length"), _completion("Hi Pat, done.", "stop")], calls, conn)
+    assert path and "Hi Pat, done." in open(path).read()
+    assert "max_tokens" not in calls[0] and calls[1]["max_tokens"] == 16384
+    assert conn.execute("SELECT COUNT(*) FROM cost_log").fetchone()[0] == 2
+
+
+def test_outreach_draft_still_cut_off_writes_no_file(tmp_path) -> None:
+    """#1495: half a message is worse than none — no draft file, prep carries on."""
+    calls: list[dict] = []
+    path = _draft(tmp_path, [_completion("Hi Pat, I", "length"), _completion("Hi Pat, I was", "length")], calls)
+    assert path is None
+    assert len(calls) == 2
+    assert not (tmp_path / "o").exists() or not list((tmp_path / "o").iterdir())
