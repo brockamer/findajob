@@ -36,13 +36,13 @@ from findajob.llm.openrouter import FreeModelsPaused
 from findajob.llm.tts import gemini_key_usable
 from findajob.paths import resolve_prep_folder
 from findajob.prep.briefing import find_briefing, read_briefing
-from findajob.prep.docx_postprocess import _linkify_contact_info
+from findajob.prep.docx_postprocess import _add_briefing_spacing, _linkify_contact_info
 from findajob.prep.docx_render import render_md_to_docx
 from findajob.prep.resume_markers import find_marked_text, split_marked_sections
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
-from findajob.web.markdown import render_markdown
+from findajob.web.markdown import drop_repeated_title, render_markdown
 from findajob.web.return_to import job_page_url, wants_job_page
 from findajob.web.switch_over import full_page_only
 
@@ -1388,7 +1388,7 @@ def file_serve(
             "back_url": job_page_url(fingerprint),
         }
         if ext == ".md":
-            context["body_html"] = render_markdown(text)
+            context["body_html"] = drop_repeated_title(render_markdown(text), context["company"], title)
         else:
             context["body_text"] = text
         return request.app.state.templates.TemplateResponse(request=request, name="jobs/read.html", context=context)
@@ -1495,6 +1495,8 @@ def edit_save(
     if docx_path.is_file():
         try:
             render_md_to_docx(target, docx_path, has_yaml_frontmatter=(label == "Briefing"))
+            if label == "Briefing":
+                _add_briefing_spacing(str(docx_path))
         except subprocess.CalledProcessError as exc:
             stderr = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
             pandoc_error = stderr.splitlines()[-1] if stderr else f"pandoc exited {exc.returncode}"

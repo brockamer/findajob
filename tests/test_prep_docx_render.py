@@ -23,7 +23,8 @@ def test_default_invocation_passes_lua_filter_and_reference_doc(tmp_path):
     cmd = mock_run.call_args.args[0]
     kwargs = mock_run.call_args.kwargs
     assert cmd[0] == PANDOC
-    assert str(md) in cmd
+    assert kwargs.get("input") == b"# Hello\n"
+    assert cmd[cmd.index("--resource-path") + 1] == str(tmp_path)
     assert str(docx) in cmd
     assert "--lua-filter" in cmd
     assert f"{BASE}/config/strip-bookmarks.lua" in cmd
@@ -47,7 +48,19 @@ def test_yaml_frontmatter_mode_prepends_format_flag(tmp_path):
     cmd = mock_run.call_args.args[0]
     f_idx = cmd.index("-f")
     assert cmd[f_idx + 1] == "markdown-yaml_metadata_block"
-    assert cmd.index(str(md)) > f_idx
+
+
+def test_list_indentation_is_normalized_before_pandoc(tmp_path):
+    md = tmp_path / "briefing.md"
+    md.write_text("- **Panel:**\n  - Hiring manager\n")
+    docx = tmp_path / "briefing.docx"
+
+    with patch("findajob.prep.docx_render.subprocess.run") as mock_run:
+        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+        render_md_to_docx(md, docx)
+
+    assert mock_run.call_args.kwargs["input"] == b"- **Panel:**\n    - Hiring manager\n"
+    assert md.read_text() == "- **Panel:**\n  - Hiring manager\n"  # the file on disk is unchanged
 
 
 def test_pandoc_failure_propagates(tmp_path):
