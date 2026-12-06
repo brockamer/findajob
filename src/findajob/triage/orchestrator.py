@@ -216,6 +216,11 @@ def main(gmail_since_days: int | None = None):
     replace_retired_sources(conn)
     log_unknown_sources()
 
+    # True once the last connectivity probe found the network down. A run that
+    # ends the retries this way scores nothing: every call would fail and turn
+    # its leftover enriched rows into null-score manual_review rows (#1459).
+    network_down = False
+
     for attempt in range(1, MAX_FETCH_ATTEMPTS + 1):
         # Single fetch path: registry iteration only (#410.5). Every adapter
         # gets the same `queries` list — board-feed adapters ignore it via
@@ -286,6 +291,7 @@ def main(gmail_since_days: int | None = None):
             online = probe.stdout.strip().startswith(("2", "3"))
         except Exception:
             online = False
+        network_down = not online
 
         if online:
             # Network is up but still 0 jobs — genuine empty day, stop retrying
@@ -299,7 +305,9 @@ def main(gmail_since_days: int | None = None):
 
     # Zero fetched jobs does not end the run: Phase 2 scores every enriched row,
     # including ones a paused, crashed or timed-out earlier run left behind, and
-    # the null-score retry runs after it, under the same gates (#1459).
+    # the null-score retry runs after it, under the same gates (#1459). Only a
+    # run that gave up because the network was down leaves them for the next run.
+    offline = not raw_jobs and network_down
 
     try:
         detect_and_record(conn, changed_by="manual", change_summary="pre-triage drift scan")
@@ -548,9 +556,11 @@ def main(gmail_since_days: int | None = None):
     # paid-only role) leaves every enriched job as it is. The cron and web triggers
     # gate the launch too; this gate covers the scheduler-driven daily run. Ingest
     # has already run. Nothing is marked failed (#1355).
-    refusal = free_mode.launch_refusal("triage")
+    refusal = None if offline else free_mode.launch_refusal("triage")
     paused = refusal is not None
-    if refusal is not None:
+    if offline:
+        log_event("scoring_skipped", reason="network_down", remaining=len(to_score))
+    elif refusal is not None:
         log_event(
             "scoring_paused",
             reason="no_credit" if refusal == free_mode.D6_SENTENCE else "daily_cap",
@@ -559,7 +569,7 @@ def main(gmail_since_days: int | None = None):
         )
         print(f"  Scoring skipped: {refusal}", flush=True)
 
-    if to_score and not paused:
+    if to_score and not paused and not offline:
         score_total = len(to_score)
         log_event("scoring_started", total=score_total, workers=SCORE_WORKERS)
         score_errors = 0
@@ -644,7 +654,7 @@ def main(gmail_since_days: int | None = None):
 
         log_event("scoring_complete", total=score_total, scored=scored_count, errors=score_errors)
 
-    if not paused:
+    if not paused and not offline:
         rescored = score_null_manual_review_rows(conn, candidate_profile)
         if rescored:
             log_event("null_score_retry_complete", rescored=rescored)

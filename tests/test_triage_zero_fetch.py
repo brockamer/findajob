@@ -20,10 +20,11 @@ class _EmptyAdapter:
         return []
 
 
-def _zero_fetch(h: _Harness, monkeypatch) -> None:
+def _zero_fetch(h: _Harness, monkeypatch, probe: str = "200") -> None:
     monkeypatch.setattr(h.orchestrator, "iter_configured_adapters", lambda: iter([_EmptyAdapter()]))
-    # The connectivity probe answers "online", so the fetch loop stops after one attempt.
-    monkeypatch.setattr(h.orchestrator.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="200"))
+    # "200": the connectivity probe answers online and the fetch loop stops after one
+    # attempt. "000": the network is down and the loop runs out of attempts.
+    monkeypatch.setattr(h.orchestrator.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=probe))
     monkeypatch.setattr(h.orchestrator.time, "sleep", lambda s: None)
 
 
@@ -67,3 +68,20 @@ def test_zero_fetch_with_nothing_left_completes_quietly(tmp_path, monkeypatch):
     conn = sqlite3.connect(h.db)
     assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     conn.close()
+
+
+def test_zero_fetch_with_the_network_down_leaves_the_row_enriched(tmp_path, monkeypatch):
+    # Every call would fail and turn the leftover into a null-score manual_review row.
+    h = _Harness(tmp_path, monkeypatch, n_jobs=1)
+    _zero_fetch(h, monkeypatch, probe="000")
+
+    stages, manual = h.run(monkeypatch, {})
+
+    assert len(h.event("jobs_fetched")) == 3
+    assert h.calls == []
+    assert stages["j1"] == "enriched"
+    assert manual == 0
+    assert h.null_retry_calls == 0
+    assert h.event("scoring_skipped") == [{"reason": "network_down", "remaining": 1}]
+    assert "scoring_paused" not in h.names()
+    assert h.event("pipeline_complete")[-1]["scored"] == 0
