@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Changed
+
+- The three prompts on the Tools page (refresh your profile, tune your exclusions, extract your cover-letter voice) now say what to do when you run findajob for someone else: the AI reads "I" and "my" as that person and asks you what it would ask them. The getting-started guides now give the correct Gmail onboarding steps (Save, then Continue once the pill shows Authorized), the login-password and setup-token step, how to add a skipped key later, and `docker compose exec -u <PUID>` for the test commands, and the voice-samples guide says what happens when the privacy pass fails. (#1111)
+
 ### Fixed
 
 - Research findajob does on a company you asked it to look into is no longer cleared away two hours later, so preparing a job from it no longer pays for the same research twice. Research already cleared away is brought back. (#1483)
