@@ -16,12 +16,12 @@
 # Tip: after editing, open /settings/feed-urls/ and click "Verify feed URLs"
 # to check that each board still resolves (live / dead / unreachable).
 #
-# NOTE: Greenhouse is heavily used by tech companies and some modern nonprofits, but
-# many employers use other ATSes (Workday, Taleo, iCIMS, Lever, Ashby, SmartRecruiters).
-# If your target employers are not on Greenhouse, leave this file empty and rely on
-# the LinkedIn/Indeed search queries in jsearch_queries.txt plus the Google Form
-# manual ingestion for jobs you find yourself.
+# NOTE: many employers use an ATS this file cannot read (Taleo, iCIMS, SmartRecruiters).
+# If none of your target employers is on a board listed above, leave this file empty
+# and rely on the search queries in jsearch_queries.txt, plus the Add a job page
+# (/ingest/) for jobs you find yourself.
 #
-# See docs/GENERALIZATION.md for notes on adding support for other ATSes.
+# Reference for this file: docs/operations/config-reference.md (config/feed_urls.txt).
+# Adding a new job source: AGENTS.md (Source Adapters are Pluggable).
 
 [replace these lines with career-board URLs for your target companies, or leave empty]

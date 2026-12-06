@@ -94,7 +94,7 @@ If `state/data/.env` exists but cannot be read, and the container environment ho
 
 After every `docker compose up -d` (a first start, a rotation, an image upgrade, a rollback), wait a few seconds for the app to bind its port, then run the built-in check inside the container:
 
-    docker compose exec scheduler python -m findajob.web.verify_auth
+    docker compose exec -u 1000 scheduler python -m findajob.web.verify_auth   # your PUID for 1000
 
 It reads the pair the way the web process does and probes the app on its internal port, once without a credential and once with it. Exit `0` means the gate is on and the credential works. Any other exit means the gate is not what it should be, so take the stack down (`docker compose down`) until it is fixed:
 
