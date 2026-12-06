@@ -245,3 +245,28 @@ def test_inject_replaces_a_retired_adapter_in_the_emission(tmp_path: Path, monke
     assert (tmp_path / "config" / "active_sources.txt").read_text().strip() == "jobs-api14"
     assert result.decision.gate_to_feed_config is True
     assert result.decision.pending_adapter == "jobs-api14"
+
+
+def test_inject_commits_active_sources_under_the_shared_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The commit holds the active-sources lock, so a triage swap that holds it
+    cannot write a stale list over the re-run's choice (#1488)."""
+    import contextlib
+
+    import findajob.onboarding.injector as inj
+
+    _make_dirs(tmp_path)
+    active = tmp_path / "config" / "active_sources.txt"
+    active.write_text("jsearch\n")
+    seen: list[str] = []
+
+    @contextlib.contextmanager
+    def _lock(path: Path):
+        seen.append(f"lock {path.name}")
+        yield
+        seen.append(f"unlock, file={path.read_text()!r}")
+
+    monkeypatch.setattr(inj, "active_sources_lock", _lock)
+    inject(tmp_path, parse_emission(_emission_with_no_source()).found, skip_smoke_check=True)
+
+    assert seen[0] == "lock active_sources.txt"
+    assert seen[1].startswith("unlock, file='#")  # the header-only file landed while the lock was held

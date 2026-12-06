@@ -29,7 +29,7 @@ from typing import NamedTuple
 from findajob import openrouter_credits
 from findajob.audit import log_event
 from findajob.env_file import check_value
-from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS
+from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS, active_sources_lock
 from findajob.llm.model_resolver import free_mode_enabled
 
 # Imported lazily inside inject() to avoid a circular import on the
@@ -518,9 +518,12 @@ def inject(
                     status_code=status,
                 )
 
-        # Commit: os.replace every staged tempfile into place
-        for tmp_name, dest in tempfiles:
-            os.replace(tmp_name, dest)
+        # Commit: os.replace every staged tempfile into place. The active-sources
+        # lock is held across the commit so a triage swap of a retired source
+        # cannot write its stale list over this run's choice (#1488).
+        with active_sources_lock(base_root / _DERIVED_ACTIVE_SOURCES_RELPATH):
+            for tmp_name, dest in tempfiles:
+                os.replace(tmp_name, dest)
         tempfiles = []  # all committed
 
         # Decide whether to gate to feed-config first. The sentinel is always
