@@ -611,9 +611,51 @@ def test_a_refusal_or_a_no_op_stays_on_the_job_page(base: Path, client: TestClie
     assert refused.headers["location"] == f"/jobs/fp/?{ALL_QUERY}&action_error=stale#actions"
     refused = client.post("/jobs/fp/later?from=next")
     assert refused.headers["location"] == "/jobs/fp/?from=next&action_error=stale#actions"
-    seed_job(base, fingerprint="w2", stage="waitlisted")
-    again = client.post(f"/jobs/w2/later?{ALL_QUERY}")  # already on Later: outcome "already", not "done"
-    assert again.headers["location"] == f"/jobs/w2/?{ALL_QUERY}#actions"
+
+
+_LINE_WORDS = {"passed": "Passed", "later": "Moved to Later", "they_passed": "They passed", "withdrew": "Withdrew"}
+
+
+@pytest.mark.parametrize(
+    ("route", "stage", "data", "code"),
+    [
+        ("pass", "rejected", {"reason": "Other"}, "passed"),
+        ("later", "waitlisted", {}, "later"),
+        ("they-passed", "not_selected", {}, "they_passed"),
+        ("withdrew", "withdrawn", {}, "withdrew"),
+    ],
+)
+def test_a_second_click_on_a_finished_action_returns_to_the_list(
+    base: Path, client: TestClient, route: str, stage: str, data: dict[str, str], code: str
+) -> None:
+    """The first click finished the job (outcome "done"); a second post gets "already" and goes to the same place."""
+    seed_job(base, stage=stage, title="Dock Supervisor")
+    again = client.post(f"/jobs/fp/{route}?{ALL_QUERY}", data=data)
+    assert (again.status_code, again.headers["location"]) == (303, f"/jobs/?view=new&done={code}&job=fp")
+    line = _result(_get(client, again.headers["location"]))
+    assert line is not None and _text(line).startswith(f"{_LINE_WORDS[code]}: Dock Supervisor.")
+    nxt = client.post(f"/jobs/fp/{route}?from=next", data=data)
+    assert nxt.headers["location"] == f"/next/?done={code}&job=fp"
+
+
+def test_a_double_click_on_pass_lands_on_the_list_both_times(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    first = client.post(f"/jobs/fp/pass?{ALL_QUERY}", data={"reason": "Other"})
+    second = client.post(f"/jobs/fp/pass?{ALL_QUERY}", data={"reason": "Other"})
+    assert first.headers["location"] == second.headers["location"] == "/jobs/?view=new&done=passed&job=fp"
+    assert _stage_of(base) == "rejected"
+
+
+def test_an_already_answer_still_yields_to_next_decide_and_htmx(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="rejected")
+    deck = client.post(f"/jobs/fp/pass?{ALL_QUERY}", data={"next": "decide", "n": "2", "reason": "Other"})
+    assert deck.headers["location"].startswith("/decide/")
+    nxt = client.post(f"/jobs/fp/pass?{ALL_QUERY}", data={"next": "next", "reason": "Other"})
+    assert nxt.headers["location"] == "/next/"
+    htmx = client.post(f"/jobs/fp/pass?{ALL_QUERY}", data={"reason": "Other"}, headers={"HX-Request": "true"})
+    assert htmx.headers["location"] == f"/jobs/fp/?{ALL_QUERY}#actions"
+    bare = client.post("/jobs/fp/pass", data={"reason": "Other"})
+    assert bare.headers["location"] == "/jobs/fp/#actions"
 
 
 def test_an_applied_action_stays_on_the_job_page(base: Path, client: TestClient) -> None:
@@ -718,3 +760,14 @@ def test_a_synthetic_job_shows_its_title_without_the_marker(base: Path, client: 
     seed_job(base, stage="waitlisted", synthetic=1, title="[SPEC] Yard Planner")
     line = _result(_get(client, "/jobs/?view=later&done=later&job=fp"))
     assert line is not None and "[SPEC]" not in _text(line) and "Yard Planner" in _text(line)
+
+
+def test_the_actions_block_goes_inert_after_the_first_submit(base: Path, client: TestClient) -> None:
+    """One Alpine scope on the block: a submit makes it inert, and a restore from the cache lifts that."""
+    seed_job(base, stage="scored")
+    html = _get(client, f"/jobs/fp/?{ALL_QUERY}")
+    tag = re.search(r'<section id="actions".*?\n', html)
+    assert tag is not None
+    needles = ('x-data="{ sent: false }"', '@submit="sent = true', '@pageshow.window="sent = false"', ':inert="sent"')
+    for needle in needles:
+        assert needle in tag.group(0), needle

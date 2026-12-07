@@ -15,6 +15,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Migration 0022 adds two columns to `jobs` (`archived_at`, `archive_batch`).** It applies itself when the container starts; there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1465)
 - **Migration 0023 adds an index on `jobs`** so the job lists, Next steps and the new-matches deck load faster. It applies itself when the container starts. (#1461 follow-up)
 
+### Fixed
+
+- Passing on a job returns you to the list or the new-matches deck you came from, also after a second click. (#1461 follow-up)
+
 ### Added
 
 - All jobs has an Archived list. An archived job keeps its documents and history, stays out of your lists, Next steps and reminders, and comes back with Bring back. Adding an archived job again on Add a job brings it back. (#1465)

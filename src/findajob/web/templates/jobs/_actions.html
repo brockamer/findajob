@@ -9,7 +9,9 @@
 {% from "ui/_components.html" import button, sheet_trigger, toast %}
 {% set base = "/jobs/" ~ (fp | urlencode) %}
 {% set oq = origin_query | default("") %}
-<section id="actions" class="job-actions">
+{# After the first submit the whole block is inert for a few seconds, so a second click cannot post again.
+   pageshow lifts it when the browser restores the page from its back/forward cache. #}
+<section id="actions" class="job-actions" x-data="{ sent: false }" @submit="sent = true; setTimeout(() => sent = false, 5000)" @pageshow.window="sent = false" :inert="sent">
   {% if action_notice %}
   <p class="job-notice" role="status">{{ action_notice }}</p>
   {% if labels.is_budget_notice(action_notice) %}<p>{{ button(labels.SEE_SPENDING, "ghost", href=labels.SPENDING_URL, size="sm") }}</p>{% endif %}
