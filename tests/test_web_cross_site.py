@@ -501,3 +501,54 @@ def test_decide_search_now_rejects_cross_site(client: TestClient) -> None:
     assert "cross-site" in resp.text.lower()
     assert "location" not in resp.headers
     popen.assert_not_called()
+
+
+def test_the_archive_sweep_has_exactly_two_unsafe_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sweep page (#1466) posts to the page itself and to its undo. The test below posts to both."""
+    from fastapi.routing import APIRoute
+
+    from tests.job_page_seed import make_base
+
+    app = _job_app(make_base(tmp_path, monkeypatch))
+    found = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute) and route.path.startswith("/settings/archive-old/")
+        for method in route.methods & _UNSAFE
+    }
+    assert found == {("POST", "/settings/archive-old/"), ("POST", "/settings/archive-old/undo/{batch}")}
+
+
+@pytest.mark.parametrize("path", ["/settings/archive-old/", "/settings/archive-old/undo/sweep-" + "a" * 32])
+def test_the_archive_sweep_posts_reject_cross_site(path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cross-site, neither the sweep nor its undo runs: the archived marks are the same before and after."""
+    import sqlite3
+
+    from tests.job_page_seed import make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    seed_job(base, fingerprint="old", stage="scored", created_at="2020-01-01 00:00:00")
+    seed_job(
+        base,
+        fingerprint="back",
+        stage="scored",
+        archived_at="2026-03-11T10:00:00+00:00",
+        archive_batch="sweep-" + "a" * 32,
+    )
+
+    def snapshot() -> list[tuple[object, ...]]:
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            return conn.execute("SELECT fingerprint, archived_at, archive_batch FROM jobs ORDER BY id").fetchall()
+        finally:
+            conn.close()
+
+    before = snapshot()
+    headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
+    resp = TestClient(_job_app(base), follow_redirects=False).post(
+        path, data={"days": "30", "list": ["waiting", "ready", "later"]}, headers=headers
+    )
+    assert resp.status_code == 403
+    assert "cross-site" in resp.text.lower()
+    assert "location" not in resp.headers
+    assert snapshot() == before
