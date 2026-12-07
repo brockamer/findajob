@@ -36,6 +36,7 @@ from findajob.web.routes import (
     rejections_review,
     score_check,
     settings_active_sources,
+    settings_archive_old,
     settings_backup,
     settings_connections,
     settings_excluded_employers,
@@ -89,6 +90,7 @@ router.include_router(exclusion_rule.router, dependencies=_guard + _htmx)
 router.include_router(ingest.router, dependencies=_htmx)
 router.include_router(settings_reject_reasons.router, dependencies=_guard + _htmx)
 router.include_router(settings_active_sources.router, dependencies=_guard + _htmx)
+router.include_router(settings_archive_old.router, dependencies=_guard)
 router.include_router(settings_backup.router, dependencies=_guard)
 router.include_router(settings_connections.router, dependencies=_guard)
 router.include_router(settings_excluded_employers.router, dependencies=_guard + _htmx)

@@ -132,6 +132,7 @@ def test_settings_subnav_links_all_pages(client: TestClient) -> None:
         "/settings/spend-ceiling/",
         "/settings/gemini/",
         "/settings/backup/",
+        "/settings/archive-old/",
     ):
         assert href in resp.text, f"settings sub-nav missing link to {href}"
 
