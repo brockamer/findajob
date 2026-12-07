@@ -85,27 +85,38 @@ def _detect_dead_feeds(window_events: list[dict], baseline_events: list[dict]) -
 _FETCH_SKIP_SUFFIX = "_fetch_skip"
 
 
+_WORKDAY_LIST_SKIP = "workday_cxs_list_skip"
+_GEM_BOARD_NOT_FOUND = "gem_board_not_found"
+# Workday answers 404 for a missing site, and 422 for a missing tenant or a
+# real tenant on the wrong ``wdN`` pod. Both mean the configured URL is dead.
+_WORKDAY_DEAD_STATUSES = frozenset({404, 422})
+
+
 def _detect_dead_slugs(events: list[dict]) -> list[str]:
-    """Return sorted ``ats/slug`` strings for ATS feed-URL slugs that 404'd.
+    """Return sorted ``ats/slug`` strings for job boards the last search could not find.
 
-    The direct-fetcher adapters (Greenhouse / Lever / Ashby) emit a
-    ``<ats>_fetch_skip`` event carrying ``slug`` + ``status`` on any non-200,
-    then fail soft and continue. A single stale slug is therefore invisible to
-    the source-level dead-feed check (#637) — that source still returns
-    thousands of jobs from its other slugs. Here we read those breadcrumbs back
-    out and surface the persistent 404s (#983).
+    Three kinds of event name a dead board (#983, #1458):
 
-    The ATS name is derived from the event-name prefix (strip ``_fetch_skip``),
-    so a future direct fetcher emitting ``<ats>_fetch_skip`` with a slug is
-    auto-covered without a code edit — mirroring the dynamic enumeration in
-    ``_detect_dead_feeds``. API sources (remote_ok / remotive / jobicy /
-    himalayas / algora) emit ``*_fetch_skip`` *without* a ``slug`` and so are
-    excluded by construction — they aren't ATS feed-URL slugs.
+    - ``<ats>_fetch_skip`` with ``slug`` and a literal ``status == 404``, from
+      the direct-fetcher adapters (Greenhouse / Lever / Ashby). The ATS name is
+      the event-name prefix, so a future direct fetcher emitting the same shape
+      is covered without a code edit. API sources (remote_ok / remotive /
+      jobicy / himalayas / algora) emit ``*_fetch_skip`` *without* a ``slug``
+      and are excluded by construction.
+    - ``workday_cxs_list_skip`` with a non-empty string ``tenant`` and status
+      404 or 422 (a gone site, a gone tenant, or a tenant that moved pods),
+      reported as ``workday/<tenant>``. A 429 or 5xx is transient and ignored.
+    - ``gem_board_not_found`` with a non-empty string ``slug``, reported as
+      ``gem/<slug>``. Gem answers HTTP 200 for a missing board, so the adapter
+      writes this event itself. ``gem_graphql_skip`` is never counted: it
+      describes Gem's shared endpoint, not one board.
 
-    Only a literal HTTP ``404`` counts: 429/5xx are transient and Lever's
-    ``status='unexpected_format'`` is a parse failure, not a dead slug. Deduped
-    by ``(ats, slug)`` so a slug failing across multiple runs in the window
-    counts once.
+    A live board that returns 200 with zero postings is never reported. A
+    single stale board is invisible to the source-level dead-feed check
+    (#637), because its source keeps returning jobs from the other boards.
+    Lever's ``status='unexpected_format'`` is a parse failure, not a dead
+    board. Deduped by ``ats/slug`` so a board failing across several runs in
+    the window counts once.
     """
     dead: set[str] = set()
     for e in events:
@@ -113,7 +124,20 @@ def _detect_dead_slugs(events: list[dict]) -> list[str]:
         # Type-guard: a corrupt jsonl line with a non-string ``event`` must not
         # raise — cmd_health_check has no try/except around this, so a crash here
         # would sink the entire daily health report.
-        if not isinstance(name, str) or not name.endswith(_FETCH_SKIP_SUFFIX):
+        if not isinstance(name, str):
+            continue
+        if name == _WORKDAY_LIST_SKIP:
+            tenant = e.get("tenant")
+            status = e.get("status")
+            if isinstance(tenant, str) and tenant and isinstance(status, int) and status in _WORKDAY_DEAD_STATUSES:
+                dead.add(f"workday/{tenant}")
+            continue
+        if name == _GEM_BOARD_NOT_FOUND:
+            slug = e.get("slug")
+            if isinstance(slug, str) and slug:
+                dead.add(f"gem/{slug}")
+            continue
+        if not name.endswith(_FETCH_SKIP_SUFFIX):
             continue
         if e.get("status") != 404:
             continue
@@ -128,15 +152,16 @@ def _detect_dead_slugs(events: list[dict]) -> list[str]:
 
 
 def _dead_slug_warning(dead_slugs: list[str]) -> str | None:
-    """Build the operator-facing WARN line, or None when there are no dead slugs.
+    """Build the operator-facing WARN line, or None when there are no dead boards.
 
-    Lists the first 5 slugs (mirroring the other checks' truncation) while the
-    count reflects the true total, so >5 dead feeds still disclose how many.
+    Lists the first 5 boards (mirroring the other checks' truncation) while the
+    count reflects the true total, so >5 dead boards still disclose how many.
     """
     if not dead_slugs:
         return None
     listed = ", ".join(dead_slugs[:5])
-    return f"WARN: {len(dead_slugs)} feed URL(s) 404'd last triage: {listed}"
+    noun = "job board" if len(dead_slugs) == 1 else "job boards"
+    return f"WARN: {len(dead_slugs)} {noun} not found in the last search: {listed}"
 
 
 def _touched_phrases(line: str, start: int, end: int) -> str:
@@ -416,12 +441,13 @@ def cmd_health_check() -> None:
             for k in dead_feeds:
                 issues.append(f"  • {k}: 0 across all runs today, peak {baseline_max[k]} in last 7d")
 
-    # ── Persistent feed-URL 404s (slug-level) ────────────────────────────
+    # ── Dead job boards (slug-level) ─────────────────────────────────────
     # Source-level dead-feed detection (above) can't catch a single stale ATS
     # slug: Greenhouse-as-a-source keeps producing jobs from its other slugs,
     # so one dead company silently drops out of the funnel. The adapters fail
-    # soft on a 404 (``<ats>_fetch_skip`` with slug+status, then continue), so
-    # we scan the window's fetch outcomes and flag any slug that 404'd (#983).
+    # soft on a missing board (``<ats>_fetch_skip`` with slug+status, Workday's
+    # ``workday_cxs_list_skip`` 404/422, Gem's ``gem_board_not_found``), so we
+    # scan the window's fetch outcomes and flag any board not found (#983, #1458).
     dead_slug_warn = _dead_slug_warning(_detect_dead_slugs(events))
     if dead_slug_warn:
         issues.append(dead_slug_warn)

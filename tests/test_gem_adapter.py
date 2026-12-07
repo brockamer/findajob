@@ -293,3 +293,32 @@ def test_live_test_auth_bucket_when_no_slugs_configured(tmp_path: Path) -> None:
     assert result.ok is False
     assert result.bucket == "auth"
     assert "No Gem URLs" in (result.auth_error or "")
+
+
+def test_fetch_logs_board_not_found_for_missing_board(feed_urls) -> None:
+    """A missing board answers 200 with ``jobBoardExternal: null`` and no postings (#1458)."""
+    list_data = {"oatsExternalJobPostings": {"jobPostings": []}, "jobBoardExternal": None}
+    with (
+        patch("findajob.fetchers.adapters.gem.requests.post", return_value=_batch_response(list_data)) as post,
+        patch("findajob.fetchers.adapters.gem.log_event") as log,
+    ):
+        rows = GemAdapter(feed_urls_path=feed_urls(["https://jobs.gem.com/acme"])).fetch([])
+
+    assert rows == []
+    assert post.call_count == 1
+    log.assert_called_once_with("gem_board_not_found", slug="acme")
+
+
+def test_fetch_live_board_with_zero_postings_is_not_reported_missing(feed_urls) -> None:
+    list_data = {
+        "oatsExternalJobPostings": {"jobPostings": []},
+        "jobBoardExternal": {"teamDisplayName": "Acme"},
+    }
+    with (
+        patch("findajob.fetchers.adapters.gem.requests.post", return_value=_batch_response(list_data)),
+        patch("findajob.fetchers.adapters.gem.log_event") as log,
+    ):
+        rows = GemAdapter(feed_urls_path=feed_urls(["https://jobs.gem.com/acme"])).fetch([])
+
+    assert rows == []
+    assert "gem_board_not_found" not in [c.args[0] for c in log.call_args_list]

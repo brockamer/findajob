@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- The daily health check now also names a dead Workday or Gem job board, not only a dead Greenhouse, Lever or Ashby one, and its warning now reads "N job boards not found in the last search". A board that answers but has no open jobs is not flagged. (#1458)
+
 ## [0.44.2] — 2026-12-06
 
 This release scores the jobs an earlier search left unscored even on a night that finds nothing new, makes a re-run of onboarding with no job source picked search nothing instead of keeping the old sources, and makes a document opened from a job's page read like a page, with a résumé's name, contact line and jobs laid out cleanly.

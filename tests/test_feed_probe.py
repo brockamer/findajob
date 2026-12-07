@@ -1,9 +1,9 @@
 """Tests for the shared feed-URL probe helper (#984).
 
 The helper probes each ATS board URL in feed_urls.txt against its public
-API for liveness, so onboarding (#984), the verify-feed-urls settings
-button (#985), and the runtime 404 health-check (#983) can all reuse one
-source of truth — no drift.
+API for liveness, so onboarding (#984) and the verify-feed-urls settings
+button (#985) reuse one source of truth — no drift. The dead-job-board
+health check (#983, #1458) reads logged fetch outcomes, not this helper.
 
 The probe must NEVER raise into its caller: onboarding completion must
 not be blockable by a slow or offline ATS API.

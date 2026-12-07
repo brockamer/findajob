@@ -128,6 +128,12 @@ class GemAdapter:
             return []
 
         postings = (data.get("oatsExternalJobPostings") or {}).get("jobPostings") or []
+        if self._is_missing_board(data):
+            # Gem answers HTTP 200 for a board that does not exist: an empty
+            # postings list and a null board record. The health check reads
+            # this event (#1458).
+            log_event("gem_board_not_found", slug=slug)
+            return []
         api_company = (data.get("jobBoardExternal") or {}).get("teamDisplayName") or ""
         has_explicit_override = display_name_override != slug.title()
         company = clean_company(
@@ -163,6 +169,22 @@ class GemAdapter:
 
         log_event("gem_fetch", slug=slug, count=len(rows))
         return rows
+
+    @staticmethod
+    def _is_missing_board(data: dict) -> bool:
+        """True only for the exact shape Gem returns for a board that does not exist.
+
+        That shape is a postings object holding an empty list, plus a board record
+        that is present and null. A server fault that nulls the postings object
+        itself is not this shape, so it is not reported as a missing board.
+        """
+        listing = data.get("oatsExternalJobPostings")
+        return (
+            isinstance(listing, dict)
+            and listing.get("jobPostings") == []
+            and "jobBoardExternal" in data
+            and data["jobBoardExternal"] is None
+        )
 
     @staticmethod
     def _extract_location(locations: list[dict]) -> str:
