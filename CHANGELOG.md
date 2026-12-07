@@ -14,6 +14,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - **Migration 0022 adds two columns to `jobs` (`archived_at`, `archive_batch`).** It applies itself when the container starts; there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1465)
 - **Migration 0023 adds an index on `jobs`** so the job lists, Next steps and the new-matches deck load faster. It applies itself when the container starts. (#1461 follow-up)
+- **Migration 0024 adds two columns to `jobs` (`jd_clean_md`, `jd_clean_key`)** that cache a tidied copy of a posting. It applies itself when the container starts; there is no operator step. (#1512)
 
 ### Added
 
