@@ -35,6 +35,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -51,6 +52,7 @@ from findajob.background_tasks import (
     running_prep_sql,
 )
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
+from findajob.timeutil import day_window_start_utc
 
 if TYPE_CHECKING:
     from findajob.spend_ceiling import LaunchGateRefusal
@@ -547,7 +549,7 @@ def archive_jobs(
     One conditional ``UPDATE ... WHERE archived_at IS NULL`` per id, so a job already archived,
     or archived by a concurrent caller, is skipped and not returned. Each landed write adds one
     ``audit_log`` row (field ``archived``, ``0`` to ``1``) and one ``event`` log line. ``batch``
-    is stored in ``archive_batch`` (the start-fresh sweep shares one id). ``job_ids`` is a
+    is stored in ``archive_batch`` (:func:`request_archive_sweep` shares one id). ``job_ids`` is a
     sequence of ids; a bare string raises ``TypeError``.
 
     Writes no ``feedback_log`` row, no ``stage`` audit row, moves no folder and leaves ``stage``,
@@ -577,6 +579,153 @@ def unarchive_jobs(
     and ``commit`` and a bare-string ``job_ids`` behave as they do there.
     """
     return _flip_archive(conn, job_ids, archive=False, batch=None, changed_by=changed_by, event=event, commit=commit)
+
+
+# ── Archive sweep: every waiting job found N or more days ago, in one batch (#1466) ──
+
+SWEEP_LISTS: dict[str, tuple[str, ...]] = {
+    "waiting": ("scored", "manual_review"),
+    "ready": ("briefing_ready", "materials_drafted"),
+    "later": ("waitlisted",),
+}
+"""The lists a sweep can archive, in display order, with the stages each one holds. No other stage is
+ever swept: a job still being looked at, one in prep, and one the operator applied to, passed on or
+withdrew from all stay where they are."""
+
+SWEEP_DEFAULT_LISTS = frozenset({"waiting", "ready"})
+"""The lists ticked by default. ``later`` (waitlisted) is left alone unless the operator ticks it."""
+
+SWEEP_DEFAULT_DAYS = 30
+SWEEP_MAX_DAYS = 3650
+SWEEP_CHANGED_BY = "archive_sweep"
+"""``audit_log.changed_by`` for a sweep write and for its undo."""
+
+SWEEP_BATCH_RE = re.compile(r"^sweep-[0-9a-f]{32}\Z")
+"""A sweep's ``archive_batch``: ``sweep-`` and 32 hex digits. ``\\Z``, not ``$``: no trailing newline passes."""
+
+# ``new_matches.NOT_DUPLICATE_SQL``, repeated because ``actions`` imports nothing from ``findajob.web``;
+# ``tests/test_actions_archive_sweep.py`` pins the two equal.
+_SWEEP_NOT_DUPLICATE_SQL = "(jobs.dupe_of IS NULL OR jobs.dupe_of = '')"
+
+
+@dataclass(frozen=True)
+class SweepResult:
+    """Outcome of :func:`request_archive_sweep` or :func:`request_undo_archive_sweep`.
+
+    ``done``: ``count`` jobs were written under ``batch``. ``nothing``: no job matched, nothing was
+    written (``batch`` is the asked-for batch on an undo, ``None`` on a sweep). ``busy``: another
+    writer held the database, nothing was written. ``not_found``: an undo was asked for a batch id
+    that is not a sweep id; no query ran.
+    """
+
+    outcome: Literal["done", "nothing", "busy", "not_found"]
+    batch: str | None = None
+    count: int = 0
+
+
+def _sweep_where(stages: Sequence[str], cutoff: str) -> tuple[str, tuple[str, ...]]:
+    """The one filter for the preview counts and the confirm: ``(condition, params)`` on ``jobs``.
+
+    A job matches when it is in one of ``stages``, is not archived, is not a duplicate, has no
+    running prep task, and was found before ``cutoff`` (a naive-UTC string). ``datetime()`` reads
+    both ``created_at`` formats in the table (``YYYY-MM-DD HH:MM:SS`` and ISO with ``T`` and an
+    offset) as UTC; a NULL ``created_at`` gives NULL, which is never ``< ?``, so it is never swept.
+    """
+    marks = ", ".join("?" for _ in stages)
+    where = (
+        f"jobs.stage IN ({marks}) AND jobs.archived_at IS NULL AND {_SWEEP_NOT_DUPLICATE_SQL} "
+        f"AND NOT {running_prep_sql('jobs.id')} AND datetime(jobs.created_at) < ?"
+    )
+    return where, (*stages, cutoff)
+
+
+def _sweep_cutoff(days: int, now: datetime | None) -> str:
+    """Naive-UTC cutoff: a job found before it has read "N days ago" or more in the stack's local days."""
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= SWEEP_MAX_DAYS:
+        raise ValueError(f"days must be a whole number from 1 to {SWEEP_MAX_DAYS}, got {days!r}")
+    return day_window_start_utc(days, now=now)
+
+
+def archive_sweep_counts(db: sqlite3.Connection, days: int, *, now: datetime | None = None) -> dict[str, int]:
+    """How many jobs a sweep of ``days`` days would archive from each list (the preview).
+
+    One ``SELECT ... GROUP BY CASE`` with the filter the confirm uses. Every list is a key, ``0``
+    when empty. Read-only. ``now`` is a test seam. ``days`` outside ``1..SWEEP_MAX_DAYS`` raises
+    ``ValueError``.
+    """
+    cutoff = _sweep_cutoff(days, now)
+    all_stages = [stage for stages in SWEEP_LISTS.values() for stage in stages]
+    where, params = _sweep_where(all_stages, cutoff)
+    case_params: list[str] = []
+    branches = []
+    for name, stages in SWEEP_LISTS.items():
+        branches.append(f"WHEN jobs.stage IN ({', '.join('?' for _ in stages)}) THEN ?")
+        case_params.extend([*stages, name])
+    rows = db.execute(
+        f"SELECT CASE {' '.join(branches)} END AS list_name, COUNT(*) FROM jobs WHERE {where} GROUP BY list_name",
+        (*case_params, *params),
+    ).fetchall()
+    counts = dict.fromkeys(SWEEP_LISTS, 0)
+    for name, n in rows:
+        counts[name] = n
+    return counts
+
+
+def _locked(exc: sqlite3.OperationalError) -> bool:
+    return "locked" in str(exc)
+
+
+def request_archive_sweep(
+    db: sqlite3.Connection, days: int, lists: Sequence[str] | frozenset[str] | set[str], *, now: datetime | None = None
+) -> SweepResult:
+    """Archive every job in the ticked ``lists`` found ``days`` or more local days ago, as one batch (#1466).
+
+    Takes ``BEGIN IMMEDIATE`` first, so SQLite's write lock is held from the select to the commit:
+    no job can change stage, start prep or be archived in between. The ids come from a fresh
+    ``SELECT`` with :func:`_sweep_where` (the filter the preview counts use), never from the
+    preview. :func:`archive_jobs` then writes the flag, the ``archived`` audit row and the
+    ``archive_batch`` (``sweep-`` plus 32 hex digits) for each, and one commit lands them all. One
+    ``archive_sweep`` event follows the commit.
+
+    ``days`` outside ``1..SWEEP_MAX_DAYS`` raises ``ValueError``; unknown list names are dropped;
+    no ticked list, or no matching job, is ``nothing`` and writes nothing. A writer that holds the
+    database past the connection's busy timeout rolls back and returns ``busy``. The connection
+    must have no open transaction (``RuntimeError``). Any other error rolls back and is raised.
+
+    Writes no ``feedback_log`` row and no ``stage`` audit row, moves no folder, and leaves
+    ``stage``, ``stage_updated``, ``updated_at`` and ``prep_folder_path`` alone.
+    """
+    cutoff = _sweep_cutoff(days, now)
+    if db.in_transaction:
+        # Not ours to join: the select would sit outside our lock and the commit would end the caller's work.
+        raise RuntimeError("request_archive_sweep needs a connection with no open transaction")
+    stages = [stage for name, stages in SWEEP_LISTS.items() if name in set(lists) for stage in stages]
+    if not stages:
+        return SweepResult("nothing")
+    where, params = _sweep_where(stages, cutoff)
+    batch = "sweep-" + uuid.uuid4().hex
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        ids = [r[0] for r in db.execute(f"SELECT jobs.id FROM jobs WHERE {where} ORDER BY jobs.id", params)]
+        landed = archive_jobs(db, ids, batch=batch, changed_by=SWEEP_CHANGED_BY, commit=False) if ids else []
+        db.commit()  # explicit: no path may leave the write lock held
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not _locked(exc):
+            raise
+        return SweepResult("busy")
+    except Exception:
+        db.rollback()
+        raise
+    if not landed:
+        return SweepResult("nothing")
+    try:
+        log_event(
+            "archive_sweep", batch=batch, count=len(landed), days=days, lists=sorted(set(lists) & SWEEP_LISTS.keys())
+        )
+    except Exception:
+        pass  # the writes are committed; a log failure must not hide that they landed
+    return SweepResult("done", batch, len(landed))
 
 
 def reset_prep_to_scored(
