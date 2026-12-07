@@ -37,6 +37,8 @@ from findajob.llm.openrouter import (
 ROLE = "posting_formatter"
 # A posting shorter than this is not worth a call: it has little to lay out.
 MIN_TIDY_CHARS = 400
+# A longer posting is not tidied: a model's reply for it is long, slow and likely to be cut off.
+MAX_TIDY_CHARS = 16000
 _TIMEOUT_S = 60
 
 
@@ -114,11 +116,16 @@ def available() -> bool:
     return True
 
 
-def posting_eligible(raw: str | None, synthetic: bool) -> bool:
-    """Whether this posting text is worth tidying: real, long enough, and not a synthetic job's."""
+def posting_eligible(raw: str | None, synthetic: bool, *, source: str | None = None) -> bool:
+    """Whether this posting text is worth tidying: real, neither too short nor too long, not a synthetic job's.
+
+    ``source`` is ``source_text(raw)`` when the caller already has it.
+    """
     if synthetic or not raw or posting_format.is_placeholder(raw) or not jd_is_usable(raw):
         return False
-    return len(posting_format.source_text(raw)) >= MIN_TIDY_CHARS
+    if source is None:
+        source = posting_format.source_text(raw)
+    return MIN_TIDY_CHARS <= len(source) <= MAX_TIDY_CHARS
 
 
 def build_prompt(source: str) -> str:
@@ -207,9 +214,9 @@ def tidy_posting(conn: sqlite3.Connection, job_id: str) -> TidyOutcome:
 
     The attempt is claimed (and committed) before the call, so a second caller makes none. A call
     that was made and gave nothing usable (cut off, empty, a guard reject, a billed error) keeps the
-    claim and is never retried for that text. A pause, the spend ceiling, an unbilled error or a
-    missing model gives the claim back. Nothing here is a failure of the page: the plain layout
-    stays whatever the outcome.
+    claim and is never retried for that text; so is a timeout or dropped connection. A pause, the spend
+    ceiling, any other unbilled error or an unexpected exception gives the claim back. Nothing here is
+    a failure of the page: the plain layout stays whatever the outcome.
     """
     row = conn.execute(
         "SELECT raw_jd_text, jd_clean_md, jd_clean_key, synthetic FROM jobs WHERE id = ?", (job_id,)
@@ -221,13 +228,13 @@ def tidy_posting(conn: sqlite3.Connection, job_id: str) -> TidyOutcome:
         return TidyOutcome("cached", md=cached)
     raw = row["raw_jd_text"] if isinstance(row, sqlite3.Row) else row[0]
     synthetic = bool(row["synthetic"] if isinstance(row, sqlite3.Row) else row[3])
-    if not available() or not posting_eligible(raw, synthetic):
+    source = posting_format.source_text(raw)
+    if not available() or not posting_eligible(raw, synthetic, source=source):
         return _SKIPPED
     key = posting_format.cache_key(raw)
     if not claim(conn, job_id, key):
         return _SKIPPED
 
-    source = posting_format.source_text(raw)
     started = time.monotonic()
     try:
         result = complete(role=ROLE, prompt=build_prompt(source), timeout_s=_TIMEOUT_S, job_id=job_id)
@@ -237,6 +244,11 @@ def tidy_posting(conn: sqlite3.Connection, job_id: str) -> TidyOutcome:
         return _release(conn, job_id, key, "spend_ceiling")
     except OpenRouterError as e:
         if e.cost_usd is None:
+            if e.kind == "network":
+                # A timeout or a dropped connection may still have been billed and may happen again:
+                # keep the claim, so reopening the page cannot start the call over and over.
+                log_event("posting_tidy_failed", job_id=job_id, kind=e.kind)
+                return TidyOutcome("rejected", reason=e.kind)
             return _release(conn, job_id, key, "unbilled_error")
         _log_cost(
             conn,
@@ -251,8 +263,10 @@ def tidy_posting(conn: sqlite3.Connection, job_id: str) -> TidyOutcome:
         )
         log_event("posting_tidy_failed", job_id=job_id, kind=e.kind)
         return TidyOutcome("rejected", reason=e.kind)
-    except ModelConfigError:
-        return _release(conn, job_id, key, "no_model")
+    except BaseException:
+        # Anything else (an unexpected error, a shutdown) must not strand the claim as a finished attempt.
+        release(conn, job_id, key)
+        raise
 
     _log_cost(
         conn,

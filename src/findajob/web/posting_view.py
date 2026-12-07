@@ -51,10 +51,11 @@ def build(raw: str | None, clean_md: str | None, clean_key: str | None, syntheti
         except Exception as e:  # noqa: BLE001 - a bad cached copy must never break the page
             # The event names the error type only: no posting text.
             log_event("posting_view_render_failed", error=type(e).__name__)
-    blocks = posting_format.format_plain(posting_format.source_text(text))
+    source = posting_format.source_text(text)
+    blocks = posting_format.format_plain(source)
     offer = (
         not posting_tidy.has_attempt(row)
-        and posting_tidy.posting_eligible(text, synthetic)
+        and posting_tidy.posting_eligible(text, synthetic, source=source)
         and posting_tidy.available()
     )
     return PostingView(Markup(render_posting_blocks(blocks)), text, False, offer)

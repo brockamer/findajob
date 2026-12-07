@@ -78,8 +78,9 @@ def tokens(text: str, *, strip_headings: bool = False) -> list[str]:
 # --------------------------------------------------------------------------- source text
 
 _BLOCK_TAG_RE = re.compile(r"<(?:p|div|li|ul|ol|br|h[1-6])\b", re.IGNORECASE)
-_BLOCK_TAG_SUB_RE = re.compile(r"</?(?:p|div|li|ul|ol|br|h[1-6])\b[^>]*>", re.IGNORECASE)
-_LIST_ITEM_TAG_RE = re.compile(r"<li\b[^>]*>", re.IGNORECASE)
+# The attribute part of a tag is bounded and stops at the next "<", so a text of unclosed tags is linear.
+_BLOCK_TAG_SUB_RE = re.compile(r"</?(?:p|div|li|ul|ol|br|h[1-6])\b[^<>]{0,500}>", re.IGNORECASE)
+_LIST_ITEM_TAG_RE = re.compile(r"<li\b[^<>]{0,500}>", re.IGNORECASE)
 _LOOKS_LIKE_HTML_MIN = 3
 _PLACEHOLDER_RE = re.compile(
     r"^\[(?:No description available|No URL available|ERROR fetching JD|LinkedIn JD unavailable)", re.IGNORECASE

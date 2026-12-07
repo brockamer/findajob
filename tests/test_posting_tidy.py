@@ -331,7 +331,7 @@ def test_an_unbilled_error_releases_the_claim_and_writes_no_row(
     conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, events: list
 ) -> None:
     _job(conn, _POSTING)
-    _fake(monkeypatch, OpenRouterError("down", kind="network"))
+    _fake(monkeypatch, OpenRouterError("busy", kind="upstream"))
     out = posting_tidy.tidy_posting(conn, "j1")
     assert (out.status, out.reason) == ("released", "unbilled_error")
     assert _cost_rows(conn) == []
@@ -358,14 +358,64 @@ def test_the_spend_ceiling_releases_the_claim_and_writes_no_row(
 def test_a_missing_model_releases_the_claim(
     conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, events: list
 ) -> None:
-    from findajob.llm.model_resolver import ModelConfigError
-
+    # complete() turns a ModelConfigError into this unbilled error, so it is the shape a caller sees.
     _job(conn, _POSTING)
-    _fake(monkeypatch, ModelConfigError("no model"))
+    _fake(monkeypatch, OpenRouterError("no model", kind="config"))
     out = posting_tidy.tidy_posting(conn, "j1")
-    assert (out.status, out.reason) == ("released", "no_model")
+    assert out.status == "released"
     assert _cost_rows(conn) == []
     assert posting_tidy.has_attempt(_row(conn)) is False
+
+
+def test_a_timeout_or_dropped_connection_keeps_the_claim_so_a_reopen_does_not_call_again(
+    conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, events: list
+) -> None:
+    _job(conn, _POSTING)
+    fake = _fake(monkeypatch, OpenRouterError("timed out", kind="network"))
+    out = posting_tidy.tidy_posting(conn, "j1")
+    assert (out.status, out.reason) == ("rejected", "network")
+    assert posting_tidy.has_attempt(_row(conn)) is True
+    assert posting_tidy.tidy_posting(conn, "j1").status == "skipped"
+    assert len(fake.calls) == 1
+    assert [n for n, _ in events] == ["posting_tidy_failed"]
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("boom"), KeyboardInterrupt()])
+def test_an_unexpected_exception_releases_the_claim_and_propagates(
+    conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, exc: BaseException
+) -> None:
+    _job(conn, _POSTING)
+    _fake(monkeypatch, exc)
+    with pytest.raises(type(exc)):
+        posting_tidy.tidy_posting(conn, "j1")
+    assert posting_tidy.has_attempt(_row(conn)) is False
+    fake = _fake(monkeypatch, _result(_GOOD_MD))
+    assert posting_tidy.tidy_posting(conn, "j1").status == "tidied"
+    assert len(fake.calls) == 1
+
+
+def test_a_posting_over_the_size_cap_is_not_eligible() -> None:
+    at_cap = ("Plan the weekly stock counts. " * 600)[: posting_tidy.MAX_TIDY_CHARS]
+    assert posting_tidy.posting_eligible(at_cap, False)
+    assert not posting_tidy.posting_eligible(at_cap + " more words", False)
+
+
+def test_unclosed_tags_are_stripped_in_linear_time() -> None:
+    import time
+
+    started = time.perf_counter()
+    posting_format.source_text("<p " * 30000 + "<li " * 30000 + "words")
+    assert time.perf_counter() - started < 0.5
+
+
+def test_the_view_builds_the_source_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob.web import posting_view
+
+    calls: list[int] = []
+    real = posting_format.source_text
+    monkeypatch.setattr(posting_format, "source_text", lambda raw: (calls.append(1), real(raw))[1])
+    posting_view.build(_POSTING, None, None, False)
+    assert len(calls) == 1
 
 
 def test_a_free_mode_pause_keeps_the_plain_layout_and_frees_the_claim(
