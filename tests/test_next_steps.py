@@ -1228,6 +1228,9 @@ def test_a_stack_with_only_archived_jobs_is_not_a_first_run(base: Path, db: sqli
     seed_job(base, fingerprint="a1", archived_at="2026-03-11T10:00:00+00:00")
     home = _build(base, db)
     assert home.empty is not None and home.empty.kind != "first_run"
+    # The strip stays, with six zeros: ``all`` is 0 but ``archived`` is not (not an empty tuple).
+    assert len(home.strip) == 6
+    assert [i.count for i in home.strip] == [0, 0, 0, 0, 0, 0]
 
 
 def test_the_strip_is_empty_at_first_run_and_full_after(base: Path, db: sqlite3.Connection) -> None:
