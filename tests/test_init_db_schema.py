@@ -104,3 +104,17 @@ def test_jobs_has_scored_by_column(fresh_db):
     """Migration 0007: jobs.scored_by column tracks which model scored the job."""
     cols = _columns(fresh_db, "jobs")
     assert "scored_by" in cols
+
+
+def test_jobs_has_archive_columns(fresh_db):
+    """Migration 0022 (#1465): archived_at and archive_batch exist, nullable, with no default."""
+    cols = _columns(fresh_db, "jobs")
+    assert {"archived_at", "archive_batch"} <= cols
+    conn = sqlite3.connect(str(fresh_db))
+    try:
+        info = {r[1]: r for r in conn.execute("PRAGMA table_info(jobs)")}
+    finally:
+        conn.close()
+    for col in ("archived_at", "archive_batch"):
+        assert info[col][3] == 0  # nullable
+        assert info[col][4] is None  # no default

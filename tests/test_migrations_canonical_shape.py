@@ -381,6 +381,7 @@ _JOBS_COLS = [
     "reject_reason", "prep_folder_path", "fit_score", "probability_score", "user_notes",
     "created_at", "updated_at", "dupe_of", "synthetic", "speculative_briefing_folder",
     "company_tier", "scored_by", "llm_relevance_score", "shadow_adjustment", "shadow_evidence",
+    "archived_at", "archive_batch",
 ]  # fmt: skip
 _JOBS_SHAPES = [("pre_m5_stamped_1", PRE_M5_STAMP), ("v13_live_after_hooks", V13_STAMP)]
 
@@ -437,7 +438,7 @@ def test_jobs_old_stage_check_matches_fresh_raw(tmp_path: Path, fresh_db: Path) 
 
 @pytest.mark.parametrize(("shape", "stamp"), _JOBS_SHAPES)
 def test_jobs_drift_columns_dropped(tmp_path: Path, shape: str, stamp: int) -> None:
-    """Columns outside the canonical 38 go: ``gdrive_folder_url`` and ``network_depth``
+    """Columns outside the canonical 40 go: ``gdrive_folder_url`` and ``network_depth``
     (brought back by old rebuilds), ``company_signal`` and ``feedback_version``."""
     db = _seeded_shape(tmp_path, shape, stamp)
     before = {r[1] for r in sqlite3.connect(str(db)).execute("PRAGMA table_info(jobs)")}
