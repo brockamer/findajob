@@ -74,7 +74,7 @@ def test_banner_appears_when_ceiling_absent(client: TestClient, tmp_path: Path) 
     resp = client.get("/board/dashboard")
     assert resp.status_code == 200
     assert "/settings/spend-ceiling/" in resp.text
-    assert "No monthly LLM spend ceiling" in resp.text
+    assert "No monthly AI spending cap set." in resp.text
 
 
 # ── banner absent when ceiling is set ────────────────────────────────────────
@@ -85,7 +85,7 @@ def test_banner_absent_when_ceiling_set(client: TestClient, tmp_path: Path) -> N
     _ceiling_file(tmp_path).write_text("50.00\n")
     resp = client.get("/board/dashboard")
     assert resp.status_code == 200
-    assert "No monthly LLM spend ceiling" not in resp.text
+    assert "No monthly AI spending cap set." not in resp.text
 
 
 # ── banner absent when dismissed cookie set ───────────────────────────────────
@@ -98,7 +98,7 @@ def test_banner_absent_when_dismissed_cookie(client: TestClient, tmp_path: Path)
     client.cookies.set("spend_ceiling_banner_dismissed", "1")
     resp = client.get("/board/dashboard")
     assert resp.status_code == 200
-    assert "No monthly LLM spend ceiling" not in resp.text
+    assert "No monthly AI spending cap set." not in resp.text
 
 
 # ── dismiss redirect sets cookie ─────────────────────────────────────────────
