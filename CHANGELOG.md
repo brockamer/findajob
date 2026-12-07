@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.45.0] — 2026-12-07
+
+This release lets you clear out old jobs: archive a whole batch of waiting jobs found 30 or more days ago in one sweep, keep everything they had, and bring them back any time. Job postings now read as formatted text and open right on the new-matches card. Job lists load faster, and Pass takes you back to the list or the deck you came from.
+
+Three migrations (0022, 0023 and 0024) apply themselves when the container starts. Back up `data/pipeline.db` before you upgrade. Nothing to change in your files, your `data/.env` or your compose file.
+
 ### Migration required
 
 - **Migration 0022 adds two columns to `jobs` (`archived_at`, `archive_batch`).** It applies itself when the container starts; there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1465)
@@ -2070,7 +2076,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.3...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.45.0...HEAD
+[0.45.0]: https://github.com/brockamer/findajob/releases/tag/v0.45.0
 [0.44.3]: https://github.com/brockamer/findajob/releases/tag/v0.44.3
 [0.44.2]: https://github.com/brockamer/findajob/releases/tag/v0.44.2
 [0.44.1]: https://github.com/brockamer/findajob/releases/tag/v0.44.1
