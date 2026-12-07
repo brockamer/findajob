@@ -15,12 +15,16 @@ Nothing here reads a database, calls a model or produces user-facing text.
 
 from __future__ import annotations
 
+import difflib
 import html
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 
 import nh3
+
+from findajob.classification import MIN_USABLE_JD_CHARS
 
 # --------------------------------------------------------------------------- tokens
 
@@ -301,3 +305,104 @@ def _shape_of_heading_or_label(s: str) -> bool:
     if _is_label(s):
         return len(s.split()) <= _HEADING_MAX_WORDS and "|" not in s
     return _shape_of_heading(s)
+
+
+# --------------------------------------------------------------------------- the guard
+
+# A tidied posting is shown in place of the plain layout only if it keeps at least this share
+# of the source's words. A site menu and a footer are a small part of a page; half the posting
+# gone is a model that cut real content.
+MIN_KEPT_SHARE = 0.6
+# A line the model dropped from between the first and last line it kept may have at most this many
+# words ("Apply now", "Share this job"). A longer one is a sentence of the posting.
+MAX_MIDDLE_DROP_TOKENS = 6
+# Cost cap for the alignment: the sum over words of (count in source) x (count in output). Real
+# postings are well under 200,000; a text made of a few repeated words is not worth aligning.
+_MAX_ALIGN_WORK = 4_000_000
+
+_MARKUP_RES = (
+    re.compile(r"<[A-Za-z/!]"),
+    re.compile(r"\]\("),
+    re.compile(r"!\["),
+    re.compile(r"(?m)^\s*```"),
+    re.compile(r"(?m)^\s*\|.*\|\s*$"),
+    re.compile(r"(?m)^\s*>"),
+)
+
+
+@dataclass(frozen=True)
+class TidyCheck:
+    """The guard's verdict. ``reason`` is empty when ``ok``; ``kept_share`` is 0.0 until words are aligned."""
+
+    ok: bool
+    reason: str
+    kept_share: float = 0.0
+
+
+def _reject(reason: str, kept_share: float = 0.0) -> TidyCheck:
+    return TidyCheck(False, reason, kept_share)
+
+
+def check_tidy(source: str, md: str) -> TidyCheck:
+    """Decide whether ``md`` is ``source`` with its layout changed and nothing else.
+
+    ``source`` is :func:`source_text` of the stored posting; ``md`` is a model's output. Every check
+    is deterministic. The output passes only if it is the source with some whole lines dropped, in
+    order, plus layout: no word added, changed, moved or half deleted, and no markup beyond headings,
+    lists and plain text. A rejection reason is one of ``empty_source``, ``empty``, ``too_short``,
+    ``markup``, ``too_complex``, ``added_or_moved``, ``partial_line``, ``long_middle_deletion`` and
+    ``too_much_removed``.
+    """
+    src_words: list[str] = []
+    src_line: list[int] = []
+    line_total: dict[int, int] = {}
+    for n, line in enumerate(_lines(source)):
+        words = line_tokens(line)
+        if words:
+            line_total[n] = len(words)
+            src_words.extend(words)
+            src_line.extend([n] * len(words))
+    if not src_words:
+        return _reject("empty_source")
+    out_words = tokens(md, strip_headings=True)
+    if not out_words:
+        return _reject("empty")
+    if len(md.strip()) < MIN_USABLE_JD_CHARS:
+        return _reject("too_short")
+    if any(rx.search(md) for rx in _MARKUP_RES):
+        return _reject("markup")
+
+    src_counts = Counter(src_words)
+    work = sum(count * src_counts[word] for word, count in Counter(out_words).items())
+    if work > _MAX_ALIGN_WORK:
+        return _reject("too_complex")
+
+    # autojunk=False: past 200 words the default treats common words ("the", "and") as junk,
+    # and the alignment breaks.
+    matcher = difflib.SequenceMatcher(None, src_words, out_words, autojunk=False)
+    kept = [False] * len(src_words)
+    matched = 0
+    for i, _j, size in matcher.get_matching_blocks():
+        for k in range(i, i + size):
+            kept[k] = True
+        matched += size
+    kept_share = matched / len(src_words)
+    if matched != len(out_words):
+        return _reject("added_or_moved", kept_share)
+
+    kept_per_line: dict[int, int] = {}
+    for k, flag in enumerate(kept):
+        if flag:
+            kept_per_line[src_line[k]] = kept_per_line.get(src_line[k], 0) + 1
+    if any(count != line_total[n] for n, count in kept_per_line.items()):
+        return _reject("partial_line", kept_share)
+
+    if kept_per_line:
+        first, last = min(kept_per_line), max(kept_per_line)
+        for n, total in line_total.items():
+            if first < n < last and n not in kept_per_line and total > MAX_MIDDLE_DROP_TOKENS:
+                return _reject("long_middle_deletion", kept_share)
+
+    if kept_share < MIN_KEPT_SHARE:
+        return _reject("too_much_removed", kept_share)
+    return TidyCheck(True, "", kept_share)
