@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
+from findajob.classification import is_fetch_placeholder
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 
 # All values of the ``jobs.stage`` CHECK list (migration 0017).
@@ -451,3 +452,13 @@ def build_steps(
         step.documents = list(docs_by_step.get(step.key, []))
     (next((s for s in steps if s.key == current_key), None) or steps[-1]).current = True
     return steps
+
+
+def posting_text(raw: str | None) -> str:
+    """The stored posting as the pages show it: stripped, or "" when there is none to read.
+
+    A blank text and a fetch placeholder (``[ERROR fetching JD: …]`` and the like) both read as
+    no posting, so a page says "No description saved for this job." instead of the stand-in line.
+    """
+    text = (raw or "").strip()
+    return "" if is_fetch_placeholder(text) else text

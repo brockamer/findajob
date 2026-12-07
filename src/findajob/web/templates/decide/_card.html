@@ -2,12 +2,13 @@
   One decide card (#1402). Context: card (see routes/decide.py `_card`), labels, job_labels,
   return_fields, skip_url, read_query (the deck's place as ?from=decide&n=…&skip=…, #1461), next_item, all_jobs_url.
   Every choice is a plain form to /jobs/{fp}/<route> carrying return_fields (next=decide, the
-  current n and every skip). A card can have no choices (a duplicate): Skip and Read the posting
-  always show. Ids for the keys (Task 7): #decide-research and #decide-later (the forms),
+  current n and every skip). The posting opens in place (#1512): a details with the Read the posting / Hide the posting summary.
+  A card can have no choices (a duplicate): Skip, Open the job page and the posting always show. Ids for the keys (Task 7): #decide-research and #decide-later (the forms),
   #decide-pass (the details), #decide-skip (the link).
 #}
 {% from "ui/_components.html" import match_mark, sheet_trigger %}
 {% from "jobs/_hide_sheet.html" import hide_sheet %}
+{% from "jobs/_posting.html" import posting_body %}
 {% set base = "/jobs/" ~ (card.fp | urlencode) %}
 {% set facts = card.facts %}
 {% macro hidden_fields() -%}
@@ -29,7 +30,10 @@
   </p>
   {% if facts.why %}<div class="why"><b>{{ labels.WHY_MATCHED }}</b> {{ facts.why }}</div>{% endif %}
   {% if facts.applied_before %}<p class="applied-before">{{ facts.applied_before }}</p>{% endif %}
-  <p><a href="{{ base }}/{{ read_query }}">{{ labels.READ_POSTING }}</a></p>
+  <details class="card-posting" id="decide-posting">
+    <summary><span class="when-closed">{{ labels.READ_POSTING }}</span><span class="when-open">{{ labels.HIDE_POSTING }}</span></summary>
+    {% if card.posting %}{{ posting_body(card.posting) }}{% else %}<p class="muted">{{ labels.NO_POSTING }}</p>{% endif %}
+  </details>
 
   {% if card.buttons %}
   <div class="choice">
@@ -54,6 +58,7 @@
   <div class="under">
     {% if card.buttons %}<span class="muted deck-keys">{{ labels.KEYS_LINE }}</span>{% endif %}
     <a id="decide-skip" href="{{ skip_url }}" aria-keyshortcuts="ArrowRight">{{ labels.SKIP }}</a>
+    <a href="{{ base }}/{{ read_query }}">{{ labels.OPEN_JOB_PAGE }}</a>
     {% if card.hide_like_this %}{{ sheet_trigger("hide-like-this", job_labels.HIDE_LABEL, "ghost sm") }}{% endif %}
     <a href="{{ all_jobs_url }}">{{ labels.SEE_ALL }}</a>
   </div>

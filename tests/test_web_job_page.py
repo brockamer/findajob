@@ -115,6 +115,39 @@ def test_empty_posting_says_so(base: Path) -> None:
     assert '<pre class="posting"' not in html
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "[ERROR fetching JD: URL not allowed]",
+        "[No description available]",
+        "[LinkedIn JD unavailable \u2014 no api_id or get request failed]",
+    ],
+)
+def test_a_fetch_placeholder_reads_as_no_posting(base: Path, raw: str) -> None:
+    seed_job(base, raw_jd_text=raw)
+    html = _page(base)
+    assert "No description saved for this job." in html
+    assert (
+        "ERROR fetching" not in html
+        and "[No description available]" not in html
+        and "LinkedIn JD unavailable" not in html
+    )
+    assert '<pre class="posting"' not in html
+    assert "Copy \u2014 paste into Google Docs" not in html
+
+
+def test_a_placeholder_posting_falls_back_to_the_jd_file(base: Path) -> None:
+    _drafts_job(base, raw_jd_text="[ERROR fetching JD: URL not allowed]")
+    html = _page(base)
+    assert "ERROR fetching" not in html
+    assert re.search(r'href="/materials/fp/JD%20-[^"]*\.md\?next=job"', html)
+
+
+def test_the_posting_keeps_its_copy_id(base: Path) -> None:
+    seed_job(base, raw_jd_text="Line one\nLine two")
+    assert '<pre class="posting" id="posting-text">Line one\nLine two</pre>' in _page(base)
+
+
 def test_posting_sits_on_the_researched_step_when_there_is_one(base: Path) -> None:
     job_id = seed_job(base, stage="briefing_ready", stage_updated="2026-03-12 15:00:00")
     add_stage(base, job_id, "briefing_ready")

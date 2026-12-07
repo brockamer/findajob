@@ -137,6 +137,7 @@ def _card(db: sqlite3.Connection, item: new_matches.QueueItem) -> dict[str, Any]
         "line": decide.check_reason(row["score_flag_reason"], row["raw_jd_text"], row["relevance_score"])
         if check
         else panel.line,
+        "posting": job_story.posting_text(row["raw_jd_text"]),
         "facts": decide.card_facts(db, row, group=item.group, today=job_story.today_local()),
         "buttons": [(b, _CHOICE_STYLE.get(b.route, "")) for b in decide.card_buttons(panel)],
         "pass_reasons": panel.pass_reasons,
@@ -176,7 +177,7 @@ def decide_page(
         "total": total,
         # Every form on the card posts these back, so the route can return here with the same count.
         "return_fields": [("next", DECIDE), ("n", str(current_n)), *(("skip", s) for s in skips)],
-        # "Read the posting" opens the job page with the deck's place, so Back, Pass and Later return here.
+        # "Open the job page" carries the deck's place, so Back, Pass and Later return here.
         "read_query": Origin(DECIDE, (("n", str(current_n)), *(("skip", s) for s in skips))).query(),
         "skip_url": decide_url(n=current_n + 1, skip=[*skips, card["fp"]]) if card else "",
         "next_item": (

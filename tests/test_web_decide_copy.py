@@ -160,7 +160,14 @@ VARIANTS = [
     Variant(
         "good card",
         _good,
-        expect=("Good match", "Inventory Planner", "Read the posting", "See all as a list"),
+        expect=(
+            "Good match",
+            "Inventory Planner",
+            "Read the posting",
+            "Hide the posting",
+            "Open the job page",
+            "See all as a list",
+        ),
         absent=("Strong match", "Check this one", "Your first search", "That's everything"),
     ),
     Variant(

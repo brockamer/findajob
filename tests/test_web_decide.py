@@ -398,11 +398,66 @@ def test_a_card_with_no_buttons_still_skips_and_reads(client: TestClient, base: 
     html = _page(client)
     assert 'id="decide-skip"' in html and 'href="/decide/?n=1&amp;skip=d1"' in html
     assert 'href="/jobs/d1/?from=decide&amp;n=0"' in html and "Read the posting" in html
+    assert decide.OPEN_JOB_PAGE in html
     assert "decide-research" not in html and "decide-later" not in html and "decide-pass" not in html
     assert "/jobs/d1/research" not in html and "/jobs/d1/pass" not in html
     assert job_actions.HIDE_LABEL not in html and "/hide-like-this" not in html
     assert decide.KEYS_LINE not in _text(html)
     _no_codes(html)
+
+
+# ── the posting on the card (#1512) ────────────────────────────────────────────
+
+
+def _posting_details(html: str) -> str:
+    m = re.search(r'<details[^>]*id="decide-posting".*?</details>', html, re.DOTALL)
+    assert m is not None, "no posting details on the card"
+    return m.group(0)
+
+
+def test_the_posting_sits_on_the_card_folded(client: TestClient, base: Path) -> None:
+    seed_job(base, fingerprint="p1", raw_jd_text=LONG_POSTING)
+    html = _page(client)
+    details = _posting_details(html)
+    opening = details[: details.index(">") + 1]
+    assert re.search(r"\sopen[\s=>]", opening) is None
+    summary = re.search(r"<summary.*?</summary>", details, re.DOTALL)
+    assert summary is not None
+    assert decide.READ_POSTING in summary.group(0) and decide.HIDE_POSTING in summary.group(0)
+    assert re.search(r'<pre class="posting"[^>]*>' + re.escape(LONG_POSTING) + "</pre>", details)
+    assert decide.NO_POSTING not in details
+    _no_codes(html)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [None, "", "   ", "[No description available]", "[ERROR fetching JD: URL not allowed]"],
+)
+def test_no_posting_or_a_placeholder_says_so(client: TestClient, base: Path, raw: str | None) -> None:
+    seed_job(base, fingerprint="p2", raw_jd_text=raw)
+    html = _page(client)
+    details = _posting_details(html)
+    assert decide.NO_POSTING in details
+    assert "<pre" not in details
+    assert "ERROR fetching" not in html and "[No description available]" not in html
+
+
+def test_the_posting_text_is_escaped(client: TestClient, base: Path) -> None:
+    seed_job(base, fingerprint="p3", raw_jd_text="<script>alert(1)</script> " + LONG_POSTING)
+    html = _page(client)
+    assert "&lt;script&gt;" in html
+    assert "<script>alert" not in html
+
+
+def test_open_the_job_page_keeps_the_deck_place(client: TestClient, base: Path) -> None:
+    seed_job(base, fingerprint="p4", raw_jd_text=LONG_POSTING)
+    html = _page(client, "?n=2&skip=x1")
+    links = re.findall(r'<a href="([^"]*)">' + re.escape(decide.OPEN_JOB_PAGE) + "</a>", html)
+    assert links == ["/jobs/p4/?from=decide&amp;n=2&amp;skip=x1"]
+    under = re.search(r'<div class="under">.*?</div>', html, re.DOTALL)
+    assert under is not None and decide.OPEN_JOB_PAGE in under.group(0)
+    # The label is no longer a link of its own: it is the summary of the posting.
+    assert not re.search(r"<a [^>]*>" + re.escape(decide.READ_POSTING) + "</a>", html)
 
 
 # ── facts ──────────────────────────────────────────────────────────────────────
