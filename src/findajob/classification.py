@@ -45,6 +45,16 @@ _JD_WALL_SIGNALS: list[str] = [
 MIN_USABLE_JD_CHARS = 30
 
 
+_FETCH_PLACEHOLDER_RE = re.compile(
+    r"^\[(No description available|No URL available|ERROR fetching JD:.*|LinkedIn JD unavailable.*)\]$"
+)
+
+
+def is_fetch_placeholder(text: str | None) -> bool:
+    """True when ``text`` is one of the stand-in lines the JD fetch stores when it got no posting."""
+    return text is not None and _FETCH_PLACEHOLDER_RE.match(text.strip()) is not None
+
+
 def jd_is_usable(jd_text: str | None) -> bool:
     if not jd_text or len(jd_text.strip()) < MIN_USABLE_JD_CHARS:
         return False
