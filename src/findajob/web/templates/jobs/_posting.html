@@ -1,8 +1,25 @@
 {#
-  The stored posting as text (#1512): one place for the decide card and the job page.
-  posting_body(text, pre_id="") renders the text as given, autoescaped, with its line breaks kept.
-  The caller handles the no-text case (it says "No description saved for this job.").
+  The stored posting (#1512): one place for the decide card and the job page.
+  posting_inner(view) is the page body and, below it, the note under a tidied copy; the tidy route
+  answers with it too. view.html is cleaned markup (findajob.web.markdown); view.raw is the stored
+  text and is only ever autoescaped. The caller handles the no-text case ("No description saved for this job.").
+  posting_block(view, pre_id="") adds Show original: the text as saved, in a pre (the job page passes
+  pre_id so Copy keeps copying the untouched text).
+  tidy_attrs(view, fp) goes on the details that opens the posting: the first open asks for a tidy, once.
 #}
-{% macro posting_body(text, pre_id="") -%}
-<pre class="posting"{% if pre_id %} id="{{ pre_id }}"{% endif %}>{{ text }}</pre>
+{% macro posting_inner(view) -%}
+<div class="posting-body">{{ view.html }}
+{%- if view.tidied %}<p class="posting-note muted">findajob tidied the layout and removed website menus and buttons. The words are the posting's own.</p>{% endif -%}
+</div>
+{%- endmacro %}
+{% macro posting_block(view, pre_id="") -%}
+{{ posting_inner(view) }}
+<details class="posting-original">
+  <summary><span class="when-closed">Show original</span><span class="when-open">Hide original</span></summary>
+  <pre class="posting"{% if pre_id %} id="{{ pre_id }}"{% endif %}>{{ view.raw }}</pre>
+</details>
+{% if view.offer_tidy %}<p class="posting-tidying htmx-indicator" role="status">Tidying this posting…</p>{% endif %}
+{%- endmacro %}
+{% macro tidy_attrs(view, fp) -%}
+{%- if view.offer_tidy %} hx-post="/jobs/{{ fp | urlencode }}/posting/tidy" hx-trigger="toggle once" hx-target="find .posting-body" hx-swap="outerHTML"{% endif -%}
 {%- endmacro %}

@@ -8,7 +8,7 @@
 #}
 {% from "ui/_components.html" import match_mark, sheet_trigger %}
 {% from "jobs/_hide_sheet.html" import hide_sheet %}
-{% from "jobs/_posting.html" import posting_body %}
+{% from "jobs/_posting.html" import posting_block, tidy_attrs %}
 {% set base = "/jobs/" ~ (card.fp | urlencode) %}
 {% set facts = card.facts %}
 {% macro hidden_fields() -%}
@@ -30,9 +30,9 @@
   </p>
   {% if facts.why %}<div class="why"><b>{{ labels.WHY_MATCHED }}</b> {{ facts.why }}</div>{% endif %}
   {% if facts.applied_before %}<p class="applied-before">{{ facts.applied_before }}</p>{% endif %}
-  <details class="card-posting" id="decide-posting">
+  <details class="card-posting" id="decide-posting"{{ tidy_attrs(card.posting, card.fp) }}>
     <summary><span class="when-closed">{{ labels.READ_POSTING }}</span><span class="when-open">{{ labels.HIDE_POSTING }}</span></summary>
-    {% if card.posting %}{{ posting_body(card.posting) }}{% else %}<p class="muted">{{ labels.NO_POSTING }}</p>{% endif %}
+    {% if card.posting %}{{ posting_block(card.posting) }}{% else %}<p class="muted">{{ labels.NO_POSTING }}</p>{% endif %}
   </details>
 
   {% if card.buttons %}

@@ -1,0 +1,6 @@
+{#
+  The tidied posting body (#1512): the fragment POST /jobs/{fingerprint}/posting/tidy answers with.
+  Context: view (a PostingView). It replaces the page's .posting-body.
+#}
+{% from "jobs/_posting.html" import posting_inner %}
+{{ posting_inner(view) }}
