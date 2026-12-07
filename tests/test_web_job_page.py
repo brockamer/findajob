@@ -1171,14 +1171,14 @@ _HIDE_SHEET_MARKUP = (
     "    </div>\n"
     '    <div class="sheet-body">\n'
     "\n"
-    '<form method="post" action="/jobs/fp/hide-like-this">\n'
+    '<form method="post" action="/jobs/fp/hide-like-this?from=jobs">\n'
     '  <p><button id="hide-title" class="btn primary" type="submit" name="choice" value="title">'
     "Hide titles like 'operations coordinator'</button></p>\n"
     '  <details><summary>Advanced</summary><textarea name="pattern" rows="2" spellcheck="false" '
     'aria-labelledby="hide-title">\\boperations[\\s/&amp;,-]+coordinator\\b</textarea></details>\n'
     "</form>\n"
     "\n"
-    '<form method="post" action="/jobs/fp/hide-like-this">\n'
+    '<form method="post" action="/jobs/fp/hide-like-this?from=jobs">\n'
     '  <p class="label"><label for="hide-sentence">Describe what to avoid</label></p>\n'
     '  <p><textarea id="hide-sentence" name="sentence" rows="3"></textarea></p>\n'
     '  <p><button id="hide-describe" class="btn" type="submit" name="choice" value="describe">'
@@ -1232,7 +1232,7 @@ def test_hide_sheet_macro_renders_return_fields_in_both_forms_escaped(base: Path
 
 # ── redo the prep pack (#1406) ─────────────────────────────────────────────────
 
-_REDO_FORM = re.compile(r'<form[^>]*method="post"[^>]*action="/jobs/fp/interview"[^>]*>')
+_REDO_FORM = re.compile(r'<form[^>]*method="post"[^>]*action="/jobs/fp/interview\?from=jobs"[^>]*>')
 
 
 def _seed_interview_prep_task(base: Path, job_id: str, status: str) -> None:

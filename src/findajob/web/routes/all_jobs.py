@@ -30,6 +30,7 @@ from findajob.web import all_jobs, decide, job_story
 from findajob.web.all_jobs import PAGE_SIZE, ListState, RowView
 from findajob.web.company_history import fetch_company_history
 from findajob.web.new_matches import kept_briefing_fingerprints
+from findajob.web.return_to import FROM_ALL_JOBS, Origin
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -106,6 +107,11 @@ def _page_rows(
     return views, has_more
 
 
+def _origin_query(state: ListState) -> str:
+    """The list's own state as a job page's origin (``?from=jobs&view=…``), so the page links back here (#1461)."""
+    return Origin(FROM_ALL_JOBS, tuple(state.pairs())).query()
+
+
 def _more_url(state: ListState, offset: int, has_more: bool) -> str:
     """The "Show more" request: the list's own state plus the next offset, or "" for no button.
 
@@ -161,6 +167,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "rows": rows,
         "compact": state.rows == "compact",
         "more_url": _more_url(state, 0, has_more),
+        "origin_query": _origin_query(state),
         "match_choices": list(all_jobs.MATCH_LABELS.items()),
         "remote_choices": all_jobs.REMOTE_CHOICES,
         "show_choices": list(all_jobs.SHOW_LABELS.items()),
@@ -183,6 +190,7 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "rows": rows,
         "compact": state.rows == "compact",
         "more_url": _more_url(state, offset, has_more),
+        "origin_query": _origin_query(state),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
 

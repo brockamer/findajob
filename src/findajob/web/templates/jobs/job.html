@@ -20,6 +20,7 @@
 <script src="/static/clipboard.js"></script>
 <script src="/static/job_page.js"></script>
 {% if in_flight %}<div hidden hx-get="/jobs/{{ fp | urlencode }}/progress" hx-trigger="every 10s [document.visibilityState === 'visible' && !document.querySelector('dialog[open]')]" hx-swap="none"></div>{% endif %}
+<p>{{ button(back.label, "ghost", href=back.href) }}</p>
 <header class="job-head">
   <h1>{{ title }}</h1>
   <p class="muted">{{ where }}</p>
@@ -144,7 +145,7 @@
 <section id="notes" class="notes card pad" aria-labelledby="notes-h">
   <h2 id="notes-h">Your notes</h2>
   {% if notes_notice %}<p class="job-notice" role="status">{{ notes_notice }}</p>{% endif %}
-  <form class="notes-form" method="post" action="/jobs/{{ fp | urlencode }}/notes">
+  <form class="notes-form" method="post" action="/jobs/{{ fp | urlencode }}/notes{{ origin_query }}">
     <textarea name="notes" rows="6" aria-labelledby="notes-h">
 {{ notes_raw }}</textarea>
     <p><button class="btn primary" type="submit">Save notes</button></p>

@@ -201,7 +201,9 @@ def test_ready_cards_wording_and_buttons(base: Path, db: sqlite3.Connection) -> 
     assert done.kind == next_steps.RESEARCH_DONE
     assert done.title == "Research done: Lakeside Supply"
     assert done.line == "Operations Coordinator. Read the briefing, then decide whether to write the application."
-    assert done.actions == (next_steps.Action("Read briefing", return_to.job_page_url("rd"), "primary"),)
+    assert done.actions == (
+        next_steps.Action("Read briefing", return_to.job_page_url("rd") + return_to.NEXT_ORIGIN.query(), "primary"),
+    )
 
     drafts = ready.drafts[0]
     assert drafts.kind == next_steps.DRAFTS
@@ -209,7 +211,9 @@ def test_ready_cards_wording_and_buttons(base: Path, db: sqlite3.Connection) -> 
     assert drafts.line == (
         "Operations Coordinator. Review the resume and cover letter, send them, then mark it applied."
     )
-    assert drafts.actions == (next_steps.Action("Review and send", return_to.job_page_url("dr"), "primary"),)
+    assert drafts.actions == (
+        next_steps.Action("Review and send", return_to.job_page_url("dr") + return_to.NEXT_ORIGIN.query(), "primary"),
+    )
     assert "Read briefing" not in [a.label for a in drafts.actions]
 
 
@@ -239,7 +243,9 @@ def test_more_than_three_of_a_kind_become_one_summary_card(base: Path, db: sqlit
     conn.close()
     three = next_steps.ready_steps(db, _kept(db))
     assert _keys(three.drafts) == ["d0", "d1", "d2"]
-    assert all(a.href == return_to.job_page_url(s.key) for s in three.drafts for a in s.actions)
+    assert all(
+        a.href == return_to.job_page_url(s.key) + return_to.NEXT_ORIGIN.query() for s in three.drafts for a in s.actions
+    )
 
 
 def test_research_done_summary(base: Path, db: sqlite3.Connection) -> None:
@@ -316,7 +322,9 @@ def test_interviewing_with_a_prep_pack(base: Path, db: sqlite3.Connection) -> No
     assert card.kind == next_steps.INTERVIEWING
     assert card.title == "Interviewing at Lakeside Supply"
     assert card.line == "Operations Coordinator. Your prep pack is ready."
-    assert card.actions == (next_steps.Action("Open prep pack", return_to.job_page_url("ip"), "primary"),)
+    assert card.actions == (
+        next_steps.Action("Open prep pack", return_to.job_page_url("ip") + return_to.NEXT_ORIGIN.query(), "primary"),
+    )
     assert (
         len([c for c in next_steps.interviewing_steps(db, kept, base / "companies")])
         == (all_jobs.counts(db, kept=kept)["interviewing"])
@@ -330,7 +338,9 @@ def test_interviewing_while_the_notes_are_being_written(base: Path, db: sqlite3.
     (card,) = next_steps.interviewing_steps(db, _kept(db), base / "companies")
 
     assert card.line == "Operations Coordinator. findajob is writing your interview notes."
-    assert card.actions == (next_steps.Action("Open", return_to.job_page_url("iw"), "primary"),)
+    assert card.actions == (
+        next_steps.Action("Open", return_to.job_page_url("iw") + return_to.NEXT_ORIGIN.query(), "primary"),
+    )
     assert "prep pack" not in card.line
 
 
@@ -388,7 +398,7 @@ def test_no_reply_only_inside_the_window(base: Path, db: sqlite3.Connection) -> 
     assert by_key["a21"].title == "No reply from Lakeside Supply in 21 days"
     assert by_key["a14"].line == "Operations Coordinator. Follow up, or record that they passed."
     assert by_key["a14"].actions == (
-        next_steps.Action("Open", return_to.job_page_url("a14"), "primary"),
+        next_steps.Action("Open", return_to.job_page_url("a14") + return_to.NEXT_ORIGIN.query(), "primary"),
         next_steps.Action("They passed", "/jobs/a14/they-passed", "ghost", method="post", fields=(("next", "next"),)),
     )
     assert (next_steps.NO_REPLY_MIN_DAYS, next_steps.NO_REPLY_MAX_DAYS) == (14, 21)

@@ -59,7 +59,7 @@ from findajob.web.new_matches import (
     REVIEW_BASE_WHERE,
     kept_briefing_fingerprints,
 )
-from findajob.web.return_to import job_page_url
+from findajob.web.return_to import FROM_ALL_JOBS, NEXT, NEXT_ORIGIN, Origin, job_page_url
 
 Where = tuple[str, tuple[object, ...]]
 
@@ -353,6 +353,21 @@ class ListState:
 
 def _in_enum_order(name: str, picks: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(v for v in _ENUM_ORDER[name] if v in picks)
+
+
+def origin_from(params: Mapping[str, str]) -> Origin | None:
+    """The list a job page was opened from (#1461): ``from=next``, ``from=jobs``, or ``None``.
+
+    Only the exact names are read. For ``jobs`` the list's own state comes through ``ListState.parse``
+    (its allow-list) and is rebuilt by ``pairs()``, so no raw request value is carried on. Anything else
+    (absent, empty, a URL) is ``None``: the caller chooses the default.
+    """
+    name = params.get("from")
+    if name == NEXT:
+        return NEXT_ORIGIN
+    if name == FROM_ALL_JOBS:
+        return Origin(FROM_ALL_JOBS, tuple(ListState.parse(params).pairs()))
+    return None
 
 
 MATCH_LABELS = {"strong": "Strong match", "good": "Good match", "fair": "Fair match", "weak": "Weak match"}

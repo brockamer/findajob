@@ -1,10 +1,11 @@
 {#
-  One job. Context: r (RowView), compact. The full row is title and company, the status, the
+  One job. Context: r (RowView), compact, origin_query (the list's own state, appended to the job's address
+  so its page links back here, #1461). The full row is title and company, the status, the
   story and the chosen extras; the compact row is one line.
 #}
 {% from "ui/_components.html" import pill, match_mark %}
 <li class="jrow{% if compact %} compact{% endif %}">
-  <div class="jmain"><a class="jtitle" href="{{ r.href }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
+  <div class="jmain"><a class="jtitle" href="{{ r.href }}{{ origin_query | default("") }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
   <div class="jstatus">
     {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% endif %}
     {% if r.pill %}{{ pill(r.pill, r.tone) }}{% endif %}

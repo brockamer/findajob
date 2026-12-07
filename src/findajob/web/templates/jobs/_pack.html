@@ -73,7 +73,7 @@
   {% call sheet("redo-prep-pack", "Redo the prep pack?") %}
   <p>findajob writes your interview notes again from what it knows now.</p>
   <div class="sheet-actions">
-    <form class="inline-form" method="post" action="/jobs/{{ fp | urlencode }}/interview"><button class="btn primary" type="submit">Redo it</button></form>
+    <form class="inline-form" method="post" action="/jobs/{{ fp | urlencode }}/interview{{ origin_query | default("") }}"><button class="btn primary" type="submit">Redo it</button></form>
     <form class="inline-form" method="dialog"><button class="btn ghost" type="submit">Cancel</button></form>
   </div>
   {% endcall %}

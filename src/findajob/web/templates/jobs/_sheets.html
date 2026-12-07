@@ -7,18 +7,19 @@
 {% from "ui/_components.html" import sheet %}
 {% from "jobs/_hide_sheet.html" import hide_sheet %}
 {% set base = "/jobs/" ~ (fp | urlencode) %}
+{% set oq = origin_query | default("") %}
 {% for b in panel.buttons if b.sheet %}
 {% call sheet(b.sheet, b.label) %}
 <p>{{ b.confirm }}</p>
 <div class="sheet-actions">
-  <form class="inline-form" method="post" action="{{ base }}/{{ b.route }}"><button class="btn primary" type="submit">{{ b.label | replace("…", "") }}</button></form>
+  <form class="inline-form" method="post" action="{{ base }}/{{ b.route }}{{ oq }}"><button class="btn primary" type="submit">{{ b.label | replace("…", "") }}</button></form>
   <form class="inline-form" method="dialog"><button class="btn ghost" type="submit">Cancel</button></form>
 </div>
 {% endcall %}
 {% endfor %}
 {% if panel.different_job %}
 {% call sheet("different-job", labels.DIFFERENT_JOB_LABEL) %}
-<form method="post" action="{{ base }}/different-job">
+<form method="post" action="{{ base }}/different-job{{ oq }}">
   <p><input type="search" name="q" placeholder="Search your jobs" autocomplete="off"
             hx-get="{{ base }}/other-jobs" hx-trigger="input changed delay:300ms" hx-target="#other-jobs-results"
             x-data @keydown.enter.prevent></p>
@@ -28,5 +29,5 @@
 {% endcall %}
 {% endif %}
 {% if panel.hide_like_this %}
-{{ hide_sheet(fp, labels, hide_phrase, hide_pattern) }}
+{{ hide_sheet(fp, labels, hide_phrase, hide_pattern, action_query=oq) }}
 {% endif %}

@@ -1,18 +1,20 @@
 {#
   The job page's actions (#1401): what the user can do with this job, as plain forms.
-  Context: fp, panel (job_actions.ActionPanel), action_notice, toast_message, labels (job_actions).
+  Context: fp, panel (job_actions.ActionPanel), action_notice, toast_message, labels (job_actions),
+  origin_query (the list the page was opened from, as "?from=...", appended to every form address, #1461).
   Every button is a one-button form to /jobs/{fp}/<route>. Pass and Change reason are menus of
   reason chips (one form each); the buttons that confirm first open a sheet (_sheets.html).
   The block always renders so the #actions anchor works after a redirect.
 #}
 {% from "ui/_components.html" import button, sheet_trigger, toast %}
 {% set base = "/jobs/" ~ (fp | urlencode) %}
+{% set oq = origin_query | default("") %}
 <section id="actions" class="job-actions">
   {% if action_notice %}
   <p class="job-notice" role="status">{{ action_notice }}</p>
   {% if labels.is_budget_notice(action_notice) %}<p>{{ button(labels.SEE_SPENDING, "ghost", href=labels.SPENDING_URL, size="sm") }}</p>{% endif %}
   {% endif %}
-  {% if toast_message %}{{ toast(toast_message, base ~ "/undo-applied") }}{% endif %}
+  {% if toast_message %}{{ toast(toast_message, base ~ "/undo-applied" ~ oq) }}{% endif %}
   {% if panel.heading %}<h2>{{ panel.heading }}</h2>{% endif %}
   {% if panel.line %}<p>{{ panel.line }}</p>{% endif %}
   {% if not panel.empty %}
@@ -25,12 +27,12 @@
       <summary class="btn {{ b.kind }}">{{ b.label }}</summary>
       <div class="menu-list chips">
         {% for r in panel.pass_reasons %}
-        <form class="inline-form" method="post" action="{{ base }}/pass"><input type="hidden" name="reason" value="{{ r }}"><button class="chip" type="submit">{{ r }}</button></form>
+        <form class="inline-form" method="post" action="{{ base }}/pass{{ oq }}"><input type="hidden" name="reason" value="{{ r }}"><button class="chip" type="submit">{{ r }}</button></form>
         {% endfor %}
       </div>
     </details>
     {% else %}
-    {{ button(b.label, b.kind, form=base ~ "/" ~ b.route) }}
+    {{ button(b.label, b.kind, form=base ~ "/" ~ b.route ~ oq) }}
     {% endif %}
     {% endfor %}
     {% if panel.change_reasons %}
@@ -38,7 +40,7 @@
       <summary class="btn ghost">Change reason</summary>
       <div class="menu-list chips">
         {% for r in panel.change_reasons %}
-        <form class="inline-form" method="post" action="{{ base }}/{{ panel.change_route }}"><input type="hidden" name="reason" value="{{ r }}"><button class="chip{% if r == panel.current_reason %} on{% endif %}" type="submit"{% if r == panel.current_reason %} aria-pressed="true"{% endif %}>{{ r }}</button></form>
+        <form class="inline-form" method="post" action="{{ base }}/{{ panel.change_route }}{{ oq }}"><input type="hidden" name="reason" value="{{ r }}"><button class="chip{% if r == panel.current_reason %} on{% endif %}" type="submit"{% if r == panel.current_reason %} aria-pressed="true"{% endif %}>{{ r }}</button></form>
         {% endfor %}
         {% if panel.current_reason and panel.current_reason not in panel.change_reasons %}
         <span class="chip on">{{ panel.current_reason }}</span>

@@ -745,7 +745,7 @@ def _actions_block(html: str) -> str:
 def _form_button(html: str, route: str, label: str, fp: str = "fp") -> bool:
     """True when the page has a one-button form to ``/jobs/{fp}/{route}`` whose button says ``label``."""
     pattern = (
-        rf'<form[^>]*method="post"[^>]*action="/jobs/{re.escape(fp)}/{re.escape(route)}"[^>]*>'
+        rf'<form[^>]*method="post"[^>]*action="/jobs/{re.escape(fp)}/{re.escape(route)}\?from=jobs"[^>]*>'
         rf"\s*<button[^>]*>{re.escape(label)}</button>"
     )
     return re.search(pattern, html) is not None
@@ -879,12 +879,13 @@ def test_pass_is_a_menu_of_reason_chips_with_not_relevant_first(client: TestClie
     block = _actions_block(_page(client))
     assert '<details class="menu"' in block and "Pass ▾" in block
     chip_forms = re.findall(
-        r'<form[^>]*action="/jobs/fp/pass"[^>]*>\s*<input type="hidden" name="reason" value="([^"]*)">', block
+        r'<form[^>]*action="/jobs/fp/pass\?from=jobs"[^>]*>\s*<input type="hidden" name="reason" value="([^"]*)">',
+        block,
     )
     assert chip_forms[0] == "Not relevant"
     assert {"Skills Mismatch", "Other"} <= set(chip_forms)
     # No form that passes with no reason chosen.
-    assert len(re.findall(r'action="/jobs/fp/pass"', block)) == len(chip_forms)
+    assert len(re.findall(r'action="/jobs/fp/pass\?from=jobs"', block)) == len(chip_forms)
 
 
 def test_change_reason_marks_the_current_reason(client: TestClient, base: Path) -> None:
@@ -893,7 +894,7 @@ def test_change_reason_marks_the_current_reason(client: TestClient, base: Path) 
     assert "Change reason" in block
     on = re.findall(r'<button class="chip on"[^>]*>([^<]*)</button>', block)
     assert [t.strip() for t in on] == ["Skills Mismatch"]
-    assert 'action="/jobs/fp/pass-reason"' in block
+    assert 'action="/jobs/fp/pass-reason?from=jobs"' in block
 
 
 def test_change_reason_shows_a_renamed_label_in_its_new_words(client: TestClient, base: Path) -> None:
@@ -937,7 +938,7 @@ def test_redo_drafts_is_a_confirm_sheet(client: TestClient, base: Path) -> None:
     assert _form_button(sheet, "redo-drafts", "Redo my drafts")
     assert "Cancel" in sheet
     # The trigger posts nothing: the only form to the route is inside the sheet.
-    assert html.count('action="/jobs/fp/redo-drafts"') == 1
+    assert html.count('action="/jobs/fp/redo-drafts?from=jobs"') == 1
 
 
 def test_undo_pass_is_a_confirm_sheet(client: TestClient, base: Path) -> None:
@@ -948,7 +949,7 @@ def test_undo_pass_is_a_confirm_sheet(client: TestClient, base: Path) -> None:
     sheet = sheet[: sheet.index("</dialog>")]
     assert "findajob will forget why you passed. Undo?" in sheet
     assert _form_button(sheet, "undo-pass", "Undo pass") and "Cancel" in sheet
-    assert html.count('action="/jobs/fp/undo-pass"') == 1
+    assert html.count('action="/jobs/fp/undo-pass?from=jobs"') == 1
 
 
 def test_different_job_sheet_searches_into_the_form(client: TestClient, base: Path) -> None:
@@ -958,7 +959,7 @@ def test_different_job_sheet_searches_into_the_form(client: TestClient, base: Pa
     sheet = html[html.index('<dialog class="sheet" id="different-job"') :]
     sheet = sheet[: sheet.index("</dialog>")]
     form = sheet[sheet.index('<form method="post"') :]
-    assert 'action="/jobs/fp/different-job"' in form
+    assert 'action="/jobs/fp/different-job?from=jobs"' in form
     assert 'hx-get="/jobs/fp/other-jobs"' in form and 'name="q"' in form
     assert "Search your jobs" in form and "Move it" in form
     assert "hx-push-url" not in html
@@ -999,7 +1000,7 @@ def test_the_hide_sheet_offers_the_matched_words_and_the_advanced_pattern(client
     advanced = sheet[sheet.index("<details>") : sheet.index("</details>")]
     assert r"\boperations[\s/&,-]+coordinator\b" in advanced
     assert "regex" not in visible_text(sheet).lower()
-    assert 'action="/jobs/fp/hide-like-this"' in sheet
+    assert 'action="/jobs/fp/hide-like-this?from=jobs"' in sheet
     assert_plain(html)
 
 
@@ -1157,7 +1158,7 @@ def test_marked_as_applied_toast_with_undo_inside_the_window(client: TestClient,
     _applied_just_now(base)
     html = _page(client, "?done=applied")
     assert "Marked as applied" in html
-    assert 'hx-post="/jobs/fp/undo-applied"' in html
+    assert 'hx-post="/jobs/fp/undo-applied?from=jobs"' in html
     assert "hx-swap-oob" not in html
     assert_plain(html)
 
@@ -1188,7 +1189,7 @@ def test_an_outreach_job_gets_the_sent_toast(client: TestClient, base: Path) -> 
         conn.close()
     html = _page(client, "?done=applied")
     assert "Marked as sent." in html and "Marked as applied" not in html
-    assert 'hx-post="/jobs/fp/undo-applied"' in html
+    assert 'hx-post="/jobs/fp/undo-applied?from=jobs"' in html
 
 
 def test_the_page_script_strips_done_from_the_address_bar(client: TestClient) -> None:
@@ -1452,7 +1453,7 @@ def test_a_malformed_reasons_file_still_renders_the_page_and_logs_a_warning(
     # The built-in reasons keep Pass working: its chips are in the actions block.
     block = _actions_block(html_lib.unescape(r.text))
     assert "Not relevant" in block and "Pass ▾" in block
-    assert 'action="/jobs/fp/pass"' in block
+    assert 'action="/jobs/fp/pass?from=jobs"' in block
 
 
 # ── an outreach job through the routes ─────────────────────────────────────────

@@ -5,14 +5,16 @@
   hide_phrase is set; with it empty the sheet says it could not draft a rule).
   return_fields is a list of (name, value) pairs, each posted as a hidden input in both forms so
   the route can send the user back where they were; none adds nothing.
+  action_query is a query string ("?from=...", or "") appended to both form addresses: the job page
+  passes the origin of the list it was opened from (#1461); the deck passes nothing.
   Values are escaped like any other output.
 #}
 {% from "ui/_components.html" import sheet %}
-{% macro hide_sheet(fp, labels, hide_phrase, hide_pattern, return_fields=none) -%}
+{% macro hide_sheet(fp, labels, hide_phrase, hide_pattern, return_fields=none, action_query="") -%}
 {% set base = "/jobs/" ~ (fp | urlencode) %}
 {% call sheet("hide-like-this", labels.HIDE_LABEL) %}
 {% if hide_phrase %}
-<form method="post" action="{{ base }}/hide-like-this">
+<form method="post" action="{{ base }}/hide-like-this{{ action_query }}">
   {%- for name, value in (return_fields or []) %}
   <input type="hidden" name="{{ name }}" value="{{ value }}">
   {%- endfor %}
@@ -22,7 +24,7 @@
 {% else %}
 <p>findajob couldn't turn this title into a rule. Describe what to hide instead.</p>
 {% endif %}
-<form method="post" action="{{ base }}/hide-like-this">
+<form method="post" action="{{ base }}/hide-like-this{{ action_query }}">
   {%- for name, value in (return_fields or []) %}
   <input type="hidden" name="{{ name }}" value="{{ value }}">
   {%- endfor %}

@@ -59,7 +59,7 @@ from findajob.web import (
     update_check,
 )
 from findajob.web.folder_resolver import resolve_folder
-from findajob.web.return_to import DECIDE_PATH, job_page_url
+from findajob.web.return_to import DECIDE_PATH, NEXT_ORIGIN, job_page_url
 
 PER_KIND_MAX = 3
 NO_REPLY_MIN_DAYS = 14
@@ -408,7 +408,7 @@ def _line(job: _Job, rest: str = "") -> str:
 
 
 def _open_job(job: _Job, label: str = OPEN, kind: str = "primary") -> Action:
-    return Action(label, job_page_url(job.fingerprint), kind)
+    return Action(label, job_page_url(job.fingerprint) + NEXT_ORIGIN.query(), kind)
 
 
 IN_PLACE: tuple[tuple[str, str], ...] = (("next", "next"),)  # the hidden field of an in-place button
