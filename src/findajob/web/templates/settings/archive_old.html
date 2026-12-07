@@ -1,5 +1,5 @@
 {#
-  Archive old jobs (#1466). Plain forms, classic layout. Context: days (the number shown in the field),
+  Archive old jobs (#1466). Plain forms, classic layout. Context: days (the number shown in the field, and the days the counts are for),
   days_error (text or none), lists ({id, label, hint, count_text, checked}; empty on a bad days value),
   hidden_ticks (list ids kept as hidden fields on a bad days value so Count again keeps the ticks),
   nothing_old, notice ((tone, text) or none), swept_text and undo_action (a sweep that just ran).
@@ -42,11 +42,12 @@
     <form method="post" action="/settings/archive-old/" class="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
       <p class="text-sm text-slate-800">
         Archive waiting jobs found
-        <input type="number" name="days" value="{{ days }}" min="1" max="3650" aria-label="Number of days"
+        <input type="number" name="days" value="{{ days }}" min="1" max="3650" step="1" required aria-label="Number of days"
                class="w-20 border rounded p-1 text-sm">
         or more days ago
         <button type="submit" formmethod="get" class="ml-2 border border-slate-300 bg-white text-slate-800 px-3 py-1 rounded text-sm hover:bg-slate-50">Count again</button>
       </p>
+      {% if lists %}<input type="hidden" name="counted_days" value="{{ days }}">{% endif %}
       {% for name in hidden_ticks %}<input type="hidden" name="list" value="{{ name }}">{% endfor %}
 
       {% if lists %}

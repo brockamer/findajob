@@ -2,8 +2,9 @@
 
 A classic Settings page of plain forms (``PLAIN_FORM_ROUTES``). ``GET`` shows how many jobs each list
 would give up and writes nothing. ``POST /`` runs :func:`findajob.actions.request_archive_sweep`; the
-form carries only ``days`` and the ticked ``list`` names, never job ids, so the gate selects the jobs
-again under the write lock. ``POST /undo/{batch}`` runs
+form carries only ``days``, the ``counted_days`` the preview was counted for and the ticked ``list``
+names, never job ids, so the gate selects the jobs again under the write lock. A ``counted_days`` that is
+missing, malformed or not ``days`` answers 303 to a fresh preview and sweeps nothing. ``POST /undo/{batch}`` runs
 :func:`findajob.actions.request_undo_archive_sweep`. Every POST answers 303 to this page with a
 ``done`` code from :data:`NOTICES`; the page echoes no request value except the re-parsed ``days``,
 and shows a sweep's result only for a ``batch`` that is a sweep id with jobs still archived.
@@ -25,7 +26,7 @@ from findajob.web.routes.materials import get_db
 
 router = APIRouter(prefix="/settings/archive-old", tags=["settings"])
 
-_DAYS_RE = re.compile(r"^\d{1,4}$")
+_DAYS_RE = re.compile(r"^[0-9]{1,4}\Z")
 
 # The plain words each list shows: (label, hint). Same keys as ``SWEEP_LISTS``.
 LIST_WORDS: dict[str, tuple[str, str]] = {
@@ -73,7 +74,8 @@ def archive_old(request: Request, db: sqlite3.Connection = Depends(get_db)) -> R
     days = _parse_days(query.get("days")) if has_days else SWEEP_DEFAULT_DAYS
     carried = {v for v in query.getlist("list") if v in SWEEP_LISTS}
     # A page with no ``days`` is a first visit: the defaults are ticked. With ``days`` (Count again, or a
-    # redirect from a post) exactly the carried lists are ticked. A bad ``days`` keeps what was carried.
+    # redirect from a post) exactly the carried lists are ticked. A bad ``days`` shows no counts, and the defaults
+    # are kept as hidden fields when nothing was carried.
     ticked = set(SWEEP_DEFAULT_LISTS) if not has_days else carried
 
     notice: tuple[str, str] | None = None
@@ -136,6 +138,11 @@ async def archive_old_confirm(request: Request, db: sqlite3.Connection = Depends
     lists = [v for v in form.getlist("list") if isinstance(v, str) and v in SWEEP_LISTS]
     lists = [name for name in SWEEP_LISTS if name in lists]
     carried: list[tuple[str, str | int]] = [("days", days), *[("list", name) for name in lists]]
+    raw_counted = form.get("counted_days")
+    counted = _parse_days(raw_counted if isinstance(raw_counted, str) else None)
+    if counted != days:
+        # These days were never counted for the user: show a fresh count and sweep nothing.
+        return RedirectResponse(f"/settings/archive-old/?{urlencode(carried)}", status_code=303)
     if not lists:
         return RedirectResponse(f"/settings/archive-old/?{urlencode([*carried, ('done', 'none_ticked')])}", 303)
     result = await run_in_threadpool(actions.request_archive_sweep, db, days, lists)

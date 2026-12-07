@@ -159,7 +159,7 @@ def test_days_and_list_in_the_query_change_the_counts_and_the_ticks(client: Test
     assert _checked(_parse(html)) == {"waiting": False, "ready": True, "later": False}
 
 
-@pytest.mark.parametrize("raw", ["0", "abc", "99999", "-3", "3651", ""])
+@pytest.mark.parametrize("raw", ["0", "abc", "99999", "-3", "3651", "", "30%0A", "%EF%BC%93%EF%BC%90"])
 def test_bad_days_shows_the_error_and_no_confirm_button(client: TestClient, base: Path, raw: str) -> None:
     _seed_default(base)
     html = _get(client, PAGE + f"?days={raw}")
@@ -179,7 +179,7 @@ def test_nothing_old_shows_the_empty_line_and_no_confirm_button(client: TestClie
 
 def test_post_archives_the_defaults_and_the_result_offers_undo(client: TestClient, base: Path) -> None:
     _seed_default(base)
-    r = client.post(PAGE, data={"days": "30", "list": ["waiting", "ready"]})
+    r = client.post(PAGE, data={"days": "30", "counted_days": "30", "list": ["waiting", "ready"]})
     assert r.status_code == 303
     location = r.headers["location"]
     assert location.startswith(PAGE + "?done=swept&batch=sweep-")
@@ -195,23 +195,23 @@ def test_post_archives_the_defaults_and_the_result_offers_undo(client: TestClien
 
 def test_a_single_job_result_reads_in_the_singular(client: TestClient, base: Path) -> None:
     seed_job(base, fingerprint="w", stage="scored", created_at=_ago(40))
-    r = client.post(PAGE, data={"days": "30", "list": ["waiting"]})
+    r = client.post(PAGE, data={"days": "30", "counted_days": "30", "list": ["waiting"]})
     text = _text(_get(client, r.headers["location"]))
     assert "Archived 1 job. It's in the Archived list on All jobs." in text
 
 
 def test_later_is_swept_only_when_ticked(client: TestClient, base: Path) -> None:
     _seed_default(base)
-    client.post(PAGE, data={"days": "30", "list": ["waiting", "ready"]})
+    client.post(PAGE, data={"days": "30", "counted_days": "30", "list": ["waiting", "ready"]})
     assert "l" not in _archived(base)
-    r = client.post(PAGE, data={"days": "30", "list": ["later"]})
+    r = client.post(PAGE, data={"days": "30", "counted_days": "30", "list": ["later"]})
     assert r.status_code == 303 and "done=swept" in r.headers["location"]
     assert "l" in _archived(base)
 
 
 def test_post_with_no_list_writes_nothing(client: TestClient, base: Path) -> None:
     _seed_default(base)
-    r = client.post(PAGE, data={"days": "30"})
+    r = client.post(PAGE, data={"days": "30", "counted_days": "30"})
     assert r.status_code == 303
     assert "done=none_ticked" in r.headers["location"]
     assert _archived(base) == set()
@@ -220,22 +220,60 @@ def test_post_with_no_list_writes_nothing(client: TestClient, base: Path) -> Non
 
 def test_post_with_nothing_old_says_so(client: TestClient, base: Path) -> None:
     seed_job(base, fingerprint="new", stage="scored", created_at=_ago(3))
-    r = client.post(PAGE, data={"days": "30", "list": ["waiting"]})
+    r = client.post(PAGE, data={"days": "30", "counted_days": "30", "list": ["waiting"]})
     assert r.status_code == 303 and "done=nothing" in r.headers["location"]
     text = _text(_get(client, r.headers["location"]))
     assert "Nothing was archived. No jobs in the ticked lists were found that long ago." in text
 
 
-@pytest.mark.parametrize("raw", ["", "0", "abc", "99999", "-1"])
+@pytest.mark.parametrize("raw", ["", "0", "abc", "99999", "-1", "30\n", "\uff13\uff10"])
 def test_post_with_bad_days_is_400(client: TestClient, base: Path, raw: str) -> None:
     _seed_default(base)
-    assert client.post(PAGE, data={"days": raw, "list": ["waiting"]}).status_code == 400
+    assert client.post(PAGE, data={"days": raw, "counted_days": "30", "list": ["waiting"]}).status_code == 400
     assert _archived(base) == set()
+
+
+@pytest.mark.parametrize("counted", [None, "", "abc", "7", "030x", "\uff13\uff10"])
+def test_post_for_days_nobody_previewed_goes_back_to_the_preview_and_archives_nothing(
+    client: TestClient, base: Path, counted: str | None
+) -> None:
+    _seed_default(base)
+    data: dict[str, str | list[str]] = {"days": "30", "list": ["waiting", "ready"]}
+    if counted is not None:
+        data["counted_days"] = counted
+    r = client.post(PAGE, data=data)
+    assert r.status_code == 303
+    assert r.headers["location"] == PAGE + "?days=30&list=waiting&list=ready"
+    assert _archived(base) == set()
+
+
+def test_post_with_a_changed_days_field_previews_the_new_days_first(client: TestClient, base: Path) -> None:
+    _seed_default(base)
+    r = client.post(PAGE, data={"days": "5", "counted_days": "30", "list": ["later"]})
+    assert r.status_code == 303 and r.headers["location"] == PAGE + "?days=5&list=later"
+    assert _archived(base) == set()
+    preview = _parse(_get(client, r.headers["location"]))
+    assert _checked(preview) == {"waiting": False, "ready": False, "later": True}
+    counted = [i for i in preview.inputs if i.get("name") == "counted_days"]
+    assert [i["value"] for i in counted] == ["5"]
+
+
+def test_the_form_carries_the_counted_days_and_the_days_input_is_required_whole_number(
+    client: TestClient, base: Path
+) -> None:
+    _seed_default(base)
+    page = _parse(_get(client, PAGE + "?days=45"))
+    counted = [i for i in page.inputs if i.get("name") == "counted_days"]
+    assert [i["type"] for i in counted] == ["hidden"] and counted[0]["value"] == "45"
+    days = next(i for i in page.inputs if i.get("name") == "days")
+    assert "required" in days and days["step"] == "1"
 
 
 def test_undo_brings_the_jobs_back_and_a_reload_shows_no_notice(client: TestClient, base: Path) -> None:
     _seed_default(base)
-    done = client.post(PAGE, data={"days": "30", "list": ["waiting", "ready"]}).headers["location"]
+    done = client.post(PAGE, data={"days": "30", "counted_days": "30", "list": ["waiting", "ready"]}).headers[
+        "location"
+    ]
     batch = BATCH_RE.search(done).group(0)  # type: ignore[union-attr]
     r = client.post(f"{PAGE}undo/{batch}")
     assert r.status_code == 303 and r.headers["location"] == PAGE + "?done=undone"
@@ -267,7 +305,9 @@ def test_crafted_done_and_batch_show_nothing_and_are_not_echoed(client: TestClie
 def test_the_section_is_plain_language(client: TestClient, base: Path) -> None:
     _seed_default(base)
     assert_plain(_section(_get(client, PAGE)))
-    done = client.post(PAGE, data={"days": "30", "list": ["waiting", "ready"]}).headers["location"]
+    done = client.post(PAGE, data={"days": "30", "counted_days": "30", "list": ["waiting", "ready"]}).headers[
+        "location"
+    ]
     assert_plain(_section(_get(client, done)))
     for done_code in ("undone", "nothing_to_undo", "none_ticked", "nothing", "busy"):
         assert_plain(_section(_get(client, PAGE + f"?days=30&done={done_code}")))
