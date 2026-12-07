@@ -295,3 +295,50 @@ def test_a_job_that_is_not_archived_keeps_its_own_panel(base: Path, client: Test
     html = _get(client, "/jobs/live/")
     assert job_actions.ARCHIVED_LINE not in visible_text(html)
     assert not _unarchive_forms(html)
+
+
+def test_an_archived_interview_job_offers_no_spend_control(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Study guide, flashcards, redo and podcast episodes spend money: none shows while archived (#1465)."""
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    folder = make_folder(
+        base,
+        "lakeside",
+        {
+            "JD - Lakeside Supply - Operations Coordinator.md": "posting",
+            "Pat Doe Briefing - Lakeside Supply - Operations Coordinator - 20260312.md": "# Briefing\nText",
+            "Pat Doe Interview Prep - Lakeside Supply - Operations Coordinator - 20260312.md": "# Notes\nAsk.",
+            "Pat Doe Study Guide - Lakeside Supply - Operations Coordinator - 20260312.md": "# Guide\nThemes.",
+        },
+    )
+    seed_job(
+        base, fingerprint="pk", stage="interview", prep_folder_path=str(folder), stage_updated="2026-03-15 15:00:00"
+    )
+
+    live = _get(client, "/jobs/pk/")
+    live_forms = {a.split("?")[0] for a, _ in _forms(live)}
+    for spend in (
+        "/materials/pk/study-guide",
+        "/materials/pk/flashcards",
+        "/jobs/pk/interview",
+        "/materials/pk/podcast/brief",
+    ):
+        assert spend in live_forms, spend  # the control test: the same job unarchived does show them
+    assert "Redo the prep pack" in visible_text(live)
+
+    conn = _db(base)
+    try:
+        conn.execute("UPDATE jobs SET archived_at = ? WHERE fingerprint = 'pk'", (AT,))
+        conn.commit()
+    finally:
+        conn.close()
+    html = _get(client, "/jobs/pk/")
+    text = visible_text(html)
+    assert job_actions.ARCHIVED_LINE in text
+    assert not any("/materials/" in a or a.split("?")[0].endswith("/interview") for a, _ in _forms(html)), _forms(html)
+    for word in ("Redo the prep pack", "Write it again", "Make flashcards", "Make this episode", "Make it again"):
+        assert word not in text, word
+    assert "/podcast/" not in html
+    # Reading what exists stays: the interview notes and the study guide.
+    assert "Interview notes" in text and "Study guide" in text

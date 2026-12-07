@@ -381,6 +381,23 @@ def test_an_archived_match_says_it_was_brought_back(client: TestClient, stage: s
     assert f'data-outcome="{outcome}"' in resp.text
     assert resp.text.count(_UNARCHIVED_SENTENCE) == 1
     assert _fetch_one(client)["archived_at"] is None
+    # The sentence follows the link paragraph, so "...Here's where you left it:" is followed by the link.
+    assert resp.text.index("Open the job") < resp.text.index(_UNARCHIVED_SENTENCE)
+
+
+def test_an_archived_match_that_ends_as_a_duplicate_still_says_so(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_existing_job(client._db_path, stage="applied")  # type: ignore[attr-defined]
+    conn = sqlite3.connect(client._db_path)  # type: ignore[attr-defined]
+    conn.execute("UPDATE jobs SET archived_at='2026-03-11T10:00:00+00:00'")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr("findajob.ingest._route_duplicate", lambda *a, **k: None)
+    resp = client.post("/ingest/manual", data={**_VALID_FORM, "location": "San Francisco, CA"})
+    assert 'data-outcome="duplicate"' in resp.text
+    assert resp.text.count(_UNARCHIVED_SENTENCE) == 1
+    assert resp.text.index("Nothing new was added.") < resp.text.index(_UNARCHIVED_SENTENCE)
 
 
 def test_a_match_that_was_not_archived_does_not_say_so(client: TestClient) -> None:

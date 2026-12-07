@@ -173,8 +173,9 @@ def list_result(
 
     ``done`` must be one of the list codes and ``raw_job`` a well-formed fingerprint of a job whose
     stage is the one that code leaves it in now, so a reload after Undo, a stale link and a crafted value
-    show nothing. Bring back has no stage: its line is true while the job is not archived, and it has no
-    Undo (#1465). No request value is echoed: the text is fixed words and the job's own title.
+    show nothing. Bring back has no stage: its check is only that the job is not archived, so its line
+    shows for any job that is not archived, and it has no Undo (#1465). No request value is echoed: the
+    text is fixed words and the job's own title.
     """
     fingerprint = return_to.parse_fingerprint(raw_job)
     spec = _LIST_DONE.get(done or "")
