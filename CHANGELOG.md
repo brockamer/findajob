@@ -21,7 +21,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
-- Passing on a job returns you to the list or the new-matches deck you came from, also after a second click. (#1461 follow-up)
+- Passing on a job returns you to the list or the new-matches deck you came from, also after a second click. The Pass reasons can't be clicked twice. (#1461 follow-up)
 
 ## [0.44.3] — 2026-12-07
 
