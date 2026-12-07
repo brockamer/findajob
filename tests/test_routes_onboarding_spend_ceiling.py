@@ -189,3 +189,17 @@ def test_voice_redact_failed_propagates_through_finish(client: TestClient, base_
     assert resp.status_code == 303
     location = resp.headers["location"]
     assert "voice_redact_failed=1" in location
+
+
+def test_get_says_every_ai_call_stops_at_the_ceiling(client: TestClient) -> None:
+    """#1487: the onboarding page names scoring as stopped, not only prep."""
+    text = " ".join(client.get(f"/onboarding/spend-ceiling/{SID}/").text.split())
+    assert "all AI work stops, scoring included" in text
+    assert "new jobs still come in and wait" in text
+    assert "next month in your time zone, or when you raise the cap" in text
+    assert "new prep runs are blocked" not in text
+    assert "UTC" not in text
+    assert "Set a monthly AI spending cap</h1>" in text
+    assert "LLM spend ceiling" not in text
+    assert "You can change it later in Settings." in text
+    assert "You can change the cap later at" not in text

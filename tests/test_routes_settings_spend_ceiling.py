@@ -219,3 +219,15 @@ def test_post_uses_atomic_write(client: TestClient, tmp_path: Path, monkeypatch:
     assert rename_calls, "atomic write must use os.replace"
     _, dst = rename_calls[0]
     assert dst == str(_ceiling_file(tmp_path))
+
+
+def test_get_says_every_ai_call_stops_at_the_ceiling(client: TestClient) -> None:
+    """#1487: the ceiling stops scoring too, and the month follows the stack's time zone."""
+    text = " ".join(client.get("/settings/spend-ceiling/").text.split())
+    assert "findajob stops all AI work, including scoring new jobs" in text
+    assert "New jobs still come in and wait to be scored." in text
+    assert "at the start of next month in your time zone, or as soon as you raise the cap" in text
+    assert "Scoring and triage are unaffected" not in text
+    assert "UTC" not in text
+    assert '<h1 class="text-2xl font-semibold mb-1">Monthly AI spending cap</h1>' in text
+    assert "LLM spend ceiling" not in text

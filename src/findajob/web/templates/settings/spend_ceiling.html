@@ -3,11 +3,12 @@
 {% block content %}
 <div class="max-w-2xl">
   {% include "settings/_settings_nav.html" %}
-  <h1 class="text-2xl font-semibold mb-1">Monthly LLM spend ceiling</h1>
+  <h1 class="text-2xl font-semibold mb-1">Monthly AI spending cap</h1>
   <p class="text-sm text-slate-600 mb-2">
-    Set a monthly cap on LLM spending. Once the ceiling is reached, new prep
-    runs, interview prep, and speculative ingest are blocked until the next
-    calendar month (UTC). Scoring and triage are unaffected.
+    Set a monthly cap on AI spending. When you reach it, findajob stops all
+    AI work, including scoring new jobs and preparing applications. New jobs
+    still come in and wait to be scored. Everything starts again at the start
+    of next month in your time zone, or as soon as you raise the cap.
   </p>
   <p class="text-sm text-slate-600 mb-6">
     {% if current_ceiling is not none %}
