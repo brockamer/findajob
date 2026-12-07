@@ -16,6 +16,7 @@ Nothing here reads a database, calls a model or produces user-facing text.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import html
 import re
 import unicodedata
@@ -25,6 +26,22 @@ from dataclasses import dataclass
 import nh3
 
 from findajob.classification import MIN_USABLE_JD_CHARS
+
+# Bump when the role prompt or the guard changes, in a release: every posting then misses its cache
+# and may be tidied once more. The role file is deliberately not hashed. It is editable, and a
+# hash of it would quietly re-bill every posting after an edit.
+FORMAT_VERSION = 1
+
+
+def cache_key(raw: str | None) -> str:
+    """The key a tidied copy is stored under: the format version and a hash of the stored text.
+
+    It is checked when the copy is read, so no writer of ``jobs.raw_jd_text`` has to know about the
+    cache: a posting whose text changed misses by itself.
+    """
+    digest = hashlib.sha256((raw or "").strip().encode("utf-8")).hexdigest()[:32]
+    return f"{FORMAT_VERSION}:{digest}"
+
 
 # --------------------------------------------------------------------------- tokens
 
