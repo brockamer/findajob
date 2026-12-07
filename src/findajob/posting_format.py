@@ -15,12 +15,11 @@ Nothing here reads a database, calls a model or produces user-facing text.
 
 from __future__ import annotations
 
-import difflib
+import bisect
 import hashlib
 import html
 import re
 import unicodedata
-from collections import Counter
 from dataclasses import dataclass
 
 import nh3
@@ -333,9 +332,12 @@ MIN_KEPT_SHARE = 0.6
 # A line the model dropped from between the first and last line it kept may have at most this many
 # words ("Apply now", "Share this job"). A longer one is a sentence of the posting.
 MAX_MIDDLE_DROP_TOKENS = 6
-# Cost cap for the alignment: the sum over words of (count in source) x (count in output). Real
-# postings are well under 200,000; a text made of a few repeated words is not worth aligning.
-_MAX_ALIGN_WORK = 4_000_000
+# Cost caps for the line walk. ``_MAX_LINES`` bounds the lines of either side; ``_MAX_WALK_STEPS`` bounds
+# the source lines the walk looks at in all. A real posting uses a few hundred steps.
+_MAX_LINES = 5000
+_MAX_WALK_STEPS = 300_000
+# Candidates checked for the "this line is a cut-short copy of a source line" reason, per output line.
+_PARTIAL_PROBES = 50
 
 _MARKUP_RES = (
     re.compile(r"<[A-Za-z/!]"),
@@ -360,26 +362,61 @@ def _reject(reason: str, kept_share: float = 0.0) -> TidyCheck:
     return TidyCheck(False, reason, kept_share)
 
 
+_BULLET_RE = re.compile(r"^\s*[-*+•·▪◦●‣–—]\s+")
+_NUMBER_RE = re.compile(r"^\s*\(?\d{1,3}[.)]\s+")
+# A bare dash or bullet sign between words is a list marker a flattened page left inline
+# ("What you will do - Answer ..."). It is not a word on either side of the comparison.
+_BARE_MARKS = frozenset("-•·▪◦●‣–—")
+
+
+@dataclass(frozen=True)
+class _Line:
+    """One line, normalised: NFKC, its leading list marker and bare dashes removed, split on whitespace."""
+
+    words: tuple[str, ...]
+    marked: bool  # it began with a list marker
+    numbered: bool  # ... a number marker
+    alnum: int  # the words that count for the kept share
+
+
+def _norm_line(line: str, *, output: bool) -> _Line:
+    line = unicodedata.normalize("NFKC", line)
+    if output:
+        line = _HEADING_MARK_RE.sub("", line, count=1)
+    numbered = _NUMBER_RE.match(line) is not None
+    marked = numbered or _BULLET_RE.match(line) is not None
+    if marked:
+        line = (_NUMBER_RE if numbered else _BULLET_RE).sub("", line, count=1)
+    words = tuple(w for w in line.split() if w not in _BARE_MARKS)
+    return _Line(words, marked, numbered, len(_WORD_RE.findall(" ".join(words).casefold())))
+
+
 def check_tidy(source: str, md: str) -> TidyCheck:
     """Decide whether ``md`` is ``source`` with its layout changed and nothing else.
 
-    ``source`` is :func:`source_text` of the stored posting; ``md`` is a model's output. Every check
-    is deterministic. The output passes only if it is the source with some whole lines dropped, in
-    order, plus layout: no word added, changed, moved or half deleted, and no markup beyond headings,
-    lists and plain text. A rejection reason is one of ``empty_source``, ``empty``, ``too_short``,
-    ``markup``, ``too_complex``, ``added_or_moved``, ``partial_line``, ``long_middle_deletion`` and
-    ``too_much_removed``.
+    ``source`` is :func:`source_text` of the stored posting; ``md`` is a model's output. Both are cut
+    into lines and normalised: NFKC, the leading list marker removed (on the output a heading ``#``
+    run too), bare dashes and bullet signs removed, whitespace split. The output's words must then
+    be the words of some of the source's lines, whole, in order, character for character and case
+    included. Where the output breaks its lines is layout and is free: a line may be joined to the
+    next or cut at a word. Source lines left out before the first kept line and after the last are
+    page chrome. A line left out between kept lines must be short and stand alone in the source (a
+    button, not the tail of a wrapped paragraph). A number marker the output puts on text that did
+    not start a numbered source line is a changed word. The walk looks at each source line a bounded
+    number of times, so the time does not depend on the text. A rejection reason is one of
+    ``empty_source``, ``empty``, ``too_short``, ``markup``, ``too_complex``, ``added_or_moved``,
+    ``partial_line``, ``long_middle_deletion`` and ``too_much_removed``.
     """
-    src_words: list[str] = []
-    src_line: list[int] = []
-    line_total: dict[int, int] = {}
-    for n, line in enumerate(_lines(source)):
-        words = line_tokens(line)
-        if words:
-            line_total[n] = len(words)
-            src_words.extend(words)
-            src_line.extend([n] * len(words))
-    if not src_words:
+    raw_lines = _lines(source)
+    src: list[_Line] = []
+    src_raw: list[int] = []
+    for n, raw in enumerate(raw_lines):
+        line = _norm_line(raw, output=False)
+        if line.words:
+            src.append(line)
+            src_raw.append(n)
+    total_words = sum(line.alnum for line in src)
+    if not total_words:
         return _reject("empty_source")
     out_words = tokens(md, strip_headings=True)
     if not out_words:
@@ -388,38 +425,75 @@ def check_tidy(source: str, md: str) -> TidyCheck:
         return _reject("too_short")
     if any(rx.search(md) for rx in _MARKUP_RES):
         return _reject("markup")
-
-    src_counts = Counter(src_words)
-    work = sum(count * src_counts[word] for word, count in Counter(out_words).items())
-    if work > _MAX_ALIGN_WORK:
+    out_lines = _lines(md)
+    if len(src) > _MAX_LINES or len(out_lines) > _MAX_LINES:
         return _reject("too_complex")
+    flat: list[str] = []
+    number_marks: list[int] = []  # where in ``flat`` an output line began with a number marker
+    for raw in out_lines:
+        line = _norm_line(raw, output=True)
+        if line.numbered and line.words:
+            number_marks.append(len(flat))
+        flat.extend(line.words)
+    if not flat:
+        return _reject("empty")
 
-    # autojunk=False: past 200 words the default treats common words ("the", "and") as junk,
-    # and the alignment breaks.
-    matcher = difflib.SequenceMatcher(None, src_words, out_words, autojunk=False)
-    kept = [False] * len(src_words)
-    matched = 0
-    for i, _j, size in matcher.get_matching_blocks():
-        for k in range(i, i + size):
-            kept[k] = True
-        matched += size
-    kept_share = matched / len(src_words)
-    if matched != len(out_words):
+    by_first: dict[str, list[int]] = {}
+    for i, line in enumerate(src):
+        by_first.setdefault(line.words[0], []).append(i)
+
+    steps = 0
+    kept = [False] * len(src)
+    starts: dict[int, bool] = {}  # output word index where a source line starts -> that line had a marker
+    pointer = 0
+    q = 0
+    while q < len(flat):
+        candidates = by_first.get(flat[q], [])
+        found = -1
+        for c in range(bisect.bisect_left(candidates, pointer), len(candidates)):
+            line = src[candidates[c]]
+            steps += len(line.words)
+            if steps > _MAX_WALK_STEPS:
+                return _reject("too_complex")
+            if tuple(flat[q : q + len(line.words)]) == line.words:
+                found = candidates[c]
+                break
+        if found < 0:
+            reason = _why_unmatched(src, candidates, pointer, flat[q:])
+            return _reject(reason, _kept_share(src, kept, total_words))
+        kept[found] = True
+        starts[q] = src[found].marked
+        pointer = found + 1
+        q += len(src[found].words)
+
+    kept_share = _kept_share(src, kept, total_words)
+    if any(not starts.get(at, False) for at in number_marks):
         return _reject("added_or_moved", kept_share)
-
-    kept_per_line: dict[int, int] = {}
-    for k, flag in enumerate(kept):
-        if flag:
-            kept_per_line[src_line[k]] = kept_per_line.get(src_line[k], 0) + 1
-    if any(count != line_total[n] for n, count in kept_per_line.items()):
-        return _reject("partial_line", kept_share)
-
-    if kept_per_line:
-        first, last = min(kept_per_line), max(kept_per_line)
-        for n, total in line_total.items():
-            if first < n < last and n not in kept_per_line and total > MAX_MIDDLE_DROP_TOKENS:
-                return _reject("long_middle_deletion", kept_share)
-
+    kept_at = [k for k, flag in enumerate(kept) if flag]
+    for k in range(kept_at[0] + 1, kept_at[-1]):
+        if not kept[k] and (src[k].alnum > MAX_MIDDLE_DROP_TOKENS or not _stands_alone(raw_lines, src_raw[k])):
+            return _reject("long_middle_deletion", kept_share)
     if kept_share < MIN_KEPT_SHARE:
         return _reject("too_much_removed", kept_share)
     return TidyCheck(True, "", kept_share)
+
+
+def _kept_share(src: list[_Line], kept: list[bool], total_words: int) -> float:
+    return sum(line.alnum for line, flag in zip(src, kept, strict=True) if flag) / total_words
+
+
+def _stands_alone(raw_lines: list[str], n: int) -> bool:
+    """Whether source line ``n`` is a block of one line: blank (or no) lines on both sides."""
+    before = n == 0 or not raw_lines[n - 1].strip()
+    after = n + 1 >= len(raw_lines) or not raw_lines[n + 1].strip()
+    return before and after
+
+
+def _why_unmatched(src: list[_Line], candidates: list[int], pointer: int, rest: list[str]) -> str:
+    """``partial_line`` when the output ends part way through a source line, otherwise ``added_or_moved``."""
+    start = bisect.bisect_left(candidates, pointer)
+    for i in candidates[start : start + _PARTIAL_PROBES]:
+        words = src[i].words
+        if len(words) > len(rest) and words[: len(rest)] == tuple(rest):
+            return "partial_line"
+    return "added_or_moved"

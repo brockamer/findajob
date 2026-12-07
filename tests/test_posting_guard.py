@@ -7,7 +7,6 @@ reorders or partly deletes a word.
 
 from __future__ import annotations
 
-import difflib
 import time
 
 import pytest
@@ -89,10 +88,63 @@ def test_joining_wrapped_lines_is_accepted() -> None:
     assert check_tidy(source, md).ok
 
 
-def test_a_heading_mark_and_a_case_change_are_accepted() -> None:
+def test_a_heading_mark_is_accepted_and_a_case_change_is_not() -> None:
     source = "RESPONSIBILITIES\n- Build the weekly plan for each warehouse and publish it.\n"
-    md = "## Responsibilities\n\n- Build the weekly plan for each warehouse and publish it.\n"
+    md = "## RESPONSIBILITIES\n\n- Build the weekly plan for each warehouse and publish it.\n"
     assert check_tidy(source, md).ok
+    assert reason_of(source, md.replace("## RESPONSIBILITIES", "## Responsibilities")) == "added_or_moved"
+
+
+def test_a_line_may_be_cut_at_a_word_and_inline_dashes_are_layout() -> None:
+    source = "What you will do - Answer the questions by email and chat - Find the cause of it\n"
+    md = "## What you will do\n\n- Answer the questions by email and chat\n- Find the cause of it\n"
+    assert check_tidy(source, md).ok
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("<5 years", ">5 years"),
+        ("$68,000", "\u20ac68,000"),
+        ("C++", "C#"),
+        ("1.5", "1-5"),
+        ("Monday", "monday"),
+    ],
+)
+def test_a_changed_character_is_rejected(old: str, new: str) -> None:
+    source = (
+        "You need <5 years of work with C++ on a 1.5 year plan.\n"
+        "Pay is $68,000 and the plan is published every Monday morning.\n"
+    )
+    assert old in source
+    assert reason_of(source, source.replace(old, new)) == "added_or_moved"
+
+
+def test_an_added_number_prefix_is_rejected_and_a_renumbered_one_is_accepted() -> None:
+    source = "Steps\n1. Open the door for the driver\n2. Check the load against the sheet\n"
+    assert check_tidy(source, "Steps\n\n7. Open the door for the driver\n8. Check the load against the sheet\n").ok
+    plain = "Open the door for the driver\nCheck the load against the sheet\n"
+    assert reason_of(plain, "99. Open the door for the driver\nCheck the load against the sheet\n") == "added_or_moved"
+
+
+@pytest.mark.parametrize("wrap", ["~~{}~~", "**{}**"])
+def test_a_wrapper_around_a_word_is_rejected(wrap: str) -> None:
+    md = BODY.replace("calm voice", wrap.format("calm voice"))
+    assert reason_of(BODY, md) == "added_or_moved"
+
+
+def test_the_tail_of_a_wrapped_paragraph_dropped_mid_text_is_rejected() -> None:
+    source = (
+        "Intro line that stays in the text of this posting for the reader.\n\n"
+        "We need a planner who has worked with suppliers and a degree is\nnot required.\n\n"
+        "Closing line that stays in the text of this posting for the reader.\n"
+    )
+    md = source.replace("\nnot required.", "")
+    assert reason_of(source, md) == "long_middle_deletion"
+
+
+def test_an_output_cut_short_in_a_line_is_a_partial_line() -> None:
+    assert reason_of(BODY, BODY.rsplit(" and", 1)[0] + "\n") == "partial_line"
 
 
 def test_the_plain_body_with_a_button_dropped_mid_text_is_accepted() -> None:
@@ -145,7 +197,7 @@ def test_a_whole_paragraph_repeated_is_rejected() -> None:
 
 def test_deleting_one_word_from_a_line_is_rejected() -> None:
     md = BODY.replace("This role does not sponsor visas", "This role does sponsor visas")
-    assert reason_of(BODY, md) == "partial_line"
+    assert reason_of(BODY, md) == "added_or_moved"
 
 
 def test_a_long_line_deleted_mid_text_is_rejected() -> None:
@@ -226,27 +278,32 @@ def test_a_sixteen_thousand_character_posting_is_checked_quickly() -> None:
     source = source[:16000]
     started = time.perf_counter()
     result = check_tidy(source, source)
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 0.5
     assert result.ok
 
 
-def test_alignment_does_not_treat_common_words_as_junk() -> None:
-    # Past 200 words SequenceMatcher's default autojunk calls a popular word junk and finds no match
-    # for a run made of it. The guard turns autojunk off, so this layout change is still recognised.
+def test_common_words_are_not_treated_as_junk() -> None:
     packed = "the " * 250
     source = "Menu items here now\n" + packed.strip() + "\nFooter notes here now\n"
-    md = packed.strip() + "\n"
-    default = difflib.SequenceMatcher(None, tokens(source), tokens(md))
-    assert sum(size for _i, _j, size in default.get_matching_blocks()) == 0  # the instrument, on a known case
-    result = check_tidy(source, md)
+    result = check_tidy(source, packed.strip() + "\n")
     assert result.ok, result
     assert result.kept_share > 0.9
 
 
-def test_a_pathological_posting_is_rejected_instead_of_hanging() -> None:
-    source = ("a " * 7900).strip() + "\n"
+def test_the_adversarial_repeated_word_case_returns_fast() -> None:
+    source = "\n".join(" ".join(["a"] * 10) for _ in range(60)) + "\n"
+    md = "\n".join(["a b"] * 300) + "\n"
     started = time.perf_counter()
-    result = check_tidy(source, source[:-3] + "\n")
-    assert time.perf_counter() - started < 2.0
+    result = check_tidy(source, md)
+    assert time.perf_counter() - started < 0.5
     assert not result.ok
+
+
+def test_a_walk_that_costs_too_much_is_too_complex() -> None:
+    # 400 long lines that each start like the output line but end differently: every one is tried and fails.
+    source = "\n".join(" ".join(["x"] * 999 + ["y"]) for _ in range(400)) + "\n"
+    md = " ".join(["x"] * 1000) + "\n"
+    started = time.perf_counter()
+    result = check_tidy(source, md)
+    assert time.perf_counter() - started < 0.5
     assert result.reason == "too_complex"
