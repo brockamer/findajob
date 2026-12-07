@@ -1,6 +1,6 @@
 """A job opened from the decide deck returns to the deck (#1461 follow-up).
 
-The deck's "Read the posting" link carries ``from=decide`` with the deck's own ``n`` and ``skip``. The job
+The deck's "Open the job page" link carries ``from=decide`` with the deck's own ``n`` and ``skip``. The job
 page links back to the deck at the same place ("Back to new matches"), and Pass and Later from that page
 answer 303 to the deck one card further on, as they do from the card itself. ``from`` is a name, ``n`` and
 ``skip`` are checked by ``return_to.parse_n`` and ``parse_skips``, and nothing else a request sends is echoed.
