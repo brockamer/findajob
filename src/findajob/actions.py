@@ -458,7 +458,9 @@ def change_reject_reason(conn: sqlite3.Connection, job: Any, new_reason: str, *,
 
 def notify_waitlist_resurface(conn: sqlite3.Connection, company: str) -> None:
     """If there are waitlisted jobs at this company, send a notification."""
-    rows = conn.execute("SELECT title FROM jobs WHERE company = ? AND stage = 'waitlisted'", (company,)).fetchall()
+    rows = conn.execute(
+        "SELECT title FROM jobs WHERE company = ? AND stage = 'waitlisted' AND archived_at IS NULL", (company,)
+    ).fetchall()
     if not rows:
         return
     titles = [r["title"] for r in rows]

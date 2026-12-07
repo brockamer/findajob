@@ -71,7 +71,8 @@ def fixtured_db(tmp_path, monkeypatch):
             scored_by TEXT,
             llm_relevance_score INTEGER,
             shadow_adjustment INTEGER NOT NULL DEFAULT 0,
-            shadow_evidence TEXT
+            shadow_evidence TEXT,
+            archived_at TEXT
         );
         CREATE TABLE audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

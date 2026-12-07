@@ -35,11 +35,18 @@ def cmd_apply_reminder() -> None:
         SELECT COUNT(*) FROM jobs
         WHERE (dupe_of = '' OR dupe_of IS NULL)
           AND relevance_score >= 7 AND stage IN ('scored', 'manual_review')
+          AND archived_at IS NULL
     """).fetchone()[0]
-    n_ready = conn.execute("SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted'").fetchone()[0]
-    n_review = conn.execute("SELECT COUNT(*) FROM jobs WHERE stage = 'manual_review'").fetchone()[0]
+    n_ready = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted' AND archived_at IS NULL"
+    ).fetchone()[0]
+    n_review = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE stage = 'manual_review' AND archived_at IS NULL"
+    ).fetchone()[0]
     n_applied = conn.execute("SELECT COUNT(*) FROM jobs WHERE stage = 'applied'").fetchone()[0]
-    n_waitlisted = conn.execute("SELECT COUNT(*) FROM jobs WHERE stage = 'waitlisted'").fetchone()[0]
+    n_waitlisted = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE stage = 'waitlisted' AND archived_at IS NULL"
+    ).fetchone()[0]
     conn.close()
 
     checklist = (

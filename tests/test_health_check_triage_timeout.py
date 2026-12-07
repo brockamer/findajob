@@ -22,7 +22,7 @@ def _run_health_check(monkeypatch, tmp_path, events: list[dict], rows: list[str]
     conn.execute(
         "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
         "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
-        "speculative_briefing_folder TEXT)"
+        "speculative_briefing_folder TEXT, archived_at TEXT)"
     )
     conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     for stmt in rows or []:
