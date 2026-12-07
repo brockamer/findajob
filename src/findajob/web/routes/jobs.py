@@ -455,7 +455,8 @@ def job_page(
 # answers 303 to ``/next/`` (with the fixed error code when refused). Any other ``next`` and every HTMX
 # request are answered as before.
 #
-# A job page opened from a list carries its origin (``?from=jobs&<list state>`` or ``?from=next``, #1461).
+# A job page opened from a list carries its origin (``?from=jobs&<list state>``, ``?from=next`` or the deck's
+# ``?from=decide&n=…&skip=…``, #1461).
 # ``later``, ``pass``, ``they-passed`` and ``withdrew`` that finish (``outcome`` ``done``, or ``already`` for a
 # second click) with a valid origin answer 303 to that list instead, with ``?done=<code>&job=<fingerprint>`` for
 # its one-line result and Undo (``_to_list``). The order is ``next=decide``, then ``next=next``, then
@@ -490,8 +491,9 @@ def _action_notice(code: str) -> str:
 def _origin(request: Request) -> Origin | None:
     """The list the page was opened from, read from the request's query string (#1461), or ``None``.
 
-    ``origin_from`` accepts only the names ``jobs`` and ``next`` and rebuilds the All jobs state through
-    ``ListState.parse``. A post with no valid ``from`` has no origin and is answered as it always was.
+    ``origin_from`` accepts only the names ``jobs``, ``next`` and ``decide``, rebuilds the All jobs state
+    through ``ListState.parse`` and the deck's place through ``parse_n`` and ``parse_skips``. A post with no
+    valid ``from`` has no origin and is answered as it always was.
     """
     return origin_from(collapse_params(request))
 
@@ -538,10 +540,10 @@ def _to_list(
     finished; not a refusal or ``lost_race``) with a valid origin goes back, and not when the request is
     HTMX or names ``next=decide`` or ``next=next``: those answer as they always did, so the caller checks
     them first. ``origin.list_url`` builds the address from the fixed names and the parsed list state;
-    ``code`` is one of ``return_to.LIST_DONE`` and the
-    fingerprint is validated there.
+    ``code`` is one of ``return_to.LIST_DONE`` and the fingerprint is validated there. The deck's origin
+    answers Later and Pass only (``Origin.answers``): it has no line for the others.
     """
-    if origin is None or result.outcome not in _FINISHED:
+    if origin is None or result.outcome not in _FINISHED or not origin.answers(code):
         return None
     if wants_decide(next_name) or wants_next(next_name) or request.headers.get("HX-Request"):
         return None
