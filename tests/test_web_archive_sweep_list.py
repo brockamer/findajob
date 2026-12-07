@@ -52,31 +52,34 @@ def _seed(base: Path) -> None:
 
 
 class _Sweeps(HTMLParser):
-    """The text and the post-form actions of each ``jsweep`` line, and any link to the sweep page."""
+    """The text and post-form actions of each ``jsweep`` line, and the links to the sweep page inside ``jsweeps``."""
 
     def __init__(self) -> None:
         super().__init__()
         self.lines: list[dict[str, object]] = []
         self.links: list[tuple[str, str]] = []
+        self.anchors_anywhere: list[str] = []
+        self._divs: list[str] = []  # the class of each open div, innermost last
         self._line: dict[str, object] | None = None
-        self._depth = 0
         self._href: str | None = None
         self._link_text = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = dict(attrs)
-        if tag == "div" and "jsweep" in (a.get("class") or "").split():
-            self._line, self._depth = {"text": "", "forms": []}, 1
-            return
-        if self._line is not None:
-            if tag == "div":
-                self._depth += 1
-            if tag == "form":
-                forms = self._line["forms"]
-                assert isinstance(forms, list)
-                forms.append(a.get("action"))
+        classes = (a.get("class") or "").split()
+        if tag == "div":
+            kind = "jsweep" if "jsweep" in classes else "jsweeps" if "jsweeps" in classes else ""
+            self._divs.append(kind)
+            if kind == "jsweep":
+                self._line = {"text": "", "forms": []}
+        if tag == "form" and self._line is not None:
+            forms = self._line["forms"]
+            assert isinstance(forms, list)
+            forms.append(a.get("action"))
         if tag == "a" and (a.get("href") or "").startswith("/settings/archive-old/"):
-            self._href, self._link_text = a.get("href"), ""
+            self.anchors_anywhere.append(a["href"] or "")
+            if "jsweeps" in self._divs:
+                self._href, self._link_text = a.get("href"), ""
 
     def handle_data(self, data: str) -> None:
         if self._line is not None:
@@ -88,9 +91,8 @@ class _Sweeps(HTMLParser):
         if tag == "a" and self._href is not None:
             self.links.append((self._href, " ".join(self._link_text.split())))
             self._href = None
-        if tag == "div" and self._line is not None:
-            self._depth -= 1
-            if self._depth == 0:
+        if tag == "div" and self._divs:
+            if self._divs.pop() == "jsweep" and self._line is not None:
                 self.lines.append(self._line)
                 self._line = None
 
@@ -159,3 +161,16 @@ def test_a_sweep_from_another_year_names_the_year(client: TestClient, base: Path
     seed_job(base, fingerprint="old", archived_at="2025-12-30T10:00:00+00:00", archive_batch=A)
     lines = _sweeps(_get(client, "/jobs/?view=archived&show=none")).lines
     assert " ".join(str(lines[0]["text"]).split()).startswith("1 job archived on Dec 30, 2025")
+
+
+def test_the_archived_chip_links_to_the_sweep_page(client: TestClient, base: Path) -> None:
+    """With no sweep at all the chip still offers Archive old jobs; no other chip does, in the list block."""
+    seed_job(base, fingerprint="solo", archived_at="2026-03-11T12:00:00+00:00")
+    seed_job(base, fingerprint="live", stage="scored")
+    on = _sweeps(_get(client, "/jobs/?view=archived&show=none"))
+    assert on.lines == [] and on.links == [("/settings/archive-old/", "Archive old jobs")]
+    for url in ("/jobs/?view=all&show=none", "/jobs/?show=none"):
+        assert _sweeps(_get(client, url)).links == [], url
+    seed_job(base, fingerprint="a1", archived_at="2026-03-10T10:00:00+00:00", archive_batch=A)
+    both = _sweeps(_get(client, "/jobs/?view=archived&show=none"))
+    assert len(both.lines) == 1 and both.links == [("/settings/archive-old/", "Archive old jobs")]
