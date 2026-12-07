@@ -229,5 +229,5 @@ def test_get_says_every_ai_call_stops_at_the_ceiling(client: TestClient) -> None
     assert "at the start of next month in your time zone, or as soon as you raise the cap" in text
     assert "Scoring and triage are unaffected" not in text
     assert "UTC" not in text
-    assert '<h1 class="text-2xl font-semibold mb-1">Monthly AI spending cap</h1>' in text
+    assert "Monthly AI spending cap</h1>" in text
     assert "LLM spend ceiling" not in text

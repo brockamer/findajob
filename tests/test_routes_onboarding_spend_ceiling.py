@@ -202,4 +202,4 @@ def test_get_says_every_ai_call_stops_at_the_ceiling(client: TestClient) -> None
     assert "Set a monthly AI spending cap</h1>" in text
     assert "LLM spend ceiling" not in text
     assert "You can change it later in Settings." in text
-    assert "You can change the cap later at" not in text
+    assert "You can always change this later at" not in text
