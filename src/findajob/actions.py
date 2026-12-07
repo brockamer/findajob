@@ -488,8 +488,11 @@ def _flip_archive(
     batch: str | None,
     changed_by: str,
     event: str,
+    commit: bool,
 ) -> list[str]:
     """Shared body of :func:`archive_jobs` and :func:`unarchive_jobs`: one conditional UPDATE per id."""
+    if isinstance(job_ids, str | bytes):
+        raise TypeError("job_ids must be a sequence of ids, not a single string")
     if archive:
         sql = "UPDATE jobs SET archived_at=?, archive_batch=? WHERE id=? AND archived_at IS NULL"
         old_value, new_value = "0", "1"
@@ -498,21 +501,36 @@ def _flip_archive(
         old_value, new_value = "1", "0"
     now = datetime.now(UTC).isoformat()
     landed: list[str] = []
-    for job_id in job_ids:
-        params = (now, batch, job_id) if archive else (job_id,)
-        if conn.execute(sql, params).rowcount != 1:
-            continue
-        # Explicit strings: write_audit stores str(new_value), so None would be stored as "None".
-        write_audit(conn, job_id, ARCHIVE_AUDIT_FIELD, old_value, new_value, changed_by=changed_by, commit=False)
-        landed.append(job_id)
-    conn.commit()
-    for job_id in landed:
+    try:
+        for job_id in job_ids:
+            params = (now, batch, job_id) if archive else (job_id,)
+            if conn.execute(sql, params).rowcount != 1:
+                continue
+            # Explicit strings: write_audit stores str(new_value), so None would be stored as "None".
+            write_audit(conn, job_id, ARCHIVE_AUDIT_FIELD, old_value, new_value, changed_by=changed_by, commit=False)
+            landed.append(job_id)
+        if commit:
+            conn.commit()
+    except Exception:
+        if commit:
+            conn.rollback()  # all or nothing: a caller that commits later must not persist half a batch
+        raise
+    if commit:
+        # An event says a write landed, so it is logged only for a write this call committed.
+        for job_id in landed:
+            _log_archive_event(conn, event, job_id, batch)
+    return landed
+
+
+def _log_archive_event(conn: sqlite3.Connection, event: str, job_id: str, batch: str | None) -> None:
+    try:
         row = conn.execute("SELECT title, company, stage FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None:
             log_event(event, job_id=job_id, batch=batch)
         else:
             log_event(event, job_id=job_id, company=row[1], title=row[0], stage=row[2], batch=batch)
-    return landed
+    except Exception:
+        pass  # the writes are committed; a log failure must not hide that they landed
 
 
 def archive_jobs(
@@ -522,18 +540,25 @@ def archive_jobs(
     batch: str | None = None,
     changed_by: str = "user",
     event: str = "job_archived",
+    commit: bool = True,
 ) -> list[str]:
     """Archive jobs by id; return the ids whose write landed (#1465).
 
     One conditional ``UPDATE ... WHERE archived_at IS NULL`` per id, so a job already archived,
     or archived by a concurrent caller, is skipped and not returned. Each landed write adds one
-    ``audit_log`` row (field ``archived``, ``0`` to ``1``) and one ``event`` log line; all rows
-    commit together. ``batch`` is stored in ``archive_batch`` (the start-fresh sweep shares one id).
+    ``audit_log`` row (field ``archived``, ``0`` to ``1``) and one ``event`` log line. ``batch``
+    is stored in ``archive_batch`` (the start-fresh sweep shares one id). ``job_ids`` is a
+    sequence of ids; a bare string raises ``TypeError``.
 
     Writes no ``feedback_log`` row, no ``stage`` audit row, moves no folder and leaves ``stage``,
     ``stage_updated`` and ``updated_at`` alone.
+
+    With ``commit=True`` (the default) all rows commit together, and an error rolls them all back
+    before it is re-raised, so no half batch persists. A failing event log is swallowed: the writes
+    are already committed. With ``commit=False`` the caller owns the transaction: the helper neither
+    commits nor rolls back, and logs no event (the caller commits, then logs if it wants to).
     """
-    return _flip_archive(conn, job_ids, archive=True, batch=batch, changed_by=changed_by, event=event)
+    return _flip_archive(conn, job_ids, archive=True, batch=batch, changed_by=changed_by, event=event, commit=commit)
 
 
 def unarchive_jobs(
@@ -542,14 +567,16 @@ def unarchive_jobs(
     *,
     changed_by: str = "user",
     event: str = "job_unarchived",
+    commit: bool = True,
 ) -> list[str]:
     """Bring archived jobs back by id; return the ids whose write landed (#1465).
 
     One conditional ``UPDATE ... WHERE archived_at IS NOT NULL`` per id, clearing ``archived_at``
     and ``archive_batch``. Each landed write adds one ``audit_log`` row (field ``archived``,
-    ``1`` to ``0``) and one ``event`` log line. Touches nothing else, as :func:`archive_jobs`.
+    ``1`` to ``0``) and one ``event`` log line. Touches nothing else, as :func:`archive_jobs`,
+    and ``commit`` and a bare-string ``job_ids`` behave as they do there.
     """
-    return _flip_archive(conn, job_ids, archive=False, batch=None, changed_by=changed_by, event=event)
+    return _flip_archive(conn, job_ids, archive=False, batch=None, changed_by=changed_by, event=event, commit=commit)
 
 
 def reset_prep_to_scored(

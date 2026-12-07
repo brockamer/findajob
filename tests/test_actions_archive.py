@@ -53,6 +53,24 @@ def _job(db: sqlite3.Connection, stage: str, *, fp: str = "fp", folder: Path | N
     return f"id_{fp}"
 
 
+def _second_read(root: Path, job_id: str) -> tuple[str | None, str | None, list[tuple]]:
+    """The flag, the batch and the ``archived`` audit rows as a SECOND connection sees them.
+
+    A write the helper forgot to commit is visible on the caller's own connection but not here.
+    """
+    other = sqlite3.connect(root / "pipeline.db")
+    try:
+        row = other.execute("SELECT archived_at, archive_batch FROM jobs WHERE id=?", (job_id,)).fetchone()
+        audit_rows = other.execute(
+            "SELECT field_changed, old_value, new_value, changed_by FROM audit_log "
+            "WHERE job_id=? AND field_changed='archived' ORDER BY id",
+            (job_id,),
+        ).fetchall()
+    finally:
+        other.close()
+    return row[0], row[1], [tuple(r) for r in audit_rows]
+
+
 def _row(db: sqlite3.Connection, job_id: str) -> sqlite3.Row:
     return db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
 
@@ -100,6 +118,9 @@ def test_archive_scored_job_sets_only_the_flag(db: sqlite3.Connection, root: Pat
     assert after["archive_batch"] is None
     _assert_untouched_but_flag(db, jid, before, folder)
     assert _archive_audit(db, jid) == [("archived", "0", "1", "user")]
+    flag, batch, audit_rows = _second_read(root, jid)  # committed, not just visible to the caller
+    assert flag is not None and batch is None
+    assert audit_rows == [("archived", "0", "1", "user")]
     events = _events(root, "job_archived")
     assert len(events) == 1
     assert events[0]["job_id"] == jid
@@ -117,6 +138,9 @@ def test_archive_leaves_stage_folder_and_history_alone(db: sqlite3.Connection, r
     assert _row(db, jid)["archived_at"] is not None
     _assert_untouched_but_flag(db, jid, before, folder)
     assert _archive_audit(db, jid) == [("archived", "0", "1", "user")]
+    flag, _batch, audit_rows = _second_read(root, jid)
+    assert flag is not None
+    assert audit_rows == [("archived", "0", "1", "user")]
 
 
 def test_archive_twice_is_already_and_writes_one_audit_row(db: sqlite3.Connection, root: Path) -> None:
@@ -154,6 +178,9 @@ def test_unarchive_clears_both_columns_and_nothing_else(db: sqlite3.Connection, 
     assert after["archive_batch"] is None
     _assert_untouched_but_flag(db, jid, before, folder)
     assert _archive_audit(db, jid) == [("archived", "1", "0", "user")]
+    flag, batch, audit_rows = _second_read(root, jid)
+    assert (flag, batch) == (None, None)
+    assert audit_rows == [("archived", "1", "0", "user")]
     assert len(_events(root, "job_unarchived")) == 1
 
 
@@ -246,3 +273,118 @@ def test_archive_while_prep_runs_is_allowed(db: sqlite3.Connection, root: Path) 
     assert actions.request_archive(db, "fp") == ActionResult("done", stage="prep_in_progress")
     assert _row(db, jid)["stage"] == "prep_in_progress"
     assert _row(db, jid)["archived_at"] is not None
+
+
+# ── Review follow-ups: transaction, commit flag, log failure, bad input ───────
+
+
+def _three_jobs(db: sqlite3.Connection) -> list[str]:
+    return [_job(db, "scored", fp=fp) for fp in ("a", "b", "c")]
+
+
+def _fail_on_second_audit(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = actions.write_audit
+    calls: list[str] = []
+
+    def flaky(conn, job_id, *args, **kw):
+        calls.append(job_id)
+        if len(calls) == 2:
+            raise RuntimeError("audit write failed")
+        return real(conn, job_id, *args, **kw)
+
+    monkeypatch.setattr(actions, "write_audit", flaky)
+
+
+def test_archive_rolls_back_every_write_when_one_fails(
+    db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _three_jobs(db)
+    _fail_on_second_audit(monkeypatch)
+
+    with pytest.raises(RuntimeError, match="audit write failed"):
+        actions.archive_jobs(db, ids, batch="b1")
+
+    db.commit()  # a caller that commits afterwards must not persist half a batch
+    for jid in ids:
+        assert _second_read(root, jid) == (None, None, [])
+    assert _events(root, "job_archived") == []
+
+
+def test_unarchive_rolls_back_every_write_when_one_fails(
+    db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _three_jobs(db)
+    assert actions.archive_jobs(db, ids, batch="b1") == ids
+    _fail_on_second_audit(monkeypatch)
+
+    with pytest.raises(RuntimeError, match="audit write failed"):
+        actions.unarchive_jobs(db, ids)
+
+    db.commit()
+    for jid in ids:
+        flag, batch, audit_rows = _second_read(root, jid)
+        assert (flag is not None, batch) == (True, "b1")
+        assert audit_rows == [("archived", "0", "1", "user")]
+    assert _events(root, "job_unarchived") == []
+
+
+def test_commit_false_leaves_the_transaction_to_the_caller(db: sqlite3.Connection, root: Path) -> None:
+    a, b, _c = _three_jobs(db)
+
+    assert actions.archive_jobs(db, [a, b], batch="b1", commit=False) == [a, b]
+
+    assert _row(db, a)["archived_at"] is not None  # visible on the caller's connection
+    assert _second_read(root, a) == (None, None, [])  # not committed
+    assert _events(root, "job_archived") == []  # no event for a write that may still be rolled back
+    db.commit()
+    for jid in (a, b):
+        flag, batch, audit_rows = _second_read(root, jid)
+        assert (flag is not None, batch) == (True, "b1")
+        assert audit_rows == [("archived", "0", "1", "user")]
+
+    assert actions.unarchive_jobs(db, [a], commit=False) == [a]
+    assert _second_read(root, a)[0] is not None  # still archived for everyone else
+    db.rollback()  # the caller can undo it, because the helper did not commit
+    assert _row(db, a)["archived_at"] is not None
+    assert _second_read(root, a)[0] is not None
+
+
+def test_commit_false_does_not_roll_back_on_error(
+    db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With ``commit=False`` the caller owns the transaction, so a failure leaves it for the caller to roll back."""
+    ids = _three_jobs(db)
+    _fail_on_second_audit(monkeypatch)
+
+    with pytest.raises(RuntimeError, match="audit write failed"):
+        actions.archive_jobs(db, ids, commit=False)
+
+    assert _row(db, ids[0])["archived_at"] is not None  # not rolled back by the helper
+    db.rollback()
+    assert _row(db, ids[0])["archived_at"] is None
+
+
+def test_a_failing_event_log_does_not_hide_that_the_writes_landed(
+    db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _three_jobs(db)
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(actions, "log_event", boom)
+
+    assert actions.archive_jobs(db, ids) == ids
+    for jid in ids:
+        assert _second_read(root, jid)[0] is not None
+    assert actions.unarchive_jobs(db, ids) == ids
+    for jid in ids:
+        assert _second_read(root, jid)[0] is None
+
+
+@pytest.mark.parametrize("helper", ["archive_jobs", "unarchive_jobs"])
+def test_a_bare_string_is_not_a_list_of_ids(db: sqlite3.Connection, helper: str) -> None:
+    jid = _job(db, "scored")
+    with pytest.raises(TypeError):
+        getattr(actions, helper)(db, jid)
+    assert _row(db, jid)["archived_at"] is None

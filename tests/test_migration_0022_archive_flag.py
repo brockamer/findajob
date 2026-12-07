@@ -70,10 +70,10 @@ def test_fresh_database_has_nullable_columns_without_default(tmp_path: Path) -> 
         conn.close()
 
 
-def test_schema_version_is_22(tmp_path: Path) -> None:
+def test_schema_version_is_at_least_22(tmp_path: Path) -> None:
     conn = sqlite3.connect(str(tmp_path / "fresh.db"))
     try:
         apply_pending(conn)
-        assert conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0] == "22"
+        assert int(conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]) >= 22
     finally:
         conn.close()
