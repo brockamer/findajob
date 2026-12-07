@@ -17,6 +17,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Added
 
 - All jobs has an Archived list. An archived job keeps its documents and history, stays out of your lists, Next steps and reminders, and comes back with Bring back. Adding an archived job again on Add a job brings it back. (#1465)
+- Settings has Archive old jobs: archive every waiting job found 30 or more days ago in one go, after seeing how many from each list. Undo a whole sweep any time from that page or the Archived list. (#1466)
 
 ## [0.44.3] — 2026-12-07
 
