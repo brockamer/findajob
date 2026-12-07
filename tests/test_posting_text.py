@@ -39,3 +39,10 @@ def test_text_that_only_starts_with_a_bracket_is_kept() -> None:
     text = "[Remote] Senior Planner\nYou will plan the work.\n[No description available]"
     assert not is_fetch_placeholder(text)
     assert job_story.posting_text(text) == text
+
+
+def test_an_error_line_with_a_newline_in_its_message_is_a_placeholder() -> None:
+    """The fetch stores the exception text as-is, and some messages span lines (#1512)."""
+    raw = "[ERROR fetching JD: connection reset\nwhile reading the response]"
+    assert is_fetch_placeholder(raw)
+    assert job_story.posting_text(raw) == ""

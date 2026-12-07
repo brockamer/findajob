@@ -46,7 +46,8 @@ MIN_USABLE_JD_CHARS = 30
 
 
 _FETCH_PLACEHOLDER_RE = re.compile(
-    r"^\[(No description available|No URL available|ERROR fetching JD:.*|LinkedIn JD unavailable.*)\]$"
+    r"^\[(No description available|No URL available|ERROR fetching JD:.*|LinkedIn JD unavailable.*)\]$",
+    re.DOTALL,
 )
 
 
