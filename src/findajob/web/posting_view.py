@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from markupsafe import Markup
 
 from findajob import posting_format, posting_tidy
+from findajob.audit import log_event
 from findajob.web import job_story
 from findajob.web.markdown import render_posting_blocks, render_posting_markdown
 
@@ -45,7 +46,11 @@ def build(raw: str | None, clean_md: str | None, clean_key: str | None, syntheti
     row: Mapping[str, object] = {"raw_jd_text": raw, "jd_clean_md": clean_md, "jd_clean_key": clean_key}
     md = posting_tidy.cached_md(row)
     if md is not None:
-        return PostingView(Markup(render_posting_markdown(md)), text, True, False)
+        try:
+            return PostingView(Markup(render_posting_markdown(md)), text, True, False)
+        except Exception as e:  # noqa: BLE001 - a bad cached copy must never break the page
+            # The event names the error type only: no posting text.
+            log_event("posting_view_render_failed", error=type(e).__name__)
     blocks = posting_format.format_plain(posting_format.source_text(text))
     offer = (
         not posting_tidy.has_attempt(row)

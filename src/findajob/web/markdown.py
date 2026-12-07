@@ -264,29 +264,71 @@ def render_chat_assistant_html(text: str) -> str:
     return _CONTENT_CLEANER.clean(html)
 
 
-_POSTING_HEADING_RE = re.compile(r"<(/?)h([1-6])(?=[\s>])")
-# "2024. Revenue grew" is text. Python-Markdown would start a numbered list at 2024 and show no number.
-_POSTING_LONG_NUMBER_RE = re.compile(r"(?m)^([ \t]*)(\d{4,})([.)])(?=\s)")
+_POSTING_HEADING_LINE_RE = re.compile(r"#{1,6}\s+(\S.*)")
+_POSTING_BULLET_LINE_RE = re.compile(r"[-*+]\s+(\S.*)")
+_POSTING_NUMBER_LINE_RE = re.compile(r"(\d{1,3})[.)]\s+(\S.*)")
 
 
-def _demote_posting_heading(match: re.Match[str]) -> str:
-    """The page's own headings are h1 and h2, so a posting's start at h3: h1/h2 to h3, h3 to h4, deeper to h5."""
-    level = int(match.group(2))
-    return f"<{match.group(1)}h{3 if level <= 2 else 4 if level == 3 else 5}"
+def parse_posting_markdown(md: str) -> list[Block]:
+    """Read the small output a posting tidy may have: headings, lists and text, and nothing else.
+
+    A line is a heading (``#`` to ``######`` and a space), a bullet (``-``, ``*`` or ``+`` and a
+    space), a numbered item (up to three digits, ``.`` or ``)``, a space) or text. A blank line ends a
+    block; consecutive text lines join with a space. No other Markdown is read: brackets, link
+    definitions, emphasis marks, backticks and entities stay the literal text they are. One pass, so
+    the time is linear in the length whatever the characters are.
+    """
+    blocks: list[Block] = []
+    para: list[str] = []
+    items: list[str] = []
+    ordered = False
+    start = 1
+
+    def flush() -> None:
+        if para:
+            blocks.append(Para(" ".join(para)))
+            para.clear()
+        if items:
+            blocks.append(ListBlock(ordered, tuple(items), start))
+            items.clear()
+
+    for raw in md.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        heading = _POSTING_HEADING_LINE_RE.fullmatch(line)
+        bullet = _POSTING_BULLET_LINE_RE.fullmatch(line)
+        number = _POSTING_NUMBER_LINE_RE.fullmatch(line)
+        if heading:
+            flush()
+            blocks.append(Heading(" ".join(heading.group(1).split())))
+        elif bullet or number:
+            if para or (items and ordered != (number is not None)):
+                flush()
+            item = number or bullet
+            assert item is not None
+            if not items:
+                ordered = number is not None
+                start = int(item.group(1)) if number else 1
+            items.append(" ".join(item.group(item.lastindex or 1).split()))
+        else:
+            if items:
+                flush()
+            para.append(" ".join(line.split()))
+    flush()
+    return blocks
 
 
 def render_posting_markdown(md: str) -> str:
-    """Render a tidied posting (Markdown written by a model) to safe HTML.
+    """Render a tidied posting (text written by a model) to safe HTML.
 
-    ``<`` and ``>`` are escaped first, so the text cannot carry raw HTML or a block quote and an
-    angle bracket in the posting shows as text. Headings are demoted below the page's own, and the
-    result goes through :data:`_POSTING_CLEANER` last.
+    The text is read by :func:`parse_posting_markdown`, a line parser that knows only headings, lists
+    and paragraphs, and drawn by :func:`render_posting_blocks`, which escapes every word and cleans
+    the result last. It is not run through a Markdown library: a library's rules (reference
+    definitions, nested brackets) are more than a model's output needs and can be made slow.
     """
-    text = md.replace("<", "&lt;").replace(">", "&gt;")
-    text = _POSTING_LONG_NUMBER_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}\\{m.group(3)}", text)
-    html = md_lib.markdown(text, extensions=["sane_lists"], output_format="html")
-    html = _POSTING_HEADING_RE.sub(_demote_posting_heading, html)
-    return _POSTING_CLEANER.clean(html)
+    return render_posting_blocks(parse_posting_markdown(md))
 
 
 def render_posting_blocks(blocks: list[Block]) -> str:

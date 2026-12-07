@@ -8,6 +8,7 @@ lists and bold/italic, and nothing else: no links, images, tables, frames or att
 from __future__ import annotations
 
 import re
+import time
 from html.parser import HTMLParser
 
 import pytest
@@ -103,10 +104,10 @@ def test_the_cleaner_drops_script_and_style_content_as_a_second_layer() -> None:
     assert _POSTING_CLEANER.clean('<a href="https://example.test">link words</a><img src=x>') == "link words"
 
 
-def test_a_link_keeps_its_words_and_loses_the_target() -> None:
-    out = render_posting_markdown("[Read the guide](https://example.test/guide) before you apply.")
-    assert "Read the guide" in visible_text(out)
-    assert "https://example.test/guide" not in out
+def test_link_syntax_is_shown_as_plain_text_and_never_a_link() -> None:
+    src = "[Read the guide](https://example.test/guide) before you apply."
+    out = render_posting_markdown(src)
+    assert visible_text(out) == src
     assert "<a" not in out
 
 
@@ -125,23 +126,43 @@ def test_a_four_digit_number_at_the_start_of_a_line_is_not_swallowed_as_a_list_n
     assert "<ol" not in out
 
 
-def test_headings_are_demoted_below_the_page_headings() -> None:
-    out = render_posting_markdown("# One\n\n## Two\n\n### Three\n\n#### Four\n\n###### Six\n\nText")
-    assert "<h3>One</h3>" in out
-    assert "<h3>Two</h3>" in out
-    assert "<h4>Three</h4>" in out
-    assert "<h5>Four</h5>" in out
-    assert "<h5>Six</h5>" in out
+def test_headings_render_as_page_level_three_headings() -> None:
+    out = render_posting_markdown("# One\n\n## Two\n\n### Three\n\nText")
+    assert out.count("<h3>") == 3
+    assert "<h3>One</h3>" in out and "<h3>Three</h3>" in out
     assert not re.search(r"<h[12]\b", out)
 
 
-def test_lists_and_emphasis_render() -> None:
+def test_lists_render_and_other_markdown_stays_text() -> None:
     out = render_posting_markdown("- one\n- two\n\n1. first\n2. second\n\nA **bold** and *italic* word.")
     assert out.count("<li>") == 4
     assert "<ul>" in out
     assert "<ol>" in out
-    assert "<strong>bold</strong>" in out
-    assert "<em>italic</em>" in out
+    assert "<strong" not in out and "<em" not in out
+    assert "A **bold** and *italic* word." in out
+
+
+def test_an_ordered_list_keeps_its_first_number_and_bullets_switch_lists() -> None:
+    out = render_posting_markdown("3) third\n4) fourth\n* bullet\n+ plus\n\nA line\nwrapped on\n\n- item")
+    assert '<ol start="3"><li>third</li><li>fourth</li></ol>' in out
+    assert "<ul><li>bullet</li><li>plus</li></ul>" in out
+    assert "<p>A line wrapped on</p>" in out
+    assert out.endswith("<ul><li>item</li></ul>")
+
+
+def test_brackets_definitions_backticks_and_entities_stay_literal() -> None:
+    src = "[This role does not sponsor visas]: today.\n\nSee [x] and `code` and &amp; here."
+    out = render_posting_markdown(src)
+    assert "[This role does not sponsor visas]: today." in out
+    assert "<p>See [x] and `code` and &amp;amp; here.</p>" in out
+    assert "<code" not in out
+
+
+def test_thousands_of_open_brackets_render_fast() -> None:
+    started = time.perf_counter()
+    out = render_posting_markdown("[" * 4000 + "\n\n" + "[a " * 4000)
+    assert time.perf_counter() - started < 0.5
+    assert out.count("[") == 4000 + 4000
 
 
 def test_block_renderer_shapes() -> None:
@@ -161,3 +182,21 @@ def test_every_fixture_tidy_copy_renders_only_allowed_tags(name: str) -> None:
     out = render_posting_markdown(md)
     assert_only_allowed_markup(out)
     assert tokens(visible_text(out)) == tokens(md, strip_headings=True)
+
+
+def test_a_render_failure_falls_back_to_the_plain_layout_and_logs_no_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob import posting_format
+    from findajob.web import posting_view
+
+    raw = "Plan the weekly stock counts for four warehouses and keep the dock moving.\n" * 8
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(posting_view, "log_event", lambda name, **kw: events.append((name, kw)))
+
+    def boom(_md: str) -> str:
+        raise RecursionError("secret posting words")
+
+    monkeypatch.setattr(posting_view, "render_posting_markdown", boom)
+    view = posting_view.build(raw, "A tidied copy.", posting_format.cache_key(raw), False)
+    assert not view.tidied
+    assert "Plan the weekly stock counts" in view.html
+    assert events == [("posting_view_render_failed", {"error": "RecursionError"})]
