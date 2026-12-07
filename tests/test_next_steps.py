@@ -992,6 +992,17 @@ def test_the_strip_keeps_its_zeros_and_is_empty_at_first_run(base: Path, db: sql
     assert [i.count for i in strip][1:] == [0, 0, 0, 0, 0]
 
 
+def test_the_strip_stays_when_every_job_is_archived(base: Path, db: sqlite3.Connection) -> None:
+    """#1465: ``all`` is 0 after everything is archived, but jobs exist, so this is not a first run."""
+    counts = {"all": 0, "archived": 3, "researching": 0, "ready": 0, "applied": 0, "interviewing": 0, "offer": 0}
+    strip = next_steps.strip(counts)
+    assert len(strip) == 6
+    assert [i.count for i in strip] == [0, 0, 0, 0, 0, 0]
+    assert next_steps.strip({**counts, "archived": 0}) == ()
+    # The first-run test also holds for a counts mapping with no ``archived`` key.
+    assert next_steps.strip({k: v for k, v in counts.items() if k != "archived"}) == ()
+
+
 # ── The greeting ──────────────────────────────────────────────────────────────
 
 
@@ -1185,6 +1196,38 @@ def test_writing_drafts_cards_land_in_researching_and_are_not_counted(base: Path
     assert home.count == 0
     assert home.empty is None  # something is still being researched, so it is not "all done"
     assert home.in_flight is True
+
+
+def test_archived_jobs_make_no_card_and_no_strip_count(base: Path, db: sqlite3.Connection) -> None:
+    """#1465: an archived job keeps its stage but is in no card, no step count and no strip count."""
+    at = "2026-03-11T10:00:00+00:00"
+    seed_job(base, fingerprint="a_rd", stage="briefing_ready", archived_at=at)
+    seed_job(base, fingerprint="a_dr", stage="materials_drafted", archived_at=at)
+    run = seed_job(base, fingerprint="a_pp", stage="prep_in_progress", archived_at=at)
+    _task(base, run, "prep")
+    _interview_job(base, "a_iv", {PREP_PACK: "Questions to expect."}, archived_at=at)
+    _applied(base, "a_ap", 15, archived_at=at)
+    seed_job(base, fingerprint="a_s8", relevance_score=8, archived_at=at)
+    seed_job(base, fingerprint="a_mr", stage="manual_review", relevance_score=None, archived_at=at)
+    seed_job(base, fingerprint="live", stage="rejected")  # one live job, so this is not a first run
+    kept = _kept(db)
+
+    ready = next_steps.ready_steps(db, kept)
+    assert ready.research_done == () and ready.drafts == () and ready.writing == ()
+    assert next_steps.researching_steps(db, kept, writing=ready.writing) == ()
+    assert next_steps.interviewing_steps(db, kept, base / "companies") == ()
+    assert next_steps.no_reply_steps(db, kept, TODAY) == ()
+    assert next_steps.decide_step(db, kept) is None
+    home = _build(base, db)
+    assert home.steps == () and home.researching == ()
+    assert [i.count for i in home.strip] == [1, 0, 0, 0, 0, 0]
+
+
+def test_a_stack_with_only_archived_jobs_is_not_a_first_run(base: Path, db: sqlite3.Connection) -> None:
+    """#1465: "has any job ever been found" counts archived jobs, so the empty state is not first_run."""
+    seed_job(base, fingerprint="a1", archived_at="2026-03-11T10:00:00+00:00")
+    home = _build(base, db)
+    assert home.empty is not None and home.empty.kind != "first_run"
 
 
 def test_the_strip_is_empty_at_first_run_and_full_after(base: Path, db: sqlite3.Connection) -> None:

@@ -849,8 +849,12 @@ class StripItem:
 
 
 def strip(counts: Mapping[str, int]) -> tuple[StripItem, ...]:
-    """The six counts, zeros included. Empty when nothing was ever found (first run)."""
-    if counts["all"] == 0:
+    """The six counts, zeros included. Empty when nothing was ever found (first run).
+
+    ``all`` leaves archived jobs out (#1465), so a stack whose every job is archived has ``all`` at 0
+    but is not a first run: the strip stays, with its zeros.
+    """
+    if counts["all"] == 0 and counts.get("archived", 0) == 0:
         return ()
     return tuple(StripItem(label, counts[view_id], all_jobs.view_url(view_id)) for label, view_id in STRIP)
 
