@@ -1201,6 +1201,22 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             conn, job_id, company, title, "spend_ceiling", expected_stage=entry_stage, task_id=task_id
         )
         raise SystemExit(1) from exc
+    except RoleOutputIncomplete as exc:
+        # #1499: a résumé or cover letter still cut off after its retry (#1495).
+        # Same reset as a spend-ceiling breach, plus one plain notice, sent only
+        # when the guarded reset landed. SystemExit skips main()'s recovery, so
+        # nothing resets or logs the failure a second time.
+        _handle_phase_b_failure(
+            conn,
+            job_id,
+            company,
+            title,
+            f"output_incomplete:{exc.role}",
+            expected_stage=entry_stage,
+            task_id=task_id,
+            body=_drafts_unfinished_body(exc.role),
+        )
+        raise SystemExit(1) from exc
     except sqlite3.OperationalError as exc:
         # #956: fail-closed ceiling-gate DB error mid-Phase-B — recover, don't crash.
         _handle_phase_b_failure(conn, job_id, company, title, "db_error", expected_stage=entry_stage, task_id=task_id)
@@ -1282,6 +1298,20 @@ def _handle_phase_b_missing_folder(
     )
 
 
+_DRAFTS_UNFINISHED_TAIL = "Your research is kept. Open the job and choose Finish my drafts to try again."
+
+
+def _drafts_unfinished_body(role: str) -> str:
+    """The notice text for a résumé or cover letter that stayed cut off after its retry (#1499).
+
+    Plain words only: no role id, token count or reason code.
+    """
+    what = {"resume_tailor": "résumé", "cover_letter_writer": "cover letter"}.get(role)
+    if what is None:
+        return f"Your drafts could not be finished. {_DRAFTS_UNFINISHED_TAIL}"
+    return f"Your {what} could not be finished. {_DRAFTS_UNFINISHED_TAIL}"
+
+
 def _handle_phase_b_failure(
     conn: sqlite3.Connection,
     job_id: str,
@@ -1292,8 +1322,13 @@ def _handle_phase_b_failure(
     task_id: int | None = None,
     *,
     notify: bool = True,
+    body: str | None = None,
 ) -> bool:
     """Roll Phase B back to ``briefing_ready``. Returns True when the reset happened.
+
+    ``body`` replaces the ``prep_failure`` ntfy text (#1499); ``None`` keeps
+    ``B: <reason>`` plus the retry line. The title and the ``prep_phase_b_failed``
+    event (which carries ``reason``) do not change.
 
     ``notify=False`` is for a free-mode pause (#1355), which is not a failure:
     the guarded reset runs, but the ``prep_phase_b_failed`` event and the
@@ -1346,16 +1381,22 @@ def _handle_phase_b_failure(
             (now, now, job_id, old_stage, *guard_params),
         )
         conn.commit()
-        if cur.rowcount == 0:
-            return False  # the row moved since the read above (#1141) — leave it alone
+    except Exception as e:  # noqa: BLE001 — the original error is already propagating
+        # The reset did not land (#1499): send nothing, as the missing-folder path
+        # does. The row waits for the watchdog's stranded-prep pass.
+        log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(e).__name__}: {e}")
+        return False
+    if cur.rowcount == 0:
+        return False  # the row moved since the read above (#1141) — leave it alone
+    try:
         write_audit(conn, job_id, "stage", old_stage, "briefing_ready")
-    except Exception:
-        pass  # best-effort; the original error is already propagating
+    except Exception:  # noqa: BLE001
+        pass  # best-effort; the reset itself landed, so the notice below is true
     if notify:
         log_event("prep_phase_b_failed", company=company, title=title, job_id=job_id, reason=reason)
         ntfy_send(
             f"Prep failed: {company} — {title}",
-            f"B: {reason}\nBriefing intact; retry available.",
+            body if body is not None else f"B: {reason}\nBriefing intact; retry available.",
             kind="prep_failure",
         )
     return True
