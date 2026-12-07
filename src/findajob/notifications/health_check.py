@@ -502,12 +502,14 @@ def cmd_health_check() -> None:
     # ── Queue health checks ──────────────────────────────────────────────
     conn = db_connect()
 
-    # Manual review backlog — split by cause for operator clarity
+    # Manual review backlog — split by cause for operator clarity. The null-score count keeps archived rows
+    # (a scorer failure is a system fault), the real-flag backlog does not (#1465).
     null_score_count = conn.execute(
         "SELECT COUNT(*) FROM jobs WHERE stage = 'manual_review' AND relevance_score IS NULL"
     ).fetchone()[0]
     real_review_count = conn.execute(
-        "SELECT COUNT(*) FROM jobs WHERE stage = 'manual_review' AND relevance_score IS NOT NULL"
+        "SELECT COUNT(*) FROM jobs "
+        "WHERE stage = 'manual_review' AND relevance_score IS NOT NULL AND archived_at IS NULL"
     ).fetchone()[0]
     if null_score_count > 0:
         issues.append(
@@ -530,6 +532,7 @@ def cmd_health_check() -> None:
         WHERE relevance_score BETWEEN 3 AND 6
           AND created_at >= ?
           AND stage IN ('scored', 'manual_review')
+          AND archived_at IS NULL
     """,
         (cutoff,),
     ).fetchall()

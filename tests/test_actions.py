@@ -890,6 +890,35 @@ class TestNotifyWaitlistResurface:
         assert "Site Lead" in body
         assert "Ops Manager" in body
 
+    def test_no_notification_when_the_only_waitlisted_job_is_archived(self, db, monkeypatch):
+        """#1465: an archived job is not waiting, so it is not named in the nudge."""
+        job = insert_job(db, stage="waitlisted", company="Acme Corp", title="Site Lead")
+        db.execute("UPDATE jobs SET archived_at = '2026-03-11T10:00:00+00:00' WHERE id = ?", (job["id"],))
+        db.commit()
+
+        popen_calls: list[list[str]] = []
+        monkeypatch.setattr(actions.subprocess, "Popen", lambda args, **kw: popen_calls.append(args))
+
+        actions.notify_waitlist_resurface(db, "Acme Corp")
+
+        assert popen_calls == []
+
+    def test_an_archived_waitlisted_job_is_left_out_of_the_list(self, db, monkeypatch):
+        insert_job(db, stage="waitlisted", company="Acme Corp", title="Site Lead")
+        archived = insert_job(db, stage="waitlisted", company="Acme Corp", title="Ops Manager")
+        db.execute("UPDATE jobs SET archived_at = '2026-03-11T10:00:00+00:00' WHERE id = ?", (archived["id"],))
+        db.commit()
+
+        popen_calls: list[list[str]] = []
+        monkeypatch.setattr(actions.subprocess, "Popen", lambda args, **kw: popen_calls.append(args))
+
+        actions.notify_waitlist_resurface(db, "Acme Corp")
+
+        args = popen_calls[0]
+        body = args[args.index("send-raw") + 2]
+        assert "Site Lead" in body
+        assert "Ops Manager" not in body
+
 
 # ── reset_prep_to_scored ────────────────────────────────────────────────────
 

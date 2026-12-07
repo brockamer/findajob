@@ -8,7 +8,10 @@ condition on ``jobs`` and its bound params. ``kept`` is
 The rules (D1):
 
 - Every condition also carries the duplicate rule: a row with ``dupe_of`` set is in no chip and
-  is not counted in ``all``.
+  is not counted in ``all``. It carries the archived rule too (#1465): a job with ``archived_at``
+  set keeps its stage but is in no chip but ``archived`` and is not counted in ``all``
+  (``new_matches.NOT_ARCHIVED_SQL``). ``archived`` is the one chip that selects the flag; its
+  count is outside ``all``.
 - The status chips (every view but ``all``) are mutually exclusive by construction. A job is in
   at most one, so the first-match ``CASE`` used by :func:`counts` equals each chip's own WHERE.
 - ``new`` and ``check`` are decide's two groups, built from the same ``new_matches`` pieces
@@ -55,6 +58,7 @@ from findajob.web.filters.url import ParsedFilters, parse_filter_params
 from findajob.web.job_actions import SET_ASIDE_SQL
 from findajob.web.new_matches import (
     MATCH_WHERE,
+    NOT_ARCHIVED_SQL,
     NOT_DUPLICATE_SQL,
     REVIEW_BASE_WHERE,
     kept_briefing_fingerprints,
@@ -88,7 +92,7 @@ def _in_kept(kept: frozenset[str], *, negate: bool) -> Where:
 
 
 def _with_dupe_rule(sql: str, params: tuple[object, ...] = ()) -> Where:
-    return f"({sql}) AND {_DUPE_SQL}", params
+    return f"({sql}) AND {_DUPE_SQL} AND {NOT_ARCHIVED_SQL}", params
 
 
 def _stage(*stages: str) -> Callable[[frozenset[str]], Where]:
@@ -97,8 +101,13 @@ def _stage(*stages: str) -> Callable[[frozenset[str]], Where]:
     return lambda kept: _with_dupe_rule(cond)
 
 
+def _archived(kept: frozenset[str]) -> Where:
+    """The Archived chip: every archived job that is not a duplicate, whatever its stage (#1465)."""
+    return f"{_DUPE_SQL} AND jobs.archived_at IS NOT NULL", ()
+
+
 def _all(kept: frozenset[str]) -> Where:
-    return _DUPE_SQL, ()
+    return f"{_DUPE_SQL} AND {NOT_ARCHIVED_SQL}", ()
 
 
 def _new(kept: frozenset[str]) -> Where:
@@ -149,6 +158,7 @@ VIEWS: tuple[View, ...] = (
     View("withdrew", "Withdrew", _stage("withdrawn")),
     View("fair", "Fair matches", _fair),
     View("weak", "Weak matches", _weak),
+    View("archived", job_story.ARCHIVED_LABEL, _archived),
 )
 
 _IDS = frozenset(v.id for v in VIEWS)
@@ -204,7 +214,7 @@ SORTS: dict[str, Sort] = {
 # D2: the sort a chip uses when the URL names none.
 _DEFAULT_SORT: dict[str, str] = {
     **dict.fromkeys(("new", "fair", "weak"), "best"),
-    **dict.fromkeys(("check", "all"), "found"),
+    **dict.fromkeys(("check", "all", "archived"), "found"),
     **dict.fromkeys(("ready", "researching", "later", "backup", "you-passed", "they-passed", "withdrew"), "changed"),
     **dict.fromkeys(("applied", "interviewing", "offer"), "applied"),
 }
@@ -457,14 +467,18 @@ _BLOCKED_SQL = (
 
 
 def _match_group_sql(kept: frozenset[str]) -> Where:
-    """A ``CASE`` naming the chip a row's pill follows: "new", "check" or "other".
+    """A ``CASE`` naming the chip a row's pill follows: "archived", "new", "check" or "other".
 
     It is built from the New and Check chips' own conditions (``_new``, ``_check``), so the pill
-    and the chip cannot disagree.
+    and the chip cannot disagree. An archived row is named first, so a ``manual_review`` row that is
+    archived never reads "Check this one" or "New".
     """
     new_sql, new_params = _new(kept)
     check_sql, check_params = _check(kept)
-    return f"CASE WHEN {new_sql} THEN 'new' WHEN {check_sql} THEN 'check' ELSE 'other' END", (
+    return (
+        f"CASE WHEN jobs.archived_at IS NOT NULL THEN 'archived' "
+        f"WHEN {new_sql} THEN 'new' WHEN {check_sql} THEN 'check' ELSE 'other' END"
+    ), (
         *new_params,
         *check_params,
     )
@@ -497,10 +511,11 @@ def counts(
     """How many jobs each chip holds, in one query. Every id is present, 0 when empty.
 
     One first-match ``CASE`` over the status chips (``VIEWS[1:]``). They are exclusive, so the
-    first match is the only match. ``all`` is the sum of every group, including the rows that
-    match no chip. With a ``state``, only the jobs its search and filters keep are counted; its
-    view is ignored, so each chip shows how many matches it holds. A caller that already has
-    ``kept`` (``new_matches.kept_briefing_fingerprints``) passes it, so the folders are read once.
+    first match is the only match. ``all`` is the sum of every group but ``archived`` (#1465),
+    including the rows that match no chip. With a ``state``, only the jobs its search and filters
+    keep are counted; its view is ignored, so each chip shows how many matches it holds. A caller
+    that already has ``kept`` (``new_matches.kept_briefing_fingerprints``) passes it, so the
+    folders are read once.
     """
     if kept is None:
         kept = kept_briefing_fingerprints(db)
@@ -522,7 +537,7 @@ def counts(
         total += n
         if group in result:
             result[group] = n
-    result["all"] = total
+    result["all"] = total - result["archived"]
     return result
 
 

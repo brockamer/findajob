@@ -295,7 +295,7 @@ def test_found_and_company_and_changed_orders(base: Path) -> None:
 def test_the_default_sort_per_view_follows_d2() -> None:
     expect = {
         "best": ["new", "fair", "weak"],
-        "found": ["check", "all"],
+        "found": ["check", "all", "archived"],
         "changed": ["ready", "researching", "later", "backup", "you-passed", "they-passed", "withdrew"],
         "applied": ["applied", "interviewing", "offer"],
     }

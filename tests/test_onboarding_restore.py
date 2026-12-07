@@ -501,8 +501,11 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
         init_test_db(Path(tmp.name))
         conn = sqlite3.connect(tmp.name)
         try:
+            # Undo every migration after 0020 so the backup really has the v20 shape (0022 adds two jobs columns).
             conn.executescript(
-                "DROP TABLE gmail_credential_links; UPDATE _meta SET value = '20' WHERE key = 'schema_version';"
+                "DROP TABLE gmail_credential_links; "
+                "ALTER TABLE jobs DROP COLUMN archived_at; ALTER TABLE jobs DROP COLUMN archive_batch; "
+                "UPDATE _meta SET value = '20' WHERE key = 'schema_version';"
             )
             conn.commit()
         finally:

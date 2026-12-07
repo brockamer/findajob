@@ -4,9 +4,9 @@ The queue has two groups, matches first.
 
 **Matches.** Every row that passes all of these:
 
-- the Dashboard's base membership, ``DASHBOARD_BASE_WHERE`` below. It includes the
-  sibling exclusion (no same-company, same-title job already applied to, in
-  interview, offered or turned down by the company);
+- the Dashboard's base membership, ``DASHBOARD_BASE_WHERE`` below. It leaves out archived
+  jobs (``NOT_ARCHIVED_SQL``, #1465) and includes the sibling exclusion (no same-company,
+  same-title job already applied to, in interview, offered or turned down by the company);
 - ``stage = 'scored'``;
 - ``relevance_score >= actions.DASHBOARD_SCORE_MIN``, the Dashboard's default
   floor. The match mark reads 7 as "Good match" and 8 to 10 as "Strong match", so
@@ -22,7 +22,7 @@ Order: ``relevance_score DESC`` (the Dashboard's default sort), then
 ``created_at DESC``, then ``id DESC``. The last two keys make the order total, so a
 skip is stable. They reorder nothing the Dashboard orders.
 
-**Check this one.** Every ``stage = 'manual_review'`` row, which is the Review tab's
+**Check this one.** Every unarchived ``stage = 'manual_review'`` row, which is the Review tab's
 ``REVIEW_BASE_WHERE``: no score floor and no sibling exclusion, as on that tab. A duplicate in this
 group still gets a card (``tests/test_web_decide.py``); the All jobs "Check this one" chip leaves it out.
 Order: ``created_at DESC`` (the Review tab's default sort), then ``id DESC``.
@@ -42,13 +42,20 @@ from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.background_tasks import running_prep_sql
 from findajob.prep.briefing import find_briefing
 
-# Stage gate + dedup-sibling exclusion. The score floor is not baked in: the
+# An archived job (#1465) keeps its stage but leaves every list that waits on the user. This is the one
+# shared rule: both base clauses below carry it, so decide, the Dashboard, the Review tab and the All
+# jobs chips drop archived jobs together. The sibling rule inside ``DASHBOARD_BASE_WHERE`` is the
+# exception: an archived application still means you applied, so it keeps counting.
+NOT_ARCHIVED_SQL = "jobs.archived_at IS NULL"
+
+# Stage gate + archived rule + dedup-sibling exclusion. The score floor is not baked in: the
 # Dashboard applies it as a ROUTE-LEVEL DEFAULT (see routes/board.py
 # ``_dashboard_query``) so that ?relevance_score_min=5 actually surfaces score-5/6
 # buried gems instead of being clobbered by the base WHERE. The default keeps
 # cold-load behavior unchanged at score >= 7.
 DASHBOARD_BASE_WHERE = (
     "stage IN ('scored','manual_review','prep_in_progress','briefing_ready','materials_drafted')"
+    f" AND {NOT_ARCHIVED_SQL}"
     " AND NOT EXISTS ("
     "  SELECT 1 FROM jobs sib"
     "  WHERE sib.id != jobs.id"
@@ -58,7 +65,7 @@ DASHBOARD_BASE_WHERE = (
     " )"
 )
 
-REVIEW_BASE_WHERE = "stage = 'manual_review'"
+REVIEW_BASE_WHERE = f"stage = 'manual_review' AND {NOT_ARCHIVED_SQL}"
 
 # A duplicate (``dupe_of`` set) is the same posting found twice. It is not in the match group, and
 # it is in no All jobs chip. The check group still deals a duplicate card.

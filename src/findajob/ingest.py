@@ -10,6 +10,8 @@ Behavior:
 - Computes strict + loose fingerprints and runs the same two-tier dedup
   ``scripts/triage.py`` uses: strict ``fingerprint`` → URL fallback →
   ``loose_fingerprint`` when either side has a coarse location (#182).
+- A match on an archived job clears the archive flag (``IngestResult.unarchived``); a triage
+  re-fetch of the same posting does not.
 - Inserts with ``stage='scored'``, ``relevance_score=8``, ``apply_flag=0``.
   Writes ``raw_jd_text`` when provided, so ``prep_application.py`` uses
   the pasted JD directly and never re-curls the URL (#79 absorption).
@@ -22,11 +24,11 @@ paths stay distinguishable in ``jobs.source`` post-retirement.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Literal
 
-from findajob.actions import StageMoved, reactivate_from_ingest, refresh_active_job, un_reject_job
+from findajob.actions import StageMoved, reactivate_from_ingest, refresh_active_job, un_reject_job, unarchive_jobs
 from findajob.audit import log_event
 from findajob.cleaning import (
     clean_company,
@@ -55,6 +57,10 @@ class IngestResult:
       mutation. The result links to the job's page.
     - ``status="not_selected"``: company rejected the application; no
       mutation. The result links to the job's page.
+
+    ``unarchived`` is true when the matched job was archived and this submission brought it
+    back (#1465). It is set on every duplicate outcome, including ``already_applied`` and
+    ``not_selected``, which still change no stage.
     """
 
     status: Literal["ingested", "duplicate", "resurfaced", "already_applied", "not_selected"]
@@ -65,6 +71,7 @@ class IngestResult:
     existing_match: str | None = None  # "strict" / "url" / "loose"
     existing_stage: str | None = None  # stage of the row at submission time
     prep_folder_path: str | None = None  # for not_selected materials link
+    unarchived: bool = False  # the matched job was archived and this submission cleared the flag
 
 
 _APPLIED_STAGES = frozenset({"applied", "interview", "offer", "withdrawn", "withdrawn_fallback"})
@@ -122,13 +129,30 @@ def _handle_duplicate(
     existing_id: str,
     overwrite_fields: dict[str, str],
 ) -> IngestResult:
-    """Fetch the existing row and route to the right resurface path.
+    """Bring an archived match back, then route the existing row to the right resurface path.
+
+    Submitting a posting the user archived clears the archive flag first, for every outcome
+    (#1465): only the flag changes on the ``already_applied`` and ``not_selected`` paths, which
+    keep their "no stage mutation" contract. The clear commits on its own (``unarchive_jobs``
+    with its default ``commit=True``): those two paths write nothing else, and the resurface
+    paths commit only their own stage write, so no later commit would cover it.
+    ``IngestResult.unarchived`` records it.
 
     A stage write that misses (a prep claim or another move landed since the read) is
     retried once from a fresh read, through the same stage branches, so a row that is now
     applied, rejected or active is handled as such. A second miss writes nothing and
     answers ``duplicate``.
     """
+    unarchived = bool(unarchive_jobs(conn, [existing_id], changed_by="ingest"))
+    result = _route_with_retry(conn, existing_id, overwrite_fields)
+    return replace(result, unarchived=unarchived)
+
+
+def _route_with_retry(
+    conn: sqlite3.Connection,
+    existing_id: str,
+    overwrite_fields: dict[str, str],
+) -> IngestResult:
     row = conn.execute(_DUPLICATE_ROW_SQL, (existing_id,)).fetchone()
     result = _route_duplicate(conn, row, overwrite_fields)
     if result is not None:
@@ -162,7 +186,8 @@ def ingest_manual_job(
 ) -> IngestResult:
     """Insert one manually-submitted job into ``jobs`` (or report a dup).
 
-    ``conn`` is committed on insert; no commit on duplicate.
+    ``conn`` is committed on insert. A duplicate commits only what it writes: the resurface
+    write, and the archive flag it clears when the matched job was archived (#1465).
 
     Inputs are trimmed; ``title`` and ``company`` pass through
     ``clean_title`` / ``clean_company`` so fingerprints line up with

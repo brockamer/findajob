@@ -180,6 +180,39 @@ def test_the_current_chip_shows_even_with_no_jobs_and_a_chip_with_none_is_hidden
     assert "Backup" not in nav
 
 
+def test_the_archived_chip_shows_with_its_count_and_lists_only_archived_jobs(base: Path, client: TestClient) -> None:
+    _seed_each_view(base)
+    seed_job(
+        base,
+        fingerprint="ar",
+        title="Pier Scheduler",
+        company="Larkspur Provisioning",
+        stage="applied",
+        stage_updated="2026-03-04 09:00:00",
+        archived_at="2026-03-10T09:00:00+00:00",
+    )
+    html = _get(client, "/jobs/?view=archived")
+    nav = html[html.index('aria-label="Which jobs"') :]
+    nav = nav[: nav.index("</nav>")]
+    assert re.search(r'aria-current="true">Archived <span class="n">1</span>', nav)
+    # All no longer counts an archived job, and it lists none.
+    assert re.search(r">All <span class=\"n\">6</span>", nav)
+    text = _list_text(html)
+    assert "Pier Scheduler" in text and "Archived" in text and "Dock Supervisor" not in text
+    assert "Pier Scheduler" not in visible_text(_get(client, "/jobs/"))
+    assert "Pier Scheduler" not in visible_text(_get(client, "/jobs/?view=applied"))
+
+
+def test_the_archived_chip_is_hidden_when_empty_unless_it_is_current(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="one", relevance_score=9)
+    quiet = visible_text(_get(client, "/jobs/"))
+    assert "Archived" not in quiet
+    html = _get(client, "/jobs/?view=archived")
+    nav = html[html.index('aria-label="Which jobs"') :]
+    nav = nav[: nav.index("</nav>")]
+    assert re.search(r'aria-current="true">Archived <span class="n">0</span>', nav)
+
+
 def test_each_chip_lists_its_own_rows(base: Path, client: TestClient) -> None:
     _seed_each_view(base)
     expected = {

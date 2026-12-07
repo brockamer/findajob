@@ -35,7 +35,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -458,7 +458,9 @@ def change_reject_reason(conn: sqlite3.Connection, job: Any, new_reason: str, *,
 
 def notify_waitlist_resurface(conn: sqlite3.Connection, company: str) -> None:
     """If there are waitlisted jobs at this company, send a notification."""
-    rows = conn.execute("SELECT title FROM jobs WHERE company = ? AND stage = 'waitlisted'", (company,)).fetchall()
+    rows = conn.execute(
+        "SELECT title FROM jobs WHERE company = ? AND stage = 'waitlisted' AND archived_at IS NULL", (company,)
+    ).fetchall()
     if not rows:
         return
     titles = [r["title"] for r in rows]
@@ -469,6 +471,112 @@ def notify_waitlist_resurface(conn: sqlite3.Connection, company: str) -> None:
         start_new_session=True,
     )
     log_event("waitlist_resurface", company=company, count=len(titles))
+
+
+# ── Archive: a flag on ``jobs.archived_at``, never a stage (#1465) ───────────
+
+ARCHIVE_AUDIT_FIELD = "archived"
+"""``audit_log.field_changed`` for an archive or bring-back write. Every reader of the stage
+history filters ``field_changed='stage'``, so this field changes none of them."""
+
+
+def _flip_archive(
+    conn: sqlite3.Connection,
+    job_ids: Sequence[str],
+    *,
+    archive: bool,
+    batch: str | None,
+    changed_by: str,
+    event: str,
+    commit: bool,
+) -> list[str]:
+    """Shared body of :func:`archive_jobs` and :func:`unarchive_jobs`: one conditional UPDATE per id."""
+    if isinstance(job_ids, str | bytes):
+        raise TypeError("job_ids must be a sequence of ids, not a single string")
+    if archive:
+        sql = "UPDATE jobs SET archived_at=?, archive_batch=? WHERE id=? AND archived_at IS NULL"
+        old_value, new_value = "0", "1"
+    else:
+        sql = "UPDATE jobs SET archived_at=NULL, archive_batch=NULL WHERE id=? AND archived_at IS NOT NULL"
+        old_value, new_value = "1", "0"
+    now = datetime.now(UTC).isoformat()
+    landed: list[str] = []
+    try:
+        for job_id in job_ids:
+            params = (now, batch, job_id) if archive else (job_id,)
+            if conn.execute(sql, params).rowcount != 1:
+                continue
+            # Explicit strings: write_audit stores str(new_value), so None would be stored as "None".
+            write_audit(conn, job_id, ARCHIVE_AUDIT_FIELD, old_value, new_value, changed_by=changed_by, commit=False)
+            landed.append(job_id)
+        if commit:
+            conn.commit()
+    except Exception:
+        if commit:
+            conn.rollback()  # all or nothing: a caller that commits later must not persist half a batch
+        raise
+    if commit:
+        # An event says a write landed, so it is logged only for a write this call committed.
+        for job_id in landed:
+            _log_archive_event(conn, event, job_id, batch)
+    return landed
+
+
+def _log_archive_event(conn: sqlite3.Connection, event: str, job_id: str, batch: str | None) -> None:
+    try:
+        row = conn.execute("SELECT title, company, stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            log_event(event, job_id=job_id, batch=batch)
+        else:
+            log_event(event, job_id=job_id, company=row[1], title=row[0], stage=row[2], batch=batch)
+    except Exception:
+        pass  # the writes are committed; a log failure must not hide that they landed
+
+
+def archive_jobs(
+    conn: sqlite3.Connection,
+    job_ids: Sequence[str],
+    *,
+    batch: str | None = None,
+    changed_by: str = "user",
+    event: str = "job_archived",
+    commit: bool = True,
+) -> list[str]:
+    """Archive jobs by id; return the ids whose write landed (#1465).
+
+    One conditional ``UPDATE ... WHERE archived_at IS NULL`` per id, so a job already archived,
+    or archived by a concurrent caller, is skipped and not returned. Each landed write adds one
+    ``audit_log`` row (field ``archived``, ``0`` to ``1``) and one ``event`` log line. ``batch``
+    is stored in ``archive_batch`` (the start-fresh sweep shares one id). ``job_ids`` is a
+    sequence of ids; a bare string raises ``TypeError``.
+
+    Writes no ``feedback_log`` row, no ``stage`` audit row, moves no folder and leaves ``stage``,
+    ``stage_updated`` and ``updated_at`` alone.
+
+    With ``commit=True`` (the default) all rows commit together, and an error rolls them all back
+    before it is re-raised, so no half batch persists. A failing event log is swallowed: the writes
+    are already committed. With ``commit=False`` the caller owns the transaction: the helper neither
+    commits nor rolls back, and logs no event (the caller commits, then logs if it wants to).
+    """
+    return _flip_archive(conn, job_ids, archive=True, batch=batch, changed_by=changed_by, event=event, commit=commit)
+
+
+def unarchive_jobs(
+    conn: sqlite3.Connection,
+    job_ids: Sequence[str],
+    *,
+    changed_by: str = "user",
+    event: str = "job_unarchived",
+    commit: bool = True,
+) -> list[str]:
+    """Bring archived jobs back by id; return the ids whose write landed (#1465).
+
+    One conditional ``UPDATE ... WHERE archived_at IS NOT NULL`` per id, clearing ``archived_at``
+    and ``archive_batch``. Each landed write adds one ``audit_log`` row (field ``archived``,
+    ``1`` to ``0``) and one ``event`` log line. Touches nothing else, as :func:`archive_jobs`,
+    and ``commit`` and a bare-string ``job_ids`` behave as they do there.
+    """
+    return _flip_archive(conn, job_ids, archive=False, batch=None, changed_by=changed_by, event=event, commit=commit)
 
 
 def reset_prep_to_scored(
@@ -2625,6 +2733,49 @@ def request_promote(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     except StageMoved:
         return _missed_write(db, job["id"], "scored")
     return ActionResult("done", stage="scored")
+
+
+_ARCHIVE_JOB_SQL = "SELECT id, stage, archived_at FROM jobs WHERE fingerprint=?"
+
+
+def request_archive(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Archive a job without changing its stage (#1465). The flag is ``jobs.archived_at``.
+
+    Gate order: unknown fingerprint (``not_found``) -> already archived (``already``, with the
+    current stage) -> :func:`archive_jobs`; an empty return means a concurrent caller archived it
+    first (``already``). There is no stage gate and no prep-running gate: the flag touches no
+    stage, folder or task, and a prep run that is still going finishes and writes its stage while
+    the job stays archived. ``stage`` on ``done`` is the unchanged stage.
+
+    Writes no ``feedback_log`` row and no ``stage`` audit row, moves no folder and leaves
+    ``updated_at`` alone.
+    """
+    job = db.execute(_ARCHIVE_JOB_SQL, (fingerprint,)).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if job["archived_at"] is not None:
+        return ActionResult("already", stage=job["stage"])
+    if not archive_jobs(db, [job["id"]]):
+        return ActionResult("already", stage=job["stage"])
+    return ActionResult("done", stage=job["stage"])
+
+
+def request_unarchive(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Bring an archived job back, stage unchanged (#1465).
+
+    Gate order: unknown fingerprint (``not_found``) -> not archived (``already``, with the current
+    stage) -> :func:`unarchive_jobs`; an empty return means a concurrent caller brought it back
+    first (``already``). Clears ``archived_at`` and ``archive_batch``. Writes no ``feedback_log``
+    row and no ``stage`` audit row, moves no folder and leaves ``updated_at`` alone.
+    """
+    job = db.execute(_ARCHIVE_JOB_SQL, (fingerprint,)).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if job["archived_at"] is None:
+        return ActionResult("already", stage=job["stage"])
+    if not unarchive_jobs(db, [job["id"]]):
+        return ActionResult("already", stage=job["stage"])
+    return ActionResult("done", stage=job["stage"])
 
 
 def request_reattribute(

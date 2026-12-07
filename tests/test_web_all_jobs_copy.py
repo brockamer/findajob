@@ -46,6 +46,7 @@ CHIP_IDS = (
     "withdrew",
     "fair",
     "weak",
+    "archived",
 )
 
 # The stage codes a user must never read. "applied" and "offer" are also plain words, so they are not here.
@@ -380,6 +381,16 @@ def _seed_world(base: Path) -> None:
         stage_updated="2026-03-05 09:00:00",
     )
     seed(base, fingerprint="rb", title="Receiving clerk", company="Dockside Partners", relevance_score=9)
+    # An archived job keeps its stage but is in no chip but Archived, and is not counted in All (#1465).
+    seed(
+        base,
+        fingerprint="ar",
+        title="Archived Picker",
+        company="Larkspur Provisioning",
+        stage="applied",
+        stage_updated="2026-03-04 09:00:00",
+        archived_at="2026-03-10T09:00:00+00:00",
+    )
     # A duplicate is in no chip and is not counted in All.
     seed(base, fingerprint="du", title="Dupe Posting", company="Harbor Freight Co-op", relevance_score=9, dupe_of="n9")
 
@@ -400,10 +411,13 @@ CHIP_TITLES: dict[str, tuple[str, ...]] = {
     "withdrew": ("Safety Officer",),
     "fair": ("Stock Clerk", "Inventory Clerk"),
     "weak": ("Night Porter", "Loading Hand", "Archive Clerk"),
+    "archived": ("Archived Picker",),
 }
 ALL_ONLY_TITLES = ("Dock Hand", "Yard Hand", "Parts Runner", "Receiving clerk")
 DUPLICATE_TITLE = "Dupe Posting"
-EVERY_TITLE = tuple(t for titles in CHIP_TITLES.values() for t in titles) + ALL_ONLY_TITLES
+ARCHIVED_TITLES = CHIP_TITLES["archived"]
+# Every title the All chip lists: the archived job is in the Archived chip alone.
+EVERY_TITLE = tuple(t for view, titles in CHIP_TITLES.items() if view != "archived" for t in titles) + ALL_ONLY_TITLES
 
 # The count on each chip in this world (the duplicate is in none).
 COUNTS = {"all": 30, **{view: len(titles) for view, titles in CHIP_TITLES.items()}}
@@ -459,6 +473,7 @@ FULL_WORDS: dict[str, tuple[str, ...]] = {
     "withdrew": ("Withdrew 10 days ago · Role changed",),
     "fair": ("Fair match", "Found 2 days ago"),
     "weak": ("Weak match", "Found 30 days ago"),
+    "archived": ("Archived", "Applied 8 days ago"),
 }
 COMPACT_WORDS: dict[str, tuple[str, ...]] = {
     "new": ("New", "2 days ago"),
@@ -475,6 +490,7 @@ COMPACT_WORDS: dict[str, tuple[str, ...]] = {
     "withdrew": ("Withdrew", "10 days ago"),
     "fair": ("2 days ago",),  # no pill: only the New chip's rows read "New"
     "weak": ("30 days ago",),
+    "archived": ("Archived", "8 days ago"),
 }
 # Words that belong to another chip's rows. Each is absent from the chip named, full and compact.
 OTHER_CHIPS_WORDS: dict[str, tuple[str, ...]] = {
@@ -545,9 +561,11 @@ def test_each_chip_shows_its_own_rows_in_plain_words(client: TestClient, view: s
         # Exclusive by construction: no other chip's job, no all-only job, and never the duplicate.
         # (The "You applied here before: <title>" extra names another job on purpose.)
         rows = re.sub(r"You applied here before: [^.]*\.", "", text)
-        for title in set(EVERY_TITLE) - set(titles):
+        for title in (set(EVERY_TITLE) | set(ARCHIVED_TITLES)) - set(titles):
             assert re.search(rf"(?<![\w]){re.escape(title)}(?![\w])", rows) is None, (url, title)
     assert DUPLICATE_TITLE not in text, url
+    if view != "archived":
+        assert not any(t in text for t in ARCHIVED_TITLES), url
 
     words = (COMPACT_WORDS if compact else FULL_WORDS).get(view, ())
     for word in words:
@@ -590,13 +608,14 @@ def test_the_chip_counts_are_the_only_numbers_beside_a_chip_label(client: TestCl
         ("withdrew", "Withdrew"),
         ("fair", "Fair matches"),
         ("weak", "Weak matches"),
+        ("archived", "Archived"),
     ):
         assert f'href="/jobs/?view={view}"' in nav, view
         assert re.search(rf'>{re.escape(label)} <span class="n">{COUNTS[view]}</span>', nav), (view, label)
     # Nothing but the labels and their counts is in the row of chips.
     labels = (
         "All New Ready for you Researching Applied Interviewing Offer Later Backup Check this one "
-        "You passed They passed Withdrew Fair matches Weak matches"
+        "You passed They passed Withdrew Fair matches Weak matches Archived"
     )
     assert re.sub(r"\s+\d+", "", visible_text(nav)) == "Which jobs " + labels
 
@@ -604,7 +623,7 @@ def test_the_chip_counts_are_the_only_numbers_beside_a_chip_label(client: TestCl
 def test_every_chip_nav_is_only_labels_and_counts(client: TestClient) -> None:
     """On each chip's own page the chip row reads as labels and counts, and no chip link carries a label or title."""
     labels = "All|New|Ready for you|Researching|Applied|Interviewing|Offer|Later|Backup|Check this one"
-    labels += "|You passed|They passed|Withdrew|Fair matches|Weak matches"
+    labels += "|You passed|They passed|Withdrew|Fair matches|Weak matches|Archived"
     exact = re.compile(rf"^Which jobs(?: (?:{labels}) \d+)+$")
     for view in CHIP_IDS:
         nav = _chip_nav(_get(client, f"/jobs/?view={view}"))

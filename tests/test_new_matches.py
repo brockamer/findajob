@@ -230,3 +230,39 @@ def test_load_queue_with_kept_given_skips_the_disk_check(base: Path, monkeypatch
         conn.close()
     assert "brief8" not in {i.fingerprint for i in expected}
     assert "brief8" in {i.fingerprint for i in everything}
+
+
+def test_an_archived_job_is_in_neither_decide_group(base: Path) -> None:
+    """#1465: an archived scored 8 and an archived manual_review row are not dealt as cards."""
+    _seed_mixed(base)
+    seed_job(
+        base,
+        fingerprint="arch_s8",
+        company="Archive Co 1",
+        title="Archivist 1",
+        relevance_score=8,
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(
+        base,
+        fingerprint="arch_check",
+        company="Archive Co 2",
+        title="Archivist 2",
+        stage="manual_review",
+        relevance_score=None,
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    conn = _conn(base)
+    try:
+        items = new_matches.load_queue(conn)
+        fps = [i.fingerprint for i in items]
+        sql, params = board._dashboard_query(parse_filter_params(filter_registry.DASHBOARD_COLUMNS, {}))
+        dash = {r["fingerprint"] for r in conn.execute(sql, params).fetchall()}
+        sql, params = board._review_query(parse_filter_params(filter_registry.REVIEW_COLUMNS, {}))
+        review = {r["fingerprint"] for r in conn.execute(sql, params).fetchall()}
+    finally:
+        conn.close()
+    assert fps == ["s9", "g7_new", "g7_old", "check_new", "check_old"]
+    assert new_matches.counts(items) == (1, 2, 2)
+    assert not {"arch_s8", "arch_check"} & (dash | review)
+    assert new_matches.NOT_ARCHIVED_SQL == "jobs.archived_at IS NULL"

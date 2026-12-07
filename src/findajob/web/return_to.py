@@ -33,7 +33,8 @@ LATER = "later"
 PASSED = "passed"
 THEY_PASSED = "they_passed"
 WITHDREW = "withdrew"
-LIST_DONE = frozenset({LATER, PASSED, THEY_PASSED, WITHDREW})
+BROUGHT_BACK = "brought_back"  # Bring back from the Archived chip (#1465)
+LIST_DONE = frozenset({LATER, PASSED, THEY_PASSED, WITHDREW, BROUGHT_BACK})
 # The words of the back link. One place, so they are easy to change.
 BACK_TO_ALL_JOBS = "Back to All jobs"
 BACK_TO_NEXT = "Back to Next steps"

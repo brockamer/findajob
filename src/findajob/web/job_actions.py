@@ -59,6 +59,7 @@ LIST_RESULT_LATER = "Moved to Later"
 LIST_RESULT_PASSED = "Passed"
 LIST_RESULT_THEY_PASSED = "They passed"
 LIST_RESULT_WITHDREW = "Withdrew"
+LIST_RESULT_BROUGHT_BACK = "Brought back"
 CHANGE_REASON = "Change reason"
 UNDO = "Undo"
 
@@ -96,6 +97,7 @@ NOTICES: dict[str, str] = {
 DONE_NOTICES: dict[str, str] = {
     "hidden": "findajob will hide jobs like this from now on.",
     "notes_saved": "Notes saved.",
+    "brought_back": "Brought back. This job is in your lists again.",
 }
 
 # The task kinds each free-mode refusal code speaks for (``materials._free_mode_notice``).
@@ -135,6 +137,7 @@ class ResultLine:
 
     ``title_href`` and each of ``links`` (``(text, href)``) go to the job page, with the origin and ``#actions``.
     ``undo_action`` is the address of the existing undo route, with the origin; the template posts to it.
+    It is ``""`` for a line with no Undo (Bring back), and the template then draws no Undo form.
     """
 
     label: str
@@ -148,8 +151,8 @@ class ResultLine:
 @dataclass(frozen=True)
 class _ListDone:
     label: str
-    stage: str  # the job's stage the line is true for
-    undo_route: str
+    stage: str | None  # the job's stage the line is true for; None: true while the job is not archived
+    undo_route: str  # "" for a line with no Undo
     change_reason: bool
 
 
@@ -158,6 +161,7 @@ _LIST_DONE: dict[str, _ListDone] = {
     return_to.PASSED: _ListDone(LIST_RESULT_PASSED, "rejected", "undo-pass", True),
     return_to.THEY_PASSED: _ListDone(LIST_RESULT_THEY_PASSED, "not_selected", "undo-they-passed", True),
     return_to.WITHDREW: _ListDone(LIST_RESULT_WITHDREW, "withdrawn", "undo-withdrew", False),
+    return_to.BROUGHT_BACK: _ListDone(LIST_RESULT_BROUGHT_BACK, None, "", False),
 }
 assert set(_LIST_DONE) == set(return_to.LIST_DONE)
 
@@ -167,16 +171,25 @@ def list_result(
 ) -> ResultLine | None:
     """The result line for ``?done=<code>&job=<fingerprint>`` on a list, or ``None``.
 
-    ``done`` must be one of the four list codes and ``raw_job`` a well-formed fingerprint of a job whose
+    ``done`` must be one of the list codes and ``raw_job`` a well-formed fingerprint of a job whose
     stage is the one that code leaves it in now, so a reload after Undo, a stale link and a crafted value
-    show nothing. No request value is echoed: the text is fixed words and the job's own title.
+    show nothing. Bring back has no stage: its check is only that the job is not archived, so its line
+    shows for any job that is not archived, and it has no Undo (#1465). No request value is echoed: the
+    text is fixed words and the job's own title.
     """
     fingerprint = return_to.parse_fingerprint(raw_job)
     spec = _LIST_DONE.get(done or "")
     if spec is None or fingerprint is None:
         return None
-    row = db.execute("SELECT title, synthetic, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
-    if row is None or row["stage"] != spec.stage:
+    row = db.execute(
+        "SELECT title, synthetic, stage, archived_at FROM jobs WHERE fingerprint = ?", (fingerprint,)
+    ).fetchone()
+    if row is None:
+        return None
+    if spec.stage is None:
+        if row["archived_at"] is not None:
+            return None
+    elif row["stage"] != spec.stage:
         return None
     job_page = return_to.job_page_url(fingerprint)
     href = f"{job_page}{origin.query()}#actions"
@@ -185,7 +198,7 @@ def list_result(
         title=job_story.display_title(row["title"], bool(row["synthetic"])),
         title_href=href,
         links=((CHANGE_REASON, href),) if spec.change_reason else (),
-        undo_action=f"{job_page}{spec.undo_route}{origin.query()}",
+        undo_action=f"{job_page}{spec.undo_route}{origin.query()}" if spec.undo_route else "",
     )
 
 
@@ -301,6 +314,20 @@ _APPLIED_GROUP = frozenset({"applied", "response_received", "interview", "offer"
 
 def _applied_button(synthetic: bool, kind: str = "") -> Button:
     return Button("I sent it" if synthetic else "I applied", "applied", kind)
+
+
+ARCHIVED_LINE = "You archived this job. It stays out of your lists until you bring it back."
+BRING_BACK_FROM_ARCHIVE = "Bring back"
+
+
+def archived_panel() -> ActionPanel:
+    """The panel of an archived job (#1465): one line and one button, Bring back.
+
+    It replaces ``build_panel``'s answer while ``jobs.archived_at`` is set, so the page offers no
+    Research, I applied or Pass on a job that stays out of the user's lists. Notes and documents are
+    not part of the panel and work as before.
+    """
+    return ActionPanel(line=ARCHIVED_LINE, buttons=[Button(BRING_BACK_FROM_ARCHIVE, "unarchive", "primary")])
 
 
 def build_panel(

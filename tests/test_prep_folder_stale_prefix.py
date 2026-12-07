@@ -143,7 +143,7 @@ def _health_body(monkeypatch: pytest.MonkeyPatch, base: Path, rows: list[tuple[s
     conn.execute(
         "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
         "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
-        "speculative_briefing_folder TEXT)"
+        "speculative_briefing_folder TEXT, archived_at TEXT)"
     )
     conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     for company, stage, path in rows:

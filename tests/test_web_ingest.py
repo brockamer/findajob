@@ -39,7 +39,9 @@ CREATE TABLE jobs (
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')),
     dupe_of TEXT DEFAULT '',
-    synthetic INTEGER NOT NULL DEFAULT 0
+    synthetic INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT,
+    archive_batch TEXT
 );
 CREATE TABLE audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -355,3 +357,56 @@ def test_duplicate_low_scored_marks_operator(client: TestClient) -> None:
     row = conn.execute("SELECT scored_by FROM jobs").fetchone()
     conn.close()
     assert row[0] == "operator"
+
+
+_UNARCHIVED_SENTENCE = "It was archived, so findajob brought it back."
+
+
+@pytest.mark.parametrize(
+    ("stage", "outcome"),
+    [("scored", "resurfaced"), ("applied", "already_applied"), ("not_selected", "not_selected")],
+)
+def test_an_archived_match_says_it_was_brought_back(client: TestClient, stage: str, outcome: str) -> None:
+    """#1465: the result tells the user the posting was archived and is back."""
+    _insert_existing_job(client._db_path, stage=stage)  # type: ignore[attr-defined]
+    conn = sqlite3.connect(client._db_path)  # type: ignore[attr-defined]
+    conn.execute("UPDATE jobs SET archived_at='2026-03-11T10:00:00+00:00'")
+    conn.commit()
+    conn.close()
+    data = dict(_VALID_FORM)
+    data["location"] = "San Francisco, CA"
+
+    resp = client.post("/ingest/manual", data=data)
+
+    assert f'data-outcome="{outcome}"' in resp.text
+    assert resp.text.count(_UNARCHIVED_SENTENCE) == 1
+    assert _fetch_one(client)["archived_at"] is None
+    # The sentence follows the link paragraph, so "...Here's where you left it:" is followed by the link.
+    assert resp.text.index("Open the job") < resp.text.index(_UNARCHIVED_SENTENCE)
+
+
+def test_an_archived_match_that_ends_as_a_duplicate_still_says_so(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_existing_job(client._db_path, stage="applied")  # type: ignore[attr-defined]
+    conn = sqlite3.connect(client._db_path)  # type: ignore[attr-defined]
+    conn.execute("UPDATE jobs SET archived_at='2026-03-11T10:00:00+00:00'")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr("findajob.ingest._route_duplicate", lambda *a, **k: None)
+    resp = client.post("/ingest/manual", data={**_VALID_FORM, "location": "San Francisco, CA"})
+    assert 'data-outcome="duplicate"' in resp.text
+    assert resp.text.count(_UNARCHIVED_SENTENCE) == 1
+    assert resp.text.index("Nothing new was added.") < resp.text.index(_UNARCHIVED_SENTENCE)
+
+
+def test_a_match_that_was_not_archived_does_not_say_so(client: TestClient) -> None:
+    _insert_existing_job(client._db_path, stage="scored")  # type: ignore[attr-defined]
+    data = dict(_VALID_FORM)
+    data["location"] = "San Francisco, CA"
+    resp = client.post("/ingest/manual", data=data)
+    assert 'data-outcome="resurfaced"' in resp.text
+    assert _UNARCHIVED_SENTENCE not in resp.text
+    fresh = client.post("/ingest/manual", data={**_VALID_FORM, "company": "Other Co", "url": "https://x.test/9"})
+    assert 'data-outcome="success"' in fresh.text
+    assert _UNARCHIVED_SENTENCE not in fresh.text

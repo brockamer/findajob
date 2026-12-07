@@ -46,6 +46,8 @@ _CLOSED_STAGES = frozenset({"rejected", "not_selected", "withdrawn", "withdrawn_
 
 # The All jobs chip of the same name, and the pill a job to check wears.
 CHECK_LABEL = "Check this one"
+# The All jobs chip of the same name, and the pill every archived row wears (#1465).
+ARCHIVED_LABEL = "Archived"
 
 
 def status_pill(
@@ -56,7 +58,7 @@ def status_pill(
     has_briefing: bool = False,
     drafting: bool = False,
     set_aside: bool = False,
-    match_group: Literal["new", "check", "other"] = "new",
+    match_group: Literal["new", "check", "other", "archived"] = "new",
 ) -> tuple[str, str]:
     """Return (label, tone) for a stage. Never a raw code; an unknown stage reads "New".
 
@@ -66,9 +68,12 @@ def status_pill(
     ``match_group`` says which All jobs chip holds the job: ``all_jobs`` computes it with the
     chips' own rule. A job to check reads "Check this one". A job no chip holds that would
     otherwise read "New" (a scored job outside the New chip) gets an empty label, which the
-    template skips; no other stage reads differently. The default, "new", is for a caller with no
-    chip (the job page): it keeps "New".
+    template skips; no other stage reads differently. A job in the Archived chip reads "Archived"
+    whatever its stage (#1465): its story line still says where it stood. The default, "new", is for
+    a caller with no chip (the job page): it keeps "New".
     """
+    if match_group == "archived":
+        return (ARCHIVED_LABEL, "")
     if match_group == "check":
         return (CHECK_LABEL, "")
     if stage == "scored" and match_group == "other" and not has_briefing:

@@ -65,7 +65,7 @@ _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
     "relevance_score, strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, "
     "stage_updated, created_at, synthetic, dupe_of, reject_reason, user_notes, "
-    "prep_folder_path, speculative_briefing_folder, shadow_evidence"
+    "prep_folder_path, speculative_briefing_folder, shadow_evidence, archived_at"
 )
 
 _NO_DOCS: dict[str, list[job_documents.Document]] = {}
@@ -122,11 +122,15 @@ def _prep_pack(
     row: sqlite3.Row,
     notice: str,
 ) -> dict[str, Any]:
-    """What the Interviewing step shows instead of its plain document list."""
+    """What the Interviewing step shows instead of its plain document list.
+
+    An archived job shows its documents but no control that makes or redoes one (#1465).
+    """
+    archived = row["archived_at"] is not None
     study = None
     cards: list[Any] = []
     if folder is not None:
-        if row["stage"] == "interview":
+        if row["stage"] == "interview" and not archived:
             try:
                 study = _build_study_materials_context(folder, db=db, job_id=row["id"])
             except OSError:
@@ -135,8 +139,8 @@ def _prep_pack(
     writing_notes = find_active_for_subject(db, row["id"], "interview_prep") is not None
     return {
         "writing_notes": writing_notes,
-        # Redo only at the Interviewing stage, and never while a run is writing the notes.
-        "can_redo": row["stage"] == "interview" and not writing_notes,
+        # Redo only at the Interviewing stage, never while a run is writing the notes, never on an archived job.
+        "can_redo": row["stage"] == "interview" and not writing_notes and not archived,
         "study": study,
         "cards": [c for c in cards if isinstance(c, dict)],
         "error": notice,
@@ -144,16 +148,16 @@ def _prep_pack(
 
 
 def _listen(
-    folder: Path, db: sqlite3.Connection, job_id: str, notice: str, *, notes_ready: bool
+    folder: Path, db: sqlite3.Connection, job_id: str, notice: str, *, notes_ready: bool, archived: bool = False
 ) -> dict[str, Any] | None:
     """The Listen block, or None when there is nothing to show.
 
     One row per podcast format. Only the label, file name, whether the episode exists
     and whether one is being made are read: no length, size or time. An episode can be
     made only when a key is set and the Interview notes exist in a real prep folder
-    (``notes_ready``); an episode that already exists always shows.
+    (``notes_ready``); an episode that already exists always shows. An archived job makes none (#1465).
     """
-    can_make = notes_ready and gemini_key_usable()
+    can_make = notes_ready and not archived and gemini_key_usable()
     try:
         entries = _build_podcast_context(folder, db=db, job_id=job_id)
     except OSError:
@@ -343,7 +347,9 @@ def job_page(
     if folder is not None and any(s.key in _LISTEN_STEPS for s in steps):
         podcast_notice = _error_notice(request.query_params.get("podcast_error", ""), _PODCAST_ERRORS, _PODCAST_KINDS)
         notes_ready = prep_folder is not None and any(d.key == "interview_notes" for d in docs.get("interviewing", []))
-        listen = _listen(folder, db, row["id"], podcast_notice, notes_ready=notes_ready)
+        listen = _listen(
+            folder, db, row["id"], podcast_notice, notes_ready=notes_ready, archived=row["archived_at"] is not None
+        )
         if listen is not None:
             next(s for s in steps if s.current).extra["listen"] = listen
 
@@ -370,6 +376,9 @@ def job_page(
         short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
         weak_match=actions.is_weak_match(row["relevance_score"]),
     )
+    if row["archived_at"] is not None:
+        # An archived job offers only Bring back: no Research or Applied on a job the user's lists leave out (#1465).
+        panel = job_actions.archived_panel()
     query = request.query_params
     action_notice = _action_notice(query.get("action_error", ""))
     notes_notice = ""
@@ -762,6 +771,29 @@ def bring_back(
     origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     return _back(fingerprint, error=_error_code(actions.request_reactivate(db, fingerprint)), origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/unarchive")
+def unarchive(
+    request: Request,
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """Bring an archived job back (#1465): one ``request_unarchive`` call, no gate of its own.
+
+    A job brought back from an All jobs list answers 303 to that list with ``done=brought_back`` for its
+    one-line result (no Undo). With no origin, a Next steps origin or an HTMX request it answers the job
+    page, whose notice says the job is in the lists again. A job that is not archived answers the job
+    page with no notice.
+    """
+    result = actions.request_unarchive(db, fingerprint)
+    error = _error_code(result)
+    if origin is not None and origin.name == return_to.FROM_ALL_JOBS:
+        if (to_list := _to_list(request, fingerprint, "", origin, result, return_to.BROUGHT_BACK)) is not None:
+            return to_list
+    done = return_to.BROUGHT_BACK if result.outcome == "done" else None
+    return _back(fingerprint, done=done, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/bring-back-research")

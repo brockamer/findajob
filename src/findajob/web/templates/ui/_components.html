@@ -30,11 +30,11 @@
 
 {# The one line a list shows after Later, Pass, They passed or Withdrew took the user back to it (#1461).
    r is a job_actions.ResultLine: its label and title, the title's link, an optional link (Change reason) and
-   the Undo, a plain post to the existing undo route. #}
+   the Undo, a plain post to the existing undo route (none when undo_action is empty: Bring back). #}
 {% macro result_line(r) -%}
   <div class="job-notice" role="status">{{ r.label }}: <a href="{{ r.title_href }}">{{ r.title }}</a>.
     {%- for text, href in r.links %} <a href="{{ href }}">{{ text }}</a>{% endfor %}
-    <form class="inline-form" method="post" action="{{ r.undo_action }}"><button class="btn sm" type="submit">{{ r.undo_label }}</button></form></div>
+    {% if r.undo_action %}<form class="inline-form" method="post" action="{{ r.undo_action }}"><button class="btn sm" type="submit">{{ r.undo_label }}</button></form>{% endif %}</div>
 {%- endmacro %}
 
 {# A small status word. tone: "", "accent", "good", "warn", "bad", "violet". #}

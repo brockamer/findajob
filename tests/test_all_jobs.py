@@ -107,6 +107,7 @@ def test_view_ids_and_order_are_the_frozen_contract() -> None:
         "withdrew",
         "fair",
         "weak",
+        "archived",
     ]
     assert [v.label for v in all_jobs.VIEWS] == [
         "All",
@@ -124,6 +125,7 @@ def test_view_ids_and_order_are_the_frozen_contract() -> None:
         "Withdrew",
         "Fair matches",
         "Weak matches",
+        "Archived",
     ]
 
 
@@ -265,6 +267,126 @@ def test_a_duplicate_is_in_no_chip_in_any_stage(base: Path) -> None:
         conn.close()
 
 
+def test_an_archived_job_is_in_no_chip_and_not_in_all(base: Path) -> None:
+    """#1465: archiving is a flag, so a job of every stage leaves every chip and the All count."""
+    for i, stage in enumerate(job_story.STAGES):
+        seed_job(
+            base,
+            fingerprint=f"arch_{stage}",
+            stage=stage,
+            relevance_score=None if stage in ("discovered", "enriched") else 8,
+            company=f"Archive Co {i}",
+            title=f"Archivist {i}",
+            archived_at="2026-03-11T10:00:00+00:00",
+        )
+    kept = make_folder(base, "arch-kept", {"briefing.md": "# Briefing\n"})
+    seed_job(
+        base,
+        fingerprint="arch_kept",
+        company="Archive Co K",
+        title="Archivist K",
+        relevance_score=8,
+        prep_folder_path=str(kept),
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(
+        base,
+        fingerprint="arch_fair",
+        company="Archive Co F",
+        title="Archivist F",
+        relevance_score=6,
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(
+        base,
+        fingerprint="arch_weak",
+        company="Archive Co W",
+        title="Archivist W",
+        relevance_score=3,
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(base, fingerprint="live", relevance_score=9)
+    archived = {f"arch_{s}" for s in job_story.STAGES} | {"arch_kept", "arch_fair", "arch_weak"}
+    conn = _conn(base)
+    try:
+        for view in all_jobs.VIEWS:
+            if view.id != "archived":
+                assert not archived & _fps(conn, view.id), view.id
+        assert _fps(conn, "new") == {"live"}
+        assert _fps(conn, "archived") == archived
+        got = all_jobs.counts(conn)
+        assert got["all"] == 1
+        assert got["archived"] == len(archived)
+        assert got == {v.id: len(_fps(conn, v.id)) for v in all_jobs.VIEWS}
+    finally:
+        conn.close()
+
+
+def test_an_archived_application_still_hides_a_scored_sibling_from_new(base: Path) -> None:
+    """#1465: the sibling rule keeps counting an archived applied job; you did apply."""
+    seed_job(
+        base,
+        fingerprint="arch_applied",
+        stage="applied",
+        company="Lakeside Supply",
+        title="Operations Coordinator",
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(base, fingerprint="sib", company="Lakeside Supply", title="Operations Coordinator", relevance_score=9)
+    conn = _conn(base)
+    try:
+        assert _fps(conn, "new") == set()
+        assert "sib" in _fps(conn, "all")
+        assert new_matches.load_queue(conn) == []
+    finally:
+        conn.close()
+
+
+def test_the_archived_chip_holds_every_archived_job_that_is_not_a_duplicate(base: Path) -> None:
+    """#1465: the Archived chip is the flag, whatever the stage; an archived duplicate is in no chip."""
+    at = "2026-03-11T10:00:00+00:00"
+    for i, stage in enumerate(job_story.STAGES):
+        seed_job(
+            base,
+            fingerprint=f"a_{stage}",
+            stage=stage,
+            company=f"Archive Co {i}",
+            title=f"Archivist {i}",
+            archived_at=at,
+        )
+    seed_job(base, fingerprint="a_dupe", stage="rejected", dupe_of="id-a_scored", archived_at=at)
+    seed_job(base, fingerprint="a_dupe_scored", relevance_score=9, dupe_of="id-a_scored", archived_at=at)
+    seed_job(base, fingerprint="live", relevance_score=9)
+    conn = _conn(base)
+    try:
+        assert _fps(conn, "archived") == {f"a_{s}" for s in job_story.STAGES}
+        assert not {"a_dupe", "a_dupe_scored"} & {fp for v in all_jobs.VIEWS for fp in _fps(conn, v.id)}
+        got = all_jobs.counts(conn)
+        assert got["archived"] == len(job_story.STAGES)
+        assert got["all"] == 1 and got["new"] == 1
+        assert got["archived"] == len(_fps(conn, "archived"))
+    finally:
+        conn.close()
+
+
+def test_every_archived_row_wears_the_archived_pill_and_tells_its_stage_in_the_story(base: Path) -> None:
+    """#1465: the pill is "Archived" even for a check row, which would otherwise read Check or New."""
+    at = "2026-03-11T10:00:00+00:00"
+    seed_job(base, fingerprint="a_mr", stage="manual_review", relevance_score=None, archived_at=at)
+    seed_job(base, fingerprint="a_sc", relevance_score=8, company="Other Co", archived_at=at)
+    seed_job(base, fingerprint="a_ap", stage="applied", company="Third Co", archived_at=at)
+    add_stage(base, "id-a_ap", "applied", at="2026-03-09 10:00:00", old="briefing_ready")
+    for fp in ("a_mr", "a_sc", "a_ap"):
+        v = _rv(base, fp, view="archived")
+        assert v.pill == "Archived", fp
+    assert _rv(base, "a_ap", view="archived").story.startswith("Applied 3 days ago")
+    assert _rv(base, "a_sc", view="archived").story.startswith("Found 2 days ago")
+
+
+def test_the_archived_chip_sorts_by_found_by_default() -> None:
+    assert all_jobs.ListState.parse({"view": "archived"}).effective_sort == "found"
+
+
 # ── The row model (D5) ────────────────────────────────────────────────────────
 
 TODAY = date(2026, 3, 12)  # the default seeded ``created_at`` is 2026-03-10: "2 days ago"
@@ -280,6 +402,7 @@ def _rv(
     base: Path,
     fp: str,
     *,
+    view: str = "all",
     show: tuple[str, ...] = (),
     drafting: bool = False,
     reasons: tuple[str, ...] = (),
@@ -289,7 +412,7 @@ def _rv(
     conn = _conn(base)
     try:
         kept = new_matches.kept_briefing_fingerprints(conn)
-        state = all_jobs.ListState()
+        state = all_jobs.ListState.parse({"view": view})
         rows, _ = all_jobs.list_query(conn, state, kept, 0)
         row = next(r for r in rows if r["fingerprint"] == fp)
         return all_jobs.row_view(

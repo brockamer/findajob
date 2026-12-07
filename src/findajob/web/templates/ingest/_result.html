@@ -1,4 +1,4 @@
-{# Ingest submit result partial — swapped into #ingest-result by HTMX. Context: outcome, message, result, job_url. #}
+{# Ingest submit result partial — swapped into #ingest-result by HTMX. Context: outcome, message, note, result, job_url. #}
 {% set styles = {
   "success":        "border-emerald-300 bg-emerald-50 text-emerald-900",
   "resurfaced":     "border-emerald-300 bg-emerald-50 text-emerald-900",
@@ -21,4 +21,5 @@
       {% endif %}
     </p>
   {% endif %}
+  {% if note %}<p class="mt-2">{{ note }}</p>{% endif %}
 </div>

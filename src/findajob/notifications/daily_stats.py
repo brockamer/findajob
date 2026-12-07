@@ -8,7 +8,7 @@ from findajob.notifications.ntfy import _p, db_connect, send
 def cmd_daily_stats() -> None:
     conn = db_connect()
 
-    # Dashboard queue (score>=7 unprepped, plus all materials_drafted)
+    # Dashboard queue (score>=7 unprepped, plus all materials_drafted). An archived job (#1465) is not waiting.
     queue_count = conn.execute("""
         SELECT COUNT(*) FROM jobs
         WHERE (dupe_of = '' OR dupe_of IS NULL)
@@ -16,6 +16,7 @@ def cmd_daily_stats() -> None:
             (relevance_score >= 7 AND stage IN ('scored', 'manual_review'))
             OR stage = 'materials_drafted'
           )
+          AND archived_at IS NULL
     """).fetchone()[0]
 
     # Jobs flagged but not yet prepped
@@ -23,10 +24,13 @@ def cmd_daily_stats() -> None:
         SELECT COUNT(*) FROM jobs
         WHERE apply_flag = 1
           AND stage NOT IN ('materials_drafted', 'applied', 'rejected', 'withdrawn')
+          AND archived_at IS NULL
     """).fetchone()[0]
 
     # Jobs prepped
-    prepped = conn.execute("SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted'").fetchone()[0]
+    prepped = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE stage = 'materials_drafted' AND archived_at IS NULL"
+    ).fetchone()[0]
 
     # Jobs applied
     applied = conn.execute("SELECT COUNT(*) FROM jobs WHERE stage = 'applied'").fetchone()[0]
