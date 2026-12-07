@@ -63,7 +63,16 @@ from findajob.web.new_matches import (
     REVIEW_BASE_WHERE,
     kept_briefing_fingerprints,
 )
-from findajob.web.return_to import FROM_ALL_JOBS, NEXT, NEXT_ORIGIN, Origin, job_page_url
+from findajob.web.return_to import (
+    DECIDE,
+    FROM_ALL_JOBS,
+    NEXT,
+    NEXT_ORIGIN,
+    Origin,
+    job_page_url,
+    parse_n,
+    parse_skips,
+)
 
 Where = tuple[str, tuple[object, ...]]
 
@@ -366,7 +375,7 @@ def _in_enum_order(name: str, picks: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def origin_from(params: Mapping[str, str]) -> Origin | None:
-    """The list a job page was opened from (#1461): ``from=next``, ``from=jobs``, or ``None``.
+    """The list a job page was opened from (#1461): ``from=next``, ``from=jobs``, ``from=decide``, or ``None``.
 
     Only the exact names are read. For ``jobs`` the list's own state comes through ``ListState.parse``
     (its allow-list) and is rebuilt by ``pairs()``, so no raw request value is carried on. Anything else
@@ -375,6 +384,14 @@ def origin_from(params: Mapping[str, str]) -> Origin | None:
     name = params.get("from")
     if name == NEXT:
         return NEXT_ORIGIN
+    if name == DECIDE:
+        # The deck's place: ``n`` and each ``skip`` pass the deck's own checks, and nothing else is read.
+        # ``collapse_params`` joins a repeated ``skip`` with commas, which no fingerprint contains.
+        pairs: list[tuple[str, str]] = []
+        if (n := parse_n(params.get("n"))) is not None:
+            pairs.append(("n", str(n)))
+        pairs.extend(("skip", s) for s in parse_skips(params.get("skip", "").split(",")))
+        return Origin(DECIDE, tuple(pairs))
     if name == FROM_ALL_JOBS:
         return Origin(FROM_ALL_JOBS, tuple(ListState.parse(params).pairs()))
     return None

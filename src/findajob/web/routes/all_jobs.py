@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 # "Show more" asks for the next page; the first page is ``offset=0``. Five thousand rows is the cap.
 MAX_OFFSET = 5000
-_MULTI = ("match", "remote", "show")
+_MULTI = ("match", "remote", "show", "skip")
 _OFFSET_RE = re.compile(r"^\d{1,4}$")
 
 
