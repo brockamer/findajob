@@ -1246,6 +1246,22 @@ button.chip:hover {
   font-size: 13px;
   color: var(--ink-3);
 }
+/* The posting on the decide card (#1512): the summary reads as a link; the label switches with the open state. */
+.card-posting {
+  margin: 8px 0 0;
+}
+.card-posting > summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--accent);
+}
+.card-posting > summary::-webkit-details-marker {
+  display: none;
+}
+.card-posting:not([open]) .when-open,
+.card-posting[open] .when-closed {
+  display: none;
+}
 .under {
   display: flex;
   flex-wrap: wrap;

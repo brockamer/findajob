@@ -333,7 +333,7 @@ def job_page(
     )
 
     # The posting sits on the Researched step when there is one, else on Found.
-    posting = (row["raw_jd_text"] or "").strip()
+    posting = job_story.posting_text(row["raw_jd_text"])
     target = next((s for s in steps if s.key == "researched"), steps[0])
     target.extra["posting"] = posting
     target.extra["posting_doc"] = posting_doc
