@@ -1,15 +1,17 @@
 {#
   One job. Context: r (RowView), compact, origin_query (the list's own state, appended to the job's address
-  so its page links back here, #1461). The full row is title and company, the status, the
+  so its page links back here, #1461), archived_view (the Archived chip: each row gets Bring back, #1465) and
+  bring_back_label. The full row is title and company, the status, the
   story and the chosen extras; the compact row is one line.
 #}
-{% from "ui/_components.html" import pill, match_mark %}
+{% from "ui/_components.html" import pill, match_mark, button %}
 <li class="jrow{% if compact %} compact{% endif %}">
   <div class="jmain"><a class="jtitle" href="{{ r.href }}{{ origin_query | default("") }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
   <div class="jstatus">
     {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% endif %}
     {% if r.pill %}{{ pill(r.pill, r.tone) }}{% endif %}
     {% if compact and r.ago %}<span class="jago muted small">{{ r.ago }}</span>{% endif %}
+    {% if archived_view %}{{ button(bring_back_label, "ghost", form=r.href ~ "unarchive" ~ (origin_query | default("")), size="sm") }}{% endif %}
   </div>
   {% if not compact %}
   <p class="story">{{ r.story }}</p>

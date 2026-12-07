@@ -174,6 +174,8 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "compact": state.rows == "compact",
         "more_url": _more_url(state, 0, has_more),
         "origin_query": _origin_query(state),
+        "archived_view": state.view == "archived",
+        "bring_back_label": job_actions.BRING_BACK_FROM_ARCHIVE,
         "result": job_actions.list_result(
             db, params.get("done"), params.get("job"), Origin(FROM_ALL_JOBS, tuple(state.pairs()))
         ),
@@ -200,6 +202,8 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "compact": state.rows == "compact",
         "more_url": _more_url(state, offset, has_more),
         "origin_query": _origin_query(state),
+        "archived_view": state.view == "archived",
+        "bring_back_label": job_actions.BRING_BACK_FROM_ARCHIVE,
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
 

@@ -65,7 +65,7 @@ _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
     "relevance_score, strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, "
     "stage_updated, created_at, synthetic, dupe_of, reject_reason, user_notes, "
-    "prep_folder_path, speculative_briefing_folder, shadow_evidence"
+    "prep_folder_path, speculative_briefing_folder, shadow_evidence, archived_at"
 )
 
 _NO_DOCS: dict[str, list[job_documents.Document]] = {}
@@ -370,6 +370,9 @@ def job_page(
         short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
         weak_match=actions.is_weak_match(row["relevance_score"]),
     )
+    if row["archived_at"]:
+        # An archived job offers only Bring back: no Research or Applied on a job the user's lists leave out (#1465).
+        panel = job_actions.archived_panel()
     query = request.query_params
     action_notice = _action_notice(query.get("action_error", ""))
     notes_notice = ""
@@ -762,6 +765,29 @@ def bring_back(
     origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     return _back(fingerprint, error=_error_code(actions.request_reactivate(db, fingerprint)), origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/unarchive")
+def unarchive(
+    request: Request,
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """Bring an archived job back (#1465): one ``request_unarchive`` call, no gate of its own.
+
+    A job brought back from an All jobs list answers 303 to that list with ``done=brought_back`` for its
+    one-line result (no Undo). With no origin, a Next steps origin or an HTMX request it answers the job
+    page, whose notice says the job is in the lists again. A job that is not archived answers the job
+    page with no notice.
+    """
+    result = actions.request_unarchive(db, fingerprint)
+    error = _error_code(result)
+    if origin is not None and origin.name == return_to.FROM_ALL_JOBS:
+        if (to_list := _to_list(request, fingerprint, "", origin, result, return_to.BROUGHT_BACK)) is not None:
+            return to_list
+    done = return_to.BROUGHT_BACK if result.outcome == "done" else None
+    return _back(fingerprint, done=done, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/bring-back-research")

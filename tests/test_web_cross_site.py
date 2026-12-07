@@ -262,6 +262,7 @@ JOB_ROUTE_STAGES: dict[str, str] = {
     "undo-withdrew": "withdrawn",
     "keep-as-backup": "withdrawn",
     "keep": "manual_review",
+    "unarchive": "applied",
     "hide-like-this": "scored",
     "notes": "scored",
 }
@@ -291,6 +292,7 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/undo-withdrew"),
         ("POST", "/jobs/{fingerprint}/keep-as-backup"),
         ("POST", "/jobs/{fingerprint}/keep"),
+        ("POST", "/jobs/{fingerprint}/unarchive"),
         ("POST", "/jobs/{fingerprint}/hide-like-this"),
         ("POST", "/jobs/{fingerprint}/notes"),
     }
@@ -347,7 +349,9 @@ def _seed_for_route(base: Path, route: str) -> None:
 
     from tests.job_page_seed import add_stage, seed_job
 
-    job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route])
+    # Bring back needs an archived job, so a refusal that left the row alone is the middleware's doing.
+    archived = {"archived_at": "2026-03-11T10:00:00+00:00"} if route == "unarchive" else {}
+    job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route], **archived)
     seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
     # The undo routes restore the stage the audit trail says came before.
     prior = {
