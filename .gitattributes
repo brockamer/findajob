@@ -10,3 +10,6 @@ src/findajob/web/static/vendor/** -text
 # Shipped migrations are pinned by SHA-256 in tests/test_migrations_append_only.py.
 # Never convert their line endings, or the pin fails on a checkout that does (#1176).
 src/findajob/migrations/*.sql -text
+
+# Posting fixtures are compared byte-for-byte with fresh conversions and hold CRLF on purpose (#1512).
+tests/fixtures/postings/** -text

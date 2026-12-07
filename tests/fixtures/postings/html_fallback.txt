@@ -1,0 +1,27 @@
+<html><head><style>.cta { color: red; } body { margin: 0; }</style><script>var tracker = "do not show this"; alert(1);</script></head>
+<body onload="track()">
+<div class="job" onclick="openMenu()">
+<h2>Warehouse Safety Coordinator</h2>
+<p>Northgate Storage runs two large warehouses and a small yard. We are hiring a Warehouse Safety Coordinator to keep our people safe and our sites inspection-ready.</p>
+<p><a href="javascript:applyNow()" onclick="track('apply')">Apply now</a></p>
+<h3>Shipping &amp; Receiving focus</h3>
+<p>You will spend most of your time on the floor, watching how work is done and helping teams to do it more safely.</p>
+<ul>
+<li>Run weekly safety walks in both warehouses and the yard.</li>
+<li>Train new hires on forklift, ladder and lifting rules.</li>
+<li>Investigate each incident and write a short report within 24 hours.</li>
+<li>Keep fire, first aid and spill kit checks on schedule.</li>
+</ul>
+<h3>Requirements</h3>
+<ul>
+<li>Two or more years in warehouse safety or operations.</li>
+<li>Experience with a workplace safety certification, or the willingness to earn one.</li>
+<li>Comfortable giving feedback to people on the floor, kindly and clearly.</li>
+<li>Willing to work in the warehouse (&lt;5 minute walk between sites) in all weather.</li>
+</ul>
+<iframe src="https://ads.example.test/frame" width="300" height="250"></iframe>
+<img src="x" onerror="stealCookies()">
+<p>Pay is $31 to $38 an hour. The role is on site in Omaha, Nebraska, Monday to Friday, with a day shift.</p>
+<p>Northgate Storage is an equal opportunity employer.</p>
+</div>
+</body></html>
