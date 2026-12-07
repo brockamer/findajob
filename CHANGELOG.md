@@ -14,10 +14,11 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - **Migration 0022 adds two columns to `jobs` (`archived_at`, `archive_batch`).** It applies itself when the container starts; there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1465)
 - **Migration 0023 adds an index on `jobs`** so the job lists, Next steps and the new-matches deck load faster. It applies itself when the container starts. (#1461 follow-up)
-- **Migration 0024 adds two columns to `jobs` (`jd_clean_md`, `jd_clean_key`)** that cache a tidied copy of a posting. It applies itself when the container starts; there is no operator step. (#1512)
+- **Migration 0024 adds two columns to `jobs` (`jd_clean_md`, `jd_clean_key`)** that cache a tidied copy of a posting. It applies itself when the container starts; there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1512)
 
 ### Added
 
+- Job postings read as formatted text, with headings, paragraphs and lists, and Show original for the text as saved. The first time you open a posting, findajob's AI tidies away website menus and buttons, once per posting; it never changes the posting's words. It shows as Posting tidier on the Models page. (#1512)
 - On the new-matches deck, Read the posting opens the posting right on the card; tap again to fold it. Open the job page is beside Skip. (#1512)
 - All jobs has an Archived list. An archived job keeps its documents and history, stays out of your lists, Next steps and reminders, and comes back with Bring back. Adding an archived job again on Add a job brings it back. (#1465)
 

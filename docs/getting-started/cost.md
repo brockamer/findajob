@@ -46,12 +46,15 @@ LLM cost depends almost entirely on **how much you use findajob to prep applicat
 | `cover_letter_writer` | $0.25–$0.30 | Once per prep; twice when the first draft has to be rewritten because it reads as machine-written |
 | `fit_analyst` | $0.05–$0.10 | Once per prep |
 | `recruiter_critic` | $0.03–$0.05 | Once per prep |
+| `posting_formatter` (Posting tidier) | median $0.00025 | The first time you open a posting, once per posting; skipped in free mode |
 | `outreach_drafter` | $0.04–$0.08 | Once per prep, only if connections.csv uploaded |
 | `company_researcher` | $0.02–$0.05 | Once per prep (no caching across preps) |
 | `resume_change_reviewer` | <$0.01 | Once per prep |
 | `interview_prep` | $0.20–$0.40 | When you flag a job as Interviewing |
 | `candidate_led_briefing` | $0.80–$1.20 | Once per speculative cold-outreach request |
 | `speculative_roles_synth` | $0.05–$0.15 | Once per speculative cold-outreach request |
+
+**Posting tidier** (`posting_formatter`): a tidied posting costs a median of $0.00025, and a posting at the 16,000-character cap costs about $0.0023 at worst (measured on 2026-12-07 on synthetic postings with `deepseek-v3.2`). It runs only for postings you open, once each: a posting you never open costs nothing, and opening it again reads the saved copy. Free mode skips it, so it costs nothing there.
 
 ### Typical totals
 
@@ -92,6 +95,7 @@ Free mode runs part of findajob on OpenRouter's free models, which bill $0. It i
 - **Privacy.** Free models may keep or learn from what you send them. findajob shows that label before it turns free mode on, and sends no `data_collection: deny` request setting to them. Paid calls keep the setting.
 - **A daily limit.** OpenRouter caps free requests per day, and sets the cap itself: at the time of writing, 50 a day for an account that has never bought credit, and 1,000 a day once it has bought at least $10 (check OpenRouter's current terms). A day's triage scores 200–400 jobs, so on the free limit alone it scores part of them and the rest wait for the next run. When the limit is used up, findajob pauses the work and says when it continues; nothing is marked failed. The top of every page shows the pause with **Switch back to paid models**.
 - **Not every step is free.** Only the steps in the shipped list (job scoring, the briefing, the fit analysis, the tailored resume, its change review, the recruiter critique, the onboarding interview and voice-sample redaction) use a free model. Company research, outreach drafts, the cover letter, interview prep, the study guide, flashcards, the podcast script, company discovery and speculative research stay on paid models. With no credit on the account, a step that needs one of those is refused with "This step needs paid models. Add credit on OpenRouter to use it." and nothing starts; with credit, it runs and bills as in the tables above. So a full prep still costs money while free mode is on.
+- **Posting tidier.** Free mode skips it: postings show in the plain layout and no call is made, so it costs nothing there.
 - **Quality.** A free model can be weaker than the default for the same step. Compare a few results before you rely on it.
 
 The monthly spend ceiling counts only what OpenRouter bills, so free calls do not move it. While the ceiling is reached, free-mode calls are refused too, because the ceiling check runs before the free-mode check. To go back, click **Switch back to paid models** on `/settings/models/` or in the pause banner. Your own model choices on that page are kept while free mode is on and apply again afterwards.
