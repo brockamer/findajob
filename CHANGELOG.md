@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.44.2] — 2026-12-06
+
+This release scores the jobs an earlier search left unscored even on a night that finds nothing new, makes a re-run of onboarding with no job source picked search nothing instead of keeping the old sources, and makes a document opened from a job's page read like a page, with a résumé's name, contact line and jobs laid out cleanly.
+
+No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade.
+
 ### Fixed
 
 - A nightly search that finds no new jobs now still scores the jobs an earlier search left unscored (after a free-model pause, a crash or a timeout), instead of leaving them waiting until a day that finds something. (#1459)
@@ -2030,7 +2036,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.1...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.2...HEAD
+[0.44.2]: https://github.com/brockamer/findajob/releases/tag/v0.44.2
 [0.44.1]: https://github.com/brockamer/findajob/releases/tag/v0.44.1
 [0.44.0]: https://github.com/brockamer/findajob/releases/tag/v0.44.0
 [0.43.0]: https://github.com/brockamer/findajob/releases/tag/v0.43.0
