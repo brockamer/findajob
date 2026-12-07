@@ -39,7 +39,9 @@ CREATE TABLE jobs (
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')),
     dupe_of TEXT DEFAULT '',
-    synthetic INTEGER NOT NULL DEFAULT 0
+    synthetic INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT,
+    archive_batch TEXT
 );
 CREATE TABLE audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -395,3 +397,96 @@ class TestHandleDuplicate:
     def test_fingerprint_populated_on_fresh_insert(self, conn):
         result = _submit(conn)
         assert result.fingerprint is not None
+
+
+class TestArchivedDuplicate:
+    """#1465: submitting the posting of an archived job again brings it back; only the flag changes
+    on the paths that promise "no stage mutation"."""
+
+    ARCHIVED_AT = "2026-03-11T10:00:00+00:00"
+
+    def _archive(self, conn: sqlite3.Connection, job_id: str, batch: str | None = None) -> None:
+        conn.execute("UPDATE jobs SET archived_at=?, archive_batch=? WHERE id=?", (self.ARCHIVED_AT, batch, job_id))
+        conn.commit()
+
+    def _archive_audit(self, conn: sqlite3.Connection) -> list[tuple]:
+        return [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT field_changed, old_value, new_value, changed_by FROM audit_log "
+                "WHERE field_changed='archived' ORDER BY id"
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("stage", "status", "stage_after"),
+        [
+            ("scored", "resurfaced", "scored"),
+            ("rejected", "resurfaced", "scored"),
+            ("waitlisted", "resurfaced", "scored"),
+            ("applied", "already_applied", "applied"),
+            ("not_selected", "not_selected", "not_selected"),
+        ],
+    )
+    def test_the_flag_is_cleared_for_every_duplicate_outcome(self, conn, stage, status, stage_after):
+        existing = _insert_existing(conn, stage=stage, score=7)
+        self._archive(conn, existing["id"], batch="sweep-1")
+
+        result = _submit(conn, location="United States")
+
+        assert result.status == status
+        assert result.unarchived is True
+        row = conn.execute("SELECT stage, archived_at, archive_batch FROM jobs").fetchone()
+        assert (row["archived_at"], row["archive_batch"]) == (None, None)
+        assert row["stage"] == stage_after
+        assert self._archive_audit(conn) == [("archived", "1", "0", "ingest")]
+        assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+
+    def test_an_archived_applied_job_gets_no_stage_mutation(self, conn):
+        existing = _insert_existing(conn, stage="applied", score=7)
+        self._archive(conn, existing["id"])
+        before = tuple(conn.execute("SELECT stage, relevance_score, url, updated_at FROM jobs").fetchone())
+
+        _submit(conn, location="United States", url="https://example.com/changed")
+
+        assert tuple(conn.execute("SELECT stage, relevance_score, url, updated_at FROM jobs").fetchone()) == before
+        assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE field_changed='stage'").fetchone()[0] == 0
+
+    @pytest.mark.parametrize("how", ["strict", "url", "loose"])
+    def test_a_strict_url_and_loose_match_each_clear_the_flag(self, conn, how):
+        first = _submit(conn, location="United States", url="https://greenhouse.io/a/1")
+        self._archive(conn, first.job_id)
+        kwargs = {
+            "strict": {"location": "United States", "url": "https://greenhouse.io/a/1"},
+            "url": {"location": "Remote", "title": "Operations Manager", "url": "https://greenhouse.io/a/1"},
+            "loose": {"location": "Barstow, TX", "url": "https://linkedin.com/jobs/999"},
+        }[how]
+
+        result = _submit(conn, **kwargs)
+
+        assert result.job_id == first.job_id
+        assert result.unarchived is True
+        assert conn.execute("SELECT archived_at FROM jobs").fetchone()[0] is None
+        assert self._archive_audit(conn) == [("archived", "1", "0", "ingest")]
+
+    def test_a_job_that_is_not_archived_reports_nothing_unarchived(self, conn):
+        _insert_existing(conn, stage="scored", score=7)
+        result = _submit(conn, location="United States")
+        assert result.status == "resurfaced"
+        assert result.unarchived is False
+        assert self._archive_audit(conn) == []
+
+    def test_a_fresh_insert_is_not_unarchived(self, conn):
+        assert _submit(conn).unarchived is False
+
+    def test_the_flag_is_cleared_when_the_stage_write_misses_twice(self, conn, monkeypatch):
+        """The duplicate answer built after two misses still tells the user the job came back."""
+        existing = _insert_existing(conn, stage="scored", score=7)
+        self._archive(conn, existing["id"])
+        monkeypatch.setattr(ingest_mod, "_route_duplicate", lambda *a, **k: None)
+
+        result = _submit(conn, location="United States")
+
+        assert result.status == "duplicate"
+        assert result.unarchived is True
+        assert conn.execute("SELECT archived_at FROM jobs").fetchone()[0] is None

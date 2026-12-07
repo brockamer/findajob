@@ -1,4 +1,4 @@
-{# Ingest submit result partial — swapped into #ingest-result by HTMX. Context: outcome, message, result, job_url. #}
+{# Ingest submit result partial — swapped into #ingest-result by HTMX. Context: outcome, message, note, result, job_url. #}
 {% set styles = {
   "success":        "border-emerald-300 bg-emerald-50 text-emerald-900",
   "resurfaced":     "border-emerald-300 bg-emerald-50 text-emerald-900",
@@ -10,6 +10,7 @@
 <div data-outcome="{{ outcome }}"
      class="border rounded p-3 text-sm {{ styles.get(outcome, 'border-slate-300 bg-slate-50 text-slate-900') }}">
   <p>{{ message }}</p>
+  {% if note %}<p class="mt-1">{{ note }}</p>{% endif %}
   {# One link where the job has a page of its own, the whole list otherwise. hx-boost="false": this partial
      is swapped into a boosted classic page, and the link opens a redesigned page. #}
   {% if outcome in ("success", "resurfaced", "already_applied", "not_selected") %}

@@ -24,6 +24,9 @@ from findajob.web.routes.materials import get_db
 
 router = APIRouter()
 
+# Shown under the result when the matched job was archived and this submission brought it back (#1465).
+INGEST_UNARCHIVED = "It was archived, so findajob brought it back."
+
 
 @router.get("/ingest/", response_class=HTMLResponse)
 def ingest_page(
@@ -149,6 +152,7 @@ def _render_result(
         context={
             "outcome": outcome,
             "message": message,
+            "note": INGEST_UNARCHIVED if result is not None and result.unarchived else "",
             "result": result,
             "job_url": job_page_url(result.fingerprint) if result and result.fingerprint else "",
         },
