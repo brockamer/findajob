@@ -399,7 +399,9 @@ Spending shows what findajob's AI work has cost, each figure as your AI provider
 
 ## The Setup menu
 
-**Setup** in the top bar holds everything that isn't a daily page: **Add a job** (`/ingest/`), **Your profile and search files** (`/config/`), **Settings**, **Spending**, **Tools**, **Help** (these docs) and **About**, which shows the version you run, what is new in it and a link to Help. The bell next to it lists notifications.
+**Setup** in the top bar holds everything that isn't a daily page: **Add a job** (`/ingest/`), **Your profile and search files** (`/config/`), **Settings**, **Archive old jobs**, **Spending**, **Tools**, **Help** (these docs) and **About**, which shows the version you run, what is new in it and a link to Help. The bell next to it lists notifications.
+
+**Archive old jobs** (`/settings/archive-old/`) clears out jobs that have waited a long time. Type a number of days (30 to start), and the page counts the jobs found that long ago in each of three lists: **Waiting for you to decide**, **Ready for you** and **Later**. The first two are ticked and Later is not. **Archive ticked jobs** archives them all as one sweep. An archived job keeps its documents and history, stays out of your lists and comes back with Bring back. **Undo this sweep** brings back the whole sweep, from the result on that page or from the Archived list on All jobs. findajob never archives a job it hasn't looked at yet, a job it's researching right now, or a job you've applied to, passed on or withdrawn from, or that the company turned down.
 
 ---
 

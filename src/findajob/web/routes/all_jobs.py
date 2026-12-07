@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from datetime import date
 from typing import Any
 from urllib.parse import urlencode
 
@@ -24,9 +25,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import config_loader
+from findajob import actions, config_loader
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, load_reject_reasons
+from findajob.timeutil import parse_utc
 from findajob.web import all_jobs, decide, job_actions, job_story
 from findajob.web.all_jobs import PAGE_SIZE, ListState, RowView
 from findajob.web.company_history import fetch_company_history
@@ -126,6 +128,20 @@ def _more_url(state: ListState, offset: int, has_more: bool) -> str:
     return state.url().replace("/jobs/?", "/jobs/rows?", 1) + f"&offset={next_offset}"
 
 
+def _sweep_lines(db: sqlite3.Connection, today: date) -> list[tuple[str, str]]:
+    """One ``(text, undo_action)`` per archive sweep that still has archived jobs, newest first (#1466).
+
+    The day is the sweep's earliest stamp read in the stack's time zone ("Mar 10"), never taken from
+    the batch id or the request. The undo is a plain post to the sweep page's undo route.
+    """
+    lines: list[tuple[str, str]] = []
+    for batch, count, archived_at in actions.archive_sweeps(db):
+        noun = "1 job" if count == 1 else f"{count} jobs"
+        day = job_story.format_day(parse_utc(archived_at), today=today)
+        lines.append((f"{noun} archived on {day}", f"/settings/archive-old/undo/{batch}"))
+    return lines
+
+
 @router.get("/jobs/", response_class=HTMLResponse)
 def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
     params = collapse_params(request)
@@ -175,6 +191,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "more_url": _more_url(state, 0, has_more),
         "origin_query": _origin_query(state),
         "archived_view": state.view == "archived",
+        "sweeps": _sweep_lines(db, today) if state.view == "archived" else None,
         "bring_back_label": job_actions.BRING_BACK_FROM_ARCHIVE,
         "result": job_actions.list_result(
             db, params.get("done"), params.get("job"), Origin(FROM_ALL_JOBS, tuple(state.pairs()))

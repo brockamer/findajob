@@ -19,6 +19,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - On the new-matches deck, Read the posting opens the posting right on the card; tap again to fold it. Open the job page is beside Skip. (#1512)
 - All jobs has an Archived list. An archived job keeps its documents and history, stays out of your lists, Next steps and reminders, and comes back with Bring back. Adding an archived job again on Add a job brings it back. (#1465)
+- Settings has Archive old jobs: archive every waiting job found 30 or more days ago in one go, after seeing how many from each list. Undo a whole sweep any time from that page or the Archived list. (#1466)
 
 ### Fixed
 
