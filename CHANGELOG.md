@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.44.3] — 2026-12-07
+
+This release adds a way back from a job's page to the list you opened it from, sends a notice when a résumé or cover letter is still cut off after its retry, has the daily health check name a dead Workday or Gem job board too, and makes the spending-cap pages say what the cap really does.
+
+No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade.
+
 ### Added
 
 - A job's page now links back to the list you opened it from (All jobs with its filters and sort, or Next steps). Later, Pass, They passed and Withdrew take you back there with a one-line confirmation and an Undo. (#1461)
@@ -2046,7 +2052,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.2...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.44.3...HEAD
+[0.44.3]: https://github.com/brockamer/findajob/releases/tag/v0.44.3
 [0.44.2]: https://github.com/brockamer/findajob/releases/tag/v0.44.2
 [0.44.1]: https://github.com/brockamer/findajob/releases/tag/v0.44.1
 [0.44.0]: https://github.com/brockamer/findajob/releases/tag/v0.44.0
