@@ -13,6 +13,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Fixed
 
 - A nightly search that finds no new jobs now still scores the jobs an earlier search left unscored (after a free-model pause, a crash or a timeout), instead of leaving them waiting until a day that finds something. (#1459)
+- A document opened from a job's page reads like a page: one column centered in the card, so a resume's centered competencies line sits in the middle. A resume's name is shown larger, its contact links no longer break mid-address, and each job has room above it. (#1500)
 - Re-running onboarding and picking no job source now searches nothing, instead of keeping the sources you picked before, some of which cost money. (#1488)
 
 ## [0.44.1] — 2026-12-06

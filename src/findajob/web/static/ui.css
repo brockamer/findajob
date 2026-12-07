@@ -637,20 +637,31 @@ button.chip:hover {
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
+/* One reading column of at most 680px, centered in the card: the side
+   padding grows on a wide card, so every line shares one left edge and
+   centered text sits in the middle of the page (#1494, #1500). */
 .card.pad.doc-body {
-  padding: 24px 28px;
+  padding: 24px max(28px, calc((100% - 680px) / 2));
 }
 @media (max-width: 760px) {
   .card.pad.doc-body {
     padding: 16px;
   }
 }
-.doc-body > :is(p, ul, ol, blockquote, h1, h2, h3, h4, .text-center) {
-  max-width: 72ch;
-}
-/* A `::: centered` block, such as a resume's competencies line (#1500). */
+/* A `::: centered` block, such as a resume's competencies line (#1500).
+   Balanced wrapping keeps its lines about the same length. */
 .doc-body .text-center {
   text-align: center;
+  text-wrap: balance;
+}
+/* A resume opens with the candidate's name and a contact line: the name
+   reads as a name, and a link in the contact line never breaks mid-handle. */
+.doc-body > h1:first-child {
+  font-size: 26px;
+  margin-bottom: 0.3em;
+}
+.doc-body > h1:first-child + p a {
+  white-space: nowrap;
 }
 .doc-body h1,
 .doc-body h2,
@@ -666,8 +677,8 @@ button.chip:hover {
   margin: 1.9em 0 0.55em;
 }
 .doc-body h3 {
-  font-size: 15px;
-  margin: 1.5em 0 0.4em;
+  font-size: 16px;
+  margin: 1.8em 0 0.3em;
 }
 .doc-body > :first-child {
   margin-top: 0;
