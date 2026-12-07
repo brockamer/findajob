@@ -8,7 +8,9 @@ condition on ``jobs`` and its bound params. ``kept`` is
 The rules (D1):
 
 - Every condition also carries the duplicate rule: a row with ``dupe_of`` set is in no chip and
-  is not counted in ``all``.
+  is not counted in ``all``. It carries the archived rule too (#1465): a job with ``archived_at``
+  set keeps its stage but is in no chip and is not counted in ``all``
+  (``new_matches.NOT_ARCHIVED_SQL``).
 - The status chips (every view but ``all``) are mutually exclusive by construction. A job is in
   at most one, so the first-match ``CASE`` used by :func:`counts` equals each chip's own WHERE.
 - ``new`` and ``check`` are decide's two groups, built from the same ``new_matches`` pieces
@@ -55,6 +57,7 @@ from findajob.web.filters.url import ParsedFilters, parse_filter_params
 from findajob.web.job_actions import SET_ASIDE_SQL
 from findajob.web.new_matches import (
     MATCH_WHERE,
+    NOT_ARCHIVED_SQL,
     NOT_DUPLICATE_SQL,
     REVIEW_BASE_WHERE,
     kept_briefing_fingerprints,
@@ -88,7 +91,7 @@ def _in_kept(kept: frozenset[str], *, negate: bool) -> Where:
 
 
 def _with_dupe_rule(sql: str, params: tuple[object, ...] = ()) -> Where:
-    return f"({sql}) AND {_DUPE_SQL}", params
+    return f"({sql}) AND {_DUPE_SQL} AND {NOT_ARCHIVED_SQL}", params
 
 
 def _stage(*stages: str) -> Callable[[frozenset[str]], Where]:
@@ -98,7 +101,7 @@ def _stage(*stages: str) -> Callable[[frozenset[str]], Where]:
 
 
 def _all(kept: frozenset[str]) -> Where:
-    return _DUPE_SQL, ()
+    return f"{_DUPE_SQL} AND {NOT_ARCHIVED_SQL}", ()
 
 
 def _new(kept: frozenset[str]) -> Where:
@@ -514,7 +517,7 @@ def counts(
     params.extend(extra_params)
     query = (
         f"SELECT CASE {' '.join(whens)} ELSE 'other' END AS v, COUNT(*) "
-        f"FROM jobs WHERE {_DUPE_SQL}{extra_sql} GROUP BY v"
+        f"FROM jobs WHERE {_DUPE_SQL} AND {NOT_ARCHIVED_SQL}{extra_sql} GROUP BY v"
     )
     result = {v.id: 0 for v in VIEWS}
     total = 0

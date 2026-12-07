@@ -265,6 +265,78 @@ def test_a_duplicate_is_in_no_chip_in_any_stage(base: Path) -> None:
         conn.close()
 
 
+def test_an_archived_job_is_in_no_chip_and_not_in_all(base: Path) -> None:
+    """#1465: archiving is a flag, so a job of every stage leaves every chip and the All count."""
+    for i, stage in enumerate(job_story.STAGES):
+        seed_job(
+            base,
+            fingerprint=f"arch_{stage}",
+            stage=stage,
+            relevance_score=None if stage in ("discovered", "enriched") else 8,
+            company=f"Archive Co {i}",
+            title=f"Archivist {i}",
+            archived_at="2026-03-11T10:00:00+00:00",
+        )
+    kept = make_folder(base, "arch-kept", {"briefing.md": "# Briefing\n"})
+    seed_job(
+        base,
+        fingerprint="arch_kept",
+        company="Archive Co K",
+        title="Archivist K",
+        relevance_score=8,
+        prep_folder_path=str(kept),
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(
+        base,
+        fingerprint="arch_fair",
+        company="Archive Co F",
+        title="Archivist F",
+        relevance_score=6,
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(
+        base,
+        fingerprint="arch_weak",
+        company="Archive Co W",
+        title="Archivist W",
+        relevance_score=3,
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(base, fingerprint="live", relevance_score=9)
+    archived = {f"arch_{s}" for s in job_story.STAGES} | {"arch_kept", "arch_fair", "arch_weak"}
+    conn = _conn(base)
+    try:
+        for view in all_jobs.VIEWS:
+            assert not archived & _fps(conn, view.id), view.id
+        assert _fps(conn, "new") == {"live"}
+        got = all_jobs.counts(conn)
+        assert got["all"] == 1
+        assert got == {v.id: len(_fps(conn, v.id)) for v in all_jobs.VIEWS}
+    finally:
+        conn.close()
+
+
+def test_an_archived_application_still_hides_a_scored_sibling_from_new(base: Path) -> None:
+    """#1465: the sibling rule keeps counting an archived applied job; you did apply."""
+    seed_job(
+        base,
+        fingerprint="arch_applied",
+        stage="applied",
+        company="Lakeside Supply",
+        title="Operations Coordinator",
+        archived_at="2026-03-11T10:00:00+00:00",
+    )
+    seed_job(base, fingerprint="sib", company="Lakeside Supply", title="Operations Coordinator", relevance_score=9)
+    conn = _conn(base)
+    try:
+        assert _fps(conn, "new") == set()
+        assert "sib" in _fps(conn, "all")
+        assert new_matches.load_queue(conn) == []
+    finally:
+        conn.close()
+
+
 # ── The row model (D5) ────────────────────────────────────────────────────────
 
 TODAY = date(2026, 3, 12)  # the default seeded ``created_at`` is 2026-03-10: "2 days ago"
