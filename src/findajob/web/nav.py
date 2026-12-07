@@ -34,6 +34,7 @@ SETUP_ITEMS: tuple[tuple[str, str], ...] = (
     ("/ingest/", "Add a job"),
     ("/config/", "Your profile and search files"),
     ("/settings/reject-reasons/", "Settings"),
+    ("/settings/archive-old/", "Archive old jobs"),
     ("/spending/", "Spending"),
     ("/tools/", "Tools"),
     ("/docs/", "Help"),

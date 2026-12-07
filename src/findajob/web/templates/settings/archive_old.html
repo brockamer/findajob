@@ -1,0 +1,79 @@
+{#
+  Archive old jobs (#1466). Plain forms, classic layout. Context: days (the number shown in the field, and the days the counts are for),
+  days_error (text or none), lists ({id, label, hint, count_text, checked}; empty on a bad days value),
+  hidden_ticks (list ids kept as hidden fields on a bad days value so Count again keeps the ticks),
+  nothing_old, notice ((tone, text) or none), swept_text and undo_action (a sweep that just ran).
+#}
+{% extends "base.html" %}
+{% block title %}Archive old jobs — Settings{% endblock %}
+{% block content %}
+{% set tones = {
+  "good": "border-emerald-300 bg-emerald-50 text-emerald-800",
+  "warn": "border-amber-300 bg-amber-50 text-amber-800",
+  "bad": "border-red-300 bg-red-50 text-red-800",
+} %}
+<div class="max-w-2xl">
+  {% include "settings/_settings_nav.html" %}
+  <section data-testid="archive-old">
+    <header class="mb-4">
+      <h1 class="text-2xl font-semibold text-slate-900">Archive old jobs</h1>
+      <p class="text-sm text-slate-600 mt-1">
+        Clear out jobs that have waited a long time. An archived job keeps its documents and history and stays out of your lists until you bring it back. You can undo a whole sweep at any time.
+      </p>
+    </header>
+
+    {% if swept_text %}
+    <aside class="mb-4 border border-emerald-300 bg-emerald-50 rounded px-4 py-3 text-sm text-emerald-800" role="status">
+      <p>{{ swept_text }} <a class="underline text-blue-700" href="/jobs/?view=archived">See archived jobs</a></p>
+      <form method="post" action="{{ undo_action }}" class="mt-2">
+        <button type="submit" class="border border-slate-300 bg-white text-slate-800 px-3 py-1 rounded text-sm hover:bg-slate-50">Undo this sweep</button>
+      </form>
+    </aside>
+    {% endif %}
+
+    {% if notice %}
+    <aside class="mb-4 border rounded px-4 py-3 text-sm {{ tones[notice[0]] }}" role="status">{{ notice[1] }}</aside>
+    {% endif %}
+
+    {% if days_error %}
+    <aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800" role="alert">{{ days_error }}</aside>
+    {% endif %}
+
+    <form method="post" action="/settings/archive-old/" class="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+      <p class="text-sm text-slate-800">
+        Archive waiting jobs found
+        <input type="number" name="days" value="{{ days }}" min="1" max="3650" step="1" required aria-label="Number of days"
+               class="w-20 border rounded p-1 text-sm">
+        or more days ago
+        <button type="submit" formmethod="get" class="ml-2 border border-slate-300 bg-white text-slate-800 px-3 py-1 rounded text-sm hover:bg-slate-50">Count again</button>
+      </p>
+      {% if lists %}<input type="hidden" name="counted_days" value="{{ days }}">{% endif %}
+      {% for name in hidden_ticks %}<input type="hidden" name="list" value="{{ name }}">{% endfor %}
+
+      {% if lists %}
+      <fieldset class="space-y-3">
+        <legend class="text-sm font-medium text-slate-700 mb-2">Choose what to archive</legend>
+        {% for item in lists %}
+        <label class="flex items-start gap-3 text-sm">
+          <input type="checkbox" name="list" value="{{ item.id }}" class="mt-1" {% if item.checked %}checked{% endif %}>
+          <span>
+            <span class="font-medium text-slate-900">{{ item.label }}</span>
+            <span class="text-slate-700"> · {{ item.count_text }}</span>
+            <span class="block text-xs text-slate-500">{{ item.hint }}</span>
+          </span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      <p class="text-xs text-slate-500">
+        findajob never archives a job it hasn't looked at yet, a job it's researching right now, or a job you've applied to, passed on or withdrawn from, or that the company turned down. Jobs you already archived stay as they are.
+      </p>
+      {% if nothing_old %}
+      <p class="text-sm text-slate-700">Nothing to archive. No waiting jobs were found {{ days }} or more days ago.</p>
+      {% else %}
+      <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">Archive ticked jobs</button>
+      {% endif %}
+      {% endif %}
+    </form>
+  </section>
+</div>
+{% endblock %}

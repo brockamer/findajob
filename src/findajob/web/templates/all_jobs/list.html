@@ -2,7 +2,8 @@
   The All jobs list (#1403). Context: state (ListState), chips ({label, count, on, href}),
   sorts ({label, href, on}), active ((label, remove_href) pairs), clear_all_url, rows (RowView),
   compact, more_url ("" with no next page), match_choices, remote_choices, show_choices, shown, result
-  (a job_actions.ResultLine after Later, Pass, They passed or Withdrew brought the user back here, or none).
+  (a job_actions.ResultLine after Later, Pass, They passed or Withdrew brought the user back here, or none),
+  sweeps ((text, undo_action) per archive sweep with jobs still archived; a list, empty when there is none, only on the Archived chip; none elsewhere, and the block also holds the link to Archive old jobs).
   Search, Filters and Show on each row are plain GET forms; the sort and the chips are links.
 #}
 {% extends "ui/base.html" %}
@@ -39,6 +40,15 @@
   <nav class="jchips" aria-label="Which jobs">
     {% for c in chips %}{{ chip(c.label, c.count, c.on, c.href) }}{% endfor %}
   </nav>
+
+  {% if sweeps is not none %}
+  <div class="jsweeps">
+    {% for text, undo in sweeps %}
+    <div class="jsweep muted small">{{ text }} · {{ button("Undo this sweep", form=undo, size="sm") }}</div>
+    {% endfor %}
+    <div class="muted small"><a href="/settings/archive-old/">Archive old jobs</a></div>
+  </div>
+  {% endif %}
 
   {% if active %}
   <div class="jactive">
