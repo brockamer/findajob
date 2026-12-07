@@ -2610,6 +2610,37 @@ def test_cut_off_draft_after_the_row_moved_sends_no_notice(
     assert _read_job(db_path)["stage"] == "rejected"
 
 
+def test_cut_off_draft_whose_reset_raises_sends_no_notice(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A reset that raises (a locked database) did not land, so the notice's "Your research
+    is kept" would be false: nothing is sent, ``prep_reset_failed`` is logged, and the row
+    waits at prep_in_progress for the watchdog (#1499)."""
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _start_phase_b(db_path, monkeypatch, "--phase=b")
+    sent: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(orch, "ntfy_send", lambda *a, **kw: sent.append((a, kw)))
+    monkeypatch.setattr(orch, "run_role", _incomplete_for("resume_tailor"))
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+
+    def _locked(*_a, **_kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(orch, "prep_run_guard", _locked)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=b"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        orch.main()
+    assert exit_info.value.code == 1
+
+    assert [kw for _a, kw in sent if kw.get("kind") == "prep_failure"] == []
+    assert _read_job(db_path)["stage"] == "prep_in_progress"
+    (event,) = [e for e in _events(isolate_event_log) if e["event"] == "prep_reset_failed"]
+    assert event["reason"] == "output_incomplete:resume_tailor"
+
+
 def test_cut_off_cover_letter_rewrite_keeps_the_first_draft(
     isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
 ) -> None:

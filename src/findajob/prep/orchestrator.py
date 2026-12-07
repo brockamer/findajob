@@ -1381,11 +1381,17 @@ def _handle_phase_b_failure(
             (now, now, job_id, old_stage, *guard_params),
         )
         conn.commit()
-        if cur.rowcount == 0:
-            return False  # the row moved since the read above (#1141) — leave it alone
+    except Exception as e:  # noqa: BLE001 — the original error is already propagating
+        # The reset did not land (#1499): send nothing, as the missing-folder path
+        # does. The row waits for the watchdog's stranded-prep pass.
+        log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(e).__name__}: {e}")
+        return False
+    if cur.rowcount == 0:
+        return False  # the row moved since the read above (#1141) — leave it alone
+    try:
         write_audit(conn, job_id, "stage", old_stage, "briefing_ready")
-    except Exception:
-        pass  # best-effort; the original error is already propagating
+    except Exception:  # noqa: BLE001
+        pass  # best-effort; the reset itself landed, so the notice below is true
     if notify:
         log_event("prep_phase_b_failed", company=company, title=title, job_id=job_id, reason=reason)
         ntfy_send(
