@@ -320,3 +320,32 @@ def test_weekly_spend_now_anchors_the_week_in_the_local_zone(conn: sqlite3.Conne
     assert [w.week_start for w in this_week] == ["2026-03-08", "2026-03-15"]
     assert this_week[-1].prep_usd == pytest.approx(2.0)
     assert this_week[0].prep_usd == pytest.approx(5.0)
+
+
+# --- #1512: a tidied posting is not prep spend -----------------------------------------------------------------
+
+
+def test_a_posting_formatter_row_does_not_make_a_job_look_prepped(conn: sqlite3.Connection) -> None:
+    since = (UTC_NOW - timedelta(days=90)).strftime(_FMT)
+    _add(conn, UTC_NOW, 0.5, job_id="scored-and-tidied", operation="score")
+    _add(conn, UTC_NOW, 0.01, job_id="scored-and-tidied", operation="posting_formatter")
+    _add(conn, UTC_NOW, 0.01, job_id="tidied-only", operation="posting_formatter")
+    assert recent_job_costs(conn, limit=20) == []
+    assert typical_job_cost(conn, since_utc=since) is None
+
+
+def test_a_tidied_posting_adds_to_a_prepped_jobs_total_but_not_its_prep_time(conn: sqlite3.Connection) -> None:
+    since = (UTC_NOW - timedelta(days=90)).strftime(_FMT)
+    _add(conn, UTC_NOW - timedelta(hours=3), 0.4, job_id="prepped", operation="resume_tailor")
+    _add(conn, UTC_NOW - timedelta(hours=1), 0.01, job_id="prepped", operation="posting_formatter")
+    [row] = recent_job_costs(conn, limit=20)
+    assert row.total_usd == pytest.approx(0.41)
+    assert row.last_at == (UTC_NOW - timedelta(hours=3)).strftime(_FMT)
+    assert typical_job_cost(conn, since_utc=since) == pytest.approx(0.41)
+
+
+def test_the_non_prep_operations_are_score_rescore_and_the_tidier() -> None:
+    from findajob.cost_rollups import NON_PREP_OPERATIONS, POSTING_FORMATTER
+
+    assert POSTING_FORMATTER == "posting_formatter"
+    assert NON_PREP_OPERATIONS == ("score", "rescore", "posting_formatter")
