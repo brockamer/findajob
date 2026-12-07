@@ -307,3 +307,18 @@ def test_a_walk_that_costs_too_much_is_too_complex() -> None:
     result = check_tidy(source, md)
     assert time.perf_counter() - started < 0.5
     assert result.reason == "too_complex"
+
+
+def test_a_long_run_of_blank_lines_is_judged_quickly() -> None:
+    """Model output padded with tens of thousands of newlines must not stall the markup check (#1512)."""
+    import time
+
+    from findajob.posting_format import check_tidy
+
+    source = "About the role\n\nWe plan inventory for a regional warehouse and keep stock levels right."
+    padded = "\n" * 50000 + source
+    padded_spaces = " \n" * 50000 + source
+    for md in (padded, padded_spaces):
+        start = time.perf_counter()
+        check_tidy(source, md)
+        assert time.perf_counter() - start < 0.5

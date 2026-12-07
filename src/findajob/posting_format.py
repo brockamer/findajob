@@ -344,9 +344,9 @@ _MARKUP_RES = (
     re.compile(r"<[A-Za-z/!]"),
     re.compile(r"\]\("),
     re.compile(r"!\["),
-    re.compile(r"(?m)^\s*```"),
-    re.compile(r"(?m)^\s*\|.*\|\s*$"),
-    re.compile(r"(?m)^\s*>"),
+    re.compile(r"(?m)^[ \t]*```"),
+    re.compile(r"(?m)^[ \t]*\|.*\|[ \t]*$"),
+    re.compile(r"(?m)^[ \t]*>"),
 )
 
 
