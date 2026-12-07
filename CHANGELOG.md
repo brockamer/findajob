@@ -17,10 +17,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Added
 
+- On the new-matches deck, Read the posting opens the posting right on the card; tap again to fold it. Open the job page is beside Skip. (#1512)
 - All jobs has an Archived list. An archived job keeps its documents and history, stays out of your lists, Next steps and reminders, and comes back with Bring back. Adding an archived job again on Add a job brings it back. (#1465)
 
 ### Fixed
 
+- A job whose posting couldn't be fetched says no description is saved instead of showing an error line. (#1512)
 - Passing on a job returns you to the list or the new-matches deck you came from, also after a second click. The Pass reasons can't be clicked twice. (#1461 follow-up)
 
 ## [0.44.3] — 2026-12-07
