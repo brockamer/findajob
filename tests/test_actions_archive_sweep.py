@@ -503,3 +503,185 @@ def test_a_failing_event_log_does_not_hide_that_the_sweep_landed(
 
 def test_the_duplicate_literal_matches_the_all_jobs_one() -> None:
     assert actions._SWEEP_NOT_DUPLICATE_SQL == new_matches.NOT_DUPLICATE_SQL
+
+
+# ═══ Task 2: undo by batch and the list of past sweeps ═══════════════════════
+
+
+def _two_sweeps(db: sqlite3.Connection) -> tuple[SweepResult, SweepResult, list[str], list[str], str]:
+    a_ids = [_job(db, "scored", fp="a1"), _job(db, "briefing_ready", fp="a2")]
+    first = actions.request_archive_sweep(db, 30, actions.SWEEP_DEFAULT_LISTS, now=NOW)
+    b_ids = [_job(db, "scored", fp="b1"), _job(db, "scored", fp="b2"), _job(db, "scored", fp="b3")]
+    second = actions.request_archive_sweep(db, 30, actions.SWEEP_DEFAULT_LISTS, now=NOW)
+    single = _job(db, "scored", fp="single")
+    assert actions.request_archive(db, "single").outcome == "done"
+    return first, second, a_ids, b_ids, single
+
+
+def test_undo_brings_back_exactly_that_sweep(db: sqlite3.Connection, root: Path) -> None:
+    first, second, a_ids, b_ids, single = _two_sweeps(db)
+
+    result = actions.request_undo_archive_sweep(db, first.batch)
+
+    assert (result.outcome, result.batch, result.count) == ("done", first.batch, 2)
+    for jid in a_ids:
+        assert _second_read(root, jid)[:2] == (None, None)
+    assert _archived(db) == set(b_ids) | {single}
+    assert {_row(db, j)["archive_batch"] for j in b_ids} == {second.batch}
+    assert _row(db, single)["archive_batch"] is None
+
+
+def test_a_job_brought_back_and_archived_on_its_own_is_not_touched_by_the_undo(db: sqlite3.Connection) -> None:
+    _job(db, "scored", fp="a")
+    _job(db, "scored", fp="b")
+    sweep = actions.request_archive_sweep(db, 30, {"waiting"}, now=NOW)
+    assert actions.request_unarchive(db, "a").outcome == "done"
+    assert actions.request_archive(db, "a").outcome == "done"
+
+    result = actions.request_undo_archive_sweep(db, sweep.batch)
+
+    assert result.count == 1
+    assert _archived(db) == {"id_a"}
+    assert _row(db, "id_a")["archive_batch"] is None
+    assert _row(db, "id_b")["archived_at"] is None
+
+
+def test_undo_audit_rows_and_nothing_else(db: sqlite3.Connection, root: Path) -> None:
+    ids = [_job(db, "scored", fp="a"), _job(db, "materials_drafted", fp="b")]
+    sweep = actions.request_archive_sweep(db, 30, actions.SWEEP_DEFAULT_LISTS, now=NOW)
+    before = {j: _row(db, j) for j in ids}
+
+    assert actions.request_undo_archive_sweep(db, sweep.batch).count == 2
+
+    for jid in ids:
+        after = _row(db, jid)
+        for col in ("stage", "stage_updated", "updated_at", "prep_folder_path"):
+            assert after[col] == before[jid][col], col
+        assert _second_read(root, jid)[2] == [("0", "1", "archive_sweep"), ("1", "0", "archive_sweep")]
+        assert db.execute("SELECT COUNT(*) FROM feedback_log WHERE job_id=?", (jid,)).fetchone()[0] == 0
+        assert (
+            db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=? AND field_changed='stage'", (jid,)).fetchone()[0]
+            == 0
+        )
+    events = _events(root, "archive_sweep_undone")
+    assert len(events) == 1
+    assert events[0]["batch"] == sweep.batch
+    assert events[0]["count"] == 2
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["x", "", "sweep-ZZ", "sweep-" + "A" * 32, "sweep-" + "a" * 32 + "\n", "sweep-" + "a" * 31, "x' OR '1'='1", "b1"],
+)
+def test_a_malformed_batch_is_not_found_and_runs_no_query_on_jobs(db: sqlite3.Connection, bad: str) -> None:
+    jid = _job(db, "scored", fp="a", archived_at=_STAMP, archive_batch=bad)
+    statements: list[str] = []
+    db.set_trace_callback(statements.append)
+
+    assert actions.request_undo_archive_sweep(db, bad) == SweepResult("not_found")
+
+    db.set_trace_callback(None)
+    assert not [s for s in statements if "jobs" in s.lower()]
+    assert not [s for s in statements if "begin" in s.lower()]
+    assert _row(db, jid)["archived_at"] == _STAMP
+
+
+def test_a_non_string_batch_is_not_found(db: sqlite3.Connection) -> None:
+    assert actions.request_undo_archive_sweep(db, None) == SweepResult("not_found")  # type: ignore[arg-type]
+
+
+def test_an_unknown_or_already_undone_batch_is_nothing(db: sqlite3.Connection) -> None:
+    _job(db, "scored", fp="a")
+    sweep = actions.request_archive_sweep(db, 30, {"waiting"}, now=NOW)
+
+    assert actions.request_undo_archive_sweep(db, "sweep-" + "0" * 32) == SweepResult("nothing", "sweep-" + "0" * 32, 0)
+    assert actions.request_undo_archive_sweep(db, sweep.batch).outcome == "done"
+    again = actions.request_undo_archive_sweep(db, sweep.batch)
+    assert (again.outcome, again.count) == ("nothing", 0)
+    assert not db.in_transaction
+
+
+def test_undo_with_a_busy_writer_is_busy(db: sqlite3.Connection, root: Path) -> None:
+    jid = _job(db, "scored", fp="a")
+    sweep = actions.request_archive_sweep(db, 30, {"waiting"}, now=NOW)
+    gate = sqlite3.connect(root / "pipeline.db", timeout=0.05)
+    holder = sqlite3.connect(root / "pipeline.db")
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        assert actions.request_undo_archive_sweep(gate, sweep.batch) == SweepResult("busy", sweep.batch)
+        assert not gate.in_transaction
+    finally:
+        holder.rollback()
+        holder.close()
+        gate.close()
+    assert _row(db, jid)["archived_at"] is not None
+
+
+def test_a_failure_during_undo_rolls_everything_back(
+    db: sqlite3.Connection, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = [_job(db, "scored", fp=f"s{i}") for i in range(3)]
+    sweep = actions.request_archive_sweep(db, 30, {"waiting"}, now=NOW)
+    real = actions.write_audit
+    calls: list[str] = []
+
+    def flaky(conn, job_id, *args, **kw):
+        calls.append(job_id)
+        if len(calls) == 2:
+            raise RuntimeError("audit write failed")
+        return real(conn, job_id, *args, **kw)
+
+    monkeypatch.setattr(actions, "write_audit", flaky)
+    with pytest.raises(RuntimeError, match="audit write failed"):
+        actions.request_undo_archive_sweep(db, sweep.batch)
+
+    assert not db.in_transaction
+    for jid in ids:
+        assert _second_read(root, jid)[:2] == (_row(db, jid)["archived_at"], sweep.batch)
+        assert _second_read(root, jid)[0] is not None
+    assert _events(root, "archive_sweep_undone") == []
+
+
+# ── the list of past sweeps ───────────────────────────────────────────────────
+
+
+def test_archive_sweeps_lists_live_sweeps_newest_first(db: sqlite3.Connection) -> None:
+    assert actions.archive_sweeps(db) == []
+    a1 = _job(db, "scored", fp="a1")
+    _job(db, "scored", fp="a2")
+    first = actions.request_archive_sweep(db, 30, {"waiting"}, now=NOW)
+    for fp in ("b1", "b2", "b3"):
+        _job(db, "scored", fp=fp)
+    second = actions.request_archive_sweep(db, 30, {"waiting"}, now=NOW)
+    _job(db, "scored", fp="single")
+    actions.request_archive(db, "single")  # batch NULL: never listed
+    db.execute("UPDATE jobs SET archived_at='2026-03-01T00:00:00+00:00' WHERE archive_batch=?", (first.batch,))
+    db.execute("UPDATE jobs SET archived_at='2026-03-02T00:00:00+00:00' WHERE archive_batch=?", (second.batch,))
+    db.commit()
+
+    assert actions.archive_sweeps(db) == [
+        (second.batch, 3, "2026-03-02T00:00:00+00:00"),
+        (first.batch, 2, "2026-03-01T00:00:00+00:00"),
+    ]
+
+    assert actions.request_unarchive(db, "a1").outcome == "done"  # one job back on its own: the count drops
+    assert actions.archive_sweeps(db)[1] == (first.batch, 1, "2026-03-01T00:00:00+00:00")
+    actions.request_undo_archive_sweep(db, first.batch)
+    assert [b for b, _n, _t in actions.archive_sweeps(db)] == [second.batch]
+    assert _row(db, a1)["archived_at"] is None
+
+
+def test_archive_sweeps_ignores_batches_that_are_not_sweeps(db: sqlite3.Connection) -> None:
+    _job(db, "scored", fp="a", archived_at=_STAMP, archive_batch="start-fresh-1")
+    _job(db, "scored", fp="b", archived_at=_STAMP, archive_batch="sweep-ZZ")
+    _job(db, "scored", fp="c", archived_at=None, archive_batch="sweep-" + "a" * 32)  # not archived: not counted
+    assert actions.archive_sweeps(db) == []
+
+
+def test_undo_refuses_an_open_transaction(db: sqlite3.Connection) -> None:
+    jid = _job(db, "scored", fp="a")
+    db.execute("UPDATE jobs SET title='x' WHERE id=?", (jid,))
+    assert db.in_transaction
+    with pytest.raises(RuntimeError):
+        actions.request_undo_archive_sweep(db, "sweep-" + "a" * 32)
+    db.rollback()

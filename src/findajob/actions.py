@@ -728,6 +728,68 @@ def request_archive_sweep(
     return SweepResult("done", batch, len(landed))
 
 
+def request_undo_archive_sweep(db: sqlite3.Connection, batch: str) -> SweepResult:
+    """Bring back every job a sweep archived and that is still archived under its batch id (#1466).
+
+    A ``batch`` that is not a sweep id (:data:`SWEEP_BATCH_RE`) is ``not_found`` and runs no query.
+    Otherwise it takes ``BEGIN IMMEDIATE``, selects ``archive_batch=? AND archived_at IS NOT NULL``
+    and calls :func:`unarchive_jobs` with ``commit=False``, then commits and logs one
+    ``archive_sweep_undone`` event. No job is left to bring back: ``nothing``. A busy writer rolls
+    back and returns ``busy``; any other error rolls back and is raised; an open transaction on
+    the connection is a ``RuntimeError``.
+
+    Bringing a job back clears its ``archive_batch``, so a job brought back on its own is not in
+    the batch any more; one archived again on its own has no batch, and one caught by a later sweep
+    has that sweep's id. None of them is touched. Writes no ``feedback_log`` row and no ``stage``
+    audit row, moves no folder, and leaves ``stage``, ``stage_updated`` and ``updated_at`` alone.
+    """
+    if not isinstance(batch, str) or not SWEEP_BATCH_RE.match(batch):
+        return SweepResult("not_found")
+    if db.in_transaction:
+        raise RuntimeError("request_undo_archive_sweep needs a connection with no open transaction")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        ids = [
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM jobs WHERE archive_batch=? AND archived_at IS NOT NULL ORDER BY id", (batch,)
+            )
+        ]
+        landed = unarchive_jobs(db, ids, changed_by=SWEEP_CHANGED_BY, commit=False) if ids else []
+        db.commit()  # explicit: no path may leave the write lock held
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not _locked(exc):
+            raise
+        return SweepResult("busy", batch)
+    except Exception:
+        db.rollback()
+        raise
+    if not landed:
+        return SweepResult("nothing", batch)
+    try:
+        log_event("archive_sweep_undone", batch=batch, count=len(landed))
+    except Exception:
+        pass  # the writes are committed; a log failure must not hide that they landed
+    return SweepResult("done", batch, len(landed))
+
+
+def archive_sweeps(db: sqlite3.Connection) -> list[tuple[str, int, str]]:
+    """Every sweep with at least one job still archived: ``(batch, count, archived_at)``, newest first.
+
+    ``count`` is the jobs still archived under the batch (it drops when one is brought back on
+    its own). ``archived_at`` is the batch's earliest stamp, as stored (an ISO UTC string; every
+    row of a sweep shares one). A batch that is not a sweep id, and a job with no batch, are never
+    listed. Read-only.
+    """
+    rows = db.execute(
+        "SELECT archive_batch, COUNT(*), MIN(archived_at) AS at FROM jobs "
+        "WHERE archived_at IS NOT NULL AND archive_batch LIKE 'sweep-%' "
+        "GROUP BY archive_batch ORDER BY at DESC, archive_batch DESC"
+    ).fetchall()
+    return [(r[0], r[1], r[2]) for r in rows if SWEEP_BATCH_RE.match(r[0])]
+
+
 def reset_prep_to_scored(
     conn: sqlite3.Connection,
     job_id: str,
