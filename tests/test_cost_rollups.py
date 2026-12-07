@@ -385,3 +385,41 @@ def test_spend_this_month_default_tz_is_utc(db: sqlite3.Connection) -> None:
     )
     db.commit()
     assert spend_this_month(db) == pytest.approx(2.50, rel=1e-3)
+
+
+def test_weekly_spend_counts_the_posting_tidier_with_scoring_and_leaves_rescore_as_before(
+    db: sqlite3.Connection,
+) -> None:
+    """#1512: a tidied posting is scoring-side spend; a rescore row still reads as non-scoring."""
+    from findajob.cost_rollups import weekly_spend
+
+    _insert_cost_log(db, weeks_ago=0, cost=1.00, operation="briefing")
+    _insert_cost_log(db, weeks_ago=0, cost=0.25, operation="score")
+    _insert_cost_log(db, weeks_ago=0, cost=0.05, operation="posting_formatter")
+    _insert_cost_log(db, weeks_ago=0, cost=0.10, operation="rescore")
+    week = weekly_spend(db, weeks=2)[-1]
+    assert week.scoring_usd == pytest.approx(0.30, rel=1e-3)
+    assert week.prep_usd == pytest.approx(1.10, rel=1e-3)
+
+
+def test_projected_monthly_counts_the_posting_tidier_with_scoring_and_leaves_rescore_as_before(
+    db: sqlite3.Connection,
+) -> None:
+    from findajob.cost_rollups import projected_monthly
+
+    _insert_cost_log(db, weeks_ago=0, cost=0.70, operation="briefing")
+    _insert_cost_log(db, weeks_ago=0, cost=0.14, operation="score")
+    _insert_cost_log(db, weeks_ago=0, cost=0.07, operation="posting_formatter")
+    _insert_cost_log(db, weeks_ago=0, cost=0.21, operation="rescore")
+    result = projected_monthly(db)
+    assert result.scoring_usd == pytest.approx(0.21 * 30.0 / 7.0, rel=1e-3)
+    assert result.prep_usd == pytest.approx(0.91 * 30.0 / 7.0, rel=1e-3)
+
+
+def test_the_tidier_alone_gives_scoring_spend_and_no_prep_spend(db: sqlite3.Connection) -> None:
+    from findajob.cost_rollups import projected_monthly
+
+    _insert_cost_log(db, weeks_ago=0, cost=0.07, operation="posting_formatter")
+    result = projected_monthly(db)
+    assert result.prep_usd is None
+    assert result.scoring_usd == pytest.approx(0.07 * 30.0 / 7.0, rel=1e-3)

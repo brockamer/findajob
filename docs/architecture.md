@@ -306,6 +306,8 @@ source TEXT                      -- adapter id: jobs-api14 | greenhouse | ashby 
 title / company / location TEXT
 url TEXT
 raw_jd_text TEXT                 -- full JD captured at ingest (prep reads this, never re-fetches)
+jd_clean_md TEXT                 -- the tidied Markdown copy of raw_jd_text, made once when the posting is first opened; NULL until then (#1512)
+jd_clean_key TEXT                -- key of the text jd_clean_md was made from (FORMAT_VERSION + hash); a current key with NULL md = tried, not retried
 remote_status TEXT               -- Remote | Hybrid | On-site | Unknown
 relevance_score INTEGER          -- 1–10 from LLM scorer
 llm_relevance_score INTEGER      -- the LLM's own score; NULL for prefilter and manual-review rows (#1337)

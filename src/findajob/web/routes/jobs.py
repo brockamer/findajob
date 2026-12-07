@@ -24,13 +24,13 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader, urlcheck, user_rules
+from findajob import actions, config_loader, posting_tidy, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
-from findajob.web import decide, job_actions, job_documents, job_story, return_to
+from findajob.web import decide, job_actions, job_documents, job_story, posting_view, return_to
 from findajob.web.all_jobs import origin_from
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
@@ -65,7 +65,7 @@ _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
     "relevance_score, strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, "
     "stage_updated, created_at, synthetic, dupe_of, reject_reason, user_notes, "
-    "prep_folder_path, speculative_briefing_folder, shadow_evidence, archived_at"
+    "prep_folder_path, speculative_briefing_folder, shadow_evidence, archived_at, jd_clean_md, jd_clean_key"
 )
 
 _NO_DOCS: dict[str, list[job_documents.Document]] = {}
@@ -336,6 +336,7 @@ def job_page(
     posting = job_story.posting_text(row["raw_jd_text"])
     target = next((s for s in steps if s.key == "researched"), steps[0])
     target.extra["posting"] = posting
+    target.extra["posting_view"] = posting_view.from_row(row)
     target.extra["posting_doc"] = posting_doc
 
     # The interview prep pack sits on the Interviewing step, in place of its document list.
@@ -887,6 +888,36 @@ def different_job(
     carried = "" if stored == job_actions.REATTRIBUTED_REASON else stored
     result = actions.request_reattribute(db, fingerprint, target_fingerprint, carried or job_actions.FALLBACK_REASON)
     return _back(fingerprint, error=_error_code(result), origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/posting/tidy", response_class=HTMLResponse, dependencies=[Depends(require_htmx)])
+def tidy_job_posting(
+    fingerprint: str,
+    request: Request,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Tidy the posting once, the first time it is opened (#1512).
+
+    200 with the new posting body when a tidied copy exists (just made, or already there). 204
+    otherwise (nothing to do, a result that failed the word check, or a pause): htmx then swaps
+    nothing and the plain layout the page already shows stays. The page never waits on the model
+    on a GET; only this POST can call it, and only once per posting text.
+    """
+    row = db.execute(
+        "SELECT id, raw_jd_text, jd_clean_md, jd_clean_key, synthetic FROM jobs WHERE fingerprint = ?", (fingerprint,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    outcome = posting_tidy.tidy_posting(db, row["id"])
+    if outcome.status not in ("tidied", "cached"):
+        return Response(status_code=204)
+    fresh = db.execute(
+        "SELECT raw_jd_text, jd_clean_md, jd_clean_key, synthetic FROM jobs WHERE id = ?", (row["id"],)
+    ).fetchone()
+    view = posting_view.from_row(fresh)
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="jobs/_posting_body.html", context={"view": view}
+    )
 
 
 @router.get("/jobs/{fingerprint}/other-jobs", response_class=HTMLResponse)

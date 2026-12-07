@@ -15,7 +15,7 @@
 {% extends "ui/base.html" %}
 {% from "ui/_components.html" import button, pill, match_mark %}
 {% from "jobs/_doc.html" import doc_row %}
-{% from "jobs/_posting.html" import posting_body %}
+{% from "jobs/_posting.html" import posting_block, tidy_attrs %}
 {% block title %}{{ title }} - findajob{% endblock %}
 {% block content %}
 <script src="/static/clipboard.js"></script>
@@ -79,9 +79,9 @@
       </span>
       <span class="doc-msg" role="status" x-text="msg"></span>
       {% if step.extra.posting %}
-      <details>
+      <details{{ tidy_attrs(step.extra.posting_view, fp) }}>
         <summary>Read</summary>
-        {{ posting_body(step.extra.posting, pre_id="posting-text") }}
+        {{ posting_block(step.extra.posting_view, pre_id="posting-text") }}
       </details>
       {% endif %}
       {% else %}

@@ -40,6 +40,7 @@ _PINNED: dict[str, str] = {
     "0021_gmail_credential_links.sql": "9c3becab2a5ea489e1567f08a6a4ab2f8217da4c83d524461858a08a67ef7714",
     "0022_archive_flag.sql": "406e8c67a37ff573b9cb02815b0fb97b95ecb1e37599d5f2468e1362013c15ac",
     "0023_jobs_company_title_index.sql": "a9f975d1350c7ab31ebbf2325685c2cd42dba5350e12276c2750ec414f3833df",
+    "0024_jobs_posting_tidy.sql": "448a67eb4ac14f64dd7f9ae24036134df936d66ec303488ac887ea236ed9e831",
 }
 
 _HINT = (

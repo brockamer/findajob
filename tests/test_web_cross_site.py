@@ -295,8 +295,11 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/unarchive"),
         ("POST", "/jobs/{fingerprint}/hide-like-this"),
         ("POST", "/jobs/{fingerprint}/notes"),
+        # Not a stage action: it tidies the posting text. Its cross-site test is in test_web_posting_tidy_route.py.
+        ("POST", "/jobs/{fingerprint}/posting/tidy"),
     }
 )
+_NOT_STAGE_ACTIONS = frozenset({"/jobs/{fingerprint}/posting/tidy"})
 _HTMX_JOB_ROUTES = frozenset({"undo-applied"})
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -320,7 +323,7 @@ def test_the_job_page_has_exactly_the_expected_unsafe_routes(tmp_path: Path, mon
         for method in route.methods & _UNSAFE
     }
     assert found == EXPECTED_JOB_ROUTES
-    assert {p.rsplit("/", 1)[1] for _, p in EXPECTED_JOB_ROUTES} == set(JOB_ROUTE_STAGES)
+    assert {p.rsplit("/", 1)[1] for _, p in EXPECTED_JOB_ROUTES if p not in _NOT_STAGE_ACTIONS} == set(JOB_ROUTE_STAGES)
 
 
 def test_the_job_list_has_exactly_one_unsafe_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

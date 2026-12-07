@@ -179,6 +179,27 @@ def test_recent_median_excludes_scoring(db: sqlite3.Connection) -> None:
     assert result.n_history_preps == 2
 
 
+def test_recent_median_ignores_the_posting_tidier(db: sqlite3.Connection) -> None:
+    """#1512: a tidied posting is not a prep, so it neither adds a data point nor drags the median down."""
+    from findajob.prep.cost_projection import compute_projection
+
+    resolver = _stub_resolver({"briefing_writer": "opus"})
+    _seed_job(db, "prep-a")
+    _seed_cost_row(db, job_id="prep-a", operation="briefing_writer", model="opus", cost_usd=1.00, days_ago=2)
+    _seed_cost_row(db, job_id="prep-a", operation="posting_formatter", model="m", cost_usd=0.50, days_ago=2)
+    _seed_job(db, "prep-b")
+    _seed_cost_row(db, job_id="prep-b", operation="briefing_writer", model="opus", cost_usd=2.00, days_ago=3)
+    _seed_job(db, "tidied-only")
+    _seed_cost_row(db, job_id="tidied-only", operation="posting_formatter", model="m", cost_usd=0.50, days_ago=1)
+    db.commit()
+
+    result = compute_projection(db, roles=("briefing_writer",), role_model_fn=resolver)
+
+    # prep-a=1.00, prep-b=2.00; the tidier's rows are not counted and the tidied-only job is no data point.
+    assert result.n_history_preps == 2
+    assert result.recent_median_usd == pytest.approx(1.5, rel=1e-3)
+
+
 def test_projection_at_or_below_ceiling_does_not_exceed(db: sqlite3.Connection) -> None:
     """Sanity: when role-median sum equals per-prep median, projection is at
     the median (well under 1.5x median ceiling). Caller must not fire

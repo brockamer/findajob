@@ -381,7 +381,7 @@ _JOBS_COLS = [
     "reject_reason", "prep_folder_path", "fit_score", "probability_score", "user_notes",
     "created_at", "updated_at", "dupe_of", "synthetic", "speculative_briefing_folder",
     "company_tier", "scored_by", "llm_relevance_score", "shadow_adjustment", "shadow_evidence",
-    "archived_at", "archive_batch",
+    "archived_at", "archive_batch", "jd_clean_md", "jd_clean_key",
 ]  # fmt: skip
 _JOBS_SHAPES = [("pre_m5_stamped_1", PRE_M5_STAMP), ("v13_live_after_hooks", V13_STAMP)]
 

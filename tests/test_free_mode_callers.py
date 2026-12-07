@@ -66,6 +66,10 @@ FREE_MODE_CALLERS: dict[str, str] = {
     "src/findajob/find_contacts.py::generate_outreach": (
         "tests/test_find_contacts.py::test_generate_outreach_lets_a_free_pause_propagate"
     ),
+    # Posting tidier (#1512)
+    "src/findajob/posting_tidy.py::tidy_posting": (
+        "tests/test_posting_tidy.py::test_a_free_mode_pause_keeps_the_plain_layout_and_frees_the_claim"
+    ),
     # Interview prep and study material (each step is a parametrized case of one test)
     "src/findajob/interview/orchestrator.py::_generate": (
         "tests/test_interview_prep_free_mode.py::test_a_pause_at_any_step_records_paused_and_sends_only_the_paused_notice"

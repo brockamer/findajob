@@ -18,6 +18,7 @@ import nh3
 
 from findajob.markdown_lists import normalize_llm_markdown
 from findajob.onboarding.parser import BLOCK_RE as _FILE_BLOCK_RE
+from findajob.posting_format import Block, Heading, ListBlock, Para
 
 _CENTERED_BLOCK_RE = re.compile(r":::[ \t]*centered[ \t]*\n([\s\S]*?)\n:::")
 _LANG_CLASS_RE = re.compile(r'(<code[^>]*?) class="language-[^"]*"')
@@ -83,6 +84,18 @@ def _build_cleaner(*, heading_ids: bool) -> nh3.Cleaner:
 
 _CONTENT_CLEANER = _build_cleaner(heading_ids=False)
 _DOCS_CLEANER = _build_cleaner(heading_ids=True)
+
+# A job posting is scraped from the web and, after the clean-up, written by a model. Its
+# renderers allow headings, paragraphs, lists and bold/italic, and nothing else: no links,
+# images, tables, frames or attributes (``start`` on an ordered list is the one exception).
+# An unknown tag is removed and its text kept, except script and style, whose content goes too.
+_POSTING_CLEANER = nh3.Cleaner(
+    tags={"h3", "h4", "h5", "p", "ul", "ol", "li", "strong", "em", "br"},
+    attributes={"ol": {"start"}},
+    url_schemes=set(),
+    link_rel=None,
+    clean_content_tags={"script", "style"},
+)
 
 
 _LEADING_H1_RE = re.compile(r"\A\s*<h1>(.*?)</h1>\s*", re.DOTALL)
@@ -249,3 +262,92 @@ def render_chat_assistant_html(text: str) -> str:
     text = _FILE_BLOCK_RE.sub(_badge, text)
     html = md_lib.markdown(text, extensions=["fenced_code", "tables", "md_in_html"], output_format="html")
     return _CONTENT_CLEANER.clean(html)
+
+
+_POSTING_HEADING_LINE_RE = re.compile(r"#{1,6}\s+(\S.*)")
+_POSTING_BULLET_LINE_RE = re.compile(r"[-*+]\s+(\S.*)")
+_POSTING_NUMBER_LINE_RE = re.compile(r"(\d{1,3})[.)]\s+(\S.*)")
+
+
+def parse_posting_markdown(md: str) -> list[Block]:
+    """Read the small output a posting tidy may have: headings, lists and text, and nothing else.
+
+    A line is a heading (``#`` to ``######`` and a space), a bullet (``-``, ``*`` or ``+`` and a
+    space), a numbered item (up to three digits, ``.`` or ``)``, a space) or text. A blank line ends a
+    block; consecutive text lines join with a space. No other Markdown is read: brackets, link
+    definitions, emphasis marks, backticks and entities stay the literal text they are. One pass, so
+    the time is linear in the length whatever the characters are.
+    """
+    blocks: list[Block] = []
+    para: list[str] = []
+    items: list[str] = []
+    ordered = False
+    start = 1
+
+    def flush() -> None:
+        if para:
+            blocks.append(Para(" ".join(para)))
+            para.clear()
+        if items:
+            blocks.append(ListBlock(ordered, tuple(items), start))
+            items.clear()
+
+    for raw in md.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        heading = _POSTING_HEADING_LINE_RE.fullmatch(line)
+        bullet = _POSTING_BULLET_LINE_RE.fullmatch(line)
+        number = _POSTING_NUMBER_LINE_RE.fullmatch(line)
+        if heading:
+            flush()
+            blocks.append(Heading(" ".join(heading.group(1).split())))
+        elif bullet or number:
+            if para or (items and ordered != (number is not None)):
+                flush()
+            item = number or bullet
+            assert item is not None
+            if not items:
+                ordered = number is not None
+                start = int(item.group(1)) if number else 1
+            items.append(" ".join(item.group(item.lastindex or 1).split()))
+        else:
+            if items:
+                flush()
+            para.append(" ".join(line.split()))
+    flush()
+    return blocks
+
+
+def render_posting_markdown(md: str) -> str:
+    """Render a tidied posting (text written by a model) to safe HTML.
+
+    The text is read by :func:`parse_posting_markdown`, a line parser that knows only headings, lists
+    and paragraphs, and drawn by :func:`render_posting_blocks`, which escapes every word and cleans
+    the result last. It is not run through a Markdown library: a library's rules (reference
+    definitions, nested brackets) are more than a model's output needs and can be made slow.
+    """
+    return render_posting_blocks(parse_posting_markdown(md))
+
+
+def render_posting_blocks(blocks: list[Block]) -> str:
+    """Render the deterministic layout (:func:`findajob.posting_format.format_plain`) to safe HTML.
+
+    Every word is escaped and written straight into the tags, with no Markdown round trip, so text
+    such as "1986. A good year" or "<5 years" cannot turn into markup. The cleaner still runs last.
+    """
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, Heading):
+            parts.append(f"<h3>{_html_stdlib.escape(block.text)}</h3>")
+        elif isinstance(block, Para):
+            parts.append(f"<p>{_html_stdlib.escape(block.text)}</p>")
+        elif isinstance(block, ListBlock):
+            items = "".join(f"<li>{_html_stdlib.escape(item)}</li>" for item in block.items)
+            if block.ordered:
+                start = f' start="{block.start}"' if block.start != 1 else ""
+                parts.append(f"<ol{start}>{items}</ol>")
+            else:
+                parts.append(f"<ul>{items}</ul>")
+    return _POSTING_CLEANER.clean("".join(parts))

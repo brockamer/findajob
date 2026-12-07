@@ -23,6 +23,18 @@ if TYPE_CHECKING:
     from findajob.openrouter_models import ModelList
 
 
+# The role that tidies a posting the first time it is opened (#1512). It is spend on a job, but not
+# prep: a job it touched is not a prepped job.
+POSTING_FORMATTER = "posting_formatter"
+# Operations that do not make a job look prepped: Spending's "Cost per job" and the typical job cost
+# leave a job out when these are its only paid rows.
+NON_PREP_OPERATIONS = ("score", "rescore", POSTING_FORMATTER)
+_NON_PREP_SQL = ", ".join(f"'{op}'" for op in NON_PREP_OPERATIONS)
+# The weekly and monthly split puts the tidier with scoring. ``rescore`` stays on the prep side there,
+# as it always has.
+_SCORING_SIDE_SQL = f"'score', '{POSTING_FORMATTER}'"
+
+
 def _get(row: sqlite3.Row | tuple, idx: int, name: str):
     """Defensive accessor for both sqlite3.Row and plain tuple connections."""
     return row[name] if isinstance(row, sqlite3.Row) else row[idx]
@@ -110,8 +122,8 @@ def weekly_spend(
     writes ``datetime('now')``) stores UTC; boundary conversion happens in
     Python before the SQL filter, so DST transitions resolve correctly.
 
-    Splits the per-week total into ``prep_usd`` (operation != 'score') and
-    ``scoring_usd`` (operation = 'score') so the dashboard widget can
+    Splits the per-week total into ``scoring_usd`` (operation ``score`` or
+    ``posting_formatter``) and ``prep_usd`` (everything else) so the dashboard widget can
     surface both — a widget that only counts prep reads $0.00 during
     low-prep stretches even when scoring spent tens of dollars. Excludes
     NULL ``cost_usd`` rows.
@@ -130,9 +142,9 @@ def weekly_spend(
                VALUES {placeholders}
            )
            SELECT w.week_start,
-                  COALESCE(SUM(CASE WHEN c.operation != 'score'
+                  COALESCE(SUM(CASE WHEN c.operation NOT IN ({_SCORING_SIDE_SQL})
                                     THEN c.cost_usd END), 0.0) AS prep,
-                  COALESCE(SUM(CASE WHEN c.operation = 'score'
+                  COALESCE(SUM(CASE WHEN c.operation IN ({_SCORING_SIDE_SQL})
                                     THEN c.cost_usd END), 0.0) AS scoring
            FROM weeks w
            LEFT JOIN cost_log c
@@ -169,9 +181,9 @@ def projected_monthly(conn: sqlite3.Connection) -> ProjectedMonthly:
     stretches even when scoring is actively spending.
     """
     row = conn.execute(
-        """SELECT
-              SUM(CASE WHEN operation != 'score' THEN cost_usd END) AS prep,
-              SUM(CASE WHEN operation = 'score' THEN cost_usd END) AS scoring
+        f"""SELECT
+              SUM(CASE WHEN operation NOT IN ({_SCORING_SIDE_SQL}) THEN cost_usd END) AS prep,
+              SUM(CASE WHEN operation IN ({_SCORING_SIDE_SQL}) THEN cost_usd END) AS scoring
            FROM cost_log
            WHERE cost_usd IS NOT NULL
              AND logged_at IS NOT NULL
@@ -315,25 +327,25 @@ class JobCost:
 def recent_job_costs(conn: sqlite3.Connection, limit: int = 20) -> list[JobCost]:
     """Jobs with paid non-scoring spend, most recent prep first.
 
-    A job qualifies when it has at least one row whose operation is not
-    ``score`` or ``rescore`` and whose ``cost_usd`` is above zero; a run on a
-    free model logs 0.0 and does not qualify a job. ``total_usd`` is the job's
+    A job qualifies when it has at least one row whose operation is not in
+    :data:`NON_PREP_OPERATIONS` (``score``, ``rescore``, ``posting_formatter``) and whose
+    ``cost_usd`` is above zero; a run on a free model logs 0.0 and does not qualify a job. ``total_usd`` is the job's
     whole priced spend, scoring included. ``last_at`` is the latest non-scoring
     ``logged_at``, and the order is that time, newest first, ties by ``job_id``,
     so a later rescore does not move a job up the list. Rows with no job, no
     cost or no timestamp are ignored.
     """
     rows = conn.execute(
-        """SELECT job_id,
+        f"""SELECT job_id,
                   SUM(cost_usd) AS total,
-                  MAX(CASE WHEN operation NOT IN ('score', 'rescore')
+                  MAX(CASE WHEN operation NOT IN ({_NON_PREP_SQL})
                            THEN logged_at END) AS last_at
            FROM cost_log
            WHERE job_id IS NOT NULL
              AND cost_usd IS NOT NULL
              AND logged_at IS NOT NULL
            GROUP BY job_id
-           HAVING SUM(CASE WHEN operation NOT IN ('score', 'rescore')
+           HAVING SUM(CASE WHEN operation NOT IN ({_NON_PREP_SQL})
                                 AND cost_usd > 0 THEN 1 ELSE 0 END) > 0
            ORDER BY last_at DESC, job_id ASC
            LIMIT ?""",
@@ -388,13 +400,13 @@ def typical_job_cost(conn: sqlite3.Connection, *, since_utc: str) -> float | Non
     :func:`recent_job_costs`. ``None`` when no job qualifies.
     """
     rows = conn.execute(
-        """SELECT SUM(cost_usd) AS total
+        f"""SELECT SUM(cost_usd) AS total
            FROM cost_log
            WHERE job_id IS NOT NULL
              AND cost_usd IS NOT NULL
              AND logged_at IS NOT NULL
            GROUP BY job_id
-           HAVING SUM(CASE WHEN operation NOT IN ('score', 'rescore')
+           HAVING SUM(CASE WHEN operation NOT IN ({_NON_PREP_SQL})
                                 AND cost_usd > 0
                                 AND logged_at >= ? THEN 1 ELSE 0 END) > 0""",
         (since_utc,),

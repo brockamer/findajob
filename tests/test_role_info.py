@@ -30,6 +30,7 @@ _EXPECTED: dict[str, tuple[str, str, str]] = {
     "podcast_scriptwriter": ("interview", "Podcast script", "podcast script"),
     "onboarding_interviewer": ("other", "Setup interview", "setup answer"),
     "voice_processor": ("other", "Writing style", "writing-style update"),
+    "posting_formatter": ("scoring", "Posting tidier", "tidied posting"),
     "company_discoverer": ("other", "Company discovery", "company discovery run"),
     "speculative_roles_synth": ("other", "Speculative roles", "speculative role list"),
     "candidate_led_briefing": ("other", "Candidate-led briefing", "candidate-led briefing"),
@@ -110,7 +111,9 @@ def test_every_shipped_summary_is_one_plain_sentence() -> None:
     for role in _EXPECTED:
         s = role_info(role, config_dir=_REPO / "config").summary
         assert s and s == s.strip(), role
-        assert s.count(".") == 1, f"{role}: {s!r} is not one sentence"
+        # The posting tidier's approved summary (#1512) is two short sentences, word for word.
+        sentences = 2 if role == "posting_formatter" else 1
+        assert s.count(".") == sentences, f"{role}: {s!r} is not {sentences} sentence(s)"
         assert '"' not in s, role  # an apostrophe is fine (fit_analyst has one); a double quote is not
 
 

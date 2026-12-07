@@ -44,10 +44,12 @@ def test_0023_adds_the_index_and_keeps_every_row(tmp_path: Path) -> None:
             "VALUES ('j1', 'fp-1', 'https://example.test/1', 'Title One', 'Co One', 'test', 'scored', 8)"
         )
         conn.commit()
-        before = conn.execute("SELECT * FROM jobs").fetchall()
+        # Compare the columns that existed before: later migrations may add columns of their own.
+        cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall())
+        before = conn.execute(f"SELECT {cols} FROM jobs").fetchall()
         apply_pending(conn)
         assert INDEX in _index_names(conn)
-        assert conn.execute("SELECT * FROM jobs").fetchall() == before
+        assert conn.execute(f"SELECT {cols} FROM jobs").fetchall() == before
         assert int(conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]) >= 23
     finally:
         conn.close()
