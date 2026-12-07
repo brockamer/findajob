@@ -10,6 +10,14 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Migration required
+
+- **Migration 0022 adds two columns to `jobs` (`archived_at`, `archive_batch`).** It applies itself when the container starts; there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1465)
+
+### Added
+
+- All jobs has an Archived list. An archived job keeps its documents and history, stays out of your lists, Next steps and reminders, and comes back with Bring back. Adding an archived job again on Add a job brings it back. (#1465)
+
 ## [0.44.3] — 2026-12-07
 
 This release adds a way back from a job's page to the list you opened it from, sends a notice when a résumé or cover letter is still cut off after its retry, has the daily health check name a dead Workday or Gem job board too, and makes the spending-cap pages say what the cap really does.
