@@ -147,7 +147,8 @@ def test_page_has_a_notes_form_with_the_current_text(base: Path) -> None:
     seed_job(base, user_notes="Call the hiring manager Friday.")
     html = client_for(base).get("/jobs/fp/").text
     assert re.search(r'<section[^>]*id="notes"', html)
-    form = re.search(r'<form[^>]*action="/jobs/fp/notes"[^>]*>(.*?)</form>', html, re.S)
+    # The form keeps the page's origin (#1461); with none, the page falls back to All jobs.
+    form = re.search(r'<form[^>]*action="/jobs/fp/notes\?from=jobs[^"]*"[^>]*>(.*?)</form>', html, re.S)
     assert form is not None
     assert 'method="post"' in form.group(0)[:200]
     box = r"<textarea[^>]*name=\"notes\"[^>]*>\s*Call the hiring manager Friday\.\s*</textarea>"
