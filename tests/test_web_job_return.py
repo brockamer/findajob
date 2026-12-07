@@ -613,7 +613,7 @@ def test_a_refusal_or_a_no_op_stays_on_the_job_page(base: Path, client: TestClie
     assert refused.headers["location"] == "/jobs/fp/?from=next&action_error=stale#actions"
     seed_job(base, fingerprint="w2", stage="waitlisted")
     again = client.post(f"/jobs/w2/later?{ALL_QUERY}")  # already on Later: outcome "already", not "done"
-    assert again.headers["location"].startswith("/jobs/w2/?")
+    assert again.headers["location"] == f"/jobs/w2/?{ALL_QUERY}#actions"
 
 
 def test_an_applied_action_stays_on_the_job_page(base: Path, client: TestClient) -> None:
@@ -637,6 +637,7 @@ def test_decide_and_next_next_win_over_the_return_to_the_list(base: Path, client
     seed_job(base, fingerprint="a", stage="scored")
     deck = client.post(f"/jobs/a/later?{ALL_QUERY}", data={"next": "decide", "n": "0"})
     assert deck.headers["location"].startswith("/decide/")
+    assert "done=later" not in deck.headers["location"] and "/jobs/" not in deck.headers["location"]
     seed_job(base, fingerprint="b", stage="scored")
     nxt = client.post(f"/jobs/b/pass?{ALL_QUERY}", data={"next": "next", "reason": "Other"})
     assert nxt.headers["location"] == "/next/"
@@ -708,6 +709,8 @@ def test_a_crafted_job_or_done_is_never_echoed(base: Path, client: TestClient) -
 def test_the_title_is_escaped_in_the_line(base: Path, client: TestClient) -> None:
     seed_job(base, stage="waitlisted", title="Dock <b>Supervisor</b> & Co")
     html = _get(client, f"/jobs/?{ALL_QUERY.split('&', 1)[1]}&done=later&job=fp")
+    assert _result(html) is not None
+    assert "Dock &lt;b&gt;Supervisor&lt;/b&gt; &amp; Co" in html
     assert "<b>Supervisor</b>" not in html
 
 
