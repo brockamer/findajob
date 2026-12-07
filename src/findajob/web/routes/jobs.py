@@ -30,11 +30,22 @@ from findajob.config_loader import ConfigError, PatternError, ProfileSectionMiss
 from findajob.llm.tts import gemini_key_usable
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
-from findajob.web import decide, job_actions, job_documents, job_story
+from findajob.web import decide, job_actions, job_documents, job_story, return_to
+from findajob.web.all_jobs import origin_from
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
-from findajob.web.return_to import decide_url, job_page_url, next_url, parse_n, wants_decide, wants_next
+from findajob.web.return_to import (
+    ALL_JOBS_ORIGIN,
+    Origin,
+    decide_url,
+    job_page_url,
+    next_url,
+    parse_n,
+    wants_decide,
+    wants_next,
+)
+from findajob.web.routes.all_jobs import collapse_params
 from findajob.web.routes.materials import (
     POST_APPLIED_STAGES,
     _build_podcast_context,
@@ -374,6 +385,7 @@ def job_page(
         else None
     )
     shown_title = job_story.display_title(row["title"], synthetic)
+    origin = origin_from(collapse_params(request)) or ALL_JOBS_ORIGIN
 
     notes = (row["user_notes"] or "").strip()
     context: dict[str, Any] = {
@@ -407,6 +419,8 @@ def job_page(
         "hide_phrase": job_actions.hide_phrase(shown_title),
         "hide_pattern": draft_title_pattern(shown_title),
         "labels": job_actions,
+        "back": {"href": origin.list_url(), "label": origin.back_label},
+        "origin_query": origin.query(),
         "in_flight": _research_in_flight(db, row["id"], stage),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
@@ -431,6 +445,12 @@ def job_page(
 # card, #1406). It changes the answer of a non-HTMX request only: the same action runs, then the route
 # answers 303 to ``/next/`` (with the fixed error code when refused). Any other ``next`` and every HTMX
 # request are answered as before.
+#
+# A job page opened from a list carries its origin (``?from=jobs&<list state>`` or ``?from=next``, #1461).
+# ``later``, ``pass``, ``they-passed`` and ``withdrew`` that finish (``outcome == "done"``) with a valid origin
+# answer 303 to that list instead, with ``?done=<code>&job=<fingerprint>`` for its one-line result and Undo
+# (``_to_list``). The order is ``next=decide``, then ``next=next``, then ``_to_list``, then the job page; a
+# refusal, ``already``, ``lost_race``, an HTMX request and a post with no valid origin stay on the job page.
 
 _ACTIONS_ANCHOR = "#actions"
 _NOTES_ANCHOR = "#notes"
@@ -457,14 +477,58 @@ def _action_notice(code: str) -> str:
     return job_actions.notice(code)
 
 
-def _back_url(fingerprint: str, *, done: str | None = None, error: str | None = None) -> str:
-    query = {k: v for k, v in (("done", done), ("action_error", error)) if v}
-    return f"{job_page_url(fingerprint)}{'?' + urlencode(query) if query else ''}{_ACTIONS_ANCHOR}"
+def _origin(request: Request) -> Origin | None:
+    """The list the page was opened from, read from the request's query string (#1461), or ``None``.
+
+    ``origin_from`` accepts only the names ``jobs`` and ``next`` and rebuilds the All jobs state through
+    ``ListState.parse``. A post with no valid ``from`` has no origin and is answered as it always was.
+    """
+    return origin_from(collapse_params(request))
 
 
-def _back(fingerprint: str, *, done: str | None = None, error: str | None = None) -> RedirectResponse:
-    """303 to the job page's actions block, with ``?done=`` or ``?action_error=`` when set."""
-    return RedirectResponse(_back_url(fingerprint, done=done, error=error), status_code=303)
+def _back_url(
+    fingerprint: str,
+    *,
+    done: str | None = None,
+    error: str | None = None,
+    origin: Origin | None = None,
+) -> str:
+    pairs = [*(origin.pairs() if origin else []), *((k, v) for k, v in (("done", done), ("action_error", error)) if v)]
+    return f"{job_page_url(fingerprint)}{'?' + urlencode(pairs) if pairs else ''}{_ACTIONS_ANCHOR}"
+
+
+def _back(
+    fingerprint: str,
+    *,
+    done: str | None = None,
+    error: str | None = None,
+    origin: Origin | None = None,
+) -> RedirectResponse:
+    """303 to the job page's actions block, with the origin and ``?done=`` or ``?action_error=`` when set."""
+    return RedirectResponse(_back_url(fingerprint, done=done, error=error, origin=origin), status_code=303)
+
+
+def _to_list(
+    request: Request,
+    fingerprint: str,
+    next_name: str,
+    origin: Origin | None,
+    result: actions.ActionResult,
+    code: str,
+) -> RedirectResponse | None:
+    """303 to the list the page was opened from, with the one-line result, or ``None`` to answer as before (#1461).
+
+    Only a finished action (``outcome == "done"``: not a refusal, ``already`` or ``lost_race``) with a valid
+    origin goes back, and not when the request is HTMX or names ``next=decide`` or ``next=next``: those
+    answer as they always did, so the caller checks them first. ``origin.list_url`` builds the address from
+    the fixed names and the parsed list state; ``code`` is one of ``return_to.LIST_DONE`` and the
+    fingerprint is validated there.
+    """
+    if origin is None or result.outcome != "done":
+        return None
+    if wants_decide(next_name) or wants_next(next_name) or request.headers.get("HX-Request"):
+        return None
+    return RedirectResponse(origin.list_url(done=code, job=fingerprint), status_code=303)
 
 
 def _moves_on(error: str | None) -> bool:
@@ -486,6 +550,7 @@ def _answer(
     moved_on: bool,
     done: str | None = None,
     error: str | None = None,
+    origin: Origin | None = None,
 ) -> RedirectResponse:
     """The job page's answer, or with ``next=decide`` the deck's (#1402).
 
@@ -495,7 +560,7 @@ def _answer(
     not counted.
     """
     if not wants_decide(next_name):
-        return _back(fingerprint, done=done, error=error)
+        return _back(fingerprint, done=done, error=error, origin=origin)
     passed = parse_n(n)
     if moved_on and passed is not None:
         passed += 1
@@ -529,22 +594,28 @@ def research(
     n: str = Form(""),
     skip: list[str] = Form([]),  # noqa: B008
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     result = actions.request_prep(db, fingerprint, source_event="job_page_prep_dispatched")
     error = _error_code(result, "free_prep")
-    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/later")
 def later(
+    request: Request,
     fingerprint: str,
     next: str = Form(""),
     n: str = Form(""),
     skip: list[str] = Form([]),  # noqa: B008
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
-    error = _error_code(actions.request_waitlist(db, fingerprint))
-    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
+    result = actions.request_waitlist(db, fingerprint)
+    error = _error_code(result)
+    if (to_list := _to_list(request, fingerprint, next, origin, result, return_to.LATER)) is not None:
+        return to_list
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/pass")
@@ -556,53 +627,83 @@ def pass_job(
     n: str = Form(""),
     skip: list[str] = Form([]),  # noqa: B008
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
-    error = _error_code(actions.request_reject(db, fingerprint, reason))
+    result = actions.request_reject(db, fingerprint, reason)
+    error = _error_code(result)
     if wants_next(next) and not request.headers.get("HX-Request"):
         return RedirectResponse(next_url(error=error), status_code=303)
-    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error)
+    if (to_list := _to_list(request, fingerprint, next, origin, result, return_to.PASSED)) is not None:
+        return to_list
+    return _answer(fingerprint, next, n, skip, moved_on=_moves_on(error), error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/write")
-def write_application(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+def write_application(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
     result = actions.request_continue_prep(
         db, fingerprint, resurface_kept_briefing=True, source_event="job_page_continue_prep_dispatched"
     )
-    return _back(fingerprint, error=_error_code(result, "free_drafts"))
+    return _back(fingerprint, error=_error_code(result, "free_drafts"), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/applied")
-def applied(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+def applied(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
     result = actions.request_apply(db, fingerprint)
     error = _error_code(result)
-    return _back(fingerprint, done="applied" if result.outcome == "done" else None, error=error)
+    return _back(fingerprint, done="applied" if result.outcome == "done" else None, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/undo-applied", dependencies=[Depends(require_htmx)])
-def undo_applied(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
+def undo_applied(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> Response:
     """The toast's Undo: 200 with an empty body and ``HX-Redirect``, never a 303 the toast would swallow."""
     result = actions.request_un_apply(db, fingerprint)
-    return Response(status_code=200, headers={"HX-Redirect": _back_url(fingerprint, error=_error_code(result))})
+    return Response(
+        status_code=200, headers={"HX-Redirect": _back_url(fingerprint, error=_error_code(result), origin=origin)}
+    )
 
 
 @router.post("/jobs/{fingerprint}/redo-drafts")
-def redo_drafts(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+def redo_drafts(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
     result = actions.request_regenerate(db, fingerprint, source_event="job_page_regen_dispatched")
-    return _back(fingerprint, error=_error_code(result, "free_prep"))
+    return _back(fingerprint, error=_error_code(result, "free_prep"), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/interview")
-def interview(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+def interview(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
     result = actions.request_interview(db, fingerprint)
     error = _error_code(result)
     if error is None and result.launch_note == "free_refused":
         error = "free_interview"  # "already_running" needs no notice: the page says it is writing the notes
-    return _back(fingerprint, error=error)
+    return _back(fingerprint, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/offer")
-def offer(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_offer(db, fingerprint)))
+def offer(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_offer(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/they-passed")
@@ -612,49 +713,85 @@ def they_passed(
     reason: str = Form(""),
     next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
-    error = _error_code(actions.request_not_selected(db, fingerprint, reason))
+    result = actions.request_not_selected(db, fingerprint, reason)
+    error = _error_code(result)
     if wants_next(next) and not request.headers.get("HX-Request"):
         return RedirectResponse(next_url(error=error), status_code=303)
-    return _back(fingerprint, error=error)
+    if (to_list := _to_list(request, fingerprint, next, origin, result, return_to.THEY_PASSED)) is not None:
+        return to_list
+    return _back(fingerprint, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/withdrew")
-def withdrew(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_withdraw(db, fingerprint)))
+def withdrew(
+    request: Request,
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    result = actions.request_withdraw(db, fingerprint)
+    if (to_list := _to_list(request, fingerprint, "", origin, result, return_to.WITHDREW)) is not None:
+        return to_list
+    return _back(fingerprint, error=_error_code(result), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/withdrew-backup")
-def withdrew_backup(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_withdraw_as_fallback(db, fingerprint)))
+def withdrew_backup(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_withdraw_as_fallback(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/undo-interview")
-def undo_interview(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_un_interview(db, fingerprint)))
+def undo_interview(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_un_interview(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/bring-back")
-def bring_back(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_reactivate(db, fingerprint)))
+def bring_back(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_reactivate(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/bring-back-research")
-def bring_back_research(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
+def bring_back_research(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
     result = actions.request_reactivate_and_prep(
         db, fingerprint, source_event="job_page_reactivate_and_prep_dispatched"
     )
-    return _back(fingerprint, error=_error_code(result, "free_prep"))
+    return _back(fingerprint, error=_error_code(result, "free_prep"), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/back-in-play")
-def back_in_play(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_promote_from_fallback(db, fingerprint)))
+def back_in_play(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_promote_from_fallback(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/undo-pass")
-def undo_pass(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_un_reject(db, fingerprint)))
+def undo_pass(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_un_reject(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/pass-reason")
@@ -662,13 +799,20 @@ def pass_reason(
     fingerprint: str,
     reason: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
-    return _back(fingerprint, error=_error_code(actions.request_change_reject_reason(db, fingerprint, reason)))
+    return _back(
+        fingerprint, error=_error_code(actions.request_change_reject_reason(db, fingerprint, reason)), origin=origin
+    )
 
 
 @router.post("/jobs/{fingerprint}/undo-they-passed")
-def undo_they_passed(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_un_not_selected(db, fingerprint)))
+def undo_they_passed(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_un_not_selected(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/they-passed-reason")
@@ -676,9 +820,10 @@ def they_passed_reason(
     fingerprint: str,
     reason: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     result = actions.request_change_not_selected_reason(db, fingerprint, reason)
-    return _back(fingerprint, error=_error_code(result))
+    return _back(fingerprint, error=_error_code(result), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/different-job")
@@ -686,6 +831,7 @@ def different_job(
     fingerprint: str,
     target_fingerprint: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     """Move this company rejection to another job, with the reason it already has.
 
@@ -697,7 +843,7 @@ def different_job(
     stored = ((row["reject_reason"] if row else "") or "").strip()
     carried = "" if stored == job_actions.REATTRIBUTED_REASON else stored
     result = actions.request_reattribute(db, fingerprint, target_fingerprint, carried or job_actions.FALLBACK_REASON)
-    return _back(fingerprint, error=_error_code(result))
+    return _back(fingerprint, error=_error_code(result), origin=origin)
 
 
 @router.get("/jobs/{fingerprint}/other-jobs", response_class=HTMLResponse)
@@ -739,18 +885,30 @@ def other_jobs(
 
 
 @router.post("/jobs/{fingerprint}/undo-withdrew")
-def undo_withdrew(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_un_withdraw(db, fingerprint)))
+def undo_withdrew(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_un_withdraw(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/keep-as-backup")
-def keep_as_backup(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_mark_as_fallback(db, fingerprint)))
+def keep_as_backup(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_mark_as_fallback(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/keep")
-def keep(fingerprint: str, db: sqlite3.Connection = Depends(get_db)) -> RedirectResponse:  # noqa: B008
-    return _back(fingerprint, error=_error_code(actions.request_promote(db, fingerprint)))
+def keep(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    return _back(fingerprint, error=_error_code(actions.request_promote(db, fingerprint)), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/notes")
@@ -758,6 +916,7 @@ def save_notes(
     fingerprint: str,
     notes: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     """Save the job's notes from the job page's form: always a history row, then back to the notes.
 
@@ -765,7 +924,8 @@ def save_notes(
     """
     if actions.save_notes(db, fingerprint, notes, history=True) == "not_found":
         raise HTTPException(status_code=404, detail="job not found")
-    url = f"{job_page_url(fingerprint)}?{urlencode({'done': 'notes_saved'})}{_NOTES_ANCHOR}"
+    pairs = [*(origin.pairs() if origin else []), ("done", "notes_saved")]
+    url = f"{job_page_url(fingerprint)}?{urlencode(pairs)}{_NOTES_ANCHOR}"
     return RedirectResponse(url, status_code=303)
 
 
@@ -779,6 +939,7 @@ def hide_like_this(
     n: str = Form(""),
     skip: list[str] = Form([]),  # noqa: B008
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     """ "Hide jobs like this…": the per-job exclusion path of #653, as a plain form post.
 
@@ -793,7 +954,7 @@ def hide_like_this(
     """
 
     def answer(*, done: str | None = None, error: str | None = None) -> RedirectResponse:
-        return _answer(fingerprint, next, n, skip, moved_on=False, done=done, error=error)
+        return _answer(fingerprint, next, n, skip, moved_on=False, done=done, error=error, origin=origin)
 
     if db.execute("SELECT 1 FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone() is None:
         raise HTTPException(status_code=404, detail="job not found")

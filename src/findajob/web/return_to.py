@@ -6,12 +6,20 @@ and Next steps, and any other value (absent, empty, a URL, a path) means "no nex
 where it always did. This is the same rule as ``routes.settings_free_mode.NEXT_TARGETS``. Each target's
 address is built here (``job_page_url``, ``decide_url``, ``learned_url``, ``rules_url``, ``next_url``), so a
 route never builds one from a request value.
+
+A job page also knows the list it was opened from (#1461). Its URL carries ``from=jobs`` (All jobs, with the
+list's own filters and sort as further pairs) or ``from=next`` (Next steps): the same rule, a NAME and never a
+URL. :class:`Origin` holds that origin; the page's back link, its form addresses and its redirects are built
+from it, from the fixed names and from pairs the caller got out of ``ListState.parse``, never from a raw
+request value. This module imports nothing from findajob, so the All jobs module can use it; the code that
+reads an origin out of a request lives in ``findajob.web.all_jobs.origin_from``.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
 JOB_PAGE = "job"
@@ -19,7 +27,18 @@ DECIDE = "decide"
 LEARNED = "learned"
 RULES = "rules"
 NEXT = "next"
+FROM_ALL_JOBS = "jobs"
+# What a job-page action finished with, as the list answers it (``?done=`` and ``&job=``, #1461).
+LATER = "later"
+PASSED = "passed"
+THEY_PASSED = "they_passed"
+WITHDREW = "withdrew"
+LIST_DONE = frozenset({LATER, PASSED, THEY_PASSED, WITHDREW})
+# The words of the back link. One place, so they are easy to change.
+BACK_TO_ALL_JOBS = "Back to All jobs"
+BACK_TO_NEXT = "Back to Next steps"
 
+ALL_JOBS_PATH = "/jobs/"
 DECIDE_PATH = "/decide/"
 NEXT_PATH = "/next/"
 LEARNED_PATH = "/learned/"
@@ -96,17 +115,75 @@ def wants_next(next_name: str | None) -> bool:
     return next_name == NEXT
 
 
-def next_url(*, done: str | None = None, error: str | None = None) -> str:
-    """The Next steps page: the fixed path ``/next/`` plus ``done`` or ``action_error`` when set.
+def next_url(*, done: str | None = None, error: str | None = None, job: str | None = None) -> str:
+    """The Next steps page: the fixed path ``/next/`` plus ``done``, ``job`` and ``action_error`` when set.
 
-    The values go through ``urlencode``, so none can change the path or reach another host.
+    ``job`` is kept only with a ``done`` and only when it is a well-formed fingerprint
+    (:func:`parse_fingerprint`). The values go through ``urlencode``, so none can change the path or reach
+    another host.
     """
     params: list[tuple[str, str]] = []
     if done:
         params.append(("done", done))
+        if (fingerprint := parse_fingerprint(job)) is not None:
+            params.append(("job", fingerprint))
     if error:
         params.append(("action_error", error))
     return f"{NEXT_PATH}?{urlencode(params)}" if params else NEXT_PATH
+
+
+def parse_fingerprint(raw: str | None) -> str | None:
+    """``raw`` when it is 1 to 64 letters, digits, ``_`` or ``-`` (the deck's skip rule), else ``None``."""
+    if raw is None or _SKIP_RE.fullmatch(raw) is None:
+        return None
+    return raw
+
+
+def result_pairs(done: str | None, job: str | None) -> list[tuple[str, str]]:
+    """``done`` and ``job`` for a list page's one-line result, or ``[]`` unless both are well formed.
+
+    ``done`` must be one of :data:`LIST_DONE` and ``job`` a fingerprint (:func:`parse_fingerprint`).
+    """
+    fingerprint = parse_fingerprint(job)
+    if done not in LIST_DONE or fingerprint is None:
+        return []
+    return [("done", str(done)), ("job", fingerprint)]
+
+
+@dataclass(frozen=True)
+class Origin:
+    """The list a job page was opened from: its name (``jobs`` or ``next``) and, for All jobs, the list's
+    own query pairs. Build ``list_pairs`` from ``ListState.pairs()``; this class does not check them.
+    """
+
+    name: str
+    list_pairs: tuple[tuple[str, str], ...] = ()
+
+    def pairs(self) -> list[tuple[str, str]]:
+        """``from`` first, then the list's pairs: what a job-page address carries."""
+        return [("from", self.name), *self.list_pairs]
+
+    def query(self) -> str:
+        """The origin as a query string with its leading ``?``, every value ``urlencode``d."""
+        return "?" + urlencode(self.pairs())
+
+    def list_url(self, *, done: str | None = None, job: str | None = None) -> str:
+        """The list this origin names: Next steps, or All jobs with its pairs.
+
+        ``done`` and ``job`` (the one-line result a list page shows) are added only when well formed.
+        """
+        if self.name == NEXT:
+            return next_url(done=done, job=job)
+        pairs = [*self.list_pairs, *result_pairs(done, job)]
+        return f"{ALL_JOBS_PATH}?{urlencode(pairs)}" if pairs else ALL_JOBS_PATH
+
+    @property
+    def back_label(self) -> str:
+        return BACK_TO_NEXT if self.name == NEXT else BACK_TO_ALL_JOBS
+
+
+ALL_JOBS_ORIGIN = Origin(FROM_ALL_JOBS)
+NEXT_ORIGIN = Origin(NEXT)
 
 
 def parse_n(raw: str | None) -> int | None:

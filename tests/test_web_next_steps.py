@@ -320,11 +320,11 @@ def test_the_cards_link_to_the_pages_that_act(base: Path, client: TestClient) ->
     hrefs = [a.get("href") for t, a in _tags(html) if t == "a"]
     for expected in (
         "/decide/",
-        "/jobs/iv/",
-        "/jobs/dr/",
-        "/jobs/rd/",
-        "/jobs/ap/",
-        "/jobs/pi/",
+        "/jobs/iv/?from=next",
+        "/jobs/dr/?from=next",
+        "/jobs/rd/?from=next",
+        "/jobs/ap/?from=next",
+        "/jobs/pi/?from=next",
     ):
         assert expected in hrefs, expected
     assert "/jobs/rj/" not in hrefs

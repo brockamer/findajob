@@ -217,7 +217,8 @@ def test_a_search_is_escaped_where_it_is_shown(base: Path, client: TestClient) -
 def test_rows_link_to_the_job_page(base: Path, client: TestClient) -> None:
     seed_job(base, fingerprint="s9", title="Dock Supervisor")
     html = _get(client, "/jobs/")
-    assert 'href="/jobs/s9/"' in html
+    # The link carries the list's own state, so the job page links back to it (#1461).
+    assert 'href="/jobs/s9/?from=jobs&amp;view=all"' in html
     assert 'href="/jobs/s9"' not in html and "/jobs/id-s9" not in html
     assert "Dock Supervisor" in visible_text(html)
     assert "Lakeside Supply" in visible_text(html)

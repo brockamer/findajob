@@ -18,6 +18,7 @@ import logging
 import re
 import sqlite3
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -26,10 +27,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from findajob import config_loader
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, load_reject_reasons
-from findajob.web import all_jobs, decide, job_story
+from findajob.web import all_jobs, decide, job_actions, job_story
 from findajob.web.all_jobs import PAGE_SIZE, ListState, RowView
 from findajob.web.company_history import fetch_company_history
 from findajob.web.new_matches import kept_briefing_fingerprints
+from findajob.web.return_to import FROM_ALL_JOBS, Origin, result_pairs
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -51,7 +53,8 @@ def _collapse(items: list[tuple[str, str]]) -> dict[str, str]:
     return params
 
 
-def _params(request: Request) -> dict[str, str]:
+def collapse_params(request: Request) -> dict[str, str]:
+    """The query string as one value per name (:func:`_collapse`); the job page reads its origin through it."""
     return _collapse(list(request.query_params.multi_items()))
 
 
@@ -106,6 +109,11 @@ def _page_rows(
     return views, has_more
 
 
+def _origin_query(state: ListState) -> str:
+    """The list's own state as a job page's origin (``?from=jobs&view=…``), so the page links back here (#1461)."""
+    return Origin(FROM_ALL_JOBS, tuple(state.pairs())).query()
+
+
 def _more_url(state: ListState, offset: int, has_more: bool) -> str:
     """The "Show more" request: the list's own state plus the next offset, or "" for no button.
 
@@ -120,7 +128,7 @@ def _more_url(state: ListState, offset: int, has_more: bool) -> str:
 
 @router.get("/jobs/", response_class=HTMLResponse)
 def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
-    params = _params(request)
+    params = collapse_params(request)
     state = ListState.parse(params)
     # Cold load: the URL names neither ``show`` nor ``rows``, so the chip's saved choices join it and the
     # address bar holds the whole view (#277 cascade). Whatever the URL does name, even ``show=`` or
@@ -130,7 +138,11 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
     if "show" not in params and "rows" not in params:
         saved_show, saved_rows = all_jobs.load_display(db, state.view)
         if saved_show is not None or saved_rows:
-            return RedirectResponse(state.with_(show=saved_show, rows=saved_rows).url(), status_code=303)
+            url = state.with_(show=saved_show, rows=saved_rows).url()
+            # The one-line result of an action that brought the user back (#1461) rides the redirect, but only
+            # when both values are well formed: a crafted pair is dropped here, not carried.
+            result = result_pairs(params.get("done"), params.get("job"))
+            return RedirectResponse(f"{url}&{urlencode(result)}" if result else url, status_code=303)
     kept = kept_briefing_fingerprints(db)
     counts = all_jobs.counts(db, state, kept)
     rows, has_more = _page_rows(db, state, kept, 0)
@@ -161,6 +173,10 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "rows": rows,
         "compact": state.rows == "compact",
         "more_url": _more_url(state, 0, has_more),
+        "origin_query": _origin_query(state),
+        "result": job_actions.list_result(
+            db, params.get("done"), params.get("job"), Origin(FROM_ALL_JOBS, tuple(state.pairs()))
+        ),
         "match_choices": list(all_jobs.MATCH_LABELS.items()),
         "remote_choices": all_jobs.REMOTE_CHOICES,
         "show_choices": list(all_jobs.SHOW_LABELS.items()),
@@ -172,7 +188,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
 @router.get("/jobs/rows", response_class=HTMLResponse)
 def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
     """The next page of rows for "Show more". Without HTMX it goes to the page itself (no offset in a page URL)."""
-    params = _params(request)
+    params = collapse_params(request)
     offset = _offset(params.get("offset"))
     state = ListState.parse(params)
     if request.headers.get("HX-Request") != "true":
@@ -183,6 +199,7 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "rows": rows,
         "compact": state.rows == "compact",
         "more_url": _more_url(state, offset, has_more),
+        "origin_query": _origin_query(state),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
 

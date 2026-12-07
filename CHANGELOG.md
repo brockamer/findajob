@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Added
+
+- A job's page now links back to the list you opened it from (All jobs with its filters and sort, or Next steps). Later, Pass, They passed and Withdrew take you back there with a one-line confirmation and an Undo. (#1461)
+
 ### Fixed
 
 - Prep now sends a notice when a résumé or cover letter is still cut off after its retry, saying the drafts could not be finished and that Finish my drafts tries again. (#1499)

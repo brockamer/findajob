@@ -25,6 +25,7 @@ from findajob.background_tasks import PREP_TASK_KINDS
 from findajob.classification import MIN_USABLE_JD_CHARS
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, title_pattern_matches
 from findajob.timeutil import parse_utc
+from findajob.web import job_story, return_to
 from findajob.web.title_drafting import draft_title_pattern, draft_title_tokens
 
 # ── words ──────────────────────────────────────────────────────────────────────
@@ -52,6 +53,14 @@ SHEET_HIDE = "hide-like-this"
 # default for a re-attribution, which the page shows as the fallback.
 FALLBACK_REASON = "Company passed"
 REATTRIBUTED_REASON = "Reattributed"
+
+# The one line a list shows after Later, Pass, They passed or Withdrew took the user back to it (#1461).
+LIST_RESULT_LATER = "Moved to Later"
+LIST_RESULT_PASSED = "Passed"
+LIST_RESULT_THEY_PASSED = "They passed"
+LIST_RESULT_WITHDREW = "Withdrew"
+CHANGE_REASON = "Change reason"
+UNDO = "Undo"
 
 TOAST_APPLIED = "Marked as applied"
 TOAST_SENT = "Marked as sent."
@@ -115,6 +124,69 @@ def done_notice(code: str) -> str:
 def applied_toast(synthetic: bool) -> str:
     """The toast after "I applied" (or "I sent it" on an outreach job)."""
     return TOAST_SENT if synthetic else TOAST_APPLIED
+
+
+# ── the list's one-line result (#1461) ─────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ResultLine:
+    """What a list says after an action took the user back to it: ``{label}: {title}.`` and the buttons.
+
+    ``title_href`` and each of ``links`` (``(text, href)``) go to the job page, with the origin and ``#actions``.
+    ``undo_action`` is the address of the existing undo route, with the origin; the template posts to it.
+    """
+
+    label: str
+    title: str
+    title_href: str
+    links: tuple[tuple[str, str], ...]
+    undo_action: str
+    undo_label: str = UNDO
+
+
+@dataclass(frozen=True)
+class _ListDone:
+    label: str
+    stage: str  # the job's stage the line is true for
+    undo_route: str
+    change_reason: bool
+
+
+_LIST_DONE: dict[str, _ListDone] = {
+    return_to.LATER: _ListDone(LIST_RESULT_LATER, "waitlisted", "bring-back", False),
+    return_to.PASSED: _ListDone(LIST_RESULT_PASSED, "rejected", "undo-pass", True),
+    return_to.THEY_PASSED: _ListDone(LIST_RESULT_THEY_PASSED, "not_selected", "undo-they-passed", True),
+    return_to.WITHDREW: _ListDone(LIST_RESULT_WITHDREW, "withdrawn", "undo-withdrew", False),
+}
+assert set(_LIST_DONE) == set(return_to.LIST_DONE)
+
+
+def list_result(
+    db: sqlite3.Connection, done: str | None, raw_job: str | None, origin: return_to.Origin
+) -> ResultLine | None:
+    """The result line for ``?done=<code>&job=<fingerprint>`` on a list, or ``None``.
+
+    ``done`` must be one of the four list codes and ``raw_job`` a well-formed fingerprint of a job whose
+    stage is the one that code leaves it in now, so a reload after Undo, a stale link and a crafted value
+    show nothing. No request value is echoed: the text is fixed words and the job's own title.
+    """
+    fingerprint = return_to.parse_fingerprint(raw_job)
+    spec = _LIST_DONE.get(done or "")
+    if spec is None or fingerprint is None:
+        return None
+    row = db.execute("SELECT title, synthetic, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    if row is None or row["stage"] != spec.stage:
+        return None
+    job_page = return_to.job_page_url(fingerprint)
+    href = f"{job_page}{origin.query()}#actions"
+    return ResultLine(
+        label=spec.label,
+        title=job_story.display_title(row["title"], bool(row["synthetic"])),
+        title_href=href,
+        links=((CHANGE_REASON, href),) if spec.change_reason else (),
+        undo_action=f"{job_page}{spec.undo_route}{origin.query()}",
+    )
 
 
 # ── the posting ────────────────────────────────────────────────────────────────

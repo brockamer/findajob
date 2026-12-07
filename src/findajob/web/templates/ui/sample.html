@@ -1,5 +1,5 @@
 {% extends "ui/base.html" %}
-{% from "ui/_components.html" import button, card, pill, chip, match_mark, step, sheet, sheet_trigger, toast %}
+{% from "ui/_components.html" import button, card, pill, chip, match_mark, step, sheet, sheet_trigger, toast, result_line %}
 {% block title %}Component sample{% endblock %}
 {% block content %}
 <h1>Component sample</h1>
@@ -78,5 +78,6 @@
 <div class="label">Toasts</div>
 <div class="sample-row">{{ toast("Marked as sent.", preview=true) }}</div>
 <div class="sample-row">{{ toast("Marked as sent.", undo_url="/ui/", preview=true) }}</div>
+<div class="sample-row">{{ result_line({"label": "Passed", "title": "Sample role at Example Co", "title_href": "/ui/", "links": [("Change reason", "/ui/")], "undo_action": "/ui/", "undo_label": "Undo"}) }}</div>
 <p class="muted small">The Undo button is only drawn on this page; it does nothing here.</p>
 {% endblock %}
