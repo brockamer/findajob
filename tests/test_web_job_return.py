@@ -12,6 +12,7 @@ Every job here is fictional.
 from __future__ import annotations
 
 import re
+import sqlite3
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -448,3 +449,269 @@ def test_the_origin_survives_a_cold_load_of_a_job_row(base: Path) -> None:
     back = all_jobs.origin_from(dict(_query(href)))
     assert back is not None
     assert ListState.parse(dict(back.list_pairs)) == state
+
+
+# ── Task 2: the automatic return and the one-line result ───────────────────────
+
+ALL_QUERY = "from=jobs&view=new"
+
+
+class _Notices(HTMLParser):
+    """The ``role="status"`` blocks: their text, the links inside and the post forms inside."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.blocks: list[dict[str, object]] = []
+        self._depth = 0
+        self._cur: dict[str, object] | None = None
+        self._href: str | None = None
+        self._in_button = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        if a.get("role") == "status" and a.get("class") == "job-notice":
+            self._cur = {"text": "", "links": [], "forms": [], "buttons": []}
+            self.blocks.append(self._cur)
+            self._depth = 1
+            return
+        if self._cur is None:
+            return
+        self._depth += 1
+        if tag == "a":
+            self._href = a.get("href") or ""
+            self._cur["links"].append([self._href, ""])  # type: ignore[attr-defined]
+        elif tag == "form":
+            self._cur["forms"].append(a.get("action") or "")  # type: ignore[attr-defined]
+        elif tag == "button":
+            self._in_button = True
+            self._cur["buttons"].append("")  # type: ignore[attr-defined]
+
+    def handle_data(self, data: str) -> None:
+        if self._cur is None:
+            return
+        self._cur["text"] += data  # type: ignore[operator]
+        if self._href is not None:
+            self._cur["links"][-1][1] += data  # type: ignore[index]
+        if self._in_button:
+            self._cur["buttons"][-1] += data  # type: ignore[index]
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._cur is None:
+            return
+        if tag == "a":
+            self._href = None
+        if tag == "button":
+            self._in_button = False
+        self._depth -= 1
+        if self._depth <= 0:
+            self._cur = None
+
+
+def _result(html: str) -> dict[str, object] | None:
+    """The one list result line: the status block that has an Undo button."""
+    parser = _Notices()
+    parser.feed(html)
+    found = [b for b in parser.blocks if "Undo" in b["buttons"]]  # type: ignore[operator]
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+def _text(block: dict[str, object]) -> str:
+    return " ".join(str(block["text"]).split())
+
+
+def _stage_of(base: Path, fp: str = "fp") -> str:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        return str(conn.execute("SELECT stage FROM jobs WHERE fingerprint=?", (fp,)).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def test_later_from_all_jobs_returns_to_the_list_with_a_line_and_undo(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    r = client.post(f"/jobs/fp/later?{ALL_QUERY}")
+    assert (r.status_code, r.headers["location"]) == (303, "/jobs/?view=new&done=later&job=fp")
+    assert _stage_of(base) == "waitlisted"
+    html = _get(client, r.headers["location"])
+    line = _result(html)
+    assert line is not None
+    assert _text(line).startswith("Moved to Later: Dock Supervisor.")
+    assert line["buttons"] == ["Undo"]
+    assert line["links"] == [[f"/jobs/fp/?{ALL_QUERY}#actions", "Dock Supervisor"]]
+    # The Undo is the existing route, with the origin, and it lands on the job page.
+    assert line["forms"] == [f"/jobs/fp/bring-back?{ALL_QUERY}"]
+    undo = client.post(f"/jobs/fp/bring-back?{ALL_QUERY}")
+    assert undo.headers["location"] == f"/jobs/fp/?{ALL_QUERY}#actions"
+    assert _stage_of(base) in ("scored", "materials_drafted")
+
+
+def test_pass_from_all_jobs_returns_with_change_reason_and_undo(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    r = client.post(f"/jobs/fp/pass?{ALL_QUERY}", data={"reason": "Other"})
+    assert r.headers["location"] == "/jobs/?view=new&done=passed&job=fp"
+    line = _result(_get(client, r.headers["location"]))
+    assert line is not None
+    assert _text(line).startswith("Passed: Dock Supervisor.")
+    assert [text for _, text in line["links"]] == ["Dock Supervisor", "Change reason"]  # type: ignore[union-attr]
+    assert line["links"][0][0] == line["links"][1][0] == f"/jobs/fp/?{ALL_QUERY}#actions"  # type: ignore[index]
+    # Undo posts straight to undo-pass: no confirm sheet on the list.
+    assert line["forms"] == [f"/jobs/fp/undo-pass?{ALL_QUERY}"]
+    assert client.post(line["forms"][0]).headers["location"] == f"/jobs/fp/?{ALL_QUERY}#actions"  # type: ignore[index]
+    assert _stage_of(base) == "scored"
+
+
+def test_they_passed_and_withdrew_return_with_their_lines(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="tp", stage="applied", title="Dock Supervisor")
+    r = client.post(f"/jobs/tp/they-passed?{ALL_QUERY}", data={"reason": "Position filled"})
+    assert r.headers["location"] == "/jobs/?view=new&done=they_passed&job=tp"
+    line = _result(_get(client, r.headers["location"]))
+    assert line is not None and _text(line).startswith("They passed: Dock Supervisor.")
+    assert [text for _, text in line["links"]] == ["Dock Supervisor", "Change reason"]  # type: ignore[union-attr]
+    assert line["forms"] == [f"/jobs/tp/undo-they-passed?{ALL_QUERY}"]
+
+    seed_job(base, fingerprint="wd", stage="applied", title="Yard Planner")
+    r = client.post(f"/jobs/wd/withdrew?{ALL_QUERY}")
+    assert r.headers["location"] == "/jobs/?view=new&done=withdrew&job=wd"
+    line = _result(_get(client, r.headers["location"]))
+    assert line is not None and _text(line).startswith("Withdrew: Yard Planner.")
+    assert [text for _, text in line["links"]] == ["Yard Planner"]  # type: ignore[union-attr]
+    assert line["forms"] == [f"/jobs/wd/undo-withdrew?{ALL_QUERY}"]
+
+
+def test_from_next_steps_the_action_returns_to_next_steps_with_the_line(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    r = client.post("/jobs/fp/later?from=next")
+    assert r.headers["location"] == "/next/?done=later&job=fp"
+    line = _result(_get(client, r.headers["location"]))
+    assert line is not None and _text(line).startswith("Moved to Later: Dock Supervisor.")
+    assert line["forms"] == ["/jobs/fp/bring-back?from=next"]
+    assert line["links"] == [["/jobs/fp/?from=next#actions", "Dock Supervisor"]]
+    undo = client.post("/jobs/fp/bring-back?from=next")
+    assert undo.headers["location"] == "/jobs/fp/?from=next#actions"
+
+
+def test_the_line_sits_above_the_polled_body_on_next_steps(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    client.post("/jobs/fp/later?from=next")
+    html = _get(client, "/next/?done=later&job=fp")
+    assert html.index("Moved to Later") < html.index('id="next-body"')
+    assert "Moved to Later" not in client.get("/next/steps", headers={"HX-Request": "true"}).text
+
+
+def test_withdrew_backup_stays_on_the_job_page(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="offer")
+    r = client.post(f"/jobs/fp/withdrew-backup?{ALL_QUERY}")
+    assert r.headers["location"] == f"/jobs/fp/?{ALL_QUERY}#actions"
+
+
+def test_a_refusal_or_a_no_op_stays_on_the_job_page(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="applied")
+    refused = client.post(f"/jobs/fp/later?{ALL_QUERY}")
+    assert refused.headers["location"] == f"/jobs/fp/?{ALL_QUERY}&action_error=stale#actions"
+    refused = client.post("/jobs/fp/later?from=next")
+    assert refused.headers["location"] == "/jobs/fp/?from=next&action_error=stale#actions"
+    seed_job(base, fingerprint="w2", stage="waitlisted")
+    again = client.post(f"/jobs/w2/later?{ALL_QUERY}")  # already on Later: outcome "already", not "done"
+    assert again.headers["location"].startswith("/jobs/w2/?")
+
+
+def test_an_applied_action_stays_on_the_job_page(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="materials_drafted")
+    r = client.post(f"/jobs/fp/applied?{ALL_QUERY}")
+    assert r.headers["location"] == f"/jobs/fp/?{ALL_QUERY}&done=applied#actions"
+
+
+def test_no_origin_answers_as_before_for_the_four_actions(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", stage="scored")
+    assert client.post("/jobs/a/later").headers["location"] == "/jobs/a/#actions"
+    seed_job(base, fingerprint="b", stage="scored")
+    assert client.post("/jobs/b/pass", data={"reason": "Other"}).headers["location"] == "/jobs/b/#actions"
+    seed_job(base, fingerprint="c", stage="applied")
+    assert client.post("/jobs/c/they-passed").headers["location"] == "/jobs/c/#actions"
+    seed_job(base, fingerprint="d", stage="applied")
+    assert client.post("/jobs/d/withdrew").headers["location"] == "/jobs/d/#actions"
+
+
+def test_decide_and_next_next_win_over_the_return_to_the_list(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", stage="scored")
+    deck = client.post(f"/jobs/a/later?{ALL_QUERY}", data={"next": "decide", "n": "0"})
+    assert deck.headers["location"].startswith("/decide/")
+    seed_job(base, fingerprint="b", stage="scored")
+    nxt = client.post(f"/jobs/b/pass?{ALL_QUERY}", data={"next": "next", "reason": "Other"})
+    assert nxt.headers["location"] == "/next/"
+    seed_job(base, fingerprint="c", stage="applied")
+    nxt = client.post(f"/jobs/c/they-passed?{ALL_QUERY}", data={"next": "next"})
+    assert nxt.headers["location"] == "/next/"
+
+
+def test_an_htmx_request_is_not_sent_to_the_list(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored")
+    r = client.post(f"/jobs/fp/later?{ALL_QUERY}", headers={"HX-Request": "true"})
+    assert r.headers["location"] == f"/jobs/fp/?{ALL_QUERY}#actions"
+
+
+def test_the_cold_load_keeps_done_and_job(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    client.post(f"/jobs/fp/later?{ALL_QUERY}")
+    conn_prefs = client.post("/jobs/view-prefs", data={"view": "new", "do": "save", "show": "place", "rows": ""})
+    assert conn_prefs.status_code == 303
+    cold = client.get("/jobs/?view=new&done=later&job=fp")
+    assert cold.status_code == 303
+    pairs = _query(cold.headers["location"])
+    assert ("done", "later") in pairs and ("job", "fp") in pairs
+    assert any(k == "show" for k, _ in pairs)
+    # A crafted pair is dropped, not carried.
+    crafted = client.get("/jobs/?view=new&done=evil&job=../x")
+    assert crafted.status_code == 303
+    kept = _query(crafted.headers["location"])
+    assert not any(k in ("done", "job") for k, _ in kept)
+
+
+def test_the_line_needs_the_matching_status_and_a_list_code(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    for url in (
+        "/jobs/?view=new&done=later&job=fp",  # the job is not on Later
+        "/jobs/?view=new&done=passed&job=fp",
+        "/jobs/?view=new&done=applied&job=fp",  # not a list code
+        "/jobs/?view=new&done=hidden&job=fp",
+        "/jobs/?view=new&done=later&job=nope",  # no such job
+        "/jobs/?view=new&done=later&job=../x",
+        "/jobs/?view=new&done=later",
+        "/jobs/?view=new&job=fp",
+        "/next/?done=later&job=fp",
+        "/next/?done=applied&job=fp",
+    ):
+        assert _result(_get(client, url)) is None, url
+
+
+def test_a_reload_after_undo_shows_no_line(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="scored", title="Dock Supervisor")
+    client.post(f"/jobs/fp/later?{ALL_QUERY}")
+    client.post(f"/jobs/fp/bring-back?{ALL_QUERY}")
+    assert _result(_get(client, "/jobs/?view=new&done=later&job=fp")) is None
+
+
+def test_a_crafted_job_or_done_is_never_echoed(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="waitlisted", title="Dock Supervisor")
+    for url in (
+        "/jobs/?view=new&done=<script>alert(1)</script>&job=fp",
+        "/jobs/?view=new&done=later&job=fp%22%3E%3Cx",
+        "/next/?done=later%0D%0Aevil&job=fp",
+        "/next/?done=later&job=%3Cscript%3E",
+    ):
+        html = _get(client, url)
+        assert "<script>alert" not in html and "evil" not in html and "<x" not in html.replace("<xmp", "")
+        assert _result(html) is None
+
+
+def test_the_title_is_escaped_in_the_line(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="waitlisted", title="Dock <b>Supervisor</b> & Co")
+    html = _get(client, f"/jobs/?{ALL_QUERY.split('&', 1)[1]}&done=later&job=fp")
+    assert "<b>Supervisor</b>" not in html
+
+
+def test_a_synthetic_job_shows_its_title_without_the_marker(base: Path, client: TestClient) -> None:
+    seed_job(base, stage="waitlisted", synthetic=1, title="[SPEC] Yard Planner")
+    line = _result(_get(client, "/jobs/?view=later&done=later&job=fp"))
+    assert line is not None and "[SPEC]" not in _text(line) and "Yard Planner" in _text(line)

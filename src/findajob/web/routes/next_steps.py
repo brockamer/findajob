@@ -12,7 +12,9 @@ in flight: a research or a set of interview notes is being written. The fragment
 
 ``GET /next/`` also reads ``?done=`` and ``?action_error=``, the fixed codes an action answers with
 (``return_to.next_url``); :func:`findajob.web.next_steps.page_notice` turns only the known ones into a
-sentence, above the polled body so the poll does not replace it.
+sentence, above the polled body so the poll does not replace it. ``?done=<list code>&job=<fingerprint>`` (#1461,
+after Later, Pass, They passed or Withdrew on a job page opened from here) shows ``job_actions.list_result``'s
+one-line result with its Undo, above the polled body too, and only while the job is still in that status.
 
 Both routes only read: no cookie, no write, no unsafe route. A step button is a link to the page that
 already does the job, or (#1406c) a plain form post to an existing route with a hidden ``next=next``
@@ -39,9 +41,9 @@ from findajob import openrouter_credits
 from findajob.config_loader import load_spend_ceiling
 from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
-from findajob.web import decide, new_matches, next_steps, setup_reminders, update_check, watchtower
+from findajob.web import decide, job_actions, new_matches, next_steps, setup_reminders, update_check, watchtower
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
-from findajob.web.return_to import NEXT_PATH
+from findajob.web.return_to import NEXT_ORIGIN, NEXT_PATH
 from findajob.web.routes.decide import SEARCH_NOW_URL, reject_reasons
 from findajob.web.routes.materials import get_db
 from findajob.web.routes.rejections_review import legal_reattribute_targets
@@ -126,11 +128,16 @@ def next_page(
     background_tasks: BackgroundTasks,
     done: str = Query(""),
     action_error: str = Query(""),
+    job: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
     """The page. ``done`` and ``action_error`` are fixed codes: only a known one shows its sentence."""
     home = _home(request, background_tasks, db)
-    context = {**_context(home), "notice": next_steps.page_notice(done, action_error)}
+    context = {
+        **_context(home),
+        "notice": next_steps.page_notice(done, action_error),
+        "result": job_actions.list_result(db, done, job, NEXT_ORIGIN),
+    }
     return request.app.state.templates.TemplateResponse(request=request, name="next_steps/next.html", context=context)
 
 

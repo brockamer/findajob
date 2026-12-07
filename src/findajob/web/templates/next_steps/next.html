@@ -1,12 +1,15 @@
 {#
   The Next steps home (#1404). Context: home (findajob.web.next_steps.Home), labels
-  (findajob.web.decide), search_url, notice (the fixed sentence for ?done= or ?action_error=, or ""). The
+  (findajob.web.decide), search_url, notice (the fixed sentence for ?done= or ?action_error=, or ""), result (a job_actions.ResultLine
+  for ?done=<list code>&job=<fingerprint>, or none). The
   notice sits above #next-body, so the poll that replaces #next-body leaves it. The whole page below it is
   #next-body (next_steps/_body.html), which the poll replaces while work is in flight.
 #}
 {% extends "ui/base.html" %}
+{% from "ui/_components.html" import result_line %}
 {% block title %}Next steps - findajob{% endblock %}
 {% block content %}
+{% if result %}{{ result_line(result) }}{% endif %}
 {% if notice %}<p class="job-notice" role="status">{{ notice }}</p>{% endif %}
 {% include "next_steps/_body.html" %}
 {% endblock %}

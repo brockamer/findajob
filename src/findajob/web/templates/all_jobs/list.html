@@ -1,17 +1,19 @@
 {#
   The All jobs list (#1403). Context: state (ListState), chips ({label, count, on, href}),
   sorts ({label, href, on}), active ((label, remove_href) pairs), clear_all_url, rows (RowView),
-  compact, more_url ("" with no next page), match_choices, remote_choices, show_choices, shown.
+  compact, more_url ("" with no next page), match_choices, remote_choices, show_choices, shown, result
+  (a job_actions.ResultLine after Later, Pass, They passed or Withdrew brought the user back here, or none).
   Search, Filters and Show on each row are plain GET forms; the sort and the chips are links.
 #}
 {% extends "ui/base.html" %}
-{% from "ui/_components.html" import button, chip, sheet_trigger %}
+{% from "ui/_components.html" import button, chip, sheet_trigger, result_line %}
 {% block title %}All jobs - findajob{% endblock %}
 {% block content %}
 <script src="/static/clipboard.js" defer></script>
 <script src="/static/all_jobs.js" defer></script>
 <div class="jobs">
   <div class="jhead"><h1>All jobs</h1></div>
+  {% if result %}{{ result_line(result) }}{% endif %}
 
   <form class="jtools" id="jobs-form" method="get" action="/jobs/" role="search">
     {% for name, value in state.pairs() if name in ("view", "sort", "show", "rows") %}
