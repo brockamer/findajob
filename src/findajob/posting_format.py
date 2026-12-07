@@ -1,0 +1,303 @@
+"""Lay out the stored text of a job posting (#1512).
+
+``jobs.raw_jd_text`` is whatever a source gave findajob: pandoc's 72-column plain text, one
+sentence per line from an API, a paste, or, when pandoc failed, raw HTML. This module turns
+it into headings, paragraphs and lists without a model, and holds the guard that decides
+whether a model's tidier version may replace that layout.
+
+* :func:`source_text` is the text both the model and the guard see.
+* :func:`format_plain` is the free, instant layout. It never drops, adds or changes a word:
+  the tests pin that its token sequence equals the source's.
+* :func:`tokens` is the one way words are counted, for the layout and the guard alike.
+
+Nothing here reads a database, calls a model or produces user-facing text.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import unicodedata
+from dataclasses import dataclass
+
+import nh3
+
+# --------------------------------------------------------------------------- tokens
+
+# A leading list marker: a bullet sign, or a number with "." or ")". Dropped on both sides of a
+# comparison, so "1." to "-" is a layout change and not a word change.
+_MARKER_RE = re.compile(r"^\s*(?:[-*+•·▪◦●‣–—]|\(?\d{1,3}[.)])\s+")
+_HEADING_MARK_RE = re.compile(r"^\s*#{1,6}\s+")
+_WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
+
+
+def _lines(text: str) -> list[str]:
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
+def line_tokens(line: str, *, strip_headings: bool = False) -> list[str]:
+    """The words of one line: NFKC, casefolded, backslashes removed, a leading marker dropped.
+
+    ``strip_headings`` also drops a leading ``#`` run, for a model's Markdown output.
+    """
+    line = unicodedata.normalize("NFKC", line)
+    if strip_headings:
+        line = _HEADING_MARK_RE.sub("", line, count=1)
+    line = _MARKER_RE.sub("", line, count=1)
+    return _WORD_RE.findall(line.casefold().replace("\\", ""))
+
+
+def tokens(text: str, *, strip_headings: bool = False) -> list[str]:
+    """Every word of ``text`` in order. Layout (blank lines, markers, case) does not count."""
+    out: list[str] = []
+    for line in _lines(text):
+        out.extend(line_tokens(line, strip_headings=strip_headings))
+    return out
+
+
+# --------------------------------------------------------------------------- source text
+
+_BLOCK_TAG_RE = re.compile(r"<(?:p|div|li|ul|ol|br|h[1-6])\b", re.IGNORECASE)
+_BLOCK_TAG_SUB_RE = re.compile(r"</?(?:p|div|li|ul|ol|br|h[1-6])\b[^>]*>", re.IGNORECASE)
+_LIST_ITEM_TAG_RE = re.compile(r"<li\b[^>]*>", re.IGNORECASE)
+_LOOKS_LIKE_HTML_MIN = 3
+_PLACEHOLDER_RE = re.compile(
+    r"^\[(?:No description available|No URL available|ERROR fetching JD|LinkedIn JD unavailable)", re.IGNORECASE
+)
+_PLACEHOLDER_MAX_CHARS = 300
+
+
+def is_placeholder(text: str | None) -> bool:
+    """True for the bracketed stand-ins findajob stores when it had no posting to save."""
+    stripped = (text or "").strip()
+    return bool(_PLACEHOLDER_RE.match(stripped)) and stripped.endswith("]") and len(stripped) <= _PLACEHOLDER_MAX_CHARS
+
+
+def _strip_html(text: str) -> str:
+    """Raw HTML (stored when pandoc failed) to plain lines. Scripts and styles lose their content."""
+    text = _LIST_ITEM_TAG_RE.sub("\n- ", text)
+    text = _BLOCK_TAG_SUB_RE.sub("\n", text)
+    text = nh3.clean(text, tags=set(), attributes={}, link_rel=None, clean_content_tags={"script", "style"})
+    text = html.unescape(text)
+    lines = [line.strip() for line in _lines(text)]
+    joined = re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+    # Items the page separated with whitespace are still one list.
+    return re.sub(r"(?m)^(- .*)\n\n+(?=- )", r"\1\n", joined)
+
+
+def source_text(raw: str | None) -> str:
+    """The posting text a model and the guard both see.
+
+    Line ends are normalised. A text that looks like HTML (the pandoc-failure fallback) has its
+    block tags turned into line breaks and every other tag removed.
+    """
+    text = (raw or "").replace("\r\n", "\n").replace("\r", "\n")
+    if len(_BLOCK_TAG_RE.findall(text)) >= _LOOKS_LIKE_HTML_MIN:
+        text = _strip_html(text)
+    return text.strip()
+
+
+# --------------------------------------------------------------------------- blocks
+
+
+@dataclass(frozen=True)
+class Heading:
+    text: str
+
+
+@dataclass(frozen=True)
+class Para:
+    text: str
+
+
+@dataclass(frozen=True)
+class ListBlock:
+    ordered: bool
+    items: tuple[str, ...]
+    start: int = 1
+
+
+Block = Heading | Para | ListBlock
+
+_ORDERED_RE = re.compile(r"^\s*\(?(\d{1,3})[.)]\s+")
+_HEADING_MAX_CHARS = 60
+_HEADING_MAX_WORDS = 8
+_WRAP_MAX_LINE = 80
+_WRAP_MIN_LINE = 40
+
+
+def _clean_line(line: str) -> str:
+    return line.replace("\xa0", " ").expandtabs(4).rstrip()
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _is_label(line: str) -> bool:
+    """A short line ending in a colon: ``Duties:``, which introduces what follows."""
+    s = line.strip()
+    return 0 < len(s) <= _HEADING_MAX_CHARS and s.endswith(":")
+
+
+def _shape_of_heading(line: str) -> bool:
+    """A short line with no sentence ending that could be a heading, judged on its own."""
+    s = line.strip()
+    if not s or len(s) > _HEADING_MAX_CHARS or len(s.split()) > _HEADING_MAX_WORDS:
+        return False
+    if s[-1] in ".,;!?":
+        return False
+    if "," in s or "|" in s:
+        return False
+    # "Location: Denver" is a label with a value, not a heading; "Duties:" is a heading.
+    return not re.search(r":\s+\S", s)
+
+
+def _hard_wrapped(lines: list[str]) -> bool:
+    """Pandoc's shape: at least two lines, all at most 80 characters, all but the last at least 40.
+
+    A greedy wrap also leaves a tell-tale gap: no line has room for the first word of the next one
+    inside the longest line's width. Sentence-per-line text of similar length does not have it.
+    """
+    if len(lines) < 2:
+        return False
+    stripped = [line.strip() for line in lines]
+    if any(len(s) > _WRAP_MAX_LINE for s in stripped):
+        return False
+    if not all(len(s) >= _WRAP_MIN_LINE for s in stripped[:-1]):
+        return False
+    width = max(len(s) for s in stripped)
+    return all(len(a) + 1 + len(b.split()[0]) > width for a, b in zip(stripped, stripped[1:], strict=False))
+
+
+def _paragraphs(lines: list[str]) -> list[Para]:
+    lines = [line.strip() for line in lines if line.strip()]
+    if not lines:
+        return []
+    if _hard_wrapped(lines):
+        return [Para(_squash(" ".join(lines)))]
+    return [Para(_squash(line)) for line in lines]
+
+
+@dataclass
+class _Item:
+    ordered: bool
+    start: int
+    parts: list[str]
+
+
+def _continues_item(line: str) -> bool:
+    """Whether a non-marker line that follows a list item is the rest of that item.
+
+    An indented line is (pandoc indents the wrapped part of an item). A line at the margin is
+    only when it does not start a new sentence: it is not a ``Label:`` line and does not begin
+    with a capital letter.
+    """
+    if _indent(line) > 0:
+        return True
+    return not _is_label(line) and not line.lstrip()[:1].isupper()
+
+
+def _split_block(lines: list[str]) -> list[tuple[str, list]]:
+    """Cut one blank-line-free block into runs of text lines and runs of list items."""
+    runs: list[tuple[str, list]] = []
+    for line in lines:
+        marker = _MARKER_RE.match(line)
+        if marker:
+            ordered = _ORDERED_RE.match(line)
+            item = _Item(bool(ordered), int(ordered.group(1)) if ordered else 1, [line[marker.end() :].strip()])
+            if runs and runs[-1][0] == "items":
+                runs[-1][1].append(item)
+            else:
+                runs.append(("items", [item]))
+        elif runs and runs[-1][0] == "items" and _continues_item(line):
+            runs[-1][1][-1].parts.append(line.strip())
+        elif runs and runs[-1][0] == "text":
+            runs[-1][1].append(line)
+        else:
+            runs.append(("text", [line]))
+    return runs
+
+
+def _list_blocks(items: list[_Item]) -> list[ListBlock]:
+    out: list[ListBlock] = []
+    group: list[_Item] = []
+    for item in items:
+        if group and group[0].ordered != item.ordered:
+            out.append(ListBlock(group[0].ordered, tuple(_squash(" ".join(i.parts)) for i in group), group[0].start))
+            group = []
+        group.append(item)
+    if group:
+        out.append(ListBlock(group[0].ordered, tuple(_squash(" ".join(i.parts)) for i in group), group[0].start))
+    return out
+
+
+def _block_blocks(lines: list[str]) -> list[Block]:
+    out: list[Block] = []
+    runs = _split_block(lines)
+    for n, (kind, content) in enumerate(runs):
+        if kind == "items":
+            out.extend(_list_blocks(content))
+            continue
+        text_lines = list(content)
+        followed_by_items = n + 1 < len(runs) and runs[n + 1][0] == "items"
+        label: str | None = None
+        if followed_by_items and _is_label(text_lines[-1]):
+            label = text_lines.pop().strip()
+        out.extend(_paragraphs(text_lines))
+        if label is not None:
+            out.append(Heading(_squash(label)))
+    return out
+
+
+def format_plain(source: str | None) -> list[Block]:
+    """A posting's text as headings, paragraphs and lists. No word is dropped, added or changed.
+
+    ``source`` is the output of :func:`source_text`. Placeholders and empty text give ``[]``.
+    """
+    if not source or not source.strip() or is_placeholder(source):
+        return []
+    raw_blocks: list[list[str]] = []
+    current: list[str] = []
+    for line in (_clean_line(x) for x in _lines(source)):
+        if line.strip():
+            current.append(line)
+        elif current:
+            raw_blocks.append(current)
+            current = []
+    if current:
+        raw_blocks.append(current)
+
+    blocks: list[Block] = []
+    for i, lines in enumerate(raw_blocks):
+        if len(lines) == 1 and not _MARKER_RE.match(lines[0]) and _is_heading_line(lines[0], raw_blocks, i):
+            blocks.append(Heading(_squash(lines[0])))
+        else:
+            blocks.extend(_block_blocks(lines))
+    return blocks
+
+
+def _is_heading_line(line: str, raw_blocks: list[list[str]], i: int) -> bool:
+    """A one-line block that reads as a heading: all caps, ends with a colon, or leads into body text."""
+    s = line.strip()
+    if not _shape_of_heading_or_label(s):
+        return False
+    if _is_label(s) or (s.isupper() and any(c.isalpha() for c in s)):
+        return True
+    if i + 1 >= len(raw_blocks):
+        return False
+    nxt = raw_blocks[i + 1]
+    if _MARKER_RE.match(nxt[0]):
+        return True
+    # Followed by body text; a following one-line heading-shaped block is not body text.
+    return not (len(nxt) == 1 and _shape_of_heading(nxt[0]))
+
+
+def _shape_of_heading_or_label(s: str) -> bool:
+    if _is_label(s):
+        return len(s.split()) <= _HEADING_MAX_WORDS and "|" not in s
+    return _shape_of_heading(s)
