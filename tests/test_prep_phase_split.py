@@ -2500,20 +2500,22 @@ def _drafts_in(folder: str) -> list[str]:
     return sorted(p.name for p in Path(folder).iterdir() if "Resume" in p.name or "Cover" in p.name)
 
 
-@pytest.mark.parametrize("phase_flag", ["--phase=b", "--phase=all"])
-@pytest.mark.parametrize("role", ["resume_tailor", "cover_letter_writer"])
-def test_cut_off_resume_or_cover_letter_fails_the_drafts_without_saving_them(
-    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, phase_flag, role
-) -> None:
-    """The job returns to briefing_ready with its briefing, the run is recorded failed, the
-    cut-off document is not in the folder (a cut résumé also stops the cover letter), and
-    the job page reads "Your drafts stopped before they finished." (#1495)."""
-    import findajob.prep.orchestrator as orch
-    from findajob.llm.role_runner import RoleOutputIncomplete
-    from findajob.prep.orchestrator import _run_prep_phase_a
-    from findajob.web.job_actions import LINE_DRAFTS_STOPPED, interrupted_prep
+_CUT_OFF_BODIES = {
+    "resume_tailor": (
+        "Your résumé could not be finished. Your research is kept. "
+        "Open the job and choose Finish my drafts to try again."
+    ),
+    "cover_letter_writer": (
+        "Your cover letter could not be finished. Your research is kept. "
+        "Open the job and choose Finish my drafts to try again."
+    ),
+}
 
-    db_path = str(isolated_base / "data" / "pipeline.db")
+
+def _start_phase_b(db_path: str, monkeypatch, phase_flag: str) -> int:
+    """Seed the job, run Phase A, claim the row the way ``phase_flag`` expects; return the task id."""
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
     _seed_job(db_path)
     if phase_flag == "--phase=b":
         _run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
@@ -2521,16 +2523,42 @@ def test_cut_off_resume_or_cover_letter_fails_the_drafts_without_saving_them(
         conn.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (JOB_ID,))
         conn.commit()
         conn.close()
-        task_id = _launch_task_env(db_path, monkeypatch, kind="prep_phase_b")
-    else:
-        _claim_prep_slot(db_path)
-        task_id = _launch_task_env(db_path, monkeypatch, kind="prep")
+        return _launch_task_env(db_path, monkeypatch, kind="prep_phase_b")
+    _claim_prep_slot(db_path)
+    return _launch_task_env(db_path, monkeypatch, kind="prep")
+
+
+@pytest.mark.parametrize("phase_flag", ["--phase=b", "--phase=all"])
+@pytest.mark.parametrize("role", ["resume_tailor", "cover_letter_writer"])
+def test_cut_off_resume_or_cover_letter_fails_the_drafts_without_saving_them(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, phase_flag, role
+) -> None:
+    """The job returns to briefing_ready with its briefing, the run is recorded failed, the
+    cut-off document is not in the folder (a cut résumé also stops the cover letter), the
+    user gets exactly one plain notice, and the job page reads "Your drafts stopped before
+    they finished." (#1495, #1499)."""
+    import findajob.prep.orchestrator as orch
+    from findajob.web.job_actions import LINE_DRAFTS_STOPPED, interrupted_prep
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    task_id = _start_phase_b(db_path, monkeypatch, phase_flag)
+    sent: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(orch, "ntfy_send", lambda *a, **kw: sent.append((a, kw)))
     monkeypatch.setattr(orch, "run_role", _incomplete_for(role))
     monkeypatch.setattr(orch, "load_env", lambda: None)
     monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, phase_flag])
 
-    with pytest.raises(RoleOutputIncomplete):
+    with pytest.raises(SystemExit) as exit_info:
         orch.main()
+    assert exit_info.value.code == 1
+
+    failures = [(a, kw) for a, kw in sent if kw.get("kind") == "prep_failure"]
+    assert len(failures) == 1, sent
+    (title, body), _kw = failures[0]
+    assert title == f"Prep failed: {COMPANY} — {TITLE}"
+    assert body == _CUT_OFF_BODIES[role]
+    for leak in (role, "token", "truncated"):
+        assert leak not in body
 
     row = _read_job(db_path)
     assert row["stage"] == "briefing_ready"
@@ -2546,6 +2574,40 @@ def test_cut_off_resume_or_cover_letter_fails_the_drafts_without_saving_them(
     finally:
         conn.close()
     assert LINE_DRAFTS_STOPPED == "Your drafts stopped before they finished."
+
+
+def test_cut_off_draft_after_the_row_moved_sends_no_notice(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    """A row an operator rejected while the run was working is left alone: the guarded
+    reset does not land, so no notice goes out and the stage stays rejected (#1499)."""
+    import findajob.prep.orchestrator as orch
+    from findajob.llm.role_runner import RoleOutputIncomplete
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _start_phase_b(db_path, monkeypatch, "--phase=b")
+    sent: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(orch, "ntfy_send", lambda *a, **kw: sent.append((a, kw)))
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "resume_tailor":
+            other = sqlite3.connect(db_path)
+            other.execute("UPDATE jobs SET stage='rejected' WHERE id=?", (JOB_ID,))
+            other.commit()
+            other.close()
+            raise RoleOutputIncomplete(role, "truncated")
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+    monkeypatch.setattr(orch, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["prep_application.py", COMPANY, TITLE, URL, JOB_ID, "--phase=b"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        orch.main()
+    assert exit_info.value.code == 1
+
+    assert [kw.get("kind") for _a, kw in sent if kw.get("kind") == "prep_failure"] == []
+    assert _read_job(db_path)["stage"] == "rejected"
 
 
 def test_cut_off_cover_letter_rewrite_keeps_the_first_draft(
