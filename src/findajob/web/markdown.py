@@ -18,6 +18,7 @@ import nh3
 
 from findajob.markdown_lists import normalize_llm_markdown
 from findajob.onboarding.parser import BLOCK_RE as _FILE_BLOCK_RE
+from findajob.posting_format import Block, Heading, ListBlock, Para
 
 _CENTERED_BLOCK_RE = re.compile(r":::[ \t]*centered[ \t]*\n([\s\S]*?)\n:::")
 _LANG_CLASS_RE = re.compile(r'(<code[^>]*?) class="language-[^"]*"')
@@ -83,6 +84,18 @@ def _build_cleaner(*, heading_ids: bool) -> nh3.Cleaner:
 
 _CONTENT_CLEANER = _build_cleaner(heading_ids=False)
 _DOCS_CLEANER = _build_cleaner(heading_ids=True)
+
+# A job posting is scraped from the web and, after the clean-up, written by a model. Its
+# renderers allow headings, paragraphs, lists and bold/italic, and nothing else: no links,
+# images, tables, frames or attributes (``start`` on an ordered list is the one exception).
+# An unknown tag is removed and its text kept, except script and style, whose content goes too.
+_POSTING_CLEANER = nh3.Cleaner(
+    tags={"h3", "h4", "h5", "p", "ul", "ol", "li", "strong", "em", "br"},
+    attributes={"ol": {"start"}},
+    url_schemes=set(),
+    link_rel=None,
+    clean_content_tags={"script", "style"},
+)
 
 
 _LEADING_H1_RE = re.compile(r"\A\s*<h1>(.*?)</h1>\s*", re.DOTALL)
@@ -249,3 +262,50 @@ def render_chat_assistant_html(text: str) -> str:
     text = _FILE_BLOCK_RE.sub(_badge, text)
     html = md_lib.markdown(text, extensions=["fenced_code", "tables", "md_in_html"], output_format="html")
     return _CONTENT_CLEANER.clean(html)
+
+
+_POSTING_HEADING_RE = re.compile(r"<(/?)h([1-6])(?=[\s>])")
+# "2024. Revenue grew" is text. Python-Markdown would start a numbered list at 2024 and show no number.
+_POSTING_LONG_NUMBER_RE = re.compile(r"(?m)^([ \t]*)(\d{4,})([.)])(?=\s)")
+
+
+def _demote_posting_heading(match: re.Match[str]) -> str:
+    """The page's own headings are h1 and h2, so a posting's start at h3: h1/h2 to h3, h3 to h4, deeper to h5."""
+    level = int(match.group(2))
+    return f"<{match.group(1)}h{3 if level <= 2 else 4 if level == 3 else 5}"
+
+
+def render_posting_markdown(md: str) -> str:
+    """Render a tidied posting (Markdown written by a model) to safe HTML.
+
+    ``<`` and ``>`` are escaped first, so the text cannot carry raw HTML or a block quote and an
+    angle bracket in the posting shows as text. Headings are demoted below the page's own, and the
+    result goes through :data:`_POSTING_CLEANER` last.
+    """
+    text = md.replace("<", "&lt;").replace(">", "&gt;")
+    text = _POSTING_LONG_NUMBER_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}\\{m.group(3)}", text)
+    html = md_lib.markdown(text, extensions=["sane_lists"], output_format="html")
+    html = _POSTING_HEADING_RE.sub(_demote_posting_heading, html)
+    return _POSTING_CLEANER.clean(html)
+
+
+def render_posting_blocks(blocks: list[Block]) -> str:
+    """Render the deterministic layout (:func:`findajob.posting_format.format_plain`) to safe HTML.
+
+    Every word is escaped and written straight into the tags, with no Markdown round trip, so text
+    such as "1986. A good year" or "<5 years" cannot turn into markup. The cleaner still runs last.
+    """
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, Heading):
+            parts.append(f"<h3>{_html_stdlib.escape(block.text)}</h3>")
+        elif isinstance(block, Para):
+            parts.append(f"<p>{_html_stdlib.escape(block.text)}</p>")
+        elif isinstance(block, ListBlock):
+            items = "".join(f"<li>{_html_stdlib.escape(item)}</li>" for item in block.items)
+            if block.ordered:
+                start = f' start="{block.start}"' if block.start != 1 else ""
+                parts.append(f"<ol{start}>{items}</ol>")
+            else:
+                parts.append(f"<ul>{items}</ul>")
+    return _POSTING_CLEANER.clean("".join(parts))
