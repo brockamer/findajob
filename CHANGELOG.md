@@ -14,7 +14,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - Prep now sends a notice when a résumé or cover letter is still cut off after its retry, saying the drafts could not be finished and that Finish my drafts tries again. (#1499)
 - The daily health check now also names a dead Workday or Gem job board, not only a dead Greenhouse, Lever or Ashby one, and its warning now reads "N job boards not found in the last search". A board that answers but has no open jobs is not flagged. (#1458)
-- The spend-ceiling pages in Settings and onboarding now say what the cap does: when it is reached, all AI work stops, scoring included, while new jobs still come in; it starts again next month in your time zone or when you raise the cap. They no longer say scoring keeps running or that the month resets in UTC. (#1487)
+- The spend-ceiling pages in Settings and onboarding now say what the cap does: when it is reached, all AI work stops, scoring included, while new jobs still come in; it starts again next month in your time zone or when you raise the cap. They no longer say scoring keeps running or that the month resets in UTC, and they and the no-cap banner say "AI spending cap" instead of "LLM spend ceiling". (#1487)
 
 ## [0.44.2] — 2026-12-06
 

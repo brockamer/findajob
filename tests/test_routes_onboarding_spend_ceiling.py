@@ -203,3 +203,8 @@ def test_get_says_every_ai_call_stops_at_the_ceiling(client: TestClient) -> None
     assert "LLM spend ceiling" not in text
     assert "You can change it later in Settings." in text
     assert "You can always change this later at" not in text
+    assert "the jobs waiting then are scored on the next search." in text
+    assert "Skipping leaves AI spending without a cap. You can set one later in Settings." in text
+    assert "<title>Monthly AI spending cap — findajob onboarding</title>" in text
+    assert "/settings/spend-ceiling/</code>" not in text
+    assert "new LLM calls" not in text

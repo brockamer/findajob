@@ -231,3 +231,4 @@ def test_get_says_every_ai_call_stops_at_the_ceiling(client: TestClient) -> None
     assert "UTC" not in text
     assert "Monthly AI spending cap</h1>" in text
     assert "LLM spend ceiling" not in text
+    assert "or as soon as you raise the cap; jobs that are waiting are scored on the next search." in text
