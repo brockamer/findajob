@@ -6,8 +6,8 @@ liveness. One source of truth reused by two surfaces:
 * onboarding-time validation (#984) — prevention, before first triage
 * the "Verify feed URLs" settings button (#985) — self-serve remediation
 
-The runtime persistent-404 health-check (#983) is a *separate*, complementary
-path: it reads the ``*_fetch_skip`` outcomes triage already logged to
+The runtime dead-job-board health check (#983, #1458) is a *separate*,
+complementary path: it reads the fetch outcomes triage already logged to
 ``pipeline.jsonl`` rather than re-probing live — detection over time, no extra
 network calls — so it does **not** call this helper.
 
