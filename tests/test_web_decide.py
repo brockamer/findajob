@@ -397,7 +397,7 @@ def test_a_card_with_no_buttons_still_skips_and_reads(client: TestClient, base: 
     )
     html = _page(client)
     assert 'id="decide-skip"' in html and 'href="/decide/?n=1&amp;skip=d1"' in html
-    assert 'href="/jobs/d1/"' in html and "Read the posting" in html
+    assert 'href="/jobs/d1/?from=decide&amp;n=0"' in html and "Read the posting" in html
     assert "decide-research" not in html and "decide-later" not in html and "decide-pass" not in html
     assert "/jobs/d1/research" not in html and "/jobs/d1/pass" not in html
     assert job_actions.HIDE_LABEL not in html and "/hide-like-this" not in html
@@ -429,7 +429,7 @@ def test_the_card_facts(client: TestClient, base: Path) -> None:
     assert "People you know" in text and "Sam Rivers" not in html
     assert "Why it matched." in text and "Ran receiving for two sites." in text
     assert "You applied here before: Dock Supervisor, 12 days ago." in text
-    assert 'href="/jobs/s9/"' in html and "Read the posting" in text
+    assert 'href="/jobs/s9/?from=decide&amp;n=0"' in html and "Read the posting" in text
     assert "Springfield" in text and "Hybrid" in text
     assert "1 person" not in text and "Found 10 days ago" not in text
     _no_codes(html)

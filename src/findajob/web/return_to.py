@@ -8,11 +8,12 @@ address is built here (``job_page_url``, ``decide_url``, ``learned_url``, ``rule
 route never builds one from a request value.
 
 A job page also knows the list it was opened from (#1461). Its URL carries ``from=jobs`` (All jobs, with the
-list's own filters and sort as further pairs) or ``from=next`` (Next steps): the same rule, a NAME and never a
-URL. :class:`Origin` holds that origin; the page's back link, its form addresses and its redirects are built
-from it, from the fixed names and from pairs the caller got out of ``ListState.parse``, never from a raw
-request value. This module imports nothing from findajob, so the All jobs module can use it; the code that
-reads an origin out of a request lives in ``findajob.web.all_jobs.origin_from``.
+list's own filters and sort as further pairs), ``from=next`` (Next steps) or ``from=decide`` (the new-matches
+deck, with its own ``n`` and ``skip`` pairs): the same rule, a NAME and never a URL. :class:`Origin` holds
+that origin; the page's back link, its form addresses and its redirects are built from it, from the fixed
+names and from pairs the caller got out of ``ListState.parse``, :func:`parse_n` or :func:`parse_skips`, never
+from a raw request value. This module imports nothing from findajob, so the All jobs module can use it; the
+code that reads an origin out of a request lives in ``findajob.web.all_jobs.origin_from``.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ LIST_DONE = frozenset({LATER, PASSED, THEY_PASSED, WITHDREW, BROUGHT_BACK})
 # The words of the back link. One place, so they are easy to change.
 BACK_TO_ALL_JOBS = "Back to All jobs"
 BACK_TO_NEXT = "Back to Next steps"
+BACK_TO_NEW_MATCHES = "Back to new matches"
 
 ALL_JOBS_PATH = "/jobs/"
 DECIDE_PATH = "/decide/"
@@ -153,8 +155,9 @@ def result_pairs(done: str | None, job: str | None) -> list[tuple[str, str]]:
 
 @dataclass(frozen=True)
 class Origin:
-    """The list a job page was opened from: its name (``jobs`` or ``next``) and, for All jobs, the list's
-    own query pairs. Build ``list_pairs`` from ``ListState.pairs()``; this class does not check them.
+    """The list a job page was opened from: its name (``jobs``, ``next`` or ``decide``) and, for All jobs, the
+    list's own query pairs; for the deck, its ``n`` and ``skip`` pairs. Build ``list_pairs`` from
+    ``ListState.pairs()`` or from :func:`parse_n` and :func:`parse_skips`; this class does not check them.
     """
 
     name: str
@@ -169,18 +172,38 @@ class Origin:
         return "?" + urlencode(self.pairs())
 
     def list_url(self, *, done: str | None = None, job: str | None = None) -> str:
-        """The list this origin names: Next steps, or All jobs with its pairs.
+        """The list this origin names: Next steps, the deck, or All jobs with its pairs.
 
         ``done`` and ``job`` (the one-line result a list page shows) are added only when well formed.
+        The deck has no result line. It deals the next card after Later or Pass (``n`` rises by one, as
+        it does when the card's own choice moves on) and the same card otherwise.
         """
         if self.name == NEXT:
             return next_url(done=done, job=job)
+        if self.name == DECIDE:
+            return self._deck_url(moved=done in (LATER, PASSED) and parse_fingerprint(job) is not None)
         pairs = [*self.list_pairs, *result_pairs(done, job)]
         return f"{ALL_JOBS_PATH}?{urlencode(pairs)}" if pairs else ALL_JOBS_PATH
 
+    def answers(self, code: str) -> bool:
+        """True when this origin's list shows the result of ``code`` (one of :data:`LIST_DONE`).
+
+        All jobs and Next steps show every code. The deck deals the next card and shows no line, so it
+        answers Later and Pass only: They passed, Withdrew and Bring back stay on the job page.
+        """
+        return self.name != DECIDE or code in (LATER, PASSED)
+
+    def _deck_url(self, *, moved: bool) -> str:
+        n = parse_n(next((v for k, v in self.list_pairs if k == "n"), None))
+        if moved and n is not None:
+            n += 1
+        return decide_url(n=n, skip=[v for k, v in self.list_pairs if k == "skip"])
+
     @property
     def back_label(self) -> str:
-        return BACK_TO_NEXT if self.name == NEXT else BACK_TO_ALL_JOBS
+        if self.name == NEXT:
+            return BACK_TO_NEXT
+        return BACK_TO_NEW_MATCHES if self.name == DECIDE else BACK_TO_ALL_JOBS
 
 
 ALL_JOBS_ORIGIN = Origin(FROM_ALL_JOBS)

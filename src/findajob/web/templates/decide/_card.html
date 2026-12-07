@@ -1,6 +1,6 @@
 {#
   One decide card (#1402). Context: card (see routes/decide.py `_card`), labels, job_labels,
-  return_fields, skip_url, next_item, all_jobs_url.
+  return_fields, skip_url, read_query (the deck's place as ?from=decide&n=…&skip=…, #1461), next_item, all_jobs_url.
   Every choice is a plain form to /jobs/{fp}/<route> carrying return_fields (next=decide, the
   current n and every skip). A card can have no choices (a duplicate): Skip and Read the posting
   always show. Ids for the keys (Task 7): #decide-research and #decide-later (the forms),
@@ -29,7 +29,7 @@
   </p>
   {% if facts.why %}<div class="why"><b>{{ labels.WHY_MATCHED }}</b> {{ facts.why }}</div>{% endif %}
   {% if facts.applied_before %}<p class="applied-before">{{ facts.applied_before }}</p>{% endif %}
-  <p><a href="{{ base }}/">{{ labels.READ_POSTING }}</a></p>
+  <p><a href="{{ base }}/{{ read_query }}">{{ labels.READ_POSTING }}</a></p>
 
   {% if card.buttons %}
   <div class="choice">

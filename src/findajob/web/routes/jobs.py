@@ -455,11 +455,13 @@ def job_page(
 # answers 303 to ``/next/`` (with the fixed error code when refused). Any other ``next`` and every HTMX
 # request are answered as before.
 #
-# A job page opened from a list carries its origin (``?from=jobs&<list state>`` or ``?from=next``, #1461).
-# ``later``, ``pass``, ``they-passed`` and ``withdrew`` that finish (``outcome == "done"``) with a valid origin
-# answer 303 to that list instead, with ``?done=<code>&job=<fingerprint>`` for its one-line result and Undo
-# (``_to_list``). The order is ``next=decide``, then ``next=next``, then ``_to_list``, then the job page; a
-# refusal, ``already``, ``lost_race``, an HTMX request and a post with no valid origin stay on the job page.
+# A job page opened from a list carries its origin (``?from=jobs&<list state>``, ``?from=next`` or the deck's
+# ``?from=decide&n=…&skip=…``, #1461).
+# ``later``, ``pass``, ``they-passed`` and ``withdrew`` that finish (``outcome`` ``done``, or ``already`` for a
+# second click) with a valid origin answer 303 to that list instead, with ``?done=<code>&job=<fingerprint>`` for
+# its one-line result and Undo (``_to_list``). The order is ``next=decide``, then ``next=next``, then
+# ``_to_list``, then the job page; a refusal, ``lost_race``, an HTMX request and a post with no valid origin stay
+# on the job page.
 
 _ACTIONS_ANCHOR = "#actions"
 _NOTES_ANCHOR = "#notes"
@@ -489,8 +491,9 @@ def _action_notice(code: str) -> str:
 def _origin(request: Request) -> Origin | None:
     """The list the page was opened from, read from the request's query string (#1461), or ``None``.
 
-    ``origin_from`` accepts only the names ``jobs`` and ``next`` and rebuilds the All jobs state through
-    ``ListState.parse``. A post with no valid ``from`` has no origin and is answered as it always was.
+    ``origin_from`` accepts only the names ``jobs``, ``next`` and ``decide``, rebuilds the All jobs state
+    through ``ListState.parse`` and the deck's place through ``parse_n`` and ``parse_skips``. A post with no
+    valid ``from`` has no origin and is answered as it always was.
     """
     return origin_from(collapse_params(request))
 
@@ -517,6 +520,12 @@ def _back(
     return RedirectResponse(_back_url(fingerprint, done=done, error=error, origin=origin), status_code=303)
 
 
+# ``already`` means the job is already in the stage the action leaves it in (or, for Bring back, is not
+# archived), which is the stage ``job_actions.list_result`` checks before it shows the line. A second click
+# therefore lands where the first did, with the same line.
+_FINISHED = ("done", "already")
+
+
 def _to_list(
     request: Request,
     fingerprint: str,
@@ -527,13 +536,14 @@ def _to_list(
 ) -> RedirectResponse | None:
     """303 to the list the page was opened from, with the one-line result, or ``None`` to answer as before (#1461).
 
-    Only a finished action (``outcome == "done"``: not a refusal, ``already`` or ``lost_race``) with a valid
-    origin goes back, and not when the request is HTMX or names ``next=decide`` or ``next=next``: those
-    answer as they always did, so the caller checks them first. ``origin.list_url`` builds the address from
-    the fixed names and the parsed list state; ``code`` is one of ``return_to.LIST_DONE`` and the
-    fingerprint is validated there.
+    Only a finished action (``outcome`` ``done``, or ``already`` for a second click on one that has
+    finished; not a refusal or ``lost_race``) with a valid origin goes back, and not when the request is
+    HTMX or names ``next=decide`` or ``next=next``: those answer as they always did, so the caller checks
+    them first. ``origin.list_url`` builds the address from the fixed names and the parsed list state;
+    ``code`` is one of ``return_to.LIST_DONE`` and the fingerprint is validated there. The deck's origin
+    answers Later and Pass only (``Origin.answers``): it has no line for the others.
     """
-    if origin is None or result.outcome != "done":
+    if origin is None or result.outcome not in _FINISHED or not origin.answers(code):
         return None
     if wants_decide(next_name) or wants_next(next_name) or request.headers.get("HX-Request"):
         return None
@@ -784,8 +794,9 @@ def unarchive(
 
     A job brought back from an All jobs list answers 303 to that list with ``done=brought_back`` for its
     one-line result (no Undo). With no origin, a Next steps origin or an HTMX request it answers the job
-    page, whose notice says the job is in the lists again. A job that is not archived answers the job
-    page with no notice.
+    page, whose notice says the job is in the lists again. A second click on a job that is no longer
+    archived (``already``) goes to the list the same way, because the line is true while the job is not
+    archived; with no origin it answers the job page with no notice.
     """
     result = actions.request_unarchive(db, fingerprint)
     error = _error_code(result)

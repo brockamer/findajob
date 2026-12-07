@@ -986,6 +986,9 @@ button.chip:hover {
 .job-actions {
   margin: 16px 0;
 }
+.job-actions[inert] {
+  opacity: 0.6;
+}
 .job-actions h2 {
   font-size: 16px;
   margin: 0 0 4px;

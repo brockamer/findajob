@@ -37,7 +37,7 @@ from findajob.config_loader import ConfigError, load_reject_reasons
 from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, job_actions, job_story, new_matches
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
-from findajob.web.return_to import DECIDE, DECIDE_PATH, decide_url, parse_n, parse_skips
+from findajob.web.return_to import DECIDE, DECIDE_PATH, Origin, decide_url, parse_n, parse_skips
 from findajob.web.routes.materials import _free_mode_notice, get_db
 from findajob.web.title_drafting import draft_title_pattern
 
@@ -176,6 +176,8 @@ def decide_page(
         "total": total,
         # Every form on the card posts these back, so the route can return here with the same count.
         "return_fields": [("next", DECIDE), ("n", str(current_n)), *(("skip", s) for s in skips)],
+        # "Read the posting" opens the job page with the deck's place, so Back, Pass and Later return here.
+        "read_query": Origin(DECIDE, (("n", str(current_n)), *(("skip", s) for s in skips))).query(),
         "skip_url": decide_url(n=current_n + 1, skip=[*skips, card["fp"]]) if card else "",
         "next_item": (
             (job_story.display_title(following.title, following.synthetic), following.company)

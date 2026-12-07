@@ -55,6 +55,12 @@
       "type": "index"
     },
     {
+      "name": "idx_jobs_company_title_norm",
+      "sql": "CREATE INDEX idx_jobs_company_title_norm ON jobs(LOWER(TRIM(company)),LOWER(TRIM(title)))",
+      "tbl_name": "jobs",
+      "type": "index"
+    },
+    {
       "name": "idx_jobs_fingerprint",
       "sql": "CREATE INDEX idx_jobs_fingerprint ON jobs(fingerprint)",
       "tbl_name": "jobs",

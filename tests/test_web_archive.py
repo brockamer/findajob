@@ -240,14 +240,15 @@ def test_an_unknown_job_is_a_404(client: TestClient) -> None:
     assert client.post("/jobs/nope/unarchive?from=jobs&view=archived").status_code == 404
 
 
-def test_a_job_that_is_not_archived_answers_the_job_page_with_no_error(base: Path, client: TestClient) -> None:
+def test_a_job_that_is_not_archived_answers_as_a_brought_back_job(base: Path, client: TestClient) -> None:
+    """A second Bring back (outcome "already") is answered like the first, and writes nothing."""
     seed_job(base, fingerprint="live", stage="scored")
     response = client.post("/jobs/live/unarchive")
     assert response.status_code == 303
     assert response.headers["location"] == "/jobs/live/#actions"
     from_list = client.post("/jobs/live/unarchive?from=jobs&view=archived")
     assert from_list.status_code == 303
-    assert from_list.headers["location"] == "/jobs/live/?from=jobs&view=archived#actions"
+    assert from_list.headers["location"] == "/jobs/?view=archived&done=brought_back&job=live"
     assert _count(base, "SELECT COUNT(*) FROM audit_log WHERE field_changed = 'archived'") == 0
 
 
