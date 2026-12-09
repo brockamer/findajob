@@ -4,10 +4,12 @@ Verify-only view (editing stays in the raw /config/ editor). GET lists the
 operator's configured feeds; POST /verify probes them all via the shared
 `findajob.fetchers.feed_probe` helper (#1023, also used by #984) and
 HTMX-swaps in per-row live/dead/unreachable/unsupported badges with reasons.
-Dead company boards are found by `findajob.fetchers.board_health` and repaired
-or reported by `findajob.fetchers.board_repair` (#1473); GET shows one plain
-line per down board that has a stated company, is not repaired and is still
-listed (`_down_companies`).
+Dead company boards (#1473): `findajob.fetchers.board_health` reads the logged
+fetch outcomes; `findajob.fetchers.board_repair` looks up new addresses with its
+own public GETs through `board_resolver` (never `probe_feed_urls`); the daily
+health check reports to the operator. GET shows one plain line per down board
+that has a stated company, is not repaired and is still listed
+(`_down_companies`).
 
 The shared helper couples parse + probe (every call hits the network), so the
 pre-Verify GET listing does its own display-only split — it shows each raw feed
@@ -32,12 +34,17 @@ router = APIRouter(prefix="/settings/feed-urls", tags=["settings"])
 
 def _feed_lines(request: Request) -> tuple[list[str], bool]:
     """Read the operator's runtime feed_urls.txt via app.state.base_root.
-    Returns (lines, file_present); ([], False) when the file is absent."""
+    Returns (lines, file_present); ([], False) when the file is absent. A file that
+    cannot be read (for example, permission denied) gives ([], True): the page still
+    renders, with no rows and no down line."""
     base_root = Path(request.app.state.base_root)
     path = base_root / "config" / "feed_urls.txt"
     if not path.exists():
         return [], False
-    return path.read_text(encoding="utf-8", errors="replace").splitlines(), True
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").splitlines(), True
+    except OSError:
+        return [], True
 
 
 def _display_rows(lines: list[str]) -> list[dict[str, str]]:

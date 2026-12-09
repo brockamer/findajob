@@ -185,8 +185,40 @@ def test_database_trouble_shows_the_page_without_a_line(
     import sqlite3
 
     feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\n")
-    with patch("findajob.fetchers.dead_boards_store.all_rows", side_effect=sqlite3.OperationalError("no such table")):
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme")  # without the failure, the line would show
+    with patch(
+        "findajob.fetchers.dead_boards_store.all_rows", side_effect=sqlite3.OperationalError("no such table")
+    ) as all_rows:
         resp = client.get("/settings/feed-urls/")
+    all_rows.assert_called_once()
     assert resp.status_code == 200
     assert "jobs.lever.co/acme" in resp.text
+    assert "can't reach" not in resp.text
+
+
+def test_two_down_boards_of_one_company_show_one_line(client: TestClient, feed_urls_path: Path, tmp_path: Path) -> None:
+    feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\nhttps://jobs.ashbyhq.com/acme-two  # Acme\n")
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme")
+    _record(tmp_path, "https://jobs.ashbyhq.com/acme-two", "Acme")
+    resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert resp.text.count(USER_LINE) == 1
+
+
+def test_company_name_is_escaped_in_the_user_line(client: TestClient, feed_urls_path: Path, tmp_path: Path) -> None:
+    name = "O'Brien <b>Co"
+    feed_urls_path.write_text(f"https://jobs.lever.co/obrien  # {name}\n")
+    _record(tmp_path, "https://jobs.lever.co/obrien", name)
+    resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert "findajob can't reach O&#39;Brien &lt;b&gt;Co's job board right now" in resp.text
+    assert "<b>Co" not in resp.text
+
+
+def test_unreadable_feed_file_still_shows_the_page(client: TestClient, feed_urls_path: Path, tmp_path: Path) -> None:
+    feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\n")
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme")
+    with patch("pathlib.Path.read_text", side_effect=PermissionError("denied")):
+        resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
     assert "can't reach" not in resp.text

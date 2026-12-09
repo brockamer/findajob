@@ -226,7 +226,7 @@ One push, "findajob — good morning!", with counts: jobs ranked in the last 24h
 Sends one message listing whatever it finds, and nothing when all is well. The checks, grouped:
 
 - **Recent runs (last 25h):** triage did not complete or was terminated; the watchdog did not run; error events in `pipeline.jsonl`; jobs scored with no score.
-- **Feeds:** a source that returned no jobs in any run but produced jobs earlier in the week; a feed URL whose board returned 404.
+- **Feeds:** a source that returned no jobs in any run but produced jobs earlier in the week; dead company job boards (a Greenhouse, Lever or Ashby board that returned 404, a Workday board that answered 404 or 422, a Gem board that was not found): one **NOTE**, once, when findajob moved a board to its new address, and one **WARN**, once, for a board it could not repair; a board whose address lookup still gets no answer after 7 days gets the **WARN** too (see [`../troubleshooting.md`](../troubleshooting.md)).
 - **Config:** a hard-reject rule that also matches a phrase in the profile's Target Role section; a malformed `prefilter_rules.yaml`.
 - **Host:** low free memory or heavy swap use.
 - **Queue:** jobs in `manual_review` with no score, or a large `manual_review` backlog; target-company jobs scored 3–6 in the last 7 days.

@@ -107,7 +107,11 @@ outcome. It uses only public ATS endpoints and no API keys.
   forms. The verified provider name becomes the company for the rewritten line and for the operator NOTE.
 - **Outcome.** Exactly one verified board → `repaired(kind, slug, url, name)`, where `name` is the provider's name.
   No live candidate → `none_found`. Live candidates but none verified → `unverified`. Two or more verified →
-  `ambiguous`. Every request failed → `unreachable`. The resolver logs one `board_resolve` event per board, with the
+  `ambiguous`. Only HTTP 200 and 404 count as answers (R2/R3): an exception, a 429, a 5xx or any other status on a
+  liveness request, and an exception or a non-200/404 status on a live candidate's name page, make the lookup
+  `unreachable`, unless two boards already verify (then `ambiguous`: the order is ambiguous first). A name page that
+  answers 200 with no usable name, or with an unsafe one, is a board that does not verify (`unverified`). The
+  resolver switches only when exactly one board verifies and no request failed. The resolver logs one `board_resolve` event per board, with the
   outcome and the request count. It never logs the company name, and the event has no `error`, `exception` or
   `failed` key, because the health check counts any event with one of those keys as an error.
 
@@ -119,14 +123,16 @@ offline. It fails soft: any exception logs `board_repair_failed` with a phase, a
 1. Read this run's events from `pipeline.jsonl` (`ts >= run_started_at`), and work out the dead and answered boards
    with §1.
 2. Update `dead_boards` (§4):
-   - Insert a row for each dead board not in the table yet.
-   - Set `last_dead_at` on the rows that are already there.
+   - Insert a row for each dead board not in the table yet. The row is keyed by the board's **first** line.
+   - Set `last_dead_at` on the rows that are already there, and refresh their `company` from the current line
+     (R5). A repaired row keeps the company recorded with its move.
    - Delete the rows whose board answered this run.
-   - Delete the rows whose address is no longer in `feed_urls.txt`, except repaired rows that are still waiting for
-     their NOTE (`repaired_to` set).
+   - Delete the rows whose address is no longer a board's first `feed_urls.txt` line, except repaired rows that are
+     still waiting for their NOTE (`repaired_to` set). A line removed and later added back is a fresh row.
    - A board that 404s in one fetch attempt and answers in a later attempt of the same run counts as answered.
 3. Pick at most **5** Greenhouse, Lever or Ashby rows to resolve: rows never tried first, then the oldest
-   `last_resolve_at`. Resolve them in turn, then set `last_resolve_at` and `resolve_outcome`. Workday and Gem
+   `last_resolve_at`. Resolve them in turn, then set `last_resolve_at` and `resolve_outcome` (a resolve that raised
+   still sets `last_resolve_at`, so it cannot starve the cap). Targets the operator undid (U1) are not tried. Workday and Gem
    rows are never resolved: their `resolve_outcome` is `unsupported`, set on insert.
 4. For each `repaired` outcome, rewrite the line under a sidecar lock
    (`config/.feed_urls.txt.lock`, the same pattern as `active_sources_lock`). Re-read the file under the lock. If the
@@ -181,7 +187,8 @@ The daily `_dead_slug_warning` line is **removed**. In its place:
 - **(b) Not repairable.** For each `dead_boards` row with `alerted_at` NULL, `repaired_to` NULL, and a
   `resolve_outcome` of `none_found`, `unverified`, `ambiguous` or `unsupported`, whose address is still listed, the
   approved words, verbatim. An `unreachable` outcome (a network problem) does not use up the one alert. That row
-  waits for a run that got answers. *(Builder-check call.)*
+  waits for a run that got answers, except that a board dead for 7 days or more whose latest lookup is still
+  `unreachable` gets the WARN once (R4). *(Builder-check call.)*
   `WARN: Acme's job board at https://jobs.lever.co/acme was not found, and findajob couldn't find a new address for it, so no jobs from Acme come in. Correct or remove the line in config/feed_urls.txt.`
   When `send()` returns a row id, set `alerted_at` on those rows. A row waiting behind the cap of 5 (`resolve_outcome` NULL)
   is not alerted yet.
@@ -208,7 +215,8 @@ item 2).
 ## Testing (acceptance)
 
 - Resolver, with the provider responses mocked: one verified board → `repaired`; a live board whose name differs →
-  `unverified` ("Acme" vs "Acme Bank"); two verified boards → `ambiguous`; every request erroring → `unreachable`;
+  `unverified` ("Acme" vs "Acme Bank"); two verified boards → `ambiguous`, even when another request failed; any failed request, or a status other
+  than 200 or 404, with no second verified board → `unreachable`; a move the operator undid is never a candidate;
   slug-only mode verifies against the slug and probes only the slug forms; an Ashby 404 page titled `Jobs` never
   verifies. The candidate generator keeps only safe slugs.
 - Repair step: a recorded auto-repair (line rewritten, other lines and mode kept, one `config_changes` row with
@@ -216,8 +224,8 @@ item 2).
   A target already listed drops the dead line. A cap of 5 with 6 dead boards. Workday and Gem are never resolved.
   A 404 followed by an answer in the same run clears the row.
 - Health check: an unrepairable board alerts once, and on the next day it does not alert again. A board that answers
-  clears its row, then dies again and alerts once more. A board waiting behind the cap, or with `unreachable`, is not
-  alerted. The repaired NOTE has the approved words, is sent once, and a second health-check run does not repeat it.
+  clears its row, then dies again and alerts once more. A board waiting behind the cap, or with `unreachable` for less than 7 days, is not
+  alerted; one still `unreachable` after 7 days alerts once. The repaired NOTE has the approved words, is sent once, and a second health-check run does not repeat it.
   The old daily line is gone. The existing #983/#1458 detection tests move with the rule.
 - Settings → Feed URLs shows the user line for a down board and nothing after a repair (route-level test).
 
@@ -257,9 +265,9 @@ reuses `feed_probe`'s executor helper.
 
 - **Workday "answered".** A Workday board answers only on `workday_cxs_fetch` with its tenant and site; the `workday_cxs_fetch` (count 0) that follows a `workday_cxs_list_skip` in one attempt does not count, so a dead Workday board stays dead.
 - **Answered anywhere in the run wins.** A board that 404s in one attempt and answers in a later one is answered, whatever the order of the events.
-- **Unknown name means `unreachable`.** A live candidate whose provider name could not be read (timeout, 5xx, no title) never switches and makes the lookup `unreachable`, even when another candidate verified.
-- **R2/R3: 200 and 404 are the only answers.** Any other status, a timeout or a 5xx on any request makes the lookup `unreachable`: no switch, no alert, tried again next run. The resolver switches only when exactly one board verifies.
-- **R4: the 7-day unreachable alert.** A board dead for 7 days or more whose lookup is still `unreachable` gets the WARN once.
+- **Unknown name means `unreachable`.** A live candidate whose name page raised an exception or answered with a status other than 200 or 404 leaves its identity unknown: findajob never switches, and the lookup is `unreachable`, even when another candidate verified. A name page that answered 200 but holds no `<title>` or no safe name is a known board that does not verify (`unverified`, which is alerted).
+- **R2/R3: 200 and 404 are the only answers.** Any other status, a timeout or a 5xx on any request makes the lookup `unreachable`: no switch, no alert, tried again next run. The one exception to that order is two verified boards: that outcome is `ambiguous` (alerted), checked first. The resolver switches only when exactly one board verifies and no request failed.
+- **R4: the 7-day unreachable alert.** A board dead for 7 days or more whose latest lookup is still `unreachable` gets the WARN once.
 - **R5: the current-line company.** The identity key and the recorded company come from the current feed line, and `record_dead` refreshes the stored company.
 - **U1: the stale-save note.** A repair stores `{"old","new"}` JSON in `config_changes.diff_summary`. findajob never repeats a repair the operator undid by putting the old line back. A stale `/config/` save that reverts a repair counts as an undo: no re-repair, and the WARN goes out once. This replaces "repairs it again" in §3 item 5.
 - **Provider-name sanitization.** A provider name with a newline, `#`, an HTML entity or more than 50 characters is never written to `feed_urls.txt` or a NOTE, and its candidate counts as unverified.
