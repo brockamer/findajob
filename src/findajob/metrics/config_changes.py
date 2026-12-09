@@ -91,6 +91,7 @@ def record_lever(
     changed_by: str,
     change_summary: str,
     base: Path | None = None,
+    diff_summary: str | None = None,
 ) -> None:
     """Insert one ``config_changes`` row for ``lever`` with the hash of the file on disk now.
 
@@ -98,16 +99,26 @@ def record_lever(
     carries the saver and a summary, and its ``content_hash`` is the one
     :func:`detect_and_record` computes, so the next scan adds nothing for the
     lever. A missing or unreadable file records nothing, as in the scan.
-    ``base`` defaults to ``findajob.paths.BASE``, read at call time. Raises
-    ``ValueError`` for a lever that is not tracked.
+    ``base`` defaults to ``findajob.paths.BASE``, read at call time. A
+    ``diff_summary`` is stored in that column (the feed-board repair, #1473,
+    stores its old and new address there as JSON); without it the row is
+    written exactly as before. Raises ``ValueError`` for a lever that is not
+    tracked.
     """
     if lever not in _LEVERS:
         raise ValueError(f"unknown config lever: {lever!r}")
     current = _hash_file((Path(_paths.BASE) if base is None else base) / _LEVERS[lever])
     if current is None:
         return
-    conn.execute(
-        "INSERT INTO config_changes (lever, changed_by, change_summary, content_hash) VALUES (?, ?, ?, ?)",
-        (lever, changed_by, change_summary, current),
-    )
+    if diff_summary is None:
+        conn.execute(
+            "INSERT INTO config_changes (lever, changed_by, change_summary, content_hash) VALUES (?, ?, ?, ?)",
+            (lever, changed_by, change_summary, current),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO config_changes (lever, changed_by, change_summary, content_hash, diff_summary)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (lever, changed_by, change_summary, current, diff_summary),
+        )
     conn.commit()

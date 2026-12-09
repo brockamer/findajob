@@ -1,0 +1,554 @@
+"""#1473: ``repair_dead_boards``, the triage step that moves a dead job board line to its new address."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import stat
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+
+from findajob import audit
+from findajob.fetchers import board_repair
+from findajob.fetchers import dead_boards_store as store
+from findajob.fetchers.board_health import feed_urls_lock
+from findajob.fetchers.board_repair import MAX_RESOLVES_PER_RUN, REPAIRED_BY, repair_dead_boards, undone_targets
+from findajob.fetchers.board_resolver import Resolution
+from tests.conftest import init_test_db
+
+RUN_START = "2026-12-09T00:00:00+00:00"
+_AFTER_START = "2026-12-09T00:00:01+00:00"
+_BEFORE_START = "2026-12-08T23:59:59+00:00"
+
+LEVER_ACME = "https://jobs.lever.co/acme"
+ASHBY_ACME = "https://jobs.ashbyhq.com/acme"
+GREENHOUSE_ACME = "https://boards.greenhouse.io/acme"
+T0 = "2026-12-01 00:00:00"
+
+
+class Stack:
+    def __init__(self, base: Path, conn: sqlite3.Connection, log: Path) -> None:
+        self.base = base
+        self.feed = base / "config" / "feed_urls.txt"
+        self.conn = conn
+        self.log = log
+
+    def log_run(self, *events: dict) -> None:
+        """Write ``events`` to the pipeline log, each stamped after ``RUN_START``."""
+        with open(self.log, "a") as f:
+            for e in events:
+                f.write(json.dumps({"ts": _AFTER_START, **e}) + "\n")
+
+    def events(self, name: str) -> list[dict]:
+        if not self.log.exists():
+            return []
+        rows = [json.loads(x) for x in self.log.read_text().splitlines() if x.strip()]
+        return [r for r in rows if r.get("event") == name]
+
+    def row(self, address: str) -> store.DeadBoard | None:
+        found = [r for r in store.all_rows(self.conn) if r.address == address]
+        return found[0] if found else None
+
+    def changes(self) -> list[tuple]:
+        return self.conn.execute("SELECT lever, changed_by, change_summary FROM config_changes ORDER BY id").fetchall()
+
+    def run(self, resolver: Callable[..., Resolution]) -> list[tuple[str, str]]:
+        return repair_dead_boards(self.conn, RUN_START, base=self.base, resolver=resolver)
+
+
+@pytest.fixture
+def stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Stack]:
+    base = tmp_path / "base"
+    (base / "config").mkdir(parents=True)
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    conn = sqlite3.connect(str(db), check_same_thread=False)
+    log = tmp_path / "pipeline.jsonl"
+    monkeypatch.setattr(audit, "LOG_PATH", str(log))
+    try:
+        yield Stack(base, conn, log)
+    finally:
+        conn.close()
+
+
+class FakeResolver:
+    """Records each call; answers ``results[slug]``, else ``none_found``."""
+
+    def __init__(self, results: dict[str, Resolution] | None = None) -> None:
+        self.results = results or {}
+        self.calls: list[tuple[str | None, str, str]] = []
+        self.excludes: list[frozenset[tuple[str, str]]] = []
+
+    def __call__(
+        self, company: str | None, kind: str, slug: str, *, exclude: frozenset[tuple[str, str]] = frozenset()
+    ) -> Resolution:
+        self.calls.append((company, kind, slug))
+        self.excludes.append(exclude)
+        return self.results.get(slug, Resolution("none_found"))
+
+
+def _resolver(results: dict[str, Resolution] | None = None) -> FakeResolver:
+    return FakeResolver(results)
+
+
+def _moved(kind: str, slug: str, url: str, name: str) -> Resolution:
+    return Resolution("repaired", kind=kind, slug=slug, url=url, name=name)
+
+
+def _lever_404(slug: str) -> dict:
+    return {"event": "lever_fetch_skip", "slug": slug, "status": 404}
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+# ── the rewrite ──────────────────────────────────────────────────────────
+
+
+def test_constants() -> None:
+    assert MAX_RESOLVES_PER_RUN == 5
+    assert REPAIRED_BY == "board_repair"
+
+
+def test_auto_repair_rewrites_one_line_and_records_it(stack: Stack) -> None:
+    stack.feed.write_bytes(
+        b"# Boards\nhttps://boards.greenhouse.io/widgetco  # Widget Co\nhttps://jobs.lever.co/acme  # Acme\n"
+    )
+    os.chmod(stack.feed, 0o640)
+    stack.log_run(_lever_404("acme"))
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+
+    assert stack.run(fake) == [(LEVER_ACME, ASHBY_ACME)]
+
+    assert stack.feed.read_bytes() == (
+        b"# Boards\nhttps://boards.greenhouse.io/widgetco  # Widget Co\nhttps://jobs.ashbyhq.com/acme  # Acme\n"
+    )
+    assert _mode(stack.feed) == 0o640
+    assert fake.calls == [("Acme", "lever", "acme")]
+    assert stack.changes() == [
+        ("feed_urls", "board_repair", f"Moved Acme's job board from {LEVER_ACME} to {ASHBY_ACME}")
+    ]
+    repaired = stack.events("board_repaired")
+    assert len(repaired) == 1
+    assert {k: repaired[0][k] for k in ("old", "new", "company")} == {
+        "old": LEVER_ACME,
+        "new": ASHBY_ACME,
+        "company": "Acme",
+    }
+    row = stack.row(LEVER_ACME)
+    assert row is not None
+    assert row.repaired_to == ASHBY_ACME
+    assert row.company == "Acme"
+    assert row.repaired_at is not None
+    assert stack.events("board_repair_failed") == []
+    assert not list(stack.feed.parent.glob("*.tmp"))
+
+
+def test_uncommented_line_gets_the_provider_name(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://boards.greenhouse.io/acme\n")
+    stack.log_run({"event": "greenhouse_fetch_skip", "slug": "acme", "status": 404})
+    fake = _resolver({"acme": _moved("lever", "acme", LEVER_ACME, "Acme Robotics")})
+
+    assert stack.run(fake) == [(GREENHOUSE_ACME, LEVER_ACME)]
+
+    assert fake.calls == [(None, "greenhouse", "acme")]
+    assert stack.feed.read_bytes() == b"https://jobs.lever.co/acme  # Acme Robotics\n"
+    row = stack.row(GREENHOUSE_ACME)
+    assert row is not None and row.company == "Acme Robotics"
+    assert stack.changes()[0][2] == f"Moved Acme Robotics's job board from {GREENHOUSE_ACME} to {LEVER_ACME}"
+
+
+def test_junk_comment_is_kept_but_the_row_uses_the_provider_name(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # see https://example.com for details\n")
+    stack.log_run(_lever_404("acme"))
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme Robotics")})
+
+    stack.run(fake)
+
+    assert fake.calls == [(None, "lever", "acme")]
+    assert stack.feed.read_bytes() == b"https://jobs.ashbyhq.com/acme  # see https://example.com for details\n"
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.company == "Acme Robotics"
+
+
+def test_line_edited_during_resolve_is_not_overwritten(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+    edited = b"https://jobs.lever.co/acme-new  # Acme\n"
+
+    def resolver(company, kind, slug, *, exclude=frozenset()):
+        stack.feed.write_bytes(edited)  # the operator fixed the line while the resolve ran
+        return _moved("ashby", "acme", ASHBY_ACME, "Acme")
+
+    assert stack.run(resolver) == []
+
+    assert stack.feed.read_bytes() == edited
+    assert stack.changes() == []
+    assert stack.events("board_repaired") == []
+    row = stack.row(LEVER_ACME)
+    assert row is not None
+    assert row.repaired_to is None
+    assert row.last_resolve_at is not None
+
+
+def test_target_already_listed_drops_the_dead_line(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\nhttps://jobs.ashbyhq.com/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == [(LEVER_ACME, ASHBY_ACME)]
+
+    assert stack.feed.read_bytes() == b"https://jobs.ashbyhq.com/acme  # Acme\n"
+
+
+def test_target_listed_in_other_case_still_counts_as_listed(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\nhttps://jobs.ashbyhq.com/Acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")}))
+
+    assert stack.feed.read_bytes() == b"https://jobs.ashbyhq.com/Acme  # Acme\n"
+
+
+def test_later_duplicate_dead_lines_are_dropped(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://boards.greenhouse.io/acme  # Acme\nhttps://job-boards.greenhouse.io/acme\n")
+    stack.log_run({"event": "greenhouse_fetch_skip", "slug": "acme", "status": 404})
+
+    stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")}))
+
+    assert stack.feed.read_bytes() == b"https://jobs.ashbyhq.com/acme  # Acme\n"
+
+
+def test_line_endings_and_mode_kept(stack: Stack) -> None:
+    """Review Focus 2: only the one line changes; its CRLF, the missing final newline and the mode stay."""
+    stack.feed.write_bytes(b"# B\r\n\r\nhttps://jobs.lever.co/acme  # Acme\r\nhttps://boards.greenhouse.io/widgetco")
+    os.chmod(stack.feed, 0o600)
+    stack.log_run(_lever_404("acme"))
+
+    stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")}))
+
+    assert stack.feed.read_bytes() == (
+        b"# B\r\n\r\nhttps://jobs.ashbyhq.com/acme  # Acme\r\nhttps://boards.greenhouse.io/widgetco"
+    )
+    assert _mode(stack.feed) == 0o600
+
+
+# ── which rows are kept, picked and resolved ────────────────────────────
+
+
+def test_cap_of_five_with_six_dead_boards(stack: Stack) -> None:
+    slugs = [f"acme{i}" for i in range(6)]
+    stack.feed.write_bytes("".join(f"https://jobs.lever.co/{s}  # Acme {i}\n" for i, s in enumerate(slugs)).encode())
+    stack.log_run(*[_lever_404(s) for s in slugs])
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert len(fake.calls) == 5
+    assert [c[2] for c in fake.calls] == slugs[:5]
+    sixth = stack.row("https://jobs.lever.co/acme5")
+    assert sixth is not None
+    assert sixth.last_resolve_at is None
+    assert sixth.resolve_outcome is None
+
+
+def test_workday_and_gem_are_never_resolved(stack: Stack) -> None:
+    workday = "https://acme.wd5.myworkdayjobs.com/Careers"
+    gem = "https://jobs.gem.com/widgetco"
+    stack.feed.write_bytes(f"{workday}  # Acme\n{gem}  # Widget Co\n".encode())
+    stack.log_run(
+        {"event": "workday_cxs_list_skip", "tenant": "acme", "site": "Careers", "status": 404},
+        {"event": "gem_board_not_found", "slug": "widgetco"},
+    )
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == []
+    for address in (workday, gem):
+        row = stack.row(address)
+        assert row is not None and row.resolve_outcome == "unsupported"
+
+
+def test_404_then_answer_in_the_same_run_clears_the_row(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    stack.log_run(_lever_404("acme"), {"event": "lever_fetch", "slug": "acme", "count": 3})
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert stack.row(LEVER_ACME) is None
+    assert fake.calls == []
+
+
+def test_removed_line_clears_the_row_but_a_waiting_repair_stays(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://boards.greenhouse.io/widgetco  # Widget Co\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    waiting = "https://jobs.lever.co/examplecorp"
+    store.record_dead(stack.conn, waiting, "lever", "Example Corp", T0)
+    store.mark_repaired(stack.conn, waiting, "https://jobs.ashbyhq.com/examplecorp", "Example Corp", T0)
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert stack.row(LEVER_ACME) is None
+    kept = stack.row(waiting)
+    assert kept is not None and kept.repaired_to == "https://jobs.ashbyhq.com/examplecorp"
+    assert fake.calls == []
+
+
+def test_failed_outcome_is_stored(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    assert stack.run(_resolver()) == []
+
+    row = stack.row(LEVER_ACME)
+    assert row is not None
+    assert row.resolve_outcome == "none_found"
+    assert row.last_resolve_at is not None
+    assert stack.feed.read_bytes() == b"https://jobs.lever.co/acme  # Acme\n"
+
+
+def test_unreachable_outcome_is_stored_like_any_other(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    stack.run(_resolver({"acme": Resolution("unreachable")}))
+
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.resolve_outcome == "unreachable"
+
+
+def test_old_events_before_the_run_are_ignored(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    with open(stack.log, "a") as f:
+        f.write(json.dumps({"ts": _BEFORE_START, **_lever_404("acme")}) + "\n")
+
+    assert stack.run(_resolver()) == []
+
+    assert stack.row(LEVER_ACME) is None
+
+
+def test_dead_board_with_no_mapped_line_is_skipped(stack: Stack) -> None:
+    """The adapters read an indented ``#`` line that ``parse_feed_lines`` skips: no row, no error."""
+    stack.feed.write_bytes(b"  # https://boards.greenhouse.io/acme\n")
+    stack.log_run({"event": "greenhouse_fetch_skip", "slug": "acme", "status": 404})
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert store.all_rows(stack.conn) == []
+    assert fake.calls == []
+    assert stack.events("board_repair_failed") == []
+
+
+def test_row_with_no_mapped_line_is_not_resolved(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A picked row whose address maps to no board line is skipped without an error."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    store.record_dead(stack.conn, "https://example.com/careers", "lever", "Acme", T0)
+    monkeypatch.setattr(board_repair.store, "prune", lambda conn, *, answered, listed: None)
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == []
+    assert stack.events("board_repair_failed") == []
+
+
+# ── fail-soft ────────────────────────────────────────────────────────────
+
+
+def test_missing_feed_file_and_log_do_not_raise(stack: Stack) -> None:
+    """Review Focus 5: no feed, no log, one unrepaired row -> nothing written, the row cleared."""
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+
+    assert stack.run(_resolver()) == []
+
+    assert stack.row(LEVER_ACME) is None
+    assert not stack.feed.exists()
+    assert stack.events("board_repair_failed") == []
+
+
+def test_unreadable_feed_file_returns_and_keeps_rows(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme \xff\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+
+    assert stack.run(_resolver()) == []
+
+    assert stack.row(LEVER_ACME) is not None
+    (failed,) = stack.events("board_repair_failed")
+    assert failed["phase"] == "read_feeds"
+    assert failed["error_type"] == "UnicodeDecodeError"
+    assert "error" in failed
+
+
+def test_failed_write_keeps_the_file_and_logs(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = b"https://jobs.lever.co/acme  # Acme\n"
+    stack.feed.write_bytes(before)
+    stack.log_run(_lever_404("acme"))
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(board_repair.os, "replace", boom)
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == []
+
+    assert stack.feed.read_bytes() == before
+    (failed,) = stack.events("board_repair_failed")
+    assert failed["phase"] == "write"
+    assert failed["error_type"] == "OSError"
+    assert "error" in failed
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.repaired_to is None
+    assert stack.changes() == []
+    assert not list(stack.feed.parent.glob("*.tmp"))
+
+
+def test_a_lock_failure_is_logged_not_raised(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = b"https://jobs.lever.co/acme  # Acme\n"
+    stack.feed.write_bytes(before)
+    stack.log_run(_lever_404("acme"))
+
+    def no_lock(_path=None):
+        raise PermissionError("read-only config dir")
+
+    monkeypatch.setattr(board_repair, "feed_urls_lock", no_lock)
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == []
+
+    assert stack.feed.read_bytes() == before
+    assert [e["phase"] for e in stack.events("board_repair_failed")] == ["lock"]
+
+
+def test_a_raising_resolver_is_logged_and_the_rest_go_on(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\nhttps://jobs.lever.co/widgetco  # Widget Co\n")
+    stack.log_run(_lever_404("acme"), _lever_404("widgetco"))
+    calls: list[str] = []
+
+    def resolver(company, kind, slug, *, exclude=frozenset()):
+        calls.append(slug)
+        if slug == "acme":
+            raise RuntimeError("boom")
+        return Resolution("none_found")
+
+    assert stack.run(resolver) == []
+
+    assert calls == ["acme", "widgetco"]
+    failed = stack.events("board_repair_failed")
+    assert [(e["phase"], e["error_type"]) for e in failed] == [("resolve", "RuntimeError")]
+    row = stack.row("https://jobs.lever.co/widgetco")
+    assert row is not None and row.resolve_outcome == "none_found"
+
+
+def test_a_failed_record_still_marks_the_repair(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file already changed, so the event, the row and the return value must still say so."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    def broken(*_a, **_k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(board_repair, "record_lever", broken)
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == [(LEVER_ACME, ASHBY_ACME)]
+
+    assert [e["phase"] for e in stack.events("board_repair_failed")] == ["record"]
+    assert len(stack.events("board_repaired")) == 1
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.repaired_to == ASHBY_ACME
+
+
+def test_repair_waits_for_a_save_holding_the_lock(stack: Stack) -> None:
+    """A page save holding the lock is never overwritten: the repair re-reads after it."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+    saved = b"# saved\nhttps://jobs.lever.co/acme  # Acme\nhttps://boards.greenhouse.io/widgetco\n"
+    result: list = []
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+    with feed_urls_lock(stack.feed):
+        worker = threading.Thread(target=lambda: result.append(stack.run(fake)))
+        worker.start()
+        time.sleep(0.3)
+        assert worker.is_alive()  # blocked on the lock, has not written
+        assert stack.feed.read_bytes() == b"https://jobs.lever.co/acme  # Acme\n"
+        stack.feed.write_bytes(saved)  # the page save, under the lock
+    worker.join(timeout=5)
+    assert result == [[(LEVER_ACME, ASHBY_ACME)]]
+    assert stack.feed.read_bytes() == (
+        b"# saved\nhttps://jobs.ashbyhq.com/acme  # Acme\nhttps://boards.greenhouse.io/widgetco\n"
+    )
+    assert stack.events("board_repair_failed") == []
+
+
+# ── an undone repair (U1) ────────────────────────────────────────────────
+
+
+def _record_repair_row(conn: sqlite3.Connection, diff_summary: str | None) -> None:
+    conn.execute(
+        "INSERT INTO config_changes (lever, changed_by, change_summary, content_hash, diff_summary) "
+        "VALUES ('feed_urls', 'board_repair', 'Moved Acme''s job board', 'h', ?)",
+        (diff_summary,),
+    )
+    conn.commit()
+
+
+def test_undone_repair_is_not_repeated(stack: Stack) -> None:
+    before = b"https://jobs.lever.co/acme  # Acme\n"
+    stack.feed.write_bytes(before)
+    _record_repair_row(stack.conn, json.dumps({"old": LEVER_ACME, "new": ASHBY_ACME}))
+    stack.log_run(_lever_404("acme"))
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.excludes == [frozenset({("ashby", "acme")})]
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.resolve_outcome == "none_found"
+    assert stack.feed.read_bytes() == before
+
+
+def test_repair_diff_summary_format_is_locked(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")}))
+
+    (diff,) = stack.conn.execute("SELECT diff_summary FROM config_changes").fetchone()
+    assert diff == '{"old": "https://jobs.lever.co/acme", "new": "https://jobs.ashbyhq.com/acme"}'
+    assert undone_targets(stack.conn, LEVER_ACME) == frozenset({("ashby", "acme")})
+
+    for junk in (None, "not json", "[]", '{"old": "https://jobs.lever.co/other", "new": "https://jobs.ashbyhq.com/x"}'):
+        _record_repair_row(stack.conn, junk)
+    assert undone_targets(stack.conn, LEVER_ACME) == frozenset({("ashby", "acme")})
+
+
+def test_undone_targets_lowercases_the_slug_and_ignores_other_writers(stack: Stack) -> None:
+    _record_repair_row(stack.conn, json.dumps({"old": LEVER_ACME, "new": "https://jobs.ashbyhq.com/Acme"}))
+    stack.conn.execute(
+        "INSERT INTO config_changes (lever, changed_by, change_summary, content_hash, diff_summary) "
+        "VALUES ('feed_urls', 'manual', 's', 'h', ?)",
+        (json.dumps({"old": LEVER_ACME, "new": "https://boards.greenhouse.io/acme"}),),
+    )
+    stack.conn.commit()
+
+    assert undone_targets(stack.conn, LEVER_ACME) == frozenset({("ashby", "acme")})
+    assert undone_targets(stack.conn, "https://jobs.lever.co/widgetco") == frozenset()
+
+
+def test_board_repaired_event_is_not_a_health_check_error(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")}))
+
+    (event,) = stack.events("board_repaired")
+    assert not {"error", "exception", "failed"} & set(event)
+    assert "error" not in event["event"]
