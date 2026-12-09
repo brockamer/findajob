@@ -96,6 +96,49 @@ class TestTenantExtraction:
         )._parse_tenants()
         assert tenants == [("nvidia", "wd5", "NVIDIAExternalCareerSite")]
 
+    @pytest.mark.parametrize("locale", ["en-US", "fr-CA", "en", "de-DE", "es-419"])
+    def test_language_segment_before_the_site_is_skipped(self, feed_urls, locale: str) -> None:
+        """A careers-page address copied from a browser carries a language
+        segment; the site is the segment after it (#1525)."""
+        tenants = WorkdayCXSAdapter(
+            feed_urls_path=feed_urls([f"https://acme.wd5.myworkdayjobs.com/{locale}/External"])
+        )._parse_tenants()
+        assert tenants == [("acme", "wd5", "External")]
+
+    def test_language_segment_with_a_job_path_after_the_site(self, feed_urls) -> None:
+        tenants = WorkdayCXSAdapter(
+            feed_urls_path=feed_urls(["https://acme.wd5.myworkdayjobs.com/en-US/External/job/Remote/Engineer_R123"])
+        )._parse_tenants()
+        assert tenants == [("acme", "wd5", "External")]
+
+    def test_site_that_looks_like_a_language_is_kept_when_nothing_follows(self, feed_urls) -> None:
+        tenants = WorkdayCXSAdapter(
+            feed_urls_path=feed_urls(
+                ["https://acme.wd5.myworkdayjobs.com/en", "https://beta.wd5.myworkdayjobs.com/en/"]
+            )
+        )._parse_tenants()
+        assert tenants == [("acme", "wd5", "en"), ("beta", "wd5", "en")]
+
+    @pytest.mark.parametrize("tail", ["job/Remote/Engineer_R123", "details/Engineer_R123"])
+    def test_site_that_looks_like_a_language_is_kept_before_a_job_path(self, feed_urls, tail: str) -> None:
+        """``/<site>/job/...`` is a posting address on a site named like a
+        language; ``job`` and ``details`` are never a site."""
+        tenants = WorkdayCXSAdapter(
+            feed_urls_path=feed_urls([f"https://acme.wd5.myworkdayjobs.com/hr/{tail}"])
+        )._parse_tenants()
+        assert tenants == [("acme", "wd5", "hr")]
+
+    def test_dedupes_a_board_with_and_without_the_language_segment(self, feed_urls) -> None:
+        tenants = WorkdayCXSAdapter(
+            feed_urls_path=feed_urls(
+                [
+                    "https://acme.wd5.myworkdayjobs.com/External",
+                    "https://acme.wd5.myworkdayjobs.com/en-US/External",
+                ]
+            )
+        )._parse_tenants()
+        assert tenants == [("acme", "wd5", "External")]
+
     def test_ignores_non_workday_urls_and_comments(self, feed_urls) -> None:
         tenants = WorkdayCXSAdapter(
             feed_urls_path=feed_urls(

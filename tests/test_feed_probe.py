@@ -509,6 +509,21 @@ def test_live_workday_board_is_live_and_posts_to_the_cxs_list_endpoint(mock_post
 
 
 @patch("findajob.fetchers.feed_probe.requests.post")
+def test_workday_address_with_a_language_segment_checks_the_real_site(mock_post):
+    """``/en-US/<site>`` posts to the site, not to ``en-US`` (#1525)."""
+    mock_post.return_value = _recorded("workday_list_live.json", 200)
+
+    result = probe_feed_line("https://acme.wd5.myworkdayjobs.com/en-US/External_Careers  # Acme")
+
+    assert result is not None
+    assert result.status == "live"
+    assert result.slug == "acme/External_Careers"
+    args, _ = mock_post.call_args
+    assert args[0] == "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External_Careers/jobs"
+    assert "en-US" not in args[0]
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
 def test_workday_404_is_a_missing_site(mock_post):
     mock_post.return_value = _recorded("workday_list_404_missing_site.json", 404)
 

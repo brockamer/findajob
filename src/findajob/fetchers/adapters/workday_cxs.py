@@ -35,7 +35,15 @@ class WorkdayCXSAdapter:
     source_label: ClassVar[str] = "workday_cxs"
     required_env_vars: ClassVar[tuple[str, ...]] = ()  # public API, no key
 
-    _SLUG_RE: ClassVar[re.Pattern] = re.compile(r"https?://([^./?#]+)\.(wd\d+)\.myworkdayjobs\.com/([^/?#]+)")
+    _SLUG_RE: ClassVar[re.Pattern] = re.compile(
+        r"https?://([^./?#]+)\.(wd\d+)\.myworkdayjobs\.com/"
+        # An optional language segment before the site (``/en-US/<site>``), as a
+        # careers page shows it in the address bar (#1525). It is skipped only
+        # when a site segment follows that is not ``job`` or ``details``, so a
+        # site named like a language (``/en``, ``/hr/job/...``) stays the site.
+        r"(?:[a-z]{2}(?:-(?:[A-Za-z]{2}|\d{3}))?/(?!(?:job|details)(?:[/?#]|$))(?=[^/?#]))?"
+        r"([^/?#]+)"
+    )
     _LIST_TEMPLATE: ClassVar[str] = "https://{tenant}.{pod}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
     _DETAIL_TEMPLATE: ClassVar[str] = "https://{tenant}.{pod}.myworkdayjobs.com/wday/cxs/{tenant}/{site}{ext_path}"
     _PAGE_SIZE: ClassVar[int] = 20

@@ -57,7 +57,8 @@ shapes are `boards.greenhouse.io/{slug}`, `job-boards.greenhouse.io/{slug}`,
 `jobs.lever.co/{slug}`, `jobs.ashbyhq.com/{slug}`). Two more kinds of
 career page read the same file once you tick them at
 `/settings/active-sources/`: Workday
-(`https://{tenant}.{pod}.myworkdayjobs.com/{site}`) and Gem
+(`https://{tenant}.{pod}.myworkdayjobs.com/{site}`, with or without a
+language segment such as `/en-US/` before the site) and Gem
 (`jobs.gem.com/{slug}`).
 
 ### Free job boards

@@ -132,7 +132,7 @@ fetcher picks out the URLs on its own host; a bare slug with no URL is ignored.
 | Greenhouse | `https://boards.greenhouse.io/{slug}` |
 | Lever | `https://jobs.lever.co/{slug}` |
 | Ashby | `https://jobs.ashbyhq.com/{slug}` |
-| Workday | `https://{tenant}.wd{N}.myworkdayjobs.com/{site}` |
+| Workday | `https://{tenant}.wd{N}.myworkdayjobs.com/{site}`, or with a language segment before the site (`/en-US/{site}`) |
 | Gem | `https://jobs.gem.com/{slug}` |
 
 Greenhouse, Lever and Ashby run by default. Workday and Gem boards are fetched only
