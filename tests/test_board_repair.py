@@ -376,6 +376,22 @@ def test_missing_feed_file_and_log_do_not_raise(stack: Stack) -> None:
     assert stack.events("board_repair_failed") == []
 
 
+def test_unreadable_log_returns_and_keeps_rows(stack: Stack, tmp_path: Path) -> None:
+    """Review Focus 5: a log that cannot be read stops the step without a crash, and prunes nothing."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    fake = _resolver()
+
+    result = repair_dead_boards(stack.conn, RUN_START, base=stack.base, resolver=fake, log_path=str(tmp_path))
+
+    assert result == []
+    assert stack.row(LEVER_ACME) is not None
+    assert fake.calls == []
+    (failed,) = stack.events("board_repair_failed")
+    assert failed["phase"] == "read_log"
+    assert failed["error_type"] == "IsADirectoryError"
+
+
 def test_unreadable_feed_file_returns_and_keeps_rows(stack: Stack) -> None:
     stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme \xff\n")
     store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
