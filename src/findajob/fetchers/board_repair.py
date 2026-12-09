@@ -3,8 +3,10 @@
 ``repair_dead_boards`` runs once per triage run, after the fetch loop:
 
 1. It reads this run's fetch outcomes from ``pipeline.jsonl`` (``board_health.run_outcomes``).
-2. It keeps the ``dead_boards`` table current: a row per dead ``feed_urls.txt`` line, and no row
-   for a board that answered or a line that is gone (a repaired row waits for the health check).
+2. It keeps the ``dead_boards`` table current: a row per dead board's first ``feed_urls.txt``
+   line, and no row for a board that answered or an address that is no longer a board's first
+   line (a repaired row waits for the health check). The company a resolve checks and a move
+   records is the line's stated company now, never the one stored with the row.
 3. It resolves at most ``MAX_RESOLVES_PER_RUN`` Greenhouse, Lever or Ashby rows with
    ``board_resolver.resolve``. No write transaction is open during those network calls.
 4. For a ``repaired`` outcome it rewrites exactly one line under the ``feed_urls.txt`` sidecar
@@ -36,7 +38,6 @@ from findajob.fetchers.board_health import (
     feed_urls_lock,
     feed_urls_path,
     first_lines,
-    listed_addresses,
     parse_feed_lines,
     run_outcomes,
 )
@@ -62,6 +63,27 @@ def _fail(phase: str, exc: BaseException) -> None:
         log_event("board_repair_failed", phase=phase, error_type=type(exc).__name__, error=str(exc)[:500])
     except Exception:  # noqa: BLE001 - the repair step never raises into triage
         pass
+
+
+def _rollback(conn: sqlite3.Connection) -> None:
+    """End a failed write's implicit transaction, so none is open into the next network call."""
+    try:
+        conn.rollback()
+    except Exception:  # noqa: BLE001 - the repair step never raises into triage
+        pass
+
+
+def _db_failed(conn: sqlite3.Connection, phase: str, exc: BaseException) -> None:
+    _rollback(conn)
+    _fail(phase, exc)
+
+
+def _touch(conn: sqlite3.Connection, address: str) -> None:
+    """Record that this board had its try, so it gives up its slot to the oldest try next run."""
+    try:
+        store.touch_resolved(conn, address, store.store_now())
+    except Exception as exc:  # noqa: BLE001
+        _db_failed(conn, "update", exc)
 
 
 def _read_lines(path: Path) -> list[str]:
@@ -149,18 +171,23 @@ def _rewrite(path: Path, address: str, dead: BoardRef, new: BoardRef, url: str, 
                 out.append(raw)
 
         tmp = path.with_suffix(_TMP_SUFFIX)
+        replaced = False
         try:
             with open(tmp, "w", encoding="utf-8", newline="") as f:
                 f.write("".join(out))
             shutil.copymode(path, tmp)
             os.replace(tmp, path)
+            replaced = True
         except OSError as exc:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
             _fail("write", exc)
             return "failed"
+        finally:
+            # Any failure, not only OSError (a name that cannot be encoded), leaves no temp file.
+            if not replaced:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return "written"
     finally:
         lock.__exit__(None, None, None)
@@ -179,7 +206,7 @@ def _record(conn: sqlite3.Connection, path: Path, row: store.DeadBoard, new: str
             diff_summary=json.dumps({"old": old, "new": new}),
         )
     except Exception as exc:  # noqa: BLE001 - the file already changed: still report it below
-        _fail("record", exc)
+        _db_failed(conn, "record", exc)
     try:
         log_event("board_repaired", old=old, new=new, company=company)
     except Exception:  # noqa: BLE001 - a full disk must not stop the repair
@@ -187,7 +214,7 @@ def _record(conn: sqlite3.Connection, path: Path, row: store.DeadBoard, new: str
     try:
         store.mark_repaired(conn, old, new, company, store.store_now())
     except Exception as exc:  # noqa: BLE001
-        _fail("update", exc)
+        _db_failed(conn, "update", exc)
     return old, new
 
 
@@ -198,22 +225,37 @@ def _resolve_one(
     line: FeedLine,
     resolver: Callable[..., Resolution],
 ) -> tuple[str, str] | None:
+    """Resolve one row and apply a verified move.
+
+    The name checked and recorded is the line's stated company NOW (``line`` is this run's parse),
+    never the one stored when the row was first inserted: an operator may have corrected it (R5).
+    """
     board = line.board
     try:
-        res = resolver(row.company, board.kind, board.slug, exclude=undone_targets(conn, row.address))
+        exclude = undone_targets(conn, row.address)
+    except Exception as exc:  # noqa: BLE001 - without it a resolve could repeat an undone move
+        _db_failed(conn, "read_changes", exc)
+        _touch(conn, row.address)
+        return None
+    try:
+        res = resolver(line.company, board.kind, board.slug, exclude=exclude)
     except Exception as exc:  # noqa: BLE001 - one board's failure must not stop the others
         _fail("resolve", exc)
+        _touch(conn, row.address)
         return None
     if res.outcome != "repaired" or res.kind is None or res.slug is None or res.url is None:
         # A "repaired" result without its address can only be a resolver bug: retry it later.
         outcome = res.outcome if res.outcome != "repaired" else "unreachable"
-        store.set_resolved(conn, row.address, outcome, store.store_now())
+        try:
+            store.set_resolved(conn, row.address, outcome, store.store_now())
+        except Exception as exc:  # noqa: BLE001
+            _db_failed(conn, "update", exc)
         return None
     status = _rewrite(path, row.address, board, BoardRef(res.kind, res.slug), res.url, res.name)
     if status != "written":
-        store.touch_resolved(conn, row.address, store.store_now())
+        _touch(conn, row.address)
         return None
-    return _record(conn, path, row, res.url, row.company or res.name or res.slug)
+    return _record(conn, path, row, res.url, line.company or res.name or res.slug)
 
 
 def _repair(
@@ -247,10 +289,12 @@ def _repair(
                 continue  # an adapter read a line this parser skips: nothing to rewrite
             store.record_dead(conn, line.address, board.kind, line.company, now)
         answered_addresses = {first[b].address for b in answered if b in first}
-        store.prune(conn, answered=answered_addresses, listed=listed_addresses(lines))
+        # Rows exist only for a board's first line: a row whose address is no longer one goes.
+        first_addresses = {line.address for line in first.values()}
+        store.prune(conn, answered=answered_addresses, listed=first_addresses)
         picked = store.pick_to_resolve(conn, MAX_RESOLVES_PER_RUN)
     except Exception as exc:  # noqa: BLE001
-        _fail("update", exc)
+        _db_failed(conn, "update", exc)
         return []
 
     by_address = {line.address: line for line in first.values()}
@@ -261,8 +305,9 @@ def _repair(
             continue
         try:
             pair = _resolve_one(conn, path, row, line, resolver)
-        except Exception as exc:  # noqa: BLE001 - a store write failed: go on with the next board
-            _fail("update", exc)
+        except Exception as exc:  # noqa: BLE001 - e.g. a write the encoder refused: go on with the next board
+            _db_failed(conn, "unexpected", exc)
+            _touch(conn, row.address)
             continue
         if pair is not None:
             written.append(pair)
@@ -286,5 +331,5 @@ def repair_dead_boards(
     try:
         return _repair(conn, run_started_at, base, resolver, log_path)
     except Exception as exc:  # noqa: BLE001 - the repair step never raises into triage
-        _fail("unexpected", exc)
+        _db_failed(conn, "unexpected", exc)
         return []

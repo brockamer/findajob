@@ -58,7 +58,16 @@ class Stack:
         return self.conn.execute("SELECT lever, changed_by, change_summary FROM config_changes ORDER BY id").fetchall()
 
     def run(self, resolver: Callable[..., Resolution]) -> list[tuple[str, str]]:
-        return repair_dead_boards(self.conn, RUN_START, base=self.base, resolver=resolver)
+        """Run the step; every resolver call must find no transaction open (no write held over the network)."""
+        open_at_call: list[bool] = []
+
+        def checked(*args, **kwargs):
+            open_at_call.append(self.conn.in_transaction)
+            return resolver(*args, **kwargs)
+
+        result = repair_dead_boards(self.conn, RUN_START, base=self.base, resolver=checked)
+        assert not any(open_at_call), "a transaction was open during a resolver call"
+        return result
 
 
 @pytest.fixture
@@ -162,6 +171,41 @@ def test_uncommented_line_gets_the_provider_name(stack: Stack) -> None:
     row = stack.row(GREENHOUSE_ACME)
     assert row is not None and row.company == "Acme Robotics"
     assert stack.changes()[0][2] == f"Moved Acme Robotics's job board from {GREENHOUSE_ACME} to {LEVER_ACME}"
+
+
+def test_the_current_comment_names_the_company_not_the_stored_one(stack: Stack) -> None:
+    """Ruling R5: the operator corrected the comment of a line that is still dead; the move follows it."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme Bank\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)  # stored before the correction
+    fake = _resolver({"acme": _moved("ashby", "acmebank", "https://jobs.ashbyhq.com/acmebank", "Acme Bank")})
+
+    assert stack.run(fake) == [(LEVER_ACME, "https://jobs.ashbyhq.com/acmebank")]
+
+    assert fake.calls == [("Acme Bank", "lever", "acme")]
+    assert stack.feed.read_bytes() == b"https://jobs.ashbyhq.com/acmebank  # Acme Bank\n"
+    assert stack.changes() == [
+        (
+            "feed_urls",
+            "board_repair",
+            f"Moved Acme Bank's job board from {LEVER_ACME} to https://jobs.ashbyhq.com/acmebank",
+        )
+    ]
+    assert [e["company"] for e in stack.events("board_repaired")] == ["Acme Bank"]
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.company == "Acme Bank"
+
+
+def test_a_still_dead_line_refreshes_the_stored_company(stack: Stack) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme Bank\n")
+    store.record_dead(stack.conn, LEVER_ACME, "lever", "Acme", T0)
+    stack.log_run(_lever_404("acme"))
+    fake = _resolver()
+
+    stack.run(fake)
+
+    assert fake.calls == [("Acme Bank", "lever", "acme")]
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.company == "Acme Bank"
 
 
 def test_junk_comment_is_kept_but_the_row_uses_the_provider_name(stack: Stack) -> None:
@@ -349,16 +393,21 @@ def test_dead_board_with_no_mapped_line_is_skipped(stack: Stack) -> None:
     assert stack.events("board_repair_failed") == []
 
 
-def test_row_with_no_mapped_line_is_not_resolved(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A picked row whose address maps to no board line is skipped without an error."""
+def test_earlier_line_for_the_same_board_prunes_the_old_row(stack: Stack) -> None:
+    """Rows exist only for a board's first line: one that is no longer first is pruned."""
     stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
-    store.record_dead(stack.conn, "https://example.com/careers", "lever", "Acme", T0)
-    monkeypatch.setattr(board_repair.store, "prune", lambda conn, *, answered, listed: None)
+    stack.log_run(_lever_404("acme"))
+    stack.run(_resolver())
+    assert stack.row(LEVER_ACME) is not None
+
+    earlier = "https://jobs.lever.co/acme/"
+    stack.feed.write_bytes(f"{earlier}  # Acme\nhttps://jobs.lever.co/acme  # Acme\n".encode())
     fake = _resolver()
+    stack.run(fake)
 
-    assert stack.run(fake) == []
-
-    assert fake.calls == []
+    assert stack.row(LEVER_ACME) is None
+    assert [r.address for r in store.all_rows(stack.conn)] == [earlier]
+    assert fake.calls == [("Acme", "lever", "acme")]
     assert stack.events("board_repair_failed") == []
 
 
@@ -460,8 +509,72 @@ def test_a_raising_resolver_is_logged_and_the_rest_go_on(stack: Stack) -> None:
     assert calls == ["acme", "widgetco"]
     failed = stack.events("board_repair_failed")
     assert [(e["phase"], e["error_type"]) for e in failed] == [("resolve", "RuntimeError")]
+    raised = stack.row(LEVER_ACME)
+    assert raised is not None
+    assert raised.last_resolve_at is not None  # it gives up its slot to the oldest try next run
+    assert raised.resolve_outcome is None
     row = stack.row("https://jobs.lever.co/widgetco")
     assert row is not None and row.resolve_outcome == "none_found"
+
+
+def test_a_failed_undone_read_skips_the_board_and_touches_it(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the undone moves, a resolve could repeat one: skip the board this run."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    def broken(_conn, _address):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(board_repair, "undone_targets", broken)
+    fake = _resolver()
+
+    assert stack.run(fake) == []
+
+    assert fake.calls == []
+    assert [e["phase"] for e in stack.events("board_repair_failed")] == ["read_changes"]
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.last_resolve_at is not None
+
+
+def test_a_non_oserror_in_the_write_leaves_no_temp_file(stack: Stack) -> None:
+    """A lone surrogate in the provider name cannot be encoded: the temp file goes, the feed stays."""
+    before = b"https://jobs.lever.co/acme\n"
+    stack.feed.write_bytes(before)
+    stack.log_run(_lever_404("acme"))
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme\ud800")})) == []
+
+    assert stack.feed.read_bytes() == before
+    assert not list(stack.feed.parent.glob("*.tmp"))
+    assert [e["error_type"] for e in stack.events("board_repair_failed")] == ["UnicodeEncodeError"]
+    row = stack.row(LEVER_ACME)
+    assert row is not None
+    assert row.repaired_to is None
+    assert row.last_resolve_at is not None
+    assert stack.changes() == []
+
+
+def test_a_failed_db_write_is_rolled_back_before_the_next_resolve(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A half-done write is rolled back, so no transaction is open into the next board's network calls."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\nhttps://jobs.lever.co/widgetco  # Widget Co\n")
+    stack.log_run(_lever_404("acme"), _lever_404("widgetco"))
+
+    def half_done(conn, address, *_a):
+        conn.execute("UPDATE dead_boards SET alerted_at = 'half-done' WHERE address = ?", (address,))
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(board_repair.store, "mark_repaired", half_done)
+    fake = _resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})
+
+    assert stack.run(fake) == [(LEVER_ACME, ASHBY_ACME)]  # Stack.run checks the open transaction
+
+    assert [c[2] for c in fake.calls] == ["acme", "widgetco"]
+    assert [e["phase"] for e in stack.events("board_repair_failed")] == ["update"]
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.alerted_at is None
+    assert stack.conn.in_transaction is False
 
 
 def test_a_failed_record_still_marks_the_repair(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:

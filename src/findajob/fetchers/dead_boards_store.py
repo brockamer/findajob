@@ -77,12 +77,18 @@ def all_rows(conn: sqlite3.Connection) -> list[DeadBoard]:
 
 
 def record_dead(conn: sqlite3.Connection, address: str, kind: str, company: str | None, now: str) -> None:
-    """Record a dead line. A repeat only moves ``last_dead_at``; nothing else is overwritten."""
+    """Record a dead line. A repeat moves ``last_dead_at`` and refreshes ``company``.
+
+    ``company`` is the line's stated company now, so an operator's corrected comment is the name
+    a resolve checks (ruling R5). A repaired row keeps the company recorded with its move, which
+    its NOTE names. Nothing else is overwritten.
+    """
     outcome = None if kind in RESOLVABLE_KINDS else "unsupported"
     conn.execute(
         "INSERT INTO dead_boards (address, kind, company, first_dead_at, last_dead_at, resolve_outcome) "
         "VALUES (?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT(address) DO UPDATE SET last_dead_at = excluded.last_dead_at",
+        "ON CONFLICT(address) DO UPDATE SET last_dead_at = excluded.last_dead_at, "
+        "company = CASE WHEN dead_boards.repaired_to IS NULL THEN excluded.company ELSE dead_boards.company END",
         (address, kind, company, now, now, outcome),
     )
     conn.commit()

@@ -37,19 +37,20 @@ def test_store_now_is_naive_utc() -> None:
     assert len(store.store_now()) == len(T0)
 
 
-def test_record_dead_inserts_then_touches_only_last_dead_at(conn: sqlite3.Connection) -> None:
+def test_record_dead_inserts_then_touches_last_dead_at_and_company(conn: sqlite3.Connection) -> None:
     store.record_dead(conn, "https://jobs.lever.co/acme", "lever", "Acme", T0)
     first = _row(conn, "https://jobs.lever.co/acme")
     assert first.first_dead_at == first.last_dead_at == T0
     assert first.company == "Acme"
     assert first.resolve_outcome is None
 
-    store.record_dead(conn, "https://jobs.lever.co/acme", "lever", "Other", T1)
+    # The operator corrected the line's comment: the row follows the current line (ruling R5).
+    store.record_dead(conn, "https://jobs.lever.co/acme", "lever", "Acme Bank", T1)
     second = _row(conn, "https://jobs.lever.co/acme")
     assert second == store.DeadBoard(
         address="https://jobs.lever.co/acme",
         kind="lever",
-        company="Acme",
+        company="Acme Bank",
         first_dead_at=T0,
         last_dead_at=T1,
         last_resolve_at=None,
@@ -58,6 +59,16 @@ def test_record_dead_inserts_then_touches_only_last_dead_at(conn: sqlite3.Connec
         repaired_to=None,
         repaired_at=None,
     )
+
+
+def test_record_dead_keeps_a_repaired_rows_company(conn: sqlite3.Connection) -> None:
+    """A repaired row waits for its NOTE, which names the company recorded with the move."""
+    addr = "https://jobs.lever.co/acme"
+    store.record_dead(conn, addr, "lever", None, T0)
+    store.mark_repaired(conn, addr, "https://jobs.ashbyhq.com/acme", "Acme Robotics", T0)
+    store.record_dead(conn, addr, "lever", None, T1)
+    row = _row(conn, addr)
+    assert (row.company, row.last_dead_at) == ("Acme Robotics", T1)
 
 
 def test_record_dead_keeps_resolve_state_on_a_repeat(conn: sqlite3.Connection) -> None:
