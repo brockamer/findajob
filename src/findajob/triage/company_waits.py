@@ -3,8 +3,8 @@
 A LinkedIn job-alert email can give a row with a title and a URL but no company.
 Triage asks the LinkedIn get for the company before it stores such a row. When the
 get gives none, the row waits in ``linkedin_company_waits`` and every later triage
-run asks again, because Gmail is not re-read: the alert email is marked read after
-its first pass, so the table is the only place the row survives.
+run asks again, because Gmail is read by incremental position and the alert email is not
+read again, so the table is the only place the row survives.
 
 A waiting row is not a job. No list, count or stage reads the table; the row becomes
 a job only when its company resolves and the orchestrator inserts it.

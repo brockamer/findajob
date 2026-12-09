@@ -75,6 +75,8 @@ docker compose exec -u 1000 scheduler tail -f logs/pipeline.jsonl | python3 -c "
 docker compose exec -u 1000 scheduler bash -c 'grep "pipeline_complete" logs/pipeline.jsonl | tail -3 | python3 -c "import sys,json; [print(json.loads(l)[\"ts\"], json.loads(l).get(\"new\",0), \"new jobs\") for l in sys.stdin]"'
 ```
 
+In `pipeline_complete`, `new` counts jobs stored as new: a LinkedIn alert that is waiting for its company, or set aside after giving up, is not in `new`, and one found to duplicate a job once its company is known counts in `dupes` only.
+
 ### Check for errors in last 24h
 ```bash
 docker compose exec -u 1000 scheduler python3 scripts/notify.py health-check

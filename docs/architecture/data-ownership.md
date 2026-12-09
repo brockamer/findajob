@@ -5,6 +5,7 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 | Path | Source | Backup-critical? | Rebuildable if lost? |
 |---|---|---|---|
 | `data/pipeline.db` | Pipeline-generated; operator-curated via stage transitions, notes, score corrections | **Yes** | **No** — fetcher results from past dates aren't retrievable; transitions are operator decisions |
+| `linkedin_company_waits` (a table in `data/pipeline.db`, #1529) | Pipeline-generated (LinkedIn alerts from Gmail still waiting for their company) | **Yes** — backed up and restored with `data/pipeline.db`; nothing else to copy | **No** — Gmail reads each email once, so a waiting alert that is lost never comes back |
 | `candidate_context/profile.md`, `master_resume.md`, `voice_samples/` | Operator-authored | **Yes** | **No** — re-interview loses weeks of hand-tuning |
 | `candidate_context/discovered_companies.{md,json}` | Pipeline-generated (weekly cron) | No | **Yes** — next Sunday discoverer run reproduces |
 | `config/` (operator-curated subset: `target_companies.md`, `prefilter_rules.yaml`, `excluded_employers.yaml`, `ranking_boost_terms.yaml`, `title_signal_keywords.yaml`, `critique_theme_stopwords.yaml`, `search_settings.yaml`, `feed_urls.txt`, `jsearch_queries.txt`, `target_locations.txt`, `gmail.json`, etc.) | Operator-curated (interview-emitted seed + accumulated edits) | **Yes** | **No** — re-interview emits ~half; hand-curation gone |
