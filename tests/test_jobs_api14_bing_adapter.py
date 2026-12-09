@@ -28,12 +28,14 @@ adapters via the resolver (#414).
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from findajob.fetchers.adapters.jobs_api14_bing import JobsApi14BingAdapter
+from findajob.fetchers.rapidapi_quota import RapidAPIQuotaPaused
 
 
 @pytest.fixture(autouse=True)
@@ -593,3 +595,96 @@ def test_params_country_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch)
     params = JobsApi14BingAdapter()._params("q", "Anytown, ST")
     assert params["countryCode"] == "ca"
     assert params["sortType"] == "date"
+
+
+# --- the quota gate (#1094) ---------------------------------------------------------------------
+
+_GATE = "findajob.fetchers.rapidapi_quota.rapidapi_get"
+
+
+def _paused(purpose: str = "bing_search", reopens_on: date | None = date(2027, 1, 3)) -> RapidAPIQuotaPaused:
+    return RapidAPIQuotaPaused(
+        host="jobs-api14.p.rapidapi.com", purpose=purpose, reopens_on=reopens_on, success_this_period=True
+    )
+
+
+def _hints(*ids: str) -> dict:
+    return {"hasError": False, "data": [{"id": i, "title": f"Engineer {i}", "location": "Reston, VA"} for i in ids]}
+
+
+def _detail(job_id: str) -> dict:
+    return _get_envelope(
+        {"applyUrl": f"https://example.com/apply/{job_id}", "companyName": "Acme Corp", "description": "JD body"}
+    )
+
+
+def _gate_router(search_payload: dict, *, fail_on_call: int | None = None, fail_purpose: str = "bing_search") -> Any:
+    """Route gate calls by URL; raise RapidAPIQuotaPaused on the numbered call (1-based)."""
+    calls = {"n": 0}
+
+    def _side_effect(url: str, *, api_key: str, params: dict, timeout: float, purpose: str, retry: bool = False):
+        calls["n"] += 1
+        if fail_on_call is not None and calls["n"] == fail_on_call:
+            raise _paused(fail_purpose)
+        if url.endswith("/v2/bing/search"):
+            return _ok_response(search_payload)
+        return _ok_response(_detail(params["id"]))
+
+    return _side_effect
+
+
+def test_fetch_purposes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    with patch(_GATE, side_effect=_gate_router(_hints("a", "b"))) as gate:
+        rows = JobsApi14BingAdapter().fetch(["engineer"])
+
+    assert [c.kwargs["purpose"] for c in gate.call_args_list] == ["bing_search", "bing_get", "bing_get"]
+    assert len(rows) == 2
+
+
+def test_fetch_returns_rows_so_far_when_paused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    # Query one: search + get. Query two: the search is refused.
+    with patch(_GATE, side_effect=_gate_router(_hints("a"), fail_on_call=3)) as gate:
+        rows = JobsApi14BingAdapter().fetch(["one", "two", "three"])
+
+    assert [r["api_id"] for r in rows] == ["a"]
+    assert gate.call_count == 3
+
+
+def test_paused_during_gets_keeps_composed_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    # search, get(a) ok, get(b) refused.
+    with patch(_GATE, side_effect=_gate_router(_hints("a", "b", "c"), fail_on_call=3, fail_purpose="bing_get")) as gate:
+        rows = JobsApi14BingAdapter().fetch(["engineer"])
+
+    assert [r["api_id"] for r in rows] == ["a"]
+    assert gate.call_count == 3
+
+
+def test_live_test_paused_returns_paused_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    with patch(_GATE, side_effect=_paused()) as gate:
+        result = JobsApi14BingAdapter().live_test(["engineer"])
+
+    assert result.bucket == "paused"
+    assert result.ok is True
+    assert result.paused_until == date(2027, 1, 3)
+    assert gate.call_args.kwargs["purpose"] == "live_test"
+
+
+def test_live_test_gate_fault_is_server_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    with patch(_GATE, side_effect=_paused(reopens_on=None)):
+        result = JobsApi14BingAdapter().live_test(["engineer"])
+
+    assert result.ok is False
+    assert result.bucket == "server"
+    assert result.per_query == []
+    assert result.auth_error is None
+    assert result.paused_until is None

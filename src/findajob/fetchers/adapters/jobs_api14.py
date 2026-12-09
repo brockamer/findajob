@@ -11,6 +11,8 @@ import requests
 from findajob import search_settings
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
+from findajob.fetchers import rapidapi_quota
+from findajob.fetchers.rapidapi_quota import Purpose, RapidAPIQuotaPaused
 from findajob.fetchers.retry_after import retry_after_seconds
 
 from ._keys import resolve_rapidapi_key
@@ -75,9 +77,24 @@ class JobsApi14Adapter:
         log_event("jobsapi_date_posted", value=date_posted)
 
         max_pages = self._max_pages()
-        headers = self._headers(api_key)
         locations = read_target_locations()
         rows: list[dict] = []
+        try:
+            self._fetch_all(api_key, queries, locations, date_posted, max_pages, rows)
+        except RapidAPIQuotaPaused:
+            # The quota guard refused a request: keep what was gathered so the other sources still run.
+            pass
+        return rows
+
+    def _fetch_all(
+        self,
+        api_key: str,
+        queries: list[str],
+        locations: list[str],
+        date_posted: str,
+        max_pages: int,
+        rows: list[dict],
+    ) -> None:
         last_loc = len(locations) - 1
         last_q = len(queries) - 1
         for loc_i, location in enumerate(locations):
@@ -89,11 +106,12 @@ class JobsApi14Adapter:
                     # Per the API contract, paginated calls send token alone — the
                     # original query/location params are no-ops once token is set.
                     params = {"token": token} if token is not None else self._params(query, date_posted, location)
-                    data = self._call_with_retry(headers, params, query)
+                    data = self._call_with_retry(api_key, "linkedin_search", params, query)
                     if data is None:
                         break
                     new_rows = self._parse_rows(data, query)
                     rows.extend(new_rows)
+                    rapidapi_quota.add_owed_descriptions(len(new_rows))
                     query_rows += len(new_rows)
                     pages_fetched += 1
                     token = (data.get("meta") or {}).get("nextToken")
@@ -110,7 +128,6 @@ class JobsApi14Adapter:
                 )
                 if loc_i < last_loc or q_i < last_q:
                     time.sleep(0.6)
-        return rows
 
     def live_test(self, queries: list[str]) -> LiveTestResult:
         api_key = self._api_key()
@@ -124,13 +141,20 @@ class JobsApi14Adapter:
 
         date_posted = _date_posted_for_install()
         location = read_target_locations()[0]
-        headers = self._headers(api_key)
         per_query: list[QueryResult] = []
         rate_limited = False
         for i, query in enumerate(queries):
             params = self._params(query, date_posted, location)
             try:
-                response = requests.get(self._ENDPOINT, headers=headers, params=params, timeout=30)
+                response = rapidapi_quota.rapidapi_get(
+                    self._ENDPOINT, api_key=api_key, params=params, timeout=30, purpose="live_test"
+                )
+            except RapidAPIQuotaPaused as exc:
+                if exc.reopens_on is None:
+                    return LiveTestResult(ok=False, bucket="server", per_query=[], auth_error=None)
+                return LiveTestResult(
+                    ok=True, bucket="paused", per_query=per_query, auth_error=None, paused_until=exc.reopens_on
+                )
             except requests.RequestException:
                 if i == 0:
                     return LiveTestResult(
@@ -196,13 +220,6 @@ class JobsApi14Adapter:
 
     # ------------------------- internal helpers -------------------------
 
-    def _headers(self, api_key: str) -> dict[str, str]:
-        return {
-            "x-rapidapi-host": self._HOST,
-            "x-rapidapi-key": api_key,
-            "Content-Type": "application/json",
-        }
-
     def _params(self, query: str, date_posted: str, location: str = "United States") -> dict[str, str]:
         # employmentTypes / experienceLevels come from config/search_settings.yaml
         # (built-in defaults: full-time, mid-senior and director); an empty list omits the filter.
@@ -216,17 +233,22 @@ class JobsApi14Adapter:
 
     def _call_with_retry(
         self,
-        headers: dict[str, str],
+        api_key: str,
+        purpose: Purpose,
         params: dict[str, str],
         query: str,
     ) -> dict | None:
         try:
-            response = requests.get(self._ENDPOINT, headers=headers, params=params, timeout=30)
+            response = rapidapi_quota.rapidapi_get(
+                self._ENDPOINT, api_key=api_key, params=params, timeout=30, purpose=purpose
+            )
             if response.status_code == 429:
                 wait = retry_after_seconds(response.headers)
                 log_event("rapidapi_rate_limit", source=self.name, query=query, wait=wait)
                 time.sleep(wait)
-                response = requests.get(self._ENDPOINT, headers=headers, params=params, timeout=30)
+                response = rapidapi_quota.rapidapi_get(
+                    self._ENDPOINT, api_key=api_key, params=params, timeout=30, purpose=purpose, retry=True
+                )
             if response.status_code == 403:
                 log_event(
                     "jobsapi_403",

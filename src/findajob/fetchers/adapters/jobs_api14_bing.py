@@ -51,6 +51,8 @@ import requests
 from findajob import search_settings
 from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
+from findajob.fetchers import rapidapi_quota
+from findajob.fetchers.rapidapi_quota import Purpose, RapidAPIQuotaPaused
 from findajob.fetchers.retry_after import retry_after_seconds
 
 from ._keys import resolve_rapidapi_key
@@ -84,28 +86,42 @@ class JobsApi14BingAdapter:
             log_event("jobsapi_bing_error", error="No RAPIDAPI_KEY or JOBS_API14_KEY set in .env")
             return []
 
-        headers = self._headers(api_key)
         locations = read_target_locations()
         rows: list[dict] = []
+        try:
+            self._fetch_all(api_key, queries, locations, rows)
+        except RapidAPIQuotaPaused:
+            # The quota guard refused a request: keep what was gathered so the other sources still run.
+            pass
+        return rows
+
+    def _fetch_all(self, api_key: str, queries: list[str], locations: list[str], rows: list[dict]) -> None:
         last_loc = len(locations) - 1
         last_q = len(queries) - 1
         for loc_i, location in enumerate(locations):
             for q_i, query in enumerate(queries):
-                data = self._call_with_retry(self._SEARCH_ENDPOINT, headers, self._params(query, location), query)
+                data = self._call_with_retry(
+                    self._SEARCH_ENDPOINT, api_key, "bing_search", self._params(query, location), query
+                )
                 if data is None:
                     if loc_i < last_loc or q_i < last_q:
                         time.sleep(0.6)
                     continue
                 hints = self._parse_search_rows(data)
                 detail_rows: list[dict] = []
-                for hint in hints:
-                    time.sleep(0.6)
-                    detail = self._fetch_detail(headers, hint["id"], query)
-                    if detail is None:
-                        continue
-                    row = self._compose_row(hint, detail, query)
-                    if row is not None:
-                        detail_rows.append(row)
+                try:
+                    for hint in hints:
+                        time.sleep(0.6)
+                        detail = self._fetch_detail(api_key, hint["id"], query)
+                        if detail is None:
+                            continue
+                        row = self._compose_row(hint, detail, query)
+                        if row is not None:
+                            detail_rows.append(row)
+                except RapidAPIQuotaPaused:
+                    # Keep the detail rows already composed; the caller ends the fetch.
+                    rows.extend(detail_rows)
+                    raise
                 rows.extend(detail_rows)
                 log_event(
                     "jobsapi_bing_fetched",
@@ -116,7 +132,6 @@ class JobsApi14BingAdapter:
                 )
                 if loc_i < last_loc or q_i < last_q:
                     time.sleep(0.6)
-        return rows
 
     def live_test(self, queries: list[str]) -> LiveTestResult:
         # Single search call per query — onboarding-time spot check stays
@@ -133,13 +148,22 @@ class JobsApi14BingAdapter:
             )
 
         location = read_target_locations()[0]
-        headers = self._headers(api_key)
         per_query: list[QueryResult] = []
         rate_limited = False
         for i, query in enumerate(queries):
             try:
-                response = requests.get(
-                    self._SEARCH_ENDPOINT, headers=headers, params=self._params(query, location), timeout=30
+                response = rapidapi_quota.rapidapi_get(
+                    self._SEARCH_ENDPOINT,
+                    api_key=api_key,
+                    params=self._params(query, location),
+                    timeout=30,
+                    purpose="live_test",
+                )
+            except RapidAPIQuotaPaused as exc:
+                if exc.reopens_on is None:
+                    return LiveTestResult(ok=False, bucket="server", per_query=[], auth_error=None)
+                return LiveTestResult(
+                    ok=True, bucket="paused", per_query=per_query, auth_error=None, paused_until=exc.reopens_on
                 )
             except requests.RequestException:
                 if i == 0:
@@ -207,13 +231,6 @@ class JobsApi14BingAdapter:
 
     # ------------------------- internal helpers -------------------------
 
-    def _headers(self, api_key: str) -> dict[str, str]:
-        return {
-            "x-rapidapi-host": self._HOST,
-            "x-rapidapi-key": api_key,
-            "Content-Type": "application/json",
-        }
-
     def _params(self, query: str, location: str = "United States") -> dict[str, str]:
         # Conservative params: query + location + countryCode (from
         # config/search_settings.yaml, default us) + sortType=date.
@@ -231,17 +248,20 @@ class JobsApi14BingAdapter:
     def _call_with_retry(
         self,
         url: str,
-        headers: dict[str, str],
+        api_key: str,
+        purpose: Purpose,
         params: dict[str, str],
         query: str,
     ) -> dict | None:
         try:
-            response = requests.get(url, headers=headers, params=params, timeout=30)
+            response = rapidapi_quota.rapidapi_get(url, api_key=api_key, params=params, timeout=30, purpose=purpose)
             if response.status_code == 429:
                 wait = retry_after_seconds(response.headers)
                 log_event("rapidapi_rate_limit", source=self.name, query=query, wait=wait)
                 time.sleep(wait)
-                response = requests.get(url, headers=headers, params=params, timeout=30)
+                response = rapidapi_quota.rapidapi_get(
+                    url, api_key=api_key, params=params, timeout=30, purpose=purpose, retry=True
+                )
             response.raise_for_status()
             data = response.json()
             if data.get("hasError"):
@@ -283,8 +303,8 @@ class JobsApi14BingAdapter:
             hints.append({"id": job_id, "title": title, "location": location})
         return hints
 
-    def _fetch_detail(self, headers: dict[str, str], job_id: str, query: str) -> dict | None:
-        return self._call_with_retry(self._GET_ENDPOINT, headers, {"id": job_id}, query)
+    def _fetch_detail(self, api_key: str, job_id: str, query: str) -> dict | None:
+        return self._call_with_retry(self._GET_ENDPOINT, api_key, "bing_get", {"id": job_id}, query)
 
     def _compose_row(self, hint: dict, detail: dict, query: str) -> dict | None:
         # /v2/bing/get wraps the actual record under a top-level `data` key

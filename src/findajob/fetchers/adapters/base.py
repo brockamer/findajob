@@ -9,6 +9,7 @@ Gem GraphQL #249) implement the same contract.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Literal, Protocol, runtime_checkable
 
 LiveTestBucket = Literal[
@@ -19,6 +20,7 @@ LiveTestBucket = Literal[
     "rate_limit",  # call 1 succeeded, later call hit 429
     "server",  # 5xx response from the API
     "network",  # DNS/TCP/TLS failure or timeout
+    "paused",  # searches paused by the quota guard; connection not tested
 ]
 
 
@@ -49,6 +51,7 @@ class LiveTestResult:
     bucket: LiveTestBucket
     per_query: list[QueryResult] = field(default_factory=list)
     auth_error: str | None = None
+    paused_until: date | None = None
 
 
 @runtime_checkable
