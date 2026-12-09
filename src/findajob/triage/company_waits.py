@@ -187,14 +187,16 @@ def settle(conn: sqlite3.Connection, job: dict[str, Any], fetch: Callable[[dict[
     if not job.get("api_id"):
         _reject(conn, job, give_up="no_api_id", tries=0)
         return "rejected"
-    # 2b. A retry row past a limit is rejected before any get.
+    # 2b. A retry row past a limit is rejected before any get. A retry row whose waits row is
+    # gone was settled by another path; a get would re-insert it and restart its age clock.
     if retry:
         stored = conn.execute("SELECT tries, first_seen_at FROM linkedin_company_waits WHERE url=?", (url,)).fetchone()
-        if stored is not None:
-            reason = give_up_reason(int(stored[0]), stored[1], _now())
-            if reason is not None:
-                _reject(conn, job, give_up=reason, tries=int(stored[0]))
-                return "rejected"
+        if stored is None:
+            return "waiting"
+        reason = give_up_reason(int(stored[0]), stored[1], _now())
+        if reason is not None:
+            _reject(conn, job, give_up=reason, tries=int(stored[0]))
+            return "rejected"
     # 3. The get. No write transaction is open here.
     job["_prefetched_jd"] = fetch(job)
     # 4. A company came back.

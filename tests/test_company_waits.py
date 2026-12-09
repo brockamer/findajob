@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from findajob.cleaning import fingerprint
+from findajob.cleaning import fingerprint, loose_fingerprint
+from findajob.timeutil import parse_utc
 from findajob.triage import company_waits
 from findajob.web.job_actions import set_aside_by_findajob
 from tests.conftest import init_test_db
@@ -94,10 +95,16 @@ def env(tmp_path, monkeypatch):
 
 def _assert_rejected_shape(conn, job_id):
     row = conn.execute(
-        "SELECT stage, status, reject_reason, company, source, fingerprint FROM jobs WHERE id=?", (job_id,)
+        "SELECT stage, status, reject_reason, company, source, fingerprint, loose_fingerprint, "
+        "stage_updated, created_at, updated_at FROM jobs WHERE id=?",
+        (job_id,),
     ).fetchone()
     assert tuple(row)[:5] == ("rejected", "rejected", "Other", "", "gmail_linkedin")
     assert row["fingerprint"] == fingerprint("Senior Widget Engineer", "", "")
+    assert row["loose_fingerprint"] == loose_fingerprint("Senior Widget Engineer", "")
+    for column in ("stage_updated", "created_at", "updated_at"):
+        assert row[column], column
+        assert parse_utc(row[column]) == NOW, column
     audit = [
         (r[0], r[1])
         for r in conn.execute(
@@ -231,6 +238,28 @@ def test_give_up_by_age_without_a_get(env):
     assert events[0][1]["job_id"] == job_id
 
 
+def test_give_up_by_tries_without_a_get(env):
+    conn, events = env
+    _seed_wait(conn, _url(1), tries=3)
+    calls: list[str] = []
+    assert company_waits.settle(conn, _job(retry=True), _fetch(conn, company="Example Corp", calls=calls)) == "rejected"
+    assert calls == []
+    _assert_rejected_shape(conn, _only_job_id(conn))
+    assert events[0][1]["give_up"] == "tries"
+    assert events[0][1]["tries"] == 3
+
+
+def test_retry_row_already_removed_makes_no_get_and_writes_nothing(env):
+    conn, events = env
+    calls: list[str] = []
+    assert company_waits.settle(conn, _job(retry=True), _fetch(conn, company="Example Corp", calls=calls)) == "waiting"
+    assert calls == []
+    assert conn.execute("SELECT COUNT(*) FROM linkedin_company_waits").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    assert events == []
+    assert conn.in_transaction is False
+
+
 def test_row_inside_the_age_limit_still_gets_its_get(env):
     conn, events = env
     _seed_wait(conn, _url(1), tries=0, first_seen="2026-10-25 12:00:01")
@@ -327,7 +356,14 @@ def test_events_have_no_error_shaped_keys(env):
     _seed_wait(conn, _url(2), tries=2)
     company_waits.settle(conn, _job(2, retry=True), _fetch(conn, calls=[]))  # rejected by tries
     company_waits.settle(conn, _job(3, api_id=False), _fetch(conn, calls=[]))  # rejected, no api id
-    assert [n for n, _ in events] == ["blank_company_waiting", "blank_company_rejected", "blank_company_rejected"]
+    _seed_wait(conn, _url(4), tries=0, first_seen="2026-10-20 00:00:00")
+    company_waits.settle(conn, _job(4, retry=True), _fetch(conn, calls=[]))  # rejected by age
+    # the rows above already wrote this fingerprint, so the next give-up hits the D8 guard
+    _seed_wait(conn, _url(5), tries=2)
+    company_waits.settle(conn, _job(5, retry=True), _fetch(conn, calls=[]))  # D8 duplicate fingerprint
+    assert [n for n, _ in events] == ["blank_company_waiting"] + ["blank_company_rejected"] * 4
+    assert [kw.get("give_up") for n, kw in events[1:]] == ["tries", "no_api_id", "age", "tries"]
+    assert "dupe_of" in events[-1][1]
     for name, kw in events:
         assert "error" not in name
         assert not (set(kw) & FORBIDDEN_KEYS)
