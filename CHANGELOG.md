@@ -12,7 +12,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Migration required
 
-- **Migration 0025 adds the `rapidapi_quota` table.** It applies itself when the container starts. Back up `data/pipeline.db` first. Four new optional settings (`FINDAJOB_RAPIDAPI_GUARD`, `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE`, `FINDAJOB_RAPIDAPI_FLOOR_PERCENT`, `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT`); the defaults need no change. (#1094)
+- **Migration 0025 adds the `rapidapi_quota` table.** It applies itself when the container starts. Back up `data/pipeline.db` first. Four new optional settings (`FINDAJOB_RAPIDAPI_GUARD`, `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE`, `FINDAJOB_RAPIDAPI_FLOOR_PERCENT`, `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT`); on a plan larger than the smallest (150 requests a month), set `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` to the plan's monthly limit before upgrading, unless the first `rapidapi_quota_usage` event in `logs/pipeline.jsonl` shows both `limit` and `remaining`. (#1094)
 
 ### Added
 

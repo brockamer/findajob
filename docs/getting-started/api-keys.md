@@ -191,7 +191,8 @@ findajob behaves near the limit:
 When a plan bills past its monthly quota, findajob stops calling before it gets there:
 
 - **It keeps 5% of the plan's monthly limit unused.** A search that would dip into that
-  reserve is not sent. Searches pause for all three feeds together, because they share one quota.
+  reserve is not sent. Searches pause as the plan nears its limit, LinkedIn searches a little earlier than the others,
+  because they share one quota and a LinkedIn search needs room for the descriptions it will fetch.
 - **It tells you once.** findajob sends one plain notice that searches are paused and
   says the day they open again. Nothing for you to do.
 - **It opens again when the plan's month turns.** No restart and no click is needed.
@@ -207,7 +208,7 @@ safe and most people set none of them:
 | `FINDAJOB_RAPIDAPI_GUARD` | `on` | `off` stops findajob refusing searches. It still counts them. |
 | `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE` | `yes` | `no` for a plan that stops at its quota instead of billing extra. |
 | `FINDAJOB_RAPIDAPI_FLOOR_PERCENT` | `5` | The share of the plan's monthly limit kept unused, from 0 to 100. |
-| `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` | unset | The plan's monthly limit, used only when RapidAPI does not send it. Without it findajob assumes 150. |
+| `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` | unset | The plan's monthly limit, used only when RapidAPI does not send it. Without it findajob assumes 150, which is small: on a larger plan, set it, or searches pause within days. |
 
 The full list of settings is in [`config-reference.md`](../operations/config-reference.md#dataenv).
 
