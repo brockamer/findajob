@@ -266,7 +266,9 @@ def main(gmail_since_days: int | None = None):
                 )
                 continue
             if adapter.name == "gmail":
-                # Each Gmail LinkedIn row still needs a description get; the gate reserves room for them.
+                # Counts the descriptions still owed, so a RapidAPI search that runs after this fetch leaves
+                # room for them. Today's adapter order runs no search after Gmail, so a get that no longer
+                # fits keeps the "[LinkedIn JD unavailable ...]" placeholder (the accepted case).
                 rapidapi_quota.add_owed_descriptions(sum(1 for r in rows if r.get("source") == "gmail_linkedin"))
             raw_jobs.extend(rows)
             adapter_counts[adapter.name] = len(rows)

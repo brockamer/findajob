@@ -52,6 +52,10 @@ def test_run_state_reset_at_start_and_summary_at_end(tmp_path: Path, monkeypatch
 
 
 def test_gmail_linkedin_rows_add_owed(tmp_path: Path, monkeypatch) -> None:
+    """Pins the bookkeeping: the Gmail LinkedIn count reaches the gate.
+
+    The later fake adapter exists only to observe the count; production runs no search after Gmail.
+    """
     seen: list[int] = []
 
     class _Gmail:
