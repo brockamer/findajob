@@ -25,7 +25,8 @@ _STORE_FORMAT = "%Y-%m-%d %H:%M:%S"
 #: Board kinds findajob can look up a new address for.
 RESOLVABLE_KINDS: Final = frozenset({"greenhouse", "lever", "ashby"})
 
-#: Resolve outcomes the operator is told about (``unreachable`` is retried, never alerted).
+#: Resolve outcomes the operator is told about. ``unreachable`` is retried, and alerted once only
+#: under R4: when the board has been dead 7 days or more (from ``first_dead_at``).
 ALERTABLE_OUTCOMES: Final = ("none_found", "unverified", "ambiguous", "unsupported")
 
 _COLUMNS = (

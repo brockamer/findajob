@@ -16,7 +16,7 @@ import pytest
 from findajob import audit
 from findajob.fetchers import board_repair
 from findajob.fetchers import dead_boards_store as store
-from findajob.fetchers.board_health import feed_urls_lock
+from findajob.fetchers.board_health import BoardRef, feed_urls_lock
 from findajob.fetchers.board_repair import MAX_RESOLVES_PER_RUN, REPAIRED_BY, repair_dead_boards, undone_targets
 from findajob.fetchers.board_resolver import Resolution
 from tests.conftest import init_test_db
@@ -26,6 +26,7 @@ _AFTER_START = "2026-12-09T00:00:01+00:00"
 _BEFORE_START = "2026-12-08T23:59:59+00:00"
 
 LEVER_ACME = "https://jobs.lever.co/acme"
+_LEVER_ACME_BOARD = BoardRef("lever", "acme")
 ASHBY_ACME = "https://jobs.ashbyhq.com/acme"
 GREENHOUSE_ACME = "https://boards.greenhouse.io/acme"
 T0 = "2026-12-01 00:00:00"
@@ -239,6 +240,54 @@ def test_line_edited_during_resolve_is_not_overwritten(stack: Stack) -> None:
     assert row is not None
     assert row.repaired_to is None
     assert row.last_resolve_at is not None
+    assert row.resolve_outcome is None  # a line that went away is not a failure
+
+
+def test_comment_edited_during_resolve_is_not_overwritten(stack: Stack) -> None:
+    """The resolver checked "Acme"; the operator renamed the line meanwhile: that move is not verified."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+    edited = b"https://jobs.lever.co/acme  # Widget Co\n"
+
+    def resolver(company, kind, slug, *, exclude=frozenset()):
+        stack.feed.write_bytes(edited)
+        return _moved("ashby", "acme", ASHBY_ACME, "Acme")
+
+    assert stack.run(resolver) == []
+
+    assert stack.feed.read_bytes() == edited
+    assert stack.changes() == []
+    assert stack.events("board_repaired") == []
+    row = stack.row(LEVER_ACME)
+    assert row is not None
+    assert row.repaired_to is None
+    assert row.last_resolve_at is not None
+    assert row.resolve_outcome is None
+
+
+def test_a_comment_added_during_resolve_is_not_overwritten(stack: Stack) -> None:
+    """No stated company when resolved (the slug stood in), one stated at write time: not verified."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme\n")
+    stack.log_run(_lever_404("acme"))
+    edited = b"https://jobs.lever.co/acme  # Widget Co\n"
+
+    def resolver(company, kind, slug, *, exclude=frozenset()):
+        stack.feed.write_bytes(edited)
+        return _moved("ashby", "acme", ASHBY_ACME, "Acme")
+
+    assert stack.run(resolver) == []
+
+    assert stack.feed.read_bytes() == edited
+    assert stack.changes() == []
+
+
+def test_an_unchanged_uncommented_line_is_still_rewritten(stack: Stack) -> None:
+    """None at resolve time and None at write time are the same company."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == [(LEVER_ACME, ASHBY_ACME)]
+    assert stack.feed.read_bytes() == b"https://jobs.ashbyhq.com/acme  # Acme\n"
 
 
 def test_target_already_listed_drops_the_dead_line(stack: Stack) -> None:
@@ -477,6 +526,54 @@ def test_failed_write_keeps_the_file_and_logs(stack: Stack, monkeypatch: pytest.
     assert not list(stack.feed.parent.glob("*.tmp"))
 
 
+def test_a_failed_write_is_stored_as_unreachable(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rewrite that keeps failing must not wait forever: as ``unreachable`` it alerts after 7 days (R4)."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    def denied(*_a, **_k):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(board_repair.os, "replace", denied)
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == []
+
+    row = stack.row(LEVER_ACME)
+    assert row is not None
+    assert row.resolve_outcome == "unreachable"
+    assert row.last_resolve_at is not None
+    assert row.repaired_to is None
+
+
+def test_the_rewrite_keeps_the_file_owner(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    st = stack.feed.stat()
+    stack.log_run(_lever_404("acme"))
+    calls: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(board_repair.os, "chown", lambda p, uid, gid: calls.append((str(p), uid, gid)))
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == [(LEVER_ACME, ASHBY_ACME)]
+
+    assert calls == [(str(stack.feed.with_suffix(".txt.repair.tmp")), st.st_uid, st.st_gid)]
+
+
+def test_a_refused_chown_still_writes(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A non-root container cannot chown: the rewrite goes ahead with the writer's own owner."""
+    stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
+    stack.log_run(_lever_404("acme"))
+
+    def refused(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(board_repair.os, "chown", refused)
+
+    assert stack.run(_resolver({"acme": _moved("ashby", "acme", ASHBY_ACME, "Acme")})) == [(LEVER_ACME, ASHBY_ACME)]
+
+    assert stack.feed.read_bytes() == b"https://jobs.ashbyhq.com/acme  # Acme\n"
+    assert stack.events("board_repair_failed") == []
+    assert not list(stack.feed.parent.glob("*.tmp"))
+
+
 def test_a_lock_failure_is_logged_not_raised(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
     before = b"https://jobs.lever.co/acme  # Acme\n"
     stack.feed.write_bytes(before)
@@ -491,6 +588,8 @@ def test_a_lock_failure_is_logged_not_raised(stack: Stack, monkeypatch: pytest.M
 
     assert stack.feed.read_bytes() == before
     assert [e["phase"] for e in stack.events("board_repair_failed")] == ["lock"]
+    row = stack.row(LEVER_ACME)
+    assert row is not None and row.resolve_outcome == "unreachable"
 
 
 def test_a_raising_resolver_is_logged_and_the_rest_go_on(stack: Stack) -> None:
@@ -522,7 +621,7 @@ def test_a_failed_undone_read_skips_the_board_and_touches_it(stack: Stack, monke
     stack.feed.write_bytes(b"https://jobs.lever.co/acme  # Acme\n")
     stack.log_run(_lever_404("acme"))
 
-    def broken(_conn, _address):
+    def broken(_conn, _board):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(board_repair, "undone_targets", broken)
@@ -652,11 +751,11 @@ def test_repair_diff_summary_format_is_locked(stack: Stack) -> None:
 
     (diff,) = stack.conn.execute("SELECT diff_summary FROM config_changes").fetchone()
     assert diff == '{"old": "https://jobs.lever.co/acme", "new": "https://jobs.ashbyhq.com/acme"}'
-    assert undone_targets(stack.conn, LEVER_ACME) == frozenset({("ashby", "acme")})
+    assert undone_targets(stack.conn, _LEVER_ACME_BOARD) == frozenset({("ashby", "acme")})
 
     for junk in (None, "not json", "[]", '{"old": "https://jobs.lever.co/other", "new": "https://jobs.ashbyhq.com/x"}'):
         _record_repair_row(stack.conn, junk)
-    assert undone_targets(stack.conn, LEVER_ACME) == frozenset({("ashby", "acme")})
+    assert undone_targets(stack.conn, _LEVER_ACME_BOARD) == frozenset({("ashby", "acme")})
 
 
 def test_undone_targets_lowercases_the_slug_and_ignores_other_writers(stack: Stack) -> None:
@@ -668,8 +767,52 @@ def test_undone_targets_lowercases_the_slug_and_ignores_other_writers(stack: Sta
     )
     stack.conn.commit()
 
-    assert undone_targets(stack.conn, LEVER_ACME) == frozenset({("ashby", "acme")})
-    assert undone_targets(stack.conn, "https://jobs.lever.co/widgetco") == frozenset()
+    assert undone_targets(stack.conn, _LEVER_ACME_BOARD) == frozenset({("ashby", "acme")})
+    assert undone_targets(stack.conn, BoardRef("lever", "widgetco")) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("line", "slug"),
+    [
+        (b"https://jobs.lever.co/acme/  # Acme\n", "acme"),
+        (b"http://jobs.lever.co/acme  # Acme\n", "acme"),
+        (b"https://jobs.lever.co/ACME  # Acme\n", "ACME"),
+        (b"https://jobs.lever.co/acme?lever-source=careers  # Acme\n", "acme"),
+    ],
+    ids=["trailing-slash", "http", "uppercase-slug", "query-string"],
+)
+def test_an_undo_in_another_spelling_is_not_repeated(stack: Stack, line: bytes, slug: str) -> None:
+    """U1 compares boards, not address text: any spelling of the old board's address is an undo."""
+    stack.feed.write_bytes(line)
+    _record_repair_row(stack.conn, json.dumps({"old": LEVER_ACME, "new": ASHBY_ACME}))
+    stack.log_run(_lever_404(slug))
+    excludes: list[frozenset[tuple[str, str]]] = []
+
+    def resolver(company, kind, slug, *, exclude=frozenset()):
+        """Like ``resolve``: an excluded target is never tried, so the undone move is not found."""
+        excludes.append(exclude)
+        if ("ashby", "acme") in exclude:
+            return Resolution("none_found")
+        return _moved("ashby", "acme", ASHBY_ACME, "Acme")
+
+    assert stack.run(resolver) == []
+
+    assert excludes == [frozenset({("ashby", "acme")})]
+    assert stack.feed.read_bytes() == line
+    assert len(stack.changes()) == 1  # only the earlier repair
+    row = stack.row(line.decode().split()[0])
+    assert row is not None and row.resolve_outcome == "none_found"
+
+
+def test_undone_targets_matches_the_board_not_the_address_text(stack: Stack) -> None:
+    _record_repair_row(stack.conn, json.dumps({"old": "https://jobs.lever.co/Acme/", "new": ASHBY_ACME}))
+    _record_repair_row(stack.conn, json.dumps({"old": 7, "new": GREENHOUSE_ACME}))  # not text: skipped
+    _record_repair_row(stack.conn, json.dumps({"old": "not a board", "new": GREENHOUSE_ACME}))
+
+    assert undone_targets(stack.conn, _LEVER_ACME_BOARD) == frozenset({("ashby", "acme")})
+    assert undone_targets(stack.conn, BoardRef("lever", "ACME")) == frozenset({("ashby", "acme")})
+    assert undone_targets(stack.conn, BoardRef("greenhouse", "acme")) == frozenset()
+    assert undone_targets(stack.conn, BoardRef("lever", "widgetco")) == frozenset()
 
 
 def test_board_repaired_event_is_not_a_health_check_error(stack: Stack) -> None:

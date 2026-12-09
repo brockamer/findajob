@@ -109,20 +109,20 @@ def test_unreachable_for_seven_days_warns() -> None:
 
 def test_notes_come_first_then_warns_each_in_address_order() -> None:
     rows = [
-        _row("https://jobs.lever.co/zed", company="Zed"),
-        _row("https://jobs.lever.co/amp", company="Amp"),
+        _row("https://jobs.lever.co/widgetco", company="Widget Co"),
+        _row("https://jobs.lever.co/examplecorp", company="Example Corp"),
         _row("https://jobs.lever.co/old2", company="Two", repaired_to="https://jobs.ashbyhq.com/two"),
         _row("https://jobs.lever.co/old1", company="One", repaired_to="https://jobs.ashbyhq.com/one"),
     ]
     lines, pairs, marks = _dead_board_lines(rows, {r.address for r in rows})
     assert [ln.split(" ")[0] for ln in lines] == ["NOTE:", "NOTE:", "WARN:", "WARN:"]
     assert "One's" in lines[0] and "Two's" in lines[1]
-    assert "Amp's" in lines[2] and "Zed's" in lines[3]
+    assert "Example Corp's" in lines[2] and "Widget Co's" in lines[3]
     assert pairs == [
         ("https://jobs.lever.co/old1", "https://jobs.ashbyhq.com/one"),
         ("https://jobs.lever.co/old2", "https://jobs.ashbyhq.com/two"),
     ]
-    assert marks == ["https://jobs.lever.co/amp", "https://jobs.lever.co/zed"]
+    assert marks == ["https://jobs.lever.co/examplecorp", "https://jobs.lever.co/widgetco"]
 
 
 def test_old_daily_line_is_gone() -> None:
@@ -328,6 +328,48 @@ def test_missing_feed_file_gives_no_warn_but_still_sends_a_note(stack: Stack) ->
     body = stack.check()
     assert NOTE in body
     assert "was not found" not in body
+
+
+def test_a_bad_byte_in_the_feed_file_still_sends_the_note_and_warns(stack: Stack) -> None:
+    stack.repair([_LEVER_404], _to_ashby)
+    stack.seed("https://jobs.lever.co/widgetco", outcome="none_found")
+    stack.feed.write_bytes(b"https://jobs.lever.co/widgetco # Widget Co \xff\n")
+    body = stack.check()
+    assert NOTE in body
+    assert "WARN: Acme's job board at https://jobs.lever.co/widgetco was not found" in body
+
+
+def test_an_unreadable_feed_file_still_sends_the_note_but_no_warn(stack: Stack) -> None:
+    stack.repair([_LEVER_404], _to_ashby)
+    stack.seed("https://jobs.lever.co/widgetco", outcome="none_found")
+    stack.feed.unlink()
+    stack.feed.mkdir()  # open() raises IsADirectoryError, an OSError, even as root
+    body = stack.check()
+    assert NOTE in body
+    assert "was not found" not in body
+    assert stack.rows()[0].alerted_at is None  # the unrepaired row waits for a readable file
+
+
+def test_an_already_alerted_board_alone_sends_nothing(stack: Stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A healthy stack whose only dead board was already reported: no notification at all."""
+    healthy = [{"event": "pipeline_complete"}, {"event": "watchdog_run"}]
+    monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: healthy)
+    real_open = open
+
+    def no_meminfo(file, *args, **kwargs):
+        if file == "/proc/meminfo":  # the host's memory must not decide this test
+            raise OSError("no meminfo in this test")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(health_check, "open", no_meminfo, raising=False)
+    stack.seed()
+
+    assert stack.check() == WARN_NAMED  # the harness itself finds nothing else
+    assert stack.rows()[0].alerted_at is not None
+
+    sent_before = len(stack.sent)
+    assert stack.check() == ""
+    assert len(stack.sent) == sent_before
 
 
 def test_missing_table_or_feed_file_does_not_stop_the_health_check(monkeypatch, tmp_path) -> None:

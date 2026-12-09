@@ -14,7 +14,7 @@
    writes a temp file and ``os.replace``s it. The lock is never held across a network call.
 5. It records the change in ``config_changes`` with ``diff_summary`` set to the JSON
    ``{"old": <address>, "new": <url>}``, which ``undone_targets`` reads back: when the operator
-   puts the old line back, findajob never makes the same move again.
+   puts the old board back, in any spelling of its address, findajob never makes the same move again.
 
 It never raises: each failure logs ``board_repair_failed`` with a ``phase`` and triage goes on.
 """
@@ -92,18 +92,24 @@ def _read_lines(path: Path) -> list[str]:
         return f.read().splitlines(keepends=True)
 
 
-def undone_targets(conn: sqlite3.Connection, address: str) -> frozenset[tuple[str, str]]:
-    """The ``(kind, lowercased slug)`` of every earlier repair *from* ``address``.
+def _board_key(board: BoardRef) -> tuple[str, str, str | None]:
+    return board.kind, board.slug.lower(), board.site
+
+
+def undone_targets(conn: sqlite3.Connection, board: BoardRef) -> frozenset[tuple[str, str]]:
+    """The ``(kind, lowercased slug)`` of every earlier repair *from* ``board``.
 
     Reads the ``board_repair`` rows of the ``feed_urls`` lever and decodes their ``diff_summary``
-    JSON ``{"old": address, "new": url}``; ``url`` is mapped to a board with the feed-line parser.
-    A row whose ``diff_summary`` is missing or is not that JSON is skipped. The summary text is
-    never parsed.
+    JSON ``{"old": address, "new": url}``. Both are mapped to boards with the feed-line parser, and
+    a row counts when its old board is ``board`` (kind, slug in any case, site): an undo typed with
+    a trailing slash, ``http://`` or another case is still the same board. A row whose
+    ``diff_summary`` is missing or is not that JSON is skipped. The summary text is never parsed.
     """
     rows = conn.execute(
         "SELECT diff_summary FROM config_changes WHERE lever = ? AND changed_by = ? ORDER BY id",
         (_LEVER, REPAIRED_BY),
     ).fetchall()
+    key = _board_key(board)
     found: set[tuple[str, str]] = set()
     for (raw,) in rows:
         if not isinstance(raw, str):
@@ -114,8 +120,10 @@ def undone_targets(conn: sqlite3.Connection, address: str) -> frozenset[tuple[st
             continue
         if not isinstance(data, dict) or set(data) != {"old", "new"}:
             continue
-        new = data["new"]
-        if data["old"] != address or not isinstance(new, str):
+        old, new = data["old"], data["new"]
+        if not isinstance(old, str) or not isinstance(new, str):
+            continue
+        if not any(_board_key(fl.board) == key for fl in parse_feed_lines([old])):
             continue
         for fl in parse_feed_lines([new]):
             found.add((fl.board.kind, fl.board.slug.lower()))
@@ -129,10 +137,20 @@ def _new_line(raw: str, url: str, comment: str | None) -> str:
     return (f"{url}  # {comment}" if comment else url) + ending
 
 
-def _rewrite(path: Path, address: str, dead: BoardRef, new: BoardRef, url: str, name: str | None) -> _RewriteStatus:
+def _rewrite(
+    path: Path,
+    address: str,
+    dead: BoardRef,
+    company: str | None,
+    new: BoardRef,
+    url: str,
+    name: str | None,
+) -> _RewriteStatus:
     """Under the lock: re-read, rewrite the dead line to ``url``, write atomically.
 
-    ``gone`` when no line with ``address`` maps to ``dead`` any more (an edit during the resolve).
+    ``gone`` when no line with ``address`` maps to ``dead`` any more, or when that line's stated
+    company is no longer ``company``, the name the resolver verified (an edit during the resolve).
+    ``failed`` when the lock, the re-read or the write failed.
     """
     try:
         lock = feed_urls_lock(path)
@@ -151,7 +169,7 @@ def _rewrite(path: Path, address: str, dead: BoardRef, new: BoardRef, url: str, 
             return "failed"
         parsed = parse_feed_lines(lines)
         target = next((fl for fl in parsed if fl.address == address and fl.board == dead), None)
-        if target is None:
+        if target is None or target.company != company:
             return "gone"
         new_key = (new.kind, new.slug.lower())
         already_listed = any(
@@ -173,9 +191,15 @@ def _rewrite(path: Path, address: str, dead: BoardRef, new: BoardRef, url: str, 
         tmp = path.with_suffix(_TMP_SUFFIX)
         replaced = False
         try:
+            st = os.stat(path)
             with open(tmp, "w", encoding="utf-8", newline="") as f:
                 f.write("".join(out))
             shutil.copymode(path, tmp)
+            try:
+                # Keep the owner too. Best effort: only root may give a file away.
+                os.chown(tmp, st.st_uid, st.st_gid)
+            except OSError:
+                pass
             os.replace(tmp, path)
             replaced = True
         except OSError as exc:
@@ -232,7 +256,7 @@ def _resolve_one(
     """
     board = line.board
     try:
-        exclude = undone_targets(conn, row.address)
+        exclude = undone_targets(conn, board)
     except Exception as exc:  # noqa: BLE001 - without it a resolve could repeat an undone move
         _db_failed(conn, "read_changes", exc)
         _touch(conn, row.address)
@@ -251,7 +275,15 @@ def _resolve_one(
         except Exception as exc:  # noqa: BLE001
             _db_failed(conn, "update", exc)
         return None
-    status = _rewrite(path, row.address, board, BoardRef(res.kind, res.slug), res.url, res.name)
+    status = _rewrite(path, row.address, board, line.company, BoardRef(res.kind, res.slug), res.url, res.name)
+    if status == "failed":
+        # A rewrite that keeps failing (a read-only config dir) must not wait silently forever:
+        # as ``unreachable`` it is retried, and alerted once the board has been dead 7 days (R4).
+        try:
+            store.set_resolved(conn, row.address, "unreachable", store.store_now())
+        except Exception as exc:  # noqa: BLE001
+            _db_failed(conn, "update", exc)
+        return None
     if status != "written":
         _touch(conn, row.address)
         return None

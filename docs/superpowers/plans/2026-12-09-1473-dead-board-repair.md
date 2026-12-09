@@ -238,7 +238,7 @@ Transient (429, 5xx, *_fetch_error, lever status "unexpected_format", gem_graphq
 
 Move these classes into `tests/test_board_health.py`: `TestDetectDeadSlugs`, `TestDetectDeadWorkdayAndGem`, `TestDeadBoardsFromRealAdapterEvents` (with its `_http`, `_gem_list` and `_WORKDAY_422_BODY` helpers), and `TestDeadSlugsFromPipelineJsonl`, renamed `TestEventsSince`.
 - Assertions become `[b.label for b in detect_dead_boards(events)]`.
-- Replace the real slugs (`openai`, `huggingface`, `replicate`) with `acme`, `example-corp` and `widgetco`.
+- Replace the real slugs with `acme`, `example-corp` and `widgetco`.
 - Workday labels gain the site: `"workday/acme/Careers"`.
 - `test_workday_tenant_with_two_dead_sites_listed_once` becomes `test_workday_tenant_with_two_dead_sites_is_two_boards` (two labels).
 - `TestEventsSince` patches `audit.LOG_PATH` and calls `events_since(cutoff)`.

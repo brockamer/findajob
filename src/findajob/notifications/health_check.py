@@ -16,7 +16,7 @@ from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
 from findajob.profile import target_role_text
 
-#: A board whose provider keeps refusing the new-address lookup is reported after this long.
+#: A board dead this long (from ``first_dead_at``) whose latest lookup is still unreachable gets the WARN (R4).
 UNREACHABLE_ALERT_AFTER = timedelta(days=7)
 REVIEW_BACKLOG_WARN = 100  # warn if manual_review backlog exceeds this
 TARGET_LOWSCORE_DAYS = 7  # check for mis-scored target company jobs within this window
@@ -142,9 +142,9 @@ def _dead_board_lines(
     """The operator's lines for dead job boards: ``(lines, repaired_pairs_to_delete, addresses_to_mark_alerted)``.
 
     A NOTE for every repaired row, listed or not. A WARN for each listed row findajob could not
-    repair and has not yet reported: one whose lookup ended in an alertable outcome, or one whose
-    provider has refused the lookup for ``UNREACHABLE_ALERT_AFTER``. NOTEs come first, then WARNs,
-    each in address order (#1473).
+    repair and has not yet reported: one whose lookup ended in an alertable outcome, or a board dead
+    for ``UNREACHABLE_ALERT_AFTER`` or more (counted from ``first_dead_at``) whose latest lookup is
+    still unreachable (R4). NOTEs come first, then WARNs, each in address order (#1473).
     """
     moment = now or datetime.now(UTC)
     notes: list[str] = []
@@ -516,17 +516,17 @@ def cmd_health_check() -> None:
     board_pairs: list[tuple[str, str]] = []
     board_marks: list[str] = []
     try:
-        try:
-            with open(os.path.join(BASE, "config", "feed_urls.txt"), encoding="utf-8") as f:
-                feed_lines = f.read().splitlines()
-        except FileNotFoundError:
-            feed_lines = []
-        board_lines, board_pairs, board_marks = _dead_board_lines(
-            dead_boards_store.all_rows(conn), listed_addresses(feed_lines)
-        )
-        issues.extend(board_lines)
-    except (sqlite3.Error, OSError, UnicodeDecodeError):
-        board_pairs, board_marks = [], []  # skip silently, like the /proc/meminfo section
+        board_rows = dead_boards_store.all_rows(conn)
+    except sqlite3.Error:
+        board_rows = []  # skip silently, like the /proc/meminfo section
+    try:
+        # A bad byte must not hide the section: it can only spoil the line it is on.
+        with open(os.path.join(BASE, "config", "feed_urls.txt"), encoding="utf-8", errors="replace") as f:
+            listed = listed_addresses(f.read().splitlines())
+    except OSError:
+        listed = set()  # missing or unreadable: the NOTEs still go out, no WARN does
+    board_lines, board_pairs, board_marks = _dead_board_lines(board_rows, listed)
+    issues.extend(board_lines)
 
     # Manual review backlog — split by cause for operator clarity. The null-score count keeps archived rows
     # (a scorer failure is a system fault), the real-flag backlog does not (#1465).

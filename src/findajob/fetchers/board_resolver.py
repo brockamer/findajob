@@ -7,10 +7,12 @@ name for it matches the company. The anti-goal is switching to ANOTHER company's
 so every doubt resolves to "do nothing":
 
 * two boards verify                     -> ``ambiguous``
-* a live board's name could not be read -> ``unreachable`` (retried later, never switched)
+* a live board's name page raised an exception or answered a status other than 200 or 404
+                                        -> ``unreachable`` (retried later, never switched)
 * any request failed, even a liveness probe -> ``unreachable`` (it could hide a second board);
   only HTTP 200 and 404 are answers, every other status and every exception is a failure
-* a live board with a different name    -> ``unverified``
+* a live board with a different name, or whose name page answered 200 with no usable name
+                                        -> no match (``unverified`` when nothing verifies)
 
 The feed-repair step (#1473) calls it for each dead board. The onboarding
 slug finder (#1139) reuses it. It makes no RapidAPI request and no LLM call.
@@ -308,10 +310,11 @@ def resolve(
     ``exclude`` holds ``(kind, slug)`` targets that must not be tried, such as a move the operator
     undid: they are never requested, so they never count toward "exactly one".
 
-    The outcome rules, in order: two or more verified boards is ``ambiguous``; any live board whose
-    name could not be read, or any failed liveness request (an exception, 429 or 5xx), is
-    ``unreachable`` (retried later, never switched, never alerted); one verified board is
-    ``repaired``; a live board with no matching name is ``unverified``; else ``none_found``.
+    The outcome rules, in order: two or more verified boards is ``ambiguous``; any request, a
+    liveness probe or a live board's name page, that raised an exception or answered a status other
+    than 200 or 404 makes the lookup ``unreachable`` (retried later, never switched); one verified
+    board is ``repaired``; a live board with no matching name (a name page that answered 200 with
+    no usable name is no match) is ``unverified``; else ``none_found``.
 
     Exactly one ``board_resolve`` event is logged per call. It carries no company name.
     The onboarding slug finder (#1139) reuses this function.

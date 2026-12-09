@@ -224,8 +224,10 @@ item 2).
   A target already listed drops the dead line. A cap of 5 with 6 dead boards. Workday and Gem are never resolved.
   A 404 followed by an answer in the same run clears the row.
 - Health check: an unrepairable board alerts once, and on the next day it does not alert again. A board that answers
-  clears its row, then dies again and alerts once more. A board waiting behind the cap, or with `unreachable` for less than 7 days, is not
-  alerted; one still `unreachable` after 7 days alerts once. The repaired NOTE has the approved words, is sent once, and a second health-check run does not repeat it.
+  clears its row, then dies again and alerts once more. A board waiting behind the cap is not alerted, and neither is
+  an `unreachable` board dead for less than 7 days; a board dead for 7 days or more whose latest lookup is still
+  `unreachable` alerts once. The clock is `first_dead_at`, not the first `unreachable`: a board dead 8 days that
+  waited behind the cap and got its first `unreachable` today alerts at once. The repaired NOTE has the approved words, is sent once, and a second health-check run does not repeat it.
   The old daily line is gone. The existing #983/#1458 detection tests move with the rule.
 - Settings → Feed URLs shows the user line for a down board and nothing after a repair (route-level test).
 
@@ -270,10 +272,10 @@ reuses `feed_probe`'s executor helper.
 - **R4: the 7-day unreachable alert.** A board dead for 7 days or more whose latest lookup is still `unreachable` gets the WARN once.
 - **R5: the current-line company.** The identity key and the recorded company come from the current feed line, and `record_dead` refreshes the stored company.
 - **U1: the stale-save note.** A repair stores `{"old","new"}` JSON in `config_changes.diff_summary`. findajob never repeats a repair the operator undid by putting the old line back. A stale `/config/` save that reverts a repair counts as an undo: no re-repair, and the WARN goes out once. This replaces "repairs it again" in §3 item 5.
-- **Provider-name sanitization.** A provider name with a newline, `#`, an HTML entity or more than 50 characters is never written to `feed_urls.txt` or a NOTE, and its candidate counts as unverified.
+- **Provider-name sanitization.** HTML entities in a provider name are decoded first (`html.unescape`), and then the name is checked: one that holds a `#`, a line break or any other control, format or line/paragraph-separator character (Unicode `Cc` other than space and tab, `Cf`, `Zl`, `Zp`), or that is not a plausible company name (a URL, more than 50 characters or more than 6 words), is never written to `feed_urls.txt` or a NOTE, and its candidate counts as unverified. An entity that decodes to `#` or a line break is caught by the check after decoding.
 - **`prune` never deletes a repaired row.** A row with `repaired_to` set waits for the health check's NOTE. Every other row is kept only while its address is currently a board's first `feed_urls.txt` line.
 - **A resolver that raised still touches its row.** `last_resolve_at` is set, so a board that always fails cannot starve the cap of 5.
 - **A repaired row keeps its recorded company.** `record_dead` refreshes the company of an unrepaired row only, so the NOTE names the company the move recorded.
 - **The hook runs after the drift scan.** Triage runs the repair after the fetch loop and the drift scan, and only when the run was not offline.
-- **The health-check section skips silently on database or file errors.** A missing table, an unreadable database or a missing feed file never stops the health check and sends no WARN.
+- **The health-check section skips silently on database errors, and a feed-file problem only stops the WARNs.** A missing table or an unreadable database skips the section. A missing or unreadable `feed_urls.txt` lists nothing, so the NOTEs still go out and no WARN does; a bad byte in it is replaced on read and spoils only the line it is on. None of these stops the health check.
 - **A `/config/` lock failure saves unlocked, with no event.** The editor save goes ahead as it did before the lock existed; no new event name is logged.
