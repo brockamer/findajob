@@ -645,11 +645,14 @@ def test_a_non_oserror_in_the_write_leaves_no_temp_file(stack: Stack) -> None:
 
     assert stack.feed.read_bytes() == before
     assert not list(stack.feed.parent.glob("*.tmp"))
-    assert [e["error_type"] for e in stack.events("board_repair_failed")] == ["UnicodeEncodeError"]
+    assert [(e["phase"], e["error_type"]) for e in stack.events("board_repair_failed")] == [
+        ("write", "UnicodeEncodeError")
+    ]
     row = stack.row(LEVER_ACME)
     assert row is not None
     assert row.repaired_to is None
     assert row.last_resolve_at is not None
+    assert row.resolve_outcome == "unreachable"  # a failing rewrite is never silent forever (R4)
     assert stack.changes() == []
 
 

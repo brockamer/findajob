@@ -275,7 +275,11 @@ def _resolve_one(
         except Exception as exc:  # noqa: BLE001
             _db_failed(conn, "update", exc)
         return None
-    status = _rewrite(path, row.address, board, line.company, BoardRef(res.kind, res.slug), res.url, res.name)
+    try:
+        status = _rewrite(path, row.address, board, line.company, BoardRef(res.kind, res.slug), res.url, res.name)
+    except Exception as exc:  # noqa: BLE001 - e.g. a provider name the encoder refused
+        _fail("write", exc)
+        status = "failed"
     if status == "failed":
         # A rewrite that keeps failing (a read-only config dir) must not wait silently forever:
         # as ``unreachable`` it is retried, and alerted once the board has been dead 7 days (R4).
@@ -337,7 +341,7 @@ def _repair(
             continue
         try:
             pair = _resolve_one(conn, path, row, line, resolver)
-        except Exception as exc:  # noqa: BLE001 - e.g. a write the encoder refused: go on with the next board
+        except Exception as exc:  # noqa: BLE001 - one board's unexpected failure: go on with the next board
             _db_failed(conn, "unexpected", exc)
             _touch(conn, row.address)
             continue
