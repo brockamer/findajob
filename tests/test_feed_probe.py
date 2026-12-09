@@ -470,8 +470,10 @@ def test_batch_absorbs_real_invalid_timeout_without_raising():
 
 # ───────────────────── Workday and Gem (#1506) ─────────────────────
 #
-# Response bodies are the ones the live endpoints returned on 2026-12-08,
-# trimmed to the fields that matter, under tests/fixtures/feed_probe/.
+# Response bodies are the ones the live endpoints returned on 2026-12-08, under
+# tests/fixtures/feed_probe/: error bodies verbatim, live bodies trimmed to one
+# posting with example values. The Workday probe reads only the status code, so
+# its bodies are there for the record; the Gem probe's verdict comes from the body.
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "feed_probe"
 
@@ -564,6 +566,7 @@ def test_workday_address_with_a_bad_tenant_sends_no_request(mock_post):
         "https://ev:il@acme.wd5.myworkdayjobs.com/External",
         "https://a%2fb.wd5.myworkdayjobs.com/External",
         "https://a\\b.wd5.myworkdayjobs.com/External",
+        "https://acme.wd\u0661.myworkdayjobs.com/External",
     ):
         result = probe_feed_line(line)
         assert result is not None

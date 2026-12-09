@@ -4,24 +4,12 @@
       "oatsExternalJobPostings": {
         "jobPostings": [
           {
-            "extId": "am9icG9zdDqAUz7G7JlGLHQawWv7Sec2",
-            "title": "Staff/Sr. Staff Forward Deployed Engineer",
+            "extId": "ZXhhbXBsZTEyMw",
+            "title": "Example Role",
             "locations": [
               {
-                "name": "Dallas-Fort Worth Area",
-                "city": "Dallas",
-                "isoCountry": "USA",
-                "isRemote": false
-              },
-              {
-                "name": "New York City Area",
-                "city": "New York",
-                "isoCountry": "USA",
-                "isRemote": false
-              },
-              {
-                "name": "San Francisco Bay Area",
-                "city": "San Francisco",
+                "name": "Example City Area",
+                "city": "Example City",
                 "isoCountry": "USA",
                 "isRemote": false
               }
@@ -34,7 +22,7 @@
         ]
       },
       "jobBoardExternal": {
-        "teamDisplayName": "Groq"
+        "teamDisplayName": "Acme"
       }
     }
   }

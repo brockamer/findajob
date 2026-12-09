@@ -59,6 +59,8 @@ _GEM_RE = GemAdapter._SLUG_RE
 # pattern accepts any character but ``./?#``, so ``user:pass@`` or ``%``-escapes
 # would reach the URL. The probe sends a request only for a plain DNS label.
 _WORKDAY_TENANT_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+# ``\d`` in the adapter's ``wd\d+`` also matches non-ASCII digits, which no host name holds.
+_WORKDAY_POD_RE = re.compile(r"wd[0-9]+")
 
 _LIVE_REASON = "Working — this job board answered."
 _COULDNT_CHECK_REASON = "Couldn't check this board right now. Try again later."
@@ -261,7 +263,11 @@ def _probe_workday(
 
     host = f"{tenant}.{pod}.myworkdayjobs.com"
     api_url = WorkdayCXSAdapter._LIST_TEMPLATE.format(tenant=tenant, pod=pod, site=quote(site, safe=""))
-    if not _WORKDAY_TENANT_RE.fullmatch(tenant) or urlsplit(api_url).hostname != host.lower():
+    if (
+        not _WORKDAY_TENANT_RE.fullmatch(tenant)
+        or not _WORKDAY_POD_RE.fullmatch(pod)
+        or urlsplit(api_url).hostname != host.lower()
+    ):
         return result(
             "dead",
             None,
