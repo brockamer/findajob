@@ -184,8 +184,7 @@ The daily `_dead_slug_warning` line is **removed**. In its place:
   `WARN: Acme's job board at https://jobs.lever.co/acme was not found, and findajob couldn't find a new address for it, so no jobs from Acme come in. Correct or remove the line in config/feed_urls.txt.`
   When `send()` returns a row id, set `alerted_at` on those rows. A row waiting behind the cap of 5 (`resolve_outcome` NULL)
   is not alerted yet.
-- When the company is unknown, "Acme's job board" becomes "The job board", and the ", so no jobs from Acme come in"
-  clause becomes ", so no jobs from it come in". **This variant has not been approved yet; see Open items.**
+- When the line has no stated company, the approved variant (Wording rulings, item 1) is used.
 - Because of this, a stack whose only issue is a board that has already been alerted sends no health check at all.
 
 ### 6. User line: Settings → Feed URLs
@@ -195,8 +194,8 @@ is still listed. Repaired rows show nothing:
 
 `findajob can't reach Acme's job board right now, so jobs from Acme may not show up for a while.`
 
-There is no button, no Next steps card and no bell row. A row whose company is unknown shows no user line, because the
-line would have to show a URL. (See Open items.)
+There is no button, no Next steps card and no bell row. A row with no stated company shows no user line (Wording rulings,
+item 2).
 
 ## Constraints
 
@@ -238,10 +237,11 @@ reuses `feed_probe`'s executor helper.
 - `CHANGELOG.md`: an `[Unreleased]` entry plus `### Migration required` for 0027.
 - `docs/superpowers/specs/` (this file); #1139 should cite `board_resolver` when it is planned.
 
-## Open items (foreman)
+## Wording rulings (foreman, 2026-12-09)
 
-1. Operator WARN for a line with no stated company that could not be repaired (§5): the approved wording names the
-   company. Proposed variant: `WARN: The job board at https://boards.greenhouse.io/acme was not found, and findajob
-   couldn't find a new address for it, so no jobs from it come in. Correct or remove the line in config/feed_urls.txt.`
-   (A repaired line always has a name, the provider's, so the NOTE needs no variant.)
-2. User line for that same case (§6): proposed to show nothing, so that no web address reaches the user.
+1. Operator WARN for a line with no stated company that could not be repaired (§5), approved verbatim:
+   `WARN: The job board at https://boards.greenhouse.io/acme was not found, and findajob couldn't find a new address
+   for it, so no jobs from it come in. Correct or remove the line in config/feed_urls.txt.`
+   A repaired line always has a name, the provider's, so the NOTE needs no variant.
+2. User line for that same case (§6): **show nothing.** A line that can't say which company tells the user nothing
+   they can use.
