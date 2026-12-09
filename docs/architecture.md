@@ -388,6 +388,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | `background_tasks` | Tracks detached generators (`prep`, `prep_phase_b`, `interview_prep`, `speculative_research`, `podcast`, `study_guide`, `flashcards`) — pid, status, timing |
 | `speculative_requests` | Cold-outreach research requests and their async lifecycle (`researching → ready_for_review → approved`) |
 | `rejection_suggestions` | Gmail-detected rejection emails awaiting operator confirmation |
+| `linkedin_company_waits` | LinkedIn alerts from Gmail with no company yet; triage asks again each run and gives up after 3 answers or 45 days (#1529) |
 | `notes_history` | Audit trail of edits to a job's `user_notes` |
 | `view_prefs` | Per-board-tab persisted filter / column / sort state, and the All jobs list's row choices per chip (`tab='jobs'`) |
 | `duplicate_groups` | Maps duplicate job ids to their canonical fingerprint |

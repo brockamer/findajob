@@ -1143,6 +1143,79 @@
         {
           "cid": 0,
           "dflt_value": null,
+          "name": "url",
+          "notnull": 0,
+          "pk": 1,
+          "type": "TEXT"
+        },
+        {
+          "cid": 1,
+          "dflt_value": null,
+          "name": "title",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 2,
+          "dflt_value": "''",
+          "name": "location",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 3,
+          "dflt_value": null,
+          "name": "api_id",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 4,
+          "dflt_value": null,
+          "name": "first_seen_at",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 5,
+          "dflt_value": "0",
+          "name": "tries",
+          "notnull": 1,
+          "pk": 0,
+          "type": "INTEGER"
+        },
+        {
+          "cid": 6,
+          "dflt_value": null,
+          "name": "last_try_at",
+          "notnull": 0,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 7,
+          "dflt_value": null,
+          "name": "last_outcome",
+          "notnull": 0,
+          "pk": 0,
+          "type": "TEXT"
+        }
+      ],
+      "foreign_keys": [],
+      "name": "linkedin_company_waits",
+      "sql": "CREATE TABLE linkedin_company_waits(url TEXT PRIMARY KEY,title TEXT NOT NULL,location TEXT NOT NULL DEFAULT '',api_id TEXT NOT NULL,first_seen_at TEXT NOT NULL,tries INTEGER NOT NULL DEFAULT 0,last_try_at TEXT,last_outcome TEXT)",
+      "tbl_name": "linkedin_company_waits",
+      "type": "table"
+    },
+    {
+      "columns": [
+        {
+          "cid": 0,
+          "dflt_value": null,
           "name": "id",
           "notnull": 0,
           "pk": 1,

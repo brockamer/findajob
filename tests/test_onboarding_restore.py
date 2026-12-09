@@ -502,10 +502,11 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
         conn = sqlite3.connect(tmp.name)
         try:
             # Undo every migration after 0020 so the backup really has the v20 shape
-            # (0022 and 0024 add jobs columns, 0025 adds rapidapi_quota).
+            # (0022 and 0024 add jobs columns, 0025 adds rapidapi_quota, 0026 adds linkedin_company_waits).
             conn.executescript(
                 "DROP TABLE gmail_credential_links; "
                 "DROP TABLE rapidapi_quota; "
+                "DROP TABLE linkedin_company_waits; "
                 "ALTER TABLE jobs DROP COLUMN archived_at; ALTER TABLE jobs DROP COLUMN archive_batch; "
                 "ALTER TABLE jobs DROP COLUMN jd_clean_md; ALTER TABLE jobs DROP COLUMN jd_clean_key; "
                 "UPDATE _meta SET value = '20' WHERE key = 'schema_version';"

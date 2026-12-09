@@ -13,6 +13,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Migration required
 
 - **Migration 0025 adds the `rapidapi_quota` table.** It applies itself when the container starts. Back up `data/pipeline.db` first. Four new optional settings (`FINDAJOB_RAPIDAPI_GUARD`, `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE`, `FINDAJOB_RAPIDAPI_FLOOR_PERCENT`, `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT`); on a plan larger than the smallest (150 requests a month), set `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` to the plan's monthly limit before upgrading, unless the first `rapidapi_quota_usage` event in `logs/pipeline.jsonl` shows both `limit` and `remaining`. (#1094)
+- **Migration 0026 adds the `linkedin_company_waits` table.** It applies itself when the container starts and only adds a table, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1529)
 
 ### Added
 
@@ -21,6 +22,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Fixed
 
 - The daily health check says plainly when it couldn't check the job search connection, instead of saying the source switch was never tried. (#1529)
+- **A LinkedIn job alert that arrives without its company is no longer thrown away when findajob can't look the company up.** findajob keeps it aside and tries again on the next daily runs, and once the company is known the job shows up like any other new match. (#1529)
 
 ## [0.45.1] — 2026-12-08
 

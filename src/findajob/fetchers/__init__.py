@@ -3,6 +3,8 @@
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from requests.adapters import HTTPAdapter
@@ -151,19 +153,54 @@ def _capped_chunks(resp):
             break
 
 
+LinkedInOutcome = Literal["ok", "no_company", "row_error", "account_error", "refused"]
+
+
+@dataclass(frozen=True)
+class LinkedInJobResult:
+    """What the LinkedIn get returned, and whether LinkedIn answered about this row.
+
+    ``ok`` and ``no_company`` are answers about the posting; ``row_error`` is an
+    answer that the posting is unusable (``hasError`` or HTTP 404). ``account_error``
+    (no key, 401/403/5xx, 429 after its retry, a timeout, a bad body or any other
+    error) and ``refused`` (the quota guard declined the request) say nothing about
+    the row.
+    """
+
+    description: str | None
+    company: str | None
+    title: str | None
+    outcome: LinkedInOutcome
+
+
 def fetch_linkedin_job_data(job_id):
     """
     Fetch full job data via LinkedIn get endpoint.
     Returns {'description': str|None, 'company': str|None, 'title': str|None}.
+    When the quota gate refuses the request (#1094), the dict also carries
+    ``quota_paused: True``. Callers that need to know whether LinkedIn answered about the
+    row use ``fetch_linkedin_job_result``, which reports the outcome; this is the
+    dict-shaped wrapper over it.
+    """
+    r = fetch_linkedin_job_result(job_id)
+    out: dict[str, str | bool | None] = {"description": r.description, "company": r.company, "title": r.title}
+    if r.outcome == "refused":
+        out["quota_paused"] = True
+    return out
+
+
+def fetch_linkedin_job_result(job_id) -> LinkedInJobResult:
+    """
+    Fetch full job data via LinkedIn get endpoint and report the outcome. Never raises.
     The request goes through the RapidAPI quota gate (#1094). When the gate refuses it,
-    the dict also carries ``quota_paused: True``; no per-row event is logged, because the
-    run summary reports refusals. ``fetch_jd`` then keeps the placeholder text.
+    the outcome is ``refused`` and no per-row event is logged, because the run summary
+    reports refusals. ``fetch_jd`` then keeps the placeholder text.
     LinkedIn job URLs require auth — curling them always returns "Job not found".
     The API get endpoint is the only reliable path.
     """
     api_key = resolve_rapidapi_key("RAPIDAPI_KEY", "JOBS_API14_KEY")
     if not api_key or not job_id:
-        return {"description": None, "company": None, "title": None}
+        return LinkedInJobResult(None, None, None, "account_error")
     time.sleep(_LINKEDIN_GET_THROTTLE_SEC)
     params = {"id": str(job_id)}
     try:
@@ -188,11 +225,16 @@ def fetch_linkedin_job_data(job_id):
                 purpose="linkedin_get",
                 retry=True,
             )
+        if response.status_code == 404:
+            # LinkedIn answered about this posting: it is gone. Same event a 404 logged
+            # when raise_for_status raised it.
+            log_event("linkedin_get_error", job_id=job_id, error="HTTPError")
+            return LinkedInJobResult(None, None, None, "row_error")
         response.raise_for_status()
         data = response.json()
         if data.get("hasError"):
             log_event("linkedin_get_error", job_id=job_id, errors=data.get("errors"))
-            return {"description": None, "company": None, "title": None}
+            return LinkedInJobResult(None, None, None, "row_error")
         payload = data.get("data", {})
         description = payload.get("description", "") or ""
         # Company name field varies across API versions — try all known keys
@@ -204,17 +246,19 @@ def fetch_linkedin_job_data(job_id):
             or ""
         )
         title = payload.get("title", "") or ""
-        return {
-            "description": strip_jd_boilerplate(description)[:JD_MAX_CHARS] if description else None,
-            "company": clean_company(company) if company else None,
-            "title": clean_title(title) if title else None,
-        }
+        cleaned_company = clean_company(company) if company else None
+        return LinkedInJobResult(
+            description=strip_jd_boilerplate(description)[:JD_MAX_CHARS] if description else None,
+            company=cleaned_company,
+            title=clean_title(title) if title else None,
+            outcome="ok" if cleaned_company else "no_company",
+        )
     except RapidAPIQuotaPaused:
         # The guard refused the request. The run summary reports it; no per-row event.
-        return {"description": None, "company": None, "title": None, "quota_paused": True}
+        return LinkedInJobResult(None, None, None, "refused")
     except Exception as e:
         log_event("linkedin_get_error", job_id=job_id, error=type(e).__name__)
-        return {"description": None, "company": None, "title": None}
+        return LinkedInJobResult(None, None, None, "account_error")
 
 
 def fetch_jd(job):
@@ -223,7 +267,9 @@ def fetch_jd(job):
       - jobsapi_indeed:   inline description already in job dict from search response
       - jobsapi_linkedin: call /v2/linkedin/get using stored api_id
       - gmail_linkedin:   call /v2/linkedin/get using api_id extracted from URL
-                          (company enrichment handled separately in main)
+                          (company enrichment handled separately in main); caches the
+                          get's company, title and outcome (``_linkedin_company``,
+                          ``_linkedin_title``, ``_linkedin_outcome``) in the job dict
       - everything else:  fetch the https URL (other Gmail sources)
     """
     source = job.get("source", "")
@@ -265,19 +311,21 @@ def fetch_jd(job):
     if source in ("jobsapi_linkedin", "gmail_linkedin"):
         api_id = job.get("api_id", "")
         if api_id:
-            result = fetch_linkedin_job_data(api_id)
+            result = fetch_linkedin_job_result(api_id)
             # Cache resolved company/title in job dict so the main loop can use them
             # without a second API call. Company cache covers the blank-company case;
             # title cache covers the degenerate-title case (#656 — Android share-flow
-            # leaves the bare URL as anchor text).
+            # leaves the bare URL as anchor text). The outcome tells triage whether
+            # LinkedIn answered about this row (#1529).
             if source == "gmail_linkedin":
-                if result.get("company"):
-                    job["_linkedin_company"] = result["company"]
-                if result.get("title"):
-                    job["_linkedin_title"] = result["title"]
-            if result["description"]:
-                return result["description"]
-            if result.get("quota_paused"):
+                job["_linkedin_outcome"] = result.outcome
+                if result.company:
+                    job["_linkedin_company"] = result.company
+                if result.title:
+                    job["_linkedin_title"] = result.title
+            if result.description:
+                return result.description
+            if result.outcome == "refused":
                 return _LINKEDIN_JD_PLACEHOLDER
         log_event("linkedin_jd_missing", title=job.get("title"), api_id=api_id)
         return _LINKEDIN_JD_PLACEHOLDER
