@@ -43,8 +43,9 @@ class LiveTestResult:
     """Structured result of `JobSourceAdapter.live_test()`.
 
     The form renders different cards based on `bucket`. `ok` is True
-    if the connection works (success / mixed / zero_rows); False if a
-    failure prevented completion (auth / rate_limit / server / network).
+    if the connection works (success / mixed / zero_rows) or the test was
+    paused by the quota guard (paused: ok, but the connection was not tested);
+    False if a failure prevented completion (auth / rate_limit / server / network).
     """
 
     ok: bool

@@ -286,6 +286,24 @@ def test_post_rapidapi_smoke_failure_does_not_write_db(client: TestClient, base_
     _assert_nothing_saved(base_root)
 
 
+def test_post_rapidapi_unchecked_saves_key_without_error(
+    client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1094: a key the check could not test (None, None) is saved quietly, not rejected."""
+    import findajob.web.routes.onboarding as ob_routes
+
+    monkeypatch.setattr(ob_routes, "verify_rapidapi_key", lambda key: (None, None))
+
+    r = client.post(
+        "/onboarding/keys",
+        data={"openrouter_api_key": _VALID_OR, "rapidapi_key": _VALID_RAPID},
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == "/onboarding/"
+    assert f"RAPIDAPI_KEY={_VALID_RAPID}\n" in _env_text(base_root)
+    assert "rejected" not in r.text.lower()
+
+
 def test_post_blank_rapidapi_skips_smoke_and_persists(
     client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

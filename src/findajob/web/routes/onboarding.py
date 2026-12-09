@@ -383,11 +383,13 @@ def onboarding_keys(
         )
 
     # RapidAPI is optional — smoke only when a value was supplied. Step 1 runs
-    # before target_locations.txt exists, so the smoke module makes a stdlib
-    # auth probe instead of the adapter's live_test path (#689).
+    # before target_locations.txt exists, so the smoke module makes its own
+    # auth probe instead of the adapter's live_test path (#689). The check is
+    # three-valued (#1094): only False blocks the save; None means it could
+    # not be checked (the quota gate paused the probe), and the key is saved.
     if rapidapi_key.strip():
         rapid_ok, rapid_err = verify_rapidapi_key(rapidapi_key.strip())
-        if not rapid_ok:
+        if rapid_ok is False:
             return _render_keys_error(
                 request,
                 error=(
