@@ -221,6 +221,46 @@ def test_post_paused_live_test_shows_plain_sentence_and_keeps_key_state(
     assert os.environ["JOBS_API14_KEY"] == "test-key-50-chars"
 
 
+def test_post_paused_after_a_successful_query_saves_the_key(
+    client: TestClient,
+    base_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1094: a query that succeeded before the pause proved the key, so triage's data/.env gets it."""
+    from datetime import date
+
+    from findajob.fetchers.adapters.base import LiveTestResult, QueryResult
+
+    monkeypatch.setattr("findajob.paths.BASE", str(base_root))
+    env_path = base_root / "data" / ".env"
+    env_path.write_text("OTHER=x\n")
+    (base_root / "config" / "jsearch_queries.txt").write_text("nurse\n")
+    monkeypatch.setenv("JOBS_API14_KEY", "before")  # restored at teardown; the route overwrites it
+
+    monkeypatch.setattr(
+        "findajob.fetchers.adapters.jobs_api14.JobsApi14Adapter.live_test",
+        lambda self, queries: LiveTestResult(
+            ok=True,
+            bucket="paused",
+            per_query=[QueryResult(query="q", count=3)],
+            auth_error=None,
+            paused_until=date(2027, 1, 3),
+        ),
+    )
+
+    response = client.post(
+        "/onboarding/feed-config/test-session-id",
+        data={"api_key": "test-key-50-chars"},
+    )
+    assert response.status_code == 200
+    assert (
+        "One of the job search services is paused until January 3 so it isn't charged extra. "
+        "Nothing for you to do." in html.unescape(response.text)
+    )
+    assert "JOBS_API14_KEY=test-key-50-chars" in env_path.read_text()
+    assert "OTHER=x" in env_path.read_text()
+
+
 def test_post_finish_redirects_to_gmail_config_gate(client: TestClient, base_root: Path) -> None:
     """Per #407, feed-config /finish hands off to the Gmail-config gate
     instead of writing the sentinel itself. Sentinel must NOT be written

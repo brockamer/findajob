@@ -127,7 +127,11 @@ def post_feed_config(
 
     paused_message = None
     if result.bucket == "paused":
-        # The quota guard paused the test, so the key was never tried: neither save it nor roll it back.
+        # The quota guard paused the test. A query that already succeeded proved the key, so it is saved
+        # (triage reads data/.env, not this process). A pause before any query leaves the key untried:
+        # neither save it nor roll it back.
+        if result.per_query:
+            set_vars(base / "data" / ".env", {env_var: api_key})
         if result.paused_until is not None:
             paused_message = paused_search_test_message(result.paused_until)
     elif result.ok:

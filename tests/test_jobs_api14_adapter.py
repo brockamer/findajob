@@ -619,6 +619,20 @@ def test_live_test_paused_returns_paused_bucket(monkeypatch: pytest.MonkeyPatch)
     assert gate.call_args.kwargs["purpose"] == "live_test"
 
 
+def test_live_test_paused_after_first_query_keeps_per_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    with (
+        patch(_GATE, side_effect=[_ok([_job(1)]), _paused()]),
+        patch("findajob.fetchers.adapters.jobs_api14.time.sleep"),
+    ):
+        result = JobsApi14Adapter().live_test(["one", "two"])
+
+    assert result.bucket == "paused"
+    assert len(result.per_query) == 1
+    assert result.paused_until == date(2027, 1, 3)
+
+
 def test_live_test_gate_fault_is_server_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JOBS_API14_KEY", "test-key")
 
