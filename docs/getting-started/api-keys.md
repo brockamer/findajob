@@ -191,8 +191,8 @@ findajob behaves near the limit:
 When a plan bills past its monthly quota, findajob stops calling before it gets there:
 
 - **It keeps 5% of the plan's monthly limit unused.** A search that would dip into that
-  reserve is not sent. Searches pause as the plan nears its limit, LinkedIn searches a little earlier than the others,
-  because they share one quota and a LinkedIn search needs room for the descriptions it will fetch.
+  reserve is not sent. Searches pause as the plan nears its limit; Bing and LinkedIn searches pause a little
+  earlier than Indeed, because they keep room for the job descriptions they will fetch.
 - **It tells you once.** findajob sends one plain notice that searches are paused and
   says the day they open again. Nothing for you to do.
 - **It opens again when the plan's month turns.** No restart and no click is needed.
