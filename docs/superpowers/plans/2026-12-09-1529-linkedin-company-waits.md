@@ -1,5 +1,7 @@
 # LinkedIn Company Waits Implementation Plan (#1529)
 
+> **Amended after the whole-branch review (lead rulings, 2026-12-09).** Triage iterates the fresh rows first and the waiting snapshot after them (`[*raw_jobs, *waiting]`), skipping a waiting row whose waits row a fresh insert already cleared. The retry pass stops for the run after the first get that comes back `account_error` or `refused`. A waiting row also matches a fresh blank-company row by LinkedIn job id. Where D3, Task 4 and the quoted docs text below say the waiting rows go first or "one get per row per run", the code and `docs/architecture/` are the current truth.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:subagent-driven-development. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Process rules (binding for this branch)**
