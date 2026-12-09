@@ -209,6 +209,22 @@ def test_repeat_url_refreshes_without_a_get(env):
     assert events == []
 
 
+def test_same_job_id_under_another_link_refreshes_without_a_get(env):
+    """M-2: a fresh alert whose link differs (tracking parameters) but whose LinkedIn job id matches."""
+    conn, events = env
+    _seed_wait(conn, _url(1), tries=1)
+    calls: list[str] = []
+    job = _job(title="Senior Widget Engineer II")
+    job["url"] = _url(1) + "?refId=abc123"
+    assert company_waits.settle(conn, job, _fetch(conn, company="Example Corp", calls=calls)) == "waiting"
+    assert calls == []
+    assert conn.execute("SELECT COUNT(*) FROM linkedin_company_waits").fetchone()[0] == 1
+    row = _wait_row(conn, _url(1))
+    assert (row["title"], row["tries"]) == ("Senior Widget Engineer II", 1)
+    assert conn.in_transaction is False
+    assert events == []
+
+
 def test_give_up_by_tries(env):
     conn, events = env
     _seed_wait(conn, _url(1), tries=2)

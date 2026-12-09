@@ -361,10 +361,16 @@ def main(gmail_since_days: int | None = None):
     # run that gave up because the network was down leaves them for the next run.
     offline = not raw_jobs and network_down
 
-    # Blank-company LinkedIn alert rows still waiting for their company go first (#1529). They are
-    # not fetched rows, so jobs_fetched (logged above) never counts them. Offline, a get would only
-    # spend quota on a timeout, so they wait for the next run.
+    # Blank-company LinkedIn alert rows still waiting for their company (#1529), read once here:
+    # a row that starts waiting during this run is not asked again in it. They go after the fresh
+    # rows, so a slow retry pass can never cost the day's alerts, and a fresh alert that carries
+    # the company clears its waiting copy before that copy spends a get. They are not fetched
+    # rows, so jobs_fetched (logged above) never counts them. Offline, a get would only spend
+    # quota on a timeout, so they wait for the next run.
     waiting = [] if offline else company_waits.waiting_jobs(conn)
+    # Set when a retry's get fails for the account (account_error, refused, or no outcome): the
+    # other waiting rows are left as they are until the next run instead of each spending a get.
+    retries_stopped = False
     # url -> fingerprint of a blank-company row that resolved to a duplicate this run
     resolved_dupes: dict[str, str] = {}
 
@@ -379,7 +385,11 @@ def main(gmail_since_days: int | None = None):
     noise_count = 0
     pending_duplicates: list[tuple[str, str]] = []
 
-    for job in [*waiting, *raw_jobs]:
+    for job in [*raw_jobs, *waiting]:
+        # A retry row whose waits row is gone (a fresh alert this run stored or absorbed it) is
+        # skipped with no write; so is every retry after an account failure.
+        if job.get("_wait_retry") and (retries_stopped or not company_waits.is_waiting(conn, job["url"])):
+            continue
         # A waiting row (#1529) that a filter below now stops would never settle or age out;
         # each such branch drops its waits row (the delete commits).
         if not job.get("title") or not job.get("url"):
@@ -427,7 +437,9 @@ def main(gmail_since_days: int | None = None):
         fp = fingerprint(job["title"], job.get("company", ""), job.get("location", ""))
         lfp = loose_fingerprint(job["title"], job.get("company", ""))
         if _existing_job(conn, job, fp, lfp):
-            if job.get("_wait_retry"):
+            # A retry row, or a fresh LinkedIn alert with a company, that is a duplicate also ends
+            # any wait for its URL (the delete commits).
+            if job.get("_wait_retry") or (job.get("source") == "gmail_linkedin" and job.get("company")):
                 company_waits.remove(conn, job["url"])
             _buffer_duplicate(conn, pending_duplicates, fp, job.get("url", ""))
             dupe_count += 1
@@ -442,7 +454,16 @@ def main(gmail_since_days: int | None = None):
                 _buffer_duplicate(conn, pending_duplicates, resolved_dupes[job["url"]], job["url"])
                 dupe_count += 1
                 continue
-            if company_waits.settle(conn, job, fetch_jd) != "resolved":
+            verdict = company_waits.settle(conn, job, fetch_jd)
+            # Only a get that ran can stop the pass: a retry rejected before its get, or one whose
+            # waits row is gone, has no outcome and says nothing about the account.
+            if (
+                job.get("_wait_retry")
+                and "_prefetched_jd" in job
+                and job.get("_linkedin_outcome") in (None, "account_error", "refused")
+            ):
+                retries_stopped = True
+            if verdict != "resolved":
                 continue
             jd_text = job.pop("_prefetched_jd")
             fp = fingerprint(job["title"], job["company"], job.get("location", ""))

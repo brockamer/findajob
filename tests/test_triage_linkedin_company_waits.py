@@ -347,31 +347,58 @@ def test_same_url_twice_in_one_batch_gets_once(tmp_path: Path, monkeypatch) -> N
 
 
 def test_resolved_duplicate_seen_again_gets_once(tmp_path: Path, monkeypatch) -> None:
+    """The second copy of a URL that resolved to a duplicate in this run is a duplicate with no get."""
     seed = _seed(tmp_path)
     _seed_job(seed, "Senior Widget Engineer", "Example Corp", "", "https://example.com/widget/1")
-    _seed_wait(seed, 1)
     seed.close()
     calls: list[str] = []
+    alerts = _GmailAlerts([_alert(1), _alert(1)])
 
-    events = _triage(tmp_path, monkeypatch, [_GmailAlerts([_alert(1)])], _fake_fetch(calls, company="Example Corp"))
+    events = _triage(tmp_path, monkeypatch, [alerts], _fake_fetch(calls, company="Example Corp"))
 
     assert len(calls) == 1
     assert _complete(events)["dupes"] == 2
     assert _waits(_db(tmp_path)) == []
 
 
-def test_retry_resolved_new_then_seen_fresh_is_a_url_duplicate(tmp_path: Path, monkeypatch) -> None:
-    seed = _seed(tmp_path)
-    _seed_wait(seed, 1, title="Senior Software Engineer")
-    seed.close()
+def test_resolved_new_then_seen_again_is_a_url_duplicate(tmp_path: Path, monkeypatch) -> None:
     calls: list[str] = []
-    alerts = _GmailAlerts([_alert(1, title="Senior Software Engineer")])
+    alerts = _GmailAlerts([_alert(1, title="Senior Software Engineer"), _alert(1, title="Senior Software Engineer")])
 
     events = _triage(tmp_path, monkeypatch, [alerts], _fake_fetch(calls, company="Example Corp"))
 
     assert len(calls) == 1
     assert _db(tmp_path).execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
     assert _complete(events)["dupes"] == 1
+
+
+def test_fresh_blank_alert_for_a_waiting_url_refreshes_then_the_retry_gets_once(tmp_path: Path, monkeypatch) -> None:
+    """Fresh rows go first: the repeat alert refreshes the waiting row with no get, then the retry asks once."""
+    seed = _seed(tmp_path)
+    _seed_wait(seed, 1, title="Senior Software Engineer")
+    seed.close()
+    seen: list[tuple[str, str]] = []
+
+    def fetch(job: dict) -> str:
+        other = sqlite3.connect(tmp_path / "pipeline.db")
+        try:
+            [title] = other.execute("SELECT title FROM linkedin_company_waits WHERE url=?", (job["url"],)).fetchone()
+        finally:
+            other.close()
+        seen.append((job["url"], title))
+        job["_linkedin_outcome"] = "ok"
+        job["_linkedin_company"] = "Example Corp"
+        return JD
+
+    alerts = _GmailAlerts([_alert(1, title="Senior Software Engineer II")])
+    events = _triage(tmp_path, monkeypatch, [alerts], fetch)
+
+    # One get, the retry's, and the refresh had already landed when it ran.
+    assert seen == [(_url(1), "Senior Software Engineer II")]
+    conn = _db(tmp_path)
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+    assert _waits(conn) == []
+    assert (_complete(events)["new"], _complete(events)["dupes"]) == (1, 0)
 
 
 def test_no_api_id_rejected_at_once(tmp_path: Path, monkeypatch) -> None:
@@ -476,7 +503,7 @@ def test_degenerate_title_still_resolved(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_gets_run_with_no_write_lock_held(tmp_path: Path, monkeypatch) -> None:
-    """The retry resolves to a new job, so the fresh row's get runs right after the insert and enrich writes."""
+    """Gets after a fresh insert and enrich, after a fresh row's wait is recorded, and at the retry."""
     seed = _seed(tmp_path)
     _seed_wait(seed, 1, title="Senior Software Engineer")
     seed.close()
@@ -495,11 +522,13 @@ def test_gets_run_with_no_write_lock_held(tmp_path: Path, monkeypatch) -> None:
             job["_linkedin_company"] = "Example Corp"
         return JD
 
-    _triage(tmp_path, monkeypatch, [_GmailAlerts([_alert(2)])], probe)
+    with_company = {**_alert(3, title="Senior Software Engineer"), "company": "Other Corp"}
+    _triage(tmp_path, monkeypatch, [_GmailAlerts([with_company, _alert(2)])], probe)
 
-    assert probed == ["free", "free"]
+    # n=3's description get (after its insert), n=2's get (after n=3's enrich), the retry's get for n=1.
+    assert probed == ["free", "free", "free"]
     conn = _db(tmp_path)
-    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 2
     assert [r["url"] for r in _waits(conn)] == [_url(2)]
 
 
@@ -529,13 +558,48 @@ def test_waiting_url_arriving_with_a_company_clears_the_wait(tmp_path: Path, mon
 
     events = _triage(tmp_path, monkeypatch, [_GmailAlerts([alert])], _fake_fetch(calls, outcome="no_company"))
 
-    # The retry's get (still no company), then the fresh row's JD get after its insert: 2, never more.
-    assert calls == [_url(1), _url(1)]
+    # Only the fresh row's description get: its insert cleared the wait, so the retry is skipped.
+    assert calls == [_url(1)]
     conn = _db(tmp_path)
     assert _waits(conn) == []
     [job] = conn.execute("SELECT company FROM jobs").fetchall()
     assert job["company"] == "Example Corp"
-    assert _complete(events)["new"] == 1
+    assert (_complete(events)["new"], _complete(events)["dupes"]) == (1, 0)
+
+
+def test_waiting_url_at_its_last_try_arriving_with_a_company_is_stored(tmp_path: Path, monkeypatch) -> None:
+    """tries=2: retried first, the row would be rejected and the fresh alert absorbed as its duplicate."""
+    seed = _seed(tmp_path)
+    _seed_wait(seed, 1, tries=2)
+    seed.close()
+    calls: list[str] = []
+    alert = {**_alert(1, title="Senior Software Engineer"), "company": "Example Corp"}
+
+    events = _triage(tmp_path, monkeypatch, [_GmailAlerts([alert])], _fake_fetch(calls, outcome="no_company"))
+
+    assert calls == [_url(1)]
+    conn = _db(tmp_path)
+    [job] = conn.execute("SELECT title, company, stage FROM jobs").fetchall()
+    assert (job["title"], job["company"], job["stage"]) == ("Senior Software Engineer", "Example Corp", "scored")
+    assert conn.execute("SELECT COUNT(*) FROM jobs WHERE company = ''").fetchone()[0] == 0
+    assert _waits(conn) == []
+    assert _named(events, "blank_company_rejected") == []
+
+
+def test_fresh_alert_with_a_company_absorbed_at_first_dedup_ends_the_wait(tmp_path: Path, monkeypatch) -> None:
+    """M-4: a fresh duplicate with a company clears its URL's waiting row, so the retry spends no get."""
+    seed = _seed(tmp_path)
+    _seed_job(seed, "Senior Software Engineer", "Example Corp", "", "https://example.com/widget/1")
+    _seed_wait(seed, 1)
+    seed.close()
+    calls: list[str] = []
+    alert = {**_alert(1, title="Senior Software Engineer"), "company": "Example Corp"}
+
+    events = _triage(tmp_path, monkeypatch, [_GmailAlerts([alert])], _fake_fetch(calls, outcome="no_company"))
+
+    assert calls == []
+    assert _waits(_db(tmp_path)) == []
+    assert _complete(events)["dupes"] == 1
 
 
 def test_retry_absorbed_at_first_dedup_loses_its_waits_row(tmp_path: Path, monkeypatch) -> None:
@@ -550,3 +614,51 @@ def test_retry_absorbed_at_first_dedup_loses_its_waits_row(tmp_path: Path, monke
     assert calls == []
     assert _waits(_db(tmp_path)) == []
     assert _complete(events)["dupes"] == 1
+
+
+# ── The retry pass stops for the run on an account failure (I-1) ───────────────────────
+
+
+def _seed_three_waits(tmp_path: Path, first_ages=(3, 2, 1)) -> None:
+    seed = _seed(tmp_path)
+    # Distinct titles: a give-up row's blank-company fingerprint must not absorb the next row.
+    for n, age in enumerate(first_ages, start=1):
+        _seed_wait(seed, n, title=f"Senior Widget Engineer {n}", first_seen=_ago(age))
+    seed.close()
+
+
+def _assert_account_failure_stops_the_pass(tmp_path: Path, monkeypatch, outcome: str) -> None:
+    _seed_three_waits(tmp_path)
+    calls: list[str] = []
+
+    _triage(tmp_path, monkeypatch, [_WorkingAdapter()], _fake_fetch(calls, outcome=outcome))
+
+    # The fresh row's description get, then one retry get; the account failure stops the rest.
+    assert calls == ["https://example.com/job1", _url(1)]
+    conn = _db(tmp_path)
+    rows = [(r["url"], r["tries"], r["last_outcome"]) for r in _waits(conn)]
+    assert rows == [(_url(1), 0, outcome), (_url(2), 0, None), (_url(3), 0, None)]
+    stored = [tuple(r) for r in conn.execute("SELECT title, company FROM jobs")]
+    assert stored == [("Software Engineer", "Acme")]
+
+
+def test_account_error_stops_the_retry_pass(tmp_path: Path, monkeypatch) -> None:
+    _assert_account_failure_stops_the_pass(tmp_path, monkeypatch, "account_error")
+
+
+def test_refused_get_stops_the_retry_pass(tmp_path: Path, monkeypatch) -> None:
+    _assert_account_failure_stops_the_pass(tmp_path, monkeypatch, "refused")
+
+
+def test_aged_out_row_first_does_not_stop_the_retry_pass(tmp_path: Path, monkeypatch) -> None:
+    """A row rejected before its get has no outcome; only a get that ran can stop the pass."""
+    _seed_three_waits(tmp_path, first_ages=(46, 2, 1))
+    calls: list[str] = []
+
+    events = _triage(tmp_path, monkeypatch, [], _fake_fetch(calls, outcome="no_company"))
+
+    assert calls == [_url(2), _url(3)]
+    [rejected] = _named(events, "blank_company_rejected")
+    assert rejected["give_up"] == "age"
+    rows = [(r["url"], r["tries"]) for r in _waits(_db(tmp_path))]
+    assert rows == [(_url(2), 1), (_url(3), 1)]

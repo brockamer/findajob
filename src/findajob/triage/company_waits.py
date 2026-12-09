@@ -97,15 +97,34 @@ def give_up_reason(tries: int, first_seen_at: str | None, now: datetime) -> Lite
     return None
 
 
-def _is_waiting(conn: sqlite3.Connection, url: str) -> bool:
+def is_waiting(conn: sqlite3.Connection, url: str) -> bool:
+    """True while a waits row exists for this URL. A read only."""
     return conn.execute("SELECT 1 FROM linkedin_company_waits WHERE url=?", (url,)).fetchone() is not None
 
 
-def _refresh(conn: sqlite3.Connection, job: dict[str, Any]) -> None:
-    """A fresh alert for a URL already waiting: take its newer title and location only."""
+def _waiting_url(conn: sqlite3.Connection, job: dict[str, Any]) -> str | None:
+    """The waits row a fresh alert belongs to: its own URL, else one with the same LinkedIn job id.
+
+    The same posting can come back under another link (tracking parameters differ between
+    alert emails), so a row with the job's ``api_id`` counts as the same alert.
+    """
+    url = job["url"]
+    api_id = job.get("api_id")
+    if api_id:
+        row = conn.execute(
+            "SELECT url FROM linkedin_company_waits WHERE url = ? OR api_id = ? ORDER BY url = ? DESC, url LIMIT 1",
+            (url, str(api_id), url),
+        ).fetchone()
+    else:
+        row = conn.execute("SELECT url FROM linkedin_company_waits WHERE url = ?", (url,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _refresh(conn: sqlite3.Connection, job: dict[str, Any], waiting_url: str | None = None) -> None:
+    """A fresh alert for a row already waiting: take its newer title and location only."""
     conn.execute(
         "UPDATE linkedin_company_waits SET title=?, location=? WHERE url=?",
-        (job["title"], job.get("location", ""), job["url"]),
+        (job["title"], job.get("location", ""), waiting_url or job["url"]),
     )
     conn.commit()
 
@@ -179,10 +198,13 @@ def settle(conn: sqlite3.Connection, job: dict[str, Any], fetch: Callable[[dict[
     """
     retry = bool(job.get("_wait_retry"))
     url = job["url"]
-    # 1. A fresh alert for a URL already waiting only refreshes its title and location.
-    if not retry and _is_waiting(conn, url):
-        _refresh(conn, job)
-        return "waiting"
+    # 1. A fresh alert for a row already waiting (same URL or same LinkedIn job id) only
+    # refreshes that row's title and location.
+    if not retry:
+        waiting_url = _waiting_url(conn, job)
+        if waiting_url is not None:
+            _refresh(conn, job, waiting_url)
+            return "waiting"
     # 2. Without a job id there is nothing to ask.
     if not job.get("api_id"):
         _reject(conn, job, give_up="no_api_id", tries=0)
