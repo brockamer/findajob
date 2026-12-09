@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
 from findajob.fetchers.adapters.registry import SkippedSource
+from findajob.fetchers.board_health import detect_dead_boards
 from findajob.notifications.ntfy import db_connect, recent_log_events, send
 from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
@@ -119,75 +120,6 @@ def _quota_paused_sources(events: list[dict]) -> frozenset[str]:
     return frozenset(
         cls.name for cls in REGISTERED_ADAPTERS if str(getattr(cls, "_HOST", "")).endswith(".p.rapidapi.com")
     )
-
-
-_FETCH_SKIP_SUFFIX = "_fetch_skip"
-
-
-_WORKDAY_LIST_SKIP = "workday_cxs_list_skip"
-_GEM_BOARD_NOT_FOUND = "gem_board_not_found"
-# Workday answers 404 for a missing site, and 422 for a missing tenant or a
-# real tenant on the wrong ``wdN`` pod. Both mean the configured URL is dead.
-_WORKDAY_DEAD_STATUSES = frozenset({404, 422})
-
-
-def _detect_dead_slugs(events: list[dict]) -> list[str]:
-    """Return sorted ``ats/slug`` strings for job boards the last search could not find.
-
-    Three kinds of event name a dead board (#983, #1458):
-
-    - ``<ats>_fetch_skip`` with ``slug`` and a literal ``status == 404``, from
-      the direct-fetcher adapters (Greenhouse / Lever / Ashby). The ATS name is
-      the event-name prefix, so a future direct fetcher emitting the same shape
-      is covered without a code edit. API sources (remote_ok / remotive /
-      jobicy / himalayas / algora) emit ``*_fetch_skip`` *without* a ``slug``
-      and are excluded by construction.
-    - ``workday_cxs_list_skip`` with a non-empty string ``tenant`` and status
-      404 or 422 (a gone site, a gone tenant, or a tenant that moved pods),
-      reported as ``workday/<tenant>``. A 429 or 5xx is transient and ignored.
-    - ``gem_board_not_found`` with a non-empty string ``slug``, reported as
-      ``gem/<slug>``. Gem answers HTTP 200 for a missing board, so the adapter
-      writes this event itself. ``gem_graphql_skip`` is never counted: it
-      describes Gem's shared endpoint, not one board.
-
-    A live board that returns 200 with zero postings is never reported. A
-    single stale board is invisible to the source-level dead-feed check
-    (#637), because its source keeps returning jobs from the other boards.
-    Lever's ``status='unexpected_format'`` is a parse failure, not a dead
-    board. Deduped by ``ats/slug`` so a board failing across several runs in
-    the window counts once.
-    """
-    dead: set[str] = set()
-    for e in events:
-        name = e.get("event")
-        # Type-guard: a corrupt jsonl line with a non-string ``event`` must not
-        # raise — cmd_health_check has no try/except around this, so a crash here
-        # would sink the entire daily health report.
-        if not isinstance(name, str):
-            continue
-        if name == _WORKDAY_LIST_SKIP:
-            tenant = e.get("tenant")
-            status = e.get("status")
-            if isinstance(tenant, str) and tenant and isinstance(status, int) and status in _WORKDAY_DEAD_STATUSES:
-                dead.add(f"workday/{tenant}")
-            continue
-        if name == _GEM_BOARD_NOT_FOUND:
-            slug = e.get("slug")
-            if isinstance(slug, str) and slug:
-                dead.add(f"gem/{slug}")
-            continue
-        if not name.endswith(_FETCH_SKIP_SUFFIX):
-            continue
-        if e.get("status") != 404:
-            continue
-        slug = e.get("slug")
-        if not isinstance(slug, str) or not slug:
-            continue
-        ats = name[: -len(_FETCH_SKIP_SUFFIX)]
-        if not ats:
-            continue
-        dead.add(f"{ats}/{slug}")
-    return sorted(dead)
 
 
 def _dead_slug_warning(dead_slugs: list[str]) -> str | None:
@@ -491,7 +423,7 @@ def cmd_health_check() -> None:
     # soft on a missing board (``<ats>_fetch_skip`` with slug+status, Workday's
     # ``workday_cxs_list_skip`` 404/422, Gem's ``gem_board_not_found``), so we
     # scan the window's fetch outcomes and flag any board not found (#983, #1458).
-    dead_slug_warn = _dead_slug_warning(_detect_dead_slugs(events))
+    dead_slug_warn = _dead_slug_warning([b.label for b in detect_dead_boards(events)])
     if dead_slug_warn:
         issues.append(dead_slug_warn)
 
