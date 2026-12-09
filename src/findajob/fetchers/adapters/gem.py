@@ -235,6 +235,14 @@ class GemAdapter:
                 auth_error="GraphQL request returned errors.",
             )
         data = item.get("data") or {}
+        if self._is_missing_board(data):
+            # Gem answers 200 for a missing board; that is not a working feed (#1506).
+            return LiveTestResult(
+                ok=False,
+                bucket="auth",
+                per_query=[],
+                auth_error=f"Gem board '{slug}' not found.",
+            )
         postings = (data.get("oatsExternalJobPostings") or {}).get("jobPostings") or []
         count = len(postings)
         per_query = [QueryResult(query=slug, count=count)]

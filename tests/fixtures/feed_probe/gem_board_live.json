@@ -1,0 +1,41 @@
+[
+  {
+    "data": {
+      "oatsExternalJobPostings": {
+        "jobPostings": [
+          {
+            "extId": "am9icG9zdDqAUz7G7JlGLHQawWv7Sec2",
+            "title": "Staff/Sr. Staff Forward Deployed Engineer",
+            "locations": [
+              {
+                "name": "Dallas-Fort Worth Area",
+                "city": "Dallas",
+                "isoCountry": "USA",
+                "isRemote": false
+              },
+              {
+                "name": "New York City Area",
+                "city": "New York",
+                "isoCountry": "USA",
+                "isRemote": false
+              },
+              {
+                "name": "San Francisco Bay Area",
+                "city": "San Francisco",
+                "isoCountry": "USA",
+                "isRemote": false
+              }
+            ],
+            "job": {
+              "locationType": "IN_OFFICE",
+              "employmentType": "FULL_TIME"
+            }
+          }
+        ]
+      },
+      "jobBoardExternal": {
+        "teamDisplayName": "Groq"
+      }
+    }
+  }
+]

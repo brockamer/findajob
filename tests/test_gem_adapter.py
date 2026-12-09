@@ -267,6 +267,24 @@ def test_live_test_zero_rows_bucket(feed_urls) -> None:
     assert result.bucket == "zero_rows"
 
 
+def test_live_test_missing_board_is_a_failure_not_zero_rows(feed_urls) -> None:
+    """Gem answers 200 for a missing board; live_test must not call that success (#1506).
+
+    The body is the one Gem returned for a board that does not exist (recorded 2026-12-08).
+    """
+    import json
+
+    recorded = json.loads((Path(__file__).parent / "fixtures" / "feed_probe" / "gem_board_missing.json").read_text())
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = recorded
+    with patch("findajob.fetchers.adapters.gem.requests.post", return_value=resp):
+        result = GemAdapter(feed_urls_path=feed_urls(["https://jobs.gem.com/acme"])).live_test([])
+
+    assert result.ok is False
+    assert result.bucket == "auth"
+    assert "acme" in (result.auth_error or "")
+
+
 def test_live_test_server_bucket_on_graphql_error(feed_urls) -> None:
     with patch("findajob.fetchers.adapters.gem.requests.post", return_value=_error_response()):
         result = GemAdapter(feed_urls_path=feed_urls(["https://jobs.gem.com/acme"])).live_test([])

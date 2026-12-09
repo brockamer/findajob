@@ -11,8 +11,10 @@ not be blockable by a slow or offline ATS API.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -199,7 +201,7 @@ def test_unknown_ats_url_is_flagged_unsupported_not_dropped(mock_get):
     """A non-empty URL that matches no supported ATS must be surfaced as
     'unsupported' (flagged, not silently dropped) and must make no HTTP call.
     """
-    result = probe_feed_line("https://acme.wd1.myworkdayjobs.com/careers")
+    result = probe_feed_line("https://careers.example.com/jobs")
 
     assert result is not None
     assert result.status == "unsupported"
@@ -250,7 +252,7 @@ def test_batch_probes_supported_lines_in_order_and_skips_blanks(mock_get):
         "",
         "# ===== heading =====",
         "https://jobs.ashbyhq.com/ramp  # Ramp",
-        "https://acme.wd1.myworkdayjobs.com/careers",
+        "https://careers.example.com/jobs",
     ]
 
     results = probe_feed_urls(lines)
@@ -464,3 +466,218 @@ def test_batch_absorbs_real_invalid_timeout_without_raising():
 
     assert len(results) == 1
     assert results[0].status == "unreachable"
+
+
+# ───────────────────── Workday and Gem (#1506) ─────────────────────
+#
+# Response bodies are the ones the live endpoints returned on 2026-12-08,
+# trimmed to the fields that matter, under tests/fixtures/feed_probe/.
+
+_FIXTURES = Path(__file__).parent / "fixtures" / "feed_probe"
+
+
+def _recorded(name: str, status_code: int) -> MagicMock:
+    resp = MagicMock(status_code=status_code)
+    resp.json.return_value = json.loads((_FIXTURES / name).read_text())
+    return resp
+
+
+_WD_LINE = "https://acme.wd5.myworkdayjobs.com/External_Careers  # Acme"
+_GEM_LINE = "https://jobs.gem.com/acme  # Acme"
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_live_workday_board_is_live_and_posts_to_the_cxs_list_endpoint(mock_post):
+    mock_post.return_value = _recorded("workday_list_live.json", 200)
+
+    result = probe_feed_line(_WD_LINE)
+
+    assert result is not None
+    assert result.status == "live"
+    assert result.kind == "workday"
+    assert result.slug == "acme/External_Careers"
+    assert result.http_status == 200
+    assert result.reason == "Working — this job board answered."
+    assert result.company == "Acme"
+    args, kwargs = mock_post.call_args
+    assert args[0] == "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External_Careers/jobs"
+    assert kwargs["json"]["limit"] == 1
+    assert kwargs["headers"]["User-Agent"] == "findajob-pipeline/1.0 (personal job search tool)"
+    assert kwargs["timeout"] == 8.0
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_workday_404_is_a_missing_site(mock_post):
+    mock_post.return_value = _recorded("workday_list_404_missing_site.json", 404)
+
+    result = probe_feed_line(_WD_LINE)
+
+    assert result is not None
+    assert result.status == "dead"
+    assert result.http_status == 404
+    assert result.reason == (
+        "Not found — this company has no Workday job board named 'External_Careers'. "
+        "The company may have moved its board. Correct the address, or comment the line out."
+    )
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_workday_422_is_a_missing_tenant_or_wrong_pod(mock_post):
+    for fixture in ("workday_list_422_missing_tenant.json", "workday_list_422_wrong_pod.json"):
+        mock_post.return_value = _recorded(fixture, 422)
+
+        result = probe_feed_line(_WD_LINE)
+
+        assert result is not None
+        assert result.status == "dead"
+        assert result.http_status == 422
+        assert result.reason == (
+            "Not found — Workday doesn't know the company 'acme' at this address. "
+            "The company name or the number after 'wd' may be wrong. "
+            "Correct the address, or comment the line out."
+        )
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_workday_429_5xx_and_network_errors_are_couldnt_check(mock_post):
+    for code in (429, 500, 503, 401):
+        mock_post.return_value = MagicMock(status_code=code)
+        result = probe_feed_line(_WD_LINE)
+        assert result is not None
+        assert result.status == "unreachable", code
+        assert result.reason == "Couldn't check this board right now. Try again later."
+
+    mock_post.side_effect = requests.exceptions.ConnectionError("dns fail")
+    result = probe_feed_line(_WD_LINE)
+    assert result is not None
+    assert result.status == "unreachable"
+    assert result.http_status is None
+    assert result.reason == "Couldn't check this board right now. Try again later."
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_workday_address_with_a_bad_tenant_sends_no_request(mock_post):
+    """The tenant becomes the request's host name. Anything but letters, digits and
+    hyphens (an ``@`` would turn the tenant into userinfo, for example) is refused
+    before a request is built."""
+    for line in (
+        "https://ev:il@acme.wd5.myworkdayjobs.com/External",
+        "https://a%2fb.wd5.myworkdayjobs.com/External",
+        "https://a\\b.wd5.myworkdayjobs.com/External",
+    ):
+        result = probe_feed_line(line)
+        assert result is not None
+        assert result.kind == "workday", line
+        assert result.status == "dead", line
+        assert result.reason == (
+            "This doesn't look like a Workday job board address. Check the address, or comment the line out."
+        )
+    # A dotted userinfo never matches the adapter's pattern, so triage ignores it and
+    # the probe reports it as unsupported, again without a request.
+    result = probe_feed_line("https://evil.example@acme.wd5.myworkdayjobs.com/External")
+    assert result is not None
+    assert result.status == "unsupported"
+    mock_post.assert_not_called()
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_workday_site_is_quoted_into_the_path(mock_post):
+    """The site is a path segment. Quoting it keeps ``..`` or ``%`` from moving the request."""
+    mock_post.return_value = _recorded("workday_list_live.json", 200)
+
+    probe_feed_line("https://acme.wd5.myworkdayjobs.com/a%2e%2e")
+
+    url = mock_post.call_args.args[0]
+    assert url.startswith("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/")
+    assert url == "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/a%252e%252e/jobs"
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_live_gem_board_is_live_and_posts_the_board_list_query(mock_post):
+    mock_post.return_value = _recorded("gem_board_live.json", 200)
+
+    result = probe_feed_line(_GEM_LINE)
+
+    assert result is not None
+    assert result.status == "live"
+    assert result.kind == "gem"
+    assert result.slug == "acme"
+    assert result.reason == "Working — this job board answered."
+    args, kwargs = mock_post.call_args
+    assert args[0] == "https://jobs.gem.com/api/public/graphql/batch"
+    assert kwargs["json"][0]["variables"] == {"boardId": "acme"}
+    assert kwargs["json"][0]["operationName"] == "JobBoardList"
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_live_gem_board_with_no_postings_is_still_live(mock_post):
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = [
+        {"data": {"oatsExternalJobPostings": {"jobPostings": []}, "jobBoardExternal": {"teamDisplayName": "Acme"}}}
+    ]
+    mock_post.return_value = resp
+
+    result = probe_feed_line(_GEM_LINE)
+
+    assert result is not None
+    assert result.status == "live"
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_missing_gem_board_is_dead_although_gem_answers_200(mock_post):
+    mock_post.return_value = _recorded("gem_board_missing.json", 200)
+
+    result = probe_feed_line(_GEM_LINE)
+
+    assert result is not None
+    assert result.status == "dead"
+    assert result.http_status == 200
+    assert result.reason == (
+        "Not found — Gem has no job board named 'acme'. "
+        "The company may have moved its board. Correct the address, or comment the line out."
+    )
+
+
+@patch("findajob.fetchers.feed_probe.requests.post")
+def test_gem_errors_and_odd_bodies_are_couldnt_check(mock_post):
+    """Gem's endpoint is shared by every board, so a non-200, a GraphQL error, or a body
+    of the wrong shape says nothing about this board (#1458)."""
+    bad_json = MagicMock(status_code=200)
+    bad_json.json.side_effect = ValueError("not json")
+    graphql_error = MagicMock(status_code=200)
+    graphql_error.json.return_value = [{"errors": [{"message": "boom"}]}]
+    nulled_listing = MagicMock(status_code=200)
+    nulled_listing.json.return_value = [{"data": {"oatsExternalJobPostings": None, "jobBoardExternal": None}}]
+    not_a_list = MagicMock(status_code=200)
+    not_a_list.json.return_value = {"data": {}}
+    for resp in (
+        MagicMock(status_code=429),
+        MagicMock(status_code=502),
+        bad_json,
+        graphql_error,
+        nulled_listing,
+        not_a_list,
+    ):
+        mock_post.return_value = resp
+        result = probe_feed_line(_GEM_LINE)
+        assert result is not None
+        assert result.status == "unreachable"
+        assert result.reason == "Couldn't check this board right now. Try again later."
+
+    mock_post.side_effect = requests.exceptions.Timeout("slow")
+    result = probe_feed_line(_GEM_LINE)
+    assert result is not None
+    assert result.status == "unreachable"
+
+
+@patch("findajob.fetchers.feed_probe.requests.get")
+def test_unsupported_reason_names_all_five_checked_systems(mock_get):
+    result = probe_feed_line("https://careers.example.com/jobs")
+
+    assert result is not None
+    assert result.status == "unsupported"
+    assert result.reason == (
+        "findajob can't check this kind of job board. It checks Greenhouse, Ashby, Lever, Workday "
+        "and Gem boards. Comment this line out, or check whether the company posts its jobs on one of those."
+    )
+    mock_get.assert_not_called()
