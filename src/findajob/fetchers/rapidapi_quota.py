@@ -395,7 +395,9 @@ def _log_fault(phase: str, exc: BaseException, host: str | None, purpose: str | 
         first = phase not in _fault_phases_logged
         _fault_phases_logged.add(phase)
     if first:
-        log_event("rapidapi_quota_guard_fault", phase=phase, reason=type(exc).__name__, host=host, purpose=purpose)
+        # Called from except handlers on paths that must still return or refuse; a log failure must not escape.
+        with contextlib.suppress(Exception):
+            log_event("rapidapi_quota_guard_fault", phase=phase, reason=type(exc).__name__, host=host, purpose=purpose)
 
 
 @contextlib.contextmanager
@@ -526,14 +528,7 @@ def rapidapi_get(
         )
 
     if reservation is not None and reservation.warned:
-        used, limit = used_this_period(reservation.row, settings, now)
-        log_event(
-            "rapidapi_quota_warning",
-            host=host,
-            used=used,
-            limit=limit,
-            reopens_on=reopens_on(reservation.row, now).isoformat(),
-        )
+        log_event("rapidapi_quota_warning", **_usage_fields(reservation.row, settings, now))
     if purpose == "linkedin_get" and not retry:
         _pay_off_owed()
 
@@ -580,6 +575,23 @@ def _log_refused() -> None:
     )
 
 
+def _usage_fields(row: QuotaRow, settings: GuardSettings, now: datetime) -> dict[str, Any]:
+    """Fields of the usage and warning events: this instance's count, plus what the last headers say."""
+    fields: dict[str, Any] = {
+        "host": row.host,
+        "period": reopens_on(row, now).isoformat(),
+        "count": row.period_count,
+        "plan_bills_overage": settings.plan_bills_overage,
+    }
+    if row.hdr_limit is not None:
+        fields["limit"] = row.hdr_limit
+    if row.hdr_remaining is not None and headers_fresh(row, now):
+        fields["remaining"] = row.hdr_remaining
+    if row.hdr_reset_at is not None:
+        fields["reset_at"] = row.hdr_reset_at.isoformat()
+    return fields
+
+
 def _log_usage() -> None:
     from findajob.fetchers.adapters._keys import resolve_rapidapi_key
 
@@ -596,20 +608,7 @@ def _log_usage() -> None:
             if stored.usage_logged_on == today:
                 continue
             row = roll_period(stored, now)
-            used, _limit = used_this_period(row, settings, now)
-            fields: dict[str, Any] = {
-                "host": row.host,
-                "period": reopens_on(row, now).isoformat(),
-                "count": used,
-                "plan_bills_overage": settings.plan_bills_overage,
-            }
-            if row.hdr_limit is not None:
-                fields["limit"] = row.hdr_limit
-            if row.hdr_remaining is not None and headers_fresh(row, now):
-                fields["remaining"] = row.hdr_remaining
-            if row.hdr_reset_at is not None:
-                fields["reset_at"] = row.hdr_reset_at.isoformat()
-            pending.append(fields)
+            pending.append(_usage_fields(row, settings, now))
             save_row(conn, replace(stored, usage_logged_on=today))
     for fields in pending:
         log_event("rapidapi_quota_usage", **fields)

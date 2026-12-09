@@ -381,7 +381,7 @@ def test_warning_once_per_period_only_when_overage_billed(seed, get_mock, events
     for _ in range(4):  # 119, 120 (80% of 150), 121, 122
         go()
     warned = names(events, "rapidapi_quota_warning")
-    assert len(warned) == 1 and warned[0]["used"] == 120 and warned[0]["limit"] == 150
+    assert len(warned) == 1 and warned[0]["count"] == 120
     assert stored().warned_at is not None
 
     events.clear()
@@ -423,8 +423,46 @@ def test_emit_run_summary_reports_known_limit_and_remaining(seed, events, monkey
     seed(hdr_limit=150, hdr_remaining=40, hdr_seen_at=NOW, hdr_reset_at=reset, period_end=reset)
     emit_run_summary()
     usage = names(events, "rapidapi_quota_usage")[0]
-    assert usage["limit"] == 150 and usage["remaining"] == 40 and usage["count"] == 110
+    assert usage["limit"] == 150 and usage["remaining"] == 40 and usage["count"] == 0
     assert usage["reset_at"] == reset.isoformat()
+
+
+def test_warning_and_usage_events_share_one_field_set(seed, get_mock, events, monkeypatch):
+    monkeypatch.setenv("RAPIDAPI_KEY", "test-key")
+    seed(period_count=119)
+    get_mock.return_value = _response(
+        200,
+        {
+            "x-ratelimit-requests-limit": "150",
+            "x-ratelimit-requests-remaining": "40",
+            "x-ratelimit-requests-reset": "86400",
+        },
+    )
+    go()  # count 120 crosses 80%; no snapshot yet, so the warning has no remaining
+    go()  # second call now sees fresh headers, no second warning
+    emit_run_summary()
+    warned = names(events, "rapidapi_quota_warning")
+    usage = names(events, "rapidapi_quota_usage")
+    assert len(warned) == 1 and len(usage) == 1
+    assert warned[0]["count"] == 120
+    assert set(warned[0]) <= set(usage[0]) and {"host", "period", "count", "plan_bills_overage"} <= set(warned[0])
+
+    # Same row state, same key set.
+    events.clear()
+    reset_run_state()
+    seed(
+        period_count=125,
+        hdr_limit=150,
+        hdr_remaining=25,
+        hdr_seen_at=NOW,
+        hdr_reset_at=NOW + timedelta(days=3),
+        period_end=NOW + timedelta(days=3),
+    )
+    go()  # 126; warned_at was cleared by the reseed, so this warns
+    row = stored()
+    seed(**{f: getattr(row, f) for f in row.__dataclass_fields__ if f not in ("host", "key_fp", "usage_logged_on")})
+    emit_run_summary()
+    assert set(names(events, "rapidapi_quota_warning")[0]) == set(names(events, "rapidapi_quota_usage")[0])
 
 
 def test_emit_run_summary_reports_refusals(seed, get_mock, events, monkeypatch):
@@ -491,3 +529,22 @@ def test_no_guard_event_looks_like_an_error_or_leaks_the_key(seed, get_mock, eve
         assert not {"error", "exception", "failed"} & set(fields)
     logged = repr(events)
     assert "test-key" not in logged and key_fingerprint("test-key") not in logged
+
+
+def test_record_path_survives_a_failing_log(seed, get_mock, monkeypatch):
+    seed()
+    real = rapidapi_quota.save_row
+    calls: list[int] = []
+
+    def flaky(conn, row):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("disk")
+        real(conn, row)
+
+    def broken_log(name, **fields):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rapidapi_quota, "save_row", flaky)
+    monkeypatch.setattr(rapidapi_quota, "log_event", broken_log)
+    assert go() is get_mock.return_value
