@@ -380,9 +380,15 @@ def main(gmail_since_days: int | None = None):
     pending_duplicates: list[tuple[str, str]] = []
 
     for job in [*waiting, *raw_jobs]:
+        # A waiting row (#1529) that a filter below now stops would never settle or age out;
+        # each such branch drops its waits row (the delete commits).
         if not job.get("title") or not job.get("url"):
+            if job.get("_wait_retry"):
+                company_waits.remove(conn, job.get("url", ""))
             continue
         if not is_http_url(job["url"]):
+            if job.get("_wait_retry"):
+                company_waits.remove(conn, job["url"])
             log_event(
                 "ingest_skipped",
                 reason="non_http_url",
@@ -396,6 +402,8 @@ def main(gmail_since_days: int | None = None):
         # 1. LinkedIn "Jobs similar to" recommendations-carousel items.
         #    These aren't real jobs — the API returned a UI element.
         if is_ingest_noise_title(job.get("title", "")):
+            if job.get("_wait_retry"):
+                company_waits.remove(conn, job["url"])
             log_event(
                 "ingest_skipped",
                 reason="jobs_similar_to",
@@ -471,8 +479,10 @@ def main(gmail_since_days: int | None = None):
                 now,
             ),
         )
-        if job.get("_wait_retry"):
-            company_waits.remove(conn, job["url"], commit=False)  # leaves the waits table in the insert's commit
+        if job.get("source") == "gmail_linkedin":
+            # Any LinkedIn alert insert clears a waiting row for its URL, retried or not (#1529), in the
+            # insert's commit: a fresh alert that arrives with a company must not leave the URL waiting.
+            company_waits.remove(conn, job["url"], commit=False)
         conn.commit()
         write_audit(conn, job_id, "stage", None, "discovered")
         new_count += 1

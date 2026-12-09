@@ -501,3 +501,52 @@ def test_gets_run_with_no_write_lock_held(tmp_path: Path, monkeypatch) -> None:
     conn = _db(tmp_path)
     assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
     assert [r["url"] for r in _waits(conn)] == [_url(2)]
+
+
+# ── Review fixes: a waiting row is cleared on any insert, filter stop or first-dedup hit ─
+
+
+def test_waiting_row_now_a_noise_title_is_dropped_without_a_get(tmp_path: Path, monkeypatch) -> None:
+    seed = _seed(tmp_path)
+    _seed_wait(seed, 1, title="Jobs similar to Senior Widget Engineer")
+    seed.close()
+    calls: list[str] = []
+
+    events = _triage(tmp_path, monkeypatch, [], _fake_fetch(calls))
+
+    assert calls == []
+    assert _waits(_db(tmp_path)) == []
+    assert [kw["reason"] for kw in _named(events, "ingest_skipped")] == ["jobs_similar_to"]
+    assert _complete(events)["noise_skipped"] == 1
+
+
+def test_waiting_url_arriving_with_a_company_clears_the_wait(tmp_path: Path, monkeypatch) -> None:
+    seed = _seed(tmp_path)
+    _seed_wait(seed, 1)
+    seed.close()
+    calls: list[str] = []
+    alert = {**_alert(1, title="Senior Software Engineer"), "company": "Example Corp"}
+
+    events = _triage(tmp_path, monkeypatch, [_GmailAlerts([alert])], _fake_fetch(calls, outcome="no_company"))
+
+    # The retry's get (still no company), then the fresh row's JD get after its insert: 2, never more.
+    assert calls == [_url(1), _url(1)]
+    conn = _db(tmp_path)
+    assert _waits(conn) == []
+    [job] = conn.execute("SELECT company FROM jobs").fetchall()
+    assert job["company"] == "Example Corp"
+    assert _complete(events)["new"] == 1
+
+
+def test_retry_absorbed_at_first_dedup_loses_its_waits_row(tmp_path: Path, monkeypatch) -> None:
+    seed = _seed(tmp_path)
+    _seed_job(seed, "Senior Widget Engineer", "Example Corp", "", _url(1))
+    _seed_wait(seed, 1)
+    seed.close()
+    calls: list[str] = []
+
+    events = _triage(tmp_path, monkeypatch, [], _fake_fetch(calls, company="Example Corp"))
+
+    assert calls == []
+    assert _waits(_db(tmp_path)) == []
+    assert _complete(events)["dupes"] == 1
