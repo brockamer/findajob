@@ -176,6 +176,25 @@ def test_name_request_raising_never_switches(web: _Web) -> None:
     assert resolve("Acme", "lever", "acme-old").outcome == "unreachable"
 
 
+@pytest.mark.parametrize("failure", [(503, ""), requests.ConnectionError("down")])
+def test_liveness_failure_next_to_a_verified_board_is_unreachable(
+    web: _Web, failure: tuple[int, str] | Exception
+) -> None:
+    # A failed probe could hide a second board with the same name, so the verified one is not enough.
+    web.routes[GH_LIVE.format(slug="acme")] = (200, {"jobs": []})
+    web.routes[GH_NAME.format(slug="acme")] = (200, {"name": "Acme"})
+    web.routes[ASHBY_LIVE.format(slug="acme")] = failure
+    assert resolve("Acme", "lever", "acme-old").outcome == "unreachable"
+
+
+def test_liveness_failure_with_only_404s_is_unreachable(web: _Web) -> None:
+    # none_found uses up the one operator alert; a lookup that partly failed must not end there.
+    web.routes[LEVER_LIVE.format(slug="acme")] = (429, "")
+    result = resolve("Acme", "greenhouse", "acme-old")
+    assert result.outcome == "unreachable"
+    assert result.requests > 0
+
+
 def test_excluded_target_is_never_probed(web: _Web) -> None:
     web.routes[ASHBY_LIVE.format(slug="acme")] = (200, {"jobs": []})
     web.routes[ASHBY_NAME.format(slug="acme")] = (200, "<title>Acme Robotics Jobs</title>")

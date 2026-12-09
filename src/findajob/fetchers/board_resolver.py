@@ -8,6 +8,7 @@ so every doubt resolves to "do nothing":
 
 * two boards verify                     -> ``ambiguous``
 * a live board's name could not be read -> ``unreachable`` (retried later, never switched)
+* any request failed, even a liveness probe -> ``unreachable`` (it could hide a second board)
 * a live board with a different name    -> ``unverified``
 
 The feed-repair step (#1473) calls it for each dead board. The onboarding
@@ -265,15 +266,14 @@ def _resolve(
     n = counter.n
     if len(verified) >= 2:
         return Resolution("ambiguous", requests=n)
-    if unknown:
+    if unknown or any(state == "failed" for state in liveness):
+        # Incomplete evidence: a failed request could hide a second board with the same name.
         return Resolution("unreachable", requests=n)
     if len(verified) == 1:
         kind, slug, display = verified[0]
         return Resolution("repaired", kind, slug, REPAIR_URLS[kind].format(slug=slug), display, requests=n)
     if live:
         return Resolution("unverified", requests=n)
-    if n > 0 and liveness and all(state == "failed" for state in liveness):
-        return Resolution("unreachable", requests=n)
     return Resolution("none_found", requests=n)
 
 
@@ -294,8 +294,9 @@ def resolve(
     undid: they are never requested, so they never count toward "exactly one".
 
     The outcome rules, in order: two or more verified boards is ``ambiguous``; any live board whose
-    name could not be read is ``unreachable``; one verified board is ``repaired``; a live board with
-    no matching name is ``unverified``; no board answering at all is ``unreachable``; else ``none_found``.
+    name could not be read, or any failed liveness request (an exception, 429 or 5xx), is
+    ``unreachable`` (retried later, never switched, never alerted); one verified board is
+    ``repaired``; a live board with no matching name is ``unverified``; else ``none_found``.
 
     Exactly one ``board_resolve`` event is logged per call. It carries no company name.
     The onboarding slug finder (#1139) reuses this function.
