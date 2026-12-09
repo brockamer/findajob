@@ -227,7 +227,9 @@ def detect_dead_boards(events: list[dict]) -> list[BoardRef]:
         if not ats:
             continue
         dead.add(BoardRef(ats, slug))
-    return sorted(dead)
+    # ``site`` is None for a generic ``<ats>_fetch_skip``, so sort on "" for it: a corrupt
+    # line must never make the comparison raise.
+    return sorted(dead, key=lambda b: (b.kind, b.slug, b.site or ""))
 
 
 def _answered_boards(events: list[dict]) -> set[BoardRef]:
@@ -286,7 +288,7 @@ def events_since(since: str, path: str | None = None) -> list[dict]:
     """
     events: list[dict] = []
     try:
-        with open(path or audit.LOG_PATH) as f:
+        with open(path or audit.LOG_PATH, errors="replace") as f:
             for line in f:
                 try:
                     e = json.loads(line)

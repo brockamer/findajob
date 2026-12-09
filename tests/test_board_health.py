@@ -93,7 +93,7 @@ class TestDetectDeadSlugs:
         events = [
             _skip("greenhouse", "acme", 500),
             _skip("ashby", "widgetco", 429),
-            _skip("lever", "stripe", 403),
+            _skip("lever", "gadgetco", 403),
         ]
         assert _labels(events) == []
 
@@ -194,6 +194,15 @@ class TestEventsSince:
         monkeypatch.setattr(audit, "LOG_PATH", str(log_path))
         assert events_since("2026-12-09") == [good]
 
+    def test_invalid_utf8_byte_does_not_raise(self, tmp_path, monkeypatch):
+        log_path = tmp_path / "pipeline.jsonl"
+        good = {"ts": "2026-12-09T00:00:00+00:00", "event": "greenhouse_fetch_skip", "slug": "acme", "status": 404}
+        log_path.write_bytes(
+            b'{"ts": "2026-12-09T00:00:00+00:00", "event": "\xff"}\n' + json.dumps(good).encode() + b"\n"
+        )
+        monkeypatch.setattr(audit, "LOG_PATH", str(log_path))
+        assert good in events_since("2026-12-09")
+
     def test_explicit_path_wins(self, tmp_path):
         log_path = tmp_path / "other.jsonl"
         event = {"ts": "2026-12-09T00:00:00+00:00", "event": "x"}
@@ -229,11 +238,28 @@ class TestDetectDeadWorkdayAndGem:
     def test_workday_bad_tenant_ignored(self):
         events = [
             {"event": "workday_cxs_list_skip", "site": "Careers", "status": 404},
-            {"event": "workday_cxs_list_skip", "tenant": "", "status": 404},
-            {"event": "workday_cxs_list_skip", "tenant": 7, "status": 404},
-            {"event": "workday_cxs_list_skip", "tenant": ["acme"], "status": 422},
+            {"event": "workday_cxs_list_skip", "tenant": "", "site": "Careers", "status": 404},
+            {"event": "workday_cxs_list_skip", "tenant": 7, "site": "Careers", "status": 404},
+            {"event": "workday_cxs_list_skip", "tenant": ["acme"], "site": "Careers", "status": 422},
         ]
         assert _labels(events) == []
+
+    def test_workday_bad_site_ignored(self):
+        events = [
+            {"event": "workday_cxs_list_skip", "tenant": "acme", "status": 404},
+            {"event": "workday_cxs_list_skip", "tenant": "acme", "site": "", "status": 404},
+            {"event": "workday_cxs_list_skip", "tenant": "acme", "site": 7, "status": 404},
+            {"event": "workday_cxs_list_skip", "tenant": "acme", "site": ["Careers"], "status": 422},
+        ]
+        assert _labels(events) == []
+
+    def test_site_less_and_sited_workday_boards_sort_without_raising(self):
+        """A generic ``workday_fetch_skip`` makes a BoardRef with no site; sorting must not raise."""
+        events = [
+            {"event": "workday_cxs_list_skip", "tenant": "acme", "site": "Careers", "status": 404},
+            {"event": "workday_fetch_skip", "slug": "acme", "status": 404},
+        ]
+        assert _labels(events) == ["workday/acme", "workday/acme/Careers"]
 
     def test_gem_board_not_found_flagged_and_deduped(self):
         events = [
