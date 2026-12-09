@@ -13,7 +13,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Fixed
 
 - **Verify feed URLs and the onboarding feed check now check Workday and Gem boards.** They used to call a working Workday or Gem line unsupported and say to comment it out. A missing Workday site or company, a Workday address on the wrong server, and a Gem board that no longer exists now show as not found, with a plain reason. A rate limit or server error shows as "couldn't check right now". The Gem source's connection test no longer reports a missing board as working. (#1506)
-- **A Workday line copied from a browser, with a language segment such as `/en-US/` before the site, now fetches that company's jobs.** It used to read the language as the site, so triage found nothing for the line, and the health check and Verify feed URLs called a working board not found. A line with and without the segment counts as one board. (#1525)
+- **A Workday line copied from a browser, with a language segment such as `/en-US/` before the site, now fetches that company's jobs.** It used to read the language as the site, so triage found nothing for the line, and the health check and Verify feed URLs called a working board not found. A line with and without the segment counts as one board, and a `# Company` comment after a Workday address is no longer read into the site name. (#1525)
 
 ## [0.45.0] — 2026-12-07
 

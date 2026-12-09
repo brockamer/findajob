@@ -119,14 +119,40 @@ class TestTenantExtraction:
         )._parse_tenants()
         assert tenants == [("acme", "wd5", "en"), ("beta", "wd5", "en")]
 
-    @pytest.mark.parametrize("tail", ["job/Remote/Engineer_R123", "details/Engineer_R123"])
+    @pytest.mark.parametrize(
+        "tail",
+        [
+            "job/Remote/Engineer_R123",
+            "details/Engineer_R123",
+            "jobs/x",
+            "login",
+            "userHome",
+            "apply/x",
+            "introduceYourself",
+            "jobAlerts",
+        ],
+    )
     def test_site_that_looks_like_a_language_is_kept_before_a_job_path(self, feed_urls, tail: str) -> None:
-        """``/<site>/job/...`` is a posting address on a site named like a
-        language; ``job`` and ``details`` are never a site."""
+        """``/<site>/job/...`` and the other Workday page addresses keep a site
+        named like a language; a Workday page name is never a site."""
         tenants = WorkdayCXSAdapter(
             feed_urls_path=feed_urls([f"https://acme.wd5.myworkdayjobs.com/hr/{tail}"])
         )._parse_tenants()
         assert tenants == [("acme", "wd5", "hr")]
+
+    @pytest.mark.parametrize("locale", ["EN-US", "En-us"])
+    def test_language_segment_in_any_case_is_skipped(self, feed_urls, locale: str) -> None:
+        tenants = WorkdayCXSAdapter(
+            feed_urls_path=feed_urls([f"https://acme.wd5.myworkdayjobs.com/{locale}/External"])
+        )._parse_tenants()
+        assert tenants == [("acme", "wd5", "External")]
+
+    @pytest.mark.parametrize("path", ["External", "en-US/External"])
+    def test_inline_company_comment_is_not_read_into_the_site(self, feed_urls, path: str) -> None:
+        tenants = WorkdayCXSAdapter(
+            feed_urls_path=feed_urls([f"https://acme.wd5.myworkdayjobs.com/{path}  # Acme"])
+        )._parse_tenants()
+        assert tenants == [("acme", "wd5", "External")]
 
     def test_dedupes_a_board_with_and_without_the_language_segment(self, feed_urls) -> None:
         tenants = WorkdayCXSAdapter(
