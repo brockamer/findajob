@@ -162,8 +162,9 @@ class LinkedInJobResult:
 
     ``ok`` and ``no_company`` are answers about the posting; ``row_error`` is an
     answer that the posting is unusable (``hasError`` or HTTP 404). ``account_error``
-    (no key, 401/403/5xx, 429 after its retry, a timeout) and ``refused`` (the quota
-    guard declined the request) say nothing about the row.
+    (no key, 401/403/5xx, 429 after its retry, a timeout, a bad body or any other
+    error) and ``refused`` (the quota guard declined the request) say nothing about
+    the row.
     """
 
     description: str | None
