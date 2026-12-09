@@ -10,6 +10,14 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Migration required
+
+- **Migration 0027 adds the `dead_boards` table.** It applies itself when the container starts and only adds a table, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1473)
+
+### Changed
+
+- **findajob now repairs a company job board that stops answering when it can find the board's one new address, and tells whoever runs findajob once about a board it can't repair, instead of listing every dead board in the health check every day.** Settings → Feed URLs shows one plain line for a board that is down. (#1473)
+
 ## [0.46.0] — 2026-12-09
 
 This release stops findajob from calling a paid job search service once its plan would start billing extra, and keeps a LinkedIn job alert that arrives without its company instead of throwing it away.

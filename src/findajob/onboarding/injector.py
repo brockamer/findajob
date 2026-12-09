@@ -30,6 +30,7 @@ from findajob import openrouter_credits
 from findajob.audit import log_event
 from findajob.env_file import check_value
 from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS, active_sources_lock
+from findajob.fetchers.board_health import feed_urls_lock
 from findajob.llm.model_resolver import free_mode_enabled
 
 # Imported lazily inside inject() to avoid a circular import on the
@@ -520,8 +521,14 @@ def inject(
 
         # Commit: os.replace every staged tempfile into place. The active-sources
         # lock is held across the commit so a triage swap of a retired source
-        # cannot write its stale list over this run's choice (#1488).
-        with active_sources_lock(base_root / _DERIVED_ACTIVE_SOURCES_RELPATH):
+        # cannot write its stale list over this run's choice (#1488). The feed_urls
+        # lock is held too, so a triage board repair cannot write a stale copy of
+        # feed_urls.txt over the injected one (#1473). The order is fixed: triage
+        # never holds both, so this cannot deadlock.
+        with (
+            active_sources_lock(base_root / _DERIVED_ACTIVE_SOURCES_RELPATH),
+            feed_urls_lock(base_root / "config" / "feed_urls.txt"),
+        ):
             for tmp_name, dest in tempfiles:
                 os.replace(tmp_name, dest)
         tempfiles = []  # all committed

@@ -206,3 +206,50 @@ def test_tools_page_links_to_config(client: TestClient) -> None:
     html = resp.text
     assert 'href="/config/"' in html
     assert "Edit config files" in html or "Config editor" in html
+
+
+def _recording_lock(seen: list[str], base_root: Path, *, fail: bool = False):
+    import contextlib
+
+    @contextlib.contextmanager
+    def _lock(path: Path):
+        if fail:
+            raise OSError(13, "Permission denied", str(path))
+        seen.append(f"lock {path.name}")
+        yield
+        seen.append(f"unlock, file={path.read_text()!r}")
+
+    return _lock
+
+
+def test_feed_urls_save_holds_the_feed_urls_lock(client: TestClient, base_root: Path, monkeypatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr("findajob.web.routes.config.feed_urls_lock", _recording_lock(seen, base_root))
+
+    resp = client.post(
+        "/config/files/config/feed_urls.txt",
+        data={"content": "https://jobs.lever.co/acme  # Acme\n"},
+    )
+
+    assert resp.status_code == 200
+    assert seen == ["lock feed_urls.txt", "unlock, file='https://jobs.lever.co/acme  # Acme\\n'"]
+
+
+def test_other_files_do_not_take_the_feed_urls_lock(client: TestClient, base_root: Path, monkeypatch) -> None:
+    seen: list[str] = []
+    monkeypatch.setattr("findajob.web.routes.config.feed_urls_lock", _recording_lock(seen, base_root))
+
+    resp = client.post("/config/files/config/jsearch_queries.txt", data={"content": "a query\n"})
+
+    assert resp.status_code == 200
+    assert seen == []
+
+
+def test_a_lock_failure_still_saves(client: TestClient, base_root: Path, monkeypatch) -> None:
+    monkeypatch.setattr("findajob.web.routes.config.feed_urls_lock", _recording_lock([], base_root, fail=True))
+
+    resp = client.post("/config/files/config/feed_urls.txt", data={"content": "widget-co\n"})
+
+    assert resp.status_code == 200
+    assert 'data-outcome="success"' in resp.text
+    assert (base_root / "config" / "feed_urls.txt").read_text() == "widget-co\n"

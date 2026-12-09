@@ -270,3 +270,30 @@ def test_inject_commits_active_sources_under_the_shared_lock(tmp_path: Path, mon
 
     assert seen[0] == "lock active_sources.txt"
     assert seen[1].startswith("unlock, file='#")  # the header-only file landed while the lock was held
+
+
+def test_inject_commits_feed_urls_under_its_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The commit holds the feed_urls lock, so a triage board repair that holds it
+    cannot write a stale copy over the injected file (#1473)."""
+    import contextlib
+
+    import findajob.onboarding.injector as inj
+
+    _make_dirs(tmp_path)
+    seen: list[str] = []
+
+    @contextlib.contextmanager
+    def _lock(path: Path):
+        seen.append(f"lock {path.name}")
+        yield
+        seen.append(f"unlock, file={path.read_text()!r}")
+
+    monkeypatch.setattr(inj, "feed_urls_lock", _lock)
+    emission = (
+        _emission_with_no_source()
+        + "\n<<<FILE: feed-urls.txt>>>\nhttps://jobs.lever.co/acme  # Acme\n<<<END FILE: feed-urls.txt>>>\n"
+    )
+    inject(tmp_path, parse_emission(emission).found, skip_smoke_check=True)
+
+    assert seen[0] == "lock feed_urls.txt"
+    assert "jobs.lever.co/acme" in seen[1]

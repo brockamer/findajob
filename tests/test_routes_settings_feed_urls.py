@@ -132,3 +132,93 @@ def test_verify_clean_live_feed_has_no_label_warning(client: TestClient, feed_ur
         resp = client.post("/settings/feed-urls/verify")
     assert resp.status_code == 200
     assert "show as your company name" not in resp.text.lower()
+
+
+# --- #1473: one plain line for a company job board that is down -------------------------------
+
+USER_LINE = "findajob can't reach Acme's job board right now, so jobs from Acme may not show up for a while."
+
+
+def _record(tmp_path: Path, address: str, company: str | None, *, repaired_to: str | None = None) -> None:
+    from contextlib import closing
+
+    from findajob.db import connect
+    from findajob.fetchers import dead_boards_store
+
+    with closing(connect(tmp_path / "pipeline.db")) as conn:
+        dead_boards_store.record_dead(conn, address, "lever", company, "2026-12-01 00:00:00")
+        if repaired_to is not None:
+            conn.execute(
+                "UPDATE dead_boards SET repaired_to = ?, repaired_at = ? WHERE address = ?",
+                (repaired_to, "2026-12-02 00:00:00", address),
+            )
+            conn.commit()
+
+
+def test_down_board_shows_the_user_line(client: TestClient, feed_urls_path: Path, tmp_path: Path) -> None:
+    feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\n")
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme")
+    resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert USER_LINE in resp.text
+    assert 'data-testid="board-down-notice"' in resp.text
+
+
+def test_repaired_unnamed_and_unlisted_rows_show_nothing(
+    client: TestClient, feed_urls_path: Path, tmp_path: Path
+) -> None:
+    feed_urls_path.write_text(
+        "https://jobs.lever.co/repaired  # Acme\nhttps://jobs.lever.co/unnamed\nhttps://jobs.lever.co/live  # Live Co\n"
+    )
+    _record(tmp_path, "https://jobs.lever.co/repaired", "Acme", repaired_to="https://jobs.ashbyhq.com/acme")
+    _record(tmp_path, "https://jobs.lever.co/unnamed", None)
+    _record(tmp_path, "https://jobs.lever.co/gone", "Acme")  # no longer listed
+    resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert "can't reach" not in resp.text
+    assert 'data-testid="board-down-notice"' not in resp.text
+
+
+def test_database_trouble_shows_the_page_without_a_line(
+    client: TestClient, feed_urls_path: Path, tmp_path: Path
+) -> None:
+    import sqlite3
+
+    feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\n")
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme")  # without the failure, the line would show
+    with patch(
+        "findajob.fetchers.dead_boards_store.all_rows", side_effect=sqlite3.OperationalError("no such table")
+    ) as all_rows:
+        resp = client.get("/settings/feed-urls/")
+    all_rows.assert_called_once()
+    assert resp.status_code == 200
+    assert "jobs.lever.co/acme" in resp.text
+    assert "can't reach" not in resp.text
+
+
+def test_two_down_boards_of_one_company_show_one_line(client: TestClient, feed_urls_path: Path, tmp_path: Path) -> None:
+    feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\nhttps://jobs.ashbyhq.com/acme-two  # Acme\n")
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme")
+    _record(tmp_path, "https://jobs.ashbyhq.com/acme-two", "Acme")
+    resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert resp.text.count(USER_LINE) == 1
+
+
+def test_company_name_is_escaped_in_the_user_line(client: TestClient, feed_urls_path: Path, tmp_path: Path) -> None:
+    name = "O'Brien <b>Co"
+    feed_urls_path.write_text(f"https://jobs.lever.co/obrien  # {name}\n")
+    _record(tmp_path, "https://jobs.lever.co/obrien", name)
+    resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert "findajob can't reach O&#39;Brien &lt;b&gt;Co's job board right now" in resp.text
+    assert "<b>Co" not in resp.text
+
+
+def test_unreadable_feed_file_still_shows_the_page(client: TestClient, feed_urls_path: Path, tmp_path: Path) -> None:
+    feed_urls_path.write_text("https://jobs.lever.co/acme  # Acme\n")
+    _record(tmp_path, "https://jobs.lever.co/acme", "Acme")
+    with patch("pathlib.Path.read_text", side_effect=PermissionError("denied")):
+        resp = client.get("/settings/feed-urls/")
+    assert resp.status_code == 200
+    assert "can't reach" not in resp.text

@@ -2,17 +2,22 @@
 
 import os
 import re
+import sqlite3
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
+from findajob.fetchers import dead_boards_store
 from findajob.fetchers.adapters.registry import SkippedSource
+from findajob.fetchers.board_health import listed_addresses
 from findajob.notifications.ntfy import db_connect, recent_log_events, send
 from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
 from findajob.profile import target_role_text
 
+#: A board dead this long (from ``first_dead_at``) whose latest lookup is still unreachable gets the WARN (R4).
+UNREACHABLE_ALERT_AFTER = timedelta(days=7)
 REVIEW_BACKLOG_WARN = 100  # warn if manual_review backlog exceeds this
 TARGET_LOWSCORE_DAYS = 7  # check for mis-scored target company jobs within this window
 TARGET_OVERLAP_MAX_LINES = 5  # cap on listed rule matches in the prefilter/target-role WARN block
@@ -121,86 +126,57 @@ def _quota_paused_sources(events: list[dict]) -> frozenset[str]:
     )
 
 
-_FETCH_SKIP_SUFFIX = "_fetch_skip"
+def _unreachable_long_enough(row: dead_boards_store.DeadBoard, now: datetime) -> bool:
+    if row.resolve_outcome != "unreachable":
+        return False
+    try:
+        first = datetime.strptime(row.first_dead_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return False
+    return now - first >= UNREACHABLE_ALERT_AFTER
 
 
-_WORKDAY_LIST_SKIP = "workday_cxs_list_skip"
-_GEM_BOARD_NOT_FOUND = "gem_board_not_found"
-# Workday answers 404 for a missing site, and 422 for a missing tenant or a
-# real tenant on the wrong ``wdN`` pod. Both mean the configured URL is dead.
-_WORKDAY_DEAD_STATUSES = frozenset({404, 422})
+def _dead_board_lines(
+    rows: list[dead_boards_store.DeadBoard], listed: set[str], *, now: datetime | None = None
+) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    """The operator's lines for dead job boards: ``(lines, repaired_pairs_to_delete, addresses_to_mark_alerted)``.
 
-
-def _detect_dead_slugs(events: list[dict]) -> list[str]:
-    """Return sorted ``ats/slug`` strings for job boards the last search could not find.
-
-    Three kinds of event name a dead board (#983, #1458):
-
-    - ``<ats>_fetch_skip`` with ``slug`` and a literal ``status == 404``, from
-      the direct-fetcher adapters (Greenhouse / Lever / Ashby). The ATS name is
-      the event-name prefix, so a future direct fetcher emitting the same shape
-      is covered without a code edit. API sources (remote_ok / remotive /
-      jobicy / himalayas / algora) emit ``*_fetch_skip`` *without* a ``slug``
-      and are excluded by construction.
-    - ``workday_cxs_list_skip`` with a non-empty string ``tenant`` and status
-      404 or 422 (a gone site, a gone tenant, or a tenant that moved pods),
-      reported as ``workday/<tenant>``. A 429 or 5xx is transient and ignored.
-    - ``gem_board_not_found`` with a non-empty string ``slug``, reported as
-      ``gem/<slug>``. Gem answers HTTP 200 for a missing board, so the adapter
-      writes this event itself. ``gem_graphql_skip`` is never counted: it
-      describes Gem's shared endpoint, not one board.
-
-    A live board that returns 200 with zero postings is never reported. A
-    single stale board is invisible to the source-level dead-feed check
-    (#637), because its source keeps returning jobs from the other boards.
-    Lever's ``status='unexpected_format'`` is a parse failure, not a dead
-    board. Deduped by ``ats/slug`` so a board failing across several runs in
-    the window counts once.
+    A NOTE for every repaired row, listed or not. A WARN for each listed row findajob could not
+    repair and has not yet reported: one whose lookup ended in an alertable outcome, or a board dead
+    for ``UNREACHABLE_ALERT_AFTER`` or more (counted from ``first_dead_at``) whose latest lookup is
+    still unreachable (R4). NOTEs come first, then WARNs, each in address order (#1473).
     """
-    dead: set[str] = set()
-    for e in events:
-        name = e.get("event")
-        # Type-guard: a corrupt jsonl line with a non-string ``event`` must not
-        # raise — cmd_health_check has no try/except around this, so a crash here
-        # would sink the entire daily health report.
-        if not isinstance(name, str):
+    moment = now or datetime.now(UTC)
+    notes: list[str] = []
+    warns: list[str] = []
+    pairs: list[tuple[str, str]] = []
+    marks: list[str] = []
+    for row in sorted(rows, key=lambda r: r.address):
+        if row.repaired_to is not None:
+            notes.append(
+                f"NOTE: findajob moved {row.company}'s job board to its new address, {row.repaired_to} "
+                f"(it was {row.address}). To undo it, put the old line back in config/feed_urls.txt."
+            )
+            pairs.append((row.address, row.repaired_to))
             continue
-        if name == _WORKDAY_LIST_SKIP:
-            tenant = e.get("tenant")
-            status = e.get("status")
-            if isinstance(tenant, str) and tenant and isinstance(status, int) and status in _WORKDAY_DEAD_STATUSES:
-                dead.add(f"workday/{tenant}")
+        if row.alerted_at is not None or row.address not in listed:
             continue
-        if name == _GEM_BOARD_NOT_FOUND:
-            slug = e.get("slug")
-            if isinstance(slug, str) and slug:
-                dead.add(f"gem/{slug}")
+        if row.resolve_outcome not in dead_boards_store.ALERTABLE_OUTCOMES and not _unreachable_long_enough(
+            row, moment
+        ):
             continue
-        if not name.endswith(_FETCH_SKIP_SUFFIX):
-            continue
-        if e.get("status") != 404:
-            continue
-        slug = e.get("slug")
-        if not isinstance(slug, str) or not slug:
-            continue
-        ats = name[: -len(_FETCH_SKIP_SUFFIX)]
-        if not ats:
-            continue
-        dead.add(f"{ats}/{slug}")
-    return sorted(dead)
-
-
-def _dead_slug_warning(dead_slugs: list[str]) -> str | None:
-    """Build the operator-facing WARN line, or None when there are no dead boards.
-
-    Lists the first 5 boards (mirroring the other checks' truncation) while the
-    count reflects the true total, so >5 dead boards still disclose how many.
-    """
-    if not dead_slugs:
-        return None
-    listed = ", ".join(dead_slugs[:5])
-    noun = "job board" if len(dead_slugs) == 1 else "job boards"
-    return f"WARN: {len(dead_slugs)} {noun} not found in the last search: {listed}"
+        if row.company:
+            subject = f"{row.company}'s job board at {row.address}"
+            effect = f"no jobs from {row.company} come in"
+        else:
+            subject = f"The job board at {row.address}"
+            effect = "no jobs from it come in"
+        warns.append(
+            f"WARN: {subject} was not found, and findajob couldn't find a new address for it, so {effect}. "
+            "Correct or remove the line in config/feed_urls.txt."
+        )
+        marks.append(row.address)
+    return notes + warns, pairs, marks
 
 
 def _touched_phrases(line: str, start: int, end: int) -> str:
@@ -484,17 +460,6 @@ def cmd_health_check() -> None:
             for k in dead_feeds:
                 issues.append(f"  • {k}: 0 across all runs today, peak {baseline_max[k]} in last 7d")
 
-    # ── Dead job boards (slug-level) ─────────────────────────────────────
-    # Source-level dead-feed detection (above) can't catch a single stale ATS
-    # slug: Greenhouse-as-a-source keeps producing jobs from its other slugs,
-    # so one dead company silently drops out of the funnel. The adapters fail
-    # soft on a missing board (``<ats>_fetch_skip`` with slug+status, Workday's
-    # ``workday_cxs_list_skip`` 404/422, Gem's ``gem_board_not_found``), so we
-    # scan the window's fetch outcomes and flag any board not found (#983, #1458).
-    dead_slug_warn = _dead_slug_warning(_detect_dead_slugs(events))
-    if dead_slug_warn:
-        issues.append(dead_slug_warn)
-
     # ── Prefilter rules vs. candidate's Target Role (#1265) ──────────────
     # A hard-reject rule that also matches a phrase in the candidate's own
     # Target Role section would silently score-1 a job the candidate wants —
@@ -544,6 +509,24 @@ def cmd_health_check() -> None:
 
     # ── Queue health checks ──────────────────────────────────────────────
     conn = db_connect()
+
+    # ── Dead job boards (#1473) ──────────────────────────────────────────
+    # Triage repairs a dead company board line or records it. Tell the operator once: a NOTE for a
+    # repaired board, a WARN for one that could not be repaired. The rows are marked after the send.
+    board_pairs: list[tuple[str, str]] = []
+    board_marks: list[str] = []
+    try:
+        board_rows = dead_boards_store.all_rows(conn)
+    except sqlite3.Error:
+        board_rows = []  # skip silently, like the /proc/meminfo section
+    try:
+        # A bad byte must not hide the section: it can only spoil the line it is on.
+        with open(os.path.join(BASE, "config", "feed_urls.txt"), encoding="utf-8", errors="replace") as f:
+            listed = listed_addresses(f.read().splitlines())
+    except OSError:
+        listed = set()  # missing or unreadable: the NOTEs still go out, no WARN does
+    board_lines, board_pairs, board_marks = _dead_board_lines(board_rows, listed)
+    issues.extend(board_lines)
 
     # Manual review backlog — split by cause for operator clarity. The null-score count keeps archived rows
     # (a scorer failure is a system fault), the real-flag backlog does not (#1465).
@@ -672,4 +655,16 @@ def cmd_health_check() -> None:
 
     body = "\n".join(issues)
     priority = "high" if any("ERROR" in i for i in issues) else "default"
-    send("💼 findajob — health check", body, priority=priority, tags="warning", kind="health_check")
+    row_id = send("💼 findajob — health check", body, priority=priority, tags="warning", kind="health_check")
+    if row_id is not None and (board_pairs or board_marks):
+        # The notification is stored: do not tell the operator about these boards again.
+        marks_conn = None
+        try:
+            marks_conn = db_connect()
+            dead_boards_store.delete_repaired(marks_conn, board_pairs)
+            dead_boards_store.mark_alerted(marks_conn, board_marks, dead_boards_store.store_now())
+        except sqlite3.Error:
+            pass
+        finally:
+            if marks_conn is not None:
+                marks_conn.close()

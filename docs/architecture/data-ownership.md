@@ -5,6 +5,7 @@ Reference for coding agents and maintainers, linked from [`AGENTS.md`](../../AGE
 | Path | Source | Backup-critical? | Rebuildable if lost? |
 |---|---|---|---|
 | `data/pipeline.db` | Pipeline-generated; operator-curated via stage transitions, notes, score corrections | **Yes** | **No** — fetcher results from past dates aren't retrievable; transitions are operator decisions |
+| `dead_boards` (a table in `data/pipeline.db`, #1473) | Pipeline-generated (one row per dead `config/feed_urls.txt` line: when it died, what the address lookup found, whether the operator was told, and a repaired line's new address until the health check's NOTE) | **Yes** — backed up and restored with `data/pipeline.db`; nothing else to copy | **Yes** — the next triage run rebuilds it from the log and the feed file; a lost row can send the operator's alert for that board once more |
 | `linkedin_company_waits` (a table in `data/pipeline.db`, #1529) | Pipeline-generated (LinkedIn alerts from Gmail still waiting for their company) | **Yes** — backed up and restored with `data/pipeline.db`; nothing else to copy | **No** — Gmail reads each email once, so a waiting alert that is lost never comes back |
 | `candidate_context/profile.md`, `master_resume.md`, `voice_samples/` | Operator-authored | **Yes** | **No** — re-interview loses weeks of hand-tuning |
 | `candidate_context/discovered_companies.{md,json}` | Pipeline-generated (weekly cron) | No | **Yes** — next Sunday discoverer run reproduces |

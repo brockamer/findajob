@@ -133,6 +133,29 @@ def test_record_lever_inserts_one_row_with_the_content_hash(fresh_db):
     assert n == 1
 
 
+def test_record_lever_without_diff_summary_is_unchanged(fresh_db):
+    from findajob.metrics.config_changes import record_lever
+
+    conn, base = fresh_db
+    (base / "config" / "model_overrides.yaml").write_text("overrides: {}\n")
+
+    record_lever(conn, "model_overrides", changed_by="page", change_summary="s")
+
+    assert conn.execute("SELECT diff_summary FROM config_changes WHERE lever='model_overrides'").fetchall() == [(None,)]
+
+
+def test_record_lever_writes_a_given_diff_summary(fresh_db):
+    from findajob.metrics.config_changes import record_lever
+
+    conn, base = fresh_db
+    (base / "config" / "feed_urls.txt").write_text("https://jobs.ashbyhq.com/acme  # Acme\n")
+
+    record_lever(conn, "feed_urls", changed_by="board_repair", change_summary="s", diff_summary='{"old": "a"}')
+
+    rows = conn.execute("SELECT changed_by, diff_summary FROM config_changes WHERE lever='feed_urls'").fetchall()
+    assert rows == [("board_repair", '{"old": "a"}')]
+
+
 def test_record_lever_then_a_later_edit_is_still_detected(fresh_db):
     from findajob.metrics.config_changes import detect_and_record, record_lever
 

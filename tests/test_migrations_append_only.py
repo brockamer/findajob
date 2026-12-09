@@ -43,6 +43,7 @@ _PINNED: dict[str, str] = {
     "0024_jobs_posting_tidy.sql": "448a67eb4ac14f64dd7f9ae24036134df936d66ec303488ac887ea236ed9e831",
     "0025_rapidapi_quota.sql": "76f12ed9b86d2c768fba276a5d9696a2a78bf3e9760dfe37352a5e44a35c1065",
     "0026_linkedin_company_waits.sql": "7fb12bb0562b4980046b6e3425c46b09da4e4bc6187c3a8c44d4a74ceb2d0852",
+    "0027_dead_boards.sql": "0ec4a66ab1befb545394b0b5ff74f11f2400c0c7167d6cdf1b84f0c0c7813407",
 }
 
 _HINT = (

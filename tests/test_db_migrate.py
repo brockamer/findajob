@@ -125,6 +125,7 @@ def test_0012_drops_recall_audit_on_existing_stack(tmp_path: Path) -> None:
             DROP TABLE gmail_credential_links;
             DROP TABLE rapidapi_quota;
             DROP TABLE linkedin_company_waits;
+            DROP TABLE dead_boards;
             ALTER TABLE view_prefs DROP COLUMN cols_ordered;
             CREATE TABLE recall_audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

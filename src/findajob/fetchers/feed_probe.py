@@ -6,10 +6,13 @@ liveness. One source of truth reused by two surfaces:
 * onboarding-time validation (#984) — prevention, before first triage
 * the "Verify feed URLs" settings button (#985) — self-serve remediation
 
-The runtime dead-job-board health check (#983, #1458) is a *separate*,
-complementary path: it reads the fetch outcomes triage already logged to
-``pipeline.jsonl`` rather than re-probing live — detection over time, no extra
-network calls — so it does **not** call this helper.
+Dead-board handling at runtime (#983, #1458, #1473) is a *separate*,
+complementary path that never calls ``probe_feed_urls``: ``board_health`` reads
+the fetch outcomes triage already logged to ``pipeline.jsonl`` (detection over
+time, no re-probing); ``board_repair`` looks up a dead board's new address with
+its own public GETs through ``board_resolver``, which reuses this module's
+endpoint templates, User-Agent and timeout; the daily health check reports to
+the operator.
 
 Design note — *no drift*: the per-ATS slug regex and endpoint template are
 read directly off the adapter classes (``GreenhouseAdapter._SLUG_RE`` etc.)

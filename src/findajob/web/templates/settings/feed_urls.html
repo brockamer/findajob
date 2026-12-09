@@ -17,6 +17,14 @@
   </p>
   {% endif %}
 
+  {% if down_companies %}
+  <div class="mb-4 space-y-1" data-testid="board-down-notice">
+    {% for name in down_companies %}
+    <p class="text-sm text-amber-800">findajob can't reach {{ name }}'s job board right now, so jobs from {{ name }} may not show up for a while.</p>
+    {% endfor %}
+  </div>
+  {% endif %}
+
   <ul class="space-y-1 mb-4">
     {% for row in rows %}
     <li class="flex items-center gap-3 py-1.5 border-b border-slate-100 text-sm">

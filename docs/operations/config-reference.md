@@ -148,6 +148,26 @@ To find a company's board URL:
 
 Companies on another applicant-tracking system have no feed here — use LinkedIn/Indeed search for them instead.
 
+**findajob may rewrite a dead line by itself.** When a Greenhouse, Lever or Ashby board answers 404 on a triage
+run, findajob looks for the company's new board on those three providers. It switches the line only when exactly one
+live board carries the company's own name, and it keeps the line's `# Company` comment (a line with no comment gets
+the provider's name for the company). A lookup in which any request gets no answer (a timeout, a 5xx, any status
+but 200 and 404) changes nothing and is tried again on the next run, unless two boards already carry the company's
+name: that is `ambiguous`, nothing is switched, and it is alerted. Each switch adds a `config_changes` row with
+`changed_by='board_repair'` (lever `feed_urls`) and the next daily health check sends one `NOTE` naming the old and
+the new address. To undo a switch, put the old line back: findajob does not repeat a switch you undid, and sends
+one `WARN` for the dead board instead (unless another board verifies). A board findajob cannot repair (nothing
+found, a name that does not match, two matches, or Workday and Gem, which have no address to look up) also gets one
+`WARN`, once, and again only after the board has answered and died again, or its line was removed and later added
+back. A board dead for 7 days or more whose latest lookup is still `unreachable` gets the `WARN` too.
+
+**What the switch trusts.** findajob accepts a new board because the provider reports the company's name for it, and
+the board's owner sets that name. Someone who registers a board under the same name on another provider, after the
+old board died, could be switched to, and their postings would show under that company. This is the same trust
+findajob places in a board address it guesses from a company name. The `NOTE` names every switch, and undoing it
+sticks. Read the `NOTE`s and check that a moved board belongs to the company. The `NOTE` and `WARN` go to this
+instance's `NTFY_TOPIC` and its in-app notifications, so whoever reads that topic is the one who sees them.
+
 ---
 
 ## config/target_locations.txt
