@@ -48,7 +48,11 @@ def _extract_source_counts(event: dict) -> dict[str, int]:
     return counts
 
 
-def _detect_dead_feeds(window_events: list[dict], baseline_events: list[dict]) -> list[str]:
+def _detect_dead_feeds(
+    window_events: list[dict],
+    baseline_events: list[dict],
+    quiet_sources: frozenset[str] = frozenset(),
+) -> list[str]:
     """Return source names present in the 25h window with 0 max but >0 in baseline.
 
     Source names are enumerated dynamically from event content — new adapters
@@ -78,7 +82,31 @@ def _detect_dead_feeds(window_events: list[dict], baseline_events: list[dict]) -
             if v > baseline_max.get(name, 0):
                 baseline_max[name] = v
     return sorted(
-        name for name, peak in baseline_max.items() if peak > 0 and name in window_seen and window_max.get(name, 0) == 0
+        name
+        for name, peak in baseline_max.items()
+        if peak > 0 and name in window_seen and window_max.get(name, 0) == 0 and name not in quiet_sources
+    )
+
+
+_QUOTA_GUARD_EVENTS = frozenset({"rapidapi_quota_guard_tripped", "rapidapi_quota_refused"})
+
+
+def _quota_paused_sources(events: list[dict]) -> frozenset[str]:
+    """Names of the RapidAPI-backed sources the quota guard has paused (#1094).
+
+    A paused source returns zero by design, so ``_detect_dead_feeds`` must not
+    call it dead. Either the trip event (first refusal in a period) or the
+    per-run refusal summary counts, so the check stays quiet on day two and
+    later of a pause, when only the summary is logged. Empty when the window
+    holds neither event.
+    """
+    if not any(e.get("event") in _QUOTA_GUARD_EVENTS for e in events):
+        return frozenset()
+    # Lazy import, kept out of module load to avoid an import cycle.
+    from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS
+
+    return frozenset(
+        cls.name for cls in REGISTERED_ADAPTERS if str(getattr(cls, "_HOST", "")).endswith(".p.rapidapi.com")
     )
 
 
@@ -424,7 +452,7 @@ def cmd_health_check() -> None:
     fetch_events = [e for e in events if e.get("event") == "jobs_fetched"]
     if fetch_events:
         week_events = recent_log_events(hours=24 * 7)
-        dead_feeds = _detect_dead_feeds(fetch_events, week_events)
+        dead_feeds = _detect_dead_feeds(fetch_events, week_events, quiet_sources=_quota_paused_sources(events))
         if dead_feeds:
             # Recompute baseline-max for the operator-facing message
             baseline_max: dict[str, int] = {}

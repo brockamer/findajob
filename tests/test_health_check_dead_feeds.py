@@ -155,3 +155,49 @@ class TestDeadFeedDetection:
         # ashby never appeared in 25h window at all → not flagged
         # (only flag sources that had >0 in baseline AND ==0 in 25h)
         assert "ashby" not in dead
+
+
+class TestQuotaPausedSources:
+    """A RapidAPI source the quota guard paused returns zero by design (#1094)."""
+
+    _TRIPPED = {"event": "rapidapi_quota_guard_tripped"}
+    _REFUSED = {"event": "rapidapi_quota_refused"}
+
+    @staticmethod
+    def _feeds(**window_counts):
+        window = [{"event": "jobs_fetched", "adapters": dict(window_counts)}]
+        baseline = window + [{"event": "jobs_fetched", "adapters": {k: 12 for k in window_counts}}]
+        return window, baseline
+
+    def test_paused_rapidapi_source_is_not_dead(self):
+        from findajob.notifications.health_check import _detect_dead_feeds, _quota_paused_sources
+
+        window, baseline = self._feeds(**{"jobs-api14": 0})
+        quiet = _quota_paused_sources([*window, self._TRIPPED])
+        assert _detect_dead_feeds(window, baseline, quiet_sources=quiet) == []
+
+    def test_day_three_of_pause_is_quiet_via_refused_summary(self):
+        from findajob.notifications.health_check import _detect_dead_feeds, _quota_paused_sources
+
+        window, baseline = self._feeds(**{"jobs-api14": 0})
+        quiet = _quota_paused_sources([*window, self._REFUSED])
+        assert _detect_dead_feeds(window, baseline, quiet_sources=quiet) == []
+
+    def test_non_rapidapi_source_still_flagged_during_pause(self):
+        from findajob.notifications.health_check import _detect_dead_feeds, _quota_paused_sources
+
+        window, baseline = self._feeds(**{"jobs-api14": 0, "greenhouse": 0})
+        quiet = _quota_paused_sources([*window, self._TRIPPED])
+        assert _detect_dead_feeds(window, baseline, quiet_sources=quiet) == ["greenhouse"]
+
+    def test_without_a_guard_event_nothing_is_quiet(self):
+        from findajob.notifications.health_check import _detect_dead_feeds, _quota_paused_sources
+
+        window, baseline = self._feeds(**{"jobs-api14": 0})
+        assert _quota_paused_sources(window) == frozenset()
+        assert _detect_dead_feeds(window, baseline, quiet_sources=_quota_paused_sources(window)) == ["jobs-api14"]
+
+    def test_quota_paused_sources_names_the_three_jobs_api14_adapters(self):
+        from findajob.notifications.health_check import _quota_paused_sources
+
+        assert _quota_paused_sources([self._TRIPPED]) == {"jobs-api14", "jobs-api14-indeed", "jobs-api14-bing"}
