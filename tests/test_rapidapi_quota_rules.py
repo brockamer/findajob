@@ -365,6 +365,20 @@ def test_settings_unreadable_values_fall_back_and_log(events, monkeypatch):
     assert load_settings().monthly_limit is None
 
 
+def test_settings_invalid_logging_never_raises(monkeypatch):
+    for name in _SETTING_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(rapidapi_quota, "_INVALID_LOGGED", set())
+
+    def _boom(name, **kw):
+        raise OSError("log write failed")
+
+    monkeypatch.setattr(rapidapi_quota, "log_event", _boom)
+    monkeypatch.setenv("FINDAJOB_RAPIDAPI_GUARD", "maybe")
+    monkeypatch.setenv("FINDAJOB_RAPIDAPI_FLOOR_PERCENT", "five")
+    assert load_settings() == DEFAULT
+
+
 @pytest.mark.parametrize("value", ["0", "no", "false", "disabled", "of", "", "1"])
 def test_only_off_turns_the_guard_off(events, monkeypatch, value):
     monkeypatch.setenv("FINDAJOB_RAPIDAPI_GUARD", value)

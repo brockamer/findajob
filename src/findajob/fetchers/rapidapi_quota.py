@@ -123,7 +123,8 @@ def _invalid(setting: str, value: str) -> None:
     if key in _INVALID_LOGGED:
         return
     _INVALID_LOGGED.add(key)
-    log_event("rapidapi_quota_setting_invalid", setting=setting, value=value[:100])
+    with contextlib.suppress(Exception):
+        log_event("rapidapi_quota_setting_invalid", setting=setting, value=value[:100])
 
 
 def load_settings() -> GuardSettings:

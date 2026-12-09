@@ -26,6 +26,7 @@ from findajob.fetchers.rapidapi_quota_store import QuotaRow, begin_write, load_r
 from findajob.timeutil import local_zoneinfo
 
 URL = "https://jobs-api14.p.rapidapi.com/v2/linkedin/search"
+_REAL_SEND_PAUSE_NOTICE = rapidapi_quota._send_pause_notice  # captured before conftest patches it per test
 NOW = datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
 
 _SETTING_ENV = (
@@ -116,7 +117,7 @@ def test_refusal_sends_nothing_and_raises_paused(seed, get_mock, events):
     assert stored().period_refused == 1
 
 
-def test_two_connections_cannot_both_pass_cap(seed, get_mock):
+def test_two_connections_cannot_both_pass_cap(seed, get_mock, events):
     seed(period_count=140)  # exactly 2 slots
     sent: list[int] = []
     get_mock.side_effect = lambda *a, **k: (sent.append(1), _response())[1]
@@ -131,6 +132,8 @@ def test_two_connections_cannot_both_pass_cap(seed, get_mock):
     [t.join() for t in threads]
     assert len(sent) == 2
     assert stored().period_count == 142
+    # A loser that was refused by a fault, not by the cap, would also leave two sends.
+    assert names(events, "rapidapi_quota_guard_fault") == []
 
 
 def test_locked_db_fails_closed(seed, get_mock, events, monkeypatch):
@@ -349,6 +352,43 @@ def test_notice_failure_logs_fault_and_still_refuses(seed, get_mock, events, mon
     with pytest.raises(RapidAPIQuotaPaused):
         go()
     assert [f["phase"] for f in names(events, "rapidapi_quota_guard_fault")] == ["notice"]
+
+
+def test_first_refusal_delivers_the_real_notice_once(seed, get_mock, monkeypatch):
+    """The conftest patch hides the delivery path; this one test runs it through ntfy.send."""
+    from findajob.notifications import ntfy
+
+    monkeypatch.setattr(rapidapi_quota, "_send_pause_notice", _REAL_SEND_PAUSE_NOTICE)
+    monkeypatch.setenv("NTFY_TOPIC", "test-topic")
+    monkeypatch.setattr(ntfy, "load_env", lambda: {})
+    ntfy._runtime.cache_clear()
+    posts: list[tuple[str, dict[str, bytes], bytes]] = []
+    stored_rows: list[dict[str, Any]] = []
+
+    def _post(url, *, body, headers):
+        posts.append((url, headers, body))
+        return MagicMock(status_code=200)
+
+    monkeypatch.setattr(ntfy, "_post", _post)
+    monkeypatch.setattr(ntfy, "_persist_notification", lambda **kw: stored_rows.append(kw))
+    try:
+        seed(period_count=142, period_end=datetime(2027, 1, 3, 15, 0, tzinfo=UTC))
+        for _ in range(2):
+            with pytest.raises(RapidAPIQuotaPaused):
+                go("linkedin_get")
+    finally:
+        ntfy._runtime.cache_clear()
+
+    assert len(posts) == 1
+    _, headers, body = posts[0]
+    assert headers["Title"] == b"A job search service is paused"
+    assert (
+        body.decode()
+        == "findajob has paused one of its job search services until January 3 so it isn't charged extra. "
+        "Nothing for you to do."
+    )
+    assert [r["kind"] for r in stored_rows] == ["rapidapi_quota_paused"]
+    assert get_mock.call_count == 0
 
 
 def test_trip_log_failure_still_refuses_and_sends_notice(seed, get_mock, monkeypatch, rapidapi_quota_notices):
