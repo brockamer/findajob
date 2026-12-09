@@ -351,6 +351,19 @@ def test_notice_failure_logs_fault_and_still_refuses(seed, get_mock, events, mon
     assert [f["phase"] for f in names(events, "rapidapi_quota_guard_fault")] == ["notice"]
 
 
+def test_trip_log_failure_still_refuses_and_sends_notice(seed, get_mock, monkeypatch, rapidapi_quota_notices):
+    def boom(name: str, **fields: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rapidapi_quota, "log_event", boom)
+    seed(period_count=142)
+    with pytest.raises(RapidAPIQuotaPaused) as exc:
+        go()
+    assert exc.value.reopens_on is not None
+    assert get_mock.call_count == 0
+    assert len(rapidapi_quota_notices) == 1
+
+
 def test_notice_again_next_period(seed, get_mock, clock, rapidapi_quota_notices):
     seed()
     add_owed_descriptions(200)  # a search needs 211, which never fits
@@ -390,6 +403,18 @@ def test_warning_once_per_period_only_when_overage_billed(seed, get_mock, events
     for _ in range(4):
         go()
     assert names(events, "rapidapi_quota_warning") == []
+
+
+def test_warning_log_failure_still_returns_response(seed, get_mock, monkeypatch):
+    def boom(name: str, **fields: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rapidapi_quota, "log_event", boom)
+    seed(period_count=119)
+    response = go()  # count 120 crosses 80% of 150
+    assert response.status_code == 200
+    assert get_mock.call_count == 1
+    assert stored().warned_at is not None
 
 
 # --- run summary --------------------------------------------------------------------------------

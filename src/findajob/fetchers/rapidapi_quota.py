@@ -518,7 +518,9 @@ def rapidapi_get(
                 fields["remaining"] = decision.remaining
             else:
                 fields["count"] = decision.count
-            log_event("rapidapi_quota_guard_tripped", **fields)
+            # Best-effort: a log write failure must not turn the refusal into an OSError or skip the notice.
+            with contextlib.suppress(Exception):
+                log_event("rapidapi_quota_guard_tripped", **fields)
             try:
                 _send_pause_notice(reopens)
             except Exception as exc:
@@ -528,7 +530,9 @@ def rapidapi_get(
         )
 
     if reservation is not None and reservation.warned:
-        log_event("rapidapi_quota_warning", **_usage_fields(reservation.row, settings, now))
+        # Best-effort: a log write failure must not lose a response the request already paid for.
+        with contextlib.suppress(Exception):
+            log_event("rapidapi_quota_warning", **_usage_fields(reservation.row, settings, now))
     if purpose == "linkedin_get" and not retry:
         _pay_off_owed()
 
