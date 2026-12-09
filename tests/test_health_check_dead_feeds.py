@@ -161,7 +161,8 @@ class TestQuotaPausedSources:
     """A RapidAPI source the quota guard paused returns zero by design (#1094)."""
 
     _TRIPPED = {"event": "rapidapi_quota_guard_tripped"}
-    _REFUSED = {"event": "rapidapi_quota_refused"}
+    _REFUSED = {"event": "rapidapi_quota_refused", "reopens_on": "2026-01-03", "faults": 0}
+    _FAULT_ONLY = {"event": "rapidapi_quota_refused", "reopens_on": None, "faults": 2}
 
     @staticmethod
     def _feeds(**window_counts):
@@ -189,6 +190,14 @@ class TestQuotaPausedSources:
         window, baseline = self._feeds(**{"jobs-api14": 0, "greenhouse": 0})
         quiet = _quota_paused_sources([*window, self._TRIPPED])
         assert _detect_dead_feeds(window, baseline, quiet_sources=quiet) == ["greenhouse"]
+
+    def test_fault_only_refusal_summary_does_not_hide_a_dead_feed(self):
+        from findajob.notifications.health_check import _detect_dead_feeds, _quota_paused_sources
+
+        window, baseline = self._feeds(**{"jobs-api14": 0})
+        quiet = _quota_paused_sources([*window, self._FAULT_ONLY])
+        assert quiet == frozenset()
+        assert _detect_dead_feeds(window, baseline, quiet_sources=quiet) == ["jobs-api14"]
 
     def test_without_a_guard_event_nothing_is_quiet(self):
         from findajob.notifications.health_check import _detect_dead_feeds, _quota_paused_sources

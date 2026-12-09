@@ -88,19 +88,30 @@ def _detect_dead_feeds(
     )
 
 
-_QUOTA_GUARD_EVENTS = frozenset({"rapidapi_quota_guard_tripped", "rapidapi_quota_refused"})
+def _is_quota_pause(event: dict) -> bool:
+    """True for an event that records a real pause, not a gate fault.
+
+    The trip event is only emitted for a real pause. The per-run refusal summary
+    is also emitted when the gate faults and refuses requests; a real pause sets
+    ``reopens_on`` and a fault-only run leaves it ``None``. Counting a fault as a
+    pause would hide a dead RapidAPI feed for as long as the fault lasts.
+    """
+    name = event.get("event")
+    if name == "rapidapi_quota_guard_tripped":
+        return True
+    return name == "rapidapi_quota_refused" and event.get("reopens_on") is not None
 
 
 def _quota_paused_sources(events: list[dict]) -> frozenset[str]:
     """Names of the RapidAPI-backed sources the quota guard has paused (#1094).
 
     A paused source returns zero by design, so ``_detect_dead_feeds`` must not
-    call it dead. Either the trip event (first refusal in a period) or the
-    per-run refusal summary counts, so the check stays quiet on day two and
-    later of a pause, when only the summary is logged. Empty when the window
-    holds neither event.
+    call it dead. Either the trip event or a per-run refusal summary with a
+    reopening day counts, so the check stays quiet on day two and later of a
+    pause, when only the summary is logged. A fault-only summary does not count.
+    Empty when the window holds neither.
     """
-    if not any(e.get("event") in _QUOTA_GUARD_EVENTS for e in events):
+    if not any(_is_quota_pause(e) for e in events):
         return frozenset()
     # Lazy import, kept out of module load to avoid an import cycle.
     from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS
