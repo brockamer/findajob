@@ -34,6 +34,7 @@ from findajob.cleaning import (
 )
 from findajob.db import connect
 from findajob.fetchers import fetch_linkedin_job_data
+from findajob.fetchers.rapidapi_quota import emit_run_summary
 from findajob.paths import BASE, load_env
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -160,6 +161,7 @@ def main() -> int:
         print(f"  {status}: {n}")
 
     conn.close()
+    emit_run_summary()
     return 0
 
 
