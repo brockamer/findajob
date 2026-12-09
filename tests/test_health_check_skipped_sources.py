@@ -58,6 +58,18 @@ def test_a_swap_whose_key_check_could_not_run_says_so_plainly() -> None:
     )
     assert lines == ["WARN: Couldn't check the job search connection this run. It will try again next run."]
     assert "triage has not tried yet" not in lines[0]
+    # A swap that later failed outright still names the failed step, not the softer line.
+    later_failed = _source_issues(
+        [
+            {"event": "adapter_replace_skipped", "adapter": "jsearch", "reason": "unchecked"},
+            {"event": "adapter_replace_failed", "phase": "write"},
+        ],
+        [JSEARCH],
+        ["jsearch", "greenhouse"],
+        _yes,
+    )
+    assert "the swap failed at the write step" in later_failed[0]
+    assert "Couldn't check the job search connection" not in later_failed[0]
 
 
 def test_retired_without_successor_and_unknown_names() -> None:
