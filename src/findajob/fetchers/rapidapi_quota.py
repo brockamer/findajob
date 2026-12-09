@@ -1,0 +1,318 @@
+"""RapidAPI request quota guard (#1094): the pure rules.
+
+Decides whether one more RapidAPI request fits under the monthly plan before overage billing
+starts, and holds the period and reset arithmetic and the two approved user strings. Nothing here
+reads or writes a database or makes an HTTP call; ``findajob.fetchers.rapidapi_quota_store`` keeps
+the rows.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
+from typing import Final, Literal
+
+from findajob.audit import log_event
+from findajob.fetchers.rapidapi_quota_store import QuotaRow
+from findajob.timeutil import local_zoneinfo
+
+JOBS_API14_HOST: Final = "jobs-api14.p.rapidapi.com"
+LINKEDIN_GET_URL: Final = "https://jobs-api14.p.rapidapi.com/v2/linkedin/get"
+BUILTIN_MONTHLY_LIMIT: Final = 150
+WARNING_PERCENT: Final = 80
+MAX_RESET_SECONDS: Final = 40 * 86400
+
+Purpose = Literal[
+    "linkedin_search",
+    "indeed_search",
+    "bing_search",
+    "bing_get",
+    "linkedin_get",
+    "live_test",
+    "key_check",
+]
+
+# Rows one search page can return, which the gate reserves on top of the request itself.
+PAGE_ROWS: Final[Mapping[str, int]] = {"linkedin_search": 10, "bing_search": 18, "indeed_search": 0}
+
+NOTICE_TITLE: Final = "A job search service is paused"
+
+_HEADER_LIMIT: Final = "x-ratelimit-requests-limit"
+_HEADER_REMAINING: Final = "x-ratelimit-requests-remaining"
+_HEADER_RESET: Final = "x-ratelimit-requests-reset"
+
+# A header count longer than this cannot be a real quota and would overflow SQLite's integer.
+_MAX_HEADER_DIGITS: Final = 18
+
+_ENV_GUARD: Final = "FINDAJOB_RAPIDAPI_GUARD"
+_ENV_PLAN: Final = "FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE"
+_ENV_FLOOR: Final = "FINDAJOB_RAPIDAPI_FLOOR_PERCENT"
+_ENV_LIMIT: Final = "FINDAJOB_RAPIDAPI_MONTHLY_LIMIT"
+
+_DEFAULT_FLOOR_PERCENT: Final = 5
+
+# (setting, value) pairs already logged as invalid, so a bad value logs once per process.
+_INVALID_LOGGED: set[tuple[str, str]] = set()
+
+
+class RapidAPIQuotaPaused(Exception):
+    """Raised for a request the guard refuses; ``reopens_on`` is None only on a gate fault."""
+
+    def __init__(self, *, host: str, purpose: str, reopens_on: date | None, success_this_period: bool) -> None:
+        super().__init__(f"RapidAPI request paused: host={host} purpose={purpose}")
+        self.host = host
+        self.purpose = purpose
+        self.reopens_on = reopens_on
+        self.success_this_period = success_this_period
+
+
+@dataclass(frozen=True)
+class GuardSettings:
+    guard_on: bool
+    plan_bills_overage: bool
+    floor_percent: int
+    monthly_limit: int | None
+
+
+Rule = Literal["off", "no_overage", "headers", "counter"]
+
+
+@dataclass(frozen=True)
+class Decision:
+    fits: bool
+    rule: Rule
+    limit: int
+    floor: int
+    remaining: int | None
+    count: int
+
+
+def _invalid(setting: str, value: str) -> None:
+    key = (setting, value)
+    if key in _INVALID_LOGGED:
+        return
+    _INVALID_LOGGED.add(key)
+    log_event("rapidapi_quota_setting_invalid", setting=setting, value=value[:100])
+
+
+def load_settings() -> GuardSettings:
+    """Read the four guard settings from the environment; an unreadable value gets its safe default."""
+    guard_on = True
+    raw = os.environ.get(_ENV_GUARD)
+    if raw is not None and raw.strip():
+        word = raw.strip().lower()
+        if word == "off":
+            guard_on = False
+        elif word != "on":
+            _invalid(_ENV_GUARD, raw)
+
+    plan_bills_overage = True
+    raw = os.environ.get(_ENV_PLAN)
+    if raw is not None and raw.strip():
+        word = raw.strip().lower()
+        if word == "no":
+            plan_bills_overage = False
+        elif word != "yes":
+            _invalid(_ENV_PLAN, raw)
+
+    floor_percent = _DEFAULT_FLOOR_PERCENT
+    raw = os.environ.get(_ENV_FLOOR)
+    if raw is not None and raw.strip():
+        text = raw.strip()
+        if text.isascii() and text.isdigit() and len(text) <= 3 and int(text) <= 100:
+            floor_percent = int(text)
+        else:
+            _invalid(_ENV_FLOOR, raw)
+
+    monthly_limit: int | None = None
+    raw = os.environ.get(_ENV_LIMIT)
+    if raw is not None and raw.strip():
+        text = raw.strip()
+        if text.isascii() and text.isdigit() and len(text) <= _MAX_HEADER_DIGITS and int(text) > 0:
+            monthly_limit = int(text)
+        else:
+            _invalid(_ENV_LIMIT, raw)
+
+    return GuardSettings(
+        guard_on=guard_on,
+        plan_bills_overage=plan_bills_overage,
+        floor_percent=floor_percent,
+        monthly_limit=monthly_limit,
+    )
+
+
+def key_fingerprint(api_key: str) -> str:
+    """Short, non-reversible tag for a key; the key itself is never stored or logged."""
+    return hashlib.sha256(api_key.encode()).hexdigest()[:16]
+
+
+def need_for(purpose: Purpose, owed: int) -> int:
+    if purpose in PAGE_ROWS:
+        return 1 + PAGE_ROWS[purpose] + max(owed, 0)
+    return 1
+
+
+def floor_for(limit: int, floor_percent: int) -> int:
+    return (limit * floor_percent + 99) // 100
+
+
+def known_limit(row: QuotaRow, settings: GuardSettings) -> int:
+    if row.hdr_limit is not None:
+        return row.hdr_limit
+    if settings.monthly_limit is not None:
+        return settings.monthly_limit
+    return BUILTIN_MONTHLY_LIMIT
+
+
+def next_local_month_start(now: datetime, tz: str | None = None) -> datetime:
+    zi = local_zoneinfo(tz)
+    local = now.astimezone(zi)
+    year, month = (local.year + 1, 1) if local.month == 12 else (local.year, local.month + 1)
+    return datetime(year, month, 1, tzinfo=zi).astimezone(UTC)
+
+
+def headers_fresh(row: QuotaRow, now: datetime, tz: str | None = None) -> bool:
+    if row.hdr_remaining is None or row.hdr_seen_at is None:
+        return False
+    if row.hdr_reset_at is not None:
+        return now < row.hdr_reset_at
+    zi = local_zoneinfo(tz)
+    seen = row.hdr_seen_at.astimezone(zi)
+    current = now.astimezone(zi)
+    return (seen.year, seen.month) == (current.year, current.month)
+
+
+def roll_period(row: QuotaRow, now: datetime, tz: str | None = None) -> QuotaRow:
+    if row.period_end is not None and now < row.period_end:
+        return row
+    if row.hdr_reset_at is not None and row.hdr_reset_at > now:
+        period_end = row.hdr_reset_at
+    else:
+        period_end = next_local_month_start(now, tz)
+    return replace(
+        row,
+        period_started_at=now,
+        period_end=period_end,
+        period_count=0,
+        period_refused=0,
+        period_unfilled=0,
+        paused_announced_at=None,
+        warned_at=None,
+    )
+
+
+def decide(row: QuotaRow, settings: GuardSettings, need: int, now: datetime, tz: str | None = None) -> Decision:
+    limit = known_limit(row, settings)
+    floor = floor_for(limit, settings.floor_percent)
+    remaining = row.hdr_remaining
+    count = row.period_count
+    if not settings.guard_on:
+        return Decision(True, "off", limit, floor, remaining, count)
+    if not settings.plan_bills_overage:
+        return Decision(True, "no_overage", limit, floor, remaining, count)
+    if remaining is not None and headers_fresh(row, now, tz):
+        return Decision(remaining - need >= floor, "headers", limit, floor, remaining, count)
+    return Decision(count + need <= limit - floor, "counter", limit, floor, remaining, count)
+
+
+def used_this_period(row: QuotaRow, settings: GuardSettings, now: datetime, tz: str | None = None) -> tuple[int, int]:
+    """Requests used this period and the limit they count against, as ``(used, limit)``."""
+    limit = known_limit(row, settings)
+    if row.hdr_remaining is not None and headers_fresh(row, now, tz):
+        return limit - row.hdr_remaining, limit
+    return row.period_count, limit
+
+
+def _header_number(value: object) -> int | None:
+    # bool is an int subclass; a True header is not a count.
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 0 <= value < 10**_MAX_HEADER_DIGITS else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isascii() and text.isdigit() and len(text) <= _MAX_HEADER_DIGITS:
+            return int(text)
+    return None
+
+
+def apply_response(row: QuotaRow, headers: object, status: object, now: datetime) -> QuotaRow:
+    """Fold one response's quota headers and status into the row; junk changes nothing."""
+    vals: dict[str, int] = {}
+    if isinstance(headers, Mapping):
+        wanted = {
+            _HEADER_LIMIT: "limit",
+            _HEADER_REMAINING: "remaining",
+            _HEADER_RESET: "reset",
+        }
+        for key, raw in headers.items():
+            name = wanted.get(key.lower()) if isinstance(key, str) else None
+            if name is None:
+                continue
+            number = _header_number(raw)
+            if number is None:
+                continue
+            if name == "reset" and number > MAX_RESET_SECONDS:
+                continue
+            vals[name] = number
+
+    changes: dict[str, object] = {}
+    if "limit" in vals or "remaining" in vals:
+        changes["hdr_limit"] = vals.get("limit", row.hdr_limit)
+        changes["hdr_remaining"] = vals.get("remaining", row.hdr_remaining)
+        changes["hdr_seen_at"] = now
+        if "reset" in vals:
+            reset_at = now + timedelta(seconds=vals["reset"])
+            changes["hdr_reset_at"] = reset_at
+            changes["period_end"] = reset_at
+        else:
+            changes["hdr_reset_at"] = None
+    if isinstance(status, int) and not isinstance(status, bool) and 200 <= status < 300:
+        changes["last_success_at"] = now
+    return replace(row, **changes) if changes else row  # type: ignore[arg-type]
+
+
+def reopens_on(row: QuotaRow, now: datetime, tz: str | None = None) -> date:
+    zi = local_zoneinfo(tz)
+    end = row.period_end if row.period_end is not None and row.period_end > now else next_local_month_start(now, tz)
+    return end.astimezone(zi).date()
+
+
+def success_this_period(row: QuotaRow) -> bool:
+    return (
+        row.last_success_at is not None
+        and row.period_started_at is not None
+        and row.last_success_at >= row.period_started_at
+    )
+
+
+def format_day(d: date) -> str:
+    return f"{d:%B} {d.day}"
+
+
+def notice_body(d: date) -> str:
+    return (
+        f"findajob has paused one of its job search services until {format_day(d)} "
+        "so it isn't charged extra. Nothing for you to do."
+    )
+
+
+def paused_search_test_message(d: date) -> str:
+    return (
+        f"One of the job search services is paused until {format_day(d)} "
+        "so it isn't charged extra. Nothing for you to do."
+    )
+
+
+def pause_notice_kwargs(d: date) -> dict[str, object]:
+    return {
+        "title": NOTICE_TITLE,
+        "body": notice_body(d),
+        "priority": "default",
+        "tags": None,
+        "kind": "rapidapi_quota_paused",
+        "cta_url": None,
+    }
