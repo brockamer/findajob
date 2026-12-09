@@ -383,6 +383,10 @@ API keys and secrets. `data/.env.example` is the template. The block below also 
 OPENROUTER_API_KEY=sk-or-...
 RAPIDAPI_KEY=...        # canonical key for all RapidAPI feeds (optional; set by onboarding picker)
 # JOBS_API14_KEY=...   # legacy per-adapter fallback — still works; RAPIDAPI_KEY preferred (#414)
+# FINDAJOB_RAPIDAPI_GUARD=on                 # off stops refusals; counting continues (default on; a blank value means the default) #1094
+# FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE=yes   # no for a plan that stops at its quota instead of billing extra (default yes; blank = default) #1094
+# FINDAJOB_RAPIDAPI_FLOOR_PERCENT=5          # share of the plan's monthly limit kept unused, an integer from 0 to 100 (default 5; blank = default) #1094
+# FINDAJOB_RAPIDAPI_MONTHLY_LIMIT=           # the plan's monthly limit, a positive integer, used only when RapidAPI sends none (default unset, built-in 150; blank = unset) #1094
 NTFY_TOPIC=your-topic-name
 # GEMINI_API_KEY=...   # Google AI API key for podcast generation (optional; enables interview-prep podcasts #870)
 # OPENROUTER_CREDIT_AMBER_USD=5   # AI credit counts as getting low below this (default $5); Spending marks the credit figure and Next steps shows a card  #665
@@ -396,6 +400,8 @@ NTFY_TOPIC=your-topic-name
 # FINDAJOB_LEARNED_ADJUSTMENT=off                      # turns the shadow learning pass off (default shadow; any value other than shadow or off counts as off and logs learned_adjustment_invalid) #1337
 # FINDAJOB_CLASSIC_PAGES=1                            # temporary rollback switch: the old home, board and materials pages render at their own addresses instead of redirecting to the new pages (default off; #1407 removes it) #1406
 ```
+
+The four `FINDAJOB_RAPIDAPI_*` settings (#1094) set the RapidAPI quota guard (see [`models-and-paths.md`](../architecture/models-and-paths.md#rapidapi-quota-guard)). A blank value means the default, the same as an unset variable. A value findajob cannot read falls back to that setting's safe default and logs `rapidapi_quota_setting_invalid` (`setting`, `value`) once per process. Only `FINDAJOB_RAPIDAPI_GUARD=off` turns refusals off; no other value, readable or not, does. With the guard off findajob still counts requests, so the usage events stay accurate.
 
 `FINDAJOB_GMAIL_LINK_ALLOW_HTTP` (#1077) applies to the Gmail setup link (see [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)). By default the link page opens only over https, and the panel at `/config/gmail/` does not create a link whose address starts with `http://`. Set it to `1`, `true` or `yes`, and restart findajob, to allow http. Do it only when the owner is on the same private network, because their app password then crosses the network unencrypted. The panel shows a warning while it is on. Unset or any other value keeps the https rule.
 

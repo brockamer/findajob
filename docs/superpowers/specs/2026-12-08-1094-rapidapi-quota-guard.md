@@ -278,3 +278,26 @@ the daily `rapidapi_quota_usage` event is written.
 - `docs/architecture/file-map.md`: the new module, migration and test.
 - `AGENTS.md` § Source Adapters: one line saying a new RapidAPI adapter calls through the gate.
 - `CHANGELOG.md`: `[Unreleased]` entry plus `### Migration required` (migration 0025, new optional env vars).
+
+## Decisions made during implementation
+
+Points the spec left to the builder, and rulings made while building.
+
+- **D1. Atomic reservation.** Each reservation is one `BEGIN IMMEDIATE` write transaction (load, roll the period, decide, save, commit); SQLite's write lock serialises it across processes.
+- **D2. Period.** The row stores `period_end`, the latest header reset or the first instant of next month in the stack's time zone; the count resets only when `now >= period_end`, so a jittery computed reset never resets it early.
+- **D3. Need.** A search needs `1 + page_rows + owed`; a get, `live_test` or `key_check` needs 1; a retry reserves as usual but never pays off an owed description.
+- **D4. Guard off, or a plan that does not bill overage.** The request always fits, even on a database fault; the fault is logged and that request goes uncounted.
+- **D5. Fault.** `RapidAPIQuotaPaused(reopens_on=None)` is raised with no notice and no tripped event; the fault event is logged once per process per phase and the run summary counts faults.
+- **D6. Per-run summary.** `emit_run_summary()` runs at the end of triage and of both backfill scripts, and writes `rapidapi_quota_refused` when anything was refused and `rapidapi_quota_usage` once per local day per row of the current key; the dead-feed check is quiet when either the tripped event or a summary in its window records a pause.
+- **D7. Key check.** `verify_rapidapi_key` returns `tuple[bool | None, str | None]`, where `(None, None)` means unchecked, so existing two-tuple fakes stay valid and both callers test `is False` and `is None`.
+- **D8. Feed page.** A paused `live_test` returns the new bucket `"paused"` with `ok=True` and `paused_until`; the route neither saves the key to `.env` nor removes it from the process environment; a fault returns bucket `"server"`.
+- **D9. Rows without a description.** The count of LinkedIn rows stored without a description is the number of refused `linkedin_get` reservations with `retry=False` this period (`period_unfilled`).
+- **D10. The key check's transport.** `rapidapi_smoke` moves from `urllib` to the gate (`requests`); every message is unchanged except the network-failure parenthesis, which shows `type(e).__name__` instead of urllib's `reason`.
+- **F1. Notification badge.** The in-app notification list shows the approved title, `A job search service is paused`, as the badge label, so no new copy is added; a shorter label needs sign-off.
+- **F2. Swap-skip wording.** `successor_ready` returns reason `unchecked`; the health check has no branch for it and falls back to its existing "triage has not tried yet" wording, so no new health-check text is added.
+- **F3. A 200 that reports an error.** A 200 whose body says `hasError: true` counts as a 2xx success, as the spec says literally, so while paused the key check says "works" for that key; a test pins this.
+- **F4. Gmail runs after the searches.** `REGISTERED_ADAPTERS` runs Gmail after the jobs-api14 searches, so the owed count added for Gmail rows affects only a fetch retry in the same run; it is built as the spec says anyway.
+- **A `rapidapi_quota_refused` summary and the dead-feed check.** The summary quiets the dead-feed check only when it carries `reopens_on` (a real pause); a fault-only run leaves `reopens_on` empty, so a guard that cannot count is still flagged. `rapidapi_quota_guard_tripped` always quiets it.
+- **The Gmail LinkedIn owed count.** It is added as the spec says, but in today's adapter order no RapidAPI search runs after the Gmail fetch, so it reserves nothing; a late Gmail get that no longer fits keeps the placeholder.
+- **Event logging never raises.** The gate's event logging cannot fail a request: a log write failure cannot lose a billed response or a refusal.
+- **Open question for review.** A feed-page search test that pauses after its first query has proven the key, but the page does not save it (D8). Persisting it in that case is left to review.

@@ -117,6 +117,7 @@ remains valid as a fallback. Active adapters are selected via
 `JobSourceAdapter` Protocol is source-agnostic
 by design — direct fetchers (Workday CXS #248, Gem GraphQL #249) implement
 the same contract.
+A RapidAPI adapter sends every request through `findajob.fetchers.rapidapi_quota.rapidapi_get` (#1094); `tests/test_rapidapi_gate_inventory.py` fails otherwise.
 
 ### Hard Rejects are Code
 `scorer_prefilter.py` handles hard rejects deterministically before any LLM call.

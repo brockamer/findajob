@@ -15,7 +15,9 @@ in the current period; otherwise it is unchecked. Callers treat unchecked
 as "no evidence against the key": onboarding saves it, and the retired
 source swap holds off.
 
-Accepts the candidate key as a parameter (not an env var) and never raises.
+Accepts the candidate key as a parameter (not an env var) and never raises. Only a failure
+carries a message; works and unchecked carry ``None``. The module needs ``requests`` (it is not
+stdlib-only), because it sends through the quota gate.
 
 The endpoint + host constants are imported from ``JobsApi14Adapter`` so
 the smoke probe stays in sync with the upstream the adapter actually
@@ -61,8 +63,8 @@ def verify_rapidapi_key(api_key: str) -> tuple[bool | None, str | None]:
     Returns ``(True, None)`` when the key works, ``(False, error_message)`` when it
     failed, and ``(None, None)`` when it could not be checked (the gate paused the
     request and no request has succeeded this period, or the gate itself failed).
-    Never raises — every failure mode returns a human-readable string suitable for
-    rendering directly in the onboarding UI.
+    Never raises. Only the failed result carries a message, a human-readable string
+    suitable for rendering directly in the onboarding UI.
     """
     if not api_key or not api_key.strip():
         return False, "RapidAPI key is empty."

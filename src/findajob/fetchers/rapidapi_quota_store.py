@@ -1,8 +1,11 @@
 """Storage for the RapidAPI request quota guard (#1094).
 
 One ``rapidapi_quota`` row per RapidAPI host and key fingerprint, in ``pipeline.db``, so a
-reservation is one write transaction shared by triage and the web app. This module only reads and
-writes rows; the rules live in ``findajob.fetchers.rapidapi_quota``.
+reservation is one write transaction shared by triage and the web app (``begin_write`` takes the
+SQLite write lock with ``BEGIN IMMEDIATE``, so a read-then-write of one row cannot interleave with
+another process). The key is stored only as its fingerprint, ``key_fp``. This module only reads
+and writes rows, and never creates the database file; the rules live in
+``findajob.fetchers.rapidapi_quota``. The table is created by migration 0025.
 
 Datetimes are stored as naive UTC ``YYYY-MM-DD HH:MM:SS`` and read back as aware UTC.
 """

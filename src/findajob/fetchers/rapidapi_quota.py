@@ -2,9 +2,22 @@
 
 Decides whether one more RapidAPI request fits under the monthly plan before overage billing
 starts, and holds the period and reset arithmetic and the two approved user strings. The rules are
-pure functions. ``rapidapi_get`` is the one gate every RapidAPI request goes through: it reserves
-the request in one write transaction, sends it, then records the response headers.
+pure functions. ``rapidapi_get`` is the one gate every RapidAPI request goes through (the adapters,
+the LinkedIn get, the key check, the feed page test and both backfill scripts;
+``tests/test_rapidapi_gate_inventory.py`` fails for a request that skips it). It reserves the
+request in one write transaction, sends it, then records the response headers.
 ``findajob.fetchers.rapidapi_quota_store`` keeps the rows.
+
+A request fits when the guard is off or the plan does not bill overage (always), when fresh
+``x-ratelimit-requests-remaining`` leaves the floor (``remaining - need >= floor``), or, with no
+fresh headers, when this instance's own count does (``count + need <= limit - floor``). ``need`` is
+``1 + page_rows + owed``. The count resets only when the period ends. The gate fails closed for
+RapidAPI alone: a fault refuses that one request with ``RapidAPIQuotaPaused(reopens_on=None)`` and
+every other source goes on. Event logging never raises, so a log failure cannot lose a billed
+response or a refusal. No event carries the key or its fingerprint. Events:
+``rapidapi_quota_guard_tripped``, ``rapidapi_quota_refused`` (the per-run summary),
+``rapidapi_quota_usage``, ``rapidapi_quota_warning``, ``rapidapi_quota_guard_fault`` and
+``rapidapi_quota_setting_invalid``.
 """
 
 from __future__ import annotations

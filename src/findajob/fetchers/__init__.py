@@ -155,6 +155,9 @@ def fetch_linkedin_job_data(job_id):
     """
     Fetch full job data via LinkedIn get endpoint.
     Returns {'description': str|None, 'company': str|None, 'title': str|None}.
+    The request goes through the RapidAPI quota gate (#1094). When the gate refuses it,
+    the dict also carries ``quota_paused: True``; no per-row event is logged, because the
+    run summary reports refusals. ``fetch_jd`` then keeps the placeholder text.
     LinkedIn job URLs require auth — curling them always returns "Job not found".
     The API get endpoint is the only reliable path.
     """

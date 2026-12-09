@@ -20,7 +20,7 @@ LiveTestBucket = Literal[
     "rate_limit",  # call 1 succeeded, later call hit 429
     "server",  # 5xx response from the API
     "network",  # DNS/TCP/TLS failure or timeout
-    "paused",  # searches paused by the quota guard; connection not tested
+    "paused",  # the RapidAPI quota guard refused the test's request (#1094): ok, but the connection was not tested
 ]
 
 
@@ -46,6 +46,7 @@ class LiveTestResult:
     if the connection works (success / mixed / zero_rows) or the test was
     paused by the quota guard (paused: ok, but the connection was not tested);
     False if a failure prevented completion (auth / rate_limit / server / network).
+    ``paused_until`` is the day searches open again, and is set only for bucket ``paused``.
     """
 
     ok: bool

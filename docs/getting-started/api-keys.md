@@ -164,11 +164,19 @@ supports — you don't need separate keys per feed.
 findajob ships with three RapidAPI feed options, all from jobs-api14. Onboarding sets up
 jobs-api14 (LinkedIn); add the others at `/settings/active-sources/`:
 
-| Feed | What it searches | Free plan quota |
-|---|---|---|
-| **jobs-api14** (LinkedIn) | LinkedIn — broad coverage | 150 req/month |
-| **jobs-api14** (Indeed) | Indeed — broad US coverage, includes full job text | Shares quota with jobs-api14 |
-| **jobs-api14** (Bing) | Bing job listings | Shares quota with jobs-api14 |
+| Feed | What it searches | Free plan quota | Billed past the quota |
+|---|---|---|---|
+| **jobs-api14** (LinkedIn) | LinkedIn — broad coverage | 150 req/month | Depends on your plan, see below |
+| **jobs-api14** (Indeed) | Indeed — broad US coverage, includes full job text | Shares quota with jobs-api14 | Same as jobs-api14 (LinkedIn) |
+| **jobs-api14** (Bing) | Bing job listings | Shares quota with jobs-api14 | Same as jobs-api14 (LinkedIn) |
+
+Some plans charge for every request past the monthly quota. Whether yours does decides how
+findajob behaves near the limit:
+
+| Plan | Billed past the quota |
+|---|---|
+| MEGA | **yes** |
+| Every other plan | findajob treats the plan as billed past its quota, unless `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE=no` is set (see below) |
 
 > **Activating feeds.** The onboarding picker writes your chosen feeds to
 > `config/active_sources.txt` automatically. To change feeds later, visit
@@ -177,6 +185,31 @@ jobs-api14 (LinkedIn); add the others at `/settings/active-sources/`:
 > **PRO/ULTRA/MEGA tiers.** LinkedIn, Indeed, and Bing share the same
 > per-account quota — upgrading raises the limit for all three feeds
 > together (PRO: 20,000 req/month).
+
+### What findajob does near the limit
+
+When a plan bills past its monthly quota, findajob stops calling before it gets there:
+
+- **It keeps 5% of the plan's monthly limit unused.** A search that would dip into that
+  reserve is not sent. Searches pause for all three feeds together, because they share one quota.
+- **It tells you once.** findajob sends one plain notice that searches are paused and
+  says the day they open again. Nothing for you to do.
+- **It opens again when the plan's month turns.** No restart and no click is needed.
+
+If the pause stops findajob from fetching the full text of a LinkedIn job it already found, it
+saves the job without that text, and the job says no description is saved.
+
+Four settings change this. Whoever runs the instance sets them in `data/.env`; the defaults are
+safe and most people set none of them:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `FINDAJOB_RAPIDAPI_GUARD` | `on` | `off` stops findajob refusing searches. It still counts them. |
+| `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE` | `yes` | `no` for a plan that stops at its quota instead of billing extra. |
+| `FINDAJOB_RAPIDAPI_FLOOR_PERCENT` | `5` | The share of the plan's monthly limit kept unused, from 0 to 100. |
+| `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` | unset | The plan's monthly limit, used only when RapidAPI does not send it. Without it findajob assumes 150. |
+
+The full list of settings is in [`config-reference.md`](../operations/config-reference.md#dataenv).
 
 ### Adding support for a new feed
 
