@@ -1,37 +1,63 @@
-"""Tests for findajob.onboarding.rapidapi_smoke (#689).
+"""Tests for findajob.onboarding.rapidapi_smoke (#689, #1094).
 
-verify_rapidapi_key returns user-friendly error strings for every
-failure mode and never raises. Tests stub urllib.request.urlopen at the
-module level so no real network calls happen.
+verify_rapidapi_key returns user-friendly error strings for every failure
+mode, never raises, and sends through the RapidAPI quota gate. Tests stub
+``requests.get`` at the gate so no real network calls happen.
 """
 
 from __future__ import annotations
 
-import io
-import json
-from unittest.mock import patch
-from urllib.error import HTTPError, URLError
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import MagicMock
 
-from findajob.onboarding.rapidapi_smoke import verify_rapidapi_key
+import pytest
+import requests
+
+from findajob.fetchers import rapidapi_quota
+from findajob.fetchers.rapidapi_quota import JOBS_API14_HOST, key_fingerprint
+from findajob.fetchers.rapidapi_quota_store import QuotaRow, open_quota_db, save_row
+from findajob.onboarding.rapidapi_smoke import MSG_CHECK_FAILED, verify_rapidapi_key
+
+GET = "findajob.fetchers.rapidapi_quota.requests.get"
+NOW = datetime(2026, 12, 10, 15, 0, tzinfo=UTC)
+
+_SETTING_ENV = (
+    "FINDAJOB_RAPIDAPI_GUARD",
+    "FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE",
+    "FINDAJOB_RAPIDAPI_FLOOR_PERCENT",
+    "FINDAJOB_RAPIDAPI_MONTHLY_LIMIT",
+)
 
 
-def _ok_response(body: dict) -> io.BytesIO:
-    """Build a fake urlopen() context-manager-compatible response."""
+@pytest.fixture(autouse=True)
+def _gate_defaults(monkeypatch):
+    for name in _SETTING_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TZ", "America/New_York")
+    monkeypatch.setattr(rapidapi_quota, "_now", lambda: NOW)
 
-    class _Resp:
-        def __init__(self, payload: bytes) -> None:
-            self._payload = payload
 
-        def __enter__(self):
-            return self
+def _response(status: int = 200, *, body: Any = None, text: str = "", json_error: bool = False) -> MagicMock:
+    resp = MagicMock()
+    resp.status_code = status
+    resp.headers = {}
+    resp.text = text
+    if json_error:
+        resp.json.side_effect = ValueError("not json")
+    else:
+        resp.json.return_value = {"data": [], "meta": {}} if body is None else body
+    return resp
 
-        def __exit__(self, *_):
-            return False
 
-        def read(self):
-            return self._payload
-
-    return _Resp(json.dumps(body).encode("utf-8"))  # type: ignore[return-value]
+def _seed(key: str, **fields: Any) -> None:
+    fields.setdefault("period_started_at", NOW - timedelta(days=9))
+    fields.setdefault("period_end", rapidapi_quota.next_local_month_start(NOW))
+    conn = open_quota_db(rapidapi_quota._db_path(), 5.0)
+    try:
+        save_row(conn, QuotaRow(JOBS_API14_HOST, key_fingerprint(key), **fields))
+    finally:
+        conn.close()
 
 
 def test_empty_key_returns_false_with_friendly_message() -> None:
@@ -47,40 +73,28 @@ def test_whitespace_only_key_returns_false() -> None:
     assert err is not None
 
 
-def test_successful_call_returns_true_none() -> None:
-    fake_body = {"data": [], "meta": {}}
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        return_value=_ok_response(fake_body),
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
+def test_successful_call_returns_true_none(monkeypatch) -> None:
+    monkeypatch.setattr(GET, MagicMock(return_value=_response(200)))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
     assert ok is True
     assert err is None
 
 
-def test_401_returns_user_friendly_unauthorized_message() -> None:
-    err_resp = HTTPError("u", 401, "Unauthorized", {}, fp=io.BytesIO(b'{"error": "bad key"}'))  # type: ignore[arg-type]
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        side_effect=err_resp,
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-bad")
+def test_401_returns_user_friendly_unauthorized_message(monkeypatch) -> None:
+    monkeypatch.setattr(GET, MagicMock(return_value=_response(401, text='{"error": "bad key"}')))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-bad")
     assert ok is False
     assert err is not None
     assert "401" in err
     assert "developer/security" in err  # AC #2 — point user at key dashboard
 
 
-def test_403_disambiguates_invalid_key_subscription_and_ip_block() -> None:
+def test_403_disambiguates_invalid_key_subscription_and_ip_block(monkeypatch) -> None:
     """#689 + #679: 403 from jobs-api14 has three causes (invalid key, no
     subscription, region/IP-block on Fly egress IPs). Message must surface
     all three so testers don't burn time chasing the wrong cause."""
-    err_resp = HTTPError("u", 403, "Forbidden", {}, fp=io.BytesIO(b'{"message":"Forbidden"}'))  # type: ignore[arg-type]
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        side_effect=err_resp,
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-403")
+    monkeypatch.setattr(GET, MagicMock(return_value=_response(403, text='{"message":"Forbidden"}')))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-403")
     assert ok is False
     assert err is not None
     assert "403" in err
@@ -92,73 +106,129 @@ def test_403_disambiguates_invalid_key_subscription_and_ip_block() -> None:
     assert "Forbidden" in err
 
 
-def test_429_returns_rate_limit_message() -> None:
-    err_resp = HTTPError("u", 429, "Too Many Requests", {}, fp=io.BytesIO(b""))  # type: ignore[arg-type]
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        side_effect=err_resp,
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-throttled")
+def test_429_returns_rate_limit_message(monkeypatch) -> None:
+    monkeypatch.setattr(GET, MagicMock(return_value=_response(429)))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-throttled")
     assert ok is False
     assert err is not None
     assert "rate" in err.lower() or "429" in err
 
 
-def test_500_returns_server_error_message() -> None:
-    err_resp = HTTPError("u", 500, "Internal Server Error", {}, fp=io.BytesIO(b"upstream down"))  # type: ignore[arg-type]
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        side_effect=err_resp,
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
+def test_500_returns_server_error_message(monkeypatch) -> None:
+    monkeypatch.setattr(GET, MagicMock(return_value=_response(500, text="upstream down")))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
     assert ok is False
     assert err is not None
     assert "500" in err or "server" in err.lower()
 
 
-def test_url_error_returns_network_message() -> None:
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        side_effect=URLError("Name or service not known"),
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
+def test_other_non_2xx_names_the_status(monkeypatch) -> None:
+    monkeypatch.setattr(GET, MagicMock(return_value=_response(404, text="nope")))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
+    assert ok is False
+    assert err is not None
+    assert "HTTP 404" in err
+    assert "developer/security" in err
+
+
+@pytest.mark.parametrize("error", [requests.ConnectionError("dns"), requests.Timeout("slow")])
+def test_network_error_returns_network_message(monkeypatch, error) -> None:
+    monkeypatch.setattr(GET, MagicMock(side_effect=error))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
     assert ok is False
     assert err is not None
     assert "RapidAPI" in err  # message references the service
+    assert f"({type(error).__name__})" in err
+    assert "dns" not in err and "slow" not in err  # the error's own text is never shown
 
 
-def test_has_error_in_200_body_returns_false() -> None:
+def test_unexpected_exception_is_a_plain_check_failed(monkeypatch) -> None:
+    monkeypatch.setattr(GET, MagicMock(side_effect=RuntimeError("secret-bits")))
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
+    assert ok is False
+    assert err == MSG_CHECK_FAILED
+
+
+def test_has_error_in_200_body_returns_false(monkeypatch) -> None:
     """jobs-api14 sometimes returns 200 with hasError=true for subscription
     problems — mirror the live_test branch."""
-    fake_body = {"hasError": True, "errors": ["not subscribed"]}
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        return_value=_ok_response(fake_body),
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-no-sub")
+    monkeypatch.setattr(
+        GET, MagicMock(return_value=_response(200, body={"hasError": True, "errors": ["not subscribed"]}))
+    )
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-no-sub")
     assert ok is False
     assert err is not None
     assert "subscribe" in err.lower() or "error" in err.lower()
 
 
-def test_non_json_response_returns_false() -> None:
+def test_non_json_response_returns_false(monkeypatch) -> None:
     """Server returned 200 but body is HTML or garbage."""
-
-    class _Resp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def read(self):
-            return b"<html>upstream proxy error</html>"
-
-    with patch(
-        "findajob.onboarding.rapidapi_smoke.urllib.request.urlopen",
-        return_value=_Resp(),
-    ):
-        ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
+    monkeypatch.setattr(
+        GET, MagicMock(return_value=_response(200, text="<html>upstream proxy error</html>", json_error=True))
+    )
+    ok, err = verify_rapidapi_key("fake-rapidapi-key-good")
     assert ok is False
     assert err is not None
     assert "non-JSON" in err or "JSON" in err
+
+
+# --- the quota gate (#1094) ---------------------------------------------------------------------
+
+
+def test_key_check_goes_through_gate_as_key_check(monkeypatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def spy(url: str, **kwargs: Any) -> MagicMock:
+        seen.append({"url": url, **kwargs})
+        return _response(200)
+
+    monkeypatch.setattr(rapidapi_quota, "rapidapi_get", spy)
+    assert verify_rapidapi_key("  fake-rapidapi-key-good  ") == (True, None)
+    assert len(seen) == 1
+    assert seen[0]["purpose"] == "key_check"
+    assert seen[0]["api_key"] == "fake-rapidapi-key-good"
+    assert seen[0]["timeout"] == 30
+
+
+def test_paused_key_with_success_this_period_works(monkeypatch) -> None:
+    key = "fake-rapidapi-key-good"
+    _seed(key, period_count=149, last_success_at=NOW - timedelta(days=1))
+    get = MagicMock(return_value=_response(200))
+    monkeypatch.setattr(GET, get)
+    assert verify_rapidapi_key(key) == (True, None)
+    get.assert_not_called()
+
+
+def test_paused_key_without_success_is_unchecked(monkeypatch) -> None:
+    key = "fake-rapidapi-key-good"
+    _seed(key, period_count=149)
+    get = MagicMock(return_value=_response(200))
+    monkeypatch.setattr(GET, get)
+    assert verify_rapidapi_key(key) == (None, None)
+    get.assert_not_called()
+
+
+def test_gate_fault_is_unchecked(monkeypatch) -> None:
+    def broken(*_a: Any, **_k: Any):
+        raise OSError("db locked")
+
+    monkeypatch.setattr(rapidapi_quota, "_reserve", broken)
+    get = MagicMock(return_value=_response(200))
+    monkeypatch.setattr(GET, get)
+    assert verify_rapidapi_key("fake-rapidapi-key-good") == (None, None)
+    get.assert_not_called()
+
+
+def test_has_error_200_counts_as_success_for_a_later_pause(monkeypatch) -> None:
+    """F3: a 200 that reports hasError fails the check but is still a success for the quota."""
+    key = "fake-rapidapi-key-no-sub"
+    _seed(key, period_count=141)
+    get = MagicMock(return_value=_response(200, body={"hasError": True, "errors": ["not subscribed"]}))
+    monkeypatch.setattr(GET, get)
+    ok, err = verify_rapidapi_key(key)
+    assert ok is False and err is not None
+    assert get.call_count == 1
+
+    # The 200 filled the period (141 -> 142), so the next check pauses; that 200 counts as this period's success.
+    assert verify_rapidapi_key(key) == (True, None)
+    assert get.call_count == 1

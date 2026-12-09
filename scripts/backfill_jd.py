@@ -19,9 +19,9 @@ import time
 from datetime import UTC, datetime
 
 from findajob.audit import log_event
-from findajob.classification import JD_MAX_CHARS, strip_jd_boilerplate
 from findajob.db import connect
-from findajob.fetchers.adapters._keys import resolve_rapidapi_key
+from findajob.fetchers import fetch_linkedin_job_data
+from findajob.fetchers.rapidapi_quota import emit_run_summary
 from findajob.paths import BASE, IMAGE_ROOT, load_env
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -47,39 +47,8 @@ def clean_company(raw):
 
 def fetch_linkedin_jd(api_id):
     """Fetch JD and company from LinkedIn API. Returns (description, company) or (None, None)."""
-    import requests as req
-
-    api_key = resolve_rapidapi_key("RAPIDAPI_KEY")
-    if not api_key or not api_id:
-        return None, None
-    try:
-        response = req.get(
-            "https://jobs-api14.p.rapidapi.com/v2/linkedin/get",
-            headers={
-                "x-rapidapi-host": "jobs-api14.p.rapidapi.com",
-                "x-rapidapi-key": api_key,
-            },
-            params={"id": str(api_id)},
-            timeout=15,
-        )
-        response.raise_for_status()
-        data = response.json()
-        if data.get("hasError"):
-            return None, None
-        payload = data.get("data", {})
-        description = payload.get("description", "") or ""
-        company = (
-            payload.get("companyName")
-            or payload.get("company")
-            or payload.get("organizationName")
-            or (payload.get("hiringOrganization") or {}).get("name")
-            or ""
-        )
-        desc = strip_jd_boilerplate(description)[:JD_MAX_CHARS] if description else None
-        co = clean_company(company) if company else None
-        return desc, co
-    except Exception:
-        return None, None
+    r = fetch_linkedin_job_data(api_id)
+    return r["description"], r["company"]
 
 
 def fetch_greenhouse_jd(url):
@@ -174,6 +143,13 @@ def backfill_truncated(dry_run=False):
 
 
 def main():
+    try:
+        _run()
+    finally:
+        emit_run_summary()
+
+
+def _run():
     rescore = "--rescore" in sys.argv
     truncated = "--truncated" in sys.argv
     dry_run = "--dry-run" in sys.argv

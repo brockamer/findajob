@@ -120,6 +120,7 @@ NOTIFICATION_KINDS: tuple[str, ...] = (
     "spend_ceiling_warning",
     "spend_ceiling_reached",
     "model_unavailable",
+    "rapidapi_quota_paused",
 )
 
 

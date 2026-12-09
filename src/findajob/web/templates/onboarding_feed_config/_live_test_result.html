@@ -37,6 +37,13 @@
     <button type="submit" class="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700">Finish onboarding</button>
   </form>
 
+{% elif result.bucket == "paused" %}
+  <p class="text-gray-800">{{ paused_message }}</p>
+
+  <form method="post" action="/onboarding/feed-config/{{ session_id }}/finish" class="mt-6">
+    <button type="submit" class="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700">Finish onboarding</button>
+  </form>
+
 {% else %}
   {# Failure buckets: auth, rate_limit, server, network #}
   <div class="p-4 bg-red-50 border-l-4 border-red-600 rounded-md">

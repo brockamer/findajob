@@ -116,6 +116,20 @@ def test_not_ready_leaves_the_file_byte_for_byte(stack, reason: str) -> None:
     assert swap_notices(conn) == []
 
 
+def test_replace_skips_swap_when_key_unchecked(stack, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn, active, log = stack
+    monkeypatch.setenv("RAPIDAPI_KEY", "k")
+    monkeypatch.setattr("findajob.onboarding.rapidapi_smoke.verify_rapidapi_key", lambda _key: (None, None))
+    before = "# mine\njsearch\ngreenhouse\n"
+    active.write_text(before)
+    mtime = active.stat().st_mtime_ns
+    assert replace_retired_sources(conn, active) == []  # the real successor_ready
+    assert active.read_text() == before
+    assert active.stat().st_mtime_ns == mtime
+    assert [(e["adapter"], e["reason"]) for e in _events(log, "adapter_replace_skipped")] == [("jsearch", "unchecked")]
+    assert _events(log, "adapter_replaced") == []
+
+
 def test_no_retired_name_means_no_key_check(stack) -> None:
     conn, active, _ = stack
     active.write_text("jobs-api14\nnot-a-source\n")
@@ -171,6 +185,12 @@ def test_successor_ready_without_a_key_sends_nothing(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr("findajob.onboarding.rapidapi_smoke.verify_rapidapi_key", no_network)
     assert successor_ready("jobs-api14") == (False, "no_key")
     assert successor_ready("greenhouse") == (False, "no_check")
+
+
+def test_successor_ready_unchecked_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAPIDAPI_KEY", "k")
+    monkeypatch.setattr("findajob.onboarding.rapidapi_smoke.verify_rapidapi_key", lambda _key: (None, None))
+    assert successor_ready("jobs-api14") == (False, "unchecked")
 
 
 def test_successor_ready_uses_the_smoke_check(monkeypatch: pytest.MonkeyPatch) -> None:

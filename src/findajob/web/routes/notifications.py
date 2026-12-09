@@ -51,6 +51,7 @@ _KIND_LABELS: dict[str, str] = {
     "spend_ceiling_warning": "Spend warning",
     "spend_ceiling_reached": "Spend ceiling hit",
     "model_unavailable": "Model unavailable",
+    "rapidapi_quota_paused": "A job search service is paused",
 }
 
 

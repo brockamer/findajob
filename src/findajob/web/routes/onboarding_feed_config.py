@@ -20,6 +20,7 @@ from findajob.fetchers.adapters.curation import (
     load_curation,
 )
 from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS, _read_active_sources
+from findajob.fetchers.rapidapi_quota import paused_search_test_message
 
 router = APIRouter(prefix="/onboarding/feed-config", tags=["onboarding"])
 
@@ -124,7 +125,16 @@ def post_feed_config(
     adapter = adapter_cls()
     result = adapter.live_test(queries)
 
-    if result.ok:
+    paused_message = None
+    if result.bucket == "paused":
+        # The quota guard paused the test. A query that already succeeded proved the key, so it is saved
+        # (triage reads data/.env, not this process). A pause before any query leaves the key untried:
+        # neither save it nor roll it back.
+        if result.per_query:
+            set_vars(base / "data" / ".env", {env_var: api_key})
+        if result.paused_until is not None:
+            paused_message = paused_search_test_message(result.paused_until)
+    elif result.ok:
         # Live test succeeded — persist the key for future sessions.
         set_vars(base / "data" / ".env", {env_var: api_key})
     else:
@@ -139,6 +149,7 @@ def post_feed_config(
             "adapter": meta,
             "skipped": False,
             "result": result,
+            "paused_message": paused_message,
         },
     )
 

@@ -141,3 +141,72 @@ def test_stats_snapshot_is_a_copy(monkeypatch):
     snapshot = get_linkedin_rate_limit_stats()
     snapshot["count"] = 999
     assert get_linkedin_rate_limit_stats()["count"] == 0
+
+
+def _spy_gate(monkeypatch):
+    """Record (purpose, retry) of every call that reaches the quota gate; the call itself still runs."""
+    from findajob.fetchers import rapidapi_quota
+
+    calls: list[tuple[str, bool]] = []
+    real = rapidapi_quota.rapidapi_get
+
+    def spy(url, **kwargs):
+        calls.append((kwargs["purpose"], kwargs.get("retry", False)))
+        return real(url, **kwargs)
+
+    monkeypatch.setattr(rapidapi_quota, "rapidapi_get", spy)
+    return calls
+
+
+def _pause_the_gate(monkeypatch):
+    from datetime import date
+
+    from findajob.fetchers import rapidapi_quota
+
+    def paused(url, **kwargs):
+        raise rapidapi_quota.RapidAPIQuotaPaused(
+            host="example.com", purpose=kwargs["purpose"], reopens_on=date(2027, 1, 3), success_this_period=True
+        )
+
+    monkeypatch.setattr(rapidapi_quota, "rapidapi_get", paused)
+
+
+def _capture_events(monkeypatch) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(fetchers, "log_event", lambda name, **kw: events.append((name, kw)))
+    return events
+
+
+def test_linkedin_get_retry_is_a_second_gate_call(monkeypatch):
+    monkeypatch.setattr(fetchers, "time", MagicMock())
+    import requests as req
+
+    monkeypatch.setattr(req, "get", MagicMock(side_effect=[_mock_429(), _mock_ok()]))
+    calls = _spy_gate(monkeypatch)
+
+    result = fetch_linkedin_job_data("abc123")
+
+    assert result["description"]
+    assert calls == [("linkedin_get", False), ("linkedin_get", True)]
+
+
+def test_paused_get_returns_none_fields_and_logs_nothing(monkeypatch):
+    monkeypatch.setattr(fetchers, "time", MagicMock())
+    _pause_the_gate(monkeypatch)
+    events = _capture_events(monkeypatch)
+
+    result = fetch_linkedin_job_data("abc123")
+
+    assert result == {"description": None, "company": None, "title": None, "quota_paused": True}
+    assert "linkedin_get_error" not in [name for name, _ in events]
+
+
+def test_fetch_jd_paused_keeps_placeholder_without_per_row_event(monkeypatch):
+    monkeypatch.setattr(fetchers, "time", MagicMock())
+    _pause_the_gate(monkeypatch)
+    events = _capture_events(monkeypatch)
+
+    jd = fetchers.fetch_jd({"source": "gmail_linkedin", "api_id": "abc123", "title": "T"})
+
+    assert jd == "[LinkedIn JD unavailable — no api_id or get request failed]"
+    assert "linkedin_jd_missing" not in [name for name, _ in events]

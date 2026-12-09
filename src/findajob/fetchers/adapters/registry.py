@@ -293,8 +293,10 @@ def successor_ready(name: str) -> tuple[bool, str]:
     """Whether the successor source ``name`` can run on this stack, and why not.
 
     Returns ``(True, "")`` or ``(False, reason)`` where reason is ``no_key`` or
-    ``check_failed: <message>``. For jobs-api14 this sends one real query with
-    the stack's RapidAPI key (`verify_rapidapi_key`); never raises.
+    ``check_failed: <message>`` or ``unchecked`` (the key check could not run,
+    for example while the quota guard has the source paused). For jobs-api14
+    this sends one real query with the stack's RapidAPI key
+    (`verify_rapidapi_key`); never raises.
     """
     if name != "jobs-api14":
         return False, "no_check"
@@ -306,6 +308,8 @@ def successor_ready(name: str) -> tuple[bool, str]:
     if not key:
         return False, "no_key"
     ok, message = verify_rapidapi_key(key)
+    if ok is None:
+        return False, "unchecked"
     if ok:
         return True, ""
     # The first sentence only (for example "RapidAPI rejected the request (HTTP

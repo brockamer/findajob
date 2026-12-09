@@ -171,6 +171,7 @@ def test_taxonomy_constant_includes_known_kinds(notify):
         "spend_ceiling_warning",
         "spend_ceiling_reached",
         "model_unavailable",
+        "rapidapi_quota_paused",
     }
     assert set(notify.NOTIFICATION_KINDS) == expected
 

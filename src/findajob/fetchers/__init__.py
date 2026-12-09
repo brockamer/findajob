@@ -10,7 +10,9 @@ from requests.adapters import HTTPAdapter
 from findajob.audit import log_event
 from findajob.classification import JD_MAX_CHARS, strip_jd_boilerplate
 from findajob.cleaning import clean_company, clean_title, extract_linkedin_job_id
+from findajob.fetchers import rapidapi_quota
 from findajob.fetchers.adapters._keys import resolve_rapidapi_key
+from findajob.fetchers.rapidapi_quota import RapidAPIQuotaPaused
 from findajob.fetchers.retry_after import retry_after_seconds
 from findajob.paths import IMAGE_ROOT, PANDOC
 from findajob.urlcheck import is_fetchable_url, public_addresses, url_matches
@@ -18,6 +20,8 @@ from findajob.urlcheck import is_fetchable_url, public_addresses, url_matches
 # Per-call throttle to keep morning triage from bursting past the RapidAPI
 # per-minute cap on /v2/linkedin/get. 214-job triage × ~30% LinkedIn ≈ 13s added.
 _LINKEDIN_GET_THROTTLE_SEC = 0.2
+
+_LINKEDIN_JD_PLACEHOLDER = "[LinkedIn JD unavailable — no api_id or get request failed]"
 
 # Aggregated counters — triage.py resets at run start and emits one
 # `linkedin_rate_limited` summary event at run end (issue #223 AC2).
@@ -151,29 +155,39 @@ def fetch_linkedin_job_data(job_id):
     """
     Fetch full job data via LinkedIn get endpoint.
     Returns {'description': str|None, 'company': str|None, 'title': str|None}.
+    The request goes through the RapidAPI quota gate (#1094). When the gate refuses it,
+    the dict also carries ``quota_paused: True``; no per-row event is logged, because the
+    run summary reports refusals. ``fetch_jd`` then keeps the placeholder text.
     LinkedIn job URLs require auth — curling them always returns "Job not found".
     The API get endpoint is the only reliable path.
     """
-    import requests as req
-
     api_key = resolve_rapidapi_key("RAPIDAPI_KEY", "JOBS_API14_KEY")
     if not api_key or not job_id:
         return {"description": None, "company": None, "title": None}
     time.sleep(_LINKEDIN_GET_THROTTLE_SEC)
-    url = "https://jobs-api14.p.rapidapi.com/v2/linkedin/get"
-    headers = {
-        "x-rapidapi-host": "jobs-api14.p.rapidapi.com",
-        "x-rapidapi-key": api_key,
-    }
     params = {"id": str(job_id)}
     try:
-        response = req.get(url, headers=headers, params=params, timeout=15)
+        response = rapidapi_quota.rapidapi_get(
+            rapidapi_quota.LINKEDIN_GET_URL,
+            api_key=api_key,
+            params=params,
+            timeout=15,
+            purpose="linkedin_get",
+            retry=False,
+        )
         if response.status_code == 429:
             wait = retry_after_seconds(response.headers)
             _linkedin_rate_limit_stats["count"] += 1
             _linkedin_rate_limit_stats["total_wait"] += wait
             time.sleep(wait)
-            response = req.get(url, headers=headers, params=params, timeout=15)
+            response = rapidapi_quota.rapidapi_get(
+                rapidapi_quota.LINKEDIN_GET_URL,
+                api_key=api_key,
+                params=params,
+                timeout=15,
+                purpose="linkedin_get",
+                retry=True,
+            )
         response.raise_for_status()
         data = response.json()
         if data.get("hasError"):
@@ -195,6 +209,9 @@ def fetch_linkedin_job_data(job_id):
             "company": clean_company(company) if company else None,
             "title": clean_title(title) if title else None,
         }
+    except RapidAPIQuotaPaused:
+        # The guard refused the request. The run summary reports it; no per-row event.
+        return {"description": None, "company": None, "title": None, "quota_paused": True}
     except Exception as e:
         log_event("linkedin_get_error", job_id=job_id, error=type(e).__name__)
         return {"description": None, "company": None, "title": None}
@@ -260,8 +277,10 @@ def fetch_jd(job):
                     job["_linkedin_title"] = result["title"]
             if result["description"]:
                 return result["description"]
+            if result.get("quota_paused"):
+                return _LINKEDIN_JD_PLACEHOLDER
         log_event("linkedin_jd_missing", title=job.get("title"), api_id=api_id)
-        return "[LinkedIn JD unavailable — no api_id or get request failed]"
+        return _LINKEDIN_JD_PLACEHOLDER
 
     url = job.get("url", "")
     if url:

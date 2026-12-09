@@ -52,6 +52,7 @@ _LOG_EVENT_MODULES = [
     "findajob.onboarding.rapidapi_smoke",
     "findajob.fetchers",
     "findajob.fetchers.adapters._keys",
+    "findajob.fetchers.rapidapi_quota",
 ]
 
 
@@ -231,9 +232,9 @@ def test_openrouter_smoke_transport_error_is_plain(caplog, error) -> None:
 def test_rapidapi_smoke_refuses_unsendable_key(caplog, key) -> None:
     from findajob.onboarding.rapidapi_smoke import verify_rapidapi_key
 
-    with caplog.at_level(logging.DEBUG), patch("findajob.onboarding.rapidapi_smoke.urllib.request.urlopen") as urlopen:
+    with caplog.at_level(logging.DEBUG), patch("findajob.fetchers.rapidapi_quota.requests.get") as get:
         ok, msg = verify_rapidapi_key(key)
-    urlopen.assert_not_called()
+    get.assert_not_called()
     assert ok is False
     assert msg is not None
     assert msg.startswith("This key has a space, a line break or a curly quote in it, so findajob can't use it.")
@@ -248,7 +249,7 @@ def test_rapidapi_smoke_transport_error_is_plain(caplog, error) -> None:
 
     with (
         caplog.at_level(logging.DEBUG),
-        patch("findajob.onboarding.rapidapi_smoke.urllib.request.urlopen", side_effect=error),
+        patch("findajob.fetchers.rapidapi_quota.requests.get", side_effect=error),
     ):
         ok, msg = verify_rapidapi_key(RAPID_MARK + "abc")
     assert ok is False

@@ -10,6 +10,14 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Migration required
+
+- **Migration 0025 adds the `rapidapi_quota` table.** It applies itself when the container starts. Back up `data/pipeline.db` first. Four new optional settings (`FINDAJOB_RAPIDAPI_GUARD`, `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE`, `FINDAJOB_RAPIDAPI_FLOOR_PERCENT`, `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT`); on a plan larger than the smallest (150 requests a month), set `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` to the plan's monthly limit before upgrading, unless the first `rapidapi_quota_usage` event in `logs/pipeline.jsonl` shows both `limit` and `remaining`. (#1094)
+
+### Added
+
+- findajob stops calling a paid job search service before its plan would bill extra, and tells you once when searches pause. (#1094)
+
 ## [0.45.1] — 2026-12-08
 
 This release makes Workday and Gem job boards work properly in Verify feed URLs and the onboarding feed check, and makes a Workday address copied from a browser fetch that company's jobs.

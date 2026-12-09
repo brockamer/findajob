@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from findajob.fetchers import rapidapi_quota
 from findajob.fetchers.adapters.jobs_api14_indeed import JobsApi14IndeedAdapter
+from findajob.fetchers.rapidapi_quota import RapidAPIQuotaPaused
 
 
 @pytest.fixture(autouse=True)
@@ -225,3 +228,87 @@ def test_params_country_from_settings(tmp_path, monkeypatch: pytest.MonkeyPatch)
     params = JobsApi14IndeedAdapter()._params("q", "Anytown, ST")
     assert params["countryCode"] == "ca"
     assert params["sortType"] == "date"
+
+
+# --- the quota gate (#1094) ---------------------------------------------------------------------
+
+_GATE = "findajob.fetchers.rapidapi_quota.rapidapi_get"
+
+
+def _ok(data: list[dict] | None = None) -> MagicMock:
+    response = MagicMock(status_code=200, headers={})
+    response.json.return_value = {"hasError": False, "data": data or []}
+    response.raise_for_status.return_value = None
+    return response
+
+
+def _job(n: int) -> dict:
+    return {
+        "id": f"ind-{n}",
+        "title": f"Data Center Engineer {n}",
+        "company": {"name": "Acme Corp"},
+        "location": "Seattle, WA",
+        "applyUrl": f"https://example.com/apply/{n}",
+        "description": "JD body",
+    }
+
+
+def _paused(reopens_on: date | None = date(2027, 1, 3)) -> RapidAPIQuotaPaused:
+    return RapidAPIQuotaPaused(
+        host="jobs-api14.p.rapidapi.com", purpose="indeed_search", reopens_on=reopens_on, success_this_period=True
+    )
+
+
+def test_fetch_goes_through_gate_with_purpose(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+    rate_limited = MagicMock(status_code=429, headers={"Retry-After": "1"})
+
+    with (
+        patch(_GATE, side_effect=[rate_limited, _ok([_job(1)])]) as gate,
+        patch("findajob.fetchers.adapters.jobs_api14_indeed.time.sleep"),
+    ):
+        rows = JobsApi14IndeedAdapter().fetch(["engineer"])
+
+    assert len(rows) == 1
+    seen = [(c.kwargs["purpose"], c.kwargs.get("retry", False)) for c in gate.call_args_list]
+    assert seen == [("indeed_search", False), ("indeed_search", True)]
+    # Indeed rows carry their description inline, so nothing is owed.
+    assert rapidapi_quota.owed_descriptions() == 0
+
+
+def test_fetch_returns_rows_so_far_when_paused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    with (
+        patch(_GATE, side_effect=[_ok([_job(1)]), _paused()]) as gate,
+        patch("findajob.fetchers.adapters.jobs_api14_indeed.time.sleep"),
+    ):
+        rows = JobsApi14IndeedAdapter().fetch(["one", "two", "three"])
+
+    assert [r["api_id"] for r in rows] == ["ind-1"]
+    assert gate.call_count == 2
+
+
+def test_live_test_paused_returns_paused_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    with patch(_GATE, side_effect=_paused()) as gate:
+        result = JobsApi14IndeedAdapter().live_test(["engineer"])
+
+    assert result.bucket == "paused"
+    assert result.ok is True
+    assert result.paused_until == date(2027, 1, 3)
+    assert gate.call_args.kwargs["purpose"] == "live_test"
+
+
+def test_live_test_gate_fault_is_server_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JOBS_API14_KEY", "test-key")
+
+    with patch(_GATE, side_effect=_paused(None)):
+        result = JobsApi14IndeedAdapter().live_test(["engineer"])
+
+    assert result.ok is False
+    assert result.bucket == "server"
+    assert result.per_query == []
+    assert result.auth_error is None
+    assert result.paused_until is None

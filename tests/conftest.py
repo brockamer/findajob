@@ -8,6 +8,7 @@ each test so a test's config edits don't leak into the next test.
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -43,6 +44,33 @@ def init_test_db(db_path: Path) -> None:
         apply_pending(conn)
     finally:
         conn.close()
+
+
+@pytest.fixture(scope="session")
+def _quota_db_template(tmp_path_factory) -> Path:
+    path = tmp_path_factory.mktemp("quota") / "pipeline.db"
+    init_test_db(path)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def rapidapi_quota_notices(monkeypatch, tmp_path, _quota_db_template) -> list:
+    """Point the quota gate at a per-test copy of a migrated DB (copied on first use) and record notices."""
+    from findajob.fetchers import rapidapi_quota
+
+    target = tmp_path / "quota-pipeline.db"
+
+    def _path() -> Path:
+        if not target.exists():
+            shutil.copyfile(_quota_db_template, target)
+        return target
+
+    notices: list = []
+    monkeypatch.setattr(rapidapi_quota, "_db_path", _path)
+    monkeypatch.setattr(rapidapi_quota, "_send_pause_notice", notices.append)
+    rapidapi_quota.reset_run_state()
+    yield notices
+    rapidapi_quota.reset_run_state()
 
 
 def seed_stored_keys(

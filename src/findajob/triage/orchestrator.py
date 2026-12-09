@@ -36,6 +36,7 @@ from findajob.db import connect
 from findajob.fetchers import (
     fetch_jd,
     get_linkedin_rate_limit_stats,
+    rapidapi_quota,
     reset_linkedin_rate_limit_stats,
 )
 from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources, replace_retired_sources
@@ -192,6 +193,7 @@ def main(gmail_since_days: int | None = None):
 
     log_event("pipeline_started")
     reset_linkedin_rate_limit_stats()
+    rapidapi_quota.reset_run_state()
 
     if os.path.exists(DB_PATH):
         shutil.copy2(DB_PATH, f"{DB_PATH}.bak")
@@ -263,6 +265,11 @@ def main(gmail_since_days: int | None = None):
                     attempt=attempt,
                 )
                 continue
+            if adapter.name == "gmail":
+                # Counts the descriptions still owed, so a RapidAPI search that runs after this fetch leaves
+                # room for them. Today's adapter order runs no search after Gmail, so a get that no longer
+                # fits keeps the "[LinkedIn JD unavailable ...]" placeholder (the accepted case).
+                rapidapi_quota.add_owed_descriptions(sum(1 for r in rows if r.get("source") == "gmail_linkedin"))
             raw_jobs.extend(rows)
             adapter_counts[adapter.name] = len(rows)
 
@@ -670,6 +677,8 @@ def main(gmail_since_days: int | None = None):
             count=linkedin_429_stats["count"],
             total_wait=linkedin_429_stats["total_wait"],
         )
+
+    rapidapi_quota.emit_run_summary()
 
     log_event(
         "pipeline_complete",
