@@ -161,6 +161,13 @@ found, a name that does not match, two matches, or Workday and Gem, which have n
 `WARN`, once, and again only after the board has answered and died again, or its line was removed and later added
 back. A board dead for 7 days or more whose latest lookup is still `unreachable` gets the `WARN` too.
 
+**What the switch trusts.** findajob accepts a new board because the provider reports the company's name for it, and
+the board's owner sets that name. Someone who registers a board under the same name on another provider, after the
+old board died, could be switched to, and their postings would show under that company. This is the same trust
+findajob places in a board address it guesses from a company name. The `NOTE` names every switch, and undoing it
+sticks. Read the `NOTE`s and check that a moved board belongs to the company. The `NOTE` and `WARN` go to this
+instance's `NTFY_TOPIC` and its in-app notifications, so whoever reads that topic is the one who sees them.
+
 ---
 
 ## config/target_locations.txt
