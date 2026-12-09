@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.46.0] — 2026-12-09
+
+This release stops findajob from calling a paid job search service once its plan would start billing extra, and keeps a LinkedIn job alert that arrives without its company instead of throwing it away.
+
+Two migrations apply themselves when the container starts. Back up `data/pipeline.db` before you upgrade. If your RapidAPI plan is larger than the smallest one, read the first Migration required bullet before upgrading.
+
 ### Migration required
 
 - **Migration 0025 adds the `rapidapi_quota` table.** It applies itself when the container starts. Back up `data/pipeline.db` first. Four new optional settings (`FINDAJOB_RAPIDAPI_GUARD`, `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE`, `FINDAJOB_RAPIDAPI_FLOOR_PERCENT`, `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT`); on a plan larger than the smallest (150 requests a month), set `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` to the plan's monthly limit before upgrading, unless the first `rapidapi_quota_usage` event in `logs/pipeline.jsonl` shows both `limit` and `remaining`. (#1094)
@@ -18,6 +24,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Added
 
 - findajob stops calling a paid job search service before its plan would bill extra, and tells you once when searches pause. (#1094)
+
+### Changed
+
+- **The `new` count in each triage run's `pipeline_complete` log line no longer counts a LinkedIn alert that is waiting for its company or was given up.** A duplicate found once the company is known counts in `dupes` only. (#1529)
 
 ### Fixed
 
@@ -2101,7 +2111,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.45.1...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.46.0...HEAD
+[0.46.0]: https://github.com/brockamer/findajob/releases/tag/v0.46.0
 [0.45.1]: https://github.com/brockamer/findajob/releases/tag/v0.45.1
 [0.45.0]: https://github.com/brockamer/findajob/releases/tag/v0.45.0
 [0.44.3]: https://github.com/brockamer/findajob/releases/tag/v0.44.3
