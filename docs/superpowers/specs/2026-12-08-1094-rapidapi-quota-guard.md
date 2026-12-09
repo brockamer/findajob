@@ -136,6 +136,7 @@ One table, one row per API host and key fingerprint. The builder chooses the exa
   a paused state, so the onboarding key check for a new key is never blocked.
 - the last header values seen: `limit`, `remaining`, `reset_at` (absolute UTC, worked out from the
   reset seconds when present), and `seen_at`;
+- the time of the last successful (2xx) response for this key fingerprint (for the paused key check);
 - the per-instance count for the current period, and the period key it belongs to;
 - when the pause was first announced for the period, so the notice is sent once.
 
@@ -184,10 +185,19 @@ next request fits under the counter rule. Its response brings fresh headers.
 
 ### Key checks and searches tests while paused (my call, after the builder check)
 
-- **The onboarding key check** (`verify_rapidapi_key`, used by `web/routes/onboarding.py` and by
-  the #1460 source swap in `registry.py`): when the key has a stored snapshot and the gate is paused,
-  the check answers "the key works" without making a call. The snapshot came from that key's own
-  successful response. A key with no snapshot is checked normally through the gate.
+- **The onboarding key check** (`verify_rapidapi_key` in `onboarding/rapidapi_smoke.py`, returns
+  `(ok, message)` today; used by `web/routes/onboarding.py` ~L389 and by the #1460 source swap,
+  `registry.py` ~L308). A key whose gate is not paused is checked normally, through the gate. When the
+  gate is paused for that key, the check makes no call and has two outcomes (decision 2026-12-09):
+  - **A successful (2xx) response from that same key fingerprint in the current period is on
+    record:** the answer is "the key works". The table stores the time of the last 2xx response for
+    the fingerprint, and "current period" uses the same boundary as un-pausing.
+  - **No such success:** the answer is **unchecked**. It is neither OK nor failed, because a
+    subscription can lapse between periods (a 401 seen live on 2026-12-09). Onboarding saves the
+    key with no error and no "works" message. The #1460 source swap treats unchecked as *not ready*
+    and does not swap this run. The builder chooses how to express the third outcome (for example a
+    small result type, or a separate pre-check the two callers make). Both callers and their tests
+    change with it.
 - **The feed setup page's search test** (`live_test` on each adapter,
   `web/routes/onboarding_feed_config.py`): when paused, it makes no call and shows one plain sentence
   instead of an error. **Approved wording (2026-12-08), use verbatim:** `One of the job search
