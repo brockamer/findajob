@@ -1,0 +1,29 @@
+[
+  {
+    "data": {
+      "oatsExternalJobPostings": {
+        "jobPostings": [
+          {
+            "extId": "ZXhhbXBsZTEyMw",
+            "title": "Example Role",
+            "locations": [
+              {
+                "name": "Example City Area",
+                "city": "Example City",
+                "isoCountry": "USA",
+                "isRemote": false
+              }
+            ],
+            "job": {
+              "locationType": "IN_OFFICE",
+              "employmentType": "FULL_TIME"
+            }
+          }
+        ]
+      },
+      "jobBoardExternal": {
+        "teamDisplayName": "Acme"
+      }
+    }
+  }
+]

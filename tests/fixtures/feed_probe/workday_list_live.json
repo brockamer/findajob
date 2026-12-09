@@ -1,0 +1,14 @@
+{
+  "total": 1,
+  "jobPostings": [
+    {
+      "title": "Example Role",
+      "externalPath": "/job/Example-City/Example-Role_R0001",
+      "locationsText": "Example City",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "R0001"
+      ]
+    }
+  ]
+}

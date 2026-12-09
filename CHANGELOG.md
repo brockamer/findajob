@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- **Verify feed URLs and the onboarding feed check now check Workday and Gem boards.** They used to call a working Workday or Gem line unsupported and say to comment it out. A missing Workday site or company, a Workday address on the wrong server, and a Gem board that no longer exists now show as not found, with a plain reason. A rate limit or server error shows as "couldn't check right now". The Gem source's connection test no longer reports a missing board as working. (#1506)
+
 ## [0.45.0] — 2026-12-07
 
 This release lets you clear out old jobs: archive a whole batch of waiting jobs found 30 or more days ago in one sweep, keep everything they had, and bring them back any time. Job postings now read as formatted text and open right on the new-matches card. Job lists load faster, and Pass takes you back to the list or the deck you came from.

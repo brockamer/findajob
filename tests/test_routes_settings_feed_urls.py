@@ -56,9 +56,7 @@ def test_settings_nav_includes_feed_urls(client: TestClient) -> None:
 
 def test_verify_renders_per_row_status(client: TestClient, feed_urls_path: Path) -> None:
     feed_urls_path.write_text(
-        "https://boards.greenhouse.io/liveco\n"
-        "https://jobs.lever.co/deadco\n"
-        "https://acme.wd1.myworkdayjobs.com/careers\n"
+        "https://boards.greenhouse.io/liveco\nhttps://jobs.lever.co/deadco\nhttps://careers.example.com/jobs\n"
     )
 
     def fake_get(url: str, **kwargs: object) -> MagicMock:
@@ -70,7 +68,37 @@ def test_verify_renders_per_row_status(client: TestClient, feed_urls_path: Path)
     assert "live" in resp.text
     assert "dead" in resp.text
     assert "404" in resp.text  # dead-slug reason / http_status surfaced
-    assert "unsupported" in resp.text  # the Workday URL (probed without a network call)
+    assert "unsupported" in resp.text  # the unknown board (probed without a network call)
+
+
+def test_verify_checks_workday_and_gem_lines_instead_of_calling_them_unsupported(
+    client: TestClient, feed_urls_path: Path
+) -> None:
+    """#1506: a working Workday or Gem line shows as live; a missing Gem board shows as dead."""
+    feed_urls_path.write_text(
+        "https://acme.wd5.myworkdayjobs.com/External  # Acme\n"
+        "https://jobs.gem.com/liveboard  # Live Board Co\n"
+        "https://jobs.gem.com/goneboard  # Gone Board Co\n"
+    )
+
+    def fake_post(url: str, **kwargs: object) -> MagicMock:
+        resp = MagicMock(status_code=200)
+        if "myworkdayjobs" in url:
+            resp.json.return_value = {"total": 3, "jobPostings": []}
+            return resp
+        board = kwargs["json"][0]["variables"]["boardId"]  # type: ignore[index]
+        record = {"teamDisplayName": "Live Board Co"} if board == "liveboard" else None
+        resp.json.return_value = [
+            {"data": {"oatsExternalJobPostings": {"jobPostings": []}, "jobBoardExternal": record}}
+        ]
+        return resp
+
+    with patch("findajob.fetchers.feed_probe.requests.post", side_effect=fake_post):
+        resp = client.post("/settings/feed-urls/verify")
+    assert resp.status_code == 200
+    assert "unsupported" not in resp.text
+    assert resp.text.count("✓ live") == 2
+    assert "Not found — Gem has no job board named &#39;goneboard&#39;." in resp.text
 
 
 def test_verify_all_unreachable_shows_offline_banner(client: TestClient, feed_urls_path: Path) -> None:
