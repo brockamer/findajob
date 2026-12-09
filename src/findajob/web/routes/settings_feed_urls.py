@@ -2,9 +2,12 @@
 
 Verify-only view (editing stays in the raw /config/ editor). GET lists the
 operator's configured feeds; POST /verify probes them all via the shared
-`findajob.fetchers.feed_probe` helper (#1023, also used by #984; the #983 /
-#1458 dead-job-board health check reads logged fetch outcomes instead) and
+`findajob.fetchers.feed_probe` helper (#1023, also used by #984) and
 HTMX-swaps in per-row live/dead/unreachable/unsupported badges with reasons.
+Dead company boards are found by `findajob.fetchers.board_health` and repaired
+or reported by `findajob.fetchers.board_repair` (#1473); GET shows one plain
+line per down board that has a stated company, is not repaired and is still
+listed (`_down_companies`).
 
 The shared helper couples parse + probe (every call hits the network), so the
 pre-Verify GET listing does its own display-only split — it shows each raw feed
@@ -14,12 +17,15 @@ company name, and status come from the probe on Verify, not from this listing.
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from findajob.fetchers import feed_probe
+from findajob.db import connect
+from findajob.fetchers import board_health, dead_boards_store, feed_probe
 
 router = APIRouter(prefix="/settings/feed-urls", tags=["settings"])
 
@@ -48,6 +54,23 @@ def _display_rows(lines: list[str]) -> list[dict[str, str]]:
     return rows
 
 
+def _down_companies(request: Request, lines: list[str]) -> list[str]:
+    """Companies of the boards that are down now (#1473): an unrepaired row with a stated
+    company whose line is still listed, once each, in order. Empty on any database trouble,
+    since the line is only a courtesy."""
+    try:
+        with closing(connect(request.app.state.db_path, ro=True, timeout=5)) as conn:
+            rows = dead_boards_store.all_rows(conn)
+    except sqlite3.Error:
+        return []
+    listed = board_health.listed_addresses(lines)
+    names: list[str] = []
+    for row in rows:
+        if row.repaired_to is None and row.company and row.address in listed and row.company not in names:
+            names.append(row.company)
+    return names
+
+
 @router.get("/", response_class=HTMLResponse)
 def get_feed_urls_page(request: Request) -> HTMLResponse:
     lines, file_present = _feed_lines(request)
@@ -56,7 +79,7 @@ def get_feed_urls_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name="settings/feed_urls.html",
-        context={"rows": rows, "file_present": file_present},
+        context={"rows": rows, "file_present": file_present, "down_companies": _down_companies(request, lines)},
     )
 
 

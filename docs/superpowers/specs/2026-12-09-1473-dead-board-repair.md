@@ -140,8 +140,9 @@ offline. It fails soft: any exception logs `board_repair_failed` with a phase, a
    board from <old> to <new>")`, and log a `board_repaired` event with `old`, `new` and `company`. Set
    `repaired_to`, `repaired_at` and `company` on the row. The health check deletes the row after it sends the NOTE (§5).
 5. The `/config/` editor save and the onboarding injector's write of `feed_urls.txt` take the same lock around their
-   writes. A browser copy that is already stale can still overwrite a repair. That is accepted: the next run finds the
-   board dead again and repairs it again.
+   writes. A browser copy that is already stale can still overwrite a repair. That is accepted. findajob reads a
+   stale save that puts the old line back as an undo (Wording rulings, item 3): it does not repair the board again,
+   and the operator WARN goes out once.
 
 New repair URLs: `https://boards.greenhouse.io/{slug}`, `https://jobs.lever.co/{slug}`, `https://jobs.ashbyhq.com/{slug}`.
 
@@ -251,3 +252,20 @@ reuses `feed_probe`'s executor helper.
    from the resolver's candidates, so the target never counts toward "exactly one". If nothing else verifies, WARN (b)
    goes out once, with its approved words. findajob adds no new column or table for this, and never parses the summary
    text. A test fixes the JSON format.
+
+## Decisions made during implementation
+
+- **Workday "answered".** A Workday board answers only on `workday_cxs_fetch` with its tenant and site; the `workday_cxs_fetch` (count 0) that follows a `workday_cxs_list_skip` in one attempt does not count, so a dead Workday board stays dead.
+- **Answered anywhere in the run wins.** A board that 404s in one attempt and answers in a later one is answered, whatever the order of the events.
+- **Unknown name means `unreachable`.** A live candidate whose provider name could not be read (timeout, 5xx, no title) never switches and makes the lookup `unreachable`, even when another candidate verified.
+- **R2/R3: 200 and 404 are the only answers.** Any other status, a timeout or a 5xx on any request makes the lookup `unreachable`: no switch, no alert, tried again next run. The resolver switches only when exactly one board verifies.
+- **R4: the 7-day unreachable alert.** A board dead for 7 days or more whose lookup is still `unreachable` gets the WARN once.
+- **R5: the current-line company.** The identity key and the recorded company come from the current feed line, and `record_dead` refreshes the stored company.
+- **U1: the stale-save note.** A repair stores `{"old","new"}` JSON in `config_changes.diff_summary`. findajob never repeats a repair the operator undid by putting the old line back. A stale `/config/` save that reverts a repair counts as an undo: no re-repair, and the WARN goes out once. This replaces "repairs it again" in §3 item 5.
+- **Provider-name sanitization.** A provider name with a newline, `#`, an HTML entity or more than 50 characters is never written to `feed_urls.txt` or a NOTE, and its candidate counts as unverified.
+- **`prune` never deletes a repaired row.** A row with `repaired_to` set waits for the health check's NOTE. Every other row is kept only while its address is currently a board's first `feed_urls.txt` line.
+- **A resolver that raised still touches its row.** `last_resolve_at` is set, so a board that always fails cannot starve the cap of 5.
+- **A repaired row keeps its recorded company.** `record_dead` refreshes the company of an unrepaired row only, so the NOTE names the company the move recorded.
+- **The hook runs after the drift scan.** Triage runs the repair after the fetch loop and the drift scan, and only when the run was not offline.
+- **The health-check section skips silently on database or file errors.** A missing table, an unreadable database or a missing feed file never stops the health check and sends no WARN.
+- **A `/config/` lock failure saves unlocked, with no event.** The editor save goes ahead as it did before the lock existed; no new event name is logged.
