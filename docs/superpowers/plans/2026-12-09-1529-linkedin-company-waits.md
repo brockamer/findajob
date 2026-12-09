@@ -76,8 +76,8 @@ The bug: a blank-company alert row whose get fails today is rejected permanently
   |---|---|
   | `ok` | 2xx with a company |
   | `no_company` | 2xx with no company field |
-  | `row_error` | 2xx whose body has `hasError` |
-  | `account_error` | no key or no job id (no request sent); any exception, including every non-2xx (401, 403, 404, 5xx, and a 429 after its one retry), which reaches the handler through `raise_for_status`; a timeout; a JSON decode error |
+  | `row_error` | 2xx whose body has `hasError`; or HTTP 404 (LinkedIn answered that this posting is not found; lead ruling 2026-12-09) |
+  | `account_error` | no key or no job id (no request sent); any exception, including every non-2xx other than 404 (401, 403, 5xx, and a 429 after its one retry), which reaches the handler through `raise_for_status`; a timeout; a JSON decode error |
   | `refused` | the gate raised `RapidAPIQuotaPaused` |
 
   Only `COUNTED_OUTCOMES` count as a try. A job dict with no `_linkedin_outcome` (for example a test stub of `fetch_jd`) is treated as `account_error`, which never counts.
@@ -124,12 +124,13 @@ The bug: a blank-company alert row whose get fails today is rejected permanently
 - **D4. Order inside `settle()`:**
   1. A fresh row whose URL is already waiting: refresh `title` and `location` only (never `first_seen_at` or `tries`), commit, return `"waiting"`. No get.
   2. No `api_id`: reject at once (`give_up="no_api_id"`) and return `"rejected"`. No get.
+  2b. A retry row (`_wait_retry`): read its `tries` and `first_seen_at`; if `give_up_reason(tries, first_seen_at, now)` returns a reason, reject it with that reason and return `"rejected"`. **No get** (lead ruling 2026-12-09: the age limit exists to stop spending, so it never spends).
   3. Get through `fetch(job)` and store the JD as `job["_prefetched_jd"]`.
   4. A company came back: set `job["company"]` and return `"resolved"`. The waits row is **not** deleted here (see D5).
   5. Otherwise upsert the answer, adding 1 to `tries` only for a counted outcome, and commit.
   6. If `give_up_reason(tries, first_seen_at, now)` returns a reason, reject the row and return `"rejected"`. Otherwise log `blank_company_waiting` and return `"waiting"`.
 
-  The get runs **before** the age check, so a row that sat out a long quota pause still gets one last get (see F3).
+  The give-up check runs **before** the get for a retry row (step 2b), and again after a counted answer (step 6). A row past 45 days is rejected with no get (see F3).
 - **D5. Where a retried row leaves the waits table:**
   - in the same commit as its jobs insert (`company_waits.remove(conn, url, commit=False)` before the INSERT's `conn.commit()`), so a crash can neither lose nor double the alert;
   - with its own commit when it turns out to be a duplicate, at the first dedup or after its company resolves; losing a duplicate is harmless;
@@ -147,9 +148,9 @@ The bug: a blank-company alert row whose get fails today is rejected permanently
 
 **Flagged for the lead and the reviewers**
 
-- **F1.** A 404 or 5xx for a row counts as `account_error` (never a try), as the ruling says: only a 2xx with no company, or `hasError`, counts. A deleted posting that answers 404 therefore waits until the 45-day limit, at one get a day.
+- **F1. Ruled 2026-12-09 (lead): a 404 counts as a try (`row_error`).** LinkedIn answered about that row, so a deleted posting stops after 3 gets instead of one paid get a day for 45 days. A 5xx is still `account_error` (never a try).
 - **F2.** The retry pass is skipped when triage gives up offline (`offline = not raw_jobs and network_down`). The gate reserves before it sends, so each timed-out get would still use up quota. Waiting rows are retried on the next run that is online.
-- **F3.** The get runs before the age check, so a row past 45 days gets one last get, which may resolve it.
+- **F3. Ruled 2026-12-09 (lead): no last get at the age limit.** A retry row past 45 days is rejected before any get, because the age limit exists to stop spending.
 - **F4.** `blank_company_rejected.give_up` has a third value, `"no_api_id"`, beside `"tries"` and `"age"`, for the reject-at-once path.
 - **F5.** Each account-wide failure of a waiting row's get still logs the existing `linkedin_get_error` event from `fetch_linkedin_job_result`. Its name contains `error`, so the health check's error-event alert counts it, as it does today for fresh rows. With a dead key and N waiting rows, that is up to N such events per run. No change is made.
 - **F6.** No `blank_company_waiting` event is logged for a repeat email of a URL already waiting (the refresh). This keeps the log quiet.
@@ -224,7 +225,7 @@ The bug: a blank-company alert row whose get fails today is rejected permanently
   -- waiting row is not a job: no list, count or stage reads this table.
   -- findajob.triage.company_waits reads and writes it. url is the alert's job URL; api_id is
   -- the LinkedIn job id taken from that URL. tries counts only the answers LinkedIn gave
-  -- about this row (no company, or an error about the row); last_outcome is the outcome of
+  -- about this row (no company, an error about the row, or not found); last_outcome is the outcome of
   -- the last get. Times are naive UTC 'YYYY-MM-DD HH:MM:SS'.
   --
   -- A plain CREATE TABLE: a database at version 25 cannot already have this table. No
@@ -282,6 +283,7 @@ def fetch_linkedin_job_data(job_id) -> dict                      # wrapper; exac
 - `fetch_linkedin_job_result` takes today's body of `fetch_linkedin_job_data` unchanged: throttle sleep, gate call, 429 retry with `retry=True`, `_linkedin_rate_limit_stats`, the `linkedin_get_error` events, and cleaning. Only the returns change:
   - no key or no `job_id`: `(None, None, None, "account_error")`, with no sleep and no request;
   - `RapidAPIQuotaPaused`: `"refused"`, with no event;
+  - HTTP 404 (checked on the final response, before `raise_for_status`): the `linkedin_get_error` event with `error="HTTPError"` (the same event a 404 logs today), and `"row_error"`;
   - any other exception: the `linkedin_get_error` event with `error=type(e).__name__` as today, and `"account_error"`;
   - `hasError`: the `linkedin_get_error` event with `errors=…` as today, and `"row_error"`;
   - success: `"ok"` when the cleaned company is truthy, else `"no_company"`.
@@ -309,7 +311,8 @@ def fetch_linkedin_job_data(job_id) -> dict                      # wrapper; exac
     - `test_ok_with_company`: 200 with `{"data": {"description": "A real job description, long enough.", "companyName": "Example Corp", "title": "Senior Widget Engineer"}}` gives `outcome == "ok"` and `company == "Example Corp"`.
     - `test_no_company`: 200 with a description and no company keys gives `"no_company"` and `company is None`.
     - `test_has_error_is_row_error`: 200 with `{"hasError": True, "errors": ["x"]}` gives `"row_error"`.
-    - `@pytest.mark.parametrize("status", [401, 403, 404, 500])` `test_non_2xx_is_account_error`.
+    - `@pytest.mark.parametrize("status", [401, 403, 500])` `test_non_2xx_is_account_error`.
+    - `test_404_is_row_error`: a 404 response gives `"row_error"`, one `linkedin_get_error` event with `error == "HTTPError"`, and the legacy dict from `fetch_linkedin_job_data` is `{"description": None, "company": None, "title": None}`.
     - `test_429_after_its_retry_is_account_error`: two 429 responses; the second's `raise_for_status` raises. Gives `"account_error"` and exactly 2 `requests.get` calls.
     - `test_timeout_is_account_error`: `side_effect=requests.Timeout()`.
     - `test_no_key_is_account_error_without_a_request`: `monkeypatch.delenv("RAPIDAPI_KEY")` and `delenv("JOBS_API14_KEY", raising=False)`. `requests.get` is not called.
@@ -405,8 +408,8 @@ def settle(conn: sqlite3.Connection, job: dict[str, Any], fetch: Callable[[dict[
       - `SELECT COUNT(*) FROM feedback_log` is 0;
       - the waits row is gone;
       - the event `blank_company_rejected` has `give_up == "tries"`, `tries == 3` and `job_id` equal to the row id.
-    - `test_give_up_by_age_after_one_last_get`: seed `first_seen="2026-10-20 00:00:00"`, tries 0, and a `refused` fake. `calls` has one URL (the get ran first, F3). Gives verdict `"rejected"` and `give_up == "age"`.
-    - `test_old_row_that_resolves_is_not_given_up`: the same seed with a resolving fake gives `"resolved"`.
+    - `test_give_up_by_age_without_a_get`: seed `first_seen="2026-10-20 00:00:00"`, tries 0, and a resolving fake. `calls == []` (F3: no get at the age limit). Gives verdict `"rejected"` and `give_up == "age"`, with the same row and audit shape as the tries test.
+    - `test_row_inside_the_age_limit_still_gets_its_get`: seed `first_seen="2026-10-25 12:00:01"` (just inside 45 days), tries 0, and a resolving fake. `calls` has one URL; verdict `"resolved"`.
     - `test_no_api_id_rejected_at_once`: a fresh job without `api_id` gives `"rejected"`, `calls == []`, no waits row, the same row and audit shape as the tries test (set aside True), and `give_up == "no_api_id"`, `tries == 0`.
     - `test_give_up_with_existing_fingerprint_writes_no_second_row`:
       - seed a jobs row with `fingerprint("Senior Widget Engineer", "", "")`, then seed a waits row with tries 2 for a different URL;
@@ -549,7 +552,7 @@ def settle(conn: sqlite3.Connection, job: dict[str, Any], fetch: Callable[[dict[
       - the event has `give_up == "tries"`;
       - the waits table is empty.
     - `test_give_up_by_age_through_triage`. Seed `first_seen` 46 days ago and tries 0; the fake gives `refused`. Then:
-      - `len(calls) == 1`;
+      - `len(calls) == 0` (no get at the age limit, F3);
       - a rejected row; `give_up == "age"`.
     - `test_repeat_email_for_a_waiting_url`. Seed tries 1 for n=1. The Gmail alert has the same URL with title `Senior Widget Engineer II`; the fake gives `no_company`. Then:
       - `calls == [url]` (the retry's get only);
@@ -607,7 +610,7 @@ def settle(conn: sqlite3.Connection, job: dict[str, Any], fetch: Callable[[dict[
   - Under `### Migration required`, after the 0025 bullet: "**Migration 0026 adds the `linkedin_company_waits` table.** It applies itself when the container starts and only adds a table, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1529)"
   - A new `### Fixed` section after `### Added`: "**A LinkedIn job alert that arrives without its company is no longer thrown away when findajob can't look the company up.** findajob keeps it aside and tries again on the next daily runs, and once the company is known the job shows up like any other new match. (#1529)"
 - **`docs/architecture/board-lifecycle.md`:** add a paragraph after "**Stage `rejected` with `dupe_of` set:**" (about L164):
-  > **A LinkedIn alert waiting for its company (#1529) is not a stage.** A LinkedIn job alert from Gmail can give a title with no company. After the usual dedup checks find nothing, triage asks the LinkedIn get for the company before it stores the job. With a company, the row is checked for duplicates again and stored as a normal new job, using the description from that same get. Without one, the row goes to the `linkedin_company_waits` table instead of `jobs`, so no list, count, card or stage sees it, and each triage run asks again (one get per row per run, through the quota gate). A try counts only when LinkedIn answered about that row (no company, or an error about the row); a refused, rate-limited, unauthorized or timed-out get never counts. After 3 counted tries, or 45 days after the alert was first seen, triage writes the job at `stage='rejected'`, `status='rejected'`, `reject_reason='Other'` with the audit rows `None → discovered` and `discovered → rejected`, so it reads "findajob set this one aside". It logs `blank_company_rejected` and writes no `feedback_log`. A URL with no LinkedIn job id cannot be asked about and is rejected at once the same way. A duplicate found once the company is known is buffered like any other duplicate; it is no longer written as a rejected row with `dupe_of`.
+  > **A LinkedIn alert waiting for its company (#1529) is not a stage.** A LinkedIn job alert from Gmail can give a title with no company. After the usual dedup checks find nothing, triage asks the LinkedIn get for the company before it stores the job. With a company, the row is checked for duplicates again and stored as a normal new job, using the description from that same get. Without one, the row goes to the `linkedin_company_waits` table instead of `jobs`, so no list, count, card or stage sees it, and each triage run asks again (one get per row per run, through the quota gate). A try counts only when LinkedIn answered about that row (no company, an error about the row, or not found); a refused, rate-limited, unauthorized or timed-out get never counts. After 3 counted tries, or 45 days after the alert was first seen (checked before the get, so the age limit spends nothing), triage writes the job at `stage='rejected'`, `status='rejected'`, `reject_reason='Other'` with the audit rows `None → discovered` and `discovered → rejected`, so it reads "findajob set this one aside". It logs `blank_company_rejected` and writes no `feedback_log`. A URL with no LinkedIn job id cannot be asked about and is rejected at once the same way. A duplicate found once the company is known is buffered like any other duplicate; it is no longer written as a rejected row with `dupe_of`.
 - **`docs/architecture/data-ownership.md`:** add a row after `data/pipeline.db`:
   `| `linkedin_company_waits` (a table in `data/pipeline.db`, #1529) | Pipeline-generated (LinkedIn alerts from Gmail still waiting for their company) | **Yes** — backed up and restored with `data/pipeline.db`; nothing else to copy | **No** — Gmail reads each email once, so a waiting alert that is lost never comes back |`
 - **`docs/architecture/file-map.md`:**
@@ -621,7 +624,7 @@ def settle(conn: sqlite3.Connection, job: dict[str, Any], fetch: Callable[[dict[
 - **`docs/architecture/models-and-paths.md`, § RapidAPI quota guard:**
   - In **The owed count**, append: "Triage also adds the number of rows in `linkedin_company_waits` (#1529) once, before the searches run, because each of those rows gets one LinkedIn get in that run."
   - After the events table, add a paragraph:
-    > **LinkedIn alerts with no company (#1529).** `fetch_linkedin_job_result` returns the get's `outcome`: `ok`, `no_company`, `row_error` (`hasError`), `account_error` (no key, any non-2xx including a 429 after its retry, a timeout or another exception) or `refused` (the guard). `fetch_linkedin_job_data` keeps its old dict, and `fetch_jd` caches the outcome as `_linkedin_outcome`. Only `no_company` and `row_error` use up one of a waiting row's 3 tries. Events: `blank_company_waiting` (`title`, `api_id`, `outcome`, `tries`, `retry`) and `blank_company_rejected` (`job_id` or `dupe_of`, `title`, `source`, `give_up` = `tries`, `age` or `no_api_id`, `tries`). See [`board-lifecycle.md`](board-lifecycle.md) for the waiting state.
+    > **LinkedIn alerts with no company (#1529).** `fetch_linkedin_job_result` returns the get's `outcome`: `ok`, `no_company`, `row_error` (`hasError` or a 404), `account_error` (no key, any other non-2xx including a 429 after its retry, a timeout or another exception) or `refused` (the guard). `fetch_linkedin_job_data` keeps its old dict, and `fetch_jd` caches the outcome as `_linkedin_outcome`. Only `no_company` and `row_error` use up one of a waiting row's 3 tries. Events: `blank_company_waiting` (`title`, `api_id`, `outcome`, `tries`, `retry`) and `blank_company_rejected` (`job_id` or `dupe_of`, `title`, `source`, `give_up` = `tries`, `age` or `no_api_id`, `tries`). See [`board-lifecycle.md`](board-lifecycle.md) for the waiting state.
 - **`docs/architecture.md` § Supporting tables:** add the row `| `linkedin_company_waits` | LinkedIn alerts from Gmail with no company yet; triage asks again each run and gives up after 3 answers or 45 days (#1529) |`.
 - **In-code docstrings:**
   - `fetch_linkedin_job_result` (the outcome rule);
