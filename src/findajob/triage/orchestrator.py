@@ -41,6 +41,7 @@ from findajob.fetchers import (
 )
 from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources, replace_retired_sources
 from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
+from findajob.fetchers.board_repair import repair_dead_boards
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
 from findajob.metrics.config_changes import detect_and_record
@@ -232,6 +233,9 @@ def main(gmail_since_days: int | None = None):
         log_event("triage_skipped", reason="not_onboarded")
         return
 
+    # The run's start in log_event's ts format; the board repair reads this run's fetch outcomes
+    # from pipeline.jsonl from here on (#1473).
+    run_started_at = datetime.now(UTC).isoformat()
     log_event("pipeline_started")
     reset_linkedin_rate_limit_stats()
     rapidapi_quota.reset_run_state()
@@ -378,6 +382,16 @@ def main(gmail_since_days: int | None = None):
         detect_and_record(conn, changed_by="manual", change_summary="pre-triage drift scan")
     except Exception:
         pass
+
+    # A dead company job board line is moved to its new address, or recorded for the health check
+    # (#1473). After the drift scan, so a manual edit made before the run is recorded as manual first.
+    # Offline, every board looks dead, so nothing is judged. repair_dead_boards never raises; the
+    # guard is a second wall for a bug in it.
+    if not offline:
+        try:
+            repair_dead_boards(conn, run_started_at, base=Path(BASE))
+        except Exception as exc:
+            log_event("board_repair_failed", phase="run", error_type=type(exc).__name__, error=str(exc)[:500])
 
     new_count = 0
     dupe_count = 0

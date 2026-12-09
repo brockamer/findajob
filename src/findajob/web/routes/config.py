@@ -11,6 +11,7 @@ The allowlist lives in :mod:`findajob.web.config_files`.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 from pathlib import Path
@@ -19,6 +20,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from findajob import gmail_imap
+from findajob.fetchers.board_health import feed_urls_lock
 from findajob.web.config_files import list_editable, resolve_editable
 
 router = APIRouter()
@@ -104,9 +106,18 @@ def config_save(
         dir=str(resolved.parent),
     )
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-            fh.write(content)
-        os.replace(tmp_name, resolved)
+        with contextlib.ExitStack() as stack:
+            # feed_urls.txt has two other writers (the triage board repair and the onboarding
+            # injector); the lock keeps a save from overwriting a repair, and the reverse (#1473).
+            # A lock that cannot be taken lets the save go ahead unlocked, as before the lock existed.
+            if resolved == resolve_editable("config/feed_urls.txt", base_root):
+                try:
+                    stack.enter_context(feed_urls_lock(resolved))
+                except OSError:
+                    pass
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                fh.write(content)
+            os.replace(tmp_name, resolved)
     except Exception:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
