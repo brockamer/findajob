@@ -49,6 +49,7 @@ from findajob.paths import BASE, load_env
 from findajob.profile import target_role_text
 from findajob.scoring import score_job, write_score
 from findajob.scoring_loop import learned_adjustment_mode, load_history, run_shadow_pass
+from findajob.triage import company_waits
 from findajob.triage.contacts import find_contacts
 from findajob.triage.null_score_retry import score_null_manual_review_rows
 from findajob.urlcheck import is_http_url
@@ -93,6 +94,46 @@ def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, s
     )
     conn.commit()
     pending.clear()
+
+
+def _existing_job(conn: sqlite3.Connection, job: dict, fp: str, lfp: str) -> sqlite3.Row | None:
+    """The stored job this row duplicates, or None (Two-Tier Dedup)."""
+    existing = conn.execute("SELECT id FROM jobs WHERE fingerprint = ?", (fp,)).fetchone()
+
+    # Fallback: URL-based dedup catches jobs whose fingerprint changed
+    # due to cleaning rule updates (same URL, different fingerprint).
+    if not existing and job.get("url"):
+        existing = conn.execute("SELECT id FROM jobs WHERE url = ?", (job["url"],)).fetchone()
+
+    # Tier 2 (#182 Bug C): cross-source syndication. When incoming OR any
+    # existing same-(company,title) row has a coarse location, treat as
+    # duplicate so the same req posted to Greenhouse ("US") and LinkedIn
+    # ("Barstow, TX") dedupes. Distinct-city reqs (site managers in
+    # different cities) still produce distinct strict fingerprints and
+    # never reach this branch.
+    if not existing:
+        incoming_coarse = is_coarse_location(job.get("location", ""))
+        loose_matches = conn.execute("SELECT id, location FROM jobs WHERE loose_fingerprint = ?", (lfp,)).fetchall()
+        for row in loose_matches:
+            if incoming_coarse or is_coarse_location(row["location"] or ""):
+                existing = row
+                log_event(
+                    "dedupe_loose_match",
+                    title=job["title"][:80],
+                    company=job.get("company", "")[:80],
+                    incoming_location=job.get("location", "")[:80],
+                    existing_location=(row["location"] or "")[:80],
+                )
+                break
+    return existing
+
+
+def _buffer_duplicate(conn: sqlite3.Connection, pending: list[tuple[str, str]], fp: str, url: str) -> None:
+    """Buffer one ``duplicate_groups`` row; flush a full batch."""
+    # #1236: buffer, never leave a write open between iterations.
+    pending.append((fp, url))
+    if len(pending) >= DUPLICATE_FLUSH_BATCH:
+        _flush_duplicate_groups(conn, pending)
 
 
 # ── Signal handler: log a termination event before exiting ───────────────────
@@ -218,6 +259,10 @@ def main(gmail_since_days: int | None = None):
     replace_retired_sources(conn)
     log_unknown_sources()
 
+    # Waiting LinkedIn alert rows each get one LinkedIn get this run (#1529); count them as owed
+    # before any search, and only once: the fetch loop below can run more than one attempt.
+    rapidapi_quota.add_owed_descriptions(company_waits.count_waiting(conn))
+
     # True once the last connectivity probe found the network down. A run that
     # ends the retries this way scores nothing: every call would fail and turn
     # its leftover enriched rows into null-score manual_review rows (#1459).
@@ -316,6 +361,13 @@ def main(gmail_since_days: int | None = None):
     # run that gave up because the network was down leaves them for the next run.
     offline = not raw_jobs and network_down
 
+    # Blank-company LinkedIn alert rows still waiting for their company go first (#1529). They are
+    # not fetched rows, so jobs_fetched (logged above) never counts them. Offline, a get would only
+    # spend quota on a timeout, so they wait for the next run.
+    waiting = [] if offline else company_waits.waiting_jobs(conn)
+    # url -> fingerprint of a blank-company row that resolved to a duplicate this run
+    resolved_dupes: dict[str, str] = {}
+
     try:
         detect_and_record(conn, changed_by="manual", change_summary="pre-triage drift scan")
     except Exception:
@@ -327,7 +379,7 @@ def main(gmail_since_days: int | None = None):
     noise_count = 0
     pending_duplicates: list[tuple[str, str]] = []
 
-    for job in raw_jobs:
+    for job in [*waiting, *raw_jobs]:
         if not job.get("title") or not job.get("url"):
             continue
         if not is_http_url(job["url"]):
@@ -366,42 +418,34 @@ def main(gmail_since_days: int | None = None):
 
         fp = fingerprint(job["title"], job.get("company", ""), job.get("location", ""))
         lfp = loose_fingerprint(job["title"], job.get("company", ""))
-
-        existing = conn.execute("SELECT id FROM jobs WHERE fingerprint = ?", (fp,)).fetchone()
-
-        # Fallback: URL-based dedup catches jobs whose fingerprint changed
-        # due to cleaning rule updates (same URL, different fingerprint).
-        if not existing and job.get("url"):
-            existing = conn.execute("SELECT id FROM jobs WHERE url = ?", (job["url"],)).fetchone()
-
-        # Tier 2 (#182 Bug C): cross-source syndication. When incoming OR any
-        # existing same-(company,title) row has a coarse location, treat as
-        # duplicate so the same req posted to Greenhouse ("US") and LinkedIn
-        # ("Barstow, TX") dedupes. Distinct-city reqs (site managers in
-        # different cities) still produce distinct strict fingerprints and
-        # never reach this branch.
-        if not existing:
-            incoming_coarse = is_coarse_location(job.get("location", ""))
-            loose_matches = conn.execute("SELECT id, location FROM jobs WHERE loose_fingerprint = ?", (lfp,)).fetchall()
-            for row in loose_matches:
-                if incoming_coarse or is_coarse_location(row["location"] or ""):
-                    existing = row
-                    log_event(
-                        "dedupe_loose_match",
-                        title=job["title"][:80],
-                        company=job.get("company", "")[:80],
-                        incoming_location=job.get("location", "")[:80],
-                        existing_location=(row["location"] or "")[:80],
-                    )
-                    break
-
-        if existing:
-            # #1236: buffer, never leave a write open between iterations.
-            pending_duplicates.append((fp, job.get("url", "")))
-            if len(pending_duplicates) >= DUPLICATE_FLUSH_BATCH:
-                _flush_duplicate_groups(conn, pending_duplicates)
+        if _existing_job(conn, job, fp, lfp):
+            if job.get("_wait_retry"):
+                company_waits.remove(conn, job["url"])
+            _buffer_duplicate(conn, pending_duplicates, fp, job.get("url", ""))
             dupe_count += 1
             continue
+
+        # A LinkedIn alert row with no company (#1529): ask LinkedIn for it before storing anything.
+        # Resolved: dedup again with the real company. Otherwise the row waits in linkedin_company_waits
+        # (no jobs row) or, past its limits or with no job id, is rejected by company_waits.
+        jd_text: str | None = None
+        if job.get("source") == "gmail_linkedin" and not job.get("company"):
+            if job["url"] in resolved_dupes:
+                _buffer_duplicate(conn, pending_duplicates, resolved_dupes[job["url"]], job["url"])
+                dupe_count += 1
+                continue
+            if company_waits.settle(conn, job, fetch_jd) != "resolved":
+                continue
+            jd_text = job.pop("_prefetched_jd")
+            fp = fingerprint(job["title"], job["company"], job.get("location", ""))
+            lfp = loose_fingerprint(job["title"], job["company"])
+            if _existing_job(conn, job, fp, lfp):
+                if job.get("_wait_retry"):
+                    company_waits.remove(conn, job["url"])
+                resolved_dupes[job["url"]] = fp
+                _buffer_duplicate(conn, pending_duplicates, fp, job["url"])
+                dupe_count += 1
+                continue
 
         job_id = str(uuid.uuid4())
         now = datetime.now(UTC).isoformat()
@@ -427,72 +471,15 @@ def main(gmail_since_days: int | None = None):
                 now,
             ),
         )
+        if job.get("_wait_retry"):
+            company_waits.remove(conn, job["url"], commit=False)  # leaves the waits table in the insert's commit
         conn.commit()
         write_audit(conn, job_id, "stage", None, "discovered")
         new_count += 1
 
-        jd_text = fetch_jd(job)
-
-        # For gmail_linkedin jobs: if company was blank after HTML heuristics,
-        # fetch_jd already called the LinkedIn API and cached the company — reuse it.
-        if job.get("source") == "gmail_linkedin" and not job.get("company"):
-            resolved = job.get("_linkedin_company")
-            if resolved:
-                job["company"] = resolved
-                # Recompute fingerprint with resolved company and check for dupes
-                new_fp = fingerprint(job["title"], job["company"], job.get("location", ""))
-                new_lfp = loose_fingerprint(job["title"], job["company"])
-                existing_resolved = conn.execute(
-                    "SELECT id FROM jobs WHERE fingerprint = ? AND id != ?", (new_fp, job_id)
-                ).fetchone()
-                if not existing_resolved:
-                    incoming_coarse = is_coarse_location(job.get("location", ""))
-                    loose_matches = conn.execute(
-                        "SELECT id, location FROM jobs WHERE loose_fingerprint = ? AND id != ?", (new_lfp, job_id)
-                    ).fetchall()
-                    for row in loose_matches:
-                        if incoming_coarse or is_coarse_location(row["location"] or ""):
-                            existing_resolved = row
-                            break
-                if existing_resolved:
-                    # A copy with the resolved company already exists — mark this one as dupe
-                    conn.execute(
-                        "UPDATE jobs SET dupe_of=?, stage=?, stage_updated=?, updated_at=? WHERE id=?",
-                        (existing_resolved["id"], "rejected", now, now, job_id),
-                    )
-                    conn.commit()
-                    write_audit(conn, job_id, "stage", "discovered", "rejected")
-                    log_event(
-                        "dupe_after_enrichment",
-                        job_id=job_id,
-                        title=job["title"],
-                        company=job["company"],
-                        dupe_of=existing_resolved["id"],
-                    )
-                    dupe_count += 1
-                    continue
-                # No dupe — update company and fingerprint on the inserted row
-                conn.execute(
-                    "UPDATE jobs SET company=?, fingerprint=?, loose_fingerprint=? WHERE id=?",
-                    (job["company"], new_fp, new_lfp, job_id),
-                )
-                conn.commit()
-            else:
-                # Company unresolvable — reject immediately, don't waste a scorer call.
-                # reject_reason is "Other" (canonical) so it doesn't pollute the user-facing
-                # vocabulary; per-row diagnostic lives in pipeline.jsonl via log_event below.
-                conn.execute(
-                    """
-                    UPDATE jobs SET stage='rejected', stage_updated=?, status='rejected',
-                           reject_reason='Other', updated_at=?
-                    WHERE id=?
-                """,
-                    (now, now, job_id),
-                )
-                conn.commit()
-                write_audit(conn, job_id, "stage", "discovered", "rejected")
-                log_event("blank_company_rejected", job_id=job_id, title=job["title"], source="gmail_linkedin")
-                continue
+        # A resolved blank-company row already has its JD from its one get (#1529).
+        if jd_text is None:
+            jd_text = fetch_jd(job)
 
         # Title-degeneracy resolution for gmail_linkedin (#656).
         if _resolve_degenerate_linkedin_title(conn, job, job_id, now):
