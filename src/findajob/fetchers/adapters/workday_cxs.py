@@ -21,7 +21,8 @@ class WorkdayCXSAdapter:
     Workday is a board-feed source (one feed per tenant+site, not query-search),
     so the ``queries`` parameter on ``fetch()`` is ignored. Tenants are parsed
     from ``config/feed_urls.txt`` as ``https://{tenant}.{pod}.myworkdayjobs.com/{site}``
-    URLs. Each tenant requires:
+    URLs, with or without a language segment before the site
+    (``.../en-US/{site}``). Each tenant requires:
 
       * 1 list POST per page of 20 (paginated up to ``_PER_TENANT_CAP``)
       * 1 detail GET per posting (for the JD body)
@@ -35,7 +36,19 @@ class WorkdayCXSAdapter:
     source_label: ClassVar[str] = "workday_cxs"
     required_env_vars: ClassVar[tuple[str, ...]] = ()  # public API, no key
 
-    _SLUG_RE: ClassVar[re.Pattern] = re.compile(r"https?://([^./?#]+)\.(wd\d+)\.myworkdayjobs\.com/([^/?#]+)")
+    _SLUG_RE: ClassVar[re.Pattern] = re.compile(
+        r"https?://([^./?#]+)\.(wd\d+)\.myworkdayjobs\.com/"
+        # An optional language segment before the site (``/en-US/<site>``), as a
+        # careers page shows it in the address bar (#1525). It is skipped only
+        # when a site segment follows that is not a Workday page name, so a
+        # site named like a language (``/en``, ``/hr/job/...``, ``/hr/login``)
+        # stays the site. The site stops at whitespace, so an inline
+        # ``  # Company`` comment is not read into it.
+        r"(?:[A-Za-z]{2}(?:-(?:[A-Za-z]{2}|\d{3}))?/"
+        r"(?!(?:job|jobs|details|login|userHome|apply|introduceYourself|jobAlerts)(?:[/?#\s]|$))"
+        r"(?=[^/?#\s]))?"
+        r"([^/?#\s]+)"
+    )
     _LIST_TEMPLATE: ClassVar[str] = "https://{tenant}.{pod}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
     _DETAIL_TEMPLATE: ClassVar[str] = "https://{tenant}.{pod}.myworkdayjobs.com/wday/cxs/{tenant}/{site}{ext_path}"
     _PAGE_SIZE: ClassVar[int] = 20
