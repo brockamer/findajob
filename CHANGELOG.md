@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.45.1] — 2026-12-08
+
+This release makes Workday and Gem job boards work properly in Verify feed URLs and the onboarding feed check, and makes a Workday address copied from a browser fetch that company's jobs.
+
+No migration and no operator step: nothing to change in your files, your `data/.env` or your compose file when you upgrade.
+
 ### Fixed
 
 - **Verify feed URLs and the onboarding feed check now check Workday and Gem boards.** They used to call a working Workday or Gem line unsupported and say to comment it out. A missing Workday site or company, a Workday address on the wrong server, and a Gem board that no longer exists now show as not found, with a plain reason. A rate limit or server error shows as "couldn't check right now". The Gem source's connection test no longer reports a missing board as working. (#1506)
@@ -2081,7 +2087,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.45.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.45.1...HEAD
+[0.45.1]: https://github.com/brockamer/findajob/releases/tag/v0.45.1
 [0.45.0]: https://github.com/brockamer/findajob/releases/tag/v0.45.0
 [0.44.3]: https://github.com/brockamer/findajob/releases/tag/v0.44.3
 [0.44.2]: https://github.com/brockamer/findajob/releases/tag/v0.44.2
