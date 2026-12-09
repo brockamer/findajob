@@ -245,3 +245,9 @@ reuses `feed_probe`'s executor helper.
    A repaired line always has a name, the provider's, so the NOTE needs no variant.
 2. User line for that same case (§6): **show nothing.** A line that can't say which company tells the user nothing
    they can use.
+3. **An undone repair is never repeated (U1).** Every `board_repair` row in `config_changes` stores `{"old": <old
+   address>, "new": <new url>}` as JSON in the existing, so far unused, `diff_summary` column. When a dead address is
+   listed again, the operator has put the old line back. findajob then drops every earlier target from that address
+   from the resolver's candidates, so the target never counts toward "exactly one". If nothing else verifies, WARN (b)
+   goes out once, with its approved words. findajob adds no new column or table for this, and never parses the summary
+   text. A test fixes the JSON format.
