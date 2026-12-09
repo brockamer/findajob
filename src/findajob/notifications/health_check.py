@@ -369,6 +369,10 @@ def _source_issues(
     for s in skipped:
         if s.successor:
             reason = last_skip.get(s.name)
+            if reason == "unchecked":
+                # The key check could not run (the quota guard paused it, #1094); the swap retries next triage.
+                lines.append("WARN: Couldn't check the job search connection this run. It will try again next run.")
+                continue
             if reason == "no_key":
                 why = "this stack has no RapidAPI key (RAPIDAPI_KEY)"
             elif reason and reason.startswith("check_failed: "):
