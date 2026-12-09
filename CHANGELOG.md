@@ -18,6 +18,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - findajob stops calling a paid job search service before its plan would bill extra, and tells you once when searches pause. (#1094)
 
+### Fixed
+
+- The daily health check says plainly when it couldn't check the job search connection, instead of saying the source switch was never tried. (#1529)
+
 ## [0.45.1] — 2026-12-08
 
 This release makes Workday and Gem job boards work properly in Verify feed URLs and the onboarding feed check, and makes a Workday address copied from a browser fetch that company's jobs.
