@@ -1,7 +1,8 @@
 # RapidAPI quota guard (#1094) — design
 
-Status: design, 2026-12-08. Approved approach: storage in `pipeline.db` (A). Two values wait on a
-live header probe and are marked **[probe]**.
+Status: design, 2026-12-09. Approved approach: storage in `pipeline.db` (A). The live header
+probe could not read the headers (see Header facts), so the guard is built to work without them, with the
+defaults below. The headers are verified after deploy.
 
 ## Intent
 
@@ -65,17 +66,27 @@ checks before each call, sends alerts deduped per month through the `notificatio
 fails closed. One difference: it reads a total after each call, while this guard must *reserve*
 each request before sending it, because a request cap is exact and calls can run at the same time.
 
-## Header facts [probe]
+## Header facts
 
 RapidAPI's documentation says the gateway adds `x-ratelimit-requests-limit`,
 `x-ratelimit-requests-remaining` ("before you reach the limit … when this reaches zero, you will
 begin experiencing overage charges") and `x-ratelimit-requests-reset` (seconds until the quota
-resets) to every response. A live probe on one key (2026-12-08) checks what jobs-api14 actually
-returns. **[probe] Results go here and in the issue:** the header names present, whether `reset`
-is present, and whether any header shows the plan type or that overage is billed. One key cannot
-show whether `remaining` counts per account or per app. That stays unverified and is recorded as such.
+resets) to every response.
 
-Probe outcomes that would change the design's shape:
+**Live probe, 2026-12-09.** One jobs-api14 search with the only key available returned **HTTP 401**
+from the RapidAPI gateway (`X-RapidAPI-Proxy-Response` present). The key was refused for
+jobs-api14, and the response had no `X-RateLimit-*` headers. So nothing is verified live: not
+which headers are sent, not whether `reset` is present, not whether any header shows the plan type,
+and not whether `remaining` is per account or per app.
+
+**Consequence (decision 2026-12-09):** the guard must work fully without headers, and must use
+them when they appear. Verification moves to after deploy. The `rapidapi_quota_usage` event records
+the header values the gate saw, and the first such event on an instance with a working key settles
+the facts, which are then recorded on #1094. The gate must record headers from any response that
+has them, including 4xx responses. A 401 or 403 response reaches the snapshot code without error
+and changes nothing when it has no quota headers.
+
+Outcomes of that first live reading that would need a follow-up:
 - **No quota headers at all:** the guard is counter-only and cannot see other instances' use of a
   shared key. The re-open point then falls back to the calendar month. If the plan's period does not
   follow the calendar month, a fifth setting (the plan's reset day) is needed.
@@ -144,8 +155,8 @@ The settings below are per instance (see Settings).
     fits when `remaining − headroom ≥ floor`.
   - With **stale or absent headers**: the request fits when `count_this_period + headroom ≤ cap`,
     where `cap = known_limit − floor`. `known_limit` is the last header `limit` for this key, or
-    else `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT`, or else **[probe]** a conservative built-in default
-    (the BASIC plan's 150). A plan bigger than BASIC sends its real limit on the first response, so
+    else `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT`, or else a conservative built-in default of 150 (the
+    BASIC plan, the smallest; decision 2026-12-09). A plan bigger than BASIC sends its real limit on the first response, so
     this default matters only when headers never arrive.
 - **Headroom and owed descriptions (my call, after the builder check).** Triage runs every
   adapter's `fetch()` first (`triage/orchestrator.py` ~L254). Only then does the per-row loop call
@@ -236,7 +247,7 @@ handling. Triage continues with every other source. A test pins this.
 |---|---|---|
 | `FINDAJOB_RAPIDAPI_GUARD` | `on` | `off` turns refusals off. Counting continues. |
 | `FINDAJOB_RAPIDAPI_PLAN_BILLS_OVERAGE` | `yes` | `no` for a hard-limited plan: the floor does not apply. Header detection overrides it if the probe shows a reliable signal. |
-| `FINDAJOB_RAPIDAPI_FLOOR_PERCENT` | **[probe]** 5 | Share of the plan's limit kept unused. |
+| `FINDAJOB_RAPIDAPI_FLOOR_PERCENT` | 5 | Share of the plan's limit kept unused. |
 | `FINDAJOB_RAPIDAPI_MONTHLY_LIMIT` | unset | The plan's monthly limit, used only when the headers do not give one. |
 
 An unreadable value is treated as the safe default and logged. It never turns the guard off.
