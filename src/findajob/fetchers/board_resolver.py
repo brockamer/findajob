@@ -2,13 +2,14 @@
 
 When a board answers 404, the company may have moved to another slug or another
 applicant tracking system. ``resolve`` looks for that board and reports
-``repaired`` only when exactly ONE board is live and the provider's own name for
-it matches the company. The anti-goal is switching to ANOTHER company's board,
+``repaired`` only when exactly ONE board verifies: it is live and the provider's own
+name for it matches the company. The anti-goal is switching to ANOTHER company's board,
 so every doubt resolves to "do nothing":
 
 * two boards verify                     -> ``ambiguous``
 * a live board's name could not be read -> ``unreachable`` (retried later, never switched)
-* any request failed, even a liveness probe -> ``unreachable`` (it could hide a second board)
+* any request failed, even a liveness probe -> ``unreachable`` (it could hide a second board);
+  only HTTP 200 and 404 are answers, every other status and every exception is a failure
 * a live board with a different name    -> ``unverified``
 
 The feed-repair step (#1473) calls it for each dead board. The onboarding
@@ -145,16 +146,22 @@ class _Counter:
             self.n += 1
 
 
-def _request_failed(status: int) -> bool:
-    return status == 429 or status >= 500
+def _answered(status: int) -> bool:
+    """Only 200 (the board is there) and 404 (it is not) are answers, as in ``feed_probe._classify``.
+
+    Every other status (400, 401, 403, a redirect, 429, 5xx) says nothing about the board, so the
+    request counts as failed: the lookup is incomplete and nothing is switched.
+    """
+    return status in (200, 404)
 
 
 def _display_name(raw: object) -> str | None:
     """The provider's name for a board if it is safe to show and to write to a file, else None.
 
-    A name with a line break, a ``#`` (the comment marker in feed_urls.txt), any other control
-    or line-separator character, or one that is not word-like (``is_plausible_company_name``)
-    is never used, so it can neither split a line nor start a comment.
+    A name with a line break, a ``#`` (the comment marker in feed_urls.txt), any other control,
+    format (such as U+200B or U+202E) or line-separator character, or one that is not word-like
+    (``is_plausible_company_name``) is never used, so it can neither split a line, start a comment
+    nor hide text.
     """
     if not isinstance(raw, str):
         return None
@@ -163,7 +170,7 @@ def _display_name(raw: object) -> str | None:
         return None
     for ch in text:
         category = unicodedata.category(ch)
-        if category in ("Zl", "Zp") or (category == "Cc" and ch != " " and ch != "\t"):
+        if category in ("Zl", "Zp", "Cf") or (category == "Cc" and ch != " " and ch != "\t"):
             return None
     text = text.strip()
     if not text or not is_plausible_company_name(text):
@@ -177,7 +184,11 @@ def _title(page: str) -> str | None:
 
 
 def _liveness(kind: str, slug: str, timeout: float, counter: _Counter) -> Literal["live", "failed", "other"]:
-    """One streamed GET to the board's list endpoint. ``live`` is 200, ``failed`` is no real answer."""
+    """One streamed GET to the board's list endpoint.
+
+    ``live`` is 200 and ``other`` is 404. ``failed`` is anything else: an exception or any other
+    status says nothing about the board.
+    """
     counter.bump()
     try:
         resp = requests.get(
@@ -191,15 +202,17 @@ def _liveness(kind: str, slug: str, timeout: float, counter: _Counter) -> Litera
         resp.close()
     if status == 200:
         return "live"
-    return "failed" if _request_failed(status) else "other"
+    return "other" if _answered(status) else "failed"
 
 
 def _provider_name(
     kind: str, slug: str, timeout: float, counter: _Counter
 ) -> tuple[Literal["known", "unknown"], str | None]:
-    """One GET to the board's name page. ``unknown`` only when the request itself failed.
+    """One GET to the board's name page. ``unknown`` unless the page answered 200 or 404.
 
-    A reachable page without a usable name is ``("known", None)``: that board has no verified name.
+    An exception or any other status leaves the board's identity unknown. A page that answered but
+    holds no usable name (a 404, or a 200 with no safe name) is ``("known", None)``: that board is
+    not verified.
     """
     counter.bump()
     try:
@@ -208,7 +221,7 @@ def _provider_name(
         return "unknown", None
     try:
         status = resp.status_code
-        if _request_failed(status):
+        if not _answered(status):
             return "unknown", None
         if status != 200:
             return "known", None
@@ -218,8 +231,10 @@ def _provider_name(
                 raw = data.get("name") if isinstance(data, dict) else None
             else:
                 raw = _title(resp.text)
-                if raw is not None and kind == "ashby":
-                    raw = raw.removesuffix(" Jobs")
+                if raw is not None:
+                    raw = raw.strip()
+                    if kind == "ashby":
+                        raw = raw.removesuffix(" Jobs")
         except (ValueError, TypeError, AttributeError):
             return "known", None
         return "known", _display_name(raw)
@@ -301,6 +316,8 @@ def resolve(
     Exactly one ``board_resolve`` event is logged per call. It carries no company name.
     The onboarding slug finder (#1139) reuses this function.
     """
+    if company is not None and not company.strip():
+        company = None  # a blank name names nothing: the dead slug stands in for it
     mode = "named" if company is not None else "slug_only"
     counter = _Counter()
     try:

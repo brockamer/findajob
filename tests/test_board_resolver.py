@@ -195,6 +195,62 @@ def test_liveness_failure_with_only_404s_is_unreachable(web: _Web) -> None:
     assert result.requests > 0
 
 
+def test_ambiguous_beats_unreachable(web: _Web) -> None:
+    web.routes[GH_LIVE.format(slug="acme")] = (200, {"jobs": []})
+    web.routes[GH_NAME.format(slug="acme")] = (200, {"name": "Acme"})
+    web.routes[LEVER_LIVE.format(slug="acme")] = (200, [])
+    web.routes[LEVER_NAME.format(slug="acme")] = (200, "<title>Acme</title>")
+    web.routes[ASHBY_LIVE.format(slug="acme")] = (503, "")
+    assert resolve("Acme", "workday", "acme-old").outcome == "ambiguous"
+
+
+def test_403_liveness_next_to_a_verified_board_is_unreachable(web: _Web) -> None:
+    # Only 200 and 404 are answers: a 403 could hide a second board.
+    web.routes[GH_LIVE.format(slug="acme")] = (200, {"jobs": []})
+    web.routes[GH_NAME.format(slug="acme")] = (200, {"name": "Acme"})
+    web.routes[ASHBY_LIVE.format(slug="acme")] = (403, "")
+    assert resolve("Acme", "lever", "acme-old").outcome == "unreachable"
+
+
+def test_only_403s_and_404s_is_unreachable(web: _Web) -> None:
+    web.routes[LEVER_LIVE.format(slug="acme")] = (403, "")
+    web.routes[GH_LIVE.format(slug="acme")] = (401, "")
+    assert resolve("Acme", "ashby", "acme-old").outcome == "unreachable"
+
+
+def test_403_name_page_on_a_second_live_board_is_unreachable(web: _Web) -> None:
+    web.routes[GH_LIVE.format(slug="acme")] = (200, {"jobs": []})
+    web.routes[GH_NAME.format(slug="acme")] = (200, {"name": "Acme"})
+    web.routes[LEVER_LIVE.format(slug="acme")] = (200, [])
+    web.routes[LEVER_NAME.format(slug="acme")] = (403, "<title>Acme</title>")
+    assert resolve("Acme", "ashby", "acme-old").outcome == "unreachable"
+
+
+def test_title_whitespace_is_stripped_before_the_ashby_suffix(web: _Web) -> None:
+    web.routes[ASHBY_LIVE.format(slug="acmerobotics")] = (200, {"jobs": []})
+    web.routes[ASHBY_NAME.format(slug="acmerobotics")] = (200, "<title>\n  Acme Robotics Jobs\n</title>")
+    result = resolve("Acme Robotics", "lever", "acme-old")
+    assert result.outcome == "repaired"
+    assert result.name == "Acme Robotics"
+
+
+@pytest.mark.parametrize("title", ["Acme\u200b Robotics", "Acme Robotics\u202e"])
+def test_format_characters_in_a_provider_name_never_verify(web: _Web, title: str) -> None:
+    web.routes[LEVER_LIVE.format(slug="acmerobotics")] = (200, [])
+    web.routes[LEVER_NAME.format(slug="acmerobotics")] = (200, f"<title>{title}</title>")
+    assert resolve("Acme Robotics", "greenhouse", "acme-old").outcome == "unverified"
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_blank_company_is_slug_only(web: _Web, tmp_path, blank: str) -> None:
+    web.routes[LEVER_LIVE.format(slug="acmerobotics")] = (200, [])
+    web.routes[LEVER_NAME.format(slug="acmerobotics")] = (200, "<title>Acme Robotics</title>")
+    result = resolve(blank, "greenhouse", "acme-robotics")
+    assert result.outcome == "repaired"
+    assert all("acme-robotics" in u or "acmerobotics" in u for u in web.urls())
+    assert _log_events(tmp_path)[0]["mode"] == "slug_only"
+
+
 def test_excluded_target_is_never_probed(web: _Web) -> None:
     web.routes[ASHBY_LIVE.format(slug="acme")] = (200, {"jobs": []})
     web.routes[ASHBY_NAME.format(slug="acme")] = (200, "<title>Acme Robotics Jobs</title>")
@@ -223,7 +279,8 @@ def test_slug_only_verifies_against_the_slug_and_probes_only_slug_forms(web: _We
 
 def test_ashby_404_page_titled_jobs_never_verifies(web: _Web) -> None:
     web.routes[ASHBY_LIVE.format(slug="acme")] = (200, {"jobs": []})
-    web.routes[ASHBY_NAME.format(slug="acme")] = (404, "<title>Jobs</title>")
+    # The page title would match the company; only the 404 status stops it.
+    web.routes[ASHBY_NAME.format(slug="acme")] = (404, "<title>Acme Jobs</title>")
     assert resolve("Acme", "lever", "acme-old").outcome == "unverified"
 
 
@@ -293,3 +350,8 @@ def test_constants_match_the_spec() -> None:
     assert board_resolver.MAX_CANDIDATES == 6
     assert board_resolver.TARGET_KINDS == ("greenhouse", "lever", "ashby")
     assert re.fullmatch(board_resolver.SAFE_SLUG_RE.pattern, "acme-1")
+    assert board_resolver.REPAIR_URLS == {
+        "greenhouse": "https://boards.greenhouse.io/{slug}",
+        "lever": "https://jobs.lever.co/{slug}",
+        "ashby": "https://jobs.ashbyhq.com/{slug}",
+    }
