@@ -94,7 +94,7 @@ def test_prune_deletes_answered_and_unlisted_but_keeps_waiting_repairs(conn: sql
     for a in ("A", "B", "C", "D"):
         store.record_dead(conn, a, "lever", None, T0)
     store.mark_repaired(conn, "D", "https://jobs.lever.co/new", "Acme", T1)
-    store.prune(conn, answered={"A"}, listed={"C"})
+    store.prune(conn, answered={"A"}, listed={"A", "C"})
     assert [r.address for r in store.all_rows(conn)] == ["C", "D"]
     assert conn.in_transaction is False
 

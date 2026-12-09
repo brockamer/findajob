@@ -5,9 +5,11 @@
 -- or tells the operator once. findajob.fetchers.dead_boards_store is the only reader and
 -- writer of this table.
 --
--- address is the feed_urls.txt line (the board URL) and the key. kind is the board kind taken
--- from that line: greenhouse, lever, ashby, workday or gem. company is the company name given
--- by the line's comment, or NULL when the line has none. resolve_outcome is NULL until a
+-- address is the URL part of the feed_urls.txt line as written (the text before any '#'
+-- comment, stripped) and the key. kind is the board kind taken from that URL: greenhouse,
+-- lever, ashby, workday or gem. company is the line's inline comment when it is a plausible
+-- company name, or NULL when the line has none; a repair replaces it with the verified
+-- provider name (mark_repaired). resolve_outcome is NULL until a
 -- resolve has run, then one of: none_found, unverified, ambiguous, unreachable, unsupported
 -- (a kind findajob cannot resolve, set when the row is first recorded). repaired_to is the new
 -- board URL once the line was rewritten; a row with repaired_to set waits for the health
