@@ -151,5 +151,6 @@ def test_notification_kinds_taxonomy_intact():
         "spend_ceiling_warning",
         "spend_ceiling_reached",
         "model_unavailable",
+        "rapidapi_quota_paused",
     }
     assert set(NOTIFICATION_KINDS) == expected

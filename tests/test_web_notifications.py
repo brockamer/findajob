@@ -222,3 +222,9 @@ def test_cta_link_is_not_boosted(tmp_path: Path) -> None:
     # No link to that page is left boosted.
     links = re.findall(r'<a href="/board/rejections-review/"[^>]*>', html)
     assert links and all('hx-boost="false"' in link for link in links)
+
+
+def test_quota_paused_label_is_plain() -> None:
+    from findajob.web.routes.notifications import _humanize_kind
+
+    assert _humanize_kind("rapidapi_quota_paused") == "A job search service is paused"

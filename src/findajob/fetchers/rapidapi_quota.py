@@ -1,23 +1,38 @@
-"""RapidAPI request quota guard (#1094): the pure rules.
+"""RapidAPI request quota guard (#1094): the rules and the gate.
 
 Decides whether one more RapidAPI request fits under the monthly plan before overage billing
-starts, and holds the period and reset arithmetic and the two approved user strings. Nothing here
-reads or writes a database or makes an HTTP call; ``findajob.fetchers.rapidapi_quota_store`` keeps
-the rows.
+starts, and holds the period and reset arithmetic and the two approved user strings. The rules are
+pure functions. ``rapidapi_get`` is the one gate every RapidAPI request goes through: it reserves
+the request in one write transaction, sends it, then records the response headers.
+``findajob.fetchers.rapidapi_quota_store`` keeps the rows.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
-from collections.abc import Mapping
+import threading
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Final, Literal
+from pathlib import Path
+from typing import Any, Final, Literal
+from urllib.parse import urlsplit
+
+import requests
 
 from findajob.audit import log_event
-from findajob.fetchers.rapidapi_quota_store import QuotaRow
-from findajob.timeutil import local_zoneinfo
+from findajob.fetchers.rapidapi_quota_store import (
+    QuotaRow,
+    begin_write,
+    load_row,
+    open_quota_db,
+    rows_for_key,
+    save_row,
+)
+from findajob.paths import BASE
+from findajob.timeutil import local_zoneinfo, today_local
 
 JOBS_API14_HOST: Final = "jobs-api14.p.rapidapi.com"
 LINKEDIN_GET_URL: Final = "https://jobs-api14.p.rapidapi.com/v2/linkedin/get"
@@ -316,3 +331,285 @@ def pause_notice_kwargs(d: date) -> dict[str, object]:
         "kind": "rapidapi_quota_paused",
         "cta_url": None,
     }
+
+
+# --- the gate -----------------------------------------------------------------------------------
+
+_DB_TIMEOUT_S: float = 10.0
+
+# Run state: how many search rows still lack a description, what was refused, what faulted. It
+# lives in this process and resets per run (``reset_run_state``). One lock guards all of it.
+_state_lock = threading.Lock()
+_owed: int = 0
+_refusals: dict[str, int] = {}
+_faults: int = 0
+_last_reopens: date | None = None
+_last_unfilled: int = 0
+_fault_phases_logged: set[str] = set()
+
+
+def _db_path() -> Path:
+    return Path(BASE) / "data" / "pipeline.db"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _send_pause_notice(reopens: date) -> None:
+    from findajob.notifications import ntfy
+
+    ntfy.send(**pause_notice_kwargs(reopens))
+
+
+def add_owed_descriptions(count: int) -> None:
+    """Note search rows that still need a description fetch; a negative count is ignored."""
+    global _owed
+    if count <= 0:
+        return
+    with _state_lock:
+        _owed += count
+
+
+def owed_descriptions() -> int:
+    with _state_lock:
+        return _owed
+
+
+def reset_run_state() -> None:
+    global _owed, _faults, _last_reopens, _last_unfilled
+    with _state_lock:
+        _owed = 0
+        _faults = 0
+        _last_reopens = None
+        _last_unfilled = 0
+        _refusals.clear()
+        _fault_phases_logged.clear()
+
+
+def _log_fault(phase: str, exc: BaseException, host: str | None, purpose: str | None) -> None:
+    """Count a gate fault; log it the first time its phase fails in this process."""
+    global _faults
+    with _state_lock:
+        _faults += 1
+        first = phase not in _fault_phases_logged
+        _fault_phases_logged.add(phase)
+    if first:
+        log_event("rapidapi_quota_guard_fault", phase=phase, reason=type(exc).__name__, host=host, purpose=purpose)
+
+
+@contextlib.contextmanager
+def _write_txn() -> Iterator[Any]:
+    """One write transaction on the pipeline database: commit on success, roll back on any failure."""
+    conn = open_quota_db(_db_path(), _DB_TIMEOUT_S)
+    try:
+        begin_write(conn)
+        try:
+            yield conn
+            conn.execute("COMMIT")
+        except BaseException:
+            # The transaction may not be open (a lock timeout fails before it starts).
+            with contextlib.suppress(Exception):
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+
+
+@dataclass(frozen=True)
+class _Reservation:
+    decision: Decision
+    row: QuotaRow
+    first_trip: bool
+    warned: bool
+
+
+def _reserve(
+    host: str, fp: str, settings: GuardSettings, purpose: str, need: int, retry: bool, now: datetime
+) -> _Reservation:
+    with _write_txn() as conn:
+        row = roll_period(load_row(conn, host, fp), now)
+        decision = decide(row, settings, need, now)
+        first_trip = False
+        warned = False
+        if decision.fits:
+            remaining = None if row.hdr_remaining is None else max(row.hdr_remaining - 1, 0)
+            row = replace(row, period_count=row.period_count + 1, hdr_remaining=remaining)
+            used, limit = used_this_period(row, settings, now)
+            if settings.plan_bills_overage and row.warned_at is None and used * 100 >= limit * WARNING_PERCENT:
+                row = replace(row, warned_at=now)
+                warned = True
+        else:
+            unfilled = row.period_unfilled + (1 if purpose == "linkedin_get" and not retry else 0)
+            first_trip = row.paused_announced_at is None
+            row = replace(
+                row,
+                period_refused=row.period_refused + 1,
+                period_unfilled=unfilled,
+                paused_announced_at=now if first_trip else row.paused_announced_at,
+            )
+        save_row(conn, row)
+    return _Reservation(decision, row, first_trip, warned)
+
+
+def _count_refusal(purpose: str, reopens: date | None, unfilled: int | None) -> None:
+    global _last_reopens, _last_unfilled
+    with _state_lock:
+        _refusals[purpose] = _refusals.get(purpose, 0) + 1
+        if reopens is not None:
+            _last_reopens = reopens
+        if unfilled is not None:
+            _last_unfilled = unfilled
+
+
+def _pay_off_owed() -> None:
+    global _owed
+    with _state_lock:
+        _owed = max(_owed - 1, 0)
+
+
+def rapidapi_get(
+    url: str,
+    *,
+    api_key: str,
+    params: Mapping[str, str],
+    timeout: float,
+    purpose: Purpose,
+    retry: bool = False,
+) -> requests.Response:
+    """Send one RapidAPI GET through the quota guard.
+
+    Reserves the request in one write transaction first, so a retry or a parallel caller cannot
+    pass the cap, then sends, then folds the response headers into the stored row. Raises
+    ``RapidAPIQuotaPaused`` for a refused request; ``requests`` exceptions propagate unchanged.
+    """
+    host = urlsplit(url).hostname or ""
+    fp = key_fingerprint(api_key)
+    settings = load_settings()
+    need = need_for(purpose, owed_descriptions())
+    now = _now()
+
+    reservation: _Reservation | None = None
+    try:
+        reservation = _reserve(host, fp, settings, purpose, need, retry, now)
+    except Exception as exc:
+        _log_fault("reserve", exc, host, purpose)
+        if settings.guard_on and settings.plan_bills_overage:
+            # Fail closed for this one request; a guard that cannot count must not guess.
+            _count_refusal(purpose, None, None)
+            raise RapidAPIQuotaPaused(host=host, purpose=purpose, reopens_on=None, success_this_period=False) from exc
+
+    if reservation is not None and not reservation.decision.fits:
+        decision, row = reservation.decision, reservation.row
+        reopens = reopens_on(row, now)
+        _count_refusal(purpose, reopens, row.period_unfilled)
+        if reservation.first_trip:
+            fields: dict[str, Any] = {
+                "host": host,
+                "purpose": purpose,
+                "rule": decision.rule,
+                "limit": decision.limit,
+                "reopens_on": reopens.isoformat(),
+                "linkedin_rows_without_description": row.period_unfilled,
+            }
+            if decision.rule == "headers":
+                fields["remaining"] = decision.remaining
+            else:
+                fields["count"] = decision.count
+            log_event("rapidapi_quota_guard_tripped", **fields)
+            try:
+                _send_pause_notice(reopens)
+            except Exception as exc:
+                _log_fault("notice", exc, host, purpose)
+        raise RapidAPIQuotaPaused(
+            host=host, purpose=purpose, reopens_on=reopens, success_this_period=success_this_period(row)
+        )
+
+    if reservation is not None and reservation.warned:
+        used, limit = used_this_period(reservation.row, settings, now)
+        log_event(
+            "rapidapi_quota_warning",
+            host=host,
+            used=used,
+            limit=limit,
+            reopens_on=reopens_on(reservation.row, now).isoformat(),
+        )
+    if purpose == "linkedin_get" and not retry:
+        _pay_off_owed()
+
+    headers = {"x-rapidapi-host": host, "x-rapidapi-key": api_key, "Content-Type": "application/json"}
+    response = requests.get(url, headers=headers, params=dict(params), timeout=timeout)
+
+    try:
+        with _write_txn() as conn:
+            row = load_row(conn, host, fp)
+            save_row(conn, apply_response(row, response.headers, response.status_code, _now()))
+    except Exception as exc:
+        _log_fault("record", exc, host, purpose)
+    return response
+
+
+# --- the per-run summary ------------------------------------------------------------------------
+
+
+def emit_run_summary() -> None:
+    """Log what the guard refused this run and, once per local day, each row's usage. Never raises."""
+    try:
+        _log_refused()
+        _log_usage()
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            _log_fault("summary", exc, None, None)
+
+
+def _log_refused() -> None:
+    with _state_lock:
+        by_purpose = dict(_refusals)
+        faults = _faults
+        reopens = _last_reopens
+        unfilled = _last_unfilled
+    if not by_purpose:
+        return
+    log_event(
+        "rapidapi_quota_refused",
+        count=sum(by_purpose.values()),
+        by_purpose=by_purpose,
+        faults=faults,
+        reopens_on=reopens.isoformat() if reopens is not None else None,
+        linkedin_rows_without_description=unfilled,
+    )
+
+
+def _log_usage() -> None:
+    from findajob.fetchers.adapters._keys import resolve_rapidapi_key
+
+    key = resolve_rapidapi_key("RAPIDAPI_KEY", "JOBS_API14_KEY")
+    if not key:
+        return
+    fp = key_fingerprint(key)
+    settings = load_settings()
+    now = _now()
+    today = today_local(now=now).isoformat()
+    pending: list[dict[str, Any]] = []
+    with _write_txn() as conn:
+        for stored in rows_for_key(conn, fp):
+            if stored.usage_logged_on == today:
+                continue
+            row = roll_period(stored, now)
+            used, _limit = used_this_period(row, settings, now)
+            fields: dict[str, Any] = {
+                "host": row.host,
+                "period": reopens_on(row, now).isoformat(),
+                "count": used,
+                "plan_bills_overage": settings.plan_bills_overage,
+            }
+            if row.hdr_limit is not None:
+                fields["limit"] = row.hdr_limit
+            if row.hdr_remaining is not None and headers_fresh(row, now):
+                fields["remaining"] = row.hdr_remaining
+            if row.hdr_reset_at is not None:
+                fields["reset_at"] = row.hdr_reset_at.isoformat()
+            pending.append(fields)
+            save_row(conn, replace(stored, usage_logged_on=today))
+    for fields in pending:
+        log_event("rapidapi_quota_usage", **fields)

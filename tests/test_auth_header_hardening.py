@@ -52,6 +52,7 @@ _LOG_EVENT_MODULES = [
     "findajob.onboarding.rapidapi_smoke",
     "findajob.fetchers",
     "findajob.fetchers.adapters._keys",
+    "findajob.fetchers.rapidapi_quota",
 ]
 
 
