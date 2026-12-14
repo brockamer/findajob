@@ -124,7 +124,7 @@ The picking order:
 After Phase 2 and the null-score retry, under the same `paused` and `offline` flags: no check while
 scoring is paused or the network is down. Each check runs one at a time. At the first `FreeModelsPaused`
 (any reason) or `LLMSpendCeilingExceeded`, the audit stops for the run and logs
-`title_rule_audit_stopped` with the reason. Any other error on one job logs `title_rule_audit_error` and
+`title_rule_audit_stopped` with `reason`, `job_id` and `checked` (the checks stored before the stop). Any other error on one job logs `title_rule_audit_error` and
 the audit moves on to the next job. An error that escapes the audit is logged and never fails triage.
 
 ### The scorer call
@@ -302,3 +302,24 @@ because both read the same "Not open to" line too broadly, is not found.
 ## Follow-ups
 
 - #1537: narrow a title rule instead of removing it, with per-rule exceptions (Low).
+
+## Decisions made during implementation
+
+- The removal gate returns `TitleRuleRemoval(status, restored)`; `revert_proposal` wraps `revert_proposal_count`.
+- The count crosses the redirect as `n` (0 to 1000, `return_to.parse_n`).
+- The audit cost row uses `success=True`, as both score sites do.
+- Spending shows "Checking your rules" as its own line, which appears for a job that also has prep spend.
+- An archived job is restored but not counted as back on your list.
+- The summary card reads "{n} rules may be hiding jobs you'd want" with **Have a look**, which opens Learned.
+- The routes are `/learned/title-rules/{id}/show` and `/keep`.
+- A test-wide guard keeps the audit off in triage tests that do not ask for it.
+- The free allowance counts every audit call in `cost_log` since 00:00 UTC, so an unusable free answer, which stores no check, still counts toward the 5.
+- The removal gate takes the database write lock (`BEGIN IMMEDIATE`) before the rules file changes; a locked database fails before anything changes.
+- A job whose prefilter re-check cannot read the config stays hidden; the removal and its provenance are still written.
+- The restore uses each job's latest check, and restores only when that latest check is a good match.
+- Rule ids: `operator_added` ids are unchanged; other categories hash `len(category):category:pattern` (16 hex), so two rules cannot share an id.
+- The stop event `title_rule_audit_stopped` carries `reason`, `job_id` and `checked` (checks stored before the stop).
+- The summary card title has no singular form: it shows only when 4 or more rules are flagged.
+- Undo on Learned carries `n` in its redirect only when at least one job came back (`n` missing and `n=0` read the same).
+- The rules page (`/board/filter-proposals/`) shows the same flag line, Show/Keep buttons and setup rules as Learned; its Show/Keep answers land on Learned.
+- Learned and the rules page read the rules file twice per request (the title-rule patterns and the user rules), both before the database snapshot.
