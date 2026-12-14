@@ -108,8 +108,9 @@ From the candidates, pick at most one per rule, up to the run's allowance:
 - **Paid scorer:** 5 per run.
 - **Free scorer** (the scorer's resolved model, `model_resolver.resolve("job_scorer")`, is a `:free` id):
   5 per UTC day, the day the free allowance resets on (`free_mode.next_utc_midnight`). The allowance is 5
-  minus the checks already made on a free model since 00:00 UTC (`title_rule_checks.model`), never below
-  0. A second run on the same day finds fewer, or none.
+  minus the free-model calls the check made since 00:00 UTC, never below 0. Every call counts, whether or
+  not its answer was usable, so the count reads the check's `cost_log` rows, not the stored checks. A
+  second run on the same day finds fewer, or none.
 
 The picking order:
 
