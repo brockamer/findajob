@@ -76,6 +76,17 @@ def _in_domain_match(title: str) -> bool:
     return bool(in_domain_re.search(title))
 
 
+def passes_after_title(company: str, location: str) -> bool:
+    """True when neither the excluded-employer branch nor the location gate would decide the job.
+
+    Mirrors the order and conditions in :func:`prefilter_score` after the title rule (#1474).
+    """
+    if _excluded_employer_match(company):
+        return False
+    targets = load_targets() if location else None
+    return not (targets is not None and location_mismatch(location, targets) is not None)
+
+
 def prefilter_score(
     title: str, company: str, jd_usable: bool, *, location: str = ""
 ) -> tuple[dict[str, object] | None, str | None]:
