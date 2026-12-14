@@ -130,7 +130,10 @@ def flagged_rules(
     *,
     now: datetime | None = None,
 ) -> list[FlaggedRule]:
-    """Rules in ``rules`` that keep hiding good matches. Two statements whatever the number of rules."""
+    """Rules in ``rules`` that keep hiding good matches.
+
+    One statement, and a second when a rule is flagged, whatever the number of rules.
+    """
     moment = now or datetime.now(UTC)
     in_file = {rule_key(c, p) for c, p in rules}
     flagged = {r: n for r, n in rule_counts(conn, now=moment).items() if r in in_file and is_flagged(n)}
