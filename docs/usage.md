@@ -199,6 +199,26 @@ All jobs lists every job in one list. A row for each job shows the title and com
 
 Above the list: a search box (title, company, location and your notes), **Sort** (best match, newest found, company, last changed, recently applied), **Filters** (match strength, remote, found date, applied date, people you know, has documents) and **Show on each row**, where you choose the extra details and compact rows for each chip. An active filter appears as a chip you remove with ✕, and **Clear all** resets the search and filters. **Copy link** copies the address, so any view can be bookmarked and shared. A page holds 50 rows; **Show more** loads the next 50.
 
+### Change many jobs at once
+
+Every list except **Researching** has a tick box on each row. Tick the jobs you want, or tick **Select all shown** to take every loaded row. When the list has more jobs than are shown, **Select all … in this view** (with the number of jobs in the list) takes the whole list. A bar then shows how many are selected and the actions that list offers. **Clear** unticks everything.
+
+| List | Actions in the bar |
+|---|---|
+| All, New, Ready for you, Check this one, Fair matches, Weak matches | **Later**, **Pass ▾**, **Archive** |
+| Later, Backup | **Pass ▾**, **Archive** |
+| Applied, Interviewing, Offer | **I withdrew**, **Archive** |
+| You passed, They passed, Withdrew | **Archive** |
+| Archived | **Bring back** |
+
+**Pass ▾** takes one reason for the whole batch, from the same reasons as passing on a single job. findajob learns from each job you pass on, as it does for a single pass.
+
+findajob asks first before it changes more than 10 jobs, and before it passes on 2 or more. You can change up to 500 jobs at a time.
+
+When it is done, a line says how many jobs changed. If some were already in that state, the line says so, for example "1 was already there." A job that changed since the page loaded, or that findajob is working on, is skipped and named (up to five names). The other jobs still change.
+
+There is no undo for a whole batch. Each job keeps its own undo on its page. When you pass on or withdraw from jobs, findajob sends one phone notice per company about waitlisted jobs there, not one per job.
+
 The old board pages (Dashboard, Applied, Review, Waitlist, Fallback, Rejected, Not Selected and Archive) and the materials index redirect to the matching chip, so old bookmarks keep working.
 
 ---
