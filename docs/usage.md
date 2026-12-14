@@ -157,6 +157,7 @@ Next steps is the home page: `/` opens it, and so does the first item of the top
 | **Help findajob learn: is this a rejection?** | A possible rejection email. **Yes, it's a rejection**, **No**, or **Different job…** (see [Auto-detected company rejections](#auto-detected-company-rejections-boardrejections-review)) |
 | **Researching {Company}** / **Writing drafts for {Company}** | Work in progress; the page refreshes itself every 10 seconds while it runs |
 | **findajob suggests a rule** | **Hide them** or **Skip**. A rule that would also hide good matches you haven't looked at yet opens the rules page first, which says so, and nothing is hidden until you confirm |
+| **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. More than three of these become one card that opens Learned |
 | **Your monthly budget is used up** or **nearly used**; **Your AI credit is running low** | **See spending** opens the Spending page. These cards can't be dismissed; they go when the budget or the credit does |
 | **A new version is ready** | **What's new**, **How to update**, and **Update now** when your instance is set up for it (see [Updating](operations/install-docker.md#updating)) |
 | **A setup item** | **Set up** or **Time zone settings**, for the first reminder that applies (job sources, monthly budget, time zone) |

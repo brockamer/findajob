@@ -41,10 +41,11 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from findajob import cost_rollups
+from findajob import cost_rollups, user_rules
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
+from findajob.title_rule_audit import FlaggedRule, flagged_rules
 from findajob.web import (
     all_jobs,
     decide,
@@ -59,7 +60,7 @@ from findajob.web import (
     update_check,
 )
 from findajob.web.folder_resolver import resolve_folder
-from findajob.web.return_to import DECIDE_PATH, NEXT_ORIGIN, job_page_url
+from findajob.web.return_to import DECIDE_PATH, LEARNED_PATH, NEXT_ORIGIN, job_page_url
 
 PER_KIND_MAX = 3
 NO_REPLY_MIN_DAYS = 14
@@ -74,6 +75,7 @@ NO_REPLY = "no_reply"
 RESEARCHING = "researching"
 REJECTION = "rejection"
 RULE = "rule"
+RULE_CHECK = "rule_check"
 MONEY = "money"
 UPDATE = "update"
 SETUP = "setup"
@@ -146,6 +148,12 @@ RULE_TITLE_ONE = "findajob suggests a rule"
 RULE_TITLE = "findajob suggests {n} rules"
 RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
 HAVE_A_LOOK = "Have a look"
+RULE_CHECK_TITLE = "A rule may be hiding jobs you'd want"
+RULE_CHECK_LINE = "{words}. findajob checked a few jobs this rule hid, and {n} looked like good matches."
+RULE_CHECK_LINE_ONE = "{words}. findajob checked a few jobs this rule hid, and 1 looked like a good match."
+RULE_CHECK_SUMMARY = "{n} rules may be hiding jobs you'd want"
+SHOW_AGAIN = learned.SHOW_AGAIN
+KEEP_HIDING = learned.KEEP_HIDING
 HIDE_THEM = rule_button_words.HIDE_THEM
 SKIP = rule_button_words.SKIP
 
@@ -163,6 +171,7 @@ NOTICES: dict[str, str] = {
     "email_moved": EMAIL_MOVED,
     "stale": STALE,
     "update_failed": UPDATE_FAILED,
+    "rule_gone": learned.NOTICES["rule_gone"],
 }
 DONE_NOTICES: dict[str, str] = {"update_started": UPDATE_STARTED}
 
@@ -194,6 +203,8 @@ ONE_MORE_SETUP = " One more setup item is waiting."
 TWO_MORE_SETUP = " Two more setup items are waiting."
 
 # Where each button goes: the page that already does the job (D4).
+SHOW_URL = "/learned/title-rules/{id}/show"
+KEEP_URL = "/learned/title-rules/{id}/keep"
 REJECTIONS_URL = "/board/rejections-review/"
 RULES_URL = "/board/filter-proposals/"
 HOW_TO_UPDATE_URL = "/docs/operations/install-docker#updating"
@@ -234,6 +245,7 @@ _LOOK: dict[str, tuple[str, str]] = {
     RESEARCHING: ("…", "neutral"),
     REJECTION: ("?", "warn"),
     RULE: ("?", "neutral"),
+    RULE_CHECK: ("?", "warn"),
     MONEY: ("!", "warn"),
     UPDATE: ("↑", "good"),
     SETUP: ("⚙", "neutral"),
@@ -373,17 +385,20 @@ def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: s
 # ── The notice after an action (#1406c) ────────────────────────────────────────
 
 
-def page_notice(done: str | None, error: str | None) -> str:
+def page_notice(done: str | None, error: str | None, n: int | None = None) -> str:
     """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
 
-    An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows only
-    ``update_started``. A code in the wrong parameter and any unknown value show nothing and are never
-    echoed. An error wins over ``done``.
+    An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows
+    ``update_started`` and the two title-rule answers (``learned.rule_notice``, worded by ``n``, the
+    validated count of good matches that came back). A code in the wrong parameter and any unknown value
+    show nothing and are never echoed. An error wins over ``done``.
     """
     if error:
         sentence = NOTICES.get(error) or job_actions.notice(error)
         if sentence:
             return sentence
+    if done in ("rule_shown", "rule_kept"):
+        return learned.rule_notice(done, n)
     return DONE_NOTICES.get(done or "", "")
 
 
@@ -757,6 +772,44 @@ def rule_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
     return tuple(_rule_card(r) for r in rows)
 
 
+def rule_check_steps(flagged: Sequence[FlaggedRule]) -> tuple[Step, ...]:
+    """A card per title rule that may be hiding good matches, or one summary card (#1474).
+
+    Up to ``PER_KIND_MAX`` rules each get a card in plain words, with "Show these jobs again" and "Keep
+    hiding them" as plain forms to the two title-rule routes. More than that become one summary card that
+    opens Learned, where each rule can be undone. The count in a line is ``FlaggedRule.good``, never the
+    number of titles. A card's key is the rule's id, the summary's is ``rule_check:all``.
+    """
+    if not flagged:
+        return ()
+    if len(flagged) > PER_KIND_MAX:
+        return (
+            _step(
+                RULE_CHECK,
+                "rule_check:all",
+                RULE_CHECK_SUMMARY.format(n=len(flagged)),
+                "",
+                Action(HAVE_A_LOOK, LEARNED_PATH),
+            ),
+        )
+    cards: list[Step] = []
+    for rule in flagged:
+        rid = user_rules.rule_id(rule.category, rule.pattern)
+        words = learned.rule_words(rule.pattern, rule.titles)
+        template = RULE_CHECK_LINE_ONE if rule.good == 1 else RULE_CHECK_LINE
+        cards.append(
+            _step(
+                RULE_CHECK,
+                rid,
+                RULE_CHECK_TITLE,
+                template.format(words=words, n=rule.good),
+                Action(SHOW_AGAIN, SHOW_URL.format(id=rid), "primary", method="post", fields=(("next", "next"),)),
+                Action(KEEP_HIDING, KEEP_URL.format(id=rid), method="post", fields=(("next", "next"),)),
+            )
+        )
+    return tuple(cards)
+
+
 # ── The money cards (D8) ──────────────────────────────────────────────────────
 
 
@@ -969,6 +1022,7 @@ def build(
     email_targets: Callable[[], Sequence[Mapping[str, str]]] | None = None,
     can_update: bool = False,
     sources_empty: bool = False,
+    title_rules: Sequence[tuple[str, str]] = (),
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
@@ -986,7 +1040,9 @@ def build(
     a rejection email may be recorded against, read only when an email card shows) and ``can_update``
     (the Watchtower trigger is set up, so the update card has "Update now"). ``sources_empty`` is
     ``setup_reminders.sources_empty()``: no name in the saved sources list is a source findajob searches.
-    The main cards come in the order of D2, and ``count`` is how many there are.
+    ``title_rules`` is the ``(category, pattern)`` pairs of the rules file, read by the route before the
+    snapshot; the rules that keep hiding good matches get a card (:func:`rule_check_steps`), right after the
+    suggested-rule cards. The main cards come in the order of D2, and ``count`` is how many there are.
     """
     ready = ready_steps(db, kept, reasons)
     decide_card = decide_step(db, kept)
@@ -1006,6 +1062,7 @@ def build(
     )
     also = (
         *rules,
+        *rule_check_steps(flagged_rules(db, title_rules) if title_rules else ()),
         *money_steps(spending.budget_state(spent, ceiling), credit),
         *setup_steps(
             update=update,

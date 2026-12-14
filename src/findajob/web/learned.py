@@ -46,8 +46,15 @@ NOTICES: dict[str, str] = {
     "my_rule_undone": "Rule undone. New jobs like this will show again.",
     "rule_gone": "That rule was already undone.",
 }
+# A title rule the user was asked about (#1474): the buttons and the notices after each answer.
+SHOW_AGAIN = "Show these jobs again"
+KEEP_HIDING = "Keep hiding them"
+SHOWN = "Done. New jobs like these will show again."
+SHOWN_ONE = "Done. New jobs like these will show again, and the good match is back on your list."
+SHOWN_MANY = "Done. New jobs like these will show again, and the {n} good matches are back on your list."
+KEPT = "OK, they stay hidden. findajob will ask again only if more good matches turn up."
 # Which query parameter may carry which code: a success is ``?done=``, a failure is ``?action_error=``.
-DONE_CODES = frozenset({"rule_undone", "my_rule_undone"})
+DONE_CODES = frozenset({"rule_undone", "my_rule_undone", "rule_shown", "rule_kept"})
 ERROR_CODES = frozenset({"rule_gone"})
 
 NO_PASSED_JOBS = "You haven't passed on any jobs yet."
@@ -275,7 +282,22 @@ def emails_confirmed(db: sqlite3.Connection, *, now: datetime | None = None, tz:
 # ── Notices ───────────────────────────────────────────────────────────────────
 
 
-def page_notice(done: str | None, error: str | None) -> str:
+def rule_notice(done: str | None, n: int | None) -> str:
+    """The sentence for ``rule_shown`` (worded by ``n``, the good matches that came back) or ``rule_kept``.
+
+    ``n`` is the already validated count (:func:`findajob.web.return_to.parse_n`): 1 and 2 or more change the
+    words, 0 and ``None`` give the plain sentence. Any other ``done`` gives "".
+    """
+    if done == "rule_kept":
+        return KEPT
+    if done != "rule_shown":
+        return ""
+    if n is None or n <= 0:
+        return SHOWN
+    return SHOWN_ONE if n == 1 else SHOWN_MANY.format(n=n)
+
+
+def page_notice(done: str | None, error: str | None, n: int | None = None) -> str:
     """The sentence for the ``done`` and ``action_error`` query values of Learned or the rules page.
 
     ``done`` shows only a success code and ``action_error`` only a failure code, so a code in the wrong
@@ -283,6 +305,8 @@ def page_notice(done: str | None, error: str | None) -> str:
     """
     if error in ERROR_CODES:
         return notice(error)
+    if done in ("rule_shown", "rule_kept"):
+        return rule_notice(done, n)
     if done in DONE_CODES:
         return notice(done)
     return ""

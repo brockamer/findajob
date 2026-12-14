@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from findajob import background_tasks
+from findajob import background_tasks, user_rules
 from findajob.openrouter_credits import CreditInfo, CreditLookup
+from findajob.title_rule_audit import FlaggedRule
 from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
 
@@ -1517,3 +1518,44 @@ def test_a_home_with_no_ceiling_does_not_read_the_months_spend(base: Path, db: s
     assert not any("cost_log" in s for s in seen)
     _build(base, db, ceiling=10.0)
     assert any("cost_log" in s for s in seen)
+
+
+SHIFT = r"\bshift\s+supervisor\b"
+
+
+def _flagged(i: int) -> FlaggedRule:
+    return FlaggedRule("operator_added", rf"\bnight\s+porter{i}\b", 4, 2, ("Night Shift Supervisor",))
+
+
+def test_a_flagged_rule_card_plural_and_singular() -> None:
+    two = FlaggedRule("operator_added", SHIFT, 4, 2, ("Shift Supervisor, Community Programs", "Night Shift Supervisor"))
+    one = replace(two, checks=3, good=1)  # not flagged in practice; the copy still has a singular form
+    (card,) = next_steps.rule_check_steps([two])
+    assert card.title == "A rule may be hiding jobs you'd want"
+    assert card.line == (
+        "Hides titles with \u201cshift supervisor\u201d. findajob checked a few jobs this rule hid, "
+        "and 2 looked like good matches."
+    )
+    assert next_steps.rule_check_steps([one])[0].line.endswith("and 1 looked like a good match.")
+    rid = user_rules.rule_id("operator_added", SHIFT)
+    assert card.key == rid and card.kind == next_steps.RULE_CHECK
+    assert [(a.label, a.href, a.kind, a.method, a.fields) for a in card.actions] == [
+        ("Show these jobs again", f"/learned/title-rules/{rid}/show", "primary", "post", (("next", "next"),)),
+        ("Keep hiding them", f"/learned/title-rules/{rid}/keep", "", "post", (("next", "next"),)),
+    ]
+
+
+def test_the_count_in_a_card_is_the_good_checks_not_the_titles() -> None:
+    rule = FlaggedRule("operator_added", SHIFT, 6, 3, ("Night Shift Supervisor",))
+    assert "and 3 looked like good matches." in next_steps.rule_check_steps([rule])[0].line
+
+
+def test_three_flagged_rules_are_three_cards_and_none_is_none() -> None:
+    assert len(next_steps.rule_check_steps([_flagged(i) for i in range(3)])) == 3
+    assert next_steps.rule_check_steps([]) == ()
+
+
+def test_more_than_three_flagged_rules_is_one_summary_card() -> None:
+    (card,) = next_steps.rule_check_steps([_flagged(i) for i in range(4)])
+    assert card.title == "4 rules may be hiding jobs you'd want" and card.actions[0].href == "/learned/"
+    assert card.key == "rule_check:all" and card.actions[0].label == "Have a look"

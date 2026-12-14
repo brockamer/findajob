@@ -43,8 +43,9 @@ from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, job_actions, new_matches, next_steps, setup_reminders, update_check, watchtower
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
-from findajob.web.return_to import NEXT_ORIGIN, NEXT_PATH
+from findajob.web.return_to import NEXT_ORIGIN, NEXT_PATH, parse_n
 from findajob.web.routes.decide import SEARCH_NOW_URL, reject_reasons
+from findajob.web.routes.learned import title_rule_patterns
 from findajob.web.routes.materials import get_db
 from findajob.web.routes.rejections_review import legal_reattribute_targets
 
@@ -92,6 +93,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     # The setup card and the money cards read the one value, so they cannot disagree about a budget.
     budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     reasons = reject_reasons()
+    title_rules = title_rule_patterns()
     # Configured and sendable: a token that cannot go in a header would only make the button fail.
     can_update = watchtower.watchtower_token_usable()
     with read_snapshot(db):
@@ -115,6 +117,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
             email_targets=lambda: legal_reattribute_targets(db),
             can_update=can_update,
             sources_empty=sources_empty,
+            title_rules=title_rules,
         )
 
 
@@ -129,13 +132,14 @@ def next_page(
     done: str = Query(""),
     action_error: str = Query(""),
     job: str = Query(""),
+    n: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
     """The page. ``done`` and ``action_error`` are fixed codes: only a known one shows its sentence."""
     home = _home(request, background_tasks, db)
     context = {
         **_context(home),
-        "notice": next_steps.page_notice(done, action_error),
+        "notice": next_steps.page_notice(done, action_error, parse_n(n)),
         "result": job_actions.list_result(db, done, job, NEXT_ORIGIN),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="next_steps/next.html", context=context)

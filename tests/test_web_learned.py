@@ -444,7 +444,7 @@ def test_without_onboarding_the_page_goes_to_onboarding(tmp_path: Path) -> None:
     assert response.status_code == 307
 
 
-def test_only_the_user_rule_undo_is_unsafe_under_learned(base: Path) -> None:
+def test_only_the_rule_forms_are_unsafe_under_learned(base: Path) -> None:
     app = create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
     found = [
         (method, route.path)  # type: ignore[attr-defined]
@@ -452,9 +452,18 @@ def test_only_the_user_rule_undo_is_unsafe_under_learned(base: Path) -> None:
         for method in (getattr(route, "methods", None) or ())
         if route.path.startswith("/learned") and method not in ("GET", "HEAD")  # type: ignore[attr-defined]
     ]
-    assert found == [("POST", "/learned/my-rules/{rule_id}/undo")]
+    assert sorted(found) == [
+        ("POST", "/learned/my-rules/{rule_id}/undo"),
+        ("POST", "/learned/title-rules/{rule_id}/keep"),
+        ("POST", "/learned/title-rules/{rule_id}/show"),
+    ]
     paths = sorted(route.path for route in app.routes if route.path.startswith("/learned"))  # type: ignore[attr-defined]
-    assert paths == ["/learned/", "/learned/my-rules/{rule_id}/undo"]
+    assert paths == [
+        "/learned/",
+        "/learned/my-rules/{rule_id}/undo",
+        "/learned/title-rules/{rule_id}/keep",
+        "/learned/title-rules/{rule_id}/show",
+    ]
 
 
 def test_the_page_writes_nothing(base: Path, client: TestClient) -> None:

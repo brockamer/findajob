@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from findajob import openrouter_credits
 from findajob.openrouter_credits import CreditInfo, CreditLookup
-from findajob.web import decide, update_check
+from findajob.web import decide, next_steps, update_check
 from findajob.web.routes import next_steps as next_route
 from tests.job_page_seed import add_stage, make_folder, seed_job
 from tests.plain_copy import assert_plain, visible_text
@@ -36,6 +36,7 @@ from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by na
     base,
     client,
 )
+from tests.test_web_title_rule_check import seed_flagged, write_rules
 
 # ruff: noqa: F811 - the imported fixtures are named again as test arguments
 
@@ -57,6 +58,12 @@ MARKERS: dict[str, tuple[str, ...]] = {
     "no_reply": ("No reply from", "No reply on", "Follow up, or record that they passed."),
     "rejection": ("Help findajob learn", "looks like a no", "looks like rejections"),
     "researching": ("This page updates when it's done.", "Writing drafts for"),
+    "rule_check": (
+        "A rule may be hiding jobs you'd want",
+        "Show these jobs again",
+        "Keep hiding them",
+        "may be hiding",
+    ),
     "rule": ("findajob suggests", "Nothing is hidden until you say yes."),
     "update": ("A new version is ready", "What's new", "How to update"),
     "money": (
@@ -291,6 +298,26 @@ def _rules(*specs: tuple[str, int]) -> Setup:
                 pattern,
                 f"norm{i}",
                 danger,
+            )
+
+    return setup
+
+
+def _title_rules(*goods: int, single: bool = False) -> Setup:
+    """One flagged title rule per entry of ``goods`` (its good checks). ``single`` words each as one good match."""
+
+    def setup(base: Path, mp: pytest.MonkeyPatch, cfg: dict[str, Path]) -> None:
+        _quiet(base)
+        patterns = [rf"\bnight\s+porter{i}\b" for i in range(len(goods))]
+        write_rules(cfg["ceiling"].parent / "prefilter_rules.yaml", *patterns)
+        for i, (pattern, good) in enumerate(zip(patterns, goods, strict=True)):
+            seed_flagged(base, pattern, good=good, tag=f"t{i}x")
+        if single:
+            real = next_steps.flagged_rules
+            mp.setattr(
+                next_steps,
+                "flagged_rules",
+                lambda db, rules: [replace(f, good=1 if "porter0" in f.pattern else f.good) for f in real(db, rules)],
             )
 
     return setup
@@ -545,6 +572,33 @@ VARIANTS: tuple[Variant, ...] = (
         ("Help findajob learn: is this a rejection?", "Your application and our long reply", "…”"),
         ("ENDMARK",),
         (SENDER, "ENDMARK"),
+    ),
+    # a title rule that may hide good matches
+    Variant(
+        "title-rule-two-good-matches",
+        _title_rules(2),
+        _kinds("rule_check", "empty"),
+        (
+            "A rule may be hiding jobs you'd want",
+            "findajob checked a few jobs this rule hid, and 2 looked like good matches.",
+            "Show these jobs again",
+            "Keep hiding them",
+        ),
+        ("looked like a good match.", "rules may be hiding"),
+        (r"\b", r"\s+", "night\\s"),
+    ),
+    Variant(
+        "title-rules-singular-and-plural-across-cards",
+        _title_rules(2, 3, 2, single=True),
+        _kinds("rule_check", "empty"),
+        (
+            "and 1 looked like a good match.",
+            "and 3 looked like good matches.",
+            "and 2 looked like good matches.",
+            "Show these jobs again",
+        ),
+        ("rules may be hiding",),
+        (r"\b", r"\s+"),
     ),
     # suggested rules
     Variant(

@@ -26,11 +26,11 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import user_rules
-from findajob.config_loader import ConfigError
+from findajob.config_loader import ConfigError, load_hard_reject_patterns
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, local_zoneinfo, today_local
 from findajob.web import learned
-from findajob.web.return_to import learned_url, rules_url, wants_learned
+from findajob.web.return_to import learned_url, next_url, parse_n, rules_url, wants_learned, wants_next
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -60,6 +60,8 @@ PASSED_URL = "/board/filter-proposals/#passed"
 EMAILS_URL = "/board/rejections-review/"
 REVERT_URL = "/board/filter-proposals/{id}/revert"
 MY_UNDO_URL = "/learned/my-rules/{id}/undo"
+SHOW_URL = "/learned/title-rules/{id}/show"
+KEEP_URL = "/learned/title-rules/{id}/keep"
 
 _RULE_ID = re.compile(r"[0-9a-f]{16}")
 
@@ -77,11 +79,20 @@ def my_rules() -> list[learned.UserRuleInUse]:
         return []
 
 
+def title_rule_patterns() -> list[tuple[str, str]]:
+    """Every title rule as ``(category, pattern)``, in file order. A rules file that cannot be read gives none."""
+    try:
+        return load_hard_reject_patterns()[0]
+    except ConfigError:
+        return []
+
+
 @router.get("/learned/", response_class=HTMLResponse)
 def learned_page(
     request: Request,
     done: str = Query(""),
     action_error: str = Query(""),
+    n: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
     now = _now()
@@ -100,7 +111,7 @@ def learned_page(
         context={
             "w": learned,
             "t": sys.modules[__name__],
-            "notice": learned.page_notice(done, action_error),
+            "notice": learned.page_notice(done, action_error, parse_n(n)),
             "match": match,
             "passed_line": learned.why_passed_line(reasons),
             "passed_more": learned.has_more_reasons(reasons),
@@ -133,3 +144,46 @@ def undo_my_rule(
     else:
         target = rules_url(done="my_rule_undone") if removed else rules_url(error="rule_gone")
     return RedirectResponse(url=target, status_code=303)
+
+
+def _answer(
+    next_name: str, *, done: str | None = None, error: str | None = None, n: int | None = None
+) -> RedirectResponse:
+    """303 to Next steps for ``next=next``, otherwise to Learned. ``next`` is a name, never a URL."""
+    if wants_next(next_name):
+        return RedirectResponse(url=next_url(done=done, error=error, n=n), status_code=303)
+    return RedirectResponse(url=learned_url(done=done, error=error, n=n), status_code=303)
+
+
+@router.post("/learned/title-rules/{rule_id}/show", response_model=None)
+def show_title_rule(
+    rule_id: str,
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Show these jobs again: remove the rule through the one gate; the good matches it hid come back.
+
+    A plain form. The answer carries ``done=rule_shown`` and ``n``, the good matches restored, or
+    ``action_error=rule_gone`` when the rule is no longer there. ``rule_id`` is 16 lowercase hex characters,
+    any other shape is a 404.
+    """
+    if _RULE_ID.fullmatch(rule_id) is None:
+        raise HTTPException(status_code=404)
+    result = user_rules.request_remove_title_rule(db, rule_id)
+    if result.status != "done":
+        return _answer(next, error="rule_gone")
+    return _answer(next, done="rule_shown", n=result.restored)
+
+
+@router.post("/learned/title-rules/{rule_id}/keep", response_model=None)
+def keep_title_rule(
+    rule_id: str,
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Keep hiding them: record the decision, so the rule is asked about again only when new checks arrive."""
+    if _RULE_ID.fullmatch(rule_id) is None:
+        raise HTTPException(status_code=404)
+    if user_rules.request_keep_title_rule(db, rule_id) != "done":
+        return _answer(next, error="rule_gone")
+    return _answer(next, done="rule_kept")
