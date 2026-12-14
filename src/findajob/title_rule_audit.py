@@ -334,9 +334,12 @@ def run_audit(
 def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
     """Bring back the checked good matches of a rule that has just left the rules file. Does not commit.
 
-    Run it after the rule is gone. It resets the rules cache, then restores each job that has a good
-    check newer than the rule's latest decision (the window does not apply), still has the title
-    prefilter's score 1 at stage ``scored``, and that ``prefilter_score`` would now send to the scorer.
+    Run it after the rule is gone, inside the caller's write lock. It resets the rules cache, then looks
+    at each job's latest check newer than the rule's latest decision (the window does not apply) and
+    restores the job when that check is a good one, the job still has the title
+    prefilter's score 1 at stage ``scored``, and ``prefilter_score`` would now send it to the scorer.
+    A ``ConfigError`` from that re-check (a rules or exclusions file that cannot be read) means the job
+    cannot be verified: it stays hidden, ``title_rule_restore_unverified`` is logged, and the rest go on.
     The job gets its latest stored scorer answer through ``scoring.write_score`` (which also rewrites
     ``stage_updated`` and ``status``) and one ``audit_log`` row (``changed_by='title_rule_restore'``).
     Writes the ``removed`` decision last. Returns the number restored that are not archived.
@@ -346,15 +349,23 @@ def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *,
     config_loader._reset_cache()
     rows = conn.execute(
         _LIVE_CHECKS_SQL + "SELECT j.id, j.title, j.company, j.location, j.raw_jd_text, v.audit_result, "
-        "j.archived_at FROM live v JOIN jobs j ON j.id = v.job_id "
-        f"WHERE v.category = ? AND v.pattern = ? AND v.audit_score >= ? AND {_RESTORABLE_JOB_SQL} "
+        "j.archived_at, v.audit_score FROM live v JOIN jobs j ON j.id = v.job_id "
+        f"WHERE v.category = ? AND v.pattern = ? AND {_RESTORABLE_JOB_SQL} "
         "ORDER BY v.checked_at, v.id",
-        (_NO_WINDOW, rule[0], rule[1], DASHBOARD_SCORE_MIN),
+        (_NO_WINDOW, rule[0], rule[1]),
     ).fetchall()
     latest = {r[0]: r for r in rows}  # ascending order, so the last check of a job wins
     restored = 0
-    for job_id, title, company, location, jd, audit_result, archived_at in latest.values():
-        if prefilter_score(title, company or "", jd_is_usable(jd), location=location or "") != (None, None):
+    unverified = 0
+    for job_id, title, company, location, jd, audit_result, archived_at, audit_score in latest.values():
+        if audit_score < DASHBOARD_SCORE_MIN:  # the latest answer is not a good match
+            continue
+        try:
+            outcome = prefilter_score(title, company or "", jd_is_usable(jd), location=location or "")
+        except config_loader.ConfigError:
+            unverified += 1  # cannot verify the rules now in force, so the job stays hidden
+            continue
+        if outcome != (None, None):
             continue
         try:
             scored = json.loads(audit_result)
@@ -367,12 +378,14 @@ def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *,
         write_audit(conn, job_id, "relevance_score", 1, score, changed_by=RESTORED_BY, commit=False)
         if archived_at is None:
             restored += 1
+    if unverified:
+        log_event("title_rule_restore_unverified", reason="rules_unreadable", jobs=unverified)
     record_decision(conn, rule, "removed", now=moment)
     return restored
 
 
 def pending_good_counts(conn: sqlite3.Connection) -> dict[Rule, int]:
-    """Jobs per rule that a removal would try to restore: good checks newer than the latest decision.
+    """Jobs per rule that a removal would try to restore: latest check newer than the latest decision, good.
 
     Same job conditions as :func:`after_rule_removed`, not archived. It does not re-run the prefilter,
     so it is an upper bound on what comes back.
@@ -381,6 +394,8 @@ def pending_good_counts(conn: sqlite3.Connection) -> dict[Rule, int]:
         _LIVE_CHECKS_SQL + "SELECT v.category, v.pattern, COUNT(DISTINCT v.job_id) FROM live v "
         "JOIN jobs j ON j.id = v.job_id "
         f"WHERE v.audit_score >= ? AND {_RESTORABLE_JOB_SQL} AND j.archived_at IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM live w WHERE w.job_id = v.job_id AND w.category = v.category "
+        "AND w.pattern = v.pattern AND (w.checked_at > v.checked_at OR (w.checked_at = v.checked_at AND w.id > v.id))) "
         "GROUP BY v.category, v.pattern",
         (_NO_WINDOW, DASHBOARD_SCORE_MIN),
     ).fetchall()

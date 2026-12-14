@@ -119,11 +119,11 @@ def undo_my_rule(
     next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
-    """Remove one rule the user added, then 303 back with a fixed notice code.
+    """Remove one title rule, of any category, through the one gate, then 303 back with a fixed notice code.
 
     A plain form: there is no HTMX answer. ``next`` is a name, never a URL: ``learned`` goes to the Learned
     page and anything else, the same as the suggested-rule revert, to the rules page. ``rule_id`` is the opaque
-    id from ``user_rules.title_rules`` (16 lowercase hex characters); any other shape is a 404.
+    id from ``user_rules.rule_id`` (16 lowercase hex characters); any other shape is a 404.
     """
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)

@@ -61,7 +61,7 @@ def rule_id(category: str, pattern: str) -> str:
     """The opaque id of a rule. ``operator_added`` keeps the pattern-only hash, so old Undo links work."""
     if category == CATEGORY:
         return _rule_id(pattern)
-    return hashlib.sha256(f"{category}\n{pattern}".encode()).hexdigest()[:16]
+    return hashlib.sha256(f"{len(category)}:{category}:{pattern}".encode()).hexdigest()[:16]
 
 
 def all_title_rules() -> list[TitleRule]:
@@ -105,14 +105,17 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
 
     Re-reads the rules, so an id that is no longer there answers ``"gone"``; so does a
     ``ConfigError`` from the remover (the rule left between the read and the write, or the file
-    cannot be read as rules). ``OSError`` from the remover propagates: the write failed and the
-    rule is still there. An ``auto_added`` rule with an applied proposal is removed through
-    ``filter_proposals.revert_proposal_count``, which writes its own history row. After any other
-    rule is removed, its checked good matches come back (``title_rule_audit.after_rule_removed``;
-    a ``sqlite3.Error`` there is rolled back, logged as ``title_rule_restore_failed`` and counts as
-    none restored), then one ``config_changes`` row records the removal; a failure to write that row
-    is logged as ``user_rule_provenance_failed`` and the answer is still ``"done"``, because the
-    rule is gone.
+    cannot be read as rules). The write lock (``BEGIN IMMEDIATE``, unless a transaction is already
+    open) is taken before the rules file changes, so a ``sqlite3.OperationalError`` from it, like an
+    ``OSError`` from the remover, propagates with nothing changed and the user can retry. An
+    ``auto_added`` rule with an applied proposal is removed through
+    ``filter_proposals.revert_proposal_count``, which takes the lock and writes its own history row.
+    After any other rule is removed, its checked good matches come back inside that lock
+    (``title_rule_audit.after_rule_removed``); a ``sqlite3.Error`` there or in the commit rolls
+    back the restore, is logged as ``title_rule_restore_failed`` and counts as none restored (the
+    rule is still gone). Then one ``config_changes`` row records the removal; a failure to write
+    that row is logged as ``user_rule_provenance_failed`` and the answer is still ``"done"``.
+    No path leaves a transaction open.
     """
     try:
         rules = all_title_rules()
@@ -126,17 +129,24 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
         if proposal_id is not None:
             count = filter_proposals.revert_proposal_count(conn, proposal_id)
             return TitleRuleRemoval("gone") if count is None else TitleRuleRemoval("done", count)
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")  # the lock comes before the file changes; a failure leaves nothing changed
     try:
         config_loader.remove_prefilter_title_pattern(rule.pattern, rule.category)
     except ConfigError:
+        conn.rollback()
         return TitleRuleRemoval("gone")
+    except OSError:
+        conn.rollback()
+        raise
     restored = 0
     try:
         restored = title_rule_audit.after_rule_removed(conn, rule.category, rule.pattern)
+        conn.commit()
     except sqlite3.Error as exc:
         conn.rollback()
+        restored = 0
         log_event("title_rule_restore_failed", category=rule.category, error=type(exc).__name__)
-    conn.commit()
     summary = (
         f"removed your title rule: {rule.pattern}"
         if rule.category == CATEGORY

@@ -240,17 +240,123 @@ def test_revert_proposal_count_is_none_when_not_applied(conn, base):
     assert filter_proposals.revert_proposal(conn, pid) is False
 
 
-def test_a_failed_restore_still_answers_done(conn, base, monkeypatch):
+def test_a_failed_restore_still_answers_done_and_rolls_back(conn, base, monkeypatch):
     path = write_rules(base, RULES)
+    seed_reject(conn, "j1")
+    seed_check(conn, "j1", MINE, 8, NOW - timedelta(days=1), result=GOOD)
 
     def boom(*_a: object, **_kw: object) -> typing.NoReturn:
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(title_rule_audit, "after_rule_removed", boom)
+    monkeypatch.setattr(title_rule_audit, "write_audit", boom)  # runs after write_score has written the job
     assert removed(conn) == user_rules.TitleRuleRemoval("done", 0)
     assert SHIFT not in path.read_text()
+    assert job(conn, "j1")[:3] == (1, None, "prefilter_stage1")
+    assert decisions(conn) == []
     assert [r["changed_by"] for r in changes(base)] == ["user_rule_undo"]
     assert "title_rule_restore_failed" in (base / "events.jsonl").read_text()
+    assert not conn.in_transaction
+
+
+def test_the_rules_cache_is_reset_before_the_recheck(conn, base):
+    write_rules(base, RULES)
+    seed_reject(conn, "j1")
+    seed_check(conn, "j1", MINE, 8, NOW - timedelta(days=1), result=GOOD)
+    primed, _ = scorer_prefilter.prefilter_score("Night Shift Supervisor", "Example Corp", True, location="Springfield")
+    assert primed is not None  # the rule is cached as hiding this title
+    assert removed(conn).restored == 1
+
+
+def test_the_latest_answer_wins_and_a_low_one_blocks_the_restore(conn, base):
+    write_rules(base, RULES)
+    seed_reject(conn, "j1")
+    seed_check(conn, "j1", MINE, 9, NOW - timedelta(days=2), result={**GOOD, "relevance_score": 9})
+    seed_check(conn, "j1", MINE, 3, NOW - timedelta(days=1), result={**GOOD, "relevance_score": 3})
+    assert title_rule_audit.pending_good_counts(conn) == {}
+    assert removed(conn) == user_rules.TitleRuleRemoval("done", 0)
+    assert job(conn, "j1")[:3] == (1, None, "prefilter_stage1")
+
+
+def _break_exclusions(base):
+    (base / "excluded_employers.yaml").write_text("exact: 5\n")
+    config_loader._reset_cache()
+
+
+def test_an_unreadable_exclusions_file_keeps_the_job_hidden_but_records_the_removal(conn, base):
+    path = write_rules(base, RULES)
+    seed_reject(conn, "j1")
+    seed_check(conn, "j1", MINE, 8, NOW - timedelta(days=1), result=GOOD)
+    _break_exclusions(base)
+    assert removed(conn) == user_rules.TitleRuleRemoval("done", 0)
+    assert SHIFT not in path.read_text()
+    assert job(conn, "j1")[:3] == (1, None, "prefilter_stage1")
+    assert decisions(conn) == [("operator_added", SHIFT, "removed")]
+    assert [r["changed_by"] for r in changes(base)] == ["user_rule_undo"]
+    assert "title_rule_restore_unverified" in (base / "events.jsonl").read_text()
+    assert not conn.in_transaction
+
+
+def test_the_suggested_rule_revert_survives_an_unreadable_exclusions_file(conn, base):
+    path = write_rules(base, f"hard_rejects:\n  auto_added:\n    - '{AUTO}'\n")
+    pid = applied_proposal(conn, AUTO)
+    seed_reject(conn, "j2", title="Front Desk Lead")
+    seed_check(conn, "j2", ("auto_added", AUTO), 9, NOW - timedelta(days=1), result={**GOOD, "relevance_score": 9})
+    _break_exclusions(base)
+    assert filter_proposals.revert_proposal_count(conn, pid) == 0
+    assert AUTO not in path.read_text()
+    assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()[0] == "reverted"
+    assert [r["changed_by"] for r in changes(base)] == ["auto_tuner_revert"]
+    assert decisions(conn) == [("auto_added", AUTO, "removed")]
+    assert not conn.in_transaction
+
+
+def test_a_held_write_lock_stops_the_gate_before_the_file_changes(base):
+    path = write_rules(base, RULES)
+    gate = sqlite3.connect(base / "pipeline.db", timeout=0.1)
+    holder = sqlite3.connect(base / "pipeline.db")
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            user_rules.request_remove_title_rule(gate, user_rules.rule_id(*MINE))
+    finally:
+        holder.rollback()
+        holder.close()
+    assert SHIFT in path.read_text()
+    assert gate.execute("SELECT COUNT(*) FROM title_rule_decisions").fetchone()[0] == 0
+    gate.close()
+
+
+def test_a_held_write_lock_stops_the_revert_before_the_file_changes(base):
+    path = write_rules(base, f"hard_rejects:\n  auto_added:\n    - '{AUTO}'\n")
+    gate = sqlite3.connect(base / "pipeline.db", timeout=0.1)
+    pid = applied_proposal(gate, AUTO)
+    holder = sqlite3.connect(base / "pipeline.db")
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            filter_proposals.revert_proposal_count(gate, pid)
+    finally:
+        holder.rollback()
+        holder.close()
+    assert AUTO in path.read_text()
+    assert gate.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()[0] == "applied"
+    gate.close()
+
+
+def test_no_gate_path_leaves_a_transaction_open(conn, base):
+    write_rules(base, f"hard_rejects:\n  operator_added:\n    - '{SHIFT}'\n  auto_added:\n    - '{AUTO}'\n")
+    rid = user_rules.rule_id(*MINE)
+    assert user_rules.request_remove_title_rule(conn, rid).status == "done"
+    assert not conn.in_transaction
+    assert user_rules.request_remove_title_rule(conn, rid).status == "gone"
+    assert not conn.in_transaction
+    pid = applied_proposal(conn, AUTO)
+    assert user_rules.request_remove_title_rule(conn, user_rules.rule_id("auto_added", AUTO)).status == "done"
+    assert not conn.in_transaction
+    assert filter_proposals.revert_proposal_count(conn, pid) is None  # already reverted
+    assert not conn.in_transaction
+    assert filter_proposals.revert_proposal_count(conn, 99999) is None
+    assert not conn.in_transaction
 
 
 def test_pending_good_counts_matches_what_would_come_back(conn, base):

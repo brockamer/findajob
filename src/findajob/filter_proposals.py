@@ -254,51 +254,63 @@ def revert_proposal_count(conn: sqlite3.Connection, proposal_id: int) -> int | N
 
     Returns ``None`` when the proposal is not applied, otherwise the number of checked good matches
     restored (``title_rule_audit.after_rule_removed``) that are not archived.
+
+    The write lock (``BEGIN IMMEDIATE``, unless a transaction is already open) is taken first, so a
+    ``sqlite3.OperationalError`` propagates with the rules file and every row unchanged. A proposal
+    that is not applied rolls the lock back and returns ``None``. Anything that raises after the rule
+    left the file rolls the transaction back and propagates; the proposal then stays ``applied``.
     """
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     prop = _load_pending(conn, proposal_id)
     if prop is None or prop["status"] != "applied":
+        conn.rollback()
         return None
 
     try:
-        remove_prefilter_title_pattern(prop["pattern"], category=_AUTO_CATEGORY)
-    except ConfigError:
-        # Rule already removed (e.g. operator hand-edited the file) — still restore
-        # scores + mark reverted. Other exceptions propagate.
-        pass
+        try:
+            remove_prefilter_title_pattern(prop["pattern"], category=_AUTO_CATEGORY)
+        except ConfigError:
+            # Rule already removed (e.g. operator hand-edited the file) — still restore
+            # scores + mark reverted. Other exceptions propagate.
+            pass
 
-    now = datetime.now(UTC).isoformat()
-    affected = json.loads(prop["affected_jobs"] or "[]")
-    for a in affected:
-        old_status = a.get("old_score_status")
-        if old_status is not None:
-            conn.execute(
-                "UPDATE jobs SET relevance_score=?, scored_by=?, score_status=?, updated_at=? WHERE id=?",
-                (a["old_score"], a["old_scored_by"], old_status, now, a["job_id"]),
+        now = datetime.now(UTC).isoformat()
+        affected = json.loads(prop["affected_jobs"] or "[]")
+        for a in affected:
+            old_status = a.get("old_score_status")
+            if old_status is not None:
+                conn.execute(
+                    "UPDATE jobs SET relevance_score=?, scored_by=?, score_status=?, updated_at=? WHERE id=?",
+                    (a["old_score"], a["old_scored_by"], old_status, now, a["job_id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE jobs SET relevance_score=?, scored_by=?, updated_at=? WHERE id=?",
+                    (a["old_score"], a["old_scored_by"], now, a["job_id"]),
+                )
+            write_audit(
+                conn,
+                a["job_id"],
+                "relevance_score",
+                1,
+                a["old_score"],
+                changed_by="auto_tuner_revert",
+                commit=False,
             )
-        else:
-            conn.execute(
-                "UPDATE jobs SET relevance_score=?, scored_by=?, updated_at=? WHERE id=?",
-                (a["old_score"], a["old_scored_by"], now, a["job_id"]),
-            )
-        write_audit(
-            conn,
-            a["job_id"],
-            "relevance_score",
-            1,
-            a["old_score"],
-            changed_by="auto_tuner_revert",
-            commit=False,
+
+        restored = title_rule_audit.after_rule_removed(conn, _AUTO_CATEGORY, prop["pattern"])
+        conn.execute(
+            "INSERT INTO config_changes (lever, changed_by, change_summary) VALUES (?, ?, ?)",
+            ("prefilter_rules", "auto_tuner_revert", f"reverted prefilter rule: {prop['pattern']}"),
         )
-
-    restored = title_rule_audit.after_rule_removed(conn, _AUTO_CATEGORY, prop["pattern"])
-    conn.execute(
-        "INSERT INTO config_changes (lever, changed_by, change_summary) VALUES (?, ?, ?)",
-        ("prefilter_rules", "auto_tuner_revert", f"reverted prefilter rule: {prop['pattern']}"),
-    )
-    conn.execute(
-        "UPDATE filter_proposals SET status='reverted', decided_at=? WHERE id=?",
-        (now, proposal_id),
-    )
-    conn.commit()
-    log_event("filter_proposal_reverted", proposal_id=proposal_id, restored=len(affected))
+        conn.execute(
+            "UPDATE filter_proposals SET status='reverted', decided_at=? WHERE id=?",
+            (now, proposal_id),
+        )
+        conn.commit()
+        log_event("filter_proposal_reverted", proposal_id=proposal_id, restored=len(affected))
+    except BaseException:
+        conn.rollback()
+        raise
     return restored

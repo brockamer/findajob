@@ -189,3 +189,8 @@ def test_a_removal_that_found_the_rule_gone_records_nothing(base, rules, conn):
     assert user_rules.request_remove_title_rule(conn, rid).status == "done"
     assert user_rules.request_remove_title_rule(conn, rid).status == "gone"
     assert len(changes(base)) == 1
+
+
+def test_ids_do_not_collide_across_a_newline_in_a_category_or_pattern():
+    assert user_rules.rule_id("operator_added", "spam\nzzz") != user_rules.rule_id("spam", "zzz")
+    assert user_rules.rule_id("a", "b:c") != user_rules.rule_id("a:b", "c")
