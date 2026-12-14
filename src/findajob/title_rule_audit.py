@@ -134,6 +134,7 @@ def flagged_rules(
     titles: dict[Rule, list[str]] = {}
     for category, pattern, title in rows:
         if (category, pattern) in flagged:
+            # Deduped by text: titles are only a sample for the rule's plain words.
             seen = titles.setdefault((category, pattern), [])
             if title not in seen:
                 seen.append(title)

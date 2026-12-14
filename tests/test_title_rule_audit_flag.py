@@ -52,10 +52,12 @@ def seed_good(
         seed_check(conn, job_id, rule, DASHBOARD_SCORE_MIN, at)
 
 
-def seed_poor(conn: sqlite3.Connection, rule: tra.Rule, n: int, at: datetime) -> None:
+def seed_poor(
+    conn: sqlite3.Connection, rule: tra.Rule, n: int, at: datetime, title: str = "Night Shift Supervisor"
+) -> None:
     for _ in range(n):
         _counter["n"] += 1
-        job_id = seed_job(conn, f"p{_counter['n']}", "Night Shift Supervisor")
+        job_id = seed_job(conn, f"p{_counter['n']}", title)
         seed_check(conn, job_id, rule, DASHBOARD_SCORE_MIN - 1, at)
 
 
@@ -90,8 +92,9 @@ def test_a_removed_rule_that_comes_back_starts_clean(conn: sqlite3.Connection) -
 def test_titles_are_the_good_matches_newest_first(conn: sqlite3.Connection) -> None:
     seed_good(conn, A, 1, NOW - timedelta(days=5), "Night Shift Supervisor")
     seed_good(conn, A, 1, NOW - timedelta(days=1), "Shift Supervisor, Community Programs")
-    seed_poor(conn, A, 1, NOW - timedelta(days=2))
+    seed_poor(conn, A, 1, NOW - timedelta(days=2), "Shift Supervisor, Warehouse Floor")
     [f] = tra.flagged_rules(conn, [A], now=NOW)
+    assert "Shift Supervisor, Warehouse Floor" not in f.titles
     assert f.titles == ("Shift Supervisor, Community Programs", "Night Shift Supervisor")
     assert (f.category, f.pattern, f.checks, f.good) == (A[0], A[1], 3, 2)
 
