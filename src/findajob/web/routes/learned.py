@@ -107,10 +107,11 @@ def learned_page(
     today = today_local(tz, now)
     companies = learned.companies(request.app.state.base_root, today=today, tz=tz)
     patterns = title_rule_patterns()
+    mine = user_rules_for_card()
     with read_snapshot(db):
         match = learned.match_summary(db)
         reasons = learned.passed_reasons(db)
-        card = learned.rules_card(db, user_rules_for_card(), title_rules=patterns, today=today, tz=tz)
+        card = learned.rules_card(db, mine, title_rules=patterns, today=today, tz=tz)
         emails = learned.emails_confirmed(db, now=now, tz=tz)
     return request.app.state.templates.TemplateResponse(
         request=request,

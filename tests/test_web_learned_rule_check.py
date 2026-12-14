@@ -110,6 +110,7 @@ def test_an_unflagged_rule_has_no_line_and_no_buttons(base: Path, client: TestCl
     html = client.get("/learned/").text
     assert "May be hiding jobs" not in html and "/show" not in html and "Keep hiding them" not in html
     assert "Hides titles with “shift supervisor”" in visible_text(html)
+    assert_plain(html)
 
 
 def test_the_singular_flag_line() -> None:
@@ -158,6 +159,7 @@ def test_a_flagged_suggested_rule_keeps_its_undo_and_gains_the_buttons(base: Pat
     assert "/board/filter-proposals/" in html and "Undo rule" in html
     assert "May be hiding jobs you'd want: 2 looked like good matches." in visible_text(html)
     assert "1 rule hides jobs." in visible_text(html)
+    assert_plain(html)
 
 
 def yaml_auto(pattern: str) -> str:
@@ -190,7 +192,9 @@ def test_the_undo_confirm_says_what_comes_back(
 )
 def test_the_undo_done_notice(client: TestClient, n: str, text: str) -> None:
     for page in ("/learned/", "/board/filter-proposals/"):
-        body = visible_text(client.get(f"{page}?done=my_rule_undone&n={n}").text)
+        html = client.get(f"{page}?done=my_rule_undone&n={n}").text
+        assert_plain(html)
+        body = visible_text(html)
         assert text in body
         if n in ("", "0"):
             assert "good match" not in body

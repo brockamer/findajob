@@ -162,13 +162,12 @@ def index(
 ) -> HTMLResponse:
     tz = local_tz()
     patterns = learned_route.title_rule_patterns()
+    mine = learned_route.user_rules_for_card()
     with read_snapshot(db):
         rows = db.execute(
             "SELECT * FROM filter_proposals WHERE status='pending' ORDER BY created_at DESC, id DESC"
         ).fetchall()
-        card = learned.rules_card(
-            db, learned_route.user_rules_for_card(), title_rules=patterns, today=today_local(tz), tz=tz
-        )
+        card = learned.rules_card(db, mine, title_rules=patterns, today=today_local(tz), tz=tz)
         passed = _path_a(db)
     items = [_item(r) for r in rows]
     templates = request.app.state.templates
