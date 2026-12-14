@@ -389,6 +389,8 @@ created_at TEXT DEFAULT (datetime('now'))
 | `speculative_requests` | Cold-outreach research requests and their async lifecycle (`researching → ready_for_review → approved`) |
 | `rejection_suggestions` | Gmail-detected rejection emails awaiting operator confirmation |
 | `linkedin_company_waits` | LinkedIn alerts from Gmail with no company yet; triage asks again each run and gives up after 3 answers or 45 days (#1529) |
+| `title_rule_checks` | One row per completed scorer check of a job a title rule hid: the rule, the score and the scorer's whole answer, read only by the rule audit (#1474) |
+| `title_rule_decisions` | One row per user decision on a title rule (kept or removed); only checks after a rule's latest decision count (#1474) |
 | `dead_boards` | One row per dead `config/feed_urls.txt` company board: when it died, the outcome of the new-address lookup, whether the operator was told, and a repaired line's new address until the health check sends its NOTE (#1473) |
 | `notes_history` | Audit trail of edits to a job's `user_notes` |
 | `view_prefs` | Per-board-tab persisted filter / column / sort state, and the All jobs list's row choices per chip (`tab='jobs'`) |

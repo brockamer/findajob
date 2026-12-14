@@ -379,3 +379,24 @@ def test_job_without_a_company_is_just_the_title(base: Path, tmp_path: Path):
         _cost(base, jid, "resume_tailor", 0.05)
     names = {row.name for row in _build(base, _roles(tmp_path)).jobs}
     assert names == {"Operations Coordinator"}
+
+
+def test_operation_groups_put_the_rule_check_on_its_own_line(tmp_path: Path):
+    groups = spending.operation_groups(_roles(tmp_path))
+    assert groups["title_rule_audit"] == "rules" and spending.GROUP_WORDS["rules"] == "Checking your rules"
+    assert spending.LINE_ORDER == ("scoring", "rules", "research", "application", "interview", "other")
+
+
+def test_a_researched_job_shows_checking_your_rules_after_checking_the_match(base: Path, tmp_path: Path):
+    jid = seed_job(base, fingerprint="a")
+    _cost(base, jid, "resume_tailor", 0.40)
+    _cost(base, jid, "score", 0.01)
+    _cost(base, jid, "title_rule_audit", 0.0005)
+    labels = [g.label for g in _build(base, _roles(tmp_path)).jobs[0].groups]
+    assert labels[:2] == ["Checking the match", "Checking your rules"]
+
+
+def test_a_job_with_only_rule_check_spend_is_not_listed(base: Path, tmp_path: Path):
+    jid = seed_job(base, fingerprint="a")
+    _cost(base, jid, "title_rule_audit", 0.0005)
+    assert _build(base, _roles(tmp_path)).jobs == ()

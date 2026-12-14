@@ -5,7 +5,7 @@
   next="learned" sends the answer back to Learned and next="rules" to the rules page's In use section; with
   next="" the form carries no next, so the revert route answers as it always did.
   A rule the user added has its own pair, my_undo_trigger and my_undo_sheet (rule: findajob.web.learned.UserRuleInUse),
-  which post to /learned/my-rules/{id}/undo; that form always carries next, "learned" or "rules".
+  which post to /learned/my-rules/{id}/undo and say what comes back (rule.undo_body); that form always carries next, "learned" or "rules".
 #}
 {% from "ui/_components.html" import sheet, sheet_trigger %}
 {% macro undo_trigger(rule, t) -%}
@@ -25,7 +25,7 @@
 {%- endmacro %}
 {% macro my_undo_sheet(rule, t, next="learned") -%}
 {% call sheet("undo-my-rule-" ~ rule.id, t.UNDO_TITLE) %}
-<p>{{ t.MY_UNDO_BODY }}</p>
+<p>{{ rule.undo_body }}</p>
 <form method="post" action="{{ t.MY_UNDO_URL.format(id=rule.id) }}">
   <input type="hidden" name="next" value="{{ next }}">
   <div class="sheet-actions"><button class="btn primary" type="submit">{{ t.UNDO_SUBMIT }}</button></div>

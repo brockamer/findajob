@@ -26,11 +26,11 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import user_rules
-from findajob.config_loader import ConfigError
+from findajob.config_loader import ConfigError, load_hard_reject_patterns
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, local_zoneinfo, today_local
 from findajob.web import learned
-from findajob.web.return_to import learned_url, rules_url, wants_learned
+from findajob.web.return_to import learned_url, next_url, parse_n, rules_url, wants_learned, wants_next
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -52,7 +52,7 @@ UNDO_TITLE = "Undo this rule?"
 UNDO_BODY = "Jobs it hid come back as they were. findajob won't suggest this rule again."
 UNDO_SUBMIT = "Undo rule"
 USER_RULE_TAG = learned.USER_RULE_TAG
-MY_UNDO_BODY = "findajob will show new jobs like this again. Jobs it already hid stay hidden."
+MY_UNDO_BODY = learned.MY_UNDO_BODY
 
 # Where each card's button goes: pages that already exist.
 SCORE_CHECK_URL = "/board/score-check/"
@@ -60,6 +60,10 @@ PASSED_URL = "/board/filter-proposals/#passed"
 EMAILS_URL = "/board/rejections-review/"
 REVERT_URL = "/board/filter-proposals/{id}/revert"
 MY_UNDO_URL = "/learned/my-rules/{id}/undo"
+SHOW_URL = "/learned/title-rules/{id}/show"
+KEEP_URL = "/learned/title-rules/{id}/keep"
+SHOW_AGAIN = learned.SHOW_AGAIN
+KEEP_HIDING = learned.KEEP_HIDING
 
 _RULE_ID = re.compile(r"[0-9a-f]{16}")
 
@@ -69,11 +73,19 @@ def _now() -> datetime:
     return datetime.now(local_zoneinfo())
 
 
-def my_rules() -> list[learned.UserRuleInUse]:
-    """The user's title rules in plain words. A rules file that cannot be read shows none."""
+def user_rules_for_card() -> list[user_rules.UserRule]:
+    """The rules the user added. A rules file that cannot be read (or opened, or decoded) gives none."""
     try:
-        return learned.user_rules_in_use(user_rules.title_rules())
-    except ConfigError:
+        return user_rules.title_rules()
+    except (ConfigError, OSError, UnicodeError):
+        return []
+
+
+def title_rule_patterns() -> list[tuple[str, str]]:
+    """Every title rule as ``(category, pattern)``, in file order. A rules file that cannot be read gives none."""
+    try:
+        return load_hard_reject_patterns()[0]
+    except (ConfigError, OSError, UnicodeError):
         return []
 
 
@@ -82,17 +94,19 @@ def learned_page(
     request: Request,
     done: str = Query(""),
     action_error: str = Query(""),
+    n: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
     now = _now()
     tz = local_tz()
     today = today_local(tz, now)
     companies = learned.companies(request.app.state.base_root, today=today, tz=tz)
-    mine = my_rules()
+    patterns = title_rule_patterns()
+    mine = user_rules_for_card()
     with read_snapshot(db):
         match = learned.match_summary(db)
         reasons = learned.passed_reasons(db)
-        rules = learned.rules_in_use(db, today=today, tz=tz)
+        card = learned.rules_card(db, mine, title_rules=patterns, today=today, tz=tz)
         emails = learned.emails_confirmed(db, now=now, tz=tz)
     return request.app.state.templates.TemplateResponse(
         request=request,
@@ -100,13 +114,14 @@ def learned_page(
         context={
             "w": learned,
             "t": sys.modules[__name__],
-            "notice": learned.page_notice(done, action_error),
+            "notice": learned.page_notice(done, action_error, parse_n(n)),
             "match": match,
             "passed_line": learned.why_passed_line(reasons),
             "passed_more": learned.has_more_reasons(reasons),
-            "rules": rules,
-            "my_rules": mine,
-            "rules_line": learned.rules_line(len(rules) + len(mine)),
+            "rules": card.rules,
+            "my_rules": card.mine,
+            "setup_rules": card.setup,
+            "rules_line": card.line,
             "companies": companies,
             "emails": emails,
         },
@@ -119,17 +134,62 @@ def undo_my_rule(
     next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> RedirectResponse:
-    """Remove one rule the user added, then 303 back with a fixed notice code.
+    """Remove one title rule, of any category, through the one gate, then 303 back with a fixed notice code.
 
     A plain form: there is no HTMX answer. ``next`` is a name, never a URL: ``learned`` goes to the Learned
     page and anything else, the same as the suggested-rule revert, to the rules page. ``rule_id`` is the opaque
-    id from ``user_rules.title_rules`` (16 lowercase hex characters); any other shape is a 404.
+    id from ``user_rules.rule_id`` (16 lowercase hex characters); any other shape is a 404.
     """
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)
-    removed = user_rules.request_remove_title_rule(db, rule_id) == "done"
+    result = user_rules.request_remove_title_rule(db, rule_id)
+    removed = result.status == "done"
+    done_n = result.restored or None if removed else None
     if wants_learned(next):
-        target = learned_url(done="my_rule_undone") if removed else learned_url(error="rule_gone")
+        target = learned_url(done="my_rule_undone", n=done_n) if removed else learned_url(error="rule_gone")
     else:
-        target = rules_url(done="my_rule_undone") if removed else rules_url(error="rule_gone")
+        target = rules_url(done="my_rule_undone", n=done_n) if removed else rules_url(error="rule_gone")
     return RedirectResponse(url=target, status_code=303)
+
+
+def _answer(
+    next_name: str, *, done: str | None = None, error: str | None = None, n: int | None = None
+) -> RedirectResponse:
+    """303 to Next steps for ``next=next``, otherwise to Learned. ``next`` is a name, never a URL."""
+    if wants_next(next_name):
+        return RedirectResponse(url=next_url(done=done, error=error, n=n), status_code=303)
+    return RedirectResponse(url=learned_url(done=done, error=error, n=n), status_code=303)
+
+
+@router.post("/learned/title-rules/{rule_id}/show", response_model=None)
+def show_title_rule(
+    rule_id: str,
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Show these jobs again: remove the rule through the one gate; the good matches it hid come back.
+
+    A plain form. The answer carries ``done=rule_shown`` and ``n``, the good matches restored, or
+    ``action_error=rule_gone`` when the rule is no longer there. ``rule_id`` is 16 lowercase hex characters,
+    any other shape is a 404.
+    """
+    if _RULE_ID.fullmatch(rule_id) is None:
+        raise HTTPException(status_code=404)
+    result = user_rules.request_remove_title_rule(db, rule_id)
+    if result.status != "done":
+        return _answer(next, error="rule_gone")
+    return _answer(next, done="rule_shown", n=result.restored)
+
+
+@router.post("/learned/title-rules/{rule_id}/keep", response_model=None)
+def keep_title_rule(
+    rule_id: str,
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> RedirectResponse:
+    """Keep hiding them: record the decision, so the rule is asked about again only when new checks arrive."""
+    if _RULE_ID.fullmatch(rule_id) is None:
+        raise HTTPException(status_code=404)
+    if user_rules.request_keep_title_rule(db, rule_id) != "done":
+        return _answer(next, error="rule_gone")
+    return _answer(next, done="rule_kept")

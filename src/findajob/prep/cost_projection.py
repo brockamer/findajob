@@ -29,7 +29,7 @@ import statistics
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from findajob.cost_rollups import POSTING_FORMATTER, role_use_estimate
+from findajob.cost_rollups import POSTING_FORMATTER, TITLE_RULE_AUDIT, role_use_estimate
 from findajob.cost_tracking import role_model
 from findajob.llm.model_resolver import role_info
 from findajob.openrouter_models import ModelList
@@ -80,7 +80,7 @@ def _median(values: list[float]) -> float | None:
 
 
 def _recent_per_prep_median(conn: sqlite3.Connection) -> tuple[float | None, int]:
-    """Trailing-30d median per-prep cost. Excludes scoring and the posting tidier (#1512).
+    """Trailing-30d median per-prep cost. Excludes scoring, the posting tidier (#1512) and the title rule check (#1474).
 
     Regenerates that emit multiple calls per role collapse to one larger
     per-``job_id`` data point; acceptable v1 — the ceiling is an alert
@@ -94,10 +94,11 @@ def _recent_per_prep_median(conn: sqlite3.Connection) -> tuple[float | None, int
              AND logged_at >= datetime('now', '-30 days')
              AND operation != 'score'
              AND operation != ?
+             AND operation != ?
              AND job_id IS NOT NULL
            GROUP BY job_id
            HAVING total IS NOT NULL""",
-        (POSTING_FORMATTER,),
+        (POSTING_FORMATTER, TITLE_RULE_AUDIT),
     ).fetchall()
     values = [float(r[1]) for r in rows]
     return _median(values), len(values)

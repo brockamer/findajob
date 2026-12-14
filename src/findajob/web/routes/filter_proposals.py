@@ -29,6 +29,7 @@ from findajob.web.return_to import (
     RULES_PATH,
     learned_url,
     next_url,
+    parse_n,
     rules_page_url,
     rules_url,
     wants_learned,
@@ -50,6 +51,10 @@ REVERT_URL = learned_route.REVERT_URL
 MY_UNDO_URL = learned_route.MY_UNDO_URL
 MY_UNDO_BODY = learned_route.MY_UNDO_BODY
 USER_RULE_TAG = learned_route.USER_RULE_TAG
+SHOW_URL = learned_route.SHOW_URL
+KEEP_URL = learned_route.KEEP_URL
+SHOW_AGAIN = learned_route.SHOW_AGAIN
+KEEP_HIDING = learned_route.KEEP_HIDING
 TITLE = "Rules - findajob"
 HEADING = "Rules that hide jobs"
 SUBLINE = (
@@ -152,15 +157,17 @@ def index(
     request: Request,
     done: str = Query(""),
     action_error: str = Query(""),
+    n: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     tz = local_tz()
-    mine = learned_route.my_rules()
+    patterns = learned_route.title_rule_patterns()
+    mine = learned_route.user_rules_for_card()
     with read_snapshot(db):
         rows = db.execute(
             "SELECT * FROM filter_proposals WHERE status='pending' ORDER BY created_at DESC, id DESC"
         ).fetchall()
-        rules = learned.rules_in_use(db, today=today_local(tz), tz=tz)
+        card = learned.rules_card(db, mine, title_rules=patterns, today=today_local(tz), tz=tz)
         passed = _path_a(db)
     items = [_item(r) for r in rows]
     templates = request.app.state.templates
@@ -171,9 +178,10 @@ def index(
             "t": _words(),
             "items": items,
             "pending_count": len(items),
-            "rules": rules,
-            "my_rules": mine,
-            "notice": learned.page_notice(done, action_error),
+            "rules": card.rules,
+            "my_rules": card.mine,
+            "setup_rules": card.setup,
+            "notice": learned.page_notice(done, action_error, parse_n(n)),
             "top_notice": NEEDS_CONFIRM if action_error == NEEDS_CONFIRM_CODE else "",
             "passed": [{"line": learned.reason_item(c), "titles": c["sample"][:PASSED_TITLES]} for c in passed],
             "no_passed": learned.NO_PASSED_JOBS,

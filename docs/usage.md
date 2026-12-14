@@ -157,6 +157,7 @@ Next steps is the home page: `/` opens it, and so does the first item of the top
 | **Help findajob learn: is this a rejection?** | A possible rejection email. **Yes, it's a rejection**, **No**, or **Different job…** (see [Auto-detected company rejections](#auto-detected-company-rejections-boardrejections-review)) |
 | **Researching {Company}** / **Writing drafts for {Company}** | Work in progress; the page refreshes itself every 10 seconds while it runs |
 | **findajob suggests a rule** | **Hide them** or **Skip**. A rule that would also hide good matches you haven't looked at yet opens the rules page first, which says so, and nothing is hidden until you confirm |
+| **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. More than three of these become one card that opens Learned |
 | **Your monthly budget is used up** or **nearly used**; **Your AI credit is running low** | **See spending** opens the Spending page. These cards can't be dismissed; they go when the budget or the credit does |
 | **A new version is ready** | **What's new**, **How to update**, and **Update now** when your instance is set up for it (see [Updating](operations/install-docker.md#updating)) |
 | **A setup item** | **Set up** or **Time zone settings**, for the first reminder that applies (job sources, monthly budget, time zone) |
@@ -391,7 +392,7 @@ Learned keeps the record of what findajob has learned from your choices; its que
 
 - **Is the match working?** — one sentence on whether your stronger matches have led to more interviews, with **Details** (see below).
 - **Why you passed** — the reasons you gave most, with **See all** for the full list of jobs you passed on.
-- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden.
+- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden. When findajob has checked a few of the jobs a rule hid and some looked like good matches, the rule says so, with **Show these jobs again** (removes the rule and brings those matches back) and **Keep hiding them**; the Undo confirm tells you how many come back.
 - **Companies found for you** — the companies the weekly company search suggested.
 - **Emails you confirmed** — how many company rejections from your inbox you confirmed, with **Answer** when some are waiting.
 
@@ -414,7 +415,7 @@ Under **Details**, one line per group of matches gives the jobs with an answer, 
 
 ## Spending (`/spending/`)
 
-Spending shows what findajob's AI work has cost, each figure as your AI provider charged it: **This week**, **This month so far**, **Likely this month** (if the last seven days' pace keeps up) and **Credit left**. When your monthly budget is nearly or fully used, a notice says so with **Change budget**; with no budget set the page offers **Set a budget**. **Cost per job** lists the 20 most recent jobs researched for you, each with a **What it paid for** disclosure, and says what researching and writing a job usually costs. Checking each new job costs a little too; that is in the totals, not in the list. For what findajob adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
+Spending shows what findajob's AI work has cost, each figure as your AI provider charged it: **This week**, **This month so far**, **Likely this month** (if the last seven days' pace keeps up) and **Credit left**. When your monthly budget is nearly or fully used, a notice says so with **Change budget**; with no budget set the page offers **Set a budget**. **Cost per job** lists the 20 most recent jobs researched for you, each with a **What it paid for** disclosure, and says what researching and writing a job usually costs. Checking each new job costs a little too; that is in the totals, not in the list. A job that was researched can also show **Checking your rules** in **What it paid for**. For what findajob adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
 
 ---
 

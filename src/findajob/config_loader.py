@@ -1071,8 +1071,8 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
     string match. Raises ConfigError if the file is missing or the pattern is not
     present. Empties out the category key when it becomes empty so a stale
     'auto_added: []' block doesn't linger. Preserves other categories and
-    context_suppressors. Atomic write. Like add, does NOT call _reset_cache
-    (the only cache reader is scorer_prefilter in the triage subprocess).
+    context_suppressors. Atomic write. Like add, does NOT call `_reset_cache`; a caller that re-reads
+    the rules in the same process resets it (the title-rule restore does).
 
     YAML `#` comments are not preserved across writes (same as add — safe_load
     + hand-rolled emit).
@@ -1120,6 +1120,9 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
     if new_hard_rejects:
         lines.append("hard_rejects:")
         for cat_name, patterns in new_hard_rejects.items():
+            if not patterns:
+                lines.append(f"  {cat_name}: []")
+                continue
             lines.append(f"  {cat_name}:")
             for p in patterns:
                 lines.append(f"    - {_yaml_scalar(p)}")
@@ -1128,6 +1131,19 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
         for p in context_suppressors:
             lines.append(f"  - {_yaml_scalar(p)}")
     body = "\n".join(lines) + "\n"
+
+    # Read the text back the way the loader will, before anything reaches the disk.
+    try:
+        reparsed = yaml.safe_load(body) or {}
+        if not isinstance(reparsed, dict):
+            raise ConfigError("top level is not a mapping")
+        if reparsed:
+            _build_hard_reject_rules(reparsed)
+    except (yaml.YAMLError, ConfigError, re.error) as e:
+        raise ConfigError(f"prefilter_rules: the rules file would not load with {cleaned!r} removed") from e
+    expected = {k: (v or []) for k, v in new_hard_rejects.items()}
+    if (reparsed.get("hard_rejects") or {}) != expected:
+        raise ConfigError(f"prefilter_rules: the rules file would not read back as written with {cleaned!r} removed")
 
     _RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
@@ -1254,7 +1270,8 @@ def _yaml_scalar(s: str) -> str:
 
 
 def _reset_cache() -> None:
-    """Test-only. Clears module-level caches and warning dedup."""
+    """Clears module-level caches and warning dedup. Tests call it; `title_rule_audit.after_rule_removed`
+    calls it after a rule leaves the file, so its prefilter re-check reads the rules now on disk."""
     global _hard_reject_cache, _in_domain_cache, _companies_cache
     _hard_reject_cache = None
     _in_domain_cache = None

@@ -26,6 +26,7 @@ LISTED_CALLS = frozenset(
         "complete_stream",
         "run_role",
         "score_job",
+        "score_job_llm",
         "redact_voice_samples",
         "process_voice_samples",
         "run_research",
@@ -43,10 +44,13 @@ FREE_MODE_CALLERS: dict[str, str] = {
     "src/findajob/llm/role_runner.py::_call_once": (
         "tests/test_role_runner_free_mode.py::test_run_role_reraises_free_models_paused"
     ),
-    "src/findajob/scoring.py::score_job": (
+    "src/findajob/scoring.py::_score_with_llm": (
         "tests/test_role_runner_free_mode.py::test_score_job_raises_free_models_paused_not_a_manual_review_dict"
     ),
     # Triage and rescoring
+    "src/findajob/title_rule_audit.py::run_audit": (
+        "tests/test_title_rule_audit_run.py::test_any_pause_stops_the_audit"
+    ),
     "src/findajob/triage/orchestrator.py::_score_worker": (
         "tests/test_triage_free_mode.py::test_stopping_pause_cancels_pending_and_leaves_rest_enriched"
     ),

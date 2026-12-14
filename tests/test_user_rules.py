@@ -117,7 +117,7 @@ def test_remove_deletes_the_pattern_records_one_row_and_keeps_other_categories(
     base: Path, rules: Path, conn: sqlite3.Connection
 ) -> None:
     rule = user_rules.title_rules()[0]
-    assert user_rules.request_remove_title_rule(conn, rule.id) == "done"
+    assert user_rules.request_remove_title_rule(conn, rule.id).status == "done"
     data = yaml.safe_load(rules.read_text())["hard_rejects"]
     assert data["operator_added"] == [MINE_B]
     assert data["auto_added"] == [AUTO] and data["spam"] == [SPAM]
@@ -131,17 +131,17 @@ def test_a_second_remove_and_an_unknown_id_are_gone_and_record_nothing(
     base: Path, rules: Path, conn: sqlite3.Connection
 ) -> None:
     rule = user_rules.title_rules()[0]
-    assert user_rules.request_remove_title_rule(conn, rule.id) == "done"
-    assert user_rules.request_remove_title_rule(conn, rule.id) == "gone"
-    assert user_rules.request_remove_title_rule(conn, "0123456789abcdef") == "gone"
+    assert user_rules.request_remove_title_rule(conn, rule.id).status == "done"
+    assert user_rules.request_remove_title_rule(conn, rule.id).status == "gone"
+    assert user_rules.request_remove_title_rule(conn, "0123456789abcdef").status == "gone"
     assert len(_changes(base)) == 1
 
 
-def test_an_auto_added_rule_cannot_be_removed_through_the_gate(
+def test_the_pattern_only_hash_of_an_auto_added_rule_is_not_its_id(
     base: Path, rules: Path, conn: sqlite3.Connection
 ) -> None:
     auto_id = user_rules._rule_id(AUTO)
-    assert user_rules.request_remove_title_rule(conn, auto_id) == "gone"
+    assert user_rules.request_remove_title_rule(conn, auto_id).status == "gone"
     assert AUTO in rules.read_text()
     assert _changes(base) == []
 
@@ -153,8 +153,9 @@ def test_a_config_error_from_the_remover_is_gone(
         raise ConfigError("not found")
 
     monkeypatch.setattr(config_loader, "remove_prefilter_title_pattern", refuse)
-    assert user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id) == "gone"
+    assert user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id).status == "gone"
     assert _changes(base) == []
+    assert not conn.in_transaction
 
 
 def test_an_os_error_from_the_remover_propagates_and_records_nothing(
@@ -168,6 +169,21 @@ def test_an_os_error_from_the_remover_propagates_and_records_nothing(
         user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id)
     assert _changes(base) == []
     assert MINE_A in rules.read_text()
+    assert not conn.in_transaction
+
+
+def test_a_non_sqlite_error_in_the_restore_still_removes_and_records(
+    base: Path, rules: Path, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object, **_kw: object) -> typing.NoReturn:
+        raise RuntimeError("odd")
+
+    monkeypatch.setattr(user_rules.title_rule_audit, "after_rule_removed", boom)
+    result = user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id)
+    assert (result.status, result.restored) == ("done", 0)
+    assert MINE_A not in rules.read_text()
+    assert [x["changed_by"] for x in _changes(base)] == ["user_rule_undo"]
+    assert not conn.in_transaction
 
 
 def test_a_failed_history_write_on_undo_still_answers_done(
@@ -178,12 +194,12 @@ def test_a_failed_history_write_on_undo_still_answers_done(
 
     monkeypatch.setattr(user_rules, "record_lever", boom)
     rule = user_rules.title_rules()[0]
-    assert user_rules.request_remove_title_rule(conn, rule.id) == "done"
+    assert user_rules.request_remove_title_rule(conn, rule.id).status == "done"
     assert MINE_A not in rules.read_text() and MINE_B in rules.read_text()
     assert _changes(base) == []
     events = (base / "events.jsonl").read_text()
     assert "user_rule_provenance_failed" in events and "database is locked" not in events
-    assert user_rules.request_remove_title_rule(conn, rule.id) == "gone"
+    assert user_rules.request_remove_title_rule(conn, rule.id).status == "gone"
 
 
 def test_a_padded_hand_edited_rule_is_listed_stripped_and_can_be_undone(
@@ -194,7 +210,7 @@ def test_a_padded_hand_edited_rule_is_listed_stripped_and_can_be_undone(
     listed = user_rules.title_rules()
     assert [r.pattern for r in listed] == [padded, MINE_A]
     assert listed[0].id == user_rules._rule_id(padded)
-    assert user_rules.request_remove_title_rule(conn, listed[0].id) == "done"
+    assert user_rules.request_remove_title_rule(conn, listed[0].id).status == "done"
     assert [r.pattern for r in user_rules.title_rules()] == [MINE_A]
     assert [x["changed_by"] for x in _changes(base)] == ["user_rule_undo"]
 
@@ -205,7 +221,7 @@ def test_a_padded_copy_of_a_rule_is_listed_once_and_one_undo_removes_both(
     rules.write_text(f"hard_rejects:\n  operator_added:\n    - ' {MINE_A} '\n    - '{MINE_A}'\n")
     listed = user_rules.title_rules()
     assert [r.pattern for r in listed] == [MINE_A]
-    assert user_rules.request_remove_title_rule(conn, listed[0].id) == "done"
+    assert user_rules.request_remove_title_rule(conn, listed[0].id).status == "done"
     assert user_rules.title_rules() == []
     assert MINE_A not in rules.read_text()
 

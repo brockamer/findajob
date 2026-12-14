@@ -15,7 +15,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,9 @@ from typing import Any
 from findajob.calibration import ScoreCheck, Verdict, score_check
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
-from findajob.user_rules import UserRule
+from findajob.title_rule_audit import Rule, flagged_rules, pending_good_counts
+from findajob.user_rules import CATEGORY as USER_CATEGORY
+from findajob.user_rules import UserRule, rule_id
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.job_story import days_ago, format_day
 from findajob.web.title_drafting import TOKEN_JOIN
@@ -46,8 +48,31 @@ NOTICES: dict[str, str] = {
     "my_rule_undone": "Rule undone. New jobs like this will show again.",
     "rule_gone": "That rule was already undone.",
 }
+# A title rule the user was asked about (#1474): the buttons and the notices after each answer.
+SHOW_AGAIN = "Show these jobs again"
+KEEP_HIDING = "Keep hiding them"
+SHOWN = "Done. New jobs like these will show again."
+SHOWN_ONE = "Done. New jobs like these will show again, and the good match is back on your list."
+SHOWN_MANY = "Done. New jobs like these will show again, and the {n} good matches are back on your list."
+KEPT = "OK, they stay hidden. findajob will ask again only if more good matches turn up."
+# Undo of a rule the user added, and the line under a rule that may hide good matches (#1474).
+FLAG_LINE = "May be hiding jobs you'd want: {n} looked like good matches."
+FLAG_LINE_ONE = "May be hiding jobs you'd want: 1 looked like a good match."
+MY_UNDO_BODY = "findajob will show new jobs like this again. Jobs it already hid stay hidden."
+SETUP_RULE_LINE_ONE = "1 rule hides jobs."
+MY_UNDO_BODY_ONE = (
+    "findajob will show new jobs like this again. Jobs it already hid stay hidden, "
+    "except the 1 that looked like a good match: it comes back unless something else still hides it."
+)
+MY_UNDO_BODY_MANY = (
+    "findajob will show new jobs like this again. Jobs it already hid stay hidden, "
+    "except the {n} that looked like good matches: those come back unless something else still hides them."
+)
+UNDONE = NOTICES["my_rule_undone"]
+UNDONE_ONE = "Rule undone. New jobs like this will show again, and the good match is back on your list."
+UNDONE_MANY = "Rule undone. New jobs like this will show again, and the {n} good matches are back on your list."
 # Which query parameter may carry which code: a success is ``?done=``, a failure is ``?action_error=``.
-DONE_CODES = frozenset({"rule_undone", "my_rule_undone"})
+DONE_CODES = frozenset({"rule_undone", "my_rule_undone", "rule_shown", "rule_kept"})
 ERROR_CODES = frozenset({"rule_gone"})
 
 NO_PASSED_JOBS = "You haven't passed on any jobs yet."
@@ -154,6 +179,9 @@ class RuleInUse:
     id: int
     words: str
     added: str  # "Added Mar 10", or "" with no readable date
+    flag: str = ""  # the "may be hiding jobs" line while the rule is flagged (#1474)
+    check_id: str = ""  # ``user_rules.rule_id`` of the rule, for Show and Keep; "" when not flagged
+    pattern: str = field(default="", compare=False, repr=False)  # never rendered; matches a flagged rule
 
 
 def rules_in_use(db: sqlite3.Connection, *, today: date | None = None, tz: str | None = None) -> list[RuleInUse]:
@@ -171,7 +199,9 @@ def rules_in_use(db: sqlite3.Connection, *, today: date | None = None, tz: str |
             sample = []
         decided = parse_utc(r["decided_at"])
         added = f"Added {format_day(decided, tz=tz, today=today)}" if decided else ""
-        out.append(RuleInUse(int(r["id"]), rule_words(r["pattern"], sample), added))
+        out.append(
+            RuleInUse(int(r["id"]), rule_words(r["pattern"], sample), added, pattern=(r["pattern"] or "").strip())
+        )
     return out
 
 
@@ -182,6 +212,8 @@ class UserRuleInUse:
     id: str
     words: str
     pattern: str
+    flag: str = ""
+    undo_body: str = MY_UNDO_BODY
 
 
 def user_rules_in_use(rules: Sequence[UserRule]) -> list[UserRuleInUse]:
@@ -200,6 +232,84 @@ def rules_line(n: int) -> str:
     if n == 1:
         return "1 rule hides jobs. Undo it if you change your mind."
     return f"{n} rules hide jobs. Undo any of them."
+
+
+@dataclass(frozen=True)
+class SetupRuleInUse:
+    """A flagged title rule that is neither suggested-and-applied nor added by the user (e.g. a starting rule)."""
+
+    id: str
+    words: str
+    flag: str
+
+
+@dataclass(frozen=True)
+class RulesCard:
+    rules: list[RuleInUse]
+    mine: list[UserRuleInUse]
+    setup: list[SetupRuleInUse]
+    line: str
+
+
+def flag_line(n: int) -> str:
+    """The line under a rule that looked like it hides ``n`` good matches."""
+    return FLAG_LINE_ONE if n == 1 else FLAG_LINE.format(n=n)
+
+
+def undo_body(n: int) -> str:
+    """The Undo confirm of a user rule: ``n`` good matches would come back."""
+    if n <= 0:
+        return MY_UNDO_BODY
+    return MY_UNDO_BODY_ONE if n == 1 else MY_UNDO_BODY_MANY.format(n=n)
+
+
+def rules_card(
+    db: sqlite3.Connection,
+    mine: Sequence[UserRule],
+    *,
+    title_rules: Sequence[tuple[str, str]],
+    today: date | None = None,
+    tz: str | None = None,
+) -> RulesCard:
+    """The Rules in use card: suggested, user and setup rules, each decorated while flagged.
+
+    A fixed number of statements: :func:`rules_in_use`, ``flagged_rules`` and ``pending_good_counts``.
+    ``title_rules`` is every ``(category, pattern)`` of the rules file; ``mine`` the user's rules in it.
+    """
+    applied = rules_in_use(db, today=today, tz=tz)
+    flagged = {(f.category, f.pattern): f for f in flagged_rules(db, title_rules)}
+    pending: dict[Rule, int] = pending_good_counts(db)
+    used: set[Rule] = set()
+    rules: list[RuleInUse] = []
+    for r in applied:
+        key = ("auto_added", r.pattern)
+        f = flagged.get(key)
+        if f is not None and key not in used:
+            used.add(key)
+            r = replace(r, words=rule_words(r.pattern, f.titles), flag=flag_line(f.good), check_id=rule_id(*key))
+        rules.append(r)
+    user: list[UserRuleInUse] = []
+    for u in user_rules_in_use(mine):
+        key = (USER_CATEGORY, u.pattern)
+        u = replace(u, undo_body=undo_body(pending.get(key, 0)))
+        f = flagged.get(key)
+        if f is not None:
+            used.add(key)
+            words = rule_words(u.pattern, f.titles)
+            u = replace(u, words=u.words if words == EDITED_RULE else words, flag=flag_line(f.good))
+        user.append(u)
+    setup = [
+        SetupRuleInUse(rule_id(*key), rule_words(key[1], f.titles), flag_line(f.good))
+        for key, f in flagged.items()
+        if key not in used
+    ]
+    # A lone starting rule has no Undo, so its line does not offer one.
+    line = (
+        SETUP_RULE_LINE_ONE
+        if not rules and not user and len(setup) == 1
+        else rules_line(len(rules) + len(user) + len(setup))
+    )
+    return RulesCard(rules, user, setup, line)
 
 
 # ── Companies found for you ───────────────────────────────────────────────────
@@ -275,7 +385,22 @@ def emails_confirmed(db: sqlite3.Connection, *, now: datetime | None = None, tz:
 # ── Notices ───────────────────────────────────────────────────────────────────
 
 
-def page_notice(done: str | None, error: str | None) -> str:
+def rule_notice(done: str | None, n: int | None) -> str:
+    """The sentence for ``rule_shown`` (worded by ``n``, the good matches that came back) or ``rule_kept``.
+
+    ``n`` is the already validated count (:func:`findajob.web.return_to.parse_n`): 1 and 2 or more change the
+    words, 0 and ``None`` give the plain sentence. Any other ``done`` gives "".
+    """
+    if done == "rule_kept":
+        return KEPT
+    if done != "rule_shown":
+        return ""
+    if n is None or n <= 0:
+        return SHOWN
+    return SHOWN_ONE if n == 1 else SHOWN_MANY.format(n=n)
+
+
+def page_notice(done: str | None, error: str | None, n: int | None = None) -> str:
     """The sentence for the ``done`` and ``action_error`` query values of Learned or the rules page.
 
     ``done`` shows only a success code and ``action_error`` only a failure code, so a code in the wrong
@@ -283,6 +408,12 @@ def page_notice(done: str | None, error: str | None) -> str:
     """
     if error in ERROR_CODES:
         return notice(error)
+    if done in ("rule_shown", "rule_kept"):
+        return rule_notice(done, n)
+    if done == "my_rule_undone":
+        if n is None or n <= 0:
+            return UNDONE
+        return UNDONE_ONE if n == 1 else UNDONE_MANY.format(n=n)
     if done in DONE_CODES:
         return notice(done)
     return ""

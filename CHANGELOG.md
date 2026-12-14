@@ -13,9 +13,15 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Added
 
 - **All jobs can change many jobs at once.** Tick jobs, or every job in a list, then choose Later, Pass, I withdrew, Archive or Bring back. Up to 500 at a time; findajob asks first for a large batch, and a job that changed since the page loaded is skipped and named. (#1463)
+- **findajob now checks a few of the jobs each title rule hides, and tells you when a rule seems to hide jobs you'd want.** Next steps and Learned say so in plain words; **Show these jobs again** removes the rule and brings back the good matches it hid, and **Keep hiding them** keeps it. The checks cost about the same as scoring 5 jobs a run, or use up to 5 of the free daily allowance on free models. (#1474)
+
+### Fixed
+
+- **Undoing a rule no longer breaks the rules file when another rule group is empty.** The rules file was rewritten with an empty group left blank, which stopped the next triage from loading its rules. Empty groups are now written as empty lists, and the new file is read back before it replaces the old one. (#1474)
 
 ### Migration required
 
+- **Migration 0028 adds the `title_rule_checks` and `title_rule_decisions` tables.** It applies itself when the container starts and only adds tables, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1474)
 - **Migration 0027 adds the `dead_boards` table.** It applies itself when the container starts and only adds a table, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1473)
 
 ### Changed

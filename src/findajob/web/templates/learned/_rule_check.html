@@ -1,0 +1,18 @@
+{#
+  The two answers to a title rule that may hide good matches (#1474). Context: rule_id (``user_rules.rule_id``
+  of the rule), t (a route's words: SHOW_URL, KEEP_URL, SHOW_AGAIN, KEEP_HIDING). Two plain forms; ``next`` is a
+  name, never a URL: "learned" answers on the Learned page, "next" on Next steps.
+  Import and call it: {{ rule_check_buttons(rule.check_id or rule.id, t) }}.
+#}
+{% macro rule_check_buttons(rule_id, t, next="learned") -%}
+<div class="sheet-actions">
+  <form class="inline-form" method="post" action="{{ t.SHOW_URL.format(id=rule_id) }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="btn primary sm" type="submit">{{ t.SHOW_AGAIN }}</button>
+  </form>
+  <form class="inline-form" method="post" action="{{ t.KEEP_URL.format(id=rule_id) }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="btn sm" type="submit">{{ t.KEEP_HIDING }}</button>
+  </form>
+</div>
+{%- endmacro %}

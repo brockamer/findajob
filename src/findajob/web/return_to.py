@@ -73,14 +73,23 @@ def wants_learned(next_name: str | None) -> bool:
     return next_name == LEARNED
 
 
-def learned_url(*, done: str | None = None, error: str | None = None) -> str:
-    """The Learned page: the fixed path ``/learned/`` plus ``done`` or ``action_error`` when set.
-
-    The values go through ``urlencode``, so none can change the path or reach another host.
-    """
+def _done_pairs(done: str | None, n: int | None) -> list[tuple[str, str]]:
+    """``done`` when set, and ``n`` only with it and only as an int in 0..:data:`MAX_N` (#1474)."""
     params: list[tuple[str, str]] = []
     if done:
         params.append(("done", done))
+        if n is not None and 0 <= n <= MAX_N:
+            params.append(("n", str(n)))
+    return params
+
+
+def learned_url(*, done: str | None = None, error: str | None = None, n: int | None = None) -> str:
+    """The Learned page: the fixed path ``/learned/`` plus ``done`` or ``action_error`` when set.
+
+    ``n`` (a count a notice words) is kept only with a ``done`` and only in 0..:data:`MAX_N`. The values go
+    through ``urlencode``, so none can change the path or reach another host.
+    """
+    params = _done_pairs(done, n)
     if error:
         params.append(("action_error", error))
     return f"{LEARNED_PATH}?{urlencode(params)}" if params else LEARNED_PATH
@@ -91,14 +100,13 @@ def wants_rules(next_name: str | None) -> bool:
     return next_name == RULES
 
 
-def rules_url(*, done: str | None = None, error: str | None = None) -> str:
+def rules_url(*, done: str | None = None, error: str | None = None, n: int | None = None) -> str:
     """The rules page at its In use section: the fixed path plus ``done`` or ``action_error`` and ``#in-use``.
 
-    The values go through ``urlencode``, so none can change the path or reach another host.
+    ``n`` is kept as in :func:`learned_url`. The values go through ``urlencode``, so none can change the path
+    or reach another host.
     """
-    params: list[tuple[str, str]] = []
-    if done:
-        params.append(("done", done))
+    params = _done_pairs(done, n)
     if error:
         params.append(("action_error", error))
     query = f"?{urlencode(params)}" if params else ""
@@ -118,18 +126,20 @@ def wants_next(next_name: str | None) -> bool:
     return next_name == NEXT
 
 
-def next_url(*, done: str | None = None, error: str | None = None, job: str | None = None) -> str:
-    """The Next steps page: the fixed path ``/next/`` plus ``done``, ``job`` and ``action_error`` when set.
+def next_url(*, done: str | None = None, error: str | None = None, job: str | None = None, n: int | None = None) -> str:
+    """The Next steps page: the fixed path ``/next/`` plus ``done``, ``job``, ``n`` and ``action_error`` when set.
 
     ``job`` is kept only with a ``done`` and only when it is a well-formed fingerprint
-    (:func:`parse_fingerprint`). The values go through ``urlencode``, so none can change the path or reach
-    another host.
+    (:func:`parse_fingerprint`). ``n`` is kept only with a ``done`` and only in 0..:data:`MAX_N`. The values go
+    through ``urlencode``, so none can change the path or reach another host.
     """
     params: list[tuple[str, str]] = []
     if done:
         params.append(("done", done))
         if (fingerprint := parse_fingerprint(job)) is not None:
             params.append(("job", fingerprint))
+        if n is not None and 0 <= n <= MAX_N:
+            params.append(("n", str(n)))
     if error:
         params.append(("action_error", error))
     return f"{NEXT_PATH}?{urlencode(params)}" if params else NEXT_PATH
@@ -211,7 +221,7 @@ NEXT_ORIGIN = Origin(NEXT)
 
 
 def parse_n(raw: str | None) -> int | None:
-    """The deck's count of cards passed from a form value: 0..1000, or ``None`` for anything else."""
+    """A count carried in a form value or query (the deck's cards passed, a restored count): 0..1000, else ``None``."""
     if raw is None or _N_RE.fullmatch(raw) is None:
         return None
     value = int(raw)

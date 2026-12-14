@@ -344,8 +344,17 @@ def test_a_tidied_posting_adds_to_a_prepped_jobs_total_but_not_its_prep_time(con
     assert typical_job_cost(conn, since_utc=since) == pytest.approx(0.41)
 
 
-def test_the_non_prep_operations_are_score_rescore_and_the_tidier() -> None:
+def test_the_non_prep_operations_are_score_rescore_the_tidier_and_the_rule_check() -> None:
     from findajob.cost_rollups import NON_PREP_OPERATIONS, POSTING_FORMATTER
 
     assert POSTING_FORMATTER == "posting_formatter"
-    assert NON_PREP_OPERATIONS == ("score", "rescore", "posting_formatter")
+    assert NON_PREP_OPERATIONS == ("score", "rescore", "posting_formatter", "title_rule_audit")
+
+
+def test_rule_check_spend_sits_with_scoring_in_the_weekly_split(conn: sqlite3.Connection) -> None:
+    _add(conn, UTC_NOW, 0.4, job_id="a", operation="score")
+    _add(conn, UTC_NOW, 0.1, job_id="a", operation="title_rule_audit")
+    _add(conn, UTC_NOW, 2.0, job_id="a", operation="briefing")
+    [week] = weekly_spend(conn, weeks=1, tz="UTC", now=UTC_NOW)
+    assert week.scoring_usd == pytest.approx(0.5)
+    assert week.prep_usd == pytest.approx(2.0)

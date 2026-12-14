@@ -96,9 +96,8 @@ SQLite is the single source of truth. Do not add new transition logic to
 action is the `request_*` gate function first (built on a `findajob.actions`
 helper), then the web handlers. Confirming a rejection email, with or without
 a different job picked, is one gate, `request_record_rejection_email`, called by
-both the rejection-email page and the Next steps card. Removing a title rule the
-user added goes through `findajob.user_rules.request_remove_title_rule`, the one
-removal gate, from both Learned and the rules page.
+both the rejection-email page and the Next steps card. Removing a title rule, any title rule, whatever wrote it, goes through
+`findajob.user_rules.request_remove_title_rule`, the one removal gate, from Learned, Next steps and the rules page. The one exception is Undo on a suggested rule, from the rules page or from Learned (both post to the `filter_proposals` revert route), which calls `filter_proposals.revert_proposal` because the proposal's status has to change with the rule.
 Which transitions spawn generator subprocesses (prep, interview prep, speculative research) is in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md).
 
 ### Path Resolution
@@ -127,6 +126,7 @@ Stage 2: in-domain + no JD → score 5/6, no LLM.
 The location gate is a recognizer, not a matcher: it compares states and countries, never
 cities, anything it cannot place passes to the scorer, and a target line it cannot read turns
 it off. Keep it that way — a wrong Stage-1 reject is never seen by the LLM or the operator.
+Each triage run sends up to 5 Stage-1 title rejects (5 a UTC day on a free scorer) to the scorer through `findajob.title_rule_audit` (#1474); the check never changes a score, a stage or `feedback_log`, and a rule that keeps hiding good matches is shown to the user.
 Never rely on LLM prompt instructions alone for boolean classification tasks.
 
 ### Cost Tracking Is Native

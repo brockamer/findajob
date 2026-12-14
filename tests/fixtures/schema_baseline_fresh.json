@@ -133,6 +133,24 @@
       "type": "index"
     },
     {
+      "name": "idx_title_rule_checks_rule",
+      "sql": "CREATE INDEX idx_title_rule_checks_rule ON title_rule_checks(category,pattern,checked_at)",
+      "tbl_name": "title_rule_checks",
+      "type": "index"
+    },
+    {
+      "name": "idx_title_rule_checks_time",
+      "sql": "CREATE INDEX idx_title_rule_checks_time ON title_rule_checks(checked_at)",
+      "tbl_name": "title_rule_checks",
+      "type": "index"
+    },
+    {
+      "name": "idx_title_rule_decisions_rule",
+      "sql": "CREATE INDEX idx_title_rule_decisions_rule ON title_rule_decisions(category,pattern,decided_at)",
+      "tbl_name": "title_rule_decisions",
+      "type": "index"
+    },
+    {
       "name": "rejection_suggestions_matched_job",
       "sql": "CREATE INDEX rejection_suggestions_matched_job ON rejection_suggestions(matched_job_id)",
       "tbl_name": "rejection_suggestions",
@@ -1947,6 +1965,128 @@
       "name": "speculative_requests",
       "sql": "CREATE TABLE \"speculative_requests\"(id INTEGER PRIMARY KEY AUTOINCREMENT,company TEXT NOT NULL,hint TEXT,personal_notes TEXT,status TEXT NOT NULL DEFAULT 'researching' CHECK(status IN('researching','ready_for_review','approved','trashed','failed','paused')),error_message TEXT,briefing_md TEXT,role_cards_json TEXT,briefing_folder TEXT,submitted_at TEXT NOT NULL DEFAULT(datetime('now')),research_completed_at TEXT,approved_at TEXT,approved_role_count INTEGER,briefing_prompt_version TEXT,synth_prompt_version TEXT)",
       "tbl_name": "speculative_requests",
+      "type": "table"
+    },
+    {
+      "columns": [
+        {
+          "cid": 0,
+          "dflt_value": null,
+          "name": "id",
+          "notnull": 0,
+          "pk": 1,
+          "type": "INTEGER"
+        },
+        {
+          "cid": 1,
+          "dflt_value": null,
+          "name": "job_id",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 2,
+          "dflt_value": null,
+          "name": "category",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 3,
+          "dflt_value": null,
+          "name": "pattern",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 4,
+          "dflt_value": null,
+          "name": "audit_score",
+          "notnull": 1,
+          "pk": 0,
+          "type": "INTEGER"
+        },
+        {
+          "cid": 5,
+          "dflt_value": null,
+          "name": "checked_at",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 6,
+          "dflt_value": null,
+          "name": "model",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 7,
+          "dflt_value": null,
+          "name": "audit_result",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        }
+      ],
+      "foreign_keys": [],
+      "name": "title_rule_checks",
+      "sql": "CREATE TABLE title_rule_checks(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL,category TEXT NOT NULL,pattern TEXT NOT NULL,audit_score INTEGER NOT NULL CHECK(audit_score BETWEEN 1 AND 10),checked_at TEXT NOT NULL,model TEXT NOT NULL,audit_result TEXT NOT NULL)",
+      "tbl_name": "title_rule_checks",
+      "type": "table"
+    },
+    {
+      "columns": [
+        {
+          "cid": 0,
+          "dflt_value": null,
+          "name": "id",
+          "notnull": 0,
+          "pk": 1,
+          "type": "INTEGER"
+        },
+        {
+          "cid": 1,
+          "dflt_value": null,
+          "name": "category",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 2,
+          "dflt_value": null,
+          "name": "pattern",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 3,
+          "dflt_value": null,
+          "name": "decision",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 4,
+          "dflt_value": null,
+          "name": "decided_at",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        }
+      ],
+      "foreign_keys": [],
+      "name": "title_rule_decisions",
+      "sql": "CREATE TABLE title_rule_decisions(id INTEGER PRIMARY KEY AUTOINCREMENT,category TEXT NOT NULL,pattern TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN('kept','removed')),decided_at TEXT NOT NULL)",
+      "tbl_name": "title_rule_decisions",
       "type": "table"
     },
     {

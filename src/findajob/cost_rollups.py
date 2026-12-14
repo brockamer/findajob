@@ -26,13 +26,15 @@ if TYPE_CHECKING:
 # The role that tidies a posting the first time it is opened (#1512). It is spend on a job, but not
 # prep: a job it touched is not a prepped job.
 POSTING_FORMATTER = "posting_formatter"
+# The scorer's spot check of a title-rule reject (#1474): spend on a job, but not prep.
+TITLE_RULE_AUDIT = "title_rule_audit"
 # Operations that do not make a job look prepped: Spending's "Cost per job" and the typical job cost
 # leave a job out when these are its only paid rows.
-NON_PREP_OPERATIONS = ("score", "rescore", POSTING_FORMATTER)
+NON_PREP_OPERATIONS = ("score", "rescore", POSTING_FORMATTER, TITLE_RULE_AUDIT)
 _NON_PREP_SQL = ", ".join(f"'{op}'" for op in NON_PREP_OPERATIONS)
-# The weekly and monthly split puts the tidier with scoring. ``rescore`` stays on the prep side there,
-# as it always has.
-_SCORING_SIDE_SQL = f"'score', '{POSTING_FORMATTER}'"
+# The weekly and monthly split puts the tidier and the rule check with scoring. ``rescore`` stays on the
+# prep side there, as it always has.
+_SCORING_SIDE_SQL = f"'score', '{POSTING_FORMATTER}', '{TITLE_RULE_AUDIT}'"
 
 
 def _get(row: sqlite3.Row | tuple, idx: int, name: str):
@@ -328,7 +330,7 @@ def recent_job_costs(conn: sqlite3.Connection, limit: int = 20) -> list[JobCost]
     """Jobs with paid non-scoring spend, most recent prep first.
 
     A job qualifies when it has at least one row whose operation is not in
-    :data:`NON_PREP_OPERATIONS` (``score``, ``rescore``, ``posting_formatter``) and whose
+    :data:`NON_PREP_OPERATIONS` (``score``, ``rescore``, ``posting_formatter``, ``title_rule_audit``) and whose
     ``cost_usd`` is above zero; a run on a free model logs 0.0 and does not qualify a job. ``total_usd`` is the job's
     whole priced spend, scoring included. ``last_at`` is the latest non-scoring
     ``logged_at``, and the order is that time, newest first, ties by ``job_id``,
