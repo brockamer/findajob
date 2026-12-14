@@ -15,7 +15,7 @@ from findajob import title_rule_audit as tra
 from findajob.llm.model_resolver import ResolvedModel
 from findajob.scorer_prefilter import prefilter_score
 from tests.conftest import init_test_db
-from tests.title_rule_seed import seed_check, seed_cost
+from tests.title_rule_seed import seed_cost
 
 NOW = datetime(2026, 3, 18, 12, 0, tzinfo=UTC)
 SHIFT = r"\bshift\s+supervisor\b"
@@ -106,6 +106,9 @@ def test_rules_hiding_identity_cases(cfg: None) -> None:
         "Night Shift Supervisor", [("operator_added", f"  {SHIFT} "), ("operator_added", SHIFT)], []
     ) == [("operator_added", SHIFT)]
     assert tra.rules_hiding("Night Shift Supervisor", RULES, [r"\bnight\b"]) == []
+    assert tra.rules_hiding("Front Desk Shift Supervisor", [("spam", DESK), ("operator_added", "  " + SHIFT)], []) == [
+        ("spam", DESK)
+    ]
     assert tra.rules_hiding("Front Desk Shift Supervisor", RULES, []) == [("operator_added", SHIFT), ("spam", DESK)]
 
 
@@ -140,7 +143,9 @@ def test_paid_allowance_is_five_per_run(conn: sqlite3.Connection, monkeypatch: p
     monkeypatch.setattr(
         tra.model_resolver, "resolve", lambda role: ResolvedModel(role, "vendorx/paid-model", "default")
     )
-    seed_check(conn, "j1", RULES[0], 8, NOW, model="openrouter:vendorx/paid-model")
+    for _ in range(5):
+        seed_cost(conn, "title_rule_audit", "openrouter:vendorx/model-a:free", NOW)
+    seed_cost(conn, "title_rule_audit", "openrouter:vendorx/paid-model", NOW)
     assert tra.allowance(conn, now=NOW) == 5
 
 
@@ -177,3 +182,13 @@ def test_pick_breaks_ties_with_the_injected_rng() -> None:
     again = [p.rule for p in tra.pick(cands, {}, 6, random.Random(3))]
     assert first == again
     assert sorted(first) == sorted(rules)
+
+
+def test_pick_ties_and_jobs_are_random_across_seeds() -> None:
+    rules = [("operator_added", rf"\brule{i}\b") for i in range(4)]
+    cands = [cand(f"j{i}", r) for i, r in enumerate(rules)]
+    orders = {tuple(p.rule for p in tra.pick(cands, {}, 4, random.Random(s))) for s in range(20)}
+    assert len(orders) > 1
+    a = rules[0]
+    two = [cand("a1", a), cand("a2", a)]
+    assert {tra.pick(two, {}, 1, random.Random(s))[0].job_id for s in range(20)} == {"a1", "a2"}

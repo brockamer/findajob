@@ -130,7 +130,7 @@ def rules_hiding(title: str, rules: Sequence[tuple[str, str]], suppressors: Sequ
     found: list[Rule] = []
     for category, pattern in rules:
         key = rule_key(category, pattern)
-        if key not in found and config_loader.title_pattern_matches(key[1], t):
+        if key not in found and config_loader.title_pattern_matches(pattern, t):
             found.append(key)
     return found
 
