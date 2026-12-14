@@ -1120,6 +1120,9 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
     if new_hard_rejects:
         lines.append("hard_rejects:")
         for cat_name, patterns in new_hard_rejects.items():
+            if not patterns:
+                lines.append(f"  {cat_name}: []")
+                continue
             lines.append(f"  {cat_name}:")
             for p in patterns:
                 lines.append(f"    - {_yaml_scalar(p)}")
@@ -1128,6 +1131,19 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
         for p in context_suppressors:
             lines.append(f"  - {_yaml_scalar(p)}")
     body = "\n".join(lines) + "\n"
+
+    # Read the text back the way the loader will, before anything reaches the disk.
+    try:
+        reparsed = yaml.safe_load(body) or {}
+        if not isinstance(reparsed, dict):
+            raise ConfigError("top level is not a mapping")
+        if reparsed:
+            _build_hard_reject_rules(reparsed)
+    except (yaml.YAMLError, ConfigError, re.error) as e:
+        raise ConfigError(f"prefilter_rules: the rules file would not load with {cleaned!r} removed") from e
+    expected = {k: (v or []) for k, v in new_hard_rejects.items()}
+    if (reparsed.get("hard_rejects") or {}) != expected:
+        raise ConfigError(f"prefilter_rules: the rules file would not read back as written with {cleaned!r} removed")
 
     _RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
