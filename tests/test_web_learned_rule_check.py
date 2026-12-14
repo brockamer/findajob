@@ -248,3 +248,30 @@ def test_the_number_of_queries_does_not_grow_with_flagged_rules(
         finally:
             conn.close()
     assert counts[0] == counts[1] and counts[0] > 0
+
+
+def test_two_flagged_hand_written_rules_read_differently(base: Path, client: TestClient, rules_path: Path) -> None:
+    a, b = r"night\s*(shift|crew)", r"(dock|yard)\s*lead"
+    write_rules(rules_path, a, b)
+    conn = _connect(base)
+    try:
+        for tag, pattern, title in (("a", a, "Night Crew Supervisor"), ("b", b, "Yard Lead, Warehouse")):
+            for i in range(2):
+                job_id = seed_job(
+                    base,
+                    fingerprint=f"{tag}{i}",
+                    url=f"https://example.org/{tag}{i}",
+                    stage="rejected",
+                    title=title,
+                    company="Example Corp",
+                )
+                seed_check(conn, job_id, (CATEGORY, pattern), 8, datetime.now(UTC) - timedelta(days=1))
+    finally:
+        conn.close()
+    html = client.get("/learned/").text
+    text = visible_text(html)
+    assert "Hides titles like “Night Crew Supervisor”" in text
+    assert "Hides titles like “Yard Lead, Warehouse”" in text
+    assert text.count("A title rule you wrote") == 0
+    assert "night\\s" not in html and "dock|yard" not in html
+    assert_plain(html)

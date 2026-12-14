@@ -285,7 +285,7 @@ def rules_card(
         f = flagged.get(key)
         if f is not None and key not in used:
             used.add(key)
-            r = replace(r, flag=flag_line(f.good), check_id=rule_id(*key))
+            r = replace(r, words=rule_words(r.pattern, f.titles), flag=flag_line(f.good), check_id=rule_id(*key))
         rules.append(r)
     user: list[UserRuleInUse] = []
     for u in user_rules_in_use(mine):
@@ -294,7 +294,8 @@ def rules_card(
         f = flagged.get(key)
         if f is not None:
             used.add(key)
-            u = replace(u, flag=flag_line(f.good))
+            words = rule_words(u.pattern, f.titles)
+            u = replace(u, words=u.words if words == EDITED_RULE else words, flag=flag_line(f.good))
         user.append(u)
     setup = [
         SetupRuleInUse(rule_id(*key), rule_words(key[1], f.titles), flag_line(f.good))
