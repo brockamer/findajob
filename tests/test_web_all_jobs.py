@@ -943,6 +943,7 @@ def test_all_jobs_js_runs_the_bulk_bar_without_words_or_history() -> None:
         "textContent",
         ":checked",
         "indeterminate",
+        "Enter",
     ):
         assert needle in js, needle
     for sentence in ("Move ", "Archive ", "Pass on", "withdrawn", "selected", "Yes, do it"):

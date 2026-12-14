@@ -318,19 +318,33 @@ def _seed_each_view(base: Path) -> None:
     )
     seed_job(base, fingerprint="lt", title="Route Planner", stage="waitlisted", stage_updated="2026-03-09 09:00:00")
     seed_job(base, fingerprint="ar", title="Gate Guard", archived_at="2026-03-01T10:00:00+00:00")
+    seed_job(
+        base, fingerprint="bk", title="Backup Role", stage="withdrawn_fallback", stage_updated="2026-03-07 09:00:00"
+    )
+    seed_job(base, fingerprint="ck", title="Check Role", stage="manual_review", relevance_score=None)
+    seed_job(base, fingerprint="rd", title="Ready Role", stage="briefing_ready", stage_updated="2026-03-06 09:00:00")
+    seed_job(base, fingerprint="iv", title="Interview Role", stage="interview", stage_updated="2026-03-05 09:00:00")
+    seed_job(base, fingerprint="of", title="Offer Role", stage="offer", stage_updated="2026-03-05 09:00:00")
+    seed_job(base, fingerprint="tp", title="Theypassed Role", stage="not_selected", stage_updated="2026-03-04 09:00:00")
+    seed_job(base, fingerprint="wd", title="Withdrew Role", stage="withdrawn", stage_updated="2026-03-04 09:00:00")
+    seed_job(base, fingerprint="yp", title="Youpassed Role", stage="rejected", stage_updated="2026-03-04 09:00:00")
 
 
 @pytest.mark.parametrize("view", sorted(all_jobs.VIEW_IDS))
 def test_each_view_offers_exactly_its_actions(base: Path, client: TestClient, view: str) -> None:
     _seed_each_view(base)
-    tags = _tags(client.get(f"/jobs/?view={view}&show=").text)
+    html = client.get(f"/jobs/?view={view}&show=").text
+    tags = _tags(html)
     dos = sorted(a["value"] or "" for t, a in tags if t == "button" and a.get("name") == "do" and "data-confirm" in a)
     has_pass = any(t == "button" and a.get("name") == "reason" and "data-confirm" in a for t, a in tags)
     offered = all_jobs_bulk.VIEW_ACTIONS[view]
     page_has_rows = any(t == "input" and a.get("name") == "fp" for t, a in tags)
     if not offered:
+        assert any(t == "a" and (a.get("class") or "") == "jtitle" for t, a in tags), view  # the view is seeded
+    if not offered:
         assert dos == [] and not has_pass
-    elif page_has_rows:
+    else:
+        assert page_has_rows, view
         assert dos == sorted(x for x in offered if x != "pass") and has_pass == ("pass" in offered)
 
 
@@ -417,4 +431,19 @@ def test_the_bar_says_how_many_are_selected_and_offers_clear(base: Path, client:
     seed_job(base, fingerprint="p", title="Role P", stage="applied")
     assert "I withdrew" in visible_text(client.get("/jobs/?view=applied&show=").text)
     seed_job(base, fingerprint="ar", title="Gate Guard", archived_at="2026-03-01T10:00:00+00:00")
-    assert "Bring back" in visible_text(client.get("/jobs/?view=archived&show=").text)
+    archived = _tags(client.get("/jobs/?view=archived&show=").text)
+    assert any(
+        t == "button" and a.get("name") == "do" and a.get("value") == "unarchive" and "data-confirm" in a
+        for t, a in archived
+    )
+
+
+def test_the_bar_follows_the_views_action_order(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", title="Role A")
+    tags = _tags(client.get("/jobs/?view=all&show=").text)
+    order = []
+    for t, a in tags:
+        if t == "button" and "data-confirm" in a:
+            order.append("pass" if a.get("name") == "reason" else a.get("value"))
+    seen = [x for i, x in enumerate(order) if x not in order[:i]]
+    assert seen == ["later", "pass", "archive"]

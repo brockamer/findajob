@@ -80,11 +80,17 @@
         tickAll(shown.checked);
         if (!shown.checked && allBox) allBox.checked = false;
       } else if (t === allBox) {
-        if (allBox.checked) tickAll(true);
+        tickAll(allBox.checked);
       } else {
         return;
       }
       update();
+    });
+
+    // Enter in a tick box would submit the form with its first button, skipping the confirm.
+    document.addEventListener('keydown', function (event) {
+      var t = event.target;
+      if (event.key === 'Enter' && t && t.type === 'checkbox' && t.form === form) event.preventDefault();
     });
 
     document.addEventListener('htmx:afterSwap', function () {

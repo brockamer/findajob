@@ -73,17 +73,18 @@
     </div>
     <div class="jbulk-bar" data-bulk-bar>
       <span class="jbulk-count"><span data-bulk-count>0</span> {{ bulk_words.SELECTED }}</span>
-      {% for code in bulk_actions if code != "pass" %}
-      <button class="btn sm" type="submit" name="do" value="{{ code }}" data-confirm="{{ bulk_confirm[code] }}">{{ bulk_labels[code] }}</button>
-      {% endfor %}
-      {% if "pass" in bulk_actions %}
+      {% for code in bulk_actions %}
+      {% if code == "pass" %}
       <details class="menu" x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
         <summary class="btn sm">{{ bulk_labels["pass"] }}</summary>
         <div class="menu-list chips">
           {% for r in bulk_reasons %}<button class="chip" type="submit" name="reason" value="{{ r }}" data-confirm="{{ bulk_confirm['pass'] }}">{{ r }}</button>{% endfor %}
         </div>
       </details>
+      {% else %}
+      <button class="btn sm" type="submit" name="do" value="{{ code }}" data-confirm="{{ bulk_confirm[code] }}">{{ bulk_labels[code] }}</button>
       {% endif %}
+      {% endfor %}
       <button class="btn ghost sm" type="button" data-bulk-clear>{{ bulk_words.CLEAR }}</button>
     </div>
   </form>

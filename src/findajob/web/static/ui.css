@@ -1559,6 +1559,12 @@ button.chip:hover {
   .jrow:not(.compact) {
     grid-template-columns: minmax(0, 1fr);
   }
+  .jrow:not(.compact):has(> .jtick) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .jrow:not(.compact):has(> .jtick) .jstatus {
+    grid-column: 2;
+  }
   .jrow:not(.compact) .jstatus {
     justify-content: flex-start;
     flex-wrap: wrap;
