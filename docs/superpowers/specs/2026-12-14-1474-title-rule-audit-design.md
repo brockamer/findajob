@@ -35,7 +35,8 @@ and brings those jobs back.
 ## Anti-goals
 
 - The check must never take free-mode calls or spend from real scoring. It runs after real scoring and
-  stops at the first pause.
+  stops at the first pause. In free mode it runs on the free model, as real scoring does, and uses at most
+  5 calls of the provider's free daily allowance.
 - No score, regex or rule internals in user-facing text.
 - No second removal gate. Removing a title rule goes through one gate, from every surface.
 
@@ -96,6 +97,10 @@ For each, find the rules that hide it. Test each `(category, pattern)` from
 `context_suppressors` the prefilter applies.
 
 - Only a job hidden by **exactly one** rule is a candidate: removing that rule is what would un-hide it.
+- The job must also reach the LLM once that rule is gone. It must not come from an excluded employer, must
+  pass the location gate, and must have a usable JD (`jd_is_usable`). Otherwise removing the rule would
+  still leave it hidden, or score it 5 by Stage 2, and the check would measure nothing the user could get
+  back.
 - `spam` is not exempt by name: a spam rule's rejects score low and never flag.
 
 From the candidates, pick at most 5, at most one per rule:
@@ -130,20 +135,26 @@ and an LLM step the audit can call).
 
 - `title_rule_checks`: one row per completed check.
   - `job_id`, `category`, `pattern` (the rule as stored, stripped), `audit_score` (1–10), `checked_at`.
+  - `audit_result`: the scorer's whole validated answer as JSON (the dict `write_score` takes). A restore
+    writes this answer, so a restored job carries the scorer's real notes, likelihood and "why it matched",
+    not the prefilter's "Hard reject" text.
   - Nothing here is read by scoring, the shadow loop, `rescore_all`, the null-score retry, `feedback_log`
     or `findajob.outcomes`.
-- `title_rule_decisions`: one row per "Keep hiding them".
-  - `category`, `pattern`, `decided_at`, and the rule's good-match count when the user decided.
+- `title_rule_decisions`: one row per user decision on a rule.
+  - `category`, `pattern`, `decision` (`kept` or `removed`), `decided_at`.
 
-A rule is identified by `(category, pattern)`. A changed pattern is a new rule and starts clean.
+A rule is identified by `(category, pattern)`. A changed pattern is a new rule and starts clean. A rule's
+latest decision also starts it clean: only checks after that decision count. So a rule the user kept is
+flagged again only by new good matches, and a removed rule that comes back (re-added by "Hide jobs like
+this" or a new onboarding run) does not inherit its old checks.
 
 ### When a rule is flagged
 
-A rule still present in the file is flagged when, over its checks in the last 90 days:
+A rule still present in the file is flagged when, over its checks in the last 90 days that are newer than
+its latest decision:
 
 - at least 2 scored at or above `DASHBOARD_SCORE_MIN`, and
-- those good matches are at least a third of its checks, and
-- if the user chose "Keep hiding them", at least 2 more good matches have arrived since.
+- those good matches are at least a third of those checks.
 
 The numbers are module constants, with no setting. The flag is computed when a page reads it; it is never
 stored.
@@ -160,12 +171,21 @@ the one removal gate, widened:
   - A rule in `auto_added` with an applied `filter_proposals` row is removed through
     `findajob.filter_proposals.revert_proposal`, so that row says reverted and its old scores return.
 - **The good matches come back.**
-  - After the rule is gone, each job with a check at or above the floor for that rule gets its audit
-    score, if it still has score 1 from the title prefilter and the user has not acted on it (stage still
-    `scored`).
+  - After the rule is gone, each job with a check at or above the floor for that rule (counted since the
+    rule's latest decision) gets its stored `audit_result`, if:
+    - it still has score 1 from the title prefilter;
+    - the user has not acted on it (stage still `scored`);
+    - `prefilter_score` against the rules and exclusions in force now (cache reset) would send it to the
+      LLM. Another rule or an excluded employer added since the check keeps it hidden.
   - Each restore writes an `audit_log` row (`changed_by='title_rule_restore'`).
-  - This happens for every removal of a rule that has such checks, including Undo on Learned.
-- One `config_changes` row per removal, as today.
+  - The restore runs inside the function that removes the rule, so every removal path restores:
+    - the widened gate, for `operator_added` and setup categories;
+    - `revert_proposal`, for `auto_added`. The existing suggested-rule Undo
+      (`/board/filter-proposals/{id}/revert`) keeps calling it by proposal id, and the widened gate
+      delegates to it.
+  - The removal also writes a `removed` decision row.
+- One `config_changes` row per removal, as today: `user_rule_undo` from the gate, `auto_tuner_revert` from
+  `revert_proposal`.
 - The answer to the user counts only the jobs that actually came back.
 
 "Keep hiding them" writes a `title_rule_decisions` row, through its own gate function in
@@ -201,6 +221,21 @@ it is flagged. Under the rule's words:
 
 The same two buttons follow.
 
+**Undo on Learned (an existing user rule).** The confirm text (`MY_UNDO_BODY`) and the done notice
+(`my_rule_undone`) say jobs the rule hid stay hidden. When the rule has good matches to bring back, they
+say so:
+
+| Part | Text |
+|---|---|
+| Confirm, no good matches (today's text) | findajob will show new jobs like this again. Jobs it already hid stay hidden. |
+| Confirm, n > 1 | findajob will show new jobs like this again. Jobs it already hid stay hidden, except the {n} that looked like good matches: those come back. |
+| Confirm, n = 1 | findajob will show new jobs like this again. Jobs it already hid stay hidden, except the 1 that looked like a good match: it comes back. |
+| Done, none came back (today's text) | Rule undone. New jobs like this will show again. |
+| Done, n > 1 | Rule undone. New jobs like this will show again, and the {n} good matches are back on your list. |
+| Done, n = 1 | Rule undone. New jobs like this will show again, and the good match is back on your list. |
+
+The suggested-rule Undo text ("Jobs it hid come back as they were.") stays as it is.
+
 **Spending.** The checks appear as "Checking your rules".
 
 ### Cost
@@ -224,6 +259,19 @@ because both read the same "Not open to" line too broadly, is not found.
 - How the summary card reads when more than `PER_KIND_MAX` rules are flagged, in the same voice.
 - Which jobs a restored score marks as `scored_by`. Check every reader of `scored_by` first; the
   restored job must look to the board like an LLM-scored job.
+- Cost rollups: `title_rule_audit` sits with scoring, not prep (`findajob.cost_rollups`).
+- Archived jobs at restore: same "user has not acted" test as above.
+
+## Decisions settled after the builder check (2026-12-14)
+
+1. Candidates must reach the LLM once their one rule is gone: no excluded employer, the location gate
+   passes, and a usable JD. The restore re-checks this against the rules in force at click time.
+2. The full scorer answer is stored (`audit_result`), so a restored job reads like an LLM-scored job.
+3. The restore runs inside each removal function (the gate, and `revert_proposal` for suggested rules), not
+   as a second path.
+4. Free mode: the check runs on the free model until the first pause, as the issue's acceptance criteria
+   say. It uses at most 5 calls of the free daily allowance per run.
+5. A rule's latest decision (kept or removed) starts its count over.
 
 ## Documentation impact
 
