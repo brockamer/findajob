@@ -16,6 +16,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Migration required
 
+- **Migration 0028 adds the `title_rule_checks` and `title_rule_decisions` tables.** It applies itself when the container starts and only adds tables, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1474)
 - **Migration 0027 adds the `dead_boards` table.** It applies itself when the container starts and only adds a table, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1473)
 
 ### Changed
