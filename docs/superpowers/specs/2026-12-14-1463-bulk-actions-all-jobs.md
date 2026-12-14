@@ -92,6 +92,7 @@ Added on 2026-12-14 with the plan (approved):
 - Bring back confirm: `Bring back {n} jobs to your lists?`
 - Skipped, all names fit: `{n} skipped because they changed or findajob is working on them: {title}, {title}.`
 - Skipped, no title readable: `{n} skipped because they changed or findajob is working on them.` (one: `1 skipped because it changed or findajob is working on it.`)
+- Select all, when the list no longer matches the one shown (added at the final review): `Nothing was done. The list has changed since you opened it. Check it and try again.`
 
 Any string not in this list goes to the maintainer before it ships.
 
