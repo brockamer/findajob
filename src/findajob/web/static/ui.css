@@ -1455,6 +1455,7 @@ button.chip:hover {
   gap: 6px;
 }
 .jbulk-bar {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1463,10 +1464,15 @@ button.chip:hover {
 .jbulk-bar[hidden] {
   display: none;
 }
+/* The Pass menu opens under the bar, not under its button, so it stays on a phone screen. */
+.jbulk-bar .menu {
+  position: static;
+}
 .jbulk-bar .menu-list {
   left: 0;
   right: auto;
-  max-width: calc(100vw - 2rem);
+  min-width: 0;
+  max-width: 100%;
 }
 .jbulk-count {
   font-weight: 600;
