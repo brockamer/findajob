@@ -7,6 +7,7 @@
   The old filter_proposals.html stays in the tree for rollback.
 #}
 {% extends "ui/base.html" %}
+{% from "learned/_rule_check.html" import rule_check_buttons %}
 {% from "learned/_undo_sheet.html" import undo_trigger, undo_sheet, my_undo_trigger, my_undo_sheet %}
 {% block title %}{{ t.TITLE }}{% endblock %}
 {% block content %}
@@ -27,13 +28,14 @@
 <section class="rules-section" id="in-use">
   <h2 class="label">{{ t.IN_USE }}</h2>
   {% if notice %}<p class="job-notice" role="status">{{ notice }}</p>{% endif %}
-  {% if rules or my_rules %}
+  {% if rules or my_rules or setup_rules %}
   <ul class="card pad learned-rules">
     {%- for rule in rules %}
     <li>
       <div>
         <span>{{ rule.words }}</span>
         {% if rule.added %}<span class="muted small">{{ rule.added }}</span>{% endif %}
+        {% if rule.flag %}<p class="muted small">{{ rule.flag }}</p>{{ rule_check_buttons(rule.check_id or rule.id, t) }}{% endif %}
       </div>
       {{ undo_trigger(rule, t) }}
     </li>
@@ -43,12 +45,22 @@
       <div>
         <span>{{ rule.words }}</span>
         <span class="muted small">{{ t.USER_RULE_TAG }}</span>
+        {% if rule.flag %}<p class="muted small">{{ rule.flag }}</p>{{ rule_check_buttons(rule.check_id or rule.id, t) }}{% endif %}
         <details class="rule-advanced">
           <summary>{{ t.ADVANCED }}</summary>
           <code>{{ rule.pattern }}</code>
         </details>
       </div>
       {{ my_undo_trigger(rule, t) }}
+    </li>
+    {%- endfor %}
+    {%- for rule in setup_rules %}
+    <li>
+      <div>
+        <span>{{ rule.words }}</span>
+        <p class="muted small">{{ rule.flag }}</p>
+        {{ rule_check_buttons(rule.id, t) }}
+      </div>
     </li>
     {%- endfor %}
   </ul>

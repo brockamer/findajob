@@ -36,7 +36,7 @@ from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by na
     base,
     client,
 )
-from tests.test_web_title_rule_check import seed_flagged, write_rules
+from tests.title_rule_seed import seed_flagged, write_rules
 
 # ruff: noqa: F811 - the imported fixtures are named again as test arguments
 

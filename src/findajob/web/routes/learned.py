@@ -52,7 +52,7 @@ UNDO_TITLE = "Undo this rule?"
 UNDO_BODY = "Jobs it hid come back as they were. findajob won't suggest this rule again."
 UNDO_SUBMIT = "Undo rule"
 USER_RULE_TAG = learned.USER_RULE_TAG
-MY_UNDO_BODY = "findajob will show new jobs like this again. Jobs it already hid stay hidden."
+MY_UNDO_BODY = learned.MY_UNDO_BODY
 
 # Where each card's button goes: pages that already exist.
 SCORE_CHECK_URL = "/board/score-check/"
@@ -62,6 +62,8 @@ REVERT_URL = "/board/filter-proposals/{id}/revert"
 MY_UNDO_URL = "/learned/my-rules/{id}/undo"
 SHOW_URL = "/learned/title-rules/{id}/show"
 KEEP_URL = "/learned/title-rules/{id}/keep"
+SHOW_AGAIN = learned.SHOW_AGAIN
+KEEP_HIDING = learned.KEEP_HIDING
 
 _RULE_ID = re.compile(r"[0-9a-f]{16}")
 
@@ -71,12 +73,17 @@ def _now() -> datetime:
     return datetime.now(local_zoneinfo())
 
 
-def my_rules() -> list[learned.UserRuleInUse]:
-    """The user's title rules in plain words. A rules file that cannot be read shows none."""
+def user_rules_for_card() -> list[user_rules.UserRule]:
+    """The rules the user added. A rules file that cannot be read gives none."""
     try:
-        return learned.user_rules_in_use(user_rules.title_rules())
+        return user_rules.title_rules()
     except ConfigError:
         return []
+
+
+def my_rules() -> list[learned.UserRuleInUse]:
+    """The user's title rules in plain words. A rules file that cannot be read shows none."""
+    return learned.user_rules_in_use(user_rules_for_card())
 
 
 def title_rule_patterns() -> list[tuple[str, str]]:
@@ -99,11 +106,11 @@ def learned_page(
     tz = local_tz()
     today = today_local(tz, now)
     companies = learned.companies(request.app.state.base_root, today=today, tz=tz)
-    mine = my_rules()
+    patterns = title_rule_patterns()
     with read_snapshot(db):
         match = learned.match_summary(db)
         reasons = learned.passed_reasons(db)
-        rules = learned.rules_in_use(db, today=today, tz=tz)
+        card = learned.rules_card(db, user_rules_for_card(), title_rules=patterns, today=today, tz=tz)
         emails = learned.emails_confirmed(db, now=now, tz=tz)
     return request.app.state.templates.TemplateResponse(
         request=request,
@@ -115,9 +122,10 @@ def learned_page(
             "match": match,
             "passed_line": learned.why_passed_line(reasons),
             "passed_more": learned.has_more_reasons(reasons),
-            "rules": rules,
-            "my_rules": mine,
-            "rules_line": learned.rules_line(len(rules) + len(mine)),
+            "rules": card.rules,
+            "my_rules": card.mine,
+            "setup_rules": card.setup,
+            "rules_line": card.line,
             "companies": companies,
             "emails": emails,
         },
@@ -138,11 +146,13 @@ def undo_my_rule(
     """
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)
-    removed = user_rules.request_remove_title_rule(db, rule_id).status == "done"
+    result = user_rules.request_remove_title_rule(db, rule_id)
+    removed = result.status == "done"
+    done_n = result.restored or None if removed else None
     if wants_learned(next):
-        target = learned_url(done="my_rule_undone") if removed else learned_url(error="rule_gone")
+        target = learned_url(done="my_rule_undone", n=done_n) if removed else learned_url(error="rule_gone")
     else:
-        target = rules_url(done="my_rule_undone") if removed else rules_url(error="rule_gone")
+        target = rules_url(done="my_rule_undone", n=done_n) if removed else rules_url(error="rule_gone")
     return RedirectResponse(url=target, status_code=303)
 
 

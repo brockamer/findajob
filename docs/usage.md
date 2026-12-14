@@ -392,7 +392,7 @@ Learned keeps the record of what findajob has learned from your choices; its que
 
 - **Is the match working?** — one sentence on whether your stronger matches have led to more interviews, with **Details** (see below).
 - **Why you passed** — the reasons you gave most, with **See all** for the full list of jobs you passed on.
-- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden.
+- **Rules in use** — every rule that hides jobs, each with an **Undo**. Rules you added yourself with **Hide jobs like this…** are tagged "You added this" and have an **Undo** too. Undo stops hiding new jobs like it; jobs it already hid stay hidden. When findajob has checked a few of the jobs a rule hid and some looked like good matches, the rule says so, with **Show these jobs again** (removes the rule and brings those matches back) and **Keep hiding them**; the Undo confirm tells you how many come back.
 - **Companies found for you** — the companies the weekly company search suggested.
 - **Emails you confirmed** — how many company rejections from your inbox you confirmed, with **Answer** when some are waiting.
 

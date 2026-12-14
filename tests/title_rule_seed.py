@@ -5,9 +5,16 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import yaml
+
+from findajob import config_loader
 from findajob.title_rule_audit import Decision, Rule, stamp
+from tests.job_page_seed import _connect, seed_job
+
+CATEGORY = "operator_added"
 
 
 def seed_check(
@@ -42,3 +49,27 @@ def seed_cost(conn: sqlite3.Connection, operation: str, model: str, logged_at: d
         (operation, model, stamp(logged_at)),
     )
     conn.commit()
+
+
+def write_rules(path: Path, *patterns: str) -> None:
+    """Put ``patterns`` in ``hard_rejects.operator_added`` of the rules file at ``path`` and drop the cache."""
+    path.write_text(yaml.safe_dump({"hard_rejects": {CATEGORY: list(patterns)}}), encoding="utf-8")
+    config_loader._reset_cache()
+
+
+def seed_flagged(base: Path, pattern: str, *, good: int = 2, tag: str = "a") -> None:
+    """``good`` high checks (so the rule is flagged: 2 or more, a third or more) for ``pattern``."""
+    conn = _connect(base)
+    try:
+        for i in range(good):
+            job_id = seed_job(
+                base,
+                fingerprint=f"{tag}{i}",
+                url=f"https://example.org/{tag}{i}",
+                stage="rejected",
+                title="Night Shift Supervisor" if i % 2 else "Shift Supervisor, Community Programs",
+                company="Example Corp",
+            )
+            seed_check(conn, job_id, (CATEGORY, pattern), 8, datetime.now(UTC) - timedelta(days=1))
+    finally:
+        conn.close()

@@ -6,24 +6,23 @@ fictional. Rules are set through a rules file, never through the loader's cache.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 from findajob import config_loader, user_rules
 from findajob.web import return_to
 from findajob.web.app import create_app
-from tests.job_page_seed import _connect, client_for, make_base, seed_job
+from tests.job_page_seed import _connect, client_for, make_base
 from tests.plain_copy import assert_plain, visible_text
 from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by name
     _clock,
     _config,
     _credit,
 )
-from tests.title_rule_seed import seed_check, seed_decision
+from tests.title_rule_seed import seed_decision, seed_flagged, write_rules
 
 # ruff: noqa: F811 - the imported fixtures are named again as test arguments
 
@@ -33,30 +32,6 @@ FRONT = r"\bfront\s+desk\b"
 RID = user_rules.rule_id(CATEGORY, SHIFT)
 SHOWN = "Done. New jobs like these will show again."
 KEPT = "OK, they stay hidden. findajob will ask again only if more good matches turn up."
-
-
-def write_rules(path: Path, *patterns: str) -> None:
-    """Put ``patterns`` in ``hard_rejects.operator_added`` of the rules file at ``path`` and drop the cache."""
-    path.write_text(yaml.safe_dump({"hard_rejects": {CATEGORY: list(patterns)}}), encoding="utf-8")
-    config_loader._reset_cache()
-
-
-def seed_flagged(base: Path, pattern: str, *, good: int = 2, tag: str = "a") -> None:
-    """``good`` high checks (so the rule is flagged: 2 or more, a third or more) for ``pattern``."""
-    conn = _connect(base)
-    try:
-        for i in range(good):
-            job_id = seed_job(
-                base,
-                fingerprint=f"{tag}{i}",
-                url=f"https://example.org/{tag}{i}",
-                stage="rejected",
-                title="Night Shift Supervisor" if i % 2 else "Shift Supervisor, Community Programs",
-                company="Example Corp",
-            )
-            seed_check(conn, job_id, (CATEGORY, pattern), 8, datetime.now(UTC) - timedelta(days=1))
-    finally:
-        conn.close()
 
 
 @pytest.fixture()
