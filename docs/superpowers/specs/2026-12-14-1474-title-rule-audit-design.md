@@ -36,7 +36,7 @@ and brings those jobs back.
 
 - The check must never take free-mode calls or spend from real scoring. It runs after real scoring and
   stops at the first pause. In free mode it runs on the free model, as real scoring does, and uses at most
-  5 calls of the provider's free daily allowance.
+  5 calls of the provider's free daily allowance per UTC day, however many runs that day has.
 - No score, regex or rule internals in user-facing text.
 - No second removal gate. Removing a title rule goes through one gate, from every surface.
 
@@ -103,7 +103,15 @@ For each, find the rules that hide it. Test each `(category, pattern)` from
   back.
 - `spam` is not exempt by name: a spam rule's rejects score low and never flag.
 
-From the candidates, pick at most 5, at most one per rule:
+From the candidates, pick at most one per rule, up to the run's allowance:
+
+- **Paid scorer:** 5 per run.
+- **Free scorer** (the scorer's resolved model, `model_resolver.resolve("job_scorer")`, is a `:free` id):
+  5 per UTC day, the day the free allowance resets on (`free_mode.next_utc_midnight`). The allowance is 5
+  minus the checks already made on a free model since 00:00 UTC (`title_rule_checks.model`), never below
+  0. A second run on the same day finds fewer, or none.
+
+The picking order:
 
 - Rules with the fewest checks in the last 90 days go first; ties are broken at random.
 - A rule with 6 or more checks in the window and no good match rests (is not picked).
@@ -134,7 +142,9 @@ and an LLM step the audit can call).
 ### What is stored (migration 0028)
 
 - `title_rule_checks`: one row per completed check.
-  - `job_id`, `category`, `pattern` (the rule as stored, stripped), `audit_score` (1–10), `checked_at`.
+  - `job_id`, `category`, `pattern` (the rule as stored, stripped), `audit_score` (1–10), `checked_at`
+    (naive UTC, like other timestamps), `model` (the model the transport reported, from
+    `CompletionResult.model`).
   - `audit_result`: the scorer's whole validated answer as JSON (the dict `write_score` takes). A restore
     writes this answer, so a restored job carries the scorer's real notes, likelihood and "why it matched",
     not the prefilter's "Hard reject" text.
@@ -240,8 +250,8 @@ The suggested-rule Undo text ("Jobs it hid come back as they were.") stays as it
 
 ### Cost
 
-At most 5 scorer calls per triage run, about $0.0025 a run on the default scorer model (about 8¢ a month
-for a daily run). A pricier scorer model costs proportionally more, never more than 5 scores a run. The
+At most 5 scorer calls per triage run on a paid scorer, about $0.0025 a run on the default scorer model
+(about 8¢ a month for a daily run). On a free scorer, at most 5 free calls per UTC day. A pricier scorer model costs proportionally more, never more than 5 scores a run. The
 spend ceiling and free mode apply.
 
 ## Known limit
@@ -270,7 +280,10 @@ because both read the same "Not open to" line too broadly, is not found.
 3. The restore runs inside each removal function (the gate, and `revert_proposal` for suggested rules), not
    as a second path.
 4. Free mode: the check runs on the free model until the first pause, as the issue's acceptance criteria
-   say. It uses at most 5 calls of the free daily allowance per run.
+   say. The cap is 5 per UTC day, not per run (coordinator, 2026-12-14). A stack that scores several times
+   a day would otherwise spend up to 5 free calls after each run, and a later run could find the free
+   allowance used up by checks. Paid mode keeps 5 per run. Test: two runs in one UTC day in free mode;
+   the second does no checks once 5 are used.
 5. A rule's latest decision (kept or removed) starts its count over.
 
 ## Documentation impact
