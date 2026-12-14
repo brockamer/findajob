@@ -221,7 +221,7 @@ NEXT_ORIGIN = Origin(NEXT)
 
 
 def parse_n(raw: str | None) -> int | None:
-    """The deck's count of cards passed from a form value: 0..1000, or ``None`` for anything else."""
+    """A count carried in a form value or query (the deck's cards passed, a restored count): 0..1000, else ``None``."""
     if raw is None or _N_RE.fullmatch(raw) is None:
         return None
     value = int(raw)
