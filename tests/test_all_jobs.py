@@ -808,7 +808,7 @@ def test_view_fingerprints_cross_pages_and_stop_at_the_limit(base: Path) -> None
     full = all_jobs.view_fingerprints(conn, state, kept, limit=1000)
     assert len(full) == 120
     assert full == _paged(conn, state, kept)
-    assert len(all_jobs.view_fingerprints(conn, state, kept, limit=101)) == 101
+    assert all_jobs.view_fingerprints(conn, state, kept, limit=101) == full[:101]
 
 
 def test_view_fingerprints_respect_the_search_and_filters(base: Path) -> None:
@@ -840,3 +840,36 @@ def test_only_keeps_the_given_jobs_the_view_holds_in_view_order(base: Path) -> N
     arch = all_jobs.ListState(view="archived")
     assert all_jobs.view_fingerprints(conn, arch, kept, limit=500, only=["z", "a"]) == ["z"]
     assert all_jobs.view_fingerprints(conn, weak, kept, limit=500, only=[]) == []
+
+
+def test_view_fingerprints_follow_real_applied_times_and_archived_rows(base: Path) -> None:
+    # id order is a, b, c, d; applied times run c, a, d, b
+    times = {
+        "a": "2026-03-05 10:00:00",
+        "b": "2026-03-09 10:00:00",
+        "c": "2026-03-01 10:00:00",
+        "d": "2026-03-07 10:00:00",
+    }
+    for i, (fp, at) in enumerate(times.items()):
+        job = seed_job(base, fingerprint=fp, company=f"Applied Co {i}", title=f"Role {i}", stage="applied")
+        add_stage(base, job, "applied", at=at, old="scored")
+    for i in range(2):
+        seed_job(
+            base,
+            fingerprint=f"arch{i}",
+            company=f"Archive Co {i}",
+            title=f"Archivist {i}",
+            archived_at="2026-03-11T10:00:00+00:00",
+        )
+    conn = _conn(base)
+    kept = new_matches.kept_briefing_fingerprints(conn)
+    state = all_jobs.ListState(view="applied", sort="applied")
+    got = all_jobs.view_fingerprints(conn, state, kept, limit=1000)
+    assert got == _paged(conn, state, kept)
+    assert sorted(got) == ["a", "b", "c", "d"]
+    assert got[0] != "a"
+    for sort in sorted(all_jobs.SORTS):
+        arch = all_jobs.ListState(view="archived", sort=sort)
+        fps = all_jobs.view_fingerprints(conn, arch, kept, limit=1000)
+        assert sorted(fps) == ["arch0", "arch1"]
+        assert fps == _paged(conn, arch, kept)
