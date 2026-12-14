@@ -171,3 +171,16 @@ def test_a_long_crafted_skip_list_yields_at_most_five_names():
 def test_duplicate_skip_names_are_dropped_in_order():
     o = B.parse_result({"bulk": "later", "bulk_n": "0", "bulk_skipped": "3", "bulk_skip": "a,a,b"})
     assert o.named == ("a", "b")
+
+
+def test_the_changed_code_round_trips_and_has_its_line() -> None:
+    assert B.result_pairs("changed") == [("bulk", "changed")]
+    outcome = B.parse_result({"bulk": "changed"})
+    assert outcome is not None and outcome.code == "changed"
+    assert B.LIST_CHANGED == "Nothing was done. The list has changed since you opened it. Check it and try again."
+
+
+def test_the_list_digest_ignores_order_and_sees_a_new_job() -> None:
+    assert B.list_digest(["b", "a"]) == B.list_digest(["a", "b"])
+    assert B.list_digest(["a", "b"]) != B.list_digest(["a", "b", "c"])
+    assert len(B.list_digest([])) == 16

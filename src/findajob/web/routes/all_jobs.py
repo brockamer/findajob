@@ -213,6 +213,11 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "select_all_label": (
             all_jobs_bulk.select_all_in_view(counts[state.view]) if _more_url(state, 0, has_more) else ""
         ),
+        "bulk_seen": (
+            all_jobs_bulk.list_digest(all_jobs.view_fingerprints(db, state, kept, limit=actions.BULK_CAP + 1))
+            if rows and all_jobs_bulk.VIEW_ACTIONS[state.view]
+            else ""
+        ),
         "bulk_words": all_jobs_bulk,
         "confirm_over": all_jobs_bulk.CONFIRM_OVER,
         "confirm_pass": all_jobs_bulk.CONFIRM_PASS,
@@ -290,6 +295,7 @@ def _run_bulk(
     ticked: list[str],
     select_all: bool,
     confirmed: bool,
+    seen: str = "",
 ) -> list[tuple[str, str]]:
     """Resolve the targets from the view's own state, run the batch and return the result pairs.
 
@@ -321,6 +327,9 @@ def _run_bulk(
             gone = [fp for fp in fps if fp in existing and fp not in held]
     if all_jobs_bulk.needs_confirm(action, len(targets)) and not confirmed:
         raise _NeedsConfirm
+    # Select all covers the list the user saw: a job that joined the view since the page loaded is not theirs.
+    if select_all and seen != all_jobs_bulk.list_digest(targets):
+        return all_jobs_bulk.result_pairs("changed")
     result = actions.request_bulk(db, action, targets, reason=reason) if targets else actions.BulkResult()
     return all_jobs_bulk.result_pairs(
         action,
@@ -368,6 +377,7 @@ async def jobs_bulk(request: Request, db: sqlite3.Connection = Depends(get_db)) 
             ticked,
             form.get("all") == "1",
             form.get("confirmed") == "1",
+            str(form.get("seen") or ""),
         )
     except _NeedsConfirm:
         raise HTTPException(status_code=400, detail="needs confirm") from None

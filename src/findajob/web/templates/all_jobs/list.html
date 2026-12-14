@@ -5,7 +5,7 @@
   (a job_actions.ResultLine after Later, Pass, They passed or Withdrew brought the user back here, or none),
   sweeps ((text, undo_action) per archive sweep with jobs still archived; a list, empty when there is none, only on the Archived chip; none elsewhere, and the block also holds the link to Archive old jobs).
   Bulk actions (#1463): bulk_actions (the view's action codes; none on Researching), bulk_labels, bulk_confirm, bulk_reasons,
-  view_total, select_all_label ("" on one page), bulk_words (the all_jobs_bulk words), confirm_over, confirm_pass.
+  view_total, select_all_label ("" on one page), bulk_seen (digest of the view's jobs when Select all is offered), bulk_words (the all_jobs_bulk words), confirm_over, confirm_pass.
   Search, Filters and Show on each row are plain GET forms; the sort and the chips are links.
 #}
 {% extends "ui/base.html" %}
@@ -66,12 +66,13 @@
   <form id="bulk-form" class="jbulk" method="post" action="/jobs/bulk" data-confirm-over="{{ confirm_over }}" data-confirm-pass="{{ confirm_pass }}" data-view-total="{{ view_total }}">
     {% for name, value in state.pairs() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     <input type="hidden" name="confirmed" value="">
+    {% if bulk_seen and select_all_label %}<input type="hidden" name="seen" value="{{ bulk_seen }}">{% endif %}
     <span id="bulk-select-word" class="sr-only">{{ bulk_words.SELECT_WORD }}</span>
     <div class="jbulk-head">
       <label><input type="checkbox" data-bulk-shown> {{ bulk_words.SELECT_SHOWN }}</label>
       {% if select_all_label %}<label><input type="checkbox" name="all" value="1" data-bulk-all> {{ select_all_label }}</label>{% endif %}
     </div>
-    <div class="jbulk-bar" data-bulk-bar>
+    <div class="jbulk-bar" data-bulk-bar hidden>
       <span class="jbulk-count"><span data-bulk-count>0</span> {{ bulk_words.SELECTED }}</span>
       {% for code in bulk_actions %}
       {% if code == "pass" %}

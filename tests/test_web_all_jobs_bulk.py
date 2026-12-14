@@ -133,9 +133,15 @@ def test_a_skipped_title_is_escaped_in_the_result_line(base: Path, client: TestC
     assert "<b>x</b>" not in html
 
 
+def _seen(client: TestClient, view: str = "weak") -> str:
+    """The list digest the page hands to Select all."""
+    tags = _tags(client.get(f"/jobs/?view={view}&show=").text)
+    return next(a["value"] or "" for t, a in tags if t == "input" and a.get("name") == "seen")
+
+
 def test_select_all_reaches_past_the_first_page(base: Path, client: TestClient) -> None:
     _seed_many(base, 60)
-    r = _post(client, view="weak", all="1", do="archive", confirmed="1")
+    r = _post(client, view="weak", all="1", seen=_seen(client), do="archive", confirmed="1")
     assert r.headers["location"] == "/jobs/?view=weak&bulk=archive&bulk_n=60"
     assert _count(base, "archived_at IS NOT NULL") == 60
 
@@ -145,7 +151,7 @@ def test_select_all_over_the_cap_changes_nothing(
 ) -> None:
     _seed_many(base, 501)
     calls = spy(monkeypatch)
-    r = _post(client, view="weak", all="1", do="archive", confirmed="1")
+    r = _post(client, view="weak", all="1", seen=_seen(client), do="archive", confirmed="1")
     assert r.headers["location"] == "/jobs/?view=weak&bulk=over"
     assert calls == []
     text = visible_text(client.get(r.headers["location"]).text)
@@ -447,3 +453,49 @@ def test_the_bar_follows_the_views_action_order(base: Path, client: TestClient) 
             order.append("pass" if a.get("name") == "reason" else a.get("value"))
     seen = [x for i, x in enumerate(order) if x not in order[:i]]
     assert seen == ["later", "pass", "archive"]
+
+
+def _feedback_rows(base: Path) -> int:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM feedback_log").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def test_select_all_pass_after_a_job_joined_the_view_changes_nothing(base: Path, client: TestClient) -> None:
+    _seed_many(base, 60)
+    seen = _seen(client)
+    _seed_many(base, 1, prefix="late")
+    before = _feedback_rows(base)
+    r = _post(client, view="weak", all="1", seen=seen, reason="Not relevant", confirmed="1")
+    assert r.headers["location"] == "/jobs/?view=weak&bulk=changed"
+    assert _count(base, "stage = 'rejected'") == 0 and _feedback_rows(base) == before
+    text = visible_text(client.get(r.headers["location"]).text)
+    assert "Nothing was done. The list has changed since you opened it. Check it and try again." in text
+
+
+def test_select_all_pass_with_an_unchanged_list_goes_through(base: Path, client: TestClient) -> None:
+    _seed_many(base, 60)
+    r = _post(client, view="weak", all="1", seen=_seen(client), reason="Not relevant", confirmed="1")
+    assert r.headers["location"] == "/jobs/?view=weak&bulk=pass&bulk_n=60"
+    assert _count(base, "stage = 'rejected'") == 60
+
+
+@pytest.mark.parametrize("seen", [None, "", "0123456789abcdef"])
+def test_select_all_with_a_missing_or_crafted_seen_changes_nothing(
+    base: Path, client: TestClient, seen: str | None
+) -> None:
+    _seed_many(base, 60)
+    fields: dict[str, Any] = {"view": "weak", "all": "1", "reason": "Not relevant", "confirmed": "1"}
+    if seen is not None:
+        fields["seen"] = seen
+    r = _post(client, **fields)
+    assert r.headers["location"] == "/jobs/?view=weak&bulk=changed"
+    assert _count(base, "stage = 'rejected'") == 0
+
+
+def test_the_bar_starts_hidden_until_the_script_shows_it(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", title="Role A")
+    tags = _tags(client.get("/jobs/?view=all&show=").text)
+    assert any(t == "div" and "data-bulk-bar" in a and "hidden" in a for t, a in tags)

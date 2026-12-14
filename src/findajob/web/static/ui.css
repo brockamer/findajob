@@ -1463,6 +1463,11 @@ button.chip:hover {
 .jbulk-bar[hidden] {
   display: none;
 }
+.jbulk-bar .menu-list {
+  left: 0;
+  right: auto;
+  max-width: calc(100vw - 2rem);
+}
 .jbulk-count {
   font-weight: 600;
 }

@@ -21,6 +21,7 @@ reload repeats it until the user navigates away (D8).
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -65,6 +66,7 @@ RESULT: dict[str, tuple[str, str]] = {
     "unarchive": ("Brought back 1 job.", "Brought back {n} jobs."),
 }
 NO_CHANGE = "No jobs changed."
+LIST_CHANGED = "Nothing was done. The list has changed since you opened it. Check it and try again."
 OVER_CAP = "You can change up to 500 jobs at once. Narrow the view and try again."
 SKIPPED_ONE = "1 skipped because it changed or findajob is working on it: {title}."
 SKIPPED_MANY = "{n} skipped because they changed or findajob is working on them: {titles}"
@@ -85,7 +87,14 @@ VIEW_ACTIONS: dict[str, tuple[str, ...]] = {
 }
 
 MAX_NAMED = 5
-RESULT_CODES = frozenset({*actions.BULK_ACTIONS, "over"})
+RESULT_CODES = frozenset({*actions.BULK_ACTIONS, "over", "changed"})
+
+
+def list_digest(fingerprints: Sequence[str]) -> str:
+    """A short digest of a view's fingerprint set; "Select all" carries it so the server can tell the list moved."""
+    return hashlib.sha256("\n".join(sorted(fingerprints)).encode()).hexdigest()[:16]
+
+
 _NUMBER_RE = re.compile(r"^[0-9]{1,3}\Z")
 
 
@@ -113,7 +122,7 @@ class BulkOutcome:
 
     def pairs(self) -> list[tuple[str, str]]:
         out = [("bulk", self.code)]
-        if self.code == "over":
+        if self.code in ("over", "changed"):
             return out
         out.append(("bulk_n", str(self.changed)))
         if self.already:
@@ -150,8 +159,8 @@ def parse_result(params: Mapping[str, str]) -> BulkOutcome | None:
     code = params.get("bulk")
     if code not in RESULT_CODES:
         return None
-    if code == "over":
-        return BulkOutcome("over")
+    if code in ("over", "changed"):
+        return BulkOutcome(code)
     changed = _number(params.get("bulk_n"))
     if changed is None:
         return None
@@ -204,6 +213,8 @@ def _skipped_sentence(db: sqlite3.Connection, outcome: BulkOutcome) -> str:
 
 
 def bulk_line(db: sqlite3.Connection, outcome: BulkOutcome) -> str:
+    if outcome.code == "changed":
+        return LIST_CHANGED
     if outcome.code == "over":
         return OVER_CAP
     parts = [count_words(outcome.changed, *RESULT[outcome.code]) if outcome.changed else NO_CHANGE]
