@@ -1429,6 +1429,54 @@ button.chip:hover {
 .jrow:first-child {
   border-top: 0;
 }
+.jrow:has(> .jtick) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.jrow > .jtick {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+}
+.jbulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 10px 0;
+}
+.jbulk-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.jbulk-head label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.jbulk-bar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.jbulk-bar[hidden] {
+  display: none;
+}
+/* The Pass menu opens under the bar, not under its button, so it stays on a phone screen. */
+.jbulk-bar .menu {
+  position: static;
+}
+.jbulk-bar .menu-list {
+  left: 0;
+  right: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.jbulk-count {
+  font-weight: 600;
+}
 .jrow .jtitle {
   font-weight: 650;
   color: var(--ink);
@@ -1521,6 +1569,12 @@ button.chip:hover {
   }
   .jrow:not(.compact) {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .jrow:not(.compact):has(> .jtick) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .jrow:not(.compact):has(> .jtick) .jstatus {
+    grid-column: 2;
   }
   .jrow:not(.compact) .jstatus {
     justify-content: flex-start;

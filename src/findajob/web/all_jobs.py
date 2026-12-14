@@ -522,6 +522,40 @@ def list_query(
     return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
 
 
+def view_fingerprints(
+    db: sqlite3.Connection,
+    state: ListState,
+    kept: frozenset[str],
+    *,
+    limit: int,
+    only: Sequence[str] | None = None,
+) -> list[str]:
+    """The fingerprints of the view's jobs, in the state's sort, with no paging, up to ``limit``.
+
+    It uses the same condition, search, filters and sort as :func:`list_query`, so it equals the
+    list the user pages through. It is the select-all and intersection source for ``POST
+    /jobs/bulk``: the caller passes ``limit=BULK_CAP + 1`` to detect an over-cap view. With
+    ``only``, it keeps only those fingerprints the view holds, in view order; ``only=[]`` returns
+    ``[]`` with no query.
+    """
+    if only is not None and not only:
+        return []
+    view_sql, view_params = _BY_ID[state.view].where(kept)
+    extra_sql, extra_params = _state_clauses(state)
+    params: list[object] = [*view_params, *extra_params]
+    only_sql = ""
+    if only is not None:
+        only_sql = f" AND jobs.fingerprint IN ({', '.join('?' for _ in only)})"
+        params.extend(only)
+    query = (
+        f"SELECT jobs.fingerprint, {APPLIED_AT_SQL} AS applied_at "
+        f"FROM jobs WHERE ({view_sql}){extra_sql}{only_sql} "
+        f"ORDER BY {SORTS[state.effective_sort].order_by} LIMIT ?"
+    )
+    params.append(limit)
+    return [row[0] for row in db.execute(query, params).fetchall()]
+
+
 def counts(
     db: sqlite3.Connection, state: ListState | None = None, kept: frozenset[str] | None = None
 ) -> dict[str, int]:

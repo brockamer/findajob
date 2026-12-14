@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Added
+
+- **All jobs can change many jobs at once.** Tick jobs, or every job in a list, then choose Later, Pass, I withdrew, Archive or Bring back. Up to 500 at a time; findajob asks first for a large batch, and a job that changed since the page loaded is skipped and named. (#1463)
+
 ### Migration required
 
 - **Migration 0027 adds the `dead_boards` table.** It applies itself when the container starts and only adds a table, so there is no operator step. Back up `data/pipeline.db` first, as for any migration. (#1473)

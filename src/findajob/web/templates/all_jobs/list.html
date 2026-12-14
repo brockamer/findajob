@@ -4,6 +4,8 @@
   compact, more_url ("" with no next page), match_choices, remote_choices, show_choices, shown, result
   (a job_actions.ResultLine after Later, Pass, They passed or Withdrew brought the user back here, or none),
   sweeps ((text, undo_action) per archive sweep with jobs still archived; a list, empty when there is none, only on the Archived chip; none elsewhere, and the block also holds the link to Archive old jobs).
+  Bulk actions (#1463): bulk_actions (the view's action codes; none on Researching), bulk_labels, bulk_confirm, bulk_reasons,
+  view_total, select_all_label ("" on one page), bulk_seen (digest of the view's jobs when Select all is offered), bulk_words (the all_jobs_bulk words), confirm_over, confirm_pass.
   Search, Filters and Show on each row are plain GET forms; the sort and the chips are links.
 #}
 {% extends "ui/base.html" %}
@@ -15,6 +17,7 @@
 <div class="jobs">
   <div class="jhead"><h1>All jobs</h1></div>
   {% if result %}{{ result_line(result) }}{% endif %}
+  {% if bulk_line %}<div class="job-notice" role="status">{{ bulk_line }}</div>{% endif %}
 
   <form class="jtools" id="jobs-form" method="get" action="/jobs/" role="search">
     {% for name, value in state.pairs() if name in ("view", "sort", "show", "rows") %}
@@ -59,6 +62,35 @@
   </div>
   {% endif %}
 
+  {% if rows and bulk_actions %}
+  <form id="bulk-form" class="jbulk" method="post" action="/jobs/bulk" data-confirm-over="{{ confirm_over }}" data-confirm-pass="{{ confirm_pass }}" data-view-total="{{ view_total }}">
+    {% for name, value in state.pairs() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <input type="hidden" name="confirmed" value="">
+    {% if bulk_seen and select_all_label %}<input type="hidden" name="seen" value="{{ bulk_seen }}">{% endif %}
+    <span id="bulk-select-word" class="sr-only">{{ bulk_words.SELECT_WORD }}</span>
+    <div class="jbulk-head">
+      <label><input type="checkbox" data-bulk-shown> {{ bulk_words.SELECT_SHOWN }}</label>
+      {% if select_all_label %}<label><input type="checkbox" name="all" value="1" data-bulk-all> {{ select_all_label }}</label>{% endif %}
+    </div>
+    <div class="jbulk-bar" data-bulk-bar hidden>
+      <span class="jbulk-count"><span data-bulk-count>0</span> {{ bulk_words.SELECTED }}</span>
+      {% for code in bulk_actions %}
+      {% if code == "pass" %}
+      <details class="menu" x-data @click.outside="$el.removeAttribute('open')" @keydown.escape="$el.removeAttribute('open')">
+        <summary class="btn sm">{{ bulk_labels["pass"] }}</summary>
+        <div class="menu-list chips">
+          {% for r in bulk_reasons %}<button class="chip" type="submit" name="reason" value="{{ r }}" data-confirm="{{ bulk_confirm['pass'] }}">{{ r }}</button>{% endfor %}
+        </div>
+      </details>
+      {% else %}
+      <button class="btn sm" type="submit" name="do" value="{{ code }}" data-confirm="{{ bulk_confirm[code] }}">{{ bulk_labels[code] }}</button>
+      {% endif %}
+      {% endfor %}
+      <button class="btn ghost sm" type="button" data-bulk-clear>{{ bulk_words.CLEAR }}</button>
+    </div>
+  </form>
+  {% endif %}
+
   {% if rows %}
   <ul class="jlist">
     {% include "all_jobs/_rows.html" %}
@@ -71,6 +103,15 @@
   {% endif %}
   {% endif %}
 </div>
+{% if rows and bulk_actions %}
+<dialog class="sheet" id="bulk-confirm" aria-labelledby="bulk-confirm-text">
+  <p id="bulk-confirm-text" data-bulk-question></p>
+  <div class="sheet-actions">
+    <form method="dialog"><button class="btn sm" type="submit">{{ bulk_words.CANCEL }}</button></form>
+    <button class="btn primary sm" type="button" data-bulk-yes>{{ bulk_words.YES }}</button>
+  </div>
+</dialog>
+{% endif %}
 {% include "all_jobs/_filters_sheet.html" %}
 {% include "all_jobs/_show_sheet.html" %}
 {% endblock %}

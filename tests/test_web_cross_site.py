@@ -326,10 +326,10 @@ def test_the_job_page_has_exactly_the_expected_unsafe_routes(tmp_path: Path, mon
     assert {p.rsplit("/", 1)[1] for _, p in EXPECTED_JOB_ROUTES if p not in _NOT_STAGE_ACTIONS} == set(JOB_ROUTE_STAGES)
 
 
-def test_the_job_list_has_exactly_one_unsafe_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The All jobs list (#1403) writes one thing, the row choices of a chip. Any other unsafe route
-    under ``/jobs/`` that is not a job action is new and needs this test, the guard inventory and a
-    cross-site test."""
+def test_the_job_list_has_exactly_two_unsafe_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The All jobs list writes the row choices of a chip (#1403) and applies one action to many jobs
+    (#1463). Any other unsafe route under ``/jobs/`` that is not a job action is new and needs this
+    test, the guard inventory and a cross-site test."""
     from fastapi.routing import APIRoute
 
     from tests.job_page_seed import make_base
@@ -343,7 +343,7 @@ def test_the_job_list_has_exactly_one_unsafe_route(tmp_path: Path, monkeypatch: 
         and not route.path.startswith("/jobs/{fingerprint}/")
         for method in route.methods & _UNSAFE
     }
-    assert found == {("POST", "/jobs/view-prefs")}
+    assert found == {("POST", "/jobs/view-prefs"), ("POST", "/jobs/bulk")}
 
 
 def _seed_for_route(base: Path, route: str) -> None:
@@ -552,3 +552,38 @@ def test_the_archive_sweep_posts_reject_cross_site(path: str, tmp_path: Path, mo
     assert "cross-site" in resp.text.lower()
     assert "location" not in resp.headers
     assert snapshot() == before
+
+
+def test_the_bulk_post_rejects_cross_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cross-site, the bulk route runs nothing: jobs, audit_log and feedback_log are the same, no process starts."""
+    import sqlite3
+
+    from tests.job_page_seed import make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    seed_job(base, fingerprint="one", stage="scored", company="Lakeside Supply")
+    seed_job(base, fingerprint="two", stage="waitlisted", company="Lakeside Supply")
+
+    def snapshot() -> list[list[tuple[object, ...]]]:
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            return [
+                conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()  # noqa: S608
+                for table in ("jobs", "audit_log", "feedback_log")
+            ]
+        finally:
+            conn.close()
+
+    before = snapshot()
+    headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
+    with patch("subprocess.Popen") as popen:
+        resp = TestClient(_job_app(base), follow_redirects=False).post(
+            "/jobs/bulk",
+            data={"view": "all", "all": "1", "reason": "Not relevant", "confirmed": "1"},
+            headers=headers,
+        )
+    assert resp.status_code == 403
+    assert "cross-site" in resp.text.lower()
+    assert "location" not in resp.headers
+    assert snapshot() == before
+    popen.assert_not_called()

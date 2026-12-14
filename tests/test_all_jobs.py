@@ -756,3 +756,120 @@ def test_view_where_refuses_an_unknown_id() -> None:
         all_jobs.view_where("bogus", frozenset())
     with pytest.raises(KeyError):
         all_jobs.view_where("", frozenset())
+
+
+# ── view_fingerprints (#1463) ─────────────────────────────────────────────────
+
+
+def _paged(conn: sqlite3.Connection, state: all_jobs.ListState, kept: frozenset[str]) -> list[str]:
+    out: list[str] = []
+    offset = 0
+    while True:
+        rows, more = all_jobs.list_query(conn, state, kept, offset)
+        out += [r["fingerprint"] for r in rows]
+        if not more:
+            return out
+        offset += all_jobs.PAGE_SIZE
+
+
+@pytest.mark.parametrize("view", sorted(all_jobs.VIEW_IDS))
+@pytest.mark.parametrize("sort", sorted(all_jobs.SORTS))
+def test_view_fingerprints_equal_the_pages_in_every_view_and_sort(
+    seeded: sqlite3.Connection, view: str, sort: str
+) -> None:
+    kept = new_matches.kept_briefing_fingerprints(seeded)
+    state = all_jobs.ListState(view=view, sort=sort)
+    assert all_jobs.view_fingerprints(seeded, state, kept, limit=1000) == _paged(seeded, state, kept)
+
+
+def test_the_seeded_data_fills_several_views_so_the_parity_test_is_not_vacuous(seeded: sqlite3.Connection) -> None:
+    kept = new_matches.kept_briefing_fingerprints(seeded)
+    filled = [v for v in all_jobs.VIEW_IDS if _paged(seeded, all_jobs.ListState(view=v), kept)]
+    assert len(filled) >= 5
+
+
+def _seed_weak(base: Path, n: int) -> None:
+    for i in range(n):
+        seed_job(
+            base,
+            fingerprint=f"w{i:03d}",
+            company=f"Porter Works {i}" if i % 2 else f"Quarry {i}",
+            title=f"Clerk {i}",
+            relevance_score=3,
+            created_at=f"2026-03-{1 + i % 28:02d}T{i % 24:02d}:00:00+00:00",
+        )
+
+
+def test_view_fingerprints_cross_pages_and_stop_at_the_limit(base: Path) -> None:
+    _seed_weak(base, 120)
+    conn = _conn(base)
+    kept = new_matches.kept_briefing_fingerprints(conn)
+    state = all_jobs.ListState(view="weak", sort="company")
+    full = all_jobs.view_fingerprints(conn, state, kept, limit=1000)
+    assert len(full) == 120
+    assert full == _paged(conn, state, kept)
+    assert all_jobs.view_fingerprints(conn, state, kept, limit=101) == full[:101]
+
+
+def test_view_fingerprints_respect_the_search_and_filters(base: Path) -> None:
+    seed_job(base, fingerprint="p1", company="Porter Works", title="Clerk", relevance_score=3, known_contacts="Sam")
+    seed_job(base, fingerprint="p2", company="Porter Works", title="Driver", relevance_score=3)
+    seed_job(base, fingerprint="o1", company="Quarry", title="Clerk", relevance_score=3, known_contacts="Sam")
+    conn = _conn(base)
+    kept = new_matches.kept_briefing_fingerprints(conn)
+    q = all_jobs.ListState(view="weak", q="porter")
+    assert set(all_jobs.view_fingerprints(conn, q, kept, limit=50)) == {"p1", "p2"}
+    both = all_jobs.ListState(view="weak", q="porter", people=True)
+    assert all_jobs.view_fingerprints(conn, both, kept, limit=50) == ["p1"]
+    assert all_jobs.view_fingerprints(conn, both, kept, limit=50) == _paged(conn, both, kept)
+
+
+def test_only_keeps_the_given_jobs_the_view_holds_in_view_order(base: Path) -> None:
+    seed_job(base, fingerprint="a", company="Alpha", title="One", relevance_score=3)
+    seed_job(base, fingerprint="b", company="Beta", title="Two", relevance_score=3)
+    seed_job(base, fingerprint="x", company="Xeno", title="Three", stage="applied")
+    seed_job(
+        base, fingerprint="z", company="Zed", title="Four", relevance_score=3, archived_at="2026-03-11T10:00:00+00:00"
+    )
+    conn = _conn(base)
+    kept = new_matches.kept_briefing_fingerprints(conn)
+    weak = all_jobs.ListState(view="weak")
+    got = all_jobs.view_fingerprints(conn, weak, kept, limit=500, only=["x", "z", "b", "a", "nope"])
+    assert got == [fp for fp in all_jobs.view_fingerprints(conn, weak, kept, limit=500) if fp in {"a", "b"}]
+    assert sorted(got) == ["a", "b"]
+    arch = all_jobs.ListState(view="archived")
+    assert all_jobs.view_fingerprints(conn, arch, kept, limit=500, only=["z", "a"]) == ["z"]
+    assert all_jobs.view_fingerprints(conn, weak, kept, limit=500, only=[]) == []
+
+
+def test_view_fingerprints_follow_real_applied_times_and_archived_rows(base: Path) -> None:
+    # id order is a, b, c, d; applied times run c, a, d, b
+    times = {
+        "a": "2026-03-05 10:00:00",
+        "b": "2026-03-09 10:00:00",
+        "c": "2026-03-01 10:00:00",
+        "d": "2026-03-07 10:00:00",
+    }
+    for i, (fp, at) in enumerate(times.items()):
+        job = seed_job(base, fingerprint=fp, company=f"Applied Co {i}", title=f"Role {i}", stage="applied")
+        add_stage(base, job, "applied", at=at, old="scored")
+    for i in range(2):
+        seed_job(
+            base,
+            fingerprint=f"arch{i}",
+            company=f"Archive Co {i}",
+            title=f"Archivist {i}",
+            archived_at="2026-03-11T10:00:00+00:00",
+        )
+    conn = _conn(base)
+    kept = new_matches.kept_briefing_fingerprints(conn)
+    state = all_jobs.ListState(view="applied", sort="applied")
+    got = all_jobs.view_fingerprints(conn, state, kept, limit=1000)
+    assert got == _paged(conn, state, kept)
+    assert sorted(got) == ["a", "b", "c", "d"]
+    assert got[0] != "a"
+    for sort in sorted(all_jobs.SORTS):
+        arch = all_jobs.ListState(view="archived", sort=sort)
+        fps = all_jobs.view_fingerprints(conn, arch, kept, limit=1000)
+        assert sorted(fps) == ["arch0", "arch1"]
+        assert fps == _paged(conn, arch, kept)
