@@ -155,6 +155,7 @@ def test_a_config_error_from_the_remover_is_gone(
     monkeypatch.setattr(config_loader, "remove_prefilter_title_pattern", refuse)
     assert user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id).status == "gone"
     assert _changes(base) == []
+    assert not conn.in_transaction
 
 
 def test_an_os_error_from_the_remover_propagates_and_records_nothing(
@@ -168,6 +169,21 @@ def test_an_os_error_from_the_remover_propagates_and_records_nothing(
         user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id)
     assert _changes(base) == []
     assert MINE_A in rules.read_text()
+    assert not conn.in_transaction
+
+
+def test_a_non_sqlite_error_in_the_restore_still_removes_and_records(
+    base: Path, rules: Path, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object, **_kw: object) -> typing.NoReturn:
+        raise RuntimeError("odd")
+
+    monkeypatch.setattr(user_rules.title_rule_audit, "after_rule_removed", boom)
+    result = user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id)
+    assert (result.status, result.restored) == ("done", 0)
+    assert MINE_A not in rules.read_text()
+    assert [x["changed_by"] for x in _changes(base)] == ["user_rule_undo"]
+    assert not conn.in_transaction
 
 
 def test_a_failed_history_write_on_undo_still_answers_done(

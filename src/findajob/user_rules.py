@@ -111,7 +111,7 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
     ``auto_added`` rule with an applied proposal is removed through
     ``filter_proposals.revert_proposal_count``, which takes the lock and writes its own history row.
     After any other rule is removed, its checked good matches come back inside that lock
-    (``title_rule_audit.after_rule_removed``); a ``sqlite3.Error`` there or in the commit rolls
+    (``title_rule_audit.after_rule_removed``); any error there or in the commit rolls
     back the restore, is logged as ``title_rule_restore_failed`` and counts as none restored (the
     rule is still gone). Then one ``config_changes`` row records the removal; a failure to write
     that row is logged as ``user_rule_provenance_failed`` and the answer is still ``"done"``.
@@ -143,7 +143,7 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
     try:
         restored = title_rule_audit.after_rule_removed(conn, rule.category, rule.pattern)
         conn.commit()
-    except sqlite3.Error as exc:
+    except Exception as exc:  # noqa: BLE001 - the rule is already gone; nothing may skip its history row
         conn.rollback()
         restored = 0
         log_event("title_rule_restore_failed", category=rule.category, error=type(exc).__name__)
