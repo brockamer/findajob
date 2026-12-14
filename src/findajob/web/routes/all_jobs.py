@@ -6,8 +6,9 @@ sheet are plain GET forms and the sort and the chips are links, so no filter inp
 ``hx-*`` attribute (#1218). "Show more" is the page's only HTMX: it fetches ``/jobs/rows`` with the
 next offset and swaps itself for the rows. The offset lives on that route only, never in a page URL.
 
-``GET`` writes nothing. The one unsafe route is ``POST /jobs/view-prefs``, which saves or resets the
-row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches a job. A cold load of
+``GET`` writes nothing. The two unsafe routes are ``POST /jobs/view-prefs``, which saves or resets the
+row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches a job, and ``POST
+/jobs/bulk`` (#1463), which applies one action to many jobs through ``actions.request_bulk``. A cold load of
 a chip whose URL names neither ``show`` nor ``rows`` answers 303 to the same state plus the saved
 choices, so the address bar holds the whole view. The top bar links to the page (All jobs).
 """
@@ -29,11 +30,11 @@ from findajob import actions, config_loader
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, load_reject_reasons
 from findajob.timeutil import parse_utc
-from findajob.web import all_jobs, decide, job_actions, job_story
+from findajob.web import all_jobs, all_jobs_bulk, decide, job_actions, job_story
 from findajob.web.all_jobs import PAGE_SIZE, ListState, RowView
 from findajob.web.company_history import fetch_company_history
 from findajob.web.new_matches import kept_briefing_fingerprints
-from findajob.web.return_to import FROM_ALL_JOBS, Origin, result_pairs
+from findajob.web.return_to import FROM_ALL_JOBS, Origin, parse_fingerprint, result_pairs
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -43,6 +44,11 @@ logger = logging.getLogger(__name__)
 MAX_OFFSET = 5000
 _MULTI = ("match", "remote", "show", "skip")
 _OFFSET_RE = re.compile(r"^\d{1,4}$")
+# The bulk form carries the list's own fields plus one ``fp`` per ticked row. "Show more" can load
+# MAX_OFFSET + PAGE_SIZE = 5,050 rows, so this admits a full page of ticks and leaves 100 for the rest.
+_BULK_MAX_FIELDS = MAX_OFFSET + PAGE_SIZE + 100
+# Pass arrives only as a ``reason=`` submit button, so ``do`` never names it.
+_DO_CODES = frozenset({"later", "withdrew", "archive", "unarchive"})
 
 
 def _collapse(items: list[tuple[str, str]]) -> dict[str, str]:
@@ -158,6 +164,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
             # The one-line result of an action that brought the user back (#1461) rides the redirect, but only
             # when both values are well formed: a crafted pair is dropped here, not carried.
             result = result_pairs(params.get("done"), params.get("job"))
+            result += o.pairs() if (o := all_jobs_bulk.parse_result(params)) else []
             return RedirectResponse(f"{url}&{urlencode(result)}" if result else url, status_code=303)
     kept = kept_briefing_fingerprints(db)
     counts = all_jobs.counts(db, state, kept)
@@ -177,6 +184,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         if counts[view.id] or view.id in ("all", state.view)
     ]
     active = all_jobs.active_filters(state, today=today)
+    outcome = all_jobs_bulk.parse_result(params)
     context: dict[str, Any] = {
         "state": state,
         "chips": chips,
@@ -196,6 +204,7 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "result": job_actions.list_result(
             db, params.get("done"), params.get("job"), Origin(FROM_ALL_JOBS, tuple(state.pairs()))
         ),
+        "bulk_line": all_jobs_bulk.bulk_line(db, outcome) if outcome else None,
         "match_choices": list(all_jobs.MATCH_LABELS.items()),
         "remote_choices": all_jobs.REMOTE_CHOICES,
         "show_choices": list(all_jobs.SHOW_LABELS.items()),
@@ -255,3 +264,99 @@ async def jobs_view_prefs(request: Request, db: sqlite3.Connection = Depends(get
         # Naming ``show`` (empty, "none") makes the defaults apply now, as the save path does.
         target = state.with_(show=None if reset else (), rows="")
     return RedirectResponse(target.url(), status_code=303)
+
+
+class _NeedsConfirm(Exception):
+    """The batch needs the user's confirm and the request did not carry it."""
+
+
+def _run_bulk(
+    db: sqlite3.Connection,
+    state: ListState,
+    action: str,
+    reason: str | None,
+    ticked: list[str],
+    select_all: bool,
+    confirmed: bool,
+) -> list[tuple[str, str]]:
+    """Resolve the targets from the view's own state, run the batch and return the result pairs.
+
+    Ticked fingerprints count only when the view holds them: one it no longer holds (but whose row
+    exists) is skipped and named, an unknown or malformed one is dropped.
+    """
+    cap = actions.BULK_CAP
+    kept = kept_briefing_fingerprints(db)
+    gone: list[str] = []
+    if select_all:
+        targets = all_jobs.view_fingerprints(db, state, kept, limit=cap + 1)
+        if len(targets) > cap:
+            return all_jobs_bulk.result_pairs("over")
+    else:
+        fps = list(dict.fromkeys(fp for fp in ticked if parse_fingerprint(fp) is not None))
+        if len(fps) > cap:
+            return all_jobs_bulk.result_pairs("over")
+        targets = all_jobs.view_fingerprints(db, state, kept, limit=cap, only=fps)
+        if fps:
+            held = set(targets)
+            marks = ",".join("?" for _ in fps)
+            existing = {
+                r[0]
+                for r in db.execute(
+                    f"SELECT fingerprint FROM jobs WHERE fingerprint IN ({marks})",  # noqa: S608
+                    tuple(fps),
+                )
+            }
+            gone = [fp for fp in fps if fp in existing and fp not in held]
+    if all_jobs_bulk.needs_confirm(action, len(targets)) and not confirmed:
+        raise _NeedsConfirm
+    result = actions.request_bulk(db, action, targets, reason=reason) if targets else actions.BulkResult()
+    return all_jobs_bulk.result_pairs(
+        action,
+        changed=len(result.changed),
+        already=len(result.already),
+        skipped=[*result.skipped, *gone],
+        busy=len(result.not_tried),
+    )
+
+
+@router.post("/jobs/bulk")
+async def jobs_bulk(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
+    """Apply one action to the ticked jobs, or to every job the view holds (#1463).
+
+    A plain form post (``PLAIN_FORM_ROUTES``). Every request the page cannot send is a 400 with no
+    write and no echoed text. The view is checked against ``VIEW_IDS`` before ``ListState.parse``
+    (which would turn an unknown one into ``all``); the action must be one the view offers and a Pass
+    reason one of the user's current chips. The targets come from the view's own query, so a crafted
+    fingerprint never reaches a gate. The 303 is the list's own URL plus fixed result parameters.
+    """
+    form = await request.form(max_fields=_BULK_MAX_FIELDS)
+    items = [(k, v) for k, v in form.multi_items() if isinstance(v, str)]
+    if dict(items).get("view", "") not in all_jobs.VIEW_IDS:
+        raise HTTPException(status_code=400, detail="unknown view")
+    state = ListState.parse(_collapse(items))
+    do, reason = form.get("do"), form.get("reason")
+    if (do is None) == (reason is None):
+        raise HTTPException(status_code=400, detail="bad action")
+    if reason is not None:
+        action = "pass"
+    else:
+        action = do if isinstance(do, str) and do in _DO_CODES else ""
+    if action not in all_jobs_bulk.VIEW_ACTIONS[state.view]:
+        raise HTTPException(status_code=400, detail="bad action")
+    if action == "pass" and reason not in job_actions.pass_reason_chips(_reasons()):
+        raise HTTPException(status_code=400, detail="bad reason")
+    ticked = [v for k, v in items if k == "fp"]
+    try:
+        pairs = await run_in_threadpool(
+            _run_bulk,
+            db,
+            state,
+            action,
+            reason if isinstance(reason, str) else None,
+            ticked,
+            form.get("all") == "1",
+            form.get("confirmed") == "1",
+        )
+    except _NeedsConfirm:
+        raise HTTPException(status_code=400, detail="needs confirm") from None
+    return RedirectResponse(f"{state.url()}&{urlencode(pairs)}", status_code=303)

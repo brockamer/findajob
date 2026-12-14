@@ -15,6 +15,7 @@
 <div class="jobs">
   <div class="jhead"><h1>All jobs</h1></div>
   {% if result %}{{ result_line(result) }}{% endif %}
+  {% if bulk_line %}<div class="job-notice" role="status">{{ bulk_line }}</div>{% endif %}
 
   <form class="jtools" id="jobs-form" method="get" action="/jobs/" role="search">
     {% for name, value in state.pairs() if name in ("view", "sort", "show", "rows") %}
