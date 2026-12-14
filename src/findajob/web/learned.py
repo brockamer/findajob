@@ -59,13 +59,14 @@ KEPT = "OK, they stay hidden. findajob will ask again only if more good matches 
 FLAG_LINE = "May be hiding jobs you'd want: {n} looked like good matches."
 FLAG_LINE_ONE = "May be hiding jobs you'd want: 1 looked like a good match."
 MY_UNDO_BODY = "findajob will show new jobs like this again. Jobs it already hid stay hidden."
+SETUP_RULE_LINE_ONE = "1 rule hides jobs."
 MY_UNDO_BODY_ONE = (
     "findajob will show new jobs like this again. Jobs it already hid stay hidden, "
-    "except the 1 that looked like a good match: it comes back."
+    "except the 1 that looked like a good match: it comes back unless something else still hides it."
 )
 MY_UNDO_BODY_MANY = (
     "findajob will show new jobs like this again. Jobs it already hid stay hidden, "
-    "except the {n} that looked like good matches: those come back."
+    "except the {n} that looked like good matches: those come back unless something else still hides them."
 )
 UNDONE = NOTICES["my_rule_undone"]
 UNDONE_ONE = "Rule undone. New jobs like this will show again, and the good match is back on your list."
@@ -302,7 +303,13 @@ def rules_card(
         for key, f in flagged.items()
         if key not in used
     ]
-    return RulesCard(rules, user, setup, rules_line(len(rules) + len(user) + len(setup)))
+    # A lone starting rule has no Undo, so its line does not offer one.
+    line = (
+        SETUP_RULE_LINE_ONE
+        if not rules and not user and len(setup) == 1
+        else rules_line(len(rules) + len(user) + len(setup))
+    )
+    return RulesCard(rules, user, setup, line)
 
 
 # ── Companies found for you ───────────────────────────────────────────────────

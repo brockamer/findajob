@@ -25,11 +25,11 @@ SHIFT = r"\bshift\s+supervisor\b"
 DESK = r"\bfront\s+desk\b"
 ONE_BODY = (
     "findajob will show new jobs like this again. Jobs it already hid stay hidden, "
-    "except the 1 that looked like a good match: it comes back."
+    "except the 1 that looked like a good match: it comes back unless something else still hides it."
 )
 MANY_BODY = (
     "findajob will show new jobs like this again. Jobs it already hid stay hidden, "
-    "except the 3 that looked like good matches: those come back."
+    "except the 3 that looked like good matches: those come back unless something else still hides them."
 )
 PLAIN_UNDONE = "Rule undone. New jobs like this will show again."
 
@@ -133,7 +133,8 @@ def test_a_setup_rule_shows_only_while_flagged(base: Path, rules_path: Path) -> 
     text = visible_text(html)
     rid = user_rules.rule_id("spam", DESK)
     assert "Hides titles with “front desk”" in text and "You added this" not in text
-    assert "1 rule hides jobs." in text
+    assert learned.rules_card(_connect(base), [], title_rules=[("spam", DESK)]).line == "1 rule hides jobs."
+    assert "1 rule hides jobs." in text and "Undo it if you change your mind." not in text
     assert f'action="/learned/title-rules/{rid}/show"' in html
     assert_plain(html)
     r = _no_redirects(base).post(f"/learned/title-rules/{rid}/keep", data={"next": "learned"})
@@ -274,4 +275,31 @@ def test_two_flagged_hand_written_rules_read_differently(base: Path, client: Tes
     assert "Hides titles like “Yard Lead, Warehouse”" in text
     assert text.count("A title rule you wrote") == 0
     assert "night\\s" not in html and "dock|yard" not in html
+    assert_plain(html)
+
+
+def test_the_rules_page_shows_flag_lines_and_both_forms_for_setup_and_user_rules(
+    base: Path, client: TestClient, rules_path: Path
+) -> None:
+    rules_path.write_text(
+        "hard_rejects:\n  spam:\n    - '" + DESK + "'\n  operator_added:\n    - '" + SHIFT + "'\n", encoding="utf-8"
+    )
+    config_loader._reset_cache()
+    seed_flagged(base, SHIFT, good=2, tag="u")
+    conn = _connect(base)
+    try:
+        for i in range(2):
+            job_id = seed_job(base, fingerprint=f"s{i}", url=f"https://example.org/s{i}", stage="rejected")
+            seed_check(conn, job_id, ("spam", DESK), 8, datetime.now(UTC) - timedelta(days=1))
+    finally:
+        conn.close()
+    html = client.get("/board/filter-proposals/").text
+    text = visible_text(html)
+    assert text.count("May be hiding jobs you'd want: 2 looked like good matches.") == 2
+    for category, pattern in (("spam", DESK), (CATEGORY, SHIFT)):
+        rid = user_rules.rule_id(category, pattern)
+        assert f'action="/learned/title-rules/{rid}/show"' in html
+        assert f'action="/learned/title-rules/{rid}/keep"' in html
+    assert DESK not in html and "front\\s" not in html  # the starting rule's pattern is never shown
+    assert "Hides titles with “front desk”" in text
     assert_plain(html)

@@ -239,8 +239,8 @@ say so:
 | Part | Text |
 |---|---|
 | Confirm, no good matches (today's text) | findajob will show new jobs like this again. Jobs it already hid stay hidden. |
-| Confirm, n > 1 | findajob will show new jobs like this again. Jobs it already hid stay hidden, except the {n} that looked like good matches: those come back. |
-| Confirm, n = 1 | findajob will show new jobs like this again. Jobs it already hid stay hidden, except the 1 that looked like a good match: it comes back. |
+| Confirm, n > 1 | findajob will show new jobs like this again. Jobs it already hid stay hidden, except the {n} that looked like good matches: those come back unless something else still hides them. |
+| Confirm, n = 1 | findajob will show new jobs like this again. Jobs it already hid stay hidden, except the 1 that looked like a good match: it comes back unless something else still hides it. |
 | Done, none came back (today's text) | Rule undone. New jobs like this will show again. |
 | Done, n > 1 | Rule undone. New jobs like this will show again, and the {n} good matches are back on your list. |
 | Done, n = 1 | Rule undone. New jobs like this will show again, and the good match is back on your list. |
@@ -316,6 +316,8 @@ because both read the same "Not open to" line too broadly, is not found.
 - The free allowance counts every audit call in `cost_log` since 00:00 UTC, so an unusable free answer, which stores no check, still counts toward the 5.
 - The removal gate takes the database write lock (`BEGIN IMMEDIATE`) before the rules file changes; a locked database fails before anything changes.
 - A job whose prefilter re-check cannot read the config stays hidden; the removal and its provenance are still written.
+- The Undo confirm says "unless something else still hides them/it", because the count is an upper bound.
+- The Rules card line for exactly one starting rule and nothing else is "1 rule hides jobs.", with no "Undo it" because a starting rule has no Undo; every other case keeps the existing line.
 - The restore uses each job's latest check, and restores only when that latest check is a good match.
 - Rule ids: `operator_added` ids are unchanged; other categories hash `len(category):category:pattern` (16 hex), so two rules cannot share an id.
 - The stop event `title_rule_audit_stopped` carries `reason`, `job_id` and `checked` (checks stored before the stop).
