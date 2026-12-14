@@ -200,6 +200,20 @@ def test_recent_median_ignores_the_posting_tidier(db: sqlite3.Connection) -> Non
     assert result.recent_median_usd == pytest.approx(1.5, rel=1e-3)
 
 
+def test_recent_median_ignores_audit_only_jobs(db: sqlite3.Connection) -> None:
+    """#1474: a job that only had the title rule check is not a prep data point."""
+    from findajob.prep.cost_projection import _recent_per_prep_median
+
+    for i in range(10):
+        _seed_job(db, f"prep-{i}")
+        _seed_cost_row(db, job_id=f"prep-{i}", operation="briefing_writer", model="m", cost_usd=1.00)
+    for i in range(30):
+        _seed_job(db, f"audit-{i}")
+        _seed_cost_row(db, job_id=f"audit-{i}", operation="title_rule_audit", model="m", cost_usd=0.0005)
+    db.commit()
+    assert _recent_per_prep_median(db) == (1.0, 10)
+
+
 def test_projection_at_or_below_ceiling_does_not_exceed(db: sqlite3.Connection) -> None:
     """Sanity: when role-median sum equals per-prep median, projection is at
     the median (well under 1.5x median ceiling). Caller must not fire

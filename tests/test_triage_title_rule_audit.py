@@ -201,7 +201,10 @@ def test_an_escaped_error_is_logged_and_triage_completes(harness, title_rule_aud
     assert err["error"] == "ValueError: x"
 
 
-def test_the_audit_is_off_unless_a_test_asks():
+def test_the_audit_is_off_unless_a_test_asks(monkeypatch):
     from findajob.triage import orchestrator
 
+    calls: list = []
+    monkeypatch.setattr(orchestrator.title_rule_audit, "run_audit", lambda *a, **kw: calls.append(a) or 0)
     assert orchestrator._run_title_rule_audit(None, "", ["x"]) is None
+    assert calls == []

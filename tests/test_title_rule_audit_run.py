@@ -190,14 +190,17 @@ def test_any_pause_stops_the_audit(conn, scorer, events, reason):
     tra.run_audit(conn, "P", ["j1", "j2"], now=NOW, rng=FIRST_J1)
     assert scorer.calls == ["j1"]
     [stop] = events("title_rule_audit_stopped")
-    assert stop["reason"] == reason and not ({"error", "exception", "failed"} & stop.keys())
+    assert stop["reason"] == reason and stop["job_id"] == "j1" and stop["checked"] == 0
+    assert not ({"error", "exception", "failed"} & stop.keys())
     assert conn.execute("SELECT COUNT(*) FROM cost_log").fetchone()[0] == 0
 
 
 def test_the_spend_ceiling_stops_the_audit(conn, scorer, events):
     scorer.raises = {"j1": LLMSpendCeilingExceeded(ceiling_usd=10.0, current_sum_usd=10.5)}
     tra.run_audit(conn, "P", ["j1", "j2"], now=NOW, rng=FIRST_J1)
-    assert scorer.calls == ["j1"] and events("title_rule_audit_stopped")[0]["reason"] == "spend_ceiling"
+    assert scorer.calls == ["j1"] and events("title_rule_audit_stopped") == [
+        {"reason": "spend_ceiling", "job_id": "j1", "checked": 0}
+    ]
 
 
 def test_another_error_moves_on(conn, scorer, events):
@@ -250,3 +253,18 @@ def test_a_non_dict_mapping_answer_is_stored(conn, scorer):
 
     scorer.answer = (MappingProxyType(GOOD), 40, PAID)
     assert tra.run_audit(conn, "P", ["j1"], now=NOW, rng=random.Random(1)) == 1
+
+
+def test_a_pause_after_one_check_keeps_that_check_committed(conn, scorer, events, tmp_path):
+    scorer.answer = (GOOD, 40, PAID)
+    scorer.raises = {"j2": FreeModelsPaused(reason="daily_cap", role="job_scorer")}
+    assert tra.run_audit(conn, "P", ["j1", "j2"], now=NOW, rng=FIRST_J1) == 1
+    [stop] = events("title_rule_audit_stopped")
+    assert stop == {"reason": "daily_cap", "job_id": "j2", "checked": 1}
+    assert not ({"error", "exception", "failed"} & stop.keys())
+    other = sqlite3.connect(str(tmp_path / "t.db"))
+    try:
+        assert other.execute("SELECT job_id FROM title_rule_checks").fetchall() == [("j1",)]
+        assert other.execute("SELECT job_id, operation FROM cost_log").fetchall() == [("j1", "title_rule_audit")]
+    finally:
+        other.close()

@@ -266,7 +266,7 @@ def run_audit(
         except (FreeModelsPaused, LLMSpendCeilingExceeded) as e:
             conn.rollback()
             reason = e.reason if isinstance(e, FreeModelsPaused) else "spend_ceiling"
-            log_event("title_rule_audit_stopped", reason=reason, job_id=cand.job_id)
+            log_event("title_rule_audit_stopped", reason=reason, job_id=cand.job_id, checked=stored)
             break
         except Exception as e:  # noqa: BLE001 - one bad job must not stop the others
             conn.rollback()
