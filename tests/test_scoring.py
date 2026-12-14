@@ -564,3 +564,26 @@ def test_score_job_llm_gives_the_target_locations(tmp_path, monkeypatch):
     captured = _capture_complete(monkeypatch)
     scoring.score_job_llm("Product Manager", "Example Corp", "Seoul, South Korea", _USABLE_JD, "P")
     assert "Denver, CO" in captured["cached_prefix"]  # no location gate here, same prompt as real scoring
+
+
+@pytest.mark.parametrize("text", ["[]", '"x"', "3"])
+def test_a_reply_that_is_not_a_json_object_is_unusable_and_keeps_the_completion(monkeypatch, text):
+    from unittest.mock import MagicMock
+
+    _seed_title_rule(monkeypatch)
+    bad = MagicMock(text=text, model="openrouter:test/scorer")
+    monkeypatch.setattr("findajob.scoring.complete", lambda **kw: bad)
+    result, _, completion = scoring.score_job_llm(_RULE_TITLE, "Example Corp", "Remote", _USABLE_JD, "P")
+    assert result["score_status"] == "manual_review" and result["scored_by"] == "llm"
+    assert completion is bad
+
+
+def test_score_job_also_treats_a_non_object_reply_as_unusable(monkeypatch):
+    from unittest.mock import MagicMock
+
+    _seed_title_rule(monkeypatch)
+    bad = MagicMock(text="[]", model="openrouter:test/scorer")
+    monkeypatch.setattr("findajob.scoring.complete", lambda **kw: bad)
+    monkeypatch.setattr("findajob.scoring.prefilter_score", lambda *a, **kw: (None, None))
+    result, _, completion = scoring.score_job(_RULE_TITLE, "Example Corp", "Remote", _USABLE_JD, "P")
+    assert result["scored_by"] == "prefilter_stage1" and completion is bad

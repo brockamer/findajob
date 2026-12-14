@@ -54,6 +54,8 @@ def _normalize_llm_output(raw: str) -> str:
         d = json.loads(text)
     except (json.JSONDecodeError, ValueError):
         return raw  # let validate_llm_json surface the parse error
+    if not isinstance(d, dict):
+        return raw  # valid JSON but not an object: the schema check rejects it
 
     rs = d.get("remote_status")
     if isinstance(rs, str):
