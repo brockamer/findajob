@@ -205,6 +205,17 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
             db, params.get("done"), params.get("job"), Origin(FROM_ALL_JOBS, tuple(state.pairs()))
         ),
         "bulk_line": all_jobs_bulk.bulk_line(db, outcome) if outcome else None,
+        "bulk_actions": all_jobs_bulk.VIEW_ACTIONS[state.view],
+        "bulk_labels": all_jobs_bulk.LABELS,
+        "bulk_confirm": all_jobs_bulk.CONFIRM,
+        "bulk_reasons": job_actions.pass_reason_chips(_reasons()),
+        "view_total": counts[state.view],
+        "select_all_label": (
+            all_jobs_bulk.select_all_in_view(counts[state.view]) if _more_url(state, 0, has_more) else ""
+        ),
+        "bulk_words": all_jobs_bulk,
+        "confirm_over": all_jobs_bulk.CONFIRM_OVER,
+        "confirm_pass": all_jobs_bulk.CONFIRM_PASS,
         "match_choices": list(all_jobs.MATCH_LABELS.items()),
         "remote_choices": all_jobs.REMOTE_CHOICES,
         "show_choices": list(all_jobs.SHOW_LABELS.items()),
@@ -230,6 +241,7 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "origin_query": _origin_query(state),
         "archived_view": state.view == "archived",
         "bring_back_label": job_actions.BRING_BACK_FROM_ARCHIVE,
+        "bulk_actions": all_jobs_bulk.VIEW_ACTIONS[state.view],
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
 

@@ -627,9 +627,10 @@ def test_a_renamed_reject_reason_shows_in_its_current_words(base: Path, client: 
 def test_a_job_findajob_set_aside_shows_no_reason_not_even_other(base: Path, client: TestClient) -> None:
     job = seed_job(base, fingerprint="so", stage="rejected", reject_reason="Other", stage_updated="2026-03-09 09:00:00")
     add_stage(base, job, "rejected", at="2026-03-09 09:00:00", old="discovered")
-    text = visible_text(_get(client, "/jobs/?view=all"))
+    html = _get(client, "/jobs/?view=all")
+    text = visible_text(html)
     assert "findajob set this one aside 3 days ago" in text
-    assert "Other" not in text
+    assert "Other" not in _list_text(html)
     assert "You passed" not in text
 
 
@@ -925,3 +926,25 @@ def test_the_applied_before_text_is_the_newest_prior_application_in_days(base: P
     # The clock is 2026-03-12 in the fixture; the newest of the two applications (Feb 20) is named.
     assert text.count("You applied here before: Dock Lead, 20 days ago.") == 3
     assert "Dock Clerk" not in text
+
+
+def test_all_jobs_js_runs_the_bulk_bar_without_words_or_history() -> None:
+    js = _ALL_JOBS_JS.read_text()
+    for needle in (
+        "bulk-form",
+        "event.submitter",
+        "requestSubmit",
+        "showModal",
+        "htmx:afterSwap",
+        "pageshow",
+        "data-confirm",
+        "confirmOver",
+        "confirmPass",
+        "textContent",
+        ":checked",
+        "indeterminate",
+    ):
+        assert needle in js, needle
+    for sentence in ("Move ", "Archive ", "Pass on", "withdrawn", "selected", "Yes, do it"):
+        assert sentence not in js, sentence
+    assert "innerHTML" not in js and "pushState" not in js and "history." not in js

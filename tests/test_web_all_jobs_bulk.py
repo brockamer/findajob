@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from datetime import date
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -17,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from findajob import actions, config_loader
-from findajob.web import all_jobs, job_story
+from findajob.web import all_jobs, all_jobs_bulk, job_story
 from tests.job_page_seed import client_for, make_base, seed_job
 from tests.plain_copy import assert_plain, visible_text
 
@@ -270,3 +271,150 @@ def test_a_locked_batch_reports_the_jobs_it_did_not_try(
 def test_post_jobs_bulk_is_not_captured_by_a_job_route(base: Path, client: TestClient) -> None:
     seed_job(base, fingerprint="bulk")
     assert _post(client, view="all", do="later", fp=["bulk"]).status_code == 303
+
+
+# ── The tick boxes, the bar and the confirm (Task 6) ───────────────────────────
+
+HX = {"HX-Request": "true"}
+
+
+class _Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+        self.depth = 0
+        self.max_form_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag, dict(attrs)))
+        if tag == "form":
+            self.depth += 1
+            self.max_form_depth = max(self.max_form_depth, self.depth)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self.depth -= 1
+
+
+def _tags(html: str) -> list[tuple[str, dict[str, str | None]]]:
+    parser = _Tags()
+    parser.feed(html)
+    return parser.tags
+
+
+def _max_form_depth(html: str) -> int:
+    parser = _Tags()
+    parser.feed(html)
+    return parser.max_form_depth
+
+
+def _seed_each_view(base: Path) -> None:
+    seed_job(base, fingerprint="s9", title="Dock Supervisor", relevance_score=9, created_at="2026-03-10T14:00:00+00:00")
+    seed_job(base, fingerprint="fa", title="Stock Clerk", relevance_score=5)
+    seed_job(base, fingerprint="wk", title="Night Porter", relevance_score=3)
+    seed_job(base, fingerprint="ap", title="Yard Lead", stage="applied", stage_updated="2026-03-08 09:00:00")
+    seed_job(
+        base, fingerprint="ip", title="Forklift Trainer", stage="prep_in_progress", stage_updated="2026-03-11 09:00:00"
+    )
+    seed_job(base, fingerprint="lt", title="Route Planner", stage="waitlisted", stage_updated="2026-03-09 09:00:00")
+    seed_job(base, fingerprint="ar", title="Gate Guard", archived_at="2026-03-01T10:00:00+00:00")
+
+
+@pytest.mark.parametrize("view", sorted(all_jobs.VIEW_IDS))
+def test_each_view_offers_exactly_its_actions(base: Path, client: TestClient, view: str) -> None:
+    _seed_each_view(base)
+    tags = _tags(client.get(f"/jobs/?view={view}&show=").text)
+    dos = sorted(a["value"] or "" for t, a in tags if t == "button" and a.get("name") == "do" and "data-confirm" in a)
+    has_pass = any(t == "button" and a.get("name") == "reason" and "data-confirm" in a for t, a in tags)
+    offered = all_jobs_bulk.VIEW_ACTIONS[view]
+    page_has_rows = any(t == "input" and a.get("name") == "fp" for t, a in tags)
+    if not offered:
+        assert dos == [] and not has_pass
+    elif page_has_rows:
+        assert dos == sorted(x for x in offered if x != "pass") and has_pass == ("pass" in offered)
+
+
+def test_researching_shows_no_tick_boxes_and_no_bar(base: Path, client: TestClient) -> None:
+    _seed_each_view(base)
+    html = client.get("/jobs/?view=researching&show=").text
+    assert 'id="bulk-form"' not in html and 'name="fp"' not in html
+
+
+def test_every_row_has_a_box_for_the_bulk_form_named_for_screen_readers(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", title="Role A")
+    tags = _tags(client.get("/jobs/?view=all&show=").text)
+    box = next(a for t, a in tags if t == "input" and a.get("name") == "fp")
+    assert (box["type"], box["value"], box["form"]) == ("checkbox", "a", "bulk-form")
+    assert box["aria-labelledby"] == "bulk-select-word jt-a"
+    assert any(t == "a" and a.get("id") == "jt-a" for t, a in tags)
+    assert any(t == "span" and a.get("id") == "bulk-select-word" for t, a in tags)
+
+
+def test_show_more_rows_carry_the_same_box(base: Path, client: TestClient) -> None:
+    _seed_many(base, 51)
+    frag = client.get("/jobs/rows?view=weak&show=&offset=50", headers=HX).text
+    box = next(a for t, a in _tags(frag) if t == "input" and a.get("name") == "fp")
+    assert box["form"] == "bulk-form" and (box["aria-labelledby"] or "").startswith("bulk-select-word jt-")
+
+
+def test_the_bulk_form_is_not_nested_and_does_not_hold_the_list(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="ar", title="Gate Guard", archived_at="2026-03-01T10:00:00+00:00")
+    html = client.get("/jobs/?view=archived&show=").text
+    assert _max_form_depth(html) == 1
+    start = html.index('id="bulk-form"')
+    form = html[start : html.index("</form>", start)]
+    assert 'class="jlist"' not in form
+
+
+def test_the_form_carries_the_list_state_and_the_confirm_rule(base: Path, client: TestClient) -> None:
+    _seed_many(base, 3)
+    html = client.get("/jobs/?view=weak&q=weak&sort=company&show=pay").text
+    start = html.index('id="bulk-form"')
+    chunk = html[html.rindex("<form", 0, start) : html.index("</form>", start)]
+    tags = _tags(chunk)
+    hidden = [(a["name"], a["value"]) for t, a in tags if t == "input" and a.get("type") == "hidden"]
+    assert hidden == [("view", "weak"), ("q", "weak"), ("sort", "company"), ("show", "pay"), ("confirmed", "")]
+    attrs = tags[0][1]
+    assert attrs["method"] == "post" and attrs["action"] == "/jobs/bulk"
+    assert attrs["data-confirm-over"] == "10" and attrs["data-confirm-pass"] == "2"
+    assert attrs["data-view-total"] == "3"
+
+
+def test_select_all_in_this_view_shows_only_when_more_rows_exist(base: Path, client: TestClient) -> None:
+    _seed_many(base, 60)
+    html = client.get("/jobs/?view=weak&show=").text
+    text = visible_text(html)
+    assert "Select all shown" in text and "Select all 60 in this view" in text
+    assert any(t == "input" and a.get("name") == "all" and a.get("value") == "1" for t, a in _tags(html))
+
+
+def test_select_all_in_this_view_is_hidden_on_one_page(base: Path, client: TestClient) -> None:
+    _seed_many(base, 50)
+    text = visible_text(client.get("/jobs/?view=weak&show=").text)
+    assert "Select all shown" in text and "in this view" not in text
+
+
+def test_each_action_button_carries_its_approved_confirm_sentence(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", title="Role A")
+    html = client.get("/jobs/?view=all&show=").text
+    tags = _tags(html)
+    by_do = {a["value"]: a.get("data-confirm") for t, a in tags if t == "button" and a.get("name") == "do"}
+    assert by_do["later"] == "Move {n} jobs to Later?"
+    assert by_do["archive"] == "Archive {n} jobs? You can bring them back from Archived."
+    chips = [a for t, a in tags if t == "button" and a.get("name") == "reason"]
+    assert chips and all(
+        a["data-confirm"] == 'Pass on {n} jobs as "{reason}"? findajob learns from each one.' for a in chips
+    )
+    dialog = html[html.index('id="bulk-confirm"') :]
+    assert "Yes, do it" in dialog and "Cancel" in dialog
+    assert html.index('id="bulk-confirm"') > html.index('class="jlist"')
+
+
+def test_the_bar_says_how_many_are_selected_and_offers_clear(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", title="Role A")
+    text = visible_text(client.get("/jobs/?view=all&show=").text)
+    assert "0 selected" in text and "Clear" in text and "Pass ▾" in text
+    seed_job(base, fingerprint="p", title="Role P", stage="applied")
+    assert "I withdrew" in visible_text(client.get("/jobs/?view=applied&show=").text)
+    seed_job(base, fingerprint="ar", title="Gate Guard", archived_at="2026-03-01T10:00:00+00:00")
+    assert "Bring back" in visible_text(client.get("/jobs/?view=archived&show=").text)

@@ -1429,6 +1429,43 @@ button.chip:hover {
 .jrow:first-child {
   border-top: 0;
 }
+.jrow:has(> .jtick) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.jrow > .jtick {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+}
+.jbulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 10px 0;
+}
+.jbulk-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.jbulk-head label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.jbulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.jbulk-bar[hidden] {
+  display: none;
+}
+.jbulk-count {
+  font-weight: 600;
+}
 .jrow .jtitle {
   font-weight: 650;
   color: var(--ink);
