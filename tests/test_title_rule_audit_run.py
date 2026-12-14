@@ -268,3 +268,24 @@ def test_a_pause_after_one_check_keeps_that_check_committed(conn, scorer, events
         assert other.execute("SELECT job_id, operation FROM cost_log").fetchall() == [("j1", "title_rule_audit")]
     finally:
         other.close()
+
+
+def test_a_failing_record_check_keeps_the_cost_row(conn, scorer, events, monkeypatch):
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(tra, "record_check", boom)
+    assert tra.run_audit(conn, "P", ["j1"], now=NOW, rng=FIRST_J1) == 0
+    assert conn.execute("SELECT COUNT(*) FROM cost_log").fetchone()[0] == 1
+    assert events("title_rule_audit_error")[0]["job_id"] == "j1"
+
+
+def test_a_failing_log_call_stops_the_audit(conn, scorer, events, monkeypatch):
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(tra, "log_call", boom)
+    assert tra.run_audit(conn, "P", ["j1", "j2"], now=NOW, rng=FIRST_J1) == 0
+    assert scorer.calls == ["j1"]
+    [stop] = events("title_rule_audit_stopped")
+    assert stop["reason"] == "cost_log_failed" and stop["job_id"] == "j1" and stop["checked"] == 0

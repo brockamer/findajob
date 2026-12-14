@@ -1,7 +1,10 @@
 """Storage for the scorer's spot checks of title-rule rejects (#1474).
 
 The only reader and writer of ``title_rule_checks`` and ``title_rule_decisions`` (migration 0028).
-Nothing in scoring, the shadow loop or ``feedback_log`` reads them. The record helpers do not commit.
+Nothing in scoring, the shadow loop or ``feedback_log`` reads them. Holds the storage helpers, candidate
+picking (``find_candidates``, ``pick``, ``allowance``), ``run_audit``, the flag query (``flagged_rules``,
+``is_flagged``) and ``is_title_reject``. The record helpers do not commit; ``run_audit`` commits each cost
+row and each stored check on its own.
 """
 
 from __future__ import annotations
@@ -310,6 +313,27 @@ def run_audit(
                 input_tokens_override=(completion.prompt_tokens if completion is not None else 0),
                 output_tokens_override=(completion.completion_tokens if completion is not None else 0),
             )
+            conn.commit()
+        except (FreeModelsPaused, LLMSpendCeilingExceeded) as e:
+            conn.rollback()
+            reason = e.reason if isinstance(e, FreeModelsPaused) else "spend_ceiling"
+            log_event("title_rule_audit_stopped", reason=reason, job_id=cand.job_id, checked=stored)
+            break
+        except sqlite3.Error as e:
+            conn.rollback()
+            log_event(
+                "title_rule_audit_stopped",
+                reason="cost_log_failed",
+                job_id=cand.job_id,
+                checked=stored,
+                error=f"{type(e).__name__}: {e}",
+            )
+            break
+        except Exception as e:  # noqa: BLE001 - one bad job must not stop the others
+            conn.rollback()
+            log_event("title_rule_audit_error", job_id=cand.job_id, error=f"{type(e).__name__}: {e}")
+            continue
+        try:
             score = usable_score(scored)
             if score is not None:
                 record_check(
@@ -321,13 +345,8 @@ def run_audit(
                     audit_result=dict(scored),
                     now=moment,
                 )
+                conn.commit()
                 stored += 1
-            conn.commit()
-        except (FreeModelsPaused, LLMSpendCeilingExceeded) as e:
-            conn.rollback()
-            reason = e.reason if isinstance(e, FreeModelsPaused) else "spend_ceiling"
-            log_event("title_rule_audit_stopped", reason=reason, job_id=cand.job_id, checked=stored)
-            break
         except Exception as e:  # noqa: BLE001 - one bad job must not stop the others
             conn.rollback()
             log_event("title_rule_audit_error", job_id=cand.job_id, error=f"{type(e).__name__}: {e}")
