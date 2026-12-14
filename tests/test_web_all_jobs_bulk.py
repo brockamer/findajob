@@ -161,9 +161,11 @@ def test_more_than_500_ticked_or_1200_fields_is_over_the_cap_not_a_400(
     assert calls == []
 
 
-def test_more_fields_than_the_page_can_send_is_a_400(client: TestClient) -> None:
+def test_more_fields_than_the_page_can_send_is_a_400(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = spy(monkeypatch)
     r = _post(client, view="all", do="archive", confirmed="1", fp=[f"f{i}" for i in range(5200)])
-    assert r.status_code in (400, 413)
+    assert r.status_code == 400
+    assert calls == []
 
 
 def test_a_crafted_list_never_reaches_a_gate_outside_the_view(
@@ -187,7 +189,8 @@ def test_a_crafted_list_never_reaches_a_gate_outside_the_view(
         {"view": "researching", "do": "archive"},
         {"view": "archived", "do": "archive"},
         {"view": "applied", "reason": "Not relevant"},
-        {"view": "bogus", "do": "archive", "all": "1"},
+        {"view": "bogus", "do": "archive", "all": "1", "confirmed": "1"},
+        {"view": "bogus", "do": "later"},
         {"view": "all"},
         {"view": "all", "do": "later", "reason": "Other"},
         {"view": "all", "do": "pass"},
@@ -246,6 +249,7 @@ def test_the_result_survives_the_cold_load_redirect(base: Path, client: TestClie
 def test_a_crafted_result_echoes_nothing(client: TestClient) -> None:
     html = client.get("/jobs/?view=all&show=&bulk=later&bulk_n=1&bulk_skipped=1&bulk_skip=%3Cscript%3E").text
     assert "<script>" not in html
+    assert "script" not in visible_text(html)
     assert "Moved 1 job to Later." in visible_text(html)
 
 
