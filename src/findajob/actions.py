@@ -2999,6 +2999,134 @@ def request_unarchive(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     return ActionResult("done", stage=job["stage"])
 
 
+BULK_CAP = 500
+BULK_ACTIONS: tuple[str, ...] = ("later", "pass", "withdrew", "archive", "unarchive")
+
+
+@dataclass(frozen=True)
+class BulkResult:
+    """Outcome of :func:`request_bulk`, as fingerprints in the order they were tried.
+
+    ``changed``: the gate answered ``done``. ``already``: the gate answered ``already``.
+    ``skipped``: every other outcome (``not_found``, ``wrong_stage``, ``prep_running``,
+    ``lost_race``, ...). ``not_tried``: jobs not attempted because the database was locked.
+    """
+
+    changed: tuple[str, ...] = ()
+    already: tuple[str, ...] = ()
+    skipped: tuple[str, ...] = ()
+    not_tried: tuple[str, ...] = ()
+
+
+# Each lambda looks its gate up as a module global at call time, so a test can replace the gate.
+_BULK_GATES: dict[str, Callable[[sqlite3.Connection, str, str | None], ActionResult]] = {
+    "later": lambda db, fp, reason: request_waitlist(db, fp),
+    "pass": lambda db, fp, reason: request_reject(db, fp, reason, notify=False),
+    "withdrew": lambda db, fp, reason: request_withdraw(db, fp, notify=False),
+    "archive": lambda db, fp, reason: request_archive(db, fp),
+    "unarchive": lambda db, fp, reason: request_unarchive(db, fp),
+}
+
+
+def _bulk_notices(db: sqlite3.Connection, changed: Sequence[str]) -> None:
+    """One waitlist notice per unique non-blank company of the ``changed`` jobs, in first-seen order.
+
+    Read after the batch, so a waitlisted job the batch itself passed is not listed. Never raises:
+    the writes are committed and a notice problem must not hide that.
+    """
+    try:
+        if not changed:
+            return
+        marks = ", ".join("?" for _ in changed)
+        by_fp = dict(
+            (r[0], r[1])
+            for r in db.execute(f"SELECT fingerprint, company FROM jobs WHERE fingerprint IN ({marks})", tuple(changed))
+        )
+        companies: list[str] = []
+        for fp in changed:
+            company = by_fp.get(fp)
+            if company and company.strip() and company not in companies:
+                companies.append(company)
+        for company in companies:
+            try:
+                notify_waitlist_resurface(db, company)
+            except Exception as exc:
+                try:
+                    log_event("bulk_notice_failed", company=company, error=type(exc).__name__)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def request_bulk(
+    db: sqlite3.Connection, action: str, fingerprints: Sequence[str], *, reason: str | None = None
+) -> BulkResult:
+    """Run one per-job gate over many jobs and sort the outcomes (#1463).
+
+    Holds no stage logic: every write is the gate's (``later`` -> :func:`request_waitlist`,
+    ``pass`` -> :func:`request_reject`, ``withdrew`` -> :func:`request_withdraw`, ``archive`` ->
+    :func:`request_archive`, ``unarchive`` -> :func:`request_unarchive`). A gate commits its own
+    job, so a batch is per-job commits, not one transaction. Fingerprints are deduplicated in
+    order; more than :data:`BULK_CAP` raises ``ValueError`` and tries nothing. An unknown action,
+    a blank ``pass`` reason, a ``str``/``bytes`` for ``fingerprints`` (``TypeError``) and a
+    connection with an open transaction (``RuntimeError``) are refused before any gate runs.
+
+    A locked database rolls back the open transaction, stops, and reports the current and
+    remaining jobs as ``not_tried``. Any other exception rolls back and is re-raised after the
+    notices for the jobs already changed. Pass and withdrew call their gate with ``notify=False``;
+    one waitlist notice per company goes after the loop. One ``bulk_action`` event logs the counts.
+    """
+    if action not in _BULK_GATES:
+        raise ValueError(f"unknown bulk action {action!r}")
+    if isinstance(fingerprints, (str, bytes)):
+        raise TypeError("fingerprints must be a sequence of fingerprints, not a single string")
+    if action == "pass" and (reason is None or not reason.strip()):
+        raise ValueError("a bulk pass needs a reason")
+    fps = list(dict.fromkeys(fingerprints))
+    if len(fps) > BULK_CAP:
+        raise ValueError(f"a batch is at most {BULK_CAP} jobs, got {len(fps)}")
+    if db.in_transaction:
+        raise RuntimeError("request_bulk needs a connection with no open transaction")
+    gate = _BULK_GATES[action]
+    changed: list[str] = []
+    already: list[str] = []
+    skipped: list[str] = []
+    not_tried: list[str] = []
+    try:
+        for i, fp in enumerate(fps):
+            try:
+                outcome = gate(db, fp, reason).outcome
+            except Exception as exc:
+                if db.in_transaction:
+                    db.rollback()
+                if isinstance(exc, sqlite3.OperationalError) and _locked(exc):
+                    not_tried = fps[i:]
+                    break
+                raise
+            if outcome == "done":
+                changed.append(fp)
+            elif outcome == "already":
+                already.append(fp)
+            else:
+                skipped.append(fp)
+    finally:
+        if action in ("pass", "withdrew"):
+            _bulk_notices(db, changed)
+    try:
+        log_event(
+            "bulk_action",
+            action=action,
+            changed=len(changed),
+            already=len(already),
+            skipped=len(skipped),
+            not_tried=len(not_tried),
+        )
+    except Exception:
+        pass  # the writes are committed; a log failure must not hide that they landed
+    return BulkResult(tuple(changed), tuple(already), tuple(skipped), tuple(not_tried))
+
+
 def request_reattribute(
     db: sqlite3.Connection, fingerprint: str, target_fingerprint: str, reason: str | None
 ) -> ActionResult:
