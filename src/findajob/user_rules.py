@@ -1,8 +1,10 @@
-"""The title rules a user added themselves, and the one gate that removes one.
+"""The title rules in ``prefilter_rules.yaml``, and the one gate that removes any of them.
 
-A user rule is a pattern in ``hard_rejects.operator_added`` of ``prefilter_rules.yaml``: the
-category the "Hide jobs like this" paths write. Rules the app suggested live in ``auto_added``
-and are handled by ``findajob.filter_proposals``; they never appear here.
+A user rule is a pattern in ``hard_rejects.operator_added``: the category the "Hide jobs like
+this" paths write (:func:`title_rules`). :func:`all_title_rules` lists every category, and
+:func:`request_remove_title_rule` removes a rule from any of them, whatever wrote it. A rule in
+``auto_added`` that has an applied proposal goes through ``findajob.filter_proposals`` so the
+proposal's history stays straight.
 
 Every add and every removal leaves one ``config_changes`` row, so the rule's history shows who
 changed it: ``user_hide_rule`` for an add, ``user_rule_undo`` for a removal. No FastAPI imports.
@@ -13,9 +15,10 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal
 
-from findajob import config_loader
+from findajob import config_loader, filter_proposals, title_rule_audit
 from findajob.audit import log_event
 from findajob.config_loader import ConfigError
 from findajob.metrics.config_changes import record_lever
@@ -33,8 +36,50 @@ class UserRule:
     pattern: str
 
 
+@dataclass(frozen=True)
+class TitleRule:
+    """One title rule of any category: ``id`` from :func:`rule_id`, its ``category`` and stripped ``pattern``."""
+
+    id: str
+    category: str
+    pattern: str
+
+
+@dataclass(frozen=True)
+class TitleRuleRemoval:
+    """What :func:`request_remove_title_rule` did: ``status`` and how many good matches came back."""
+
+    status: Literal["done", "gone"]
+    restored: int = 0
+
+
 def _rule_id(pattern: str) -> str:
     return hashlib.sha256(pattern.encode()).hexdigest()[:16]
+
+
+def rule_id(category: str, pattern: str) -> str:
+    """The opaque id of a rule. ``operator_added`` keeps the pattern-only hash, so old Undo links work."""
+    if category == CATEGORY:
+        return _rule_id(pattern)
+    return hashlib.sha256(f"{category}\n{pattern}".encode()).hexdigest()[:16]
+
+
+def all_title_rules() -> list[TitleRule]:
+    """Every pattern in ``hard_rejects``, in file order: stripped, empty entries skipped, deduped per category.
+
+    ``context_suppressors`` is not a category here. A missing file or ``hard_rejects`` reads as no
+    rules; a YAML error raises ``ConfigError``.
+    """
+    hard_rejects = config_loader._read_rules_mapping().get("hard_rejects") or {}
+    if not isinstance(hard_rejects, dict):
+        return []
+    out: list[TitleRule] = []
+    for category, patterns in hard_rejects.items():
+        if not isinstance(category, str) or not isinstance(patterns, list):
+            continue
+        stripped = dict.fromkeys(p.strip() for p in patterns if isinstance(p, str))
+        out.extend(TitleRule(rule_id(category, p), category, p) for p in stripped if p)
+    return out
 
 
 def title_rules() -> list[UserRule]:
@@ -55,28 +100,64 @@ def title_rules() -> list[UserRule]:
     return [UserRule(id=_rule_id(p), pattern=p) for p in stripped if p]
 
 
-def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["done", "gone"]:
-    """Remove the user title rule with ``rule_id``; the one gate every removal passes.
+def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRuleRemoval:
+    """Remove the title rule with ``rule_id`` (any category); the one gate every removal passes.
 
     Re-reads the rules, so an id that is no longer there answers ``"gone"``; so does a
     ``ConfigError`` from the remover (the rule left between the read and the write, or the file
     cannot be read as rules). ``OSError`` from the remover propagates: the write failed and the
-    rule is still there. After the rule is removed, one ``config_changes`` row records the
-    removal; a failure to write that row is logged as ``user_rule_provenance_failed`` and the
-    answer is still ``"done"``, because the rule is gone.
+    rule is still there. An ``auto_added`` rule with an applied proposal is removed through
+    ``filter_proposals.revert_proposal_count``, which writes its own history row. After any other
+    rule is removed, its checked good matches come back (``title_rule_audit.after_rule_removed``;
+    a ``sqlite3.Error`` there is rolled back, logged as ``title_rule_restore_failed`` and counts as
+    none restored), then one ``config_changes`` row records the removal; a failure to write that row
+    is logged as ``user_rule_provenance_failed`` and the answer is still ``"done"``, because the
+    rule is gone.
     """
     try:
-        rules = title_rules()
+        rules = all_title_rules()
+    except ConfigError:
+        return TitleRuleRemoval("gone")
+    rule = next((r for r in rules if r.id == rule_id), None)
+    if rule is None:
+        return TitleRuleRemoval("gone")
+    if rule.category == "auto_added":
+        proposal_id = filter_proposals.applied_proposal_id(conn, rule.pattern)
+        if proposal_id is not None:
+            count = filter_proposals.revert_proposal_count(conn, proposal_id)
+            return TitleRuleRemoval("gone") if count is None else TitleRuleRemoval("done", count)
+    try:
+        config_loader.remove_prefilter_title_pattern(rule.pattern, rule.category)
+    except ConfigError:
+        return TitleRuleRemoval("gone")
+    restored = 0
+    try:
+        restored = title_rule_audit.after_rule_removed(conn, rule.category, rule.pattern)
+    except sqlite3.Error as exc:
+        conn.rollback()
+        log_event("title_rule_restore_failed", category=rule.category, error=type(exc).__name__)
+    conn.commit()
+    summary = (
+        f"removed your title rule: {rule.pattern}"
+        if rule.category == CATEGORY
+        else f"removed a {rule.category} title rule: {rule.pattern}"
+    )
+    _record(conn, "prefilter_rules", REMOVED_BY, summary)
+    return TitleRuleRemoval("done", restored)
+
+
+def request_keep_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["done", "gone"]:
+    """Record that the user keeps the rule ``rule_id`` (any category); its flag clears until new checks arrive."""
+    try:
+        rules = all_title_rules()
     except ConfigError:
         return "gone"
     rule = next((r for r in rules if r.id == rule_id), None)
     if rule is None:
         return "gone"
-    try:
-        config_loader.remove_prefilter_title_pattern(rule.pattern, CATEGORY)
-    except ConfigError:
-        return "gone"
-    _record(conn, "prefilter_rules", REMOVED_BY, f"removed your title rule: {rule.pattern}")
+    key = title_rule_audit.rule_key(rule.category, rule.pattern)
+    title_rule_audit.record_decision(conn, key, "kept", now=datetime.now(UTC))
+    conn.commit()
     return "done"
 
 

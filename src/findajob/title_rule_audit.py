@@ -17,14 +17,14 @@ from typing import Final, Literal
 
 from findajob import config_loader
 from findajob.actions import DASHBOARD_SCORE_MIN
-from findajob.audit import log_event
+from findajob.audit import log_event, write_audit
 from findajob.classification import jd_is_usable
 from findajob.cost_tracking import log_call, role_model
 from findajob.llm import model_resolver
 from findajob.llm.free_mode import next_utc_midnight
 from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
-from findajob.scorer_prefilter import TITLE_REJECT_NOTE_PREFIX, passes_after_title
-from findajob.scoring import score_job_llm
+from findajob.scorer_prefilter import TITLE_REJECT_NOTE_PREFIX, passes_after_title, prefilter_score
+from findajob.scoring import score_job_llm, write_score
 
 PAID_CHECKS_PER_RUN: Final = 5
 FREE_CHECKS_PER_UTC_DAY: Final = 5
@@ -88,6 +88,16 @@ _LIVE_CHECKS_SQL: Final = (
     " SELECT c.* FROM title_rule_checks c "
     " LEFT JOIN last l ON l.category = c.category AND l.pattern = c.pattern "
     " WHERE c.checked_at >= ? AND (l.at IS NULL OR c.checked_at > l.at)) "
+)
+
+
+# The restore counts every check newer than the rule's latest decision, however old, so it binds this
+# in place of the window start (every stamp sorts after the empty string).
+_NO_WINDOW: Final = ""
+
+# A job a restore may touch: still the title prefilter's score 1, not acted on, not a duplicate.
+_RESTORABLE_JOB_SQL: Final = (
+    "j.relevance_score = 1 AND j.scored_by = 'prefilter_stage1' AND j.stage = 'scored' AND COALESCE(j.dupe_of, '') = ''"
 )
 
 
@@ -319,3 +329,59 @@ def run_audit(
             conn.rollback()
             log_event("title_rule_audit_error", job_id=cand.job_id, error=f"{type(e).__name__}: {e}")
     return stored
+
+
+def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
+    """Bring back the checked good matches of a rule that has just left the rules file. Does not commit.
+
+    Run it after the rule is gone. It resets the rules cache, then restores each job that has a good
+    check newer than the rule's latest decision (the window does not apply), still has the title
+    prefilter's score 1 at stage ``scored``, and that ``prefilter_score`` would now send to the scorer.
+    The job gets its latest stored scorer answer through ``scoring.write_score`` (which also rewrites
+    ``stage_updated`` and ``status``) and one ``audit_log`` row (``changed_by='title_rule_restore'``).
+    Writes the ``removed`` decision last. Returns the number restored that are not archived.
+    """
+    moment = now or datetime.now(UTC)
+    rule = rule_key(category, pattern)
+    config_loader._reset_cache()
+    rows = conn.execute(
+        _LIVE_CHECKS_SQL + "SELECT j.id, j.title, j.company, j.location, j.raw_jd_text, v.audit_result, "
+        "j.archived_at FROM live v JOIN jobs j ON j.id = v.job_id "
+        f"WHERE v.category = ? AND v.pattern = ? AND v.audit_score >= ? AND {_RESTORABLE_JOB_SQL} "
+        "ORDER BY v.checked_at, v.id",
+        (_NO_WINDOW, rule[0], rule[1], DASHBOARD_SCORE_MIN),
+    ).fetchall()
+    latest = {r[0]: r for r in rows}  # ascending order, so the last check of a job wins
+    restored = 0
+    for job_id, title, company, location, jd, audit_result, archived_at in latest.values():
+        if prefilter_score(title, company or "", jd_is_usable(jd), location=location or "") != (None, None):
+            continue
+        try:
+            scored = json.loads(audit_result)
+        except (TypeError, ValueError):
+            continue
+        score = scored.get("relevance_score") if isinstance(scored, dict) else None
+        if not isinstance(score, int) or isinstance(score, bool):
+            continue
+        write_score(conn, job_id, scored)
+        write_audit(conn, job_id, "relevance_score", 1, score, changed_by=RESTORED_BY, commit=False)
+        if archived_at is None:
+            restored += 1
+    record_decision(conn, rule, "removed", now=moment)
+    return restored
+
+
+def pending_good_counts(conn: sqlite3.Connection) -> dict[Rule, int]:
+    """Jobs per rule that a removal would try to restore: good checks newer than the latest decision.
+
+    Same job conditions as :func:`after_rule_removed`, not archived. It does not re-run the prefilter,
+    so it is an upper bound on what comes back.
+    """
+    rows = conn.execute(
+        _LIVE_CHECKS_SQL + "SELECT v.category, v.pattern, COUNT(DISTINCT v.job_id) FROM live v "
+        "JOIN jobs j ON j.id = v.job_id "
+        f"WHERE v.audit_score >= ? AND {_RESTORABLE_JOB_SQL} AND j.archived_at IS NULL "
+        "GROUP BY v.category, v.pattern",
+        (_NO_WINDOW, DASHBOARD_SCORE_MIN),
+    ).fetchall()
+    return {(r[0], r[1]): int(r[2]) for r in rows}

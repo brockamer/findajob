@@ -127,7 +127,7 @@ def undo_my_rule(
     """
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)
-    removed = user_rules.request_remove_title_rule(db, rule_id) == "done"
+    removed = user_rules.request_remove_title_rule(db, rule_id).status == "done"
     if wants_learned(next):
         target = learned_url(done="my_rule_undone") if removed else learned_url(error="rule_gone")
     else:

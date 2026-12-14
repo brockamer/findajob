@@ -96,9 +96,8 @@ SQLite is the single source of truth. Do not add new transition logic to
 action is the `request_*` gate function first (built on a `findajob.actions`
 helper), then the web handlers. Confirming a rejection email, with or without
 a different job picked, is one gate, `request_record_rejection_email`, called by
-both the rejection-email page and the Next steps card. Removing a title rule the
-user added goes through `findajob.user_rules.request_remove_title_rule`, the one
-removal gate, from both Learned and the rules page.
+both the rejection-email page and the Next steps card. Removing a title rule, any title rule, whatever wrote it, goes through
+`findajob.user_rules.request_remove_title_rule`, the one removal gate, from Learned, Next steps and the rules page.
 Which transitions spawn generator subprocesses (prep, interview prep, speculative research) is in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md).
 
 ### Path Resolution

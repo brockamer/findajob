@@ -1071,8 +1071,8 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
     string match. Raises ConfigError if the file is missing or the pattern is not
     present. Empties out the category key when it becomes empty so a stale
     'auto_added: []' block doesn't linger. Preserves other categories and
-    context_suppressors. Atomic write. Like add, does NOT call _reset_cache
-    (the only cache reader is scorer_prefilter in the triage subprocess).
+    context_suppressors. Atomic write. Like add, does NOT call `_reset_cache`; a caller that re-reads
+    the rules in the same process resets it (the title-rule restore does).
 
     YAML `#` comments are not preserved across writes (same as add — safe_load
     + hand-rolled emit).
@@ -1254,7 +1254,8 @@ def _yaml_scalar(s: str) -> str:
 
 
 def _reset_cache() -> None:
-    """Test-only. Clears module-level caches and warning dedup."""
+    """Clears module-level caches and warning dedup. Tests call it; `title_rule_audit.after_rule_removed`
+    calls it after a rule leaves the file, so its prefilter re-check reads the rules now on disk."""
     global _hard_reject_cache, _in_domain_cache, _companies_cache
     _hard_reject_cache = None
     _in_domain_cache = None
