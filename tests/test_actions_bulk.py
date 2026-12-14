@@ -214,7 +214,7 @@ def test_a_locked_database_stops_the_batch_rolls_back_and_reports_the_rest(monke
         other.close()
 
 
-def test_another_error_rolls_back_sends_notices_for_jobs_already_changed_and_is_raised(monkeypatch, db):
+def test_another_error_rolls_back_sends_notices_for_jobs_already_changed_and_is_raised(monkeypatch, db, root):
     _job(db, "scored", fp="b", company="Birch Lane")
     sent: list[str] = []
     monkeypatch.setattr(actions, "notify_waitlist_resurface", lambda conn, co: sent.append(co))
@@ -231,6 +231,11 @@ def test_another_error_rolls_back_sends_notices_for_jobs_already_changed_and_is_
         actions.request_bulk(db, "pass", ["a", "b"], reason="Not relevant")
     assert sent == ["Acme"]
     assert not db.in_transaction
+    other = sqlite3.connect(root / "pipeline.db")
+    try:
+        assert other.execute("SELECT title FROM jobs WHERE fingerprint='b'").fetchone() == ("Sr Ops",)
+    finally:
+        other.close()
 
 
 def test_one_event_logs_the_counts(db, root):
@@ -245,3 +250,24 @@ def test_one_event_logs_the_counts(db, root):
         "skipped": 1,
         "not_tried": 0,
     }
+
+
+def test_a_failing_notice_never_hides_the_changed_jobs(monkeypatch, db, root):
+    def boom(conn, company):
+        raise RuntimeError("notify down")
+
+    monkeypatch.setattr(actions, "notify_waitlist_resurface", boom)
+    result = actions.request_bulk(db, "pass", ["a", "b"], reason="Not relevant")
+    assert result.changed == ("a", "b")
+    assert '"bulk_notice_failed"' in (root / "events.jsonl").read_text()
+
+
+def test_a_notice_lookup_failure_is_logged_with_the_error_type_only(root):
+    actions._bulk_notices(object(), ["a"])  # type: ignore[arg-type]
+    line = [x for x in (root / "events.jsonl").read_text().splitlines() if "bulk_notice_failed" in x]
+    assert len(line) == 1 and json.loads(line[0])["error"] == "AttributeError" and "company" not in line[0]
+
+
+def test_the_listed_actions_are_exactly_the_gate_map():
+    assert actions.BULK_ACTIONS == ("later", "pass", "withdrew", "archive", "unarchive")
+    assert set(actions.BULK_ACTIONS) == set(actions._BULK_GATES)

@@ -3000,12 +3000,13 @@ def request_unarchive(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
 
 
 BULK_CAP = 500
-BULK_ACTIONS: tuple[str, ...] = ("later", "pass", "withdrew", "archive", "unarchive")
 
 
 @dataclass(frozen=True)
 class BulkResult:
     """Outcome of :func:`request_bulk`, as fingerprints in the order they were tried.
+
+    ``not_tried`` is in the order they would have been tried.
 
     ``changed``: the gate answered ``done``. ``already``: the gate answered ``already``.
     ``skipped``: every other outcome (``not_found``, ``wrong_stage``, ``prep_running``,
@@ -3026,6 +3027,7 @@ _BULK_GATES: dict[str, Callable[[sqlite3.Connection, str, str | None], ActionRes
     "archive": lambda db, fp, reason: request_archive(db, fp),
     "unarchive": lambda db, fp, reason: request_unarchive(db, fp),
 }
+BULK_ACTIONS: tuple[str, ...] = tuple(_BULK_GATES)
 
 
 def _bulk_notices(db: sqlite3.Connection, changed: Sequence[str]) -> None:
@@ -3055,8 +3057,11 @@ def _bulk_notices(db: sqlite3.Connection, changed: Sequence[str]) -> None:
                     log_event("bulk_notice_failed", company=company, error=type(exc).__name__)
                 except Exception:
                     pass
-    except Exception:
-        pass
+    except Exception as exc:
+        try:
+            log_event("bulk_notice_failed", error=type(exc).__name__)
+        except Exception:
+            pass
 
 
 def request_bulk(
@@ -3073,8 +3078,10 @@ def request_bulk(
     connection with an open transaction (``RuntimeError``) are refused before any gate runs.
 
     A locked database rolls back the open transaction, stops, and reports the current and
-    remaining jobs as ``not_tried``. Any other exception rolls back and is re-raised after the
-    notices for the jobs already changed. Pass and withdrew call their gate with ``notify=False``;
+    remaining jobs as ``not_tried``. Any other exception rolls back the open transaction and is re-raised after the
+    notices for the jobs already changed. A gate that raises after its own commit (a folder move
+    or an event write failing) has still changed its job: the rollback covers only the open
+    transaction. Pass and withdrew call their gate with ``notify=False``;
     one waitlist notice per company goes after the loop. One ``bulk_action`` event logs the counts.
     """
     if action not in _BULK_GATES:
