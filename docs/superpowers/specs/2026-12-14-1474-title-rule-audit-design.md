@@ -123,8 +123,8 @@ The picking order:
 
 After Phase 2 and the null-score retry, under the same `paused` and `offline` flags: no check while
 scoring is paused or the network is down. Each check runs one at a time. At the first `FreeModelsPaused`
-(any reason) or `LLMSpendCeilingExceeded`, the audit stops for the run and logs
-`title_rule_audit_stopped` with `reason`, `job_id` and `checked` (the checks stored before the stop). Any other error on one job logs `title_rule_audit_error` and
+(any reason), `LLMSpendCeilingExceeded` or failure to save a call's cost row, the audit stops for the run and logs
+`title_rule_audit_stopped` with `reason` (`cost_log_failed` when the cost row did not save), `job_id` and `checked` (the checks stored before the stop). Any other error on one job logs `title_rule_audit_error` and
 the audit moves on to the next job. An error that escapes the audit is logged and never fails triage.
 
 ### The scorer call
@@ -320,6 +320,7 @@ because both read the same "Not open to" line too broadly, is not found.
 - The Rules card line for exactly one starting rule and nothing else is "1 rule hides jobs.", with no "Undo it" because a starting rule has no Undo; every other case keeps the existing line.
 - The restore uses each job's latest check, and restores only when that latest check is a good match.
 - Rule ids: `operator_added` ids are unchanged; other categories hash `len(category):category:pattern` (16 hex), so two rules cannot share an id.
+- The cost row is committed before the check row, and a failure to save the cost row stops the audit for the run (`reason="cost_log_failed"`), so the free-day count never misses a paid or free call.
 - The stop event `title_rule_audit_stopped` carries `reason`, `job_id` and `checked` (checks stored before the stop).
 - The summary card title has no singular form: it shows only when 4 or more rules are flagged.
 - Undo on Learned carries `n` in its redirect only when at least one job came back (`n` missing and `n=0` read the same).

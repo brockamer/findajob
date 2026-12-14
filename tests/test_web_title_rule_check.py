@@ -108,7 +108,9 @@ def test_the_show_notice_on_next_and_learned(client: TestClient, n: str, text: s
 
 
 def test_the_notice_needs_done_not_the_error_parameter(client: TestClient) -> None:
-    body = visible_text(client.get("/next/?action_error=rule_shown&n=2").text)
+    html = client.get("/next/?action_error=rule_shown&n=2").text
+    assert_plain(html)
+    body = visible_text(html)
     assert "will show again" not in body
 
 

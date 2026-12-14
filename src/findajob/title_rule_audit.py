@@ -1,4 +1,4 @@
-"""Storage for the scorer's spot checks of title-rule rejects (#1474).
+"""Spot checks of title-rule rejects by the scorer: storage, candidate picking, the run step and the flag query (#1474).
 
 The only reader and writer of ``title_rule_checks`` and ``title_rule_decisions`` (migration 0028).
 Nothing in scoring, the shadow loop or ``feedback_log`` reads them. Holds the storage helpers, candidate
@@ -281,7 +281,8 @@ def run_audit(
 ) -> int:
     """Send a few Stage-1 title rejects to the scorer and store what it says. Returns the checks stored.
 
-    Stops at the first pause or spend-ceiling stop; any other error skips that job. Never changes a job.
+    Stops for the run at the first pause or spend-ceiling stop, or when saving a call's cost row fails
+    (``reason="cost_log_failed"``); any other error skips that job. Never changes a job.
     Every call is logged to ``cost_log`` (the free-model day allowance counts those rows) and committed.
     """
     if not job_ids:
