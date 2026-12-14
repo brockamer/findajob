@@ -10,7 +10,12 @@ After a batch the route redirects with a few short parameters (``bulk``, ``bulk_
 ``bulk_already``, ``bulk_skipped``, ``bulk_skip``, ``bulk_busy``). ``parse_result`` reads
 them back and never echoes request text: names pass ``parse_fingerprint``, numbers a
 strict digit match capped at ``BULK_CAP``, and unknown codes give ``None``. Titles in the
-line come only from the database. The line cannot be checked against the database, so a
+line come only from the database.
+
+A job already in the target state is neither changed nor skipped; the line shows it as the
+"already" tail (D1). Ticked jobs that left the view are counted as skipped and named, while
+unknown or malformed ones are dropped (D2). Named titles follow the view's sort order,
+left-the-view jobs after gate refusals, at most five (D4). The line cannot be checked against the database, so a
 reload repeats it until the user navigates away (D8).
 """
 
@@ -161,12 +166,15 @@ def parse_result(params: Mapping[str, str]) -> BulkOutcome | None:
             return None
         counts[key] = value
     skipped = counts["bulk_skipped"]
+    limit = min(MAX_NAMED, skipped)
     names: list[str] = []
-    for part in (params.get("bulk_skip") or "").split(","):
+    for part in (params.get("bulk_skip") or "").split(",", MAX_NAMED * 2):
         name = parse_fingerprint(part)
-        if name is not None:
+        if name is not None and name not in names:
             names.append(name)
-    named = tuple(names[: min(MAX_NAMED, skipped)])
+        if len(names) >= limit:
+            break
+    named = tuple(names)
     return BulkOutcome(code, changed, counts["bulk_already"], skipped, named, counts["bulk_busy"])
 
 

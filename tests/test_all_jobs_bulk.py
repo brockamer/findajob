@@ -158,3 +158,16 @@ def test_a_synthetic_title_loses_its_prefix_and_missing_rows_fall_into_more(db):
 def test_no_readable_title_drops_the_colon_part(db):
     out = B.parse_result({"bulk": "later", "bulk_n": "0", "bulk_skipped": "1", "bulk_skip": "zz"})
     assert B.bulk_line(db, out) == "No jobs changed. 1 skipped because it changed or findajob is working on it."
+
+
+def test_a_long_crafted_skip_list_yields_at_most_five_names():
+    skip = ",".join(["a", "b", "c", "d", "e", "f", "g"]) + "," * 1000
+    o = B.parse_result({"bulk": "later", "bulk_n": "0", "bulk_skipped": "9", "bulk_skip": skip})
+    assert o.named == ("a", "b", "c", "d", "e")
+    o = B.parse_result({"bulk": "later", "bulk_n": "0", "bulk_skipped": "9", "bulk_skip": "," * 1000 + "a"})
+    assert len(o.named) <= 5
+
+
+def test_duplicate_skip_names_are_dropped_in_order():
+    o = B.parse_result({"bulk": "later", "bulk_n": "0", "bulk_skipped": "3", "bulk_skip": "a,a,b"})
+    assert o.named == ("a", "b")
