@@ -80,19 +80,65 @@ def record_decision(conn: sqlite3.Connection, rule: Rule, decision: Decision, *,
     )
 
 
+# Shared by rule_counts and the flagged titles query: checks in the window newer than the rule's latest decision.
+_LIVE_CHECKS_SQL: Final = (
+    "WITH last AS ("
+    " SELECT category, pattern, MAX(decided_at) AS at FROM title_rule_decisions GROUP BY category, pattern), "
+    "live AS ("
+    " SELECT c.* FROM title_rule_checks c "
+    " LEFT JOIN last l ON l.category = c.category AND l.pattern = c.pattern "
+    " WHERE c.checked_at >= ? AND (l.at IS NULL OR c.checked_at > l.at)) "
+)
+
+
 def rule_counts(conn: sqlite3.Connection, *, now: datetime) -> dict[Rule, RuleCounts]:
     """Checks per rule in the window that are newer than the rule's latest decision."""
     rows = conn.execute(
-        "WITH last AS ("
-        " SELECT category, pattern, MAX(decided_at) AS at FROM title_rule_decisions GROUP BY category, pattern) "
-        "SELECT c.category, c.pattern, COUNT(*), SUM(c.audit_score >= ?) "
-        "FROM title_rule_checks c "
-        "LEFT JOIN last l ON l.category = c.category AND l.pattern = c.pattern "
-        "WHERE c.checked_at >= ? AND (l.at IS NULL OR c.checked_at > l.at) "
-        "GROUP BY c.category, c.pattern",
-        (DASHBOARD_SCORE_MIN, stamp(now - timedelta(days=WINDOW_DAYS))),
+        _LIVE_CHECKS_SQL + "SELECT category, pattern, COUNT(*), SUM(audit_score >= ?) "
+        "FROM live GROUP BY category, pattern",
+        (stamp(now - timedelta(days=WINDOW_DAYS)), DASHBOARD_SCORE_MIN),
     ).fetchall()
     return {(r[0], r[1]): RuleCounts(checks=int(r[2]), good=int(r[3])) for r in rows}
+
+
+def is_flagged(counts: RuleCounts) -> bool:
+    return counts.good >= FLAG_MIN_GOOD and counts.checks > 0 and Fraction(counts.good, counts.checks) >= FLAG_MIN_SHARE
+
+
+@dataclass(frozen=True)
+class FlaggedRule:
+    category: str
+    pattern: str
+    checks: int
+    good: int
+    titles: tuple[str, ...]
+
+
+def flagged_rules(
+    conn: sqlite3.Connection,
+    rules: Sequence[tuple[str, str]],
+    *,
+    now: datetime | None = None,
+) -> list[FlaggedRule]:
+    """Rules in ``rules`` that keep hiding good matches. Two statements whatever the number of rules."""
+    moment = now or datetime.now(UTC)
+    in_file = {rule_key(c, p) for c, p in rules}
+    flagged = {r: n for r, n in rule_counts(conn, now=moment).items() if r in in_file and is_flagged(n)}
+    if not flagged:
+        return []
+    rows = conn.execute(
+        _LIVE_CHECKS_SQL + "SELECT v.category, v.pattern, j.title FROM live v JOIN jobs j ON j.id = v.job_id "
+        "WHERE v.audit_score >= ? ORDER BY v.checked_at DESC, v.id DESC",
+        (stamp(moment - timedelta(days=WINDOW_DAYS)), DASHBOARD_SCORE_MIN),
+    ).fetchall()
+    titles: dict[Rule, list[str]] = {}
+    for category, pattern, title in rows:
+        if (category, pattern) in flagged:
+            seen = titles.setdefault((category, pattern), [])
+            if title not in seen:
+                seen.append(title)
+    out = [FlaggedRule(r[0], r[1], n.checks, n.good, tuple(titles.get(r, ()))) for r, n in flagged.items()]
+    return sorted(out, key=lambda f: (-f.good, f.category, f.pattern))
 
 
 def free_calls_today(conn: sqlite3.Connection, *, now: datetime) -> int:
