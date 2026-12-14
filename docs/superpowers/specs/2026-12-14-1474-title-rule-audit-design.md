@@ -300,4 +300,4 @@ because both read the same "Not open to" line too broadly, is not found.
 
 ## Follow-ups
 
-- Narrow a title rule instead of removing it: per-rule exceptions (Low).
+- #1537: narrow a title rule instead of removing it, with per-rule exceptions (Low).
