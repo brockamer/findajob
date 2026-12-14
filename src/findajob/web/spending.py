@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 from findajob import cost_rollups
-from findajob.llm.model_resolver import GROUPS, default_config_dir, role_info
+from findajob.llm.model_resolver import default_config_dir, role_info
 from findajob.openrouter_credits import CreditLookup
 from findajob.spend_ceiling import _WARNING_THRESHOLD
 from findajob.timeutil import day_window_start_utc
@@ -61,14 +61,21 @@ JOBS_NOTE = "Checking each new job costs a little too. That is in the totals abo
 JOBS_CAP = "The 20 most recent jobs."
 JOBS_EMPTY = "Nothing yet. Costs show here once findajob researches a job for you."
 
-# String 63, keyed by the role groups of ``model_resolver.GROUPS``.
+# The rule check is not a role group of ``model_resolver.GROUPS``: it has no role of its own.
+RULES_GROUP = "rules"
+
+# String 63, keyed by the role groups of ``model_resolver.GROUPS`` and the rule check.
 GROUP_WORDS: dict[str, str] = {
     "scoring": "Checking the match",
+    "rules": "Checking your rules",
     "research": "Researching the company",
     "application": "Writing the application",
     "interview": "Interview prep",
     "other": "Other",
 }
+
+# The order of the per-job lines.
+LINE_ORDER = ("scoring", RULES_GROUP, "research", "application", "interview", "other")
 
 # The per-job list shows this many jobs; the note under it says so when it is full.
 JOBS_LIMIT = 20
@@ -164,6 +171,7 @@ def operation_groups(config_dir: Path | None = None) -> dict[str, str]:
                 groups[operation] = info.group
     groups.setdefault("score", "scoring")
     groups.setdefault("rescore", "scoring")
+    groups.setdefault("title_rule_audit", RULES_GROUP)
     groups.setdefault("podcast_tts", "interview")
     return groups
 
@@ -214,7 +222,7 @@ def _job_rows(db: sqlite3.Connection, groups: Mapping[str, str]) -> tuple[tuple[
         for op in breakdowns.get(cost.job_id, []):
             group = group_of(groups, op.operation)
             per_group[group] = per_group.get(group, 0.0) + op.cost_usd
-        lines = tuple(GroupLine(GROUP_WORDS[g], format_cost(per_group[g])) for g in GROUPS if g in per_group)
+        lines = tuple(GroupLine(GROUP_WORDS[g], format_cost(per_group[g])) for g in LINE_ORDER if g in per_group)
         rows.append(
             JobRow(
                 title=title,

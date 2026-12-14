@@ -311,3 +311,18 @@ def _isolate_api_key_env():
         os.environ.pop(name, None)
         if value is not None:
             os.environ[name] = value
+
+
+@pytest.fixture
+def title_rule_audit_on():
+    """Opt a test in to the real title rule audit step in triage (#1474); see ``_title_rule_audit_off``."""
+
+
+@pytest.fixture(autouse=True)
+def _title_rule_audit_off(request, monkeypatch):
+    """Triage tests that never mention the audit must not reach the scorer for it: no-op the step."""
+    if "title_rule_audit_on" in request.fixturenames:
+        return
+    from findajob.triage import orchestrator
+
+    monkeypatch.setattr(orchestrator, "_run_title_rule_audit", lambda conn, candidate_profile, job_ids: None)

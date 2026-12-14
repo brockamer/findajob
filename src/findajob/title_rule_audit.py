@@ -17,10 +17,14 @@ from typing import Final, Literal
 
 from findajob import config_loader
 from findajob.actions import DASHBOARD_SCORE_MIN
+from findajob.audit import log_event
 from findajob.classification import jd_is_usable
+from findajob.cost_tracking import log_call, role_model
 from findajob.llm import model_resolver
 from findajob.llm.free_mode import next_utc_midnight
+from findajob.llm.openrouter import FreeModelsPaused, LLMSpendCeilingExceeded
 from findajob.scorer_prefilter import TITLE_REJECT_NOTE_PREFIX, passes_after_title
+from findajob.scoring import score_job_llm
 
 PAID_CHECKS_PER_RUN: Final = 5
 FREE_CHECKS_PER_UTC_DAY: Final = 5
@@ -192,3 +196,79 @@ def pick(
     rng.shuffle(live)
     live.sort(key=lambda r: counts.get(r, empty).checks)
     return [rng.choice(sorted(groups[r], key=lambda c: c.job_id)) for r in live[: max(0, limit)]]
+
+
+def usable_score(scored: Mapping[str, object]) -> int | None:
+    """The 1 to 10 score of a real scorer answer, or ``None`` for anything else (a bool is not a score)."""
+    if scored.get("score_status") != "scored" or scored.get("scored_by") != "llm":
+        return None
+    score = scored.get("relevance_score")
+    if isinstance(score, int) and not isinstance(score, bool) and 1 <= score <= 10:
+        return score
+    return None
+
+
+def run_audit(
+    conn: sqlite3.Connection,
+    candidate_profile: str,
+    job_ids: Sequence[str],
+    *,
+    now: datetime | None = None,
+    rng: random.Random | None = None,
+) -> int:
+    """Send a few Stage-1 title rejects to the scorer and store what it says. Returns the checks stored.
+
+    Stops at the first pause or spend-ceiling stop; any other error skips that job. Never changes a job.
+    Every call is logged to ``cost_log`` (the free-model day allowance counts those rows) and committed.
+    """
+    if not job_ids:
+        return 0
+    moment = now or datetime.now(UTC)
+    rules, suppressors = config_loader.load_hard_reject_patterns()
+    candidates = find_candidates(conn, job_ids, rules, suppressors)
+    chosen = pick(
+        candidates,
+        rule_counts(conn, now=moment),
+        allowance(conn, now=moment),
+        rng or random.Random(),
+    )
+    stored = 0
+    for cand in chosen:
+        try:
+            scored, latency_ms, completion = score_job_llm(
+                cand.title, cand.company, cand.location, cand.jd, candidate_profile
+            )
+            model = completion.model if completion is not None else role_model("job_scorer")
+            log_call(
+                conn,
+                job_id=cand.job_id,
+                operation=OPERATION,
+                model=model,
+                latency_ms=latency_ms,
+                success=True,
+                cost_usd_override=(completion.cost_usd if completion is not None else 0.0),
+                input_tokens_override=(completion.prompt_tokens if completion is not None else 0),
+                output_tokens_override=(completion.completion_tokens if completion is not None else 0),
+            )
+            score = usable_score(scored)
+            if score is not None:
+                record_check(
+                    conn,
+                    job_id=cand.job_id,
+                    rule=cand.rule,
+                    audit_score=score,
+                    model=model,
+                    audit_result=dict(scored),
+                    now=moment,
+                )
+                stored += 1
+            conn.commit()
+        except (FreeModelsPaused, LLMSpendCeilingExceeded) as e:
+            conn.rollback()
+            reason = e.reason if isinstance(e, FreeModelsPaused) else "spend_ceiling"
+            log_event("title_rule_audit_stopped", reason=reason, job_id=cand.job_id)
+            break
+        except Exception as e:  # noqa: BLE001 - one bad job must not stop the others
+            conn.rollback()
+            log_event("title_rule_audit_error", job_id=cand.job_id, error=f"{type(e).__name__}: {e}")
+    return stored

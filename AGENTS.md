@@ -127,6 +127,7 @@ Stage 2: in-domain + no JD → score 5/6, no LLM.
 The location gate is a recognizer, not a matcher: it compares states and countries, never
 cities, anything it cannot place passes to the scorer, and a target line it cannot read turns
 it off. Keep it that way — a wrong Stage-1 reject is never seen by the LLM or the operator.
+Each triage run sends up to 5 Stage-1 title rejects (5 a UTC day on a free scorer) to the scorer through `findajob.title_rule_audit` (#1474); the check never changes a score, a stage or `feedback_log`, and a rule that keeps hiding good matches is shown to the user.
 Never rely on LLM prompt instructions alone for boolean classification tasks.
 
 ### Cost Tracking Is Native

@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
+from findajob import title_rule_audit
 from findajob.audit import log_event, write_audit
 from findajob.classification import is_aggregator_company, is_ingest_noise_title
 from findajob.cleaning import (
@@ -76,6 +77,18 @@ def _run_shadow_pass(conn: sqlite3.Connection, candidate_profile: str) -> None:
         run_shadow_pass(conn, history)
     except Exception as e:  # noqa: BLE001 — shadow must never crash triage
         log_event("shadow_pass_failed", error=f"{type(e).__name__}: {e}")
+
+
+def _run_title_rule_audit(conn: sqlite3.Connection, candidate_profile: str, job_ids: list[str]) -> None:
+    """Spot-check a few Stage-1 title rejects with the scorer (#1474). Never raises, never changes a job."""
+    try:
+        title_rule_audit.run_audit(conn, candidate_profile, job_ids)
+    except Exception as e:  # noqa: BLE001 - the audit must never crash triage
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log_event("title_rule_audit_error", error=f"{type(e).__name__}: {e}")
 
 
 def _flush_duplicate_groups(conn: sqlite3.Connection, pending: list[tuple[str, str]]) -> None:
@@ -608,6 +621,7 @@ def main(gmail_since_days: int | None = None):
         )
         print(f"  Scoring skipped: {refusal}", flush=True)
 
+    title_rejects: list[str] = []
     if to_score and not paused and not offline:
         score_total = len(to_score)
         log_event("scoring_started", total=score_total, workers=SCORE_WORKERS)
@@ -657,6 +671,8 @@ def main(gmail_since_days: int | None = None):
 
                 stage = write_score(conn, job_id, scored)
                 conn.commit()
+                if title_rule_audit.is_title_reject(scored, completion):
+                    title_rejects.append(job_id)
                 write_audit(conn, job_id, "stage", "enriched", stage)
                 scored_count += 1
 
@@ -697,6 +713,7 @@ def main(gmail_since_days: int | None = None):
         rescored = score_null_manual_review_rows(conn, candidate_profile)
         if rescored:
             log_event("null_score_retry_complete", rescored=rescored)
+        _run_title_rule_audit(conn, candidate_profile, title_rejects)
 
     _run_shadow_pass(conn, candidate_profile)
 

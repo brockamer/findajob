@@ -414,7 +414,7 @@ Under **Details**, one line per group of matches gives the jobs with an answer, 
 
 ## Spending (`/spending/`)
 
-Spending shows what findajob's AI work has cost, each figure as your AI provider charged it: **This week**, **This month so far**, **Likely this month** (if the last seven days' pace keeps up) and **Credit left**. When your monthly budget is nearly or fully used, a notice says so with **Change budget**; with no budget set the page offers **Set a budget**. **Cost per job** lists the 20 most recent jobs researched for you, each with a **What it paid for** disclosure, and says what researching and writing a job usually costs. Checking each new job costs a little too; that is in the totals, not in the list. For what findajob adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
+Spending shows what findajob's AI work has cost, each figure as your AI provider charged it: **This week**, **This month so far**, **Likely this month** (if the last seven days' pace keeps up) and **Credit left**. When your monthly budget is nearly or fully used, a notice says so with **Change budget**; with no budget set the page offers **Set a budget**. **Cost per job** lists the 20 most recent jobs researched for you, each with a **What it paid for** disclosure, and says what researching and writing a job usually costs. Checking each new job costs a little too; that is in the totals, not in the list. A job that was researched can also show **Checking your rules** in **What it paid for**. For what findajob adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
 
 ---
 
