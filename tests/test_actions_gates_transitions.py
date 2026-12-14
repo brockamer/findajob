@@ -12,6 +12,7 @@ folder is where it was, there is no ``feedback_log`` row and there is no audit r
 
 from __future__ import annotations
 
+import inspect
 import sqlite3
 from pathlib import Path
 
@@ -913,3 +914,34 @@ class TestReattributeCandidates:
         for n in range(12):
             _job(db, "applied", fp=f"fp{n}")
         assert len(actions.reattribute_candidates(db, "Acme", "")) == 10
+
+
+def test_reject_and_withdraw_take_a_keyword_only_notify_that_defaults_to_true() -> None:
+    for gate in (actions.request_reject, actions.request_withdraw):
+        p = inspect.signature(gate).parameters["notify"]
+        assert p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is True
+
+
+def _notices(calls):
+    return [c for c in calls if any("notify.py" in a for a in c)]
+
+
+def test_reject_with_notify_false_rejects_writes_feedback_and_sends_nothing(db, popen_calls):
+    _job(db, "scored")
+    _job(db, "waitlisted", fp="other")
+    assert actions.request_reject(db, "fp", "Not relevant", notify=False) == ActionResult("done", stage="rejected")
+    assert _feedback_rows(db) == 1 and _notices(popen_calls) == []
+
+
+def test_withdraw_with_notify_false_sends_nothing(db, popen_calls):
+    _job(db, "applied")
+    _job(db, "waitlisted", fp="other")
+    assert actions.request_withdraw(db, "fp", notify=False) == ActionResult("done", stage="withdrawn")
+    assert _notices(popen_calls) == []
+
+
+def test_reject_by_default_still_sends_the_notice(db, popen_calls):
+    _job(db, "scored")
+    _job(db, "waitlisted", fp="other")
+    actions.request_reject(db, "fp", "Not relevant")
+    assert len(_notices(popen_calls)) == 1

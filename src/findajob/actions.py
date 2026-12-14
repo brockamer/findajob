@@ -2646,8 +2646,13 @@ def request_waitlist(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     return ActionResult("done", stage="waitlisted")
 
 
-def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None) -> ActionResult:
+def request_reject(
+    db: sqlite3.Connection, fingerprint: str, reason: str | None, *, notify: bool = True
+) -> ActionResult:
     """Reject a job. Board ``/reject``, materials ``/reject``.
+
+    ``notify=False`` (the All jobs batch, ``request_bulk``) skips the waitlist notice;
+    the caller sends it once per company.
 
     Gate order: unknown fingerprint (``not_found``) -> already ``rejected``
     (``already``) -> prep running (``prep_running``) -> a stage outside
@@ -2671,7 +2676,8 @@ def request_reject(db: sqlite3.Connection, fingerprint: str, reason: str | None)
         handle_rejection(db, job, (reason or "").strip() or "Other", expect_stage=job["stage"])
     except StageMoved:
         return _missed_write(db, job["id"], "rejected")
-    notify_waitlist_resurface(db, job["company"])
+    if notify:
+        notify_waitlist_resurface(db, job["company"])
     return ActionResult("done", stage="rejected")
 
 
@@ -2713,8 +2719,11 @@ def request_un_interview(db: sqlite3.Connection, fingerprint: str) -> ActionResu
     return ActionResult("done", stage=un_interview_job(db, job))
 
 
-def request_withdraw(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+def request_withdraw(db: sqlite3.Connection, fingerprint: str, *, notify: bool = True) -> ActionResult:
     """Withdraw from an application. Board ``/withdraw``.
+
+    ``notify=False`` (the All jobs batch, ``request_bulk``) skips the waitlist notice;
+    the caller sends it once per company.
 
     Gate order: unknown fingerprint (``not_found``) -> already ``withdrawn``
     (``already``) -> a stage outside :data:`WITHDRAW_FROM` (``wrong_stage``) -> stage
@@ -2732,7 +2741,8 @@ def request_withdraw(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
         _transition_stage(db, job, "withdrawn", event_name="web_withdrawn", expect_stage=job["stage"])
     except StageMoved:
         return _missed_write(db, job["id"], "withdrawn")
-    notify_waitlist_resurface(db, job["company"])
+    if notify:
+        notify_waitlist_resurface(db, job["company"])
     return ActionResult("done", stage="withdrawn")
 
 
