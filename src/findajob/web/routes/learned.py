@@ -74,23 +74,18 @@ def _now() -> datetime:
 
 
 def user_rules_for_card() -> list[user_rules.UserRule]:
-    """The rules the user added. A rules file that cannot be read gives none."""
+    """The rules the user added. A rules file that cannot be read (or opened, or decoded) gives none."""
     try:
         return user_rules.title_rules()
-    except ConfigError:
+    except (ConfigError, OSError, UnicodeError):
         return []
-
-
-def my_rules() -> list[learned.UserRuleInUse]:
-    """The user's title rules in plain words. A rules file that cannot be read shows none."""
-    return learned.user_rules_in_use(user_rules_for_card())
 
 
 def title_rule_patterns() -> list[tuple[str, str]]:
     """Every title rule as ``(category, pattern)``, in file order. A rules file that cannot be read gives none."""
     try:
         return load_hard_reject_patterns()[0]
-    except ConfigError:
+    except (ConfigError, OSError, UnicodeError):
         return []
 
 

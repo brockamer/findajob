@@ -6,23 +6,24 @@ fictional. Rules are set through a rules file, never through the loader's cache.
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import config_loader, user_rules
+from findajob import config_loader, scorer_prefilter, user_rules
 from findajob.web import return_to
 from findajob.web.app import create_app
-from tests.job_page_seed import _connect, client_for, make_base
+from tests.job_page_seed import _connect, client_for, make_base, seed_job
 from tests.plain_copy import assert_plain, visible_text
 from tests.test_web_next_steps import (  # noqa: F401  # fixtures are used by name
     _clock,
     _config,
     _credit,
 )
-from tests.title_rule_seed import seed_decision, seed_flagged, write_rules
+from tests.title_rule_seed import seed_check, seed_decision, seed_flagged, write_rules
 
 # ruff: noqa: F811 - the imported fixtures are named again as test arguments
 
@@ -32,6 +33,21 @@ FRONT = r"\bfront\s+desk\b"
 RID = user_rules.rule_id(CATEGORY, SHIFT)
 SHOWN = "Done. New jobs like these will show again."
 KEPT = "OK, they stay hidden. findajob will ask again only if more good matches turn up."
+
+
+GOOD: dict[str, object] = {
+    "relevance_score": 8,
+    "interview_likelihood": 7,
+    "strengths_alignment": "Ran shipping for two sites.",
+    "industry_sector": "",
+    "comp_estimate": "",
+    "ai_notes": "Looks right",
+    "score_status": "scored",
+    "score_flag_reason": "",
+    "remote_status": "Unknown",
+    "scored_by": "llm",
+    "company_tier": "unknown",
+}
 
 
 @pytest.fixture()
@@ -83,7 +99,9 @@ def test_show_from_next_steps_answers_with_the_count(
 )
 def test_the_show_notice_on_next_and_learned(client: TestClient, n: str, text: str) -> None:
     for page in ("/next/", "/learned/"):
-        body = visible_text(client.get(f"{page}?done=rule_shown&n={n}").text)
+        html = client.get(f"{page}?done=rule_shown&n={n}").text
+        assert_plain(html)
+        body = visible_text(html)
         assert text in body and "abc" not in body and "99999" not in body
         if n in ("0", "abc", "99999"):
             assert "good match" not in body
@@ -97,8 +115,30 @@ def test_the_notice_needs_done_not_the_error_parameter(client: TestClient) -> No
 def test_show_removes_the_rule_and_restores_its_matches(base: Path, rules_path: Path) -> None:
     write_rules(rules_path, SHIFT, FRONT)
     seed_flagged(base, SHIFT)
+    job_id = seed_job(
+        base,
+        fingerprint="restore1",
+        url="https://example.org/restore1",
+        stage="scored",
+        title="Night Shift Supervisor",
+        company="Example Corp",
+        relevance_score=1,
+        scored_by="prefilter_stage1",
+        ai_notes=scorer_prefilter.TITLE_REJECT_NOTE_PREFIX + " a rule",
+        raw_jd_text="Coordinate weekly deliveries across two warehouses and keep the floor staffed each night.",
+    )
+    conn = _connect(base)
+    try:
+        seed_check(conn, job_id, (CATEGORY, SHIFT), 8, datetime.now(UTC), result=GOOD)
+    finally:
+        conn.close()
     r = _no_redirects(base).post(f"/learned/title-rules/{RID}/show", data={"next": "next"})
-    assert r.status_code == 303 and r.headers["location"].startswith("/next/?done=rule_shown")
+    assert r.status_code == 303 and r.headers["location"] == "/next/?done=rule_shown&n=1"
+    conn = _connect(base)
+    try:
+        assert conn.execute("SELECT relevance_score FROM jobs WHERE id = ?", (job_id,)).fetchone()[0] == 8
+    finally:
+        conn.close()
     assert SHIFT not in rules_path.read_text(encoding="utf-8") and FRONT in rules_path.read_text(encoding="utf-8")
 
 
@@ -110,8 +150,11 @@ def test_keep_records_the_decision_and_says_so(base: Path, client: TestClient, r
     assert _decisions(base) == [(CATEGORY, SHIFT, "kept")]
     assert SHIFT in rules_path.read_text(encoding="utf-8")
     page = client.get("/next/?done=rule_kept")
+    assert_plain(page.text)
     assert KEPT in visible_text(page.text)
-    assert "A rule may be hiding jobs you'd want" not in visible_text(client.get("/next/").text)
+    after = client.get("/next/").text
+    assert_plain(after)
+    assert "A rule may be hiding jobs you'd want" not in visible_text(after)
 
 
 def test_a_gone_rule_says_it_was_already_undone(base: Path, rules_path: Path) -> None:
@@ -120,8 +163,9 @@ def test_a_gone_rule_says_it_was_already_undone(base: Path, rules_path: Path) ->
     for action in ("show", "keep"):
         r = _no_redirects(base).post(f"/learned/title-rules/{other}/{action}", data={"next": "next"})
         assert r.status_code == 303 and r.headers["location"] == "/next/?action_error=rule_gone"
-    page = visible_text(_no_redirects(base).get("/next/?action_error=rule_gone").text)
-    assert "That rule was already undone." in page
+    gone = _no_redirects(base).get("/next/?action_error=rule_gone").text
+    assert_plain(gone)
+    assert "That rule was already undone." in visible_text(gone)
     assert _decisions(base) == []
 
 
@@ -167,7 +211,9 @@ def test_a_rule_the_user_decided_is_not_on_the_page(base: Path, client: TestClie
         seed_decision(conn, (CATEGORY, SHIFT), "kept", datetime.now(UTC))
     finally:
         conn.close()
-    assert "A rule may be hiding" not in visible_text(client.get("/next/").text)
+    html = client.get("/next/").text
+    assert_plain(html)
+    assert "A rule may be hiding" not in visible_text(html)
 
 
 def test_four_flagged_rules_are_one_summary_card_to_learned(base: Path, client: TestClient, rules_path: Path) -> None:
@@ -188,6 +234,30 @@ def test_an_unreadable_rules_file_shows_no_card(base: Path, client: TestClient, 
     config_loader._reset_cache()
     r = client.get("/next/")
     assert r.status_code == 200 and "A rule may be hiding" not in visible_text(r.text)
+    assert_plain(r.text)
+
+
+@pytest.mark.parametrize("bad", [b"\xff\xfe\x00bad", None])
+def test_an_unreadable_or_undecodable_rules_file_still_answers(
+    base: Path, client: TestClient, rules_path: Path, bad: bytes | None
+) -> None:
+    seed_flagged(base, SHIFT)
+    if bad is None:
+        write_rules(rules_path, SHIFT)
+        rules_path.chmod(0)
+    else:
+        rules_path.write_bytes(bad)
+    config_loader._reset_cache()
+    if bad is None and os.access(rules_path, os.R_OK):  # root ignores the mode: nothing to test
+        rules_path.chmod(0o644)
+        pytest.skip("file mode is not enforced for this user")
+    try:
+        for page in ("/next/", "/learned/"):
+            r = client.get(page)
+            assert r.status_code == 200 and "A rule may be hiding" not in visible_text(r.text)
+            assert_plain(r.text)
+    finally:
+        rules_path.chmod(0o644)
 
 
 def test_a_cross_site_post_to_show_is_refused_and_changes_nothing(base: Path, rules_path: Path) -> None:
