@@ -498,3 +498,69 @@ class TestWriteScore:
         assert row["shadow_adjustment"] == 0
         assert row["shadow_evidence"] is None
         conn.close()
+
+
+# ── LLM-only entry point (#1474) ──────────────────────────────────────────────
+
+_RULE_TITLE = "Night Shift Supervisor"
+
+
+def _seed_title_rule(monkeypatch):
+    """Make \\bshift\\s+supervisor\\b the one Stage-1 title rule (no suppressors)."""
+    import re
+
+    from findajob import config_loader
+
+    monkeypatch.setattr(
+        config_loader, "_hard_reject_cache", (re.compile(r"\bshift\s+supervisor\b", re.IGNORECASE), None)
+    )
+
+
+def test_score_job_still_prefilters_a_title_rule_without_the_llm(monkeypatch):
+    from findajob import scorer_prefilter
+
+    _seed_title_rule(monkeypatch)
+    captured = _capture_complete(monkeypatch)
+    result, latency, completion = scoring.score_job(_RULE_TITLE, "Example Corp", "Remote", _USABLE_JD, "P")
+    assert result["scored_by"] == "prefilter_stage1" and result["relevance_score"] == 1
+    assert result["ai_notes"].startswith(scorer_prefilter.TITLE_REJECT_NOTE_PREFIX)
+    assert completion is None and captured == {}
+
+
+def test_score_job_keeps_the_stage_1_5_fallback(monkeypatch):
+    from unittest.mock import MagicMock
+
+    _seed_title_rule(monkeypatch)
+    bad = MagicMock(text="not json", model="openrouter:test/scorer")
+    monkeypatch.setattr("findajob.scoring.complete", lambda **kw: bad)
+    monkeypatch.setattr("findajob.scoring.prefilter_score", lambda *a, **kw: (None, None))
+    result, _, completion = scoring.score_job(_RULE_TITLE, "Example Corp", "Remote", _USABLE_JD, "P")
+    assert result["scored_by"] == "prefilter_stage1" and result["relevance_score"] == 1
+    assert result["ai_notes"] == "LLM validation failed; hard-reject title pattern matched"
+    assert completion is bad
+
+
+def test_score_job_llm_skips_the_prefilter(monkeypatch):
+    _seed_title_rule(monkeypatch)
+    captured = _capture_complete(monkeypatch)
+    result, _, completion = scoring.score_job_llm(_RULE_TITLE, "Example Corp", "Remote", _USABLE_JD, "P")
+    assert result["scored_by"] == "llm" and result["relevance_score"] == 7
+    assert "CANDIDATE PROFILE:\nP" in captured["cached_prefix"]
+    assert completion is not None
+
+
+def test_score_job_llm_has_no_stage_1_5_fallback(monkeypatch):
+    from unittest.mock import MagicMock
+
+    _seed_title_rule(monkeypatch)
+    bad = MagicMock(text="not json", model="openrouter:test/scorer")
+    monkeypatch.setattr("findajob.scoring.complete", lambda **kw: bad)
+    result, _, _ = scoring.score_job_llm(_RULE_TITLE, "Example Corp", "Remote", _USABLE_JD, "P")
+    assert result["score_status"] == "manual_review" and result["scored_by"] == "llm"
+
+
+def test_score_job_llm_gives_the_target_locations(tmp_path, monkeypatch):
+    _denver_targets(tmp_path, monkeypatch)
+    captured = _capture_complete(monkeypatch)
+    scoring.score_job_llm("Product Manager", "Example Corp", "Seoul, South Korea", _USABLE_JD, "P")
+    assert "Denver, CO" in captured["cached_prefix"]  # no location gate here, same prompt as real scoring

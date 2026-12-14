@@ -38,6 +38,9 @@ from findajob.config_loader import (
 from findajob.location_gate import load_targets, location_mismatch
 from findajob.tiers import resolve_tier
 
+# The note a Stage-1 title-rule hit writes; the title rule audit (#1474) recognises it by this prefix.
+TITLE_REJECT_NOTE_PREFIX = "Pre-filter hard reject: title matched"
+
 
 def _hard_reject_match(title: str) -> str | None:
     """Return the matched pattern string, or None."""
@@ -88,7 +91,7 @@ def prefilter_score(
     # ── Stage 1: Hard reject ──────────────────────────────────────────────────
     match = _hard_reject_match(t)
     if match:
-        reason = f'Pre-filter hard reject: title matched "{match}"'
+        reason = f'{TITLE_REJECT_NOTE_PREFIX} "{match}"'
         return {
             "score_status": "scored",
             "relevance_score": 1,

@@ -1,4 +1,8 @@
-"""Job scoring: deterministic prefilter + LLM scoring via findajob.llm.openrouter (#470)."""
+"""Job scoring: deterministic prefilter + LLM scoring via findajob.llm.openrouter (#470).
+
+``score_job`` is the live entry point (prefilter, then the LLM). ``score_job_llm`` is the LLM-only
+entry the title rule audit uses (#1474): same prompt, no prefilter, no Stage 1.5 fallback.
+"""
 
 from __future__ import annotations
 
@@ -177,6 +181,48 @@ def score_job(
         log_event("score_prefilter", title=title, company=company, reason=reason, score=pre.get("relevance_score"))
         return pre, 0, None
 
+    return _score_with_llm(
+        title, company, location, jd_text, candidate_profile, feedback_block, title_rule_fallback=True
+    )
+
+
+def score_job_llm(
+    title: str,
+    company: str,
+    location: str,
+    jd_text: str,
+    candidate_profile: str = "",
+) -> tuple[dict[str, object], int, CompletionResult | None]:
+    """Score a job with the LLM only: no prefilter, no location gate, no Stage 1.5 title fallback.
+
+    Builds the same prompt real scoring does, so the title rule audit (#1474) can re-check a job a
+    Stage-1 title rule hid without the rule or the fallback hiding it again. ``score_job`` is the
+    entry point for live scoring.
+
+    Returns:
+        Tuple of ``(score_dict, latency_ms, completion_result)`` as for ``score_job``;
+        ``completion_result`` is ``None`` only for a scorer error that never billed (no prefilter runs).
+    """
+    return _score_with_llm(title, company, location, jd_text, candidate_profile, "", title_rule_fallback=False)
+
+
+def _score_with_llm(
+    title: str,
+    company: str,
+    location: str,
+    jd_text: str,
+    candidate_profile: str,
+    feedback_block: str,
+    *,
+    title_rule_fallback: bool,
+) -> tuple[dict[str, object], int, CompletionResult | None]:
+    """Stage 3: the LLM call, validation and normalisation shared by ``score_job`` and ``score_job_llm``.
+
+    ``title_rule_fallback`` turns the Stage 1.5 auto-reject on a validation failure on or off.
+    Returns the same tuple as ``score_job``.
+    """
+    usable = jd_is_usable(jd_text)
+
     # Stage 3: LLM scoring via findajob.llm.openrouter.
     #
     # The cached_prefix carries the candidate profile, the target locations
@@ -268,7 +314,7 @@ def score_job(
         )
         # Stage 1.5: if LLM failed AND title matches a hard reject pattern, auto-reject
         # instead of cluttering the manual_review queue with obvious mismatches.
-        if _hard_reject_match(title):
+        if title_rule_fallback and _hard_reject_match(title):
             return (
                 {
                     "score_status": "scored",
