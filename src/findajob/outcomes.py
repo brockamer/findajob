@@ -112,9 +112,10 @@ class _State:
         old = old or ""
         new = new or ""
         # Rule 9: leaving interview for a pre-interview stage cancels the
-        # interview. ``changed_by`` is not read: after a restore or an offer
-        # correction, Undo Interview lands on withdrawn, not_selected or offer,
-        # and that reverses the restore, not the employer's interview. The
+        # interview. ``changed_by`` is not read: after an offer correction, Undo
+        # Interview lands on offer (and rows written before #1481 may land on
+        # withdrawn or not_selected), and that reverses the correction, not the
+        # employer's interview. The
         # row's ``new`` side still goes through the rules below.
         if old == "interview" and new in UNDO_TARGETS:
             self.interview = False
