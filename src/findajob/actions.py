@@ -1098,6 +1098,13 @@ def _apply_overwrite_fields(set_parts: list[str], params: list, overwrite_fields
             params.append(overwrite_fields[key])
 
 
+#: Stages that have an Undo. Leaving one of them for a stage already on the job's path is a
+#: step back; leaving any other stage (``offer`` → ``interview``, a prep reset) starts a new run.
+_UNDOABLE_STAGES: frozenset[str] = frozenset(
+    {"applied", "interview", "not_selected", "withdrawn", "withdrawn_fallback"}
+)
+
+
 @dataclass(frozen=True)
 class _StageEntry:
     """One step of a job's replayed stage history: the stage, and when this run of it began."""
@@ -1109,10 +1116,12 @@ class _StageEntry:
 def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
     """Replay a job's ``audit_log`` stage rows, oldest first, into the path that led to its stage (#1481).
 
-    A row that moves to a stage already on the path is a step back (an undo, a reset), so the
-    path is cut back to that stage and the stage keeps the time it was first entered. Any other
-    row adds its stage. A row whose old value is not the last stage on the path (a lost row, a
-    data fix) first cuts the path back to that old value, or starts a new path from it.
+    A row that leaves a stage in :data:`_UNDOABLE_STAGES` for a stage already on the path is a
+    step back (an undo), so the path is cut back to that stage and the stage keeps the time it
+    was first entered. Any other row adds its stage, even one already on the path: a click on
+    Interview from ``offer`` is a new interview, and its undo returns to ``offer``. A row whose
+    old value is not the last stage on the path (a lost row, a data fix) first cuts the path
+    back to that old value, or starts a new path from it.
 
     Every undo reads this path, never the newest row: the newest row into a stage may be one an
     earlier undo wrote, and restoring its old value would send the job back where it came from.
@@ -1136,8 +1145,9 @@ def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
             continue
         if old and (not path or path[-1].stage != old) and not _cut_to(old):
             path = [_StageEntry(old, None)]
-        if not _cut_to(new):
-            path.append(_StageEntry(new, changed_at))
+        if old in _UNDOABLE_STAGES and _cut_to(new):
+            continue
+        path.append(_StageEntry(new, changed_at))
     return path
 
 

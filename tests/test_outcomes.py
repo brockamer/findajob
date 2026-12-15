@@ -368,13 +368,12 @@ def _first_row_at(client, jid, new_value):
     return parse_utc(ts)
 
 
-def test_route_undo_interview_after_un_withdraw_keeps_the_interview(client):
+def test_route_undo_interview_after_un_withdraw_cancels_the_interview(client):
     _post(client, "/board/jobs/fp_w/interview")
     _post(client, "/board/jobs/fp_w/withdraw")
     _post(client, "/board/jobs/fp_w/un-withdraw")
-    _post(client, "/board/jobs/fp_w/un-interview")  # restores withdrawn: reverses the restore
-    assert _outcomes(client) == [("id_w", "interview", False)]
-    assert _at(client, "id_w", "interview") == _first_row_at(client, "id_w", "interview")
+    _post(client, "/board/jobs/fp_w/un-interview")  # chained undos unwind to applied (#1481)
+    assert _outcomes(client) == []
 
 
 def test_route_undo_interview_after_misclick_from_offer_reenters_the_offer(client):
@@ -397,13 +396,12 @@ def test_route_undo_interview_after_misclick_from_offer_reenters_the_offer(clien
     assert offer_at == parse_utc(undo_at)
 
 
-def test_route_undo_interview_after_un_not_selected_records_the_rejection(client):
+def test_route_undo_interview_after_un_not_selected_cancels_both(client):
     _post(client, "/board/jobs/fp_w/interview")
     _post(client, "/board/jobs/fp_w/not-selected")
     _post(client, "/board/jobs/fp_w/un-not-selected")
-    _post(client, "/board/jobs/fp_w/un-interview")  # restores not_selected
-    assert _outcomes(client) == [("id_w", "employer_rejection", True), ("id_w", "interview", False)]
-    assert _at(client, "id_w", "interview") == _first_row_at(client, "id_w", "interview")
+    _post(client, "/board/jobs/fp_w/un-interview")  # chained undos unwind to applied (#1481)
+    assert _outcomes(client) == []
 
 
 def test_route_regenerate_from_interview_is_refused_and_keeps_the_interview(client):

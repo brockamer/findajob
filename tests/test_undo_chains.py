@@ -234,3 +234,20 @@ def test_un_apply_restores_the_stage_before_the_entry_into_applied(db: sqlite3.C
     _history(db, job_id, ["briefing_ready", "applied"], oldest_age=10)
 
     assert actions.request_un_apply(db, "fp").stage == "briefing_ready"
+
+
+def test_un_interview_after_a_click_on_interview_from_offer_returns_to_offer(db: sqlite3.Connection) -> None:
+    """offer → interview is a new interview, not an undo: Offer has no Undo."""
+    job_id = _job(db, "interview")
+    _history(db, job_id, ["applied", "interview", "offer", "interview"])
+
+    assert actions.request_un_interview(db, "fp").stage == "offer"
+
+
+def test_a_prep_reset_keeps_the_stage_before_apply(db: sqlite3.Connection) -> None:
+    job_id = _job(db, "applied")
+    _history(db, job_id, ["scored", "prep_in_progress", "scored", "prep_in_progress", "briefing_ready"], oldest_age=600)
+    _history(db, job_id, ["briefing_ready", "applied"], oldest_age=5)
+
+    assert actions.undo_apply_open(db, job_id) is True
+    assert actions.request_un_apply(db, "fp").stage == "briefing_ready"
