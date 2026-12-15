@@ -180,3 +180,36 @@ def test_health_check_no_false_warning_when_completion_only_rotated(
     health_check.cmd_health_check()
 
     assert not any("pipeline_complete not seen" in body for body in sent)
+
+
+def test_non_string_ts_is_skipped_and_live_still_read(log_path: Path) -> None:
+    _write_gz(log_path, [{"ts": None, "event": "null_ts"}, {"ts": 123, "event": "int_ts"}])
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["live"]
+
+
+def test_rotation_during_the_read_rereads(log_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rotation between reading .1.gz and the live file must not hide the run."""
+    from findajob import audit
+
+    _write_gz(log_path, [{"ts": _ts(30), "event": "older_rotated"}])
+    log_path.write_text(_lines([{"ts": _ts(6), "event": "pipeline_complete"}]))
+
+    real_collect = ntfy._collect
+    calls = {"n": 0}
+
+    def rotate_after_first(lines, cutoff, events):
+        real_collect(lines, cutoff, events)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            audit._rotate(str(log_path))  # the real rotator: live -> .1.gz
+            log_path.write_text(_lines([{"ts": _ts(0), "event": "after_rotation"}]))
+
+    monkeypatch.setattr(ntfy, "_collect", rotate_after_first)
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["pipeline_complete", "after_rotation"]
