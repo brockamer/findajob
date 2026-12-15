@@ -389,6 +389,19 @@ class TestHandleDuplicate:
         row = conn.execute("SELECT raw_jd_text FROM jobs").fetchone()
         assert row["raw_jd_text"] == "Brand new JD content"
 
+    @pytest.mark.parametrize("stage", ["scored", "briefing_ready"])
+    def test_resubmit_with_a_description_replaces_the_stored_one(self, conn, stage):
+        """A prep-failure notice tells the user to add the job again with its
+        description pasted in (#1447); that must replace the stored description."""
+        _insert_existing(conn, stage=stage, score=8)
+        conn.execute("UPDATE jobs SET raw_jd_text=''")
+        conn.commit()
+        result = _submit(conn, location="United States", raw_jd_text="The pasted description")
+        assert result.status == "resurfaced"
+        row = conn.execute("SELECT raw_jd_text, stage FROM jobs").fetchone()
+        assert row["raw_jd_text"] == "The pasted description"
+        assert row["stage"] == stage
+
     def test_fingerprint_populated_on_result(self, conn):
         _insert_existing(conn, stage="applied", score=8)
         result = _submit(conn, location="United States")
