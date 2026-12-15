@@ -38,6 +38,7 @@ from findajob.fetchers import (
     fetch_jd,
     get_linkedin_rate_limit_stats,
     rapidapi_quota,
+    rapidapi_refusal,
     reset_linkedin_rate_limit_stats,
 )
 from findajob.fetchers.adapters import iter_configured_adapters, log_unknown_sources, replace_retired_sources
@@ -252,6 +253,7 @@ def main(gmail_since_days: int | None = None):
     log_event("pipeline_started")
     reset_linkedin_rate_limit_stats()
     rapidapi_quota.reset_run_state()
+    rapidapi_refusal.reset()
 
     if os.path.exists(DB_PATH):
         shutil.copy2(DB_PATH, f"{DB_PATH}.bak")

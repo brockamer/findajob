@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- **The daily health check now says plainly when RapidAPI does not accept your key.** Before, a refused key (HTTP 401) showed up only in the count of error events, so nothing said that Jobs API searches and LinkedIn descriptions had stopped. Each source now logs a `rapidapi_key_refused` event once a run, not once per job, and every RapidAPI HTTP error event now records its status. (#1528)
+
 ## [0.47.0] — 2026-12-14
 
 This release lets you change many jobs at once on All jobs, checks a few of the jobs each title rule hides and tells you when a rule seems to hide jobs you'd want, and repairs a company job board that stops answering when it can find the board's new address.
