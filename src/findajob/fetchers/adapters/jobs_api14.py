@@ -13,6 +13,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 from findajob.fetchers import rapidapi_quota
 from findajob.fetchers.rapidapi_quota import Purpose, RapidAPIQuotaPaused
+from findajob.fetchers.rapidapi_refusal import http_status, report_key_refused
 from findajob.fetchers.retry_after import retry_after_seconds
 
 from ._keys import resolve_rapidapi_key
@@ -262,6 +263,9 @@ class JobsApi14Adapter:
                     x_rapidapi_region=response.headers.get("x-rapidapi-region"),
                 )
                 return None
+            if response.status_code == 401:
+                report_key_refused(self.name, response)
+                return None
             response.raise_for_status()
             data = response.json()
             if data.get("hasError"):
@@ -269,7 +273,7 @@ class JobsApi14Adapter:
                 return None
             return data
         except requests.RequestException as e:
-            log_event("jobsapi_error", source="linkedin", query=query, error=type(e).__name__)
+            log_event("jobsapi_error", source="linkedin", query=query, error=type(e).__name__, status=http_status(e))
             return None
 
     def _parse_rows(self, data: dict, query: str) -> list[dict]:

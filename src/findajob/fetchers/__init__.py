@@ -12,7 +12,7 @@ from requests.adapters import HTTPAdapter
 from findajob.audit import log_event
 from findajob.classification import JD_MAX_CHARS, strip_jd_boilerplate
 from findajob.cleaning import clean_company, clean_title, extract_linkedin_job_id
-from findajob.fetchers import rapidapi_quota
+from findajob.fetchers import rapidapi_quota, rapidapi_refusal
 from findajob.fetchers.adapters._keys import resolve_rapidapi_key
 from findajob.fetchers.rapidapi_quota import RapidAPIQuotaPaused
 from findajob.fetchers.retry_after import retry_after_seconds
@@ -164,13 +164,15 @@ class LinkedInJobResult:
     answer that the posting is unusable (``hasError`` or HTTP 404). ``account_error``
     (no key, 401/403/5xx, 429 after its retry, a timeout, a bad body or any other
     error) and ``refused`` (the quota guard declined the request) say nothing about
-    the row.
+    the row. ``key_refused`` marks the ``account_error`` of a request RapidAPI
+    answered with 401 (the key was not accepted, #1528).
     """
 
     description: str | None
     company: str | None
     title: str | None
     outcome: LinkedInOutcome
+    key_refused: bool = False
 
 
 def fetch_linkedin_job_data(job_id):
@@ -228,8 +230,12 @@ def fetch_linkedin_job_result(job_id) -> LinkedInJobResult:
         if response.status_code == 404:
             # LinkedIn answered about this posting: it is gone. Same event a 404 logged
             # when raise_for_status raised it.
-            log_event("linkedin_get_error", job_id=job_id, error="HTTPError")
+            log_event("linkedin_get_error", job_id=job_id, error="HTTPError", status=404)
             return LinkedInJobResult(None, None, None, "row_error")
+        if response.status_code == 401:
+            # RapidAPI did not accept the key: once per run, not once per row (#1528).
+            rapidapi_refusal.report_key_refused(rapidapi_refusal.LINKEDIN_GET_SOURCE, response)
+            return LinkedInJobResult(None, None, None, "account_error", key_refused=True)
         response.raise_for_status()
         data = response.json()
         if data.get("hasError"):
@@ -257,7 +263,7 @@ def fetch_linkedin_job_result(job_id) -> LinkedInJobResult:
         # The guard refused the request. The run summary reports it; no per-row event.
         return LinkedInJobResult(None, None, None, "refused")
     except Exception as e:
-        log_event("linkedin_get_error", job_id=job_id, error=type(e).__name__)
+        log_event("linkedin_get_error", job_id=job_id, error=type(e).__name__, status=rapidapi_refusal.http_status(e))
         return LinkedInJobResult(None, None, None, "account_error")
 
 
@@ -326,6 +332,9 @@ def fetch_jd(job):
             if result.description:
                 return result.description
             if result.outcome == "refused":
+                return _LINKEDIN_JD_PLACEHOLDER
+            if result.key_refused:
+                # The refused key is logged once a run; no per-row event (#1528).
                 return _LINKEDIN_JD_PLACEHOLDER
         log_event("linkedin_jd_missing", title=job.get("title"), api_id=api_id)
         return _LINKEDIN_JD_PLACEHOLDER

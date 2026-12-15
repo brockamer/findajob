@@ -394,6 +394,30 @@ def _source_issues(
     return lines
 
 
+def _key_refused_line(events: list[dict]) -> str | None:
+    """One line for every ``rapidapi_key_refused`` event (HTTP 401) in ``events`` (#1528).
+
+    Each source logs the event at most once a run, so the line names what stopped,
+    not a count. ``None`` when no source was refused.
+    """
+    from findajob.fetchers.rapidapi_refusal import KEY_REFUSED_EVENT, LINKEDIN_GET_SOURCE
+
+    sources = list(dict.fromkeys(str(e.get("source")) for e in events if e.get("event") == KEY_REFUSED_EVENT))
+    if not sources:
+        return None
+    # A 401 refuses the key for every Jobs API endpoint at once, so the line
+    # does not list the search sources one by one.
+    stopped = []
+    if any(s != LINKEDIN_GET_SOURCE for s in sources):
+        stopped.append("Jobs API searches found nothing")
+    if LINKEDIN_GET_SOURCE in sources:
+        stopped.append("LinkedIn job descriptions could not be read")
+    return (
+        f"WARN: RapidAPI did not accept RAPIDAPI_KEY in the last 25h, so {' and '.join(stopped)}. "
+        "Check that RAPIDAPI_KEY in data/.env is your current key from RapidAPI."
+    )
+
+
 def cmd_health_check() -> None:
     events = recent_log_events(hours=25)
 
@@ -485,6 +509,10 @@ def cmd_health_check() -> None:
             "WARN: findajob couldn't read your list of active sources, "
             "so it skipped the check for sources that aren't searched."
         )
+    # Read from the log only, so an unreadable sources file does not hide it (#1528).
+    key_refused = _key_refused_line(events)
+    if key_refused:
+        issues.append(key_refused)
 
     # ── System resource checks ──────────────────────────────────────────
     try:
