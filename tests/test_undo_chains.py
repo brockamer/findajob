@@ -339,3 +339,69 @@ def test_route_chain_ends_at_applied(client, leave, back) -> None:
         resp = client.post(f"/board/jobs/fp/{step}")
         assert resp.status_code == 200, (step, resp.status_code, resp.text[:200])
     assert _route_stage(client) == "applied"
+
+
+# ── a second application after Reject and Un-reject ────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("first_run", "act", "undo", "expected"),
+    [
+        (
+            ["applied", "interview", "offer", "withdrawn", "withdrawn_fallback"],
+            actions.request_withdraw,
+            actions.request_un_withdraw,
+            "applied",
+        ),
+        (
+            ["applied", "interview", "withdrawn_fallback"],
+            actions.request_withdraw_as_fallback,
+            actions.request_promote_from_fallback,
+            "applied",
+        ),
+        (
+            ["applied", "response_received", "interview", "withdrawn_fallback"],
+            actions.request_interview,
+            actions.request_un_interview,
+            "applied",
+        ),
+    ],
+    ids=["withdraw", "fallback", "interview"],
+)
+def test_an_undo_in_a_second_application_stays_in_that_application(
+    db: sqlite3.Connection, first_run: list[str], act, undo, expected: str
+) -> None:
+    """The first application's stages are not a step back for the second one."""
+    job_id = _job(db, "applied")
+    _history(db, job_id, ["materials_drafted", *first_run, "rejected", "scored", "applied"])
+
+    assert act(db, "fp").outcome == "done"
+    assert undo(db, "fp").stage == expected
+
+
+def test_real_apply_opens_the_window_and_un_apply_removes_the_snapshot(db: sqlite3.Connection, root: Path) -> None:
+    folder = root / "companies" / "Acme_Sr_Ops_2026-05-13_120000"
+    folder.mkdir(parents=True)
+    (folder / "Resume.md").write_text("resume")
+    job_id = _job(db, "materials_drafted", folder=folder)
+
+    assert actions.request_apply(db, "fp").stage == "applied"
+    assert actions.undo_apply_open(db, job_id) is True
+    assert actions.request_un_apply(db, "fp").stage == "materials_drafted"
+    assert not list((root / "companies" / folder.name).glob("*.applied-*.md"))
+
+
+def test_apply_un_apply_apply_in_the_same_second_opens_the_window(db: sqlite3.Connection) -> None:
+    job_id = _job(db, "applied")
+    db.executemany(
+        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at) "
+        "VALUES (?, 'stage', ?, ?, datetime('now', '-2 seconds'))",
+        [
+            (job_id, "materials_drafted", "applied"),
+            (job_id, "applied", "materials_drafted"),
+            (job_id, "materials_drafted", "applied"),
+        ],
+    )
+    db.commit()
+
+    assert actions.undo_apply_open(db, job_id) is True

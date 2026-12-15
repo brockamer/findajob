@@ -12,7 +12,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
-- **Undoing several steps in a row now walks a job back one step at a time.** Before, undoing a withdrawal or a rejection and then undoing the interview sent the job back to withdrawn or not selected instead of to applied. An undo of an interview also no longer brings back the 30-second Undo for Applied, which could remove the copies of what you sent. (#1481, #1362)
+- **Undoing several steps in a row now walks a job back one step at a time.** Before, undoing a withdrawal or a rejection and then undoing the interview sent the job back to withdrawn or not selected instead of to applied. An undo that returns a job to applied also no longer brings back the 30-second Undo for Applied, which could remove the copies of what you sent. (#1481, #1362)
 
 ## [0.47.0] — 2026-12-14
 
