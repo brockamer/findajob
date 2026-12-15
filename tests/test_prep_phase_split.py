@@ -2697,3 +2697,133 @@ def test_cut_off_critique_is_left_out_and_prep_finishes(
     names = [p.name for p in Path(row["prep_folder_path"]).iterdir()]
     assert not [n for n in names if "Critique" in n or "critique" in n]
     assert [n for n in names if "Resume" in n]
+
+
+# ── #1447: each failure path sends its plain-language notice ──
+# The agreed text itself is pinned in test_prep_failure_notices.py; these tests
+# pin that each path sends the right one, and none of the old internal detail.
+
+
+def _failure_bodies(calls: list[tuple[str, str, str]]) -> list[str]:
+    return [body for _title, body, kind in calls if kind == "prep_failure"]
+
+
+def test_phase_a_subprocess_failure_sends_the_plain_error_body(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    calls = _capture_ntfy_calls(monkeypatch)
+    exc = subprocess.CalledProcessError(7, ["/usr/bin/pandoc", "in.md"])
+    conn = sqlite3.connect(db_path)
+    orch._handle_prep_subprocess_failure(conn, JOB_ID, COMPANY, TITLE, str(isolated_base / "companies" / "x"), exc)
+    conn.close()
+
+    assert _failure_bodies(calls) == [orch._research_failed_body("subprocess_failed")]
+    assert "pandoc" not in calls[0][1] and "7" not in calls[0][1]
+
+
+@pytest.mark.parametrize("reason", ["spend_ceiling", "db_error"])
+def test_phase_a_runtime_failure_sends_its_plain_body(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, reason
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    calls = _capture_ntfy_calls(monkeypatch)
+    conn = sqlite3.connect(db_path)
+    orch._handle_prep_runtime_failure(
+        conn, JOB_ID, COMPANY, TITLE, str(isolated_base / "companies" / "x"), reason=reason
+    )
+    conn.close()
+
+    assert _failure_bodies(calls) == [orch._research_failed_body(reason)]
+
+
+def test_phase_a_without_a_description_sends_the_plain_body(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE jobs SET raw_jd_text='' WHERE id=?", (JOB_ID,))
+    conn.commit()
+    conn.close()
+    calls = _capture_ntfy_calls(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+
+    assert _failure_bodies(calls) == [orch._research_failed_body("jd_unavailable")]
+
+
+@pytest.mark.parametrize(
+    ("remove", "profile", "resume"),
+    [
+        (["profile.md"], True, False),
+        (["master_resume.md"], False, True),
+        (["profile.md", "master_resume.md"], True, True),
+    ],
+)
+def test_phase_a_with_missing_candidate_files_names_only_what_is_missing(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, remove, profile, resume
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    for name in remove:
+        (isolated_base / "candidate_context" / name).unlink()
+    calls = _capture_ntfy_calls(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+
+    assert _failure_bodies(calls) == [orch._missing_files_body(profile=profile, resume=resume)]
+    assert str(isolated_base) not in calls[0][1]
+
+
+def test_phase_a_validation_failure_sends_the_plain_body(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+
+    def _run_role(role: str, prompt: str, **kwargs) -> str:
+        if role == "briefing_writer":
+            return "# Briefing\n\nNo verdict here.\n"
+        return _fake_run_role(role, prompt, **kwargs)
+
+    monkeypatch.setattr(orch, "run_role", _run_role)
+    calls = _capture_ntfy_calls(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
+
+    assert _failure_bodies(calls) == [orch._research_failed_body("validation_failed")]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["jd_unavailable", "validation_failed", "spend_ceiling", "db_error", "subprocess_failed:pandoc", "other"],
+)
+def test_phase_b_failure_sends_its_plain_body(
+    isolated_base, mocked_orchestrator, isolate_event_log, monkeypatch, reason
+) -> None:
+    import findajob.prep.orchestrator as orch
+
+    db_path = str(isolated_base / "data" / "pipeline.db")
+    _seed_job(db_path)
+    calls = _capture_ntfy_calls(monkeypatch)
+    conn = sqlite3.connect(db_path)
+    assert orch._handle_phase_b_failure(conn, JOB_ID, COMPANY, TITLE, reason, expected_stage="prep_in_progress")
+    conn.close()
+
+    assert _failure_bodies(calls) == [orch._drafts_failed_body(reason)]
