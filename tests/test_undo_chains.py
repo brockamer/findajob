@@ -386,9 +386,14 @@ def test_real_apply_opens_the_window_and_un_apply_removes_the_snapshot(db: sqlit
     job_id = _job(db, "materials_drafted", folder=folder)
 
     assert actions.request_apply(db, "fp").stage == "applied"
+    applied = root / "companies" / "_applied" / folder.name
+    assert list(applied.glob("*.applied-*.md"))
     assert actions.undo_apply_open(db, job_id) is True
     assert actions.request_un_apply(db, "fp").stage == "materials_drafted"
-    assert not list((root / "companies" / folder.name).glob("*.applied-*.md"))
+    back = root / "companies" / folder.name
+    assert back.is_dir() and not applied.exists()
+    assert (back / "Resume.md").read_text() == "resume"
+    assert not list(back.glob("*.applied-*.md"))
 
 
 def test_apply_un_apply_apply_in_the_same_second_opens_the_window(db: sqlite3.Connection) -> None:
