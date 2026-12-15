@@ -1098,6 +1098,67 @@ def _apply_overwrite_fields(set_parts: list[str], params: list, overwrite_fields
             params.append(overwrite_fields[key])
 
 
+@dataclass(frozen=True)
+class _StageEntry:
+    """One step of a job's replayed stage history: the stage, and when this run of it began."""
+
+    stage: str
+    entered_at: str | None
+
+
+def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
+    """Replay a job's ``audit_log`` stage rows, oldest first, into the path that led to its stage (#1481).
+
+    A row that moves to a stage already on the path is a step back (an undo, a reset), so the
+    path is cut back to that stage and the stage keeps the time it was first entered. Any other
+    row adds its stage. A row whose old value is not the last stage on the path (a lost row, a
+    data fix) first cuts the path back to that old value, or starts a new path from it.
+
+    Every undo reads this path, never the newest row: the newest row into a stage may be one an
+    earlier undo wrote, and restoring its old value would send the job back where it came from.
+    """
+    rows = conn.execute(
+        "SELECT old_value, new_value, changed_at FROM audit_log "
+        "WHERE job_id=? AND field_changed='stage' ORDER BY changed_at, id",
+        (job_id,),
+    ).fetchall()
+    path: list[_StageEntry] = []
+
+    def _cut_to(stage: str) -> bool:
+        for i in range(len(path) - 1, -1, -1):
+            if path[i].stage == stage:
+                del path[i + 1 :]
+                return True
+        return False
+
+    for old, new, changed_at in rows:
+        if not new:
+            continue
+        if old and (not path or path[-1].stage != old) and not _cut_to(old):
+            path = [_StageEntry(old, None)]
+        if not _cut_to(new):
+            path.append(_StageEntry(new, changed_at))
+    return path
+
+
+def _stage_before(
+    conn: sqlite3.Connection, job_id: str, stage: str, fallback: str, *, skip: frozenset[str] = frozenset()
+) -> str:
+    """The stage a job held before it first entered ``stage`` in its current run (#1481).
+
+    Stages in ``skip`` are passed over, walking further back. ``fallback`` when the history
+    does not reach that far.
+    """
+    path = _stage_run(conn, job_id)
+    for i in range(len(path) - 1, -1, -1):
+        if path[i].stage == stage:
+            for entry in reversed(path[:i]):
+                if entry.stage not in skip:
+                    return entry.stage
+            return fallback
+    return fallback
+
+
 def un_reject_job(
     conn: sqlite3.Connection,
     job: Any,
@@ -1195,13 +1256,7 @@ def un_not_selected_job(
 
     now = datetime.now(UTC).isoformat()
 
-    prior = conn.execute(
-        "SELECT old_value FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' AND new_value='not_selected' "
-        "ORDER BY changed_at DESC, id DESC LIMIT 1",
-        (job["id"],),
-    ).fetchone()
-    restored_stage = prior[0] if prior and prior[0] else "applied"
+    restored_stage = _stage_before(conn, job["id"], "not_selected", "applied")
 
     conn.execute(
         "UPDATE jobs SET stage=?, reject_reason='', updated_at=? WHERE id=?",
@@ -1284,13 +1339,7 @@ def un_withdraw_job(
 
     now = datetime.now(UTC).isoformat()
 
-    prior = conn.execute(
-        "SELECT old_value FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' AND new_value='withdrawn' "
-        "ORDER BY changed_at DESC, id DESC LIMIT 1",
-        (job["id"],),
-    ).fetchone()
-    restored_stage = prior[0] if prior and prior[0] else "applied"
+    restored_stage = _stage_before(conn, job["id"], "withdrawn", "applied")
 
     conn.execute(
         "UPDATE jobs SET stage=?, updated_at=? WHERE id=?",
@@ -1321,13 +1370,7 @@ def un_interview_job(
 
     now = datetime.now(UTC).isoformat()
 
-    prior = conn.execute(
-        "SELECT old_value FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' AND new_value='interview' "
-        "ORDER BY changed_at DESC, id DESC LIMIT 1",
-        (job["id"],),
-    ).fetchone()
-    restored_stage = prior[0] if prior and prior[0] else "applied"
+    restored_stage = _stage_before(conn, job["id"], "interview", "applied")
 
     conn.execute(
         "UPDATE jobs SET stage=?, updated_at=? WHERE id=?",
@@ -1349,9 +1392,9 @@ def un_apply_job(
 ) -> None:
     """Reverse a recent /apply (#699): move folder back from companies/_applied/
     to companies/, delete the *.applied-YYYY-MM-DD.md snapshot siblings written
-    by snapshot_applied_md_files, restore the prior stage from audit_log (the most
-    recent '… → applied' row's old_value; fallback materials_drafted), clear
-    apply_flag, and write an audit_log row tagged 'web_un_apply'.
+    by snapshot_applied_md_files, restore the prior stage from audit_log (the
+    stage before the job first entered applied, :func:`_stage_before`; fallback
+    materials_drafted), clear apply_flag, and write an audit_log row tagged 'web_un_apply'.
 
     Caller (the /un-apply route) is responsible for the 30s time-window guard;
     this helper is unconditional — if the row's stage is 'applied', it reverses.
@@ -1409,17 +1452,11 @@ def un_apply_job(
     # Restore the actual prior stage from audit_log — apply() is reachable from
     # briefing_ready (Phase B skipped) as well as materials_drafted, so a hardcoded
     # materials_drafted would land a briefing-only job in a stage it was never in
-    # (#959). Matches the un-interview / un-withdraw / promote-from-fallback pattern.
-    # The '… → applied' row is reliably present because #958 made apply's stage
-    # change + audit row commit atomically; materials_drafted stays the final
-    # belt-and-suspenders fallback. id DESC breaks same-second ties on re-apply.
-    prior = conn.execute(
-        "SELECT old_value FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' AND new_value='applied' "
-        "ORDER BY changed_at DESC, id DESC LIMIT 1",
-        (job["id"],),
-    ).fetchone()
-    restored_stage = prior[0] if prior and prior[0] else "materials_drafted"
+    # (#959). The stage before the job first entered applied in its current run
+    # (#1481), as for every undo. The '… → applied' row is reliably present because
+    # #958 made apply's stage change + audit row commit atomically; materials_drafted
+    # stays the final belt-and-suspenders fallback.
+    restored_stage = _stage_before(conn, job["id"], "applied", "materials_drafted")
 
     conn.execute(
         "UPDATE jobs SET stage=?, apply_flag=0, prep_folder_path=?, stage_updated=?, updated_at=? WHERE id=?",
@@ -1507,31 +1544,16 @@ def promote_from_fallback(
     2. Indirect: applied → withdrawn → withdrawn_fallback (mark-as-fallback
        from Archive). Audit chain has two hops.
 
-    For path 2, the immediate old_value is 'withdrawn' — restoring to
-    that would send the row back to Archive, defeating the purpose. When
-    the lookup yields 'withdrawn', chase one more hop to find the
-    pre-withdraw stage. Falls back to 'applied'.
+    For path 2, the stage before withdrawn_fallback is 'withdrawn' — restoring
+    to that would send the row back to Archive, defeating the purpose, so
+    withdrawn is skipped and the stage before it restored. The lookup is
+    :func:`_stage_before` (#1481). Falls back to 'applied'.
 
     Clears reject_reason. No folder move. Returns the restored stage.
     """
     now = datetime.now(UTC).isoformat()
 
-    prior = conn.execute(
-        "SELECT old_value FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' AND new_value='withdrawn_fallback' "
-        "ORDER BY changed_at DESC, id DESC LIMIT 1",
-        (job["id"],),
-    ).fetchone()
-    restored_stage = prior[0] if prior and prior[0] else "applied"
-
-    if restored_stage == "withdrawn":
-        pre_withdraw = conn.execute(
-            "SELECT old_value FROM audit_log "
-            "WHERE job_id=? AND field_changed='stage' AND new_value='withdrawn' "
-            "ORDER BY changed_at DESC, id DESC LIMIT 1",
-            (job["id"],),
-        ).fetchone()
-        restored_stage = pre_withdraw[0] if pre_withdraw and pre_withdraw[0] else "applied"
+    restored_stage = _stage_before(conn, job["id"], "withdrawn_fallback", "applied", skip=frozenset({"withdrawn"}))
 
     conn.execute(
         "UPDATE jobs SET stage=?, reject_reason='', updated_at=? WHERE id=?",
@@ -2050,20 +2072,19 @@ def prep_is_running(db: sqlite3.Connection, job_id: str, stage: str) -> bool:
 def undo_apply_open(db: sqlite3.Connection, job_id: str) -> bool:
     """True while a job's apply can still be undone (the 30-second window). Read-only.
 
+    The window counts from the row that entered ``applied`` in the job's current
+    run (:func:`_stage_run`), not from the newest row into ``applied``: an Undo
+    Interview back to applied writes such a row, and must not reopen an undo that
+    moves the folder and deletes the sent-materials snapshots (#1481).
+
     SQL-side window check: both the apply route's ``write_audit`` and this gate
     use SQLite's ``datetime('now')``, so test seeds and production writes are
     comparable without Python/DB clock drift.
     """
-    return (
-        db.execute(
-            "SELECT 1 FROM audit_log "
-            "WHERE job_id=? AND field_changed='stage' AND new_value='applied' "
-            "  AND changed_at > datetime('now', '-30 seconds') "
-            "LIMIT 1",
-            (job_id,),
-        ).fetchone()
-        is not None
-    )
+    path = _stage_run(db, job_id)
+    if not path or path[-1].stage != "applied" or path[-1].entered_at is None:
+        return False
+    return bool(db.execute("SELECT ? > datetime('now', '-30 seconds')", (path[-1].entered_at,)).fetchone()[0])
 
 
 # ── gate functions: the prep-launching actions (#1401) ──

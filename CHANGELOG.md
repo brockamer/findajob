@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- **Undoing several steps in a row now walks a job back one step at a time.** Before, undoing a withdrawal or a rejection and then undoing the interview sent the job back to withdrawn or not selected instead of to applied. An undo of an interview also no longer brings back the 30-second Undo for Applied, which could remove the copies of what you sent. (#1481, #1362)
+
 ## [0.47.0] — 2026-12-14
 
 This release lets you change many jobs at once on All jobs, checks a few of the jobs each title rule hides and tells you when a rule seems to hide jobs you'd want, and repairs a company job board that stops answering when it can find the board's new address.
