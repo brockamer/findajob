@@ -14,7 +14,7 @@ from findajob.fetchers.adapters.jobs_api14 import JobsApi14Adapter
 from findajob.fetchers.adapters.jobs_api14_bing import JobsApi14BingAdapter
 from findajob.fetchers.adapters.jobs_api14_indeed import JobsApi14IndeedAdapter
 from findajob.notifications import health_check
-from findajob.notifications.health_check import _source_issues
+from findajob.notifications.health_check import _key_refused_line, _source_issues
 
 _BODY_401 = '{"message":"Invalid API key. Go to https://docs.rapidapi.com/docs/keys for more info."}'
 
@@ -155,19 +155,20 @@ def test_health_check_names_a_refused_key_once() -> None:
         {"event": "rapidapi_key_refused", "source": "linkedin-get", "status": 401},
         {"event": "rapidapi_key_refused", "source": "jobs-api14", "status": 401},
     ]
-    assert _source_issues(events, [], ["jobs-api14"], configured=_yes) == [
+    assert _key_refused_line(events) == (
         "WARN: RapidAPI did not accept RAPIDAPI_KEY in the last 25h, so Jobs API searches found nothing "
-        "and LinkedIn jobs were saved without a description. "
+        "and LinkedIn job descriptions could not be read. "
         "Check that RAPIDAPI_KEY in data/.env is your current key from RapidAPI."
-    ]
+    )
 
 
 def test_health_check_get_only() -> None:
     events = [{"event": "rapidapi_key_refused", "source": "linkedin-get", "status": 401}]
-    assert _source_issues(events, [], [], configured=_yes) == [
-        "WARN: RapidAPI did not accept RAPIDAPI_KEY in the last 25h, so LinkedIn jobs were saved without a "
-        "description. Check that RAPIDAPI_KEY in data/.env is your current key from RapidAPI."
-    ]
+    assert _key_refused_line(events) == (
+        "WARN: RapidAPI did not accept RAPIDAPI_KEY in the last 25h, so LinkedIn job descriptions could not "
+        "be read. Check that RAPIDAPI_KEY in data/.env is your current key from RapidAPI."
+    )
+    assert _key_refused_line([{"event": "jobsapi_403"}]) is None
 
 
 def test_health_check_403_and_401_lines_are_separate() -> None:
@@ -176,9 +177,9 @@ def test_health_check_403_and_401_lines_are_separate() -> None:
         {"event": "rapidapi_key_refused", "source": "jobs-api14-indeed", "status": 401},
     ]
     lines = _source_issues(events, [], ["jobs-api14", "jobs-api14-indeed"], configured=_yes)
-    assert len(lines) == 2
+    assert len(lines) == 1
     assert lines[0].startswith("WARN: RapidAPI refused 1 Jobs API search(es)")
-    assert lines[1] == (
+    assert _key_refused_line(events) == (
         "WARN: RapidAPI did not accept RAPIDAPI_KEY in the last 25h, so Jobs API searches found nothing. "
         "Check that RAPIDAPI_KEY in data/.env is your current key from RapidAPI."
     )
@@ -229,3 +230,40 @@ def test_fetch_jd_still_logs_missing_for_other_account_errors(events) -> None:
     with patch.object(requests, "get", side_effect=requests.Timeout("slow")):
         fetchers.fetch_jd({"source": "jobsapi_linkedin", "api_id": "4000000001", "title": "T"})
     assert [name for name, _ in events] == ["linkedin_get_error", "linkedin_jd_missing"]
+
+
+def test_fetch_jd_still_logs_missing_for_a_timeout_after_a_refused_key(events) -> None:
+    """Codex finding: only the refused request skips the per-row event, not every later failure."""
+    with patch.object(requests, "get", side_effect=[_response(401, _BODY_401), requests.Timeout("slow")]):
+        fetchers.fetch_jd({"source": "jobsapi_linkedin", "api_id": "4000000001", "title": "T"})
+        fetchers.fetch_jd({"source": "jobsapi_linkedin", "api_id": "4000000002", "title": "T"})
+    assert [name for name, _ in events] == ["rapidapi_key_refused", "linkedin_get_error", "linkedin_jd_missing"]
+
+
+def test_cmd_health_check_keeps_the_401_line_when_sources_file_is_unreadable(monkeypatch, tmp_path) -> None:
+    """Codex finding: the 401 line is read from the log, not from active_sources.txt."""
+    from findajob.fetchers.adapters import registry
+
+    def boom(*_a, **_k):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(registry, "skipped_sources", boom)
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
+        "speculative_briefing_folder TEXT, archived_at TEXT)"
+    )
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
+    (tmp_path / "companies").mkdir()
+    events = [{"event": "rapidapi_key_refused", "source": "jobs-api14", "status": 401}]
+    sent: list[str] = []
+    monkeypatch.setattr(health_check, "recent_log_events", lambda hours=25: events)
+    monkeypatch.setattr(health_check, "db_connect", lambda: conn)
+    monkeypatch.setattr(health_check, "BASE", str(tmp_path))
+    monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
+    health_check.cmd_health_check()
+    assert sent
+    assert "findajob couldn't read your list of active sources" in sent[0]
+    assert "RapidAPI did not accept RAPIDAPI_KEY" in sent[0]

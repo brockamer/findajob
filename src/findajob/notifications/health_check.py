@@ -391,9 +391,6 @@ def _source_issues(
             f"WARN: RapidAPI refused {refused} Jobs API search(es) in the last 25h, so they found nothing. "
             "Check that your RapidAPI account is subscribed to Jobs API and that RAPIDAPI_KEY is right."
         )
-    key_refused = _key_refused_line(events)
-    if key_refused:
-        lines.append(key_refused)
     return lines
 
 
@@ -414,7 +411,7 @@ def _key_refused_line(events: list[dict]) -> str | None:
     if any(s != LINKEDIN_GET_SOURCE for s in sources):
         stopped.append("Jobs API searches found nothing")
     if LINKEDIN_GET_SOURCE in sources:
-        stopped.append("LinkedIn jobs were saved without a description")
+        stopped.append("LinkedIn job descriptions could not be read")
     return (
         f"WARN: RapidAPI did not accept RAPIDAPI_KEY in the last 25h, so {' and '.join(stopped)}. "
         "Check that RAPIDAPI_KEY in data/.env is your current key from RapidAPI."
@@ -512,6 +509,10 @@ def cmd_health_check() -> None:
             "WARN: findajob couldn't read your list of active sources, "
             "so it skipped the check for sources that aren't searched."
         )
+    # Read from the log only, so an unreadable sources file does not hide it (#1528).
+    key_refused = _key_refused_line(events)
+    if key_refused:
+        issues.append(key_refused)
 
     # ── System resource checks ──────────────────────────────────────────
     try:

@@ -164,13 +164,15 @@ class LinkedInJobResult:
     answer that the posting is unusable (``hasError`` or HTTP 404). ``account_error``
     (no key, 401/403/5xx, 429 after its retry, a timeout, a bad body or any other
     error) and ``refused`` (the quota guard declined the request) say nothing about
-    the row.
+    the row. ``key_refused`` marks the ``account_error`` of a request RapidAPI
+    answered with 401 (the key was not accepted, #1528).
     """
 
     description: str | None
     company: str | None
     title: str | None
     outcome: LinkedInOutcome
+    key_refused: bool = False
 
 
 def fetch_linkedin_job_data(job_id):
@@ -233,7 +235,7 @@ def fetch_linkedin_job_result(job_id) -> LinkedInJobResult:
         if response.status_code == 401:
             # RapidAPI did not accept the key: once per run, not once per row (#1528).
             rapidapi_refusal.report_key_refused(rapidapi_refusal.LINKEDIN_GET_SOURCE, response)
-            return LinkedInJobResult(None, None, None, "account_error")
+            return LinkedInJobResult(None, None, None, "account_error", key_refused=True)
         response.raise_for_status()
         data = response.json()
         if data.get("hasError"):
@@ -331,8 +333,8 @@ def fetch_jd(job):
                 return result.description
             if result.outcome == "refused":
                 return _LINKEDIN_JD_PLACEHOLDER
-            if result.outcome == "account_error" and rapidapi_refusal.reported(rapidapi_refusal.LINKEDIN_GET_SOURCE):
-                # The key was refused this run and logged once; no per-row event (#1528).
+            if result.key_refused:
+                # The refused key is logged once a run; no per-row event (#1528).
                 return _LINKEDIN_JD_PLACEHOLDER
         log_event("linkedin_jd_missing", title=job.get("title"), api_id=api_id)
         return _LINKEDIN_JD_PLACEHOLDER
