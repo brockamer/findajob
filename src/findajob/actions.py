@@ -1124,7 +1124,8 @@ def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
     ``applied`` (that stage still counts, so Un-apply finds it), so after Reject, Un-reject and
     a second Apply, a Withdraw is a new withdrawal and not a step back into the first one. A row whose
     old value is not the last stage on the path (a lost row, a data fix) first cuts the path
-    back to that old value, or starts a new path from it.
+    back to that old value, or starts a new path from it. A row with no old value, and an undo
+    that fell back to ``applied`` with no apply on the path, start a new path at their stage.
 
     Every undo reads this path, never the newest row: the newest row into a stage may be one an
     earlier undo wrote, and restoring its old value would send the job back where it came from.
@@ -1148,10 +1149,20 @@ def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
     for old, new, changed_at in rows:
         if not new:
             continue
-        if old and (not path or path[-1].stage != old) and not _cut_to(old):
-            path = [_StageEntry(old, None)]
-        if old in _UNDOABLE_STAGES and _cut_to(new, this_application=True):
+        if not old:
+            # Unknown predecessor: nothing earlier on the path is known to lead here.
+            path = [_StageEntry(new, changed_at)]
             continue
+        if (not path or path[-1].stage != old) and not _cut_to(old):
+            path = [_StageEntry(old, None)]
+        if old in _UNDOABLE_STAGES:
+            if _cut_to(new, this_application=True):
+                continue
+            if new == "applied" and old not in APPLY_FROM:
+                # An undo that fell back to ``applied`` (no apply on record): the stages it
+                # left are not this application's history, so the path starts again here.
+                path = [_StageEntry(new, changed_at)]
+                continue
         path.append(_StageEntry(new, changed_at))
     return path
 

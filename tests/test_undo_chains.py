@@ -410,3 +410,64 @@ def test_apply_un_apply_apply_in_the_same_second_opens_the_window(db: sqlite3.Co
     db.commit()
 
     assert actions.undo_apply_open(db, job_id) is True
+
+
+# ── incomplete histories (Codex review) ──────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("start", "undo", "leave", "back"),
+    [
+        ("withdrawn", actions.request_un_withdraw, actions.request_withdraw, actions.request_un_withdraw),
+        (
+            "not_selected",
+            actions.request_un_not_selected,
+            lambda db, fp: actions.request_not_selected(db, fp, "Company passed"),
+            actions.request_un_not_selected,
+        ),
+        (
+            "withdrawn_fallback",
+            actions.request_promote_from_fallback,
+            actions.request_withdraw_as_fallback,
+            actions.request_promote_from_fallback,
+        ),
+    ],
+    ids=["withdrawn", "not_selected", "withdrawn_fallback"],
+)
+def test_after_an_undo_falls_back_to_applied_the_next_chain_unwinds_to_interview(
+    db: sqlite3.Connection, start: str, undo, leave, back
+) -> None:
+    """No history: the fallback to applied starts a new path, so the old stage is not a step back."""
+    _job(db, start)
+
+    assert undo(db, "fp").stage == "applied"
+    assert actions.request_interview(db, "fp").outcome == "done"
+    assert leave(db, "fp").outcome == "done"
+    assert back(db, "fp").stage == "interview"
+
+
+def test_a_row_with_no_old_stage_starts_a_new_path(db: sqlite3.Connection) -> None:
+    """Nothing before the unknown step counts: Un-interview falls back to applied, not to scored."""
+    job_id = _job(db, "interview")
+    _history(db, job_id, ["enriched", "scored"], oldest_age=3600)
+    db.execute(
+        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at) "
+        "VALUES (?, 'stage', NULL, 'interview', datetime('now', '-60 seconds'))",
+        (job_id,),
+    )
+    db.commit()
+
+    assert actions.request_un_interview(db, "fp").stage == "applied"
+
+
+def test_a_no_old_stage_row_into_applied_does_not_open_the_window(db: sqlite3.Connection) -> None:
+    job_id = _job(db, "applied")
+    _history(db, job_id, ["enriched", "scored"], oldest_age=3600)
+    db.execute(
+        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_at) "
+        "VALUES (?, 'stage', NULL, 'applied', datetime('now', '-5 seconds'))",
+        (job_id,),
+    )
+    db.commit()
+
+    assert actions.undo_apply_open(db, job_id) is False
