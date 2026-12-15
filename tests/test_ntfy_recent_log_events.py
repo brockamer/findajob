@@ -1,0 +1,215 @@
+"""recent_log_events reads the newest rotated log as well as the live one (#1541).
+
+A size rotation between the pipeline run and the next health check leaves
+the run's events only in ``pipeline.jsonl.1.gz`` (or, briefly during the
+rotation, ``pipeline.jsonl.1``). The health check must still see them.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from findajob.notifications import ntfy
+
+
+def _ts(hours_ago: float) -> str:
+    return (datetime.now(UTC) - timedelta(hours=hours_ago)).isoformat()
+
+
+def _lines(events: list[dict]) -> str:
+    return "".join(json.dumps(e) + "\n" for e in events)
+
+
+@pytest.fixture
+def log_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "pipeline.jsonl"
+    monkeypatch.setattr(ntfy, "LOG_PATH", str(path))
+    return path
+
+
+def _write_gz(path: Path, events: list[dict]) -> None:
+    with gzip.open(f"{path}.1.gz", "wt") as f:
+        f.write(_lines(events))
+
+
+def test_completion_only_in_rotated_gz_is_returned(log_path: Path) -> None:
+    _write_gz(log_path, [{"ts": _ts(6), "event": "pipeline_complete"}])
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "jobs_fetched"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert "pipeline_complete" in names
+    assert "jobs_fetched" in names
+
+
+def test_completion_only_in_rotated_gz_with_no_live_file(log_path: Path) -> None:
+    _write_gz(log_path, [{"ts": _ts(6), "event": "pipeline_complete"}])
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["pipeline_complete"]
+
+
+def test_plain_dot_1_mid_rotation_is_read(log_path: Path) -> None:
+    # audit._rotate renames the live file to .1 before it gzips it.
+    Path(f"{log_path}.1").write_text(_lines([{"ts": _ts(6), "event": "pipeline_complete"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["pipeline_complete"]
+
+
+def test_rotated_errors_inside_window_counted_outside_dropped(log_path: Path) -> None:
+    _write_gz(
+        log_path,
+        [
+            {"ts": _ts(40), "event": "old_error", "level": "error"},
+            {"ts": _ts(10), "event": "new_error", "level": "error"},
+        ],
+    )
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live_error", "level": "error"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert sorted(names) == ["live_error", "new_error"]
+    assert "old_error" not in names
+
+
+def test_events_returned_oldest_first(log_path: Path) -> None:
+    _write_gz(log_path, [{"ts": _ts(10), "event": "rotated"}])
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["rotated", "live"]
+
+
+def test_no_rotated_file_reads_live_only(log_path: Path) -> None:
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}, {"ts": _ts(30), "event": "stale"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["live"]
+
+
+def test_damaged_gz_does_not_hide_live_events(log_path: Path) -> None:
+    Path(f"{log_path}.1.gz").write_bytes(b"not gzip at all")
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["live"]
+
+
+def test_truncated_gz_keeps_events_read_before_the_cut(log_path: Path) -> None:
+    good = gzip.compress(_lines([{"ts": _ts(5), "event": "rotated"}] * 50).encode())
+    Path(f"{log_path}.1.gz").write_bytes(good[: len(good) - 8])  # drop the gzip trailer
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert "live" in names
+    assert "rotated" in names
+
+
+def test_corrupt_gz_body_does_not_hide_live_events(log_path: Path) -> None:
+    # A valid header over damaged deflate data raises zlib.error, not OSError.
+    body = bytearray(gzip.compress(_lines([{"ts": _ts(5), "event": "rotated", "n": i} for i in range(500)]).encode()))
+    for i in range(10, 41):
+        body[i] ^= 0xFF
+    Path(f"{log_path}.1.gz").write_bytes(bytes(body))
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert "live" in names
+
+
+def test_no_files_at_all(log_path: Path) -> None:
+    assert ntfy.recent_log_events(hours=25) == []
+
+
+def test_mid_rotation_both_files_present_reads_plain_once(log_path: Path) -> None:
+    # Mid-rotation, .1 is complete and .1.gz may be half-written: read .1 only.
+    Path(f"{log_path}.1").write_text(_lines([{"ts": _ts(6), "event": "pipeline_complete"}]))
+    _write_gz(log_path, [{"ts": _ts(6), "event": "half_written_copy"}])
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["pipeline_complete"]
+
+
+def test_non_object_json_line_is_skipped(log_path: Path) -> None:
+    log_path.write_text('[1, 2]\n"text"\n' + _lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["live"]
+
+
+def test_health_check_no_false_warning_when_completion_only_rotated(
+    log_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Acceptance (#1541): the real health check, reading the real log files."""
+    import sqlite3
+
+    from findajob.notifications import health_check
+
+    _write_gz(log_path, [{"ts": _ts(6), "event": "pipeline_complete"}])
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "jobs_fetched"}]))
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
+        "speculative_briefing_folder TEXT, archived_at TEXT)"
+    )
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
+    (tmp_path / "companies").mkdir()
+    sent: list[str] = []
+    monkeypatch.setattr(health_check, "db_connect", lambda: conn)
+    monkeypatch.setattr(health_check, "BASE", str(tmp_path))
+    monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
+
+    health_check.cmd_health_check()
+
+    assert not any("pipeline_complete not seen" in body for body in sent)
+
+
+def test_non_string_ts_is_skipped_and_live_still_read(log_path: Path) -> None:
+    _write_gz(log_path, [{"ts": None, "event": "null_ts"}, {"ts": 123, "event": "int_ts"}])
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["live"]
+
+
+def test_rotation_during_the_read_rereads(log_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rotation between reading .1.gz and the live file must not hide the run."""
+    from findajob import audit
+
+    _write_gz(log_path, [{"ts": _ts(30), "event": "older_rotated"}])
+    log_path.write_text(_lines([{"ts": _ts(6), "event": "pipeline_complete"}]))
+
+    real_collect = ntfy._collect
+    calls = {"n": 0}
+
+    def rotate_after_first(lines, cutoff, events):
+        real_collect(lines, cutoff, events)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            audit._rotate(str(log_path))  # the real rotator: live -> .1.gz
+            log_path.write_text(_lines([{"ts": _ts(0), "event": "after_rotation"}]))
+
+    monkeypatch.setattr(ntfy, "_collect", rotate_after_first)
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert names == ["pipeline_complete", "after_rotation"]

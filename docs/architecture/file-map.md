@@ -192,6 +192,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_board_repair.py            # `repair_dead_boards`: rewrite, cap, undo, locked write (#1473)
 <repo>/tests/test_triage_board_repair_hook.py # triage runs the repair once, after the fetch (#1473)
 <repo>/tests/test_health_check_dead_boards.py # the health check's NOTE and WARN lines for dead boards (#1473)
+<repo>/tests/test_ntfy_recent_log_events.py # recent_log_events reads the newest rotated log too; damaged files, a rotation mid-read (#1541)
 <repo>/tests/test_migration_0026_linkedin_company_waits.py # migration 0026 (#1529): the `linkedin_company_waits` table, its columns and key, and that it applies on a fresh database
 <repo>/tests/test_fetchers_linkedin_outcome.py # the LinkedIn get's outcome (#1529) and the unchanged legacy dict
 <repo>/tests/test_company_waits.py # the waits module (#1529)

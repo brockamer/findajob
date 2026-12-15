@@ -3,7 +3,7 @@
 - `send()` — persist to `notifications` table, then POST to ntfy.sh
 - `_persist_notification()` — DB write that survives ntfy outages
 - `db_connect()` — pipeline DB connection
-- `recent_log_events()` — pipeline.jsonl tail
+- `recent_log_events()` — pipeline.jsonl events in a window, newest rotated file included
 - `_p()` — pluralization helper
 - `NOTIFICATION_KINDS` — closed-set taxonomy
 
@@ -14,10 +14,13 @@ import time.
 """
 
 import functools
+import gzip
 import json
 import os
 import re
 import sqlite3
+import zlib
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import requests
@@ -236,19 +239,76 @@ def db_connect() -> sqlite3.Connection:
     return conn
 
 
-def recent_log_events(hours: int = 25) -> list[dict]:
-    """Return log entries from the last N hours."""
-    cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
-    events: list[dict] = []
+def _collect(lines: Iterable[str], cutoff: str, events: list[dict]) -> None:
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(e, dict) and isinstance(e.get("ts"), str) and e["ts"] >= cutoff:
+            events.append(e)
+
+
+def _rotation_mark() -> tuple[bool, tuple[int, int, int] | None]:
+    """What changes whenever ``audit._rotate`` runs: ``.1`` appears, then a new ``.1.gz``.
+
+    The live file's inode cannot serve: ``_rotate`` deletes the old live
+    file's last name and the next write can reuse its inode number.
+    """
     try:
-        with open(LOG_PATH) as f:
-            for line in f:
-                try:
-                    e = json.loads(line)
-                    if e.get("ts", "") >= cutoff:
-                        events.append(e)
-                except json.JSONDecodeError:
-                    pass
+        st = os.stat(f"{LOG_PATH}.1.gz")
+        gz: tuple[int, int, int] | None = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        gz = None
+    return os.path.exists(f"{LOG_PATH}.1"), gz
+
+
+def _read_window(cutoff: str) -> list[dict]:
+    events: list[dict] = []
+    plain, gz = f"{LOG_PATH}.1", f"{LOG_PATH}.1.gz"
+    try:
+        if os.path.exists(plain):
+            with open(plain, encoding="utf-8", errors="replace") as f:
+                _collect(f, cutoff, events)
+        elif os.path.exists(gz):
+            with gzip.open(gz, "rt", encoding="utf-8", errors="replace") as f:
+                _collect(f, cutoff, events)
+    except (OSError, EOFError, zlib.error):
+        # A damaged (zlib.error) or truncated (EOFError) rotated file keeps
+        # what was read before the fault and never hides the live file's
+        # events.
+        pass
+    try:
+        with open(LOG_PATH, encoding="utf-8", errors="replace") as f:
+            _collect(f, cutoff, events)
     except FileNotFoundError:
         pass
+    return events
+
+
+def recent_log_events(hours: int = 25) -> list[dict]:
+    """Return log entries from the last N hours, oldest first.
+
+    Reads the newest rotated file as well as the live one, so a size
+    rotation between a run and the next health check does not hide the
+    run's events (#1541). ``audit._rotate`` renames the live file to
+    ``.1`` and then gzips it to ``.1.gz``; while ``.1`` exists it is the
+    complete copy and ``.1.gz`` may be half-written, so ``.1`` wins.
+
+    Only the newest rotated file is read. A window long enough to span
+    two rotations (the 7-day dead-feed baseline, on a busy log) misses
+    the events in ``.2.gz`` and older (#1545).
+
+    A rotation during the read would pair the old rotated file with the
+    new, near-empty live file and skip the run in between. When the
+    rotated files change across a read, it reads again, up to three times.
+    """
+    cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+    before = _rotation_mark()
+    for _ in range(3):  # a retry can itself land inside the rotation it follows
+        events = _read_window(cutoff)
+        after = _rotation_mark()
+        if after == before:
+            break
+        before = after
     return events

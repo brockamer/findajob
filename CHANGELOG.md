@@ -12,6 +12,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **The daily health check no longer warns that the pipeline did not finish after the log file rotates.** When `pipeline.jsonl` rotated between a run and the next morning's check, the run's events were only in the rotated file, so the check said `pipeline_complete not seen in last 25h` and counted too few errors. The check now also reads the newest rotated file. (#1541)
 - **The daily health check now says plainly when RapidAPI does not accept your key.** Before, a refused key (HTTP 401) showed up only in the count of error events, so nothing said that Jobs API searches and LinkedIn descriptions had stopped. Each source now logs a `rapidapi_key_refused` event once a run, not once per job, and every RapidAPI HTTP error event now records its status. (#1528)
 - **Undoing several steps in a row now walks a job back one step at a time.** Before, undoing a withdrawal or a rejection and then undoing the interview sent the job back to withdrawn or not selected instead of to applied. An undo that returns a job to applied also no longer brings back the 30-second Undo for Applied, which could remove the copies of what you sent. (#1481, #1362)
 
