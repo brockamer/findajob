@@ -13,6 +13,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Fixed
 
 - **The daily health check now says plainly when RapidAPI does not accept your key.** Before, a refused key (HTTP 401) showed up only in the count of error events, so nothing said that Jobs API searches and LinkedIn descriptions had stopped. Each source now logs a `rapidapi_key_refused` event once a run, not once per job, and every RapidAPI HTTP error event now records its status. (#1528)
+- **Undoing several steps in a row now walks a job back one step at a time.** Before, undoing a withdrawal or a rejection and then undoing the interview sent the job back to withdrawn or not selected instead of to applied. An undo that returns a job to applied also no longer brings back the 30-second Undo for Applied, which could remove the copies of what you sent. (#1481, #1362)
 
 ## [0.47.0] — 2026-12-14
 
