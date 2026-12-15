@@ -14,19 +14,20 @@ import pytest
 
 import findajob.prep.orchestrator as orch
 
-RESEARCH_TAIL = "The job is back with your new matches; run the research again."
+RESEARCH_TAIL = "Open the job from All jobs and choose Research it to try again."
 DRAFTS_TAIL = "Your research is kept. Open the job and choose Finish my drafts to try again."
 
 RESEARCH_BODIES = {
     "subprocess_failed": f"The research stopped because of an error. {RESEARCH_TAIL}",
     "spend_ceiling": (
-        "The research stopped because you reached your monthly AI spending cap. "
-        "The job is back with your new matches. Raise the cap in Settings, or run the research again next month."
+        "The research stopped because you reached your monthly AI spending cap. Raise the cap in Settings, "
+        "or wait until next month, then open the job from All jobs and choose Research it."
     ),
     "db_error": f"The research stopped because findajob could not read its saved data. {RESEARCH_TAIL}",
     "jd_unavailable": (
-        "The research could not start because this job has no description saved. "
-        "Add the job again on the Add a job page with its description pasted in, then run the research again."
+        "The research could not start because the saved job description is missing or too short. "
+        "Add the job again on the Add a job page with the full description pasted in, "
+        "then choose Research it on the job."
     ),
     "validation_failed": f"The research came back incomplete, so it was not kept. {RESEARCH_TAIL}",
 }
@@ -39,11 +40,14 @@ DRAFTS_BODIES = {
     ),
     "db_error": f"Your drafts stopped because findajob could not read its saved data. {DRAFTS_TAIL}",
     "jd_unavailable": (
-        "Your drafts could not start because this job has no description saved. Your research is kept. "
-        "Add the job again on the Add a job page with its description pasted in, "
+        "Your drafts could not start because the saved job description is missing or too short. "
+        "Your research is kept. Add the job again on the Add a job page with the full description pasted in, "
         "then open the job and choose Finish my drafts."
     ),
-    "validation_failed": f"Your drafts came back incomplete, so they were not kept. {DRAFTS_TAIL}",
+    "validation_failed": (
+        "Your drafts came back incomplete. Your research is kept. "
+        "Open the job and choose Finish my drafts to make them again."
+    ),
 }
 DRAFTS_FALLBACK = f"Your drafts stopped. {DRAFTS_TAIL}"
 
@@ -58,12 +62,13 @@ def _missing_body(what: str) -> str:
     pronoun = "them" if " and " in what else "it"
     return (
         f"The research could not start because {what}. "
-        f"Add {pronoun} under Your profile and search files, then run the research again."
+        f"Add {pronoun} under Your profile and search files, "
+        "then open the job from All jobs and choose Research it."
     )
 
 
-# A reason code (``word_word``), a phase prefix (``A:``), a path, or an exit code.
-_CODE_SHAPES = re.compile(r"\w_\w|\b[AB]:|/|\bexit\b|\.md\b|\.py\b|\d")
+# A reason code (``word_word``), a phase prefix (``A:``), a path, an exit code or a command.
+_CODE_SHAPES = re.compile(r"(?i)\w_\w|\b[AB]:|/|\bexit\b|\.md\b|\.py\b|\d|\bpandoc\b|\bstage\b")
 
 
 def _all_bodies() -> list[str]:
@@ -71,6 +76,8 @@ def _all_bodies() -> list[str]:
     bodies += [orch._drafts_failed_body(r) for r in DRAFTS_BODIES]
     bodies += [orch._drafts_failed_body("some_new_reason")]
     bodies += [orch._missing_files_body(profile=p, resume=r) for p, r in MISSING_BODIES]
+    bodies += [orch._drafts_unfinished_body(role) for role in ("resume_tailor", "cover_letter_writer", "x")]
+    bodies += [orch._MISSING_FOLDER_BODY]
     return bodies
 
 
@@ -114,7 +121,16 @@ def test_the_code_check_catches_the_old_bodies() -> None:
         "A: subprocess_error\n/usr/bin/pandoc exit 1",
         "A: spend_ceiling\nStage reset to scored.",
         "A: missing_files\nprofile.md (/app/candidate_context/profile.md)",
+        "Pandoc Exit one",
         "B: validation_failed\nBriefing intact; retry available.",
     ]
     for body in old:
         assert _CODE_SHAPES.search(body), body
+
+
+def test_the_missing_folder_body_is_the_agreed_text() -> None:
+    """#1424's notice: the job goes to ``scored``, which is not always in new matches."""
+    assert orch._MISSING_FOLDER_BODY == (
+        "Its research folder is missing, so the drafts could not start. "
+        "Open the job from All jobs and choose Research it to run the research again."
+    )
