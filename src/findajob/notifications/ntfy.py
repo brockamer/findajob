@@ -301,11 +301,14 @@ def recent_log_events(hours: int = 25) -> list[dict]:
 
     A rotation during the read would pair the old rotated file with the
     new, near-empty live file and skip the run in between. When the
-    rotated files change across the read, the read runs once more.
+    rotated files change across a read, it reads again, up to three times.
     """
     cutoff = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
     before = _rotation_mark()
-    events = _read_window(cutoff)
-    if _rotation_mark() != before:
+    for _ in range(3):  # a retry can itself land inside the rotation it follows
         events = _read_window(cutoff)
+        after = _rotation_mark()
+        if after == before:
+            break
+        before = after
     return events
