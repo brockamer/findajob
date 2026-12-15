@@ -2085,14 +2085,21 @@ def undo_apply_open(db: sqlite3.Connection, job_id: str) -> bool:
     The window counts from the row that entered ``applied`` in the job's current
     run (:func:`_stage_run`), not from the newest row into ``applied``: an Undo
     Interview back to applied writes such a row, and must not reopen an undo that
-    moves the folder and deletes the sent-materials snapshots (#1481).
+    moves the folder and deletes the sent-materials snapshots (#1481). The entry
+    must come from a stage in :data:`APPLY_FROM`; any other entry (an undo that
+    fell back to ``applied``) keeps the window shut.
 
     SQL-side window check: both the apply route's ``write_audit`` and this gate
     use SQLite's ``datetime('now')``, so test seeds and production writes are
     comparable without Python/DB clock drift.
     """
     path = _stage_run(db, job_id)
-    if not path or path[-1].stage != "applied" or path[-1].entered_at is None:
+    # Fail closed: the window needs a real apply, a row into ``applied`` from a stage Apply
+    # accepts. An undo that falls back to ``applied`` on a job with no apply row writes the
+    # first ``applied`` on the path itself, and must not open an Undo that deletes files.
+    if len(path) < 2 or path[-1].stage != "applied" or path[-1].entered_at is None:
+        return False
+    if path[-2].stage not in APPLY_FROM:
         return False
     return bool(db.execute("SELECT ? > datetime('now', '-30 seconds')", (path[-1].entered_at,)).fetchone()[0])
 

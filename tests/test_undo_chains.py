@@ -251,3 +251,91 @@ def test_a_prep_reset_keeps_the_stage_before_apply(db: sqlite3.Connection) -> No
 
     assert actions.undo_apply_open(db, job_id) is True
     assert actions.request_un_apply(db, "fp").stage == "briefing_ready"
+
+
+@pytest.mark.parametrize(
+    ("start", "undo"),
+    [
+        ("interview", actions.request_un_interview),
+        ("withdrawn", actions.request_un_withdraw),
+        ("not_selected", actions.request_un_not_selected),
+        ("withdrawn_fallback", actions.request_promote_from_fallback),
+    ],
+)
+def test_an_undo_that_falls_back_to_applied_does_not_open_the_undo_apply_window(
+    db: sqlite3.Connection, root: Path, start: str, undo
+) -> None:
+    """No apply row at all: the undo writes the first ``applied`` itself, and Undo Applied stays shut."""
+    folder = root / "companies" / "_applied" / "Acme_Sr_Ops_2026-05-13_120000"
+    folder.mkdir(parents=True)
+    snapshot = folder / "Resume.applied-2026-05-13.md"
+    snapshot.write_text("sent")
+    job_id = _job(db, start, folder=folder)
+
+    assert undo(db, "fp").stage == "applied"
+    assert actions.undo_apply_open(db, job_id) is False
+    assert actions.request_un_apply(db, "fp").outcome == "undo_expired"
+    assert snapshot.read_text() == "sent"
+
+
+def test_the_undoable_stages_are_the_stages_an_undo_leaves() -> None:
+    """A new undo must join ``_UNDOABLE_STAGES``, or its rows would read as new runs."""
+    assert actions._UNDOABLE_STAGES == frozenset(
+        {"applied", "interview", "not_selected", "withdrawn", "withdrawn_fallback"}
+    )
+
+
+# ── the board routes (#1362) ─────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def client(root: Path):
+    from fastapi.testclient import TestClient
+
+    from findajob.db.migrate import apply_pending
+    from findajob.onboarding import mark_complete
+    from findajob.web.app import create_app
+
+    # ``root`` already replaced ``subprocess.Popen``, which the board routes share.
+    db_path = root / "pipeline.db"
+    c = sqlite3.connect(db_path)
+    try:
+        apply_pending(c)
+        c.execute(
+            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) "
+            "VALUES ('id_fp', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'applied', 8)"
+        )
+        c.commit()
+    finally:
+        c.close()
+    mark_complete(root)
+    app = create_app(companies_root=root / "companies", db_path=db_path, base_root=root)
+    tc = TestClient(app, headers={"HX-Request": "true"})
+    tc.db_path = db_path  # type: ignore[attr-defined]
+    return tc
+
+
+def _route_stage(client) -> str:
+    c = sqlite3.connect(client.db_path)
+    try:
+        return c.execute("SELECT stage FROM jobs WHERE id='id_fp'").fetchone()[0]
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize(
+    ("leave", "back"),
+    [
+        (None, None),
+        ("not-selected", "un-not-selected"),
+        ("withdraw", "un-withdraw"),
+        ("withdraw-as-fallback", "promote-from-fallback"),
+    ],
+    ids=["plain", "not_selected", "withdrawn", "withdrawn_fallback"],
+)
+def test_route_chain_ends_at_applied(client, leave, back) -> None:
+    steps = ["interview"] + ([leave, back] if leave else []) + ["un-interview"]
+    for step in steps:
+        resp = client.post(f"/board/jobs/fp/{step}")
+        assert resp.status_code == 200, (step, resp.status_code, resp.text[:200])
+    assert _route_stage(client) == "applied"
