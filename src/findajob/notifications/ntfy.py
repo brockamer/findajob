@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sqlite3
+import zlib
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
@@ -271,9 +272,10 @@ def recent_log_events(hours: int = 25) -> list[dict]:
         elif os.path.exists(gz):
             with gzip.open(gz, "rt", encoding="utf-8", errors="replace") as f:
                 _collect(f, cutoff, events)
-    except (OSError, EOFError):
-        # A damaged or truncated rotated file keeps what was read before
-        # the fault and never hides the live file's events.
+    except (OSError, EOFError, zlib.error):
+        # A damaged (zlib.error) or truncated (EOFError) rotated file keeps
+        # what was read before the fault and never hides the live file's
+        # events.
         pass
     try:
         with open(LOG_PATH) as f:

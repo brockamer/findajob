@@ -114,6 +114,20 @@ def test_truncated_gz_keeps_events_read_before_the_cut(log_path: Path) -> None:
     names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
 
     assert "live" in names
+    assert "rotated" in names
+
+
+def test_corrupt_gz_body_does_not_hide_live_events(log_path: Path) -> None:
+    # A valid header over damaged deflate data raises zlib.error, not OSError.
+    body = bytearray(gzip.compress(_lines([{"ts": _ts(5), "event": "rotated", "n": i} for i in range(500)]).encode()))
+    for i in range(10, 41):
+        body[i] ^= 0xFF
+    Path(f"{log_path}.1.gz").write_bytes(bytes(body))
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "live"}]))
+
+    names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
+
+    assert "live" in names
 
 
 def test_no_files_at_all(log_path: Path) -> None:
@@ -122,9 +136,8 @@ def test_no_files_at_all(log_path: Path) -> None:
 
 def test_mid_rotation_both_files_present_reads_plain_once(log_path: Path) -> None:
     # Mid-rotation, .1 is complete and .1.gz may be half-written: read .1 only.
-    events = [{"ts": _ts(6), "event": "pipeline_complete"}]
-    Path(f"{log_path}.1").write_text(_lines(events))
-    _write_gz(log_path, events)
+    Path(f"{log_path}.1").write_text(_lines([{"ts": _ts(6), "event": "pipeline_complete"}]))
+    _write_gz(log_path, [{"ts": _ts(6), "event": "half_written_copy"}])
 
     names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
 
@@ -137,3 +150,33 @@ def test_non_object_json_line_is_skipped(log_path: Path) -> None:
     names = [e["event"] for e in ntfy.recent_log_events(hours=25)]
 
     assert names == ["live"]
+
+
+def test_health_check_no_false_warning_when_completion_only_rotated(
+    log_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Acceptance (#1541): the real health check, reading the real log files."""
+    import sqlite3
+
+    from findajob.notifications import health_check
+
+    _write_gz(log_path, [{"ts": _ts(6), "event": "pipeline_complete"}])
+    log_path.write_text(_lines([{"ts": _ts(1), "event": "jobs_fetched"}]))
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
+        "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
+        "speculative_briefing_folder TEXT, archived_at TEXT)"
+    )
+    conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
+    (tmp_path / "companies").mkdir()
+    sent: list[str] = []
+    monkeypatch.setattr(health_check, "db_connect", lambda: conn)
+    monkeypatch.setattr(health_check, "BASE", str(tmp_path))
+    monkeypatch.setattr(health_check, "send", lambda title, body, **kw: sent.append(body))
+
+    health_check.cmd_health_check()
+
+    assert not any("pipeline_complete not seen" in body for body in sent)
