@@ -417,7 +417,7 @@ NTFY_TOPIC=your-topic-name
 # FINDAJOB_WATCHTOWER_HTTP_TOKEN=...                   # Watchtower HTTP API token (optional; required with FINDAJOB_WATCHTOWER_HTTP_URL; no spaces: an unusable token logs watchtower_token_unusable)
 # FINDAJOB_BRIEFING_READY_WINDOW_DAYS=14               # days a briefing waits for Write my application / Pass before the job returns to scored (default 14; 0 = never) #1222
 # FINDAJOB_LOCATION_GATE=off                           # turns the scoring location gate off and keeps config/target_locations.txt (default on when the file exists) #1217
-# FINDAJOB_LEARNED_ADJUSTMENT=off                      # turns the shadow learning pass off (default shadow; any value other than shadow or off counts as off and logs learned_adjustment_invalid) #1337
+# FINDAJOB_LEARNED_ADJUSTMENT=on                       # shadow (default): the learning trial records what it would score and changes nothing; on: it lowers scores; off: it stops and puts lowered scores back (any other value counts as off and logs learned_adjustment_invalid; restart after a change) #1337 #1391
 # FINDAJOB_CLASSIC_PAGES=1                            # temporary rollback switch: the old home, board and materials pages render at their own addresses instead of redirecting to the new pages (default off; #1407 removes it) #1406
 ```
 
@@ -426,6 +426,16 @@ The four `FINDAJOB_RAPIDAPI_*` settings (#1094) set the RapidAPI quota guard (se
 `FINDAJOB_GMAIL_LINK_ALLOW_HTTP` (#1077) applies to the Gmail setup link (see [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)). By default the link page opens only over https, and the panel at `/config/gmail/` does not create a link whose address starts with `http://`. Set it to `1`, `true` or `yes`, and restart findajob, to allow http. Do it only when the owner is on the same private network, because their app password then crosses the network unencrypted. The panel shows a warning while it is on. Unset or any other value keeps the https rule.
 
 `FINDAJOB_CLASSIC_PAGES` (#1406) is a temporary rollback switch. By default the old home, board and materials pages answer a page request with a redirect to the redesigned page (Next steps, or All jobs with the matching view, or the job page). Set it to `1` and restart findajob, and each old page renders again at its own address. Then open `/board/dashboard` for the board or `/materials/` for the drafts; the top bar does not link to them. Any other value, or unset, keeps the redirects. Pages and fragments that the new pages still use are not redirected. The switch and the old pages are removed in #1407.
+
+`FINDAJOB_LEARNED_ADJUSTMENT` (#1337, #1391) sets what the learning trial does with a would-score. `shadow` (the default, also an empty value) records it and changes no score, so an upgrade alone changes nothing. `on` applies it: a job that looks like jobs you passed on is ranked lower, shows the tag `Ranked lower: looks like jobs you passed on` and offers a `No, this one's fine` button. `off` skips the pass and puts any lowered score back. Set it in `data/.env` and **restart the stack**: the web process reads the file only when it starts, while the scheduled jobs and scripts read it on every run, so without a restart the two disagree about the mode (the tag still follows each job's own row). A job whose company is in the profile's Target Companies section is never lowered below 6. A job you acted on while it was lowered (moved past `scored`, or tapped "No, this one's fine") keeps its score; it is not raised or lowered by a later pass. `docs/evals.md` is from before the Tier 1 floor and has not been re-run with it; the floor has no effect on its made-up candidate.
+
+**Rolling back from `on`.** An image from before `on` existed reads `on` as an unknown value, counts it as `off` and does not put lowered scores back, which would leave lowered jobs with no tag and no undo. So roll back in this order:
+
+1. Set `FINDAJOB_LEARNED_ADJUSTMENT=off` in `data/.env`.
+2. Restart the stack.
+3. Run `python3 scripts/recompute_learned_scores.py` inside the container (see [`scripts.md`](../architecture/scripts.md#recompute_learned_scorespy)) and check that it prints `Still ranked lower: 0`. If it does not, stop and do not swap the image.
+4. Swap the image tag.
+5. Run `python -m findajob.web.verify_auth` inside the running container after the restart (wait 5 to 7 seconds first). If it exits non-zero, take the stack down.
 
 Protect this file: `chmod 600 data/.env`
 
