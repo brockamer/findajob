@@ -179,8 +179,10 @@ def load_voice_samples(samples_dir: str | None = None, max_chars: int = 32000) -
 
 _BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _BOLD_LABEL_RE = re.compile(r"^(?:\*\*[^*]*:\*\*|\*\*[^*]*\*\*:)")
-_TIER_LABEL_RE = re.compile(r"^tier\b", re.IGNORECASE)
+_TIER_LABEL_RE = re.compile(r"^tier\s*\d*\b", re.IGNORECASE)
 _EMPHASIS_RE = re.compile(r"(\*\*|__|\*)(.+?)\1")
+_UNDERSCORE_EMPHASIS_RE = re.compile(r"(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)")
+_PAREN_RE = re.compile(r"\s*\([^)]*\)")
 _NOTE_RE = re.compile(r"\s[\u2014\u2013-]\s|[\u2014\u2013]|\s\(")
 
 
@@ -190,11 +192,13 @@ def target_company_names(profile_text: str) -> list[str]:
     Headings tried, as in the company discoverer: "Target Companies /
     Organizations", "Target Companies/Organizations", "Target Companies",
     "Target Organizations". Per line: bullets and span emphasis are stripped;
-    "Label:" with nothing after it is a group header and gives nothing; a
-    colon splits "label: names" only for a bold label or a "Tier N" label,
-    otherwise it is "Name: note" and the note is dropped; a note after a
-    spaced dash, an em or en dash, or " (" is cut; the rest splits on commas
-    and " / ". An unspaced hyphen stays ("Hewlett-Packard").
+    balanced parentheticals are removed; "Label:" with nothing after it is a
+    group header and gives nothing. A colon splits "label: names" for a
+    "Tier N" label (names after it only); a bold label that is not a tier
+    label gives both the label and the names after it; otherwise it is
+    "Name: note" and the note is dropped. A note after a spaced dash, an em or
+    en dash, or an unbalanced " (" is cut; the rest splits on commas and
+    " / ". An unspaced hyphen stays ("Hewlett-Packard").
 
     Limit: a prose sentence in the section can yield phrase "names". That
     errs toward protecting more jobs from the floor's perspective.
@@ -211,17 +215,26 @@ def target_company_names(profile_text: str) -> list[str]:
     names: list[str] = []
     for line in body.splitlines():
         text = line.strip()
-        if not text or text.startswith("#"):
+        if not text or text.startswith(("#", "|")):
             continue
         text = _BULLET_PREFIX_RE.sub("", text).strip()
         bold_label = _BOLD_LABEL_RE.match(text) is not None
         text = _EMPHASIS_RE.sub(r"\2", text)
+        text = _UNDERSCORE_EMPHASIS_RE.sub(r"\1", text)
+        text = _PAREN_RE.sub("", text)
+        segments = [text]
         if ":" in text:
             before, after = text.split(":", 1)
             if not after.strip():
                 continue
-            text = after if bold_label or _TIER_LABEL_RE.match(before.strip()) else before
-        text = _NOTE_RE.split(text, maxsplit=1)[0]
-        for part in text.split(","):
-            _emit_tier1_names(part.strip().rstrip("."), names)
+            if _TIER_LABEL_RE.match(before.strip()):
+                segments = [after]
+            elif bold_label:
+                segments = [before, after]  # not a tier label: protect both readings
+            else:
+                segments = [before]
+        for seg in segments:
+            seg = _NOTE_RE.split(seg, maxsplit=1)[0]
+            for part in seg.split(","):
+                _emit_tier1_names(part.strip().rstrip("."), names)
     return names

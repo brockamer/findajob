@@ -76,3 +76,16 @@ def test_all_four_aliases():
         "Target Organizations",
     ):
         assert target_company_names(f"## {h}\n- Acme\n") == ["Acme"]
+
+
+def test_round3_shapes():
+    assert _names("- **Acme Robotics**: makes industrial robots") == ["Acme Robotics", "makes industrial robots"]
+    assert _names("- **Acme Robotics:** makes robots, drones") == ["Acme Robotics", "makes robots", "drones"]
+    assert _names("- Tier1: Acme") == ["Acme"]
+    assert _names("1. _Delta Foods_") == ["Delta Foods"]
+    assert _names("1. **Delta Foods**") == ["Delta Foods"]
+    assert _names("- Acme_Labs") == ["Acme_Labs"]
+    assert _names("- Acme (x, y), Beta") == ["Acme", "Beta"]
+    assert _names("- Acme (robots), Beta, Gamma") == ["Acme", "Beta", "Gamma"]
+    assert _names("| Acme | hardware |") == []
+    assert _names("- Acme (unclosed, Beta") == ["Acme"]
