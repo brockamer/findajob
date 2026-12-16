@@ -2982,6 +2982,57 @@ def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     return ActionResult("done", stage="scored")
 
 
+def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Put a lowered job back at its AI score and mark it so the learning trial never lowers it again (#1391).
+
+    Job-page ``/score-fine``. Gate order: unknown or synthetic fingerprint (``not_found``) -> stage must be
+    ``scored`` (``wrong_stage``) -> not lowered (``already``) -> ``BEGIN IMMEDIATE``, re-read, then one
+    conditional UPDATE (``relevance_score = llm_relevance_score``, ``scored_by = 'operator'``) and two
+    ``user`` audit rows (``relevance_score`` and ``learned_adjustment`` lowered -> kept), in one commit.
+    The audit row is the durable mark and counts the job as counter-evidence in the loop's history.
+    Writes no ``feedback_log`` row.
+    """
+    from findajob.scoring_loop import KEPT_FIELD  # local import: scoring_loop is heavy
+
+    job = _transition_job(db, fingerprint)
+    if job is None or job["synthetic"]:
+        return ActionResult("not_found")
+    if job["stage"] != "scored":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    if db.in_transaction:
+        db.commit()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = db.execute(
+            "SELECT stage, scored_by, relevance_score, llm_relevance_score FROM jobs WHERE id=?", (job["id"],)
+        ).fetchone()
+        if row is None:
+            db.rollback()
+            return ActionResult("not_found")
+        if row["stage"] != "scored":
+            db.rollback()
+            return ActionResult("wrong_stage", stage=row["stage"])
+        old, ai = row["relevance_score"], row["llm_relevance_score"]
+        cur = db.execute(
+            "UPDATE jobs SET relevance_score=llm_relevance_score, scored_by='operator' "
+            "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score IS NOT NULL "
+            "AND relevance_score < llm_relevance_score",
+            (job["id"],),
+        )
+        if cur.rowcount != 1:
+            db.rollback()
+            return ActionResult("already", stage="scored")
+        write_audit(db, job["id"], "relevance_score", old, ai, changed_by="user", commit=False)
+        write_audit(db, job["id"], KEPT_FIELD, "lowered", "kept", changed_by="user", commit=False)
+        db.commit()
+    except BaseException:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    log_event("learned_score_kept", job_id=job["id"], company=job["company"], title=job["title"], score=ai)
+    return ActionResult("done", stage="scored")
+
+
 def request_change_reject_reason(db: sqlite3.Connection, fingerprint: str, reason: str | None) -> ActionResult:
     """Change the reason on a rejected row, keeping ``feedback_log`` in step (#1337). Board ``/change-reject-reason``.
 

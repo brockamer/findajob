@@ -717,6 +717,18 @@ def interview(
     return _back(fingerprint, error=error, origin=origin)
 
 
+@router.post("/jobs/{fingerprint}/score-fine")
+def score_fine(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    result = actions.request_keep_learned_score(db, fingerprint)
+    error = _error_code(result)
+    done = "score_restored" if result.outcome in ("done", "already") else None
+    return _back(fingerprint, done=done, error=error, origin=origin)
+
+
 @router.post("/jobs/{fingerprint}/offer")
 def offer(
     fingerprint: str,

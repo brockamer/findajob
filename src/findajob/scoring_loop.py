@@ -681,16 +681,22 @@ _REJECTS_SQL = f"""
 
 _ADV_STAGES_SQL = ", ".join(f"'{s}'" for s in _ADVANCE_STAGES)
 
+_ADVANCE_EVENT_SQL = (
+    f"((a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})) "
+    f"OR (a.field_changed = '{KEPT_FIELD}' AND a.new_value = 'kept'))"
+)
+
+# A job also counts as an advance once the operator tapped "No, this one's fine" on its lowered score.
 _ADVANCES_SQL = f"""
     SELECT j.id, j.title, j.company,
            (SELECT MIN(a.changed_at) FROM audit_log a
-             WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})),
+             WHERE a.job_id = j.id AND {_ADVANCE_EVENT_SQL}),
            j.created_at
     FROM jobs j
     WHERE {_REAL_JOB}
       AND (j.stage IN ({_ADV_STAGES_SQL})
            OR EXISTS (SELECT 1 FROM audit_log a
-                       WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})))
+                       WHERE a.job_id = j.id AND {_ADVANCE_EVENT_SQL}))
 """
 
 _CORPUS_SQL = f"SELECT j.title FROM jobs j WHERE {_REAL_JOB}"

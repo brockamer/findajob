@@ -97,6 +97,7 @@ NOTICES: dict[str, str] = {
 DONE_NOTICES: dict[str, str] = {
     "hidden": "findajob will hide jobs like this from now on.",
     "notes_saved": "Notes saved.",
+    "score_restored": "Back at its original score.",
     "brought_back": "Brought back. This job is in your lists again.",
 }
 
