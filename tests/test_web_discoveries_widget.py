@@ -83,6 +83,50 @@ def test_load_fresh_summary(tmp_path: Path) -> None:
     assert s.top_names == ["Alpha Co", "Beta Inc", "Gamma LLC"]
 
 
+@pytest.mark.parametrize(
+    ("stamp", "tz", "expected_day"),
+    [
+        # #1439: a run late in the evening in a zone behind UTC is the next UTC day.
+        ("2026-04-27T03:30:00+00:00", "America/Los_Angeles", "2026-04-26"),
+        ("2026-04-27T03:30:00Z", "America/Los_Angeles", "2026-04-26"),
+        # A zone ahead of UTC moves the day forward.
+        ("2026-04-26T20:00:00+00:00", "Asia/Tokyo", "2026-04-27"),
+        # A stamp with no offset is UTC.
+        ("2026-04-27T03:30:00", "America/Los_Angeles", "2026-04-26"),
+        ("2026-04-27T03:30:00+00:00", "UTC", "2026-04-27"),
+    ],
+)
+def test_load_full_timestamp_reads_as_the_local_day(tmp_path: Path, stamp: str, tz: str, expected_day: str) -> None:
+    _write_json(tmp_path, {"generated_at": stamp, "companies": [{"name": "Alpha Co"}]})
+    s = load_discoveries_summary(tmp_path, today=date(2026, 4, 27), tz=tz)
+    assert s is not None
+    assert s.generated_at_date == expected_day
+    assert s.days_since == (date(2026, 4, 27) - date.fromisoformat(expected_day)).days
+
+
+@pytest.mark.parametrize("tz", ["America/Los_Angeles", "Asia/Tokyo", "UTC"])
+def test_load_date_only_stamp_from_an_older_version_is_that_day_in_any_zone(tmp_path: Path, tz: str) -> None:
+    _write_json(tmp_path, {"generated_at": "2026-04-26", "companies": []})
+    s = load_discoveries_summary(tmp_path, today=date(2026, 4, 27), tz=tz)
+    assert s is not None
+    assert s.generated_at_date == "2026-04-26"
+    assert s.days_since == 1
+
+
+@pytest.mark.parametrize(
+    ("stamp", "tz"),
+    [
+        ("2026-04-26Tnot-a-time", "UTC"),
+        # A year at the edge of the calendar overflows on the zone shift: no page error.
+        ("0001-01-01T00:00:00+00:00", "America/Los_Angeles"),
+        ("9999-12-31T23:00:00+00:00", "Asia/Tokyo"),
+    ],
+)
+def test_load_returns_none_on_unparseable_timestamp(tmp_path: Path, stamp: str, tz: str) -> None:
+    _write_json(tmp_path, {"generated_at": stamp, "companies": []})
+    assert load_discoveries_summary(tmp_path, today=date(2026, 4, 27), tz=tz) is None
+
+
 def test_load_caps_top_names_at_5(tmp_path: Path) -> None:
     _write_json(
         tmp_path,

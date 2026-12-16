@@ -376,6 +376,15 @@ def test_companies_date_stamp_is_a_calendar_day_in_any_zone(tmp_path, tz):
     assert learned.companies(tmp_path, today=date(2026, 3, 20), tz=tz).line == "1 company, updated 2 days ago."
 
 
+def test_companies_late_evening_run_behind_utc_reads_as_that_zones_day(tmp_path):
+    # #1439: 8:30 PM on Mar 19 in Los Angeles is Mar 20 in UTC; the card says "yesterday" on Mar 20 there.
+    _discovered(tmp_path, "2026-03-20T03:30:00+00:00", ["Lakeside Supply"])
+    la = "America/Los_Angeles"
+    assert learned.companies(tmp_path, today=date(2026, 3, 19), tz=la).line == "1 company, updated today."
+    assert learned.companies(tmp_path, today=date(2026, 3, 20), tz=la).line == "1 company, updated yesterday."
+    assert learned.companies(tmp_path, today=date(2026, 3, 20), tz="UTC").line == "1 company, updated today."
+
+
 @pytest.mark.parametrize("tz", ["America/Los_Angeles", "Asia/Tokyo"])
 def test_companies_stale_flag_and_wording_use_one_day_count(tmp_path, tz):
     _discovered(tmp_path, "2026-03-08", ["Lakeside Supply"])

@@ -325,11 +325,11 @@ class Companies:
 def companies(base_root: Path, *, today: date | None = None, tz: str | None = None) -> Companies:
     """The weekly company search, from its JSON sidecar (a file read, so call it outside the snapshot)."""
     current = today if today is not None else today_local(tz)
-    summary = load_discoveries_summary(base_root, today=current)
+    summary = load_discoveries_summary(base_root, today=current, tz=tz)
     if summary is None:
         return Companies(COMPANIES_NEVER_RUN, "", False)
-    # The stamp is a calendar date, not a moment: put it at local noon so days_ago counts the
-    # same days as summary.days_since (which drives the stale flag), in any zone.
+    # generated_at_date is already the run's day in this zone: put it at local noon so days_ago
+    # counts the same days as summary.days_since (which drives the stale flag).
     stamp_day = date.fromisoformat(summary.generated_at_date)
     when = days_ago(datetime.combine(stamp_day, time(12), tzinfo=local_zoneinfo(tz)), today=current, tz=tz)
     n = summary.count
