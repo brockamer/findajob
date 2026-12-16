@@ -31,7 +31,7 @@ def test_fine_redirects_with_the_notice_and_the_page_shows_it(client: TestClient
     assert r.status_code == 303
     assert "done=score_restored" in r.headers["location"]
     page = client.get(r.headers["location"])
-    assert "Back to how findajob first rated it." in page.text
+    assert "Back to how findajob first ranked it." in page.text
 
 
 def test_fine_on_a_job_not_at_scored_is_stale(client: TestClient, base: Path) -> None:
