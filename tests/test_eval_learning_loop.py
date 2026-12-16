@@ -708,6 +708,28 @@ def test_sample_run_never_writes_tracked_files(
     assert scratch.exists()
 
 
+def test_run_passes_the_profiles_target_companies_to_build_results(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.profile import target_company_names
+
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    seen: dict = {}
+    real = ll.build_results
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ll, "build_results", spy)
+    argv = ["--run", "--max-usd", "1", "--sample-families", "2", "--rates", "0.30", "0.45"]
+    assert ll.main(argv, base_dir=scratch) == 0
+    names = target_company_names(m.load_data().profile_text)
+    assert names and list(seen["tier1_companies"]) == names
+
+
 def test_sample_takes_families_evenly_across_segments(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _no_calls(monkeypatch)
     monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))

@@ -551,6 +551,8 @@ def test_the_made_up_profile_lists_the_three_target_companies_and_the_floor_can_
     names = target_company_names(data.profile_text)
     assert names == ["Kelmaris Health System", "Wrenvick Regional Hospital", "Delvorrin Healthcare"]
     assert [
-        ln.strip() for ln in (DATA_DIR / "base/config/companies_of_interest.txt").read_text().splitlines() if ln.strip()
+        ln.strip()
+        for ln in (DATA_DIR / "base/config/companies_of_interest.txt").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
     ] == names
     assert any(scoring_loop.is_tier1(j.company, names) for j in data.jobs)
