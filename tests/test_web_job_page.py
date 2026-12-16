@@ -417,6 +417,12 @@ def test_learned_note_in_shadow_mode(base: Path) -> None:
     assert_plain(html)
 
 
+def test_learned_note_in_on_mode(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    seed_job(base, shadow_evidence=_evidence())
+    assert "Similar to 3 jobs you passed on." in visible_text(_page(base))
+
+
 def test_learned_note_is_hidden_when_off(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
     seed_job(base, shadow_evidence=_evidence())
