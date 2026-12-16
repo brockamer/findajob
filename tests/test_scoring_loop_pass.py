@@ -300,7 +300,14 @@ def test_mode_off(monkeypatch, value, events):
     assert not [e for e in events() if e["event"] == "learned_adjustment_invalid"]
 
 
-@pytest.mark.parametrize("value", ["bogus", "on"])
+@pytest.mark.parametrize("value", ["on", " ON "])
+def test_mode_on(monkeypatch, value, events):
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", value)
+    assert learned_adjustment_mode() == "on"
+    assert not [e for e in events() if e["event"] == "learned_adjustment_invalid"]
+
+
+@pytest.mark.parametrize("value", ["bogus"])
 def test_mode_invalid_is_off_and_logged(monkeypatch, value, events):
     monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", value)
     assert learned_adjustment_mode() == "off"
