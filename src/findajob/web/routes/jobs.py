@@ -400,13 +400,15 @@ def job_page(
     origin = origin_from(collapse_params(request)) or ALL_JOBS_ORIGIN
 
     notes = (row["user_notes"] or "").strip()
+    lowered = is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"])
     context: dict[str, Any] = {
         "fp": fingerprint,
         "title": shown_title,
         "where": job_story.where_line(row["company"], row["location"], row["remote_status"]),
         "status": (pill_label, pill_tone),
         "score": row["relevance_score"],
-        "lowered": is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"]),
+        "lowered": lowered,
+        "lowered_undo": lowered and stage == "scored",
         "posting_url": row["url"] if urlcheck.is_http_url(row["url"]) else None,
         "steps": steps,
         "learned": learned,

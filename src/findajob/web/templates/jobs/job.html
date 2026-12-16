@@ -30,7 +30,7 @@
     {% if score is not none %}{{ match_mark(score) }}{% endif %}
     {% if lowered %}{{ lowered_tag() }}{% endif %}
   </p>
-  {% if lowered %}
+  {% if lowered_undo %}
   <form class="inline-form" method="post" action="/jobs/{{ fp | urlencode }}/score-fine{{ origin_query | default("") }}"><button class="chip" type="submit">No, this one's fine</button></form>
   {% endif %}
   {% if posting_url %}

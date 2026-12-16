@@ -433,3 +433,15 @@ def test_score_restored_notice_renders(tmp_path: Path, monkeypatch: pytest.Monke
     seed_job(base, fingerprint="fp")
     html = client_for(base).get("/jobs/fp/?done=score_restored").text
     assert "Back to how findajob first ranked it." in html
+
+
+def test_lowered_row_past_scored_keeps_the_tag_but_not_the_button(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.job_page_seed import client_for, make_base
+
+    base = make_base(tmp_path, monkeypatch)
+    _lowered_seed(base, fingerprint="late", stage="briefing_ready")
+    html = client_for(base).get("/jobs/late/").text
+    assert _TAG in html
+    assert "score-fine" not in html
