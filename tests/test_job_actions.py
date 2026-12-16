@@ -733,6 +733,7 @@ def test_another_jobs_history_does_not_count(base):
 # ── notices ────────────────────────────────────────────────────────────────────
 
 EXPECTED_CODES = {
+    "save_busy",
     "spend_ceiling",
     "sent_kept",
     "queue_full",

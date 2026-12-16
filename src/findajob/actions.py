@@ -2164,6 +2164,7 @@ class ActionResult:
         "undo_expired",
         "bad_target",
         "sent_kept",
+        "busy",
     ]
     stage: str | None = None
     """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
@@ -2990,7 +2991,7 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
     conditional UPDATE (``relevance_score = llm_relevance_score``, ``scored_by = 'operator'``) and two
     ``user`` audit rows (``relevance_score`` and ``learned_adjustment`` lowered -> kept), in one commit.
     The audit row is the durable mark and counts the job as counter-evidence in the loop's history.
-    Writes no ``feedback_log`` row. A locked database answers ``lost_race`` with nothing written.
+    Writes no ``feedback_log`` row. A locked database answers ``busy`` with nothing written.
     """
     from findajob.scoring_loop import KEPT_FIELD  # local import: scoring_loop is heavy
 
@@ -3006,7 +3007,7 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
         db.execute("BEGIN IMMEDIATE")
     except sqlite3.OperationalError as exc:
         if _locked(exc):
-            return ActionResult("lost_race", stage="scored")  # a busy writer: nothing written, tap again
+            return ActionResult("busy", stage="scored")  # a busy writer: nothing written, tap again
         raise
     try:
         row = db.execute(

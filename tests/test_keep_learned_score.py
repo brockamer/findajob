@@ -143,7 +143,7 @@ def test_open_transaction_raises_and_writes_nothing(conn):
     assert _audits(conn, "j1") == []
 
 
-def test_locked_database_is_lost_race_with_no_write(tmp_path):
+def test_locked_database_is_busy_with_no_write(tmp_path):
     db = tmp_path / "pipeline.db"
     init_test_db(db)
     holder = sqlite3.connect(db, isolation_level=None)
@@ -152,7 +152,7 @@ def test_locked_database_is_lost_race_with_no_write(tmp_path):
     _job(mine, "j1")
     holder.execute("BEGIN IMMEDIATE")
     try:
-        assert actions.request_keep_learned_score(mine, "fp-j1").outcome == "lost_race"
+        assert actions.request_keep_learned_score(mine, "fp-j1").outcome == "busy"
     finally:
         holder.execute("ROLLBACK")
         holder.close()

@@ -476,6 +476,7 @@ _OUTCOME_CODES = {
     "spend_ceiling": "spend_ceiling",
     "undo_expired": "undo_expired",
     "bad_target": "pick_job",
+    "busy": "save_busy",
 }
 
 
