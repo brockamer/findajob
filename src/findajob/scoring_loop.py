@@ -30,13 +30,14 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
-from findajob.audit import log_event
+from findajob.audit import log_event, write_audit
 from findajob.outcomes import REAL_JOB_SQL, OutcomeRecord, job_outcomes
 from findajob.timeutil import parse_utc
 
 __all__ = [
     "BASE_SCORE_SQL",
     "ELIGIBLE_SQL",
+    "KEPT_FIELD",
     "LOOP_VERSION",
     "LOWERED_SQL",
     "AdvanceRecord",
@@ -58,10 +59,12 @@ __all__ = [
     "is_target_title",
     "learned_adjustment_mode",
     "load_history",
+    "no_kept_mark_clause",
     "no_operator_stage_clause",
     "normalize_key",
     "parse_utc",
     "read_evidence",
+    "restore_llm_scores",
     "run_shadow_pass",
     "shadow_adjustment",
     "tokenize_title",
@@ -644,11 +647,23 @@ def no_operator_stage_clause(alias: str) -> str:
     )
 
 
+# The audit field that records the operator's "this one's fine" on a lowered job.
+KEPT_FIELD = "learned_adjustment"
+
+
+def no_kept_mark_clause(alias: str) -> str:
+    """SQL: the operator never marked this job's lowered score as fine.
+
+    ``scored_by`` alone is not enough: a later re-score resets it to ``llm``.
+    """
+    return f"NOT EXISTS (SELECT 1 FROM audit_log m WHERE m.job_id = {alias}.id AND m.field_changed = '{KEPT_FIELD}')"
+
+
 # WHERE body for the rows the shadow loop may adjust (alias ``j``).
 ELIGIBLE_SQL = (
     "j.stage = 'scored' AND j.score_status = 'scored' AND j.scored_by = 'llm' "
     "AND j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL) "
-    "AND j.llm_relevance_score IS NOT NULL AND " + no_operator_stage_clause("j")
+    "AND j.llm_relevance_score IS NOT NULL AND " + no_operator_stage_clause("j") + " AND " + no_kept_mark_clause("j")
 )
 
 _REAL_JOB = REAL_JOB_SQL
@@ -785,6 +800,8 @@ class ShadowPassSummary:
     would_lower: int
     would_drop_below_7: int
     written: int
+    lowered: int = 0
+    score_writes: int = 0
 
 
 def _evidence_changed(stored_raw: str | None, new: Mapping[str, Any]) -> bool:
@@ -798,33 +815,50 @@ def _evidence_changed(stored_raw: str | None, new: Mapping[str, Any]) -> bool:
     return any(stored.get(k) != new.get(k) for k in ("delta", "status", "key_digest", "v"))
 
 
+# The guard every loop write repeats: the row is still an LLM-scored ``scored``
+# row that no operator act has frozen, with the AI score read when computed.
+_GUARD_SQL = (
+    "id=:id AND stage='scored' AND score_status='scored' AND scored_by='llm' "
+    "AND llm_relevance_score=:base AND relevance_score IS :read_rel "
+    "AND " + no_operator_stage_clause("jobs") + " AND " + no_kept_mark_clause("jobs")
+)
+
+
 def run_shadow_pass(
     conn: sqlite3.Connection,
     history: FeedbackHistory,
     *,
+    mode: str = "shadow",
     tier1_companies: Sequence[str] = (),
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+    at: str | None = None,
 ) -> ShadowPassSummary:
-    """Store the would-score evidence on every eligible job. Never changes a score.
+    """Store the would-score evidence on every eligible job; in ``on`` mode also apply it.
 
     Every row is computed in memory before the first write. A write happens only
-    when the evidence changed, and only if the row is still an LLM-scored
-    ``scored`` row with the base score read here: a row that moved on in the
-    meantime is left alone. Writes ``shadow_adjustment`` and ``shadow_evidence``
-    and nothing else: no audit entry, no feedback entry, no LLM call.
+    when the evidence changed (or, in ``on``, when ``relevance_score`` differs
+    from the would-score), and only if the row is still an LLM-scored ``scored``
+    row with the AI score and relevance read here: a row that moved on in the
+    meantime is left alone. In ``shadow`` it writes ``shadow_adjustment`` and
+    ``shadow_evidence`` only, with no audit entry. In ``on`` it also writes
+    ``relevance_score``, with one ``scorer_loop`` audit row per score that moved,
+    in the same transaction. It never touches ``updated_at`` or ``stage_updated``,
+    and makes no feedback entry or LLM call.
     """
     started = time.monotonic()
+    apply = mode == "on"
     rows = conn.execute(
-        "SELECT j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence "
-        f"FROM jobs j WHERE {ELIGIBLE_SQL}"
+        "SELECT j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence, "
+        f"j.relevance_score FROM jobs j WHERE {ELIGIBLE_SQL}"
     ).fetchall()
 
     would_lower = 0
     would_drop_below_7 = 0
-    pending: list[tuple[int, str, str, int]] = []
+    pending: list[tuple[int, str, str, int, int | None, int]] = []
     levels = _outcome_levels(history.outcomes, params)
     for row in rows:
         job_id, title, company, base = row[0], row[1] or "", row[2] or "", int(row[3])
+        read_rel = row[6]
         result = shadow_adjustment(
             title,
             company,
@@ -839,42 +873,93 @@ def run_shadow_pass(
             would_lower += 1
         if base >= 7 and result.would_score < 7:
             would_drop_below_7 += 1
-        evidence = result.evidence(history.now, mode="shadow")
-        if _evidence_changed(row[5], evidence):
-            pending.append((result.delta, json.dumps(evidence), job_id, base))
+        evidence = result.evidence(history.now, mode=mode)
+        if _evidence_changed(row[5], evidence) or (apply and read_rel != result.would_score):
+            pending.append((result.delta, json.dumps(evidence), job_id, base, read_rel, result.would_score))
 
     written = 0
-    committed_at = 0
-    for delta, evidence_json, job_id, base in pending:
-        cur = conn.execute(
-            "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
-            "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
-            (delta, evidence_json, job_id, base),
-        )
+    score_writes = 0
+    in_batch = 0
+    for delta, evidence_json, job_id, base, read_rel, would in pending:
+        if apply:
+            cur = conn.execute(
+                "UPDATE jobs SET relevance_score=:would, shadow_adjustment=:delta, shadow_evidence=:ev "
+                f"WHERE {_GUARD_SQL}",
+                {"would": would, "delta": delta, "ev": evidence_json, "id": job_id, "base": base, "read_rel": read_rel},
+            )
+            if cur.rowcount == 1 and would != read_rel:
+                write_audit(conn, job_id, "relevance_score", read_rel, would, changed_by="scorer_loop", commit=False)
+                score_writes += 1
+        else:
+            cur = conn.execute(
+                "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
+                "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
+                (delta, evidence_json, job_id, base),
+            )
         written += cur.rowcount
-        if written - committed_at >= _PASS_COMMIT_EVERY:
+        in_batch += cur.rowcount
+        if in_batch >= _PASS_COMMIT_EVERY:
             conn.commit()
-            committed_at = written
+            in_batch = 0
     conn.commit()
 
+    lowered = int(
+        conn.execute(f"SELECT COUNT(*) FROM jobs j WHERE {ELIGIBLE_SQL} AND {LOWERED_SQL('j')}").fetchone()[0]
+    )
     summary = ShadowPassSummary(
         eligible=len(rows),
         would_lower=would_lower,
         would_drop_below_7=would_drop_below_7,
         written=written,
+        lowered=lowered,
+        score_writes=score_writes,
     )
+    extra: dict[str, Any] = {} if at is None else {"at": at}
     log_event(
         "shadow_pass_complete",
         eligible=summary.eligible,
         would_lower=summary.would_lower,
         would_drop_below_7=summary.would_drop_below_7,
         written=summary.written,
+        mode=mode,
+        lowered=summary.lowered,
+        score_writes=summary.score_writes,
         loop_version=LOOP_VERSION,
         corpus_size=history.corpus_size,
         outcome_records=len(history.outcomes),
         duration_ms=int((time.monotonic() - started) * 1000),
+        **extra,
     )
     return summary
+
+
+def restore_llm_scores(conn: sqlite3.Connection) -> int:
+    """Put every lowered, still-eligible job back at its AI score. Returns the count restored.
+
+    Needs no history and no LLM. Each restore writes one ``scorer_loop`` audit row
+    in the same transaction, committed in batches of 100. A row that changed since
+    it was read is left alone.
+    """
+    rows = conn.execute(
+        f"SELECT j.id, j.llm_relevance_score, j.relevance_score FROM jobs j WHERE {ELIGIBLE_SQL} AND {LOWERED_SQL('j')}"
+    ).fetchall()
+    restored = 0
+    in_batch = 0
+    for job_id, llm, read_rel in rows:
+        cur = conn.execute(
+            "UPDATE jobs SET relevance_score=llm_relevance_score "
+            f"WHERE {_GUARD_SQL} AND relevance_score < llm_relevance_score",
+            {"id": job_id, "base": llm, "read_rel": read_rel},
+        )
+        if cur.rowcount == 1:
+            write_audit(conn, job_id, "relevance_score", read_rel, llm, changed_by="scorer_loop", commit=False)
+            restored += 1
+            in_batch += 1
+            if in_batch >= _PASS_COMMIT_EVERY:
+                conn.commit()
+                in_batch = 0
+    conn.commit()
+    return restored
 
 
 def read_evidence(raw: str | None) -> dict[str, Any] | None:

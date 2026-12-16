@@ -16,6 +16,7 @@ from findajob.scoring_loop import (
     learned_adjustment_mode,
     load_history,
     read_evidence,
+    restore_llm_scores,
     run_shadow_pass,
     turned_down_summary,
     weekly_summary,
@@ -214,6 +215,215 @@ def test_no_history_row_gets_evidence_with_zero_delta(conn, events):
     delta, raw = _shadow(conn, "j1")
     assert delta == 0
     assert json.loads(raw)["status"] == "no_history"
+
+
+# --- on mode: apply and restore (#1391) -------------------------------------
+
+
+def _scores(conn, jid):
+    return conn.execute(
+        "SELECT relevance_score, llm_relevance_score, scored_by FROM jobs WHERE id=?", (jid,)
+    ).fetchone()
+
+
+def _loop_audits(conn, jid=None):
+    q = "SELECT job_id, field_changed, old_value, new_value, changed_by FROM audit_log WHERE changed_by='scorer_loop'"
+    if jid:
+        return conn.execute(q + " AND job_id=?", (jid,)).fetchall()
+    return conn.execute(q).fetchall()
+
+
+def _on(conn, **kw):
+    return run_shadow_pass(conn, _history(conn), mode="on", **kw)
+
+
+def test_on_lowers_once_with_one_audit_row_and_a_second_pass_writes_nothing(conn, events):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    first = _on(conn)
+    assert first.score_writes == 1
+    assert first.lowered == 1
+    assert _scores(conn, "j1") == (6, 8, "llm")
+    assert _shadow(conn, "j1")[0] == -2
+    assert json.loads(_shadow(conn, "j1")[1])["mode"] == "on"
+    assert _loop_audits(conn, "j1") == [("j1", "relevance_score", "8", "6", "scorer_loop")]
+    second = _on(conn)
+    assert second.written == 0
+    assert second.score_writes == 0
+    assert len(_loop_audits(conn)) == 1
+    done = [e for e in events() if e["event"] == "shadow_pass_complete"][-1]
+    assert done["mode"] == "on"
+    assert done["lowered"] == 1
+    assert done["score_writes"] == 0
+
+
+def test_shadow_to_on_with_unchanged_evidence_still_lowers(conn, events):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    run_shadow_pass(conn, _history(conn))
+    assert _scores(conn, "j1")[0] == 8
+    # same evidence: only the score differs from the would-score
+    summary = _on(conn)
+    assert summary.score_writes == 1
+    assert _scores(conn, "j1")[0] == 6
+
+
+def test_a_reject_between_compute_and_write_leaves_the_row_alone(conn, events, monkeypatch):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    real = scoring_loop.shadow_adjustment
+
+    def racing(*args, **kwargs):
+        result = real(*args, **kwargs)
+        conn.execute("UPDATE jobs SET stage = 'rejected' WHERE id = 'j1'")
+        conn.commit()
+        return result
+
+    monkeypatch.setattr(scoring_loop, "shadow_adjustment", racing)
+    summary = _on(conn)
+    assert summary.written == 0
+    assert _scores(conn, "j1")[0] == 8
+    assert _loop_audits(conn) == []
+
+
+def test_a_rescore_between_compute_and_write_is_left_alone(conn, events, monkeypatch):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    real = scoring_loop.shadow_adjustment
+
+    def racing(*args, **kwargs):
+        result = real(*args, **kwargs)
+        conn.execute("UPDATE jobs SET relevance_score = 9, llm_relevance_score = 9 WHERE id = 'j1'")
+        conn.commit()
+        return result
+
+    monkeypatch.setattr(scoring_loop, "shadow_adjustment", racing)
+    assert _on(conn).written == 0
+    assert _scores(conn, "j1") == (9, 9, "llm")
+    assert _loop_audits(conn) == []
+
+
+def test_a_changed_relevance_between_compute_and_write_is_left_alone(conn, events, monkeypatch):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    real = scoring_loop.shadow_adjustment
+
+    def racing(*args, **kwargs):
+        result = real(*args, **kwargs)
+        conn.execute("UPDATE jobs SET relevance_score = 7 WHERE id = 'j1'")
+        conn.commit()
+        return result
+
+    monkeypatch.setattr(scoring_loop, "shadow_adjustment", racing)
+    assert _on(conn).written == 0
+    assert _scores(conn, "j1")[0] == 7
+
+
+def test_a_kept_marked_row_is_never_touched(conn, events):
+    _seed_three_rejects(conn)
+    _job(conn, "j1", relevance_score=8)
+    conn.execute(
+        "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_by) "
+        "VALUES ('j1', 'learned_adjustment', 'lowered', 'kept', 'user')"
+    )
+    conn.commit()
+    # scored_by was reset to llm by a later re-score; the mark still protects the row
+    summary = _on(conn)
+    assert summary.eligible == 0
+    assert _scores(conn, "j1") == (8, 8, "llm")
+    assert _shadow(conn, "j1") == (0, None)
+    assert restore_llm_scores(conn) == 0
+
+
+def test_a_kept_mark_added_between_compute_and_write_is_left_alone(conn, events, monkeypatch):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    real = scoring_loop.shadow_adjustment
+
+    def racing(*args, **kwargs):
+        result = real(*args, **kwargs)
+        conn.execute(
+            "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_by) "
+            "VALUES ('j1', 'learned_adjustment', 'lowered', 'kept', 'user')"
+        )
+        conn.commit()
+        return result
+
+    monkeypatch.setattr(scoring_loop, "shadow_adjustment", racing)
+    assert _on(conn).written == 0
+    assert _scores(conn, "j1")[0] == 8
+
+
+def test_restore_puts_lowered_rows_back_with_audits(conn, events):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    _job(conn, "j2", title="Charge Nurse", company="Lakeside Foods")
+    _on(conn)
+    assert _scores(conn, "j1")[0] == 6
+    assert restore_llm_scores(conn) == 1
+    assert _scores(conn, "j1") == (8, 8, "llm")
+    assert _scores(conn, "j2") == (8, 8, "llm")
+    assert _loop_audits(conn, "j1") == [
+        ("j1", "relevance_score", "8", "6", "scorer_loop"),
+        ("j1", "relevance_score", "6", "8", "scorer_loop"),
+    ]
+    assert restore_llm_scores(conn) == 0
+
+
+def test_restore_skips_a_row_changed_since_it_was_read(conn, events):
+    _seed_three_rejects(conn)
+    _job(conn, "j1", relevance_score=6)
+    # an operator-stage row stays frozen even when lowered
+    _job(conn, "j2", relevance_score=6, stage="applied")
+    assert restore_llm_scores(conn) == 1
+    assert _scores(conn, "j2")[0] == 6
+
+
+def test_upgrade_is_a_no_op_in_shadow_when_scores_equal_llm(conn, events):
+    _seed_three_rejects(conn)
+    for i in range(3):
+        _job(conn, f"u{i}", company=f"Employer {i}")
+    summary = run_shadow_pass(conn, _history(conn))
+    assert summary.score_writes == 0
+    assert _loop_audits(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM jobs WHERE relevance_score != llm_relevance_score").fetchone()[0] == 0
+
+
+def test_the_loop_never_touches_updated_at_or_stage_updated(conn, events):
+    _seed_three_rejects(conn)
+    _job(conn, "j1", updated_at="2026-11-01 00:00:00", stage_updated="2026-11-01 00:00:00")
+    _on(conn)
+    assert _scores(conn, "j1")[0] == 6
+    assert conn.execute("SELECT updated_at, stage_updated FROM jobs WHERE id='j1'").fetchone() == (
+        "2026-11-01 00:00:00",
+        "2026-11-01 00:00:00",
+    )
+    restore_llm_scores(conn)
+    assert conn.execute("SELECT updated_at, stage_updated FROM jobs WHERE id='j1'").fetchone() == (
+        "2026-11-01 00:00:00",
+        "2026-11-01 00:00:00",
+    )
+
+
+def test_relevance_equals_llm_plus_shadow_adjustment_after_an_on_pass(conn, events):
+    _seed_three_rejects(conn)
+    _job(conn, "j1")
+    _job(conn, "j2", title="Charge Nurse", company="Lakeside Foods")
+    _on(conn)
+    for rel, llm, delta in conn.execute(
+        "SELECT relevance_score, llm_relevance_score, shadow_adjustment FROM jobs WHERE stage='scored'"
+    ):
+        assert rel == llm + delta
+
+
+def test_on_batches_commit_audits_with_the_scores(conn, events):
+    _seed_three_rejects(conn)
+    for i in range(250):
+        _job(conn, f"b{i}", company=f"Employer {i}")
+    summary = _on(conn)
+    assert summary.score_writes == 250
+    assert len(_loop_audits(conn)) == 250
+    assert restore_llm_scores(conn) == 250
 
 
 # --- outcomes (#1338) --------------------------------------------------------
