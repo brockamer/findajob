@@ -117,13 +117,19 @@ def test_scope_edit_restores(conn, monkeypatch):
     assert _score(conn, "n1") == 8
 
 
-def test_shadow_writes_no_score_and_skips_profile(conn, monkeypatch):
+@pytest.mark.parametrize("mode", ["shadow", "off"])
+def test_non_on_modes_do_not_recompute(conn, monkeypatch, mode):
     _lowered_setup(conn)
-    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")
-    (Path(actions.BASE) / "candidate_context" / "profile.md").unlink()  # would raise if opened
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", mode)
+    calls, events = [], []
+    monkeypatch.setattr(sl, "recompute", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(actions, "log_event", lambda name, **kw: events.append(name))
     before = _score(conn, "n1")
-    actions.request_un_reject(conn, "fp-r0")
+    for i in range(len(COMPANIES)):
+        assert actions.request_un_reject(conn, f"fp-r{i}").outcome == "done"
     assert _score(conn, "n1") == before
+    assert calls == []
+    assert "learned_recompute_failed" not in events
 
 
 def test_raising_recompute_still_done_and_logs(conn, monkeypatch):
@@ -165,3 +171,11 @@ def test_ingest_unreject_restores_neighbour(conn):
         )
         assert res.status == "resurfaced", (res, r)
     assert _score(conn, "n1") == 8
+
+
+def test_keep_learned_score_survives_its_own_recompute(conn):
+    _lowered_setup(conn)
+    ai = conn.execute("SELECT llm_relevance_score FROM jobs WHERE id='n1'").fetchone()[0]
+    assert actions.request_keep_learned_score(conn, "fp-n1").outcome == "done"  # runs the real recompute
+    row = conn.execute("SELECT relevance_score, scored_by FROM jobs WHERE id='n1'").fetchone()
+    assert (row[0], row[1]) == (ai, "operator")
