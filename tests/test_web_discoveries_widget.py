@@ -113,9 +113,18 @@ def test_load_date_only_stamp_from_an_older_version_is_that_day_in_any_zone(tmp_
     assert s.days_since == 1
 
 
-def test_load_returns_none_on_unparseable_timestamp(tmp_path: Path) -> None:
-    _write_json(tmp_path, {"generated_at": "2026-04-26Tnot-a-time", "companies": []})
-    assert load_discoveries_summary(tmp_path) is None
+@pytest.mark.parametrize(
+    ("stamp", "tz"),
+    [
+        ("2026-04-26Tnot-a-time", "UTC"),
+        # A year at the edge of the calendar overflows on the zone shift: no page error.
+        ("0001-01-01T00:00:00+00:00", "America/Los_Angeles"),
+        ("9999-12-31T23:00:00+00:00", "Asia/Tokyo"),
+    ],
+)
+def test_load_returns_none_on_unparseable_timestamp(tmp_path: Path, stamp: str, tz: str) -> None:
+    _write_json(tmp_path, {"generated_at": stamp, "companies": []})
+    assert load_discoveries_summary(tmp_path, today=date(2026, 4, 27), tz=tz) is None
 
 
 def test_load_caps_top_names_at_5(tmp_path: Path) -> None:

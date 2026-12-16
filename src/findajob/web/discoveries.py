@@ -8,11 +8,11 @@ template. The widget reads JSON, never markdown — parsing markdown is fragile.
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
-from findajob.timeutil import local_zoneinfo, today_local
+from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 
 STALE_THRESHOLD_DAYS = 10
 """7-day cron interval + 3-day grace before flagging a stale weekly run."""
@@ -20,7 +20,7 @@ STALE_THRESHOLD_DAYS = 10
 
 class DiscoveriesSummary(NamedTuple):
     count: int  # type: ignore[assignment]  # NamedTuple field shadows tuple.count method
-    generated_at_date: str  # the run's calendar day in the stack's zone
+    generated_at_date: str  # the run's day in the stack's zone (a date-only stamp: that date as written)
     days_since: int
     is_stale: bool
     top_names: list[str]
@@ -77,12 +77,16 @@ def load_discoveries_summary(
 
 
 def _run_day(generated_at: str, tz: str | None) -> date | None:
-    """The run's calendar day in ``tz``, or None when the stamp cannot be read."""
-    try:
-        if len(generated_at) == 10:  # date only: an older version's file
+    """The run's calendar day in ``tz``, or None when the stamp cannot be read. Never raises."""
+    if len(generated_at) == 10:  # date only: an older version's file, taken as that calendar day
+        try:
             return date.fromisoformat(generated_at)
-        moment = datetime.fromisoformat(generated_at)
-    except ValueError:
+        except ValueError:
+            return None
+    moment = parse_utc(generated_at)
+    if moment is None:
         return None
-    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    return aware.astimezone(local_zoneinfo(tz)).date()
+    try:
+        return moment.astimezone(local_zoneinfo(tz)).date()
+    except OverflowError:  # a year at the edge of the calendar, from a damaged file
+        return None
