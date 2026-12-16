@@ -18,7 +18,7 @@ findajob scored the same made-up jobs in four ways.
 |---|---|
 | No history | Nothing about past choices. |
 | The old hint | The list of turned-down jobs that findajob gave the AI until 2026-11-30, when it was dropped (#1391). |
-| The learning trial | The no-history scores, then lowered by code that compares each job with similar past jobs. findajob runs this alongside its real scores today without changing any of them. |
+| The learning trial | The no-history scores, then lowered by code that compares each job with similar past jobs. findajob runs this alongside its real scores and changes them only on an instance where it has been switched on. |
 | Hint plus trial | The old hint's scores, lowered by the same code. |
 
 Hint plus trial counts the history twice: once in the hint the AI read, and again in the code. Its numbers are shown because they help decide whether the hint should stay if the trial is ever switched on, but they are not a fair comparison with the other three ways.

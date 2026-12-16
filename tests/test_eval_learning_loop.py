@@ -1318,3 +1318,15 @@ def test_rates_that_are_not_finite_are_refused_before_any_call(
     _no_calls(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
     assert ll.main(["--run", "--max-usd", "1", "--rates", *rates], base_dir=scratch) == 2
+
+
+def test_code_arm_tier1_floor_holds_at_six(data: m.MadeUpData, loop_history) -> None:
+    bases: dict[str, int | None] = dict.fromkeys((j.id for j in data.jobs), 7)
+    plain = ll.code_arm(data.jobs, bases, loop_history)
+    lowered = [j for j in data.jobs if (plain[j.id].score or 7) < 6]
+    assert lowered, "fixture must lower at least one job below 6"
+    floored = ll.code_arm(data.jobs, bases, loop_history, tier1_companies=sorted({j.company for j in lowered}))
+    for j in lowered:
+        assert floored[j.id].score == 6
+    for j in data.jobs:
+        assert (floored[j.id].score or 0) >= (plain[j.id].score or 0)

@@ -42,9 +42,10 @@ from findajob.llm import model_resolver
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS, CompletionResult, _read_role_file
 from findajob.location_gate import target_lines
 from findajob.notifications import ntfy
+from findajob.profile import target_company_names
 from findajob.scorer_prefilter import prefilter_score
 from findajob.scoring import _feedback_clusters, format_feedback_block, score_job
-from findajob.scoring_loop import LOOP_VERSION, FeedbackHistory, LoopParams, shadow_adjustment
+from findajob.scoring_loop import LOOP_VERSION, FeedbackHistory, LoopParams, is_tier1, shadow_adjustment
 from findajob.version import findajob_version
 
 if TYPE_CHECKING:
@@ -154,6 +155,7 @@ def code_arm(
     history: FeedbackHistory,
     *,
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+    tier1_companies: Sequence[str] = (),
 ) -> dict[str, CodeScore]:
     """Replay the learning-loop trial over ``jobs`` from their base scores. No LLM call.
 
@@ -166,7 +168,15 @@ def code_arm(
         if base_score is None:
             out[job.id] = CodeScore(None, 0, "no_score")
             continue
-        r = shadow_adjustment(job.title, job.company, base_score, history, exclude_job_id=job.id, params=params)
+        r = shadow_adjustment(
+            job.title,
+            job.company,
+            base_score,
+            history,
+            exclude_job_id=job.id,
+            params=params,
+            tier1=is_tier1(job.company, tier1_companies),
+        )
         out[job.id] = CodeScore(r.would_score, r.delta, r.status)
     return out
 
@@ -866,6 +876,7 @@ def build_results(
     arm2: Mapping[str, int | None],
     repeat: Mapping[str, int | None],
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+    tier1_companies: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The results file's content: ``header`` plus the trial's record and one row per job, sorted by id.
 
@@ -874,8 +885,14 @@ def build_results(
     status is ``not_run``, which is not the same as a call that gave no score (a ``None`` entry).
     """
     not_run = CodeScore(None, 0, "not_run")
-    arm3 = {k: (v if k in arm1 else not_run) for k, v in code_arm(jobs, arm1, history, params=params).items()}
-    derived = {k: (v if k in arm2 else not_run) for k, v in code_arm(jobs, arm2, history, params=params).items()}
+    arm3 = {
+        k: (v if k in arm1 else not_run)
+        for k, v in code_arm(jobs, arm1, history, params=params, tier1_companies=tier1_companies).items()
+    }
+    derived = {
+        k: (v if k in arm2 else not_run)
+        for k, v in code_arm(jobs, arm2, history, params=params, tier1_companies=tier1_companies).items()
+    }
     rows = []
     for job in sorted(jobs, key=lambda j: j.id):
         a3, dv = arm3[job.id], derived[job.id]
@@ -958,6 +975,7 @@ def _replay(path: Path, *, src: Path, out_dir: Path, page_path: Path, today: str
         arm1={r["id"]: r["arm1"] for r in rows},
         arm2={r["id"]: r["arm2"] for r in rows},
         repeat={r["id"]: r["arm1_repeat"] for r in rows},
+        tier1_companies=target_company_names(data.profile_text),
     )
     page_text = _render_page(results)  # render first, so a failure leaves neither file
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1050,7 +1068,16 @@ def _run(
         "repeat_arm1": bool(args.repeat_arm1),
         "passes": {name: _pass_summary(done.get(name), len(jobs)) for name, _ in plan},
     }
-    results = build_results(header, jobs=jobs, data=data, history=history, arm1=arm1, arm2=arm2, repeat=repeat)
+    results = build_results(
+        header,
+        jobs=jobs,
+        data=data,
+        history=history,
+        arm1=arm1,
+        arm2=arm2,
+        repeat=repeat,
+        tier1_companies=target_company_names(data.profile_text),
+    )
     text = json.dumps(results, sort_keys=True, indent=1) + "\n"
     # Kept before anything else can fail, so a paid run's assembled results survive a render error. It goes
     # with the scratch folder after a published run.
