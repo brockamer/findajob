@@ -600,3 +600,19 @@ def test_a_fetch_stand_in_never_reaches_the_scorer_prompt(monkeypatch, stand_in)
     prompt = captured.get("prompt", "")
     assert "score from title and company only" in prompt
     assert stand_in.strip().splitlines()[0] not in prompt
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_score_job_tells_the_prefilter_a_stand_in_is_no_posting(monkeypatch, stand_in):
+    """#1517: the prefilter's Stage 2 (no usable posting) sees a stand-in as no posting."""
+    seen: list[bool] = []
+
+    def _spy(title, company, jd_usable, **kw):
+        seen.append(jd_usable)
+        return {"relevance_score": 5, "scored_by": "prefilter_stage2"}, "stage2"
+
+    monkeypatch.setattr("findajob.scoring.prefilter_score", _spy)
+    monkeypatch.setattr("findajob.scoring.complete", lambda **kw: pytest.fail("no LLM call for a Stage-2 hit"))
+    result, _, completion = scoring.score_job("Warehouse Lead", "Acme", "Remote", stand_in, "P")
+    assert seen == [False]
+    assert result["scored_by"] == "prefilter_stage2" and completion is None

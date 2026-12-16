@@ -468,7 +468,8 @@ def _state_clauses(state: ListState) -> Where:
 # fetch stand-in line (#1517). The stand-in test is ``classification.is_fetch_placeholder`` in SQL
 # (SQLite has no regex): one of the two exact lines, or an ``[ERROR fetching JD:`` or
 # ``[LinkedIn JD unavailable`` start with a closing ``]``. ``=`` and ``substr`` are case-sensitive,
-# as the regex is. ``tests/test_all_jobs.py`` holds the two to the same answers.
+# as the regex is. ``tests/test_all_jobs.py`` holds the two to the same answers. ``trim`` strips only
+# ASCII whitespace where ``str.strip`` strips all of it; no fetcher pads a stand-in, so the two agree.
 _TRIMMED_JD = "trim(jobs.raw_jd_text, ' ' || char(9, 10, 11, 12, 13))"
 JD_LEN_SQL = (
     f"CASE WHEN {_TRIMMED_JD} IN ('[No description available]', '[No URL available]') "
