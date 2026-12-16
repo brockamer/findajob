@@ -44,6 +44,7 @@ __all__ = [
     "FeedbackHistory",
     "LoopParams",
     "Neighbor",
+    "RecomputeSummary",
     "RejectRecord",
     "ShadowPassSummary",
     "ShadowResult",
@@ -64,6 +65,7 @@ __all__ = [
     "normalize_key",
     "parse_utc",
     "read_evidence",
+    "recompute",
     "restore_llm_scores",
     "run_shadow_pass",
     "shadow_adjustment",
@@ -845,6 +847,8 @@ def run_shadow_pass(
     in the same transaction. It never touches ``updated_at`` or ``stage_updated``,
     and makes no feedback entry or LLM call.
     """
+    if mode not in ("shadow", "on"):
+        raise ValueError(f"run_shadow_pass mode must be 'shadow' or 'on', not {mode!r}")
     started = time.monotonic()
     apply = mode == "on"
     rows = conn.execute(
@@ -960,6 +964,75 @@ def restore_llm_scores(conn: sqlite3.Connection) -> int:
                 in_batch = 0
     conn.commit()
     return restored
+
+
+@dataclass(frozen=True)
+class RecomputeSummary:
+    mode: str
+    restored: int  # lowered jobs put back at their AI score
+    lowered: int  # eligible jobs still ranked below their AI score afterwards
+    score_writes: int  # jobs whose score this call moved down (``on`` only)
+    written: int  # jobs whose evidence or score was written
+    evidence: bool  # whether the evidence/apply pass ran
+
+
+def recompute(
+    conn: sqlite3.Connection,
+    *,
+    mode: str,
+    profile_text: str,
+    scopes: Mapping[str, str],
+    now: datetime,
+    at: str,
+    evidence: bool = True,
+) -> RecomputeSummary:
+    """Bring every eligible job's score in line with ``mode`` (D5). Commits its own writes.
+
+    ``off``: restore. ``shadow``: restore, then the evidence pass when ``evidence``.
+    ``on``: apply. The history is loaded before the first write. Exceptions are
+    not caught: the caller (triage, the command, a web hook) decides.
+    """
+    from findajob.profile import target_company_names, target_role_text
+
+    mode = mode if mode in ("shadow", "on") else "off"
+    history = None
+    if mode == "on" or (mode == "shadow" and evidence):
+        history = load_history(conn, now=now, scopes=scopes, profile_text=target_role_text(profile_text))
+    restored = 0
+    summary: ShadowPassSummary | None = None
+    if mode != "on":
+        restored = restore_llm_scores(conn)
+    if history is not None:
+        summary = run_shadow_pass(
+            conn,
+            history,
+            mode=mode,
+            at=at,
+            tier1_companies=target_company_names(profile_text),
+        )
+    lowered = (
+        summary.lowered
+        if summary is not None
+        else int(conn.execute(f"SELECT COUNT(*) FROM jobs j WHERE {ELIGIBLE_SQL} AND {LOWERED_SQL('j')}").fetchone()[0])
+    )
+    result = RecomputeSummary(
+        mode=mode,
+        restored=restored,
+        lowered=lowered,
+        score_writes=summary.score_writes if summary else 0,
+        written=summary.written if summary else 0,
+        evidence=summary is not None,
+    )
+    log_event(
+        "learned_recompute_complete",
+        mode=mode,
+        at=at,
+        restored=restored,
+        lowered=lowered,
+        score_writes=result.score_writes,
+        evidence=result.evidence,
+    )
+    return result
 
 
 def read_evidence(raw: str | None) -> dict[str, Any] | None:

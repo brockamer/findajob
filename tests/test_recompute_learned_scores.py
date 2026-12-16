@@ -1,0 +1,128 @@
+"""recompute() and scripts/recompute_learned_scores.py (#1391 Task 4)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from findajob import audit
+from findajob.scoring_loop import recompute, run_shadow_pass
+from tests.conftest import init_test_db
+
+SCOPES = {"Skills Mismatch": "role"}
+PROFILE = "## Target Role(s)\n\nGrant Writer\n"
+
+
+def _seed(db: Path, lowered: bool = True) -> None:
+    conn = sqlite3.connect(db)
+    cols = (
+        "(id, fingerprint, url, title, company, source, stage, score_status, scored_by, "
+        "relevance_score, llm_relevance_score, reject_reason)"
+    )
+    conn.execute(
+        f"INSERT INTO jobs {cols} VALUES ('j1', 'fp-j1', 'https://e.com/j1', 'Grant Writer', 'Northwind', "
+        f"'manual', 'scored', 'scored', 'llm', {5 if lowered else 8}, 8, '')"
+    )
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch) -> Path:
+    path = tmp_path / "pipeline.db"
+    init_test_db(path)
+    _seed(path)
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    return path
+
+
+def _log(tmp_path: Path) -> list[dict]:
+    return [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines() if x.strip()]
+
+
+def test_off_restores_and_logs_at_and_restored(db, tmp_path) -> None:
+    conn = sqlite3.connect(db)
+    s = recompute(conn, mode="off", profile_text=PROFILE, scopes=SCOPES, now=datetime.now(UTC), at="web")
+    assert (s.restored, s.lowered) == (1, 0)
+    assert conn.execute("SELECT relevance_score FROM jobs").fetchone()[0] == 8
+    ev = [e for e in _log(tmp_path) if e["event"] == "learned_recompute_complete"][0]
+    assert ev["at"] == "web" and ev["restored"] == 1 and ev["mode"] == "off"
+
+
+def test_shadow_restores_then_writes_evidence_with_at(db, tmp_path) -> None:
+    conn = sqlite3.connect(db)
+    recompute(conn, mode="shadow", profile_text=PROFILE, scopes=SCOPES, now=datetime.now(UTC), at="command")
+    assert conn.execute("SELECT relevance_score, shadow_evidence FROM jobs").fetchone()[0] == 8
+    done = [e for e in _log(tmp_path) if e["event"] == "shadow_pass_complete"]
+    assert done and done[0]["at"] == "command"
+
+
+def test_history_loaded_before_first_write(db, monkeypatch) -> None:
+    from findajob import scoring_loop
+
+    order: list[str] = []
+    real_load, real_restore = scoring_loop.load_history, scoring_loop.restore_llm_scores
+    monkeypatch.setattr(scoring_loop, "load_history", lambda *a, **k: (order.append("load"), real_load(*a, **k))[1])
+    monkeypatch.setattr(scoring_loop, "restore_llm_scores", lambda c: (order.append("restore"), real_restore(c))[1])
+    recompute(sqlite3.connect(db), mode="shadow", profile_text=PROFILE, scopes=SCOPES, now=datetime.now(UTC), at="end")
+    assert order == ["load", "restore"]
+
+
+def test_run_shadow_pass_rejects_off(db) -> None:
+    conn = sqlite3.connect(db)
+    with pytest.raises(ValueError):
+        run_shadow_pass(conn, None, mode="off")  # type: ignore[arg-type]
+
+
+def test_recompute_does_not_swallow(db, monkeypatch) -> None:
+    from findajob import scoring_loop
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(scoring_loop, "load_history", boom)
+    with pytest.raises(sqlite3.OperationalError):
+        recompute(sqlite3.connect(db), mode="on", profile_text=PROFILE, scopes=SCOPES, now=datetime.now(UTC), at="web")
+
+
+def _script(tmp_path, monkeypatch, db):
+    spec = importlib.util.spec_from_file_location(
+        "recompute_learned_scores", Path(__file__).parent.parent / "scripts" / "recompute_learned_scores.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    profile = tmp_path / "profile.md"
+    profile.write_text(PROFILE)
+    monkeypatch.setattr(mod, "DB_PATH", str(db))
+    monkeypatch.setattr(mod, "PROFILE_PATH", str(profile))
+    monkeypatch.setattr(mod, "load_env", lambda: None)
+    monkeypatch.setattr(mod, "load_scorer_scopes", lambda: SCOPES)
+    return mod
+
+
+def test_script_off_restores_and_prints(db, tmp_path, monkeypatch, capsys) -> None:
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
+    assert mod.main([]) == 0
+    out = capsys.readouterr().out
+    assert "Put back: 1" in out and "Still ranked lower: 0" in out
+    assert sqlite3.connect(db).execute("SELECT relevance_score FROM jobs").fetchone()[0] == 8
+
+
+def test_script_dry_run_writes_nothing(db, tmp_path, monkeypatch, capsys) -> None:
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
+    assert mod.main(["--dry-run"]) == 0
+    assert "Put back: 1" in capsys.readouterr().out
+    assert sqlite3.connect(db).execute("SELECT relevance_score FROM jobs").fetchone()[0] == 5
+
+
+def test_script_error_exits_1(db, tmp_path, monkeypatch, capsys) -> None:
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setattr(mod, "PROFILE_PATH", str(tmp_path / "missing.md"))
+    assert mod.main([]) == 1

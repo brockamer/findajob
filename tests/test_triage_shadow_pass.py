@@ -122,10 +122,12 @@ def test_mode_off_leaves_columns_untouched(harness, monkeypatch) -> None:
 def test_shadow_failure_never_crashes_triage(harness, monkeypatch) -> None:
     orchestrator, events, row = harness
 
-    def boom(conn, history):
+    from findajob import scoring_loop
+
+    def boom(conn, history, **kwargs):
         raise RuntimeError("shadow exploded")
 
-    monkeypatch.setattr(orchestrator, "run_shadow_pass", boom)
+    monkeypatch.setattr(scoring_loop, "run_shadow_pass", boom)
     orchestrator.main()
     seen = events()
     assert "shadow_pass_failed" in seen
@@ -139,7 +141,9 @@ def test_history_read_error_never_crashes_triage(harness, monkeypatch) -> None:
     def unavailable(conn, **kwargs):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(orchestrator, "load_history", unavailable)
+    from findajob import scoring_loop
+
+    monkeypatch.setattr(scoring_loop, "load_history", unavailable)
     orchestrator.main()
     seen = events()
     assert "shadow_pass_failed" in seen
@@ -158,3 +162,63 @@ def test_no_new_jobs_still_runs_the_pass(harness, monkeypatch) -> None:
     assert (delta, relevance) == (-2, 8)
     seen = events()
     assert seen.index("shadow_pass_complete") < seen.index("pipeline_complete")
+
+
+def _events_full(tmp_path):
+    return [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines() if x.strip()]
+
+
+def test_start_pass_runs_before_scoring_and_off_restores(harness, monkeypatch, tmp_path) -> None:
+    orchestrator, events, row = harness
+    db = tmp_path / "pipeline.db"
+    c = sqlite3.connect(db)
+    c.execute("UPDATE jobs SET relevance_score = 5 WHERE id = 'j1'")
+    c.commit()
+    c.close()
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
+    orchestrator.main()
+    assert row()[2] == 8
+    recs = [e for e in _events_full(tmp_path) if e["event"] == "learned_recompute_complete"]
+    assert recs[0]["at"] == "start" and recs[0]["restored"] == 1
+    seen = events()
+    assert (
+        seen.index("learned_recompute_complete") < seen.index("scoring_complete")
+        if "scoring_complete" in seen
+        else True
+    )
+    assert seen.index("learned_recompute_complete") < seen.index("pipeline_complete")
+
+
+def test_shadow_start_is_restore_only(harness, tmp_path) -> None:
+    orchestrator, events, row = harness
+    orchestrator.main()
+    complete = [e for e in _events_full(tmp_path) if e["event"] == "shadow_pass_complete"]
+    assert [e["at"] for e in complete] == ["end"]
+
+
+def test_on_lowers_before_pipeline_complete(harness, monkeypatch, tmp_path) -> None:
+    orchestrator, events, row = harness
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    orchestrator.main()
+    delta, _, relevance = row()
+    assert (delta, relevance) == (-2, 6)
+    complete = [e for e in _events_full(tmp_path) if e["event"] == "shadow_pass_complete"]
+    assert {e["at"] for e in complete} == {"start", "end"}
+    seen = events()
+    assert seen.index("shadow_pass_complete") < seen.index("pipeline_complete")
+
+
+def test_failed_pass_rolls_back_partial_batch(harness, monkeypatch, tmp_path) -> None:
+    orchestrator, events, row = harness
+    from findajob import scoring_loop
+
+    def partial(conn, history, **kwargs):
+        conn.execute("UPDATE jobs SET shadow_adjustment = -9 WHERE id = 'j1'")
+        raise RuntimeError("mid-batch")
+
+    monkeypatch.setattr(scoring_loop, "run_shadow_pass", partial)
+    orchestrator.main()
+    assert row()[0] == 0
+    assert "pipeline_complete" in events()
+    failed = [e for e in _events_full(tmp_path) if e["event"] == "shadow_pass_failed"]
+    assert failed and failed[0]["at"] == "end"
