@@ -28,7 +28,9 @@ Made-up Regional Hospital - last six years - staff nurse then charge nurse, inte
 Made-up Medical Center - the two years before that - staff nurse, emergency department
 
 ## Target Companies / Organizations
-Hospitals and health systems that invest in nurse education and keep staffing steady.
+- Kelmaris Health System
+- Wrenvick Regional Hospital
+- Delvorrin Healthcare
 
 ## Excluded Categories
 Sales roles for medical devices or drugs. Roles that need an advanced practice license, such as nurse practitioner, nurse anesthetist or nurse midwife: Alex holds none of these licenses.

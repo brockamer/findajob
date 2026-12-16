@@ -542,3 +542,15 @@ def test_a_history_entry_with_no_field_is_refused(templates: dict) -> None:
     broken = {**templates, "history": {"extra": [{"kind": "reject", "title": "X Y", "reason": "Other"}]}}
     with pytest.raises(ValueError, match="needs a family, a company or a field"):
         m.generate(broken)
+
+
+def test_the_made_up_profile_lists_the_three_target_companies_and_the_floor_can_fire() -> None:
+    from findajob.profile import target_company_names
+
+    data = m.load_data()
+    names = target_company_names(data.profile_text)
+    assert names == ["Kelmaris Health System", "Wrenvick Regional Hospital", "Delvorrin Healthcare"]
+    assert [
+        ln.strip() for ln in (DATA_DIR / "base/config/companies_of_interest.txt").read_text().splitlines() if ln.strip()
+    ] == names
+    assert any(scoring_loop.is_tier1(j.company, names) for j in data.jobs)

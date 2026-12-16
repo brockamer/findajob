@@ -15,6 +15,7 @@ from findajob import calibration
 from findajob.evals import learning_loop as ll
 from findajob.evals import made_up_data, report, stats
 from findajob.evals.report import render_page, summarize
+from findajob.profile import target_company_names
 from tests.test_eval_learning_loop import DATA_DIR, REPO_ROOT, _no_calls, scratch  # noqa: F401
 
 # ---------------------------------------------------------------- builders
@@ -758,6 +759,24 @@ def test_replay_needs_no_llm_and_matches(
     capsys.readouterr()
     assert ll.main(argv, base_dir=scratch, results_dir=tmp_path / "results", page_path=page) == 2
     assert "already exists" in capsys.readouterr().err
+
+
+def test_replay_passes_the_profiles_target_companies_to_build_results(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved_run: dict
+) -> None:
+    _no_calls(monkeypatch)
+    seen: dict = {}
+    real = ll.build_results
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ll, "build_results", spy)
+    path = _write(tmp_path / "run.json", saved_run)
+    assert ll.main(["--replay", str(path)], base_dir=scratch, page_path=tmp_path / "p.md") == 0
+    assert list(seen["tier1_companies"]) == target_company_names(made_up_data.load_data().profile_text)
+    assert list(seen["tier1_companies"])
 
 
 def test_replay_recomputes_the_trial_from_the_saved_scores(
