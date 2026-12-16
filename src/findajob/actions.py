@@ -172,17 +172,26 @@ def handle_rejection(
     if expect_stage is not None:
         _require_landed(conn, cur)
     # jd_excerpt: first 500 chars of raw_jd_text for post-hoc analysis
-    jd = conn.execute("SELECT raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    jd = conn.execute(
+        "SELECT raw_jd_text, prep_folder_path, synthetic, relevance_score, llm_relevance_score, scored_by "
+        "FROM jobs WHERE id=?",
+        (job["id"],),
+    ).fetchone()
     jd_excerpt = (jd["raw_jd_text"] or "")[:500] if jd and jd["raw_jd_text"] else ""
     from findajob.classification import is_synthetic_job  # local import to avoid circular at module load
 
     # Read the flag from this helper's own row: the web callers' SELECTs omit `synthetic`,
     # and is_synthetic_job reads a missing key as False (#1337).
     if not (jd is not None and is_synthetic_job(jd)):
+        # The AI's score, not the learning trial's lowered one, read from this
+        # transaction's own row (#1391).
+        from findajob.scoring_loop import base_score
+
+        fb_score = base_score(jd["relevance_score"], jd["llm_relevance_score"], jd["scored_by"])
         conn.execute(
             """INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason, jd_excerpt)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (job["id"], job["title"], job["company"], job["relevance_score"], reason, jd_excerpt),
+            (job["id"], job["title"], job["company"], fb_score, reason, jd_excerpt),
         )
 
     # Stage folder move + marker write as deferred fs ops; DB row gets the

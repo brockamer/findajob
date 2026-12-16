@@ -133,3 +133,39 @@ def test_revert_removes_edited_pattern(conn):
     config_loader._reset_cache()
     reject_re2, _ = config_loader.load_hard_reject_rules()
     assert not reject_re2.search("Fleet Readiness Manager"), "revert must remove the live (edited) rule"
+
+
+def _seed_lowered(c, jid, title, llm, live, scored_by="llm"):
+    _seed_job(c, jid, title, live, scored_by=scored_by)
+    c.execute("UPDATE jobs SET llm_relevance_score=? WHERE id=?", (llm, jid))
+    c.commit()
+
+
+def test_danger_counts_lowered_job_by_base_score(conn):
+    pid = _seed_proposal(conn)
+    _seed_lowered(conn, "j1", "Fleet Readiness Director", 8, 6)
+
+    res = filter_proposals.apply_proposal(conn, pid, r"\bfleet\s+readiness\b")
+    assert res["result"] == "needs_confirm" and res["danger_count"] == 1
+    assert res["danger_sample"][0]["score"] == 8
+
+    res2 = filter_proposals.apply_proposal(conn, pid, r"\bfleet\s+readiness\b", force=True)
+    assert res2["result"] == "applied"
+    prop = conn.execute("SELECT affected_jobs FROM filter_proposals WHERE id=?", (pid,)).fetchone()
+    assert json.loads(prop["affected_jobs"])[0]["old_score"] == 6  # revert keeps the live score
+
+
+def test_danger_ignores_stale_llm_score_on_prefilter_row(conn):
+    pid = _seed_proposal(conn)
+    _seed_lowered(conn, "j1", "Fleet Readiness Director", 8, 1, scored_by="prefilter_stage1")
+
+    res = filter_proposals.apply_proposal(conn, pid, r"\bfleet\s+readiness\b")
+    assert res["result"] == "applied"
+
+
+def test_preview_sample_shows_base_score(conn):
+    _seed_lowered(conn, "j1", "Fleet Readiness Director", 8, 6)
+    jobs = filter_proposals._active_jobs(conn)
+    count, danger, sample = filter_proposals._preview(r"fleet readiness", jobs)
+    assert (count, danger) == (1, 1)
+    assert sample[0]["score"] == 8

@@ -3924,3 +3924,41 @@ class TestPrepRunningToast:
         assert _fetch_stage(client, fingerprint) == "applied"
         assert _fetch_audit(client, fingerprint) == []
         assert popen_calls == []
+
+
+class TestRejectWritesBaseScore:
+    """feedback_log gets the AI's score, read from the row in the transaction (#1391)."""
+
+    def _feedback_score(self, client: TestClient, fingerprint: str):
+        conn = sqlite3.connect(client._db_path)
+        row = conn.execute(
+            "SELECT fb.relevance_score FROM feedback_log fb JOIN jobs j ON j.id = fb.job_id WHERE j.fingerprint=?",
+            (fingerprint,),
+        ).fetchone()
+        conn.close()
+        return row[0]
+
+    def test_lowered_job_logs_ai_score(self, client: TestClient):
+        conn = sqlite3.connect(client._db_path)
+        conn.execute(
+            "UPDATE jobs SET relevance_score=6, llm_relevance_score=8, scored_by='llm' WHERE fingerprint='fp_scored'"
+        )
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_scored/reject", data={"reason": "Low Fit Score"})
+
+        assert response.status_code == 200
+        assert self._feedback_score(client, "fp_scored") == 8
+
+    def test_non_llm_row_logs_live_score(self, client: TestClient):
+        conn = sqlite3.connect(client._db_path)
+        conn.execute(
+            "UPDATE jobs SET relevance_score=5, llm_relevance_score=NULL, scored_by=NULL WHERE fingerprint='fp_manual'"
+        )
+        conn.commit()
+        conn.close()
+
+        client.post("/board/jobs/fp_manual/reject", data={"reason": "Low Fit Score"})
+
+        assert self._feedback_score(client, "fp_manual") == 5
