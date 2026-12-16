@@ -175,3 +175,25 @@ def load_voice_samples(samples_dir: str | None = None, max_chars: int = 32000) -
     if len(text) > max_chars:
         text = text[:max_chars]
     return text
+
+
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?P<item>.+?)\s*$")
+
+
+def target_company_names(profile_text: str) -> list[str]:
+    """One name per list item of the Target Companies section; ``[]`` when absent.
+
+    Strips bullets and emphasis, and drops anything after an em dash, a colon
+    or an opening parenthesis (or a spaced hyphen).
+    """
+    body = extract_section(profile_text, "Target Companies / Organizations", "Target Companies")
+    names: list[str] = []
+    for line in body.splitlines():
+        m = _LIST_ITEM_RE.match(line)
+        if not m:
+            continue
+        item = re.split(r"\s+[\u2014\u2013-]\s+|[\u2014:(]", m.group("item"), maxsplit=1)[0]
+        item = re.sub(r"[*_`]", "", item).strip()
+        if item:
+            names.append(item)
+    return names

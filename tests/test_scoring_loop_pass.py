@@ -228,12 +228,12 @@ def test_a_reject_v1_row_is_rewritten_once(conn, events):
     run_shadow_pass(conn, _widget_history(conn))
     _, raw = _shadow(conn, "j1")
     stored = json.loads(raw)
-    assert stored["v"] == LOOP_VERSION == "outcome-v1"
+    assert stored["v"] == LOOP_VERSION == "outcome-v2"
     stored["v"] = "reject-v1"
     conn.execute("UPDATE jobs SET shadow_evidence = ? WHERE id = 'j1'", (json.dumps(stored),))
     conn.commit()
     assert run_shadow_pass(conn, _widget_history(conn)).written == 1
-    assert json.loads(_shadow(conn, "j1")[1])["v"] == "outcome-v1"
+    assert json.loads(_shadow(conn, "j1")[1])["v"] == "outcome-v2"
     assert run_shadow_pass(conn, _widget_history(conn)).written == 0
 
 

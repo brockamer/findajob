@@ -24,7 +24,7 @@ import re
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -51,6 +51,7 @@ __all__ = [
     "base_score",
     "build_idf",
     "company_matches",
+    "is_tier1",
     "cosine",
     "is_lowered",
     "is_neighbor",
@@ -68,7 +69,7 @@ __all__ = [
     "weekly_summary",
 ]
 
-LOOP_VERSION = "outcome-v1"
+LOOP_VERSION = "outcome-v2"
 
 
 def tokenize_title(title: str) -> frozenset[str]:
@@ -157,6 +158,16 @@ def normalize_key(s: str) -> str:
     return " ".join(s.casefold().split())
 
 
+def is_tier1(company: str, tier1_companies: Sequence[str]) -> bool:
+    """True when ``company`` matches a Tier 1 name (word boundary, blank-guarded)."""
+    # Lazy: find_contacts imports the LLM transport; this module stays import-light.
+    from findajob.find_contacts import company_match
+
+    if not company or not company.strip():
+        return False
+    return any(company_match(name, company) for name in tier1_companies if name and name.strip())
+
+
 def company_matches(a: str, b: str) -> bool:
     """Exact equality after normalisation; a blank value never matches.
 
@@ -192,6 +203,7 @@ class LoopParams:
     floor_score: int = 2
     high_base: int = 9
     high_floor: int = 7
+    tier1_floor: int = 6  # a Tier 1 target-company job is never lowered below this
     max_neighbors: int = 5
     # Outcome weights (spec section 11.2): a job's outcome level scales its
     # advance in ``A``. A weight is never below 1, so an outcome never lowers
@@ -287,17 +299,18 @@ class ShadowResult:
     share: float = 0.0
     n: int = 0
     target_role_cap: bool = False
+    tier1_floor: bool = False
     company_c: float = 0.0
     company_n: int = 0
     neighbors: tuple[Neighbor, ...] = field(default=())
     corpus_size: int = 0
     key_digest: str = ""
 
-    def evidence(self, computed_at: datetime) -> dict[str, Any]:
+    def evidence(self, computed_at: datetime, *, mode: str) -> dict[str, Any]:
         """The JSON-ready evidence record, floats rounded to 3 places."""
         return {
             "v": LOOP_VERSION,
-            "mode": "shadow",
+            "mode": mode,
             "status": self.status,
             "base": self.base,
             "would_score": self.would_score,
@@ -309,6 +322,7 @@ class ShadowResult:
                 "n": self.n,
                 "target_role_cap": self.target_role_cap,
             },
+            "tier1_floor": self.tier1_floor,
             "company": {"C": round(self.company_c, 3), "n": self.company_n},
             "neighbors": [
                 {
@@ -423,6 +437,7 @@ def shadow_adjustment(
     history: FeedbackHistory,
     *,
     exclude_job_id: str | None = None,
+    tier1: bool = False,
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
     _levels: Mapping[str, tuple[str, float, datetime | None]] | None = None,
 ) -> ShadowResult:
@@ -542,6 +557,11 @@ def shadow_adjustment(
     would = max(base_score + total, min(base_score, p.floor_score))
     if base_score >= p.high_base:
         would = max(would, p.high_floor)
+    tier1_fired = False
+    if tier1:
+        floored = max(would, min(base_score, p.tier1_floor))
+        tier1_fired = floored != would
+        would = floored
     delta = would - base_score
 
     status: Literal["no_history", "no_match", "below_threshold", "would_lower"]
@@ -593,6 +613,7 @@ def shadow_adjustment(
         share=share,
         n=n,
         target_role_cap=target_cap,
+        tier1_floor=tier1_fired,
         company_c=company_c,
         company_n=company_n,
         neighbors=neighbors,
@@ -781,6 +802,7 @@ def run_shadow_pass(
     conn: sqlite3.Connection,
     history: FeedbackHistory,
     *,
+    tier1_companies: Sequence[str] = (),
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
 ) -> ShadowPassSummary:
     """Store the would-score evidence on every eligible job. Never changes a score.
@@ -803,12 +825,21 @@ def run_shadow_pass(
     levels = _outcome_levels(history.outcomes, params)
     for row in rows:
         job_id, title, company, base = row[0], row[1] or "", row[2] or "", int(row[3])
-        result = shadow_adjustment(title, company, base, history, exclude_job_id=job_id, params=params, _levels=levels)
+        result = shadow_adjustment(
+            title,
+            company,
+            base,
+            history,
+            exclude_job_id=job_id,
+            tier1=is_tier1(company, tier1_companies),
+            params=params,
+            _levels=levels,
+        )
         if result.status == "would_lower":
             would_lower += 1
         if base >= 7 and result.would_score < 7:
             would_drop_below_7 += 1
-        evidence = result.evidence(history.now)
+        evidence = result.evidence(history.now, mode="shadow")
         if _evidence_changed(row[5], evidence):
             pending.append((result.delta, json.dumps(evidence), job_id, base))
 

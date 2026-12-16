@@ -745,7 +745,7 @@ def test_full_fake_run_writes_results_and_page(
     assert [r["id"] for r in results["jobs"]] == sorted(r["id"] for r in results["jobs"])
     assert results["calls"] == 3040 and results["failures"] == 0
     assert results["actual_usd"] == pytest.approx(3.04)
-    assert results["loop_version"] == "outcome-v1" and results["loop_params"]["theta"] == 0.6
+    assert results["loop_version"] == "outcome-v2" and results["loop_params"]["theta"] == 0.6
     assert results["models"] == ["openrouter:fake/model"]
     for key in ("role_sha256", "schema_sha256", "data_sha256", "app_version", "corpus_size", "estimate_usd"):
         assert results[key] not in (None, "")
