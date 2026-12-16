@@ -2990,7 +2990,7 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
     conditional UPDATE (``relevance_score = llm_relevance_score``, ``scored_by = 'operator'``) and two
     ``user`` audit rows (``relevance_score`` and ``learned_adjustment`` lowered -> kept), in one commit.
     The audit row is the durable mark and counts the job as counter-evidence in the loop's history.
-    Writes no ``feedback_log`` row.
+    Writes no ``feedback_log`` row. A locked database answers ``lost_race`` with nothing written.
     """
     from findajob.scoring_loop import KEPT_FIELD  # local import: scoring_loop is heavy
 
@@ -3000,8 +3000,14 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
     if job["stage"] != "scored":
         return ActionResult("wrong_stage", stage=job["stage"])
     if db.in_transaction:
-        db.commit()
-    db.execute("BEGIN IMMEDIATE")
+        # Not ours to join: the commit below would end the caller's work.
+        raise RuntimeError("request_keep_learned_score needs a connection with no open transaction")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as exc:
+        if _locked(exc):
+            return ActionResult("lost_race", stage="scored")  # a busy writer: nothing written, tap again
+        raise
     try:
         row = db.execute(
             "SELECT stage, scored_by, relevance_score, llm_relevance_score FROM jobs WHERE id=?", (job["id"],)

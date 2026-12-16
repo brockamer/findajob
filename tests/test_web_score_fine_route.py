@@ -1,0 +1,44 @@
+"""POST /jobs/{fp}/score-fine through the job page (#1391 Task 6)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from findajob import actions
+from tests.job_page_seed import make_base, seed_job
+
+
+@pytest.fixture()
+def base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(actions, "BASE", str(tmp_path))
+    return make_base(tmp_path, monkeypatch)
+
+
+@pytest.fixture()
+def client(base: Path) -> TestClient:
+    from findajob.web.app import create_app
+
+    app = create_app(companies_root=base / "companies", db_path=base / "pipeline.db", base_root=base)
+    return TestClient(app, follow_redirects=False)
+
+
+def test_fine_redirects_with_the_notice_and_the_page_shows_it(client: TestClient, base: Path) -> None:
+    seed_job(base, scored_by="llm", relevance_score=6, llm_relevance_score=8)
+    r = client.post("/jobs/fp/score-fine")
+    assert r.status_code == 303
+    assert "done=score_restored" in r.headers["location"]
+    page = client.get(r.headers["location"])
+    assert "Back at its original score." in page.text
+
+
+def test_fine_on_a_job_not_at_scored_is_stale(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="rejected", scored_by="llm", relevance_score=6, llm_relevance_score=8)
+    r = client.post("/jobs/fp/score-fine")
+    assert (r.status_code, r.headers["location"]) == (303, "/jobs/fp/?action_error=stale#actions")
+
+
+def test_fine_on_an_unknown_job_is_404(client: TestClient) -> None:
+    assert client.post("/jobs/nope/score-fine").status_code == 404

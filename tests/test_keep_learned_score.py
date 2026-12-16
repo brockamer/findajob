@@ -130,3 +130,31 @@ def test_synthetic_kept_row_is_never_an_advance(conn):
     )
     conn.commit()
     assert load_history(conn, now=NOW, scopes=SCOPES, profile_text="").advances == ()
+
+
+def test_open_transaction_raises_and_writes_nothing(conn):
+    _job(conn, "j1")
+    conn.execute("UPDATE jobs SET title='Other' WHERE id='j1'")  # opens a transaction
+    with pytest.raises(RuntimeError, match="no open transaction"):
+        actions.request_keep_learned_score(conn, "fp-j1")
+    assert conn.in_transaction  # the caller's work was not committed
+    conn.rollback()
+    assert conn.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0] == 6
+    assert _audits(conn, "j1") == []
+
+
+def test_locked_database_is_lost_race_with_no_write(tmp_path):
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    holder = sqlite3.connect(db, isolation_level=None)
+    mine = sqlite3.connect(db, timeout=0.05)
+    mine.row_factory = sqlite3.Row
+    _job(mine, "j1")
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        assert actions.request_keep_learned_score(mine, "fp-j1").outcome == "lost_race"
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert _audits(mine, "j1") == []
+    mine.close()
