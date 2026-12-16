@@ -387,3 +387,49 @@ def test_job_page_js_copies_through_the_helper_and_never_calls_the_clipboard_api
     # Both helpers still resolve to null on success, so the Alpine callers keep working.
     assert "copyUrl: function (url)" in js and "copyText: function (text)" in js
     assert "copied ? null :" in js and "window.jobPage.copyText(text)" in js
+
+
+# ── the "Ranked lower" tag and its undo button (#1391) ─────────────────────────
+
+_TAG = "Ranked lower: looks like jobs you passed on"
+
+
+def _lowered_seed(base: Path, **cols: object) -> None:
+    from tests.job_page_seed import seed_job
+
+    seed_job(base, relevance_score=5, llm_relevance_score=8, scored_by="llm", **cols)
+
+
+def test_tag_and_button_show_only_for_a_lowered_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.job_page_seed import client_for, make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    _lowered_seed(base, fingerprint="low")
+    seed_job(base, fingerprint="same", relevance_score=8, llm_relevance_score=8, scored_by="llm")
+    client = client_for(base)
+    low = client.get("/jobs/low/").text
+    same = client.get("/jobs/same/").text
+    assert _TAG in low and "No, this one&#39;s fine" in low.replace("'", "&#39;")
+    assert 'method="post" action="/jobs/low/score-fine' in low
+    assert _TAG not in same and "score-fine" not in same
+
+
+def test_tag_is_plain_and_shows_even_when_env_is_shadow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.job_page_seed import client_for, make_base
+
+    base = make_base(tmp_path, monkeypatch)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")
+    _lowered_seed(base, fingerprint="low")
+    html = client_for(base).get("/jobs/low/").text
+    assert _TAG in html
+    assert not re.search(r"\d|shadow|loop|evidence|score", _TAG, re.IGNORECASE)
+    assert_plain(html)
+
+
+def test_score_restored_notice_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.job_page_seed import client_for, make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    seed_job(base, fingerprint="fp")
+    html = client_for(base).get("/jobs/fp/?done=score_restored").text
+    assert "Back to how findajob first ranked it." in html

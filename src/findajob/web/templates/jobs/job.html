@@ -13,7 +13,7 @@
   Each document sits on the step that produced it (see _doc.html). It shows no cost figure.
 #}
 {% extends "ui/base.html" %}
-{% from "ui/_components.html" import button, pill, match_mark %}
+{% from "ui/_components.html" import button, pill, match_mark, lowered_tag %}
 {% from "jobs/_doc.html" import doc_row %}
 {% from "jobs/_posting.html" import posting_block, tidy_attrs %}
 {% block title %}{{ title }} - findajob{% endblock %}
@@ -28,7 +28,11 @@
   <p class="job-meta">
     {{ pill(status[0], status[1]) }}
     {% if score is not none %}{{ match_mark(score) }}{% endif %}
+    {% if lowered %}{{ lowered_tag() }}{% endif %}
   </p>
+  {% if lowered %}
+  <form class="inline-form" method="post" action="/jobs/{{ fp | urlencode }}/score-fine{{ origin_query | default("") }}"><button class="chip" type="submit">No, this one's fine</button></form>
+  {% endif %}
   {% if posting_url %}
   <p>{{ button("Open the posting", "ghost", href=posting_url, attrs={"target": "_blank", "rel": "noopener noreferrer"}) }}</p>
   {% endif %}

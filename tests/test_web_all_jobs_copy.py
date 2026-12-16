@@ -1127,3 +1127,18 @@ def test_each_stage_has_a_plain_pill_and_never_its_code(scratch: Path, scratch_c
             assert pill in row_text, (stage, suffix, row_text)
             assert stage not in row_text, (stage, suffix)
             assert f">{pill}<" in row, (stage, suffix)
+
+
+def test_all_jobs_row_tags_a_lowered_job_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.job_page_seed import client_for, make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    seed_job(
+        base, fingerprint="low", title="Dock Supervisor", relevance_score=5, llm_relevance_score=8, scored_by="llm"
+    )
+    seed_job(base, fingerprint="ok", title="Night Porter", relevance_score=8, llm_relevance_score=8, scored_by="llm")
+    html = client_for(base).get("/jobs/?view=all").text
+    tag = "Ranked lower: looks like jobs you passed on"
+    assert html.count(tag) == 1
+    row = re.search(r'<li class="jrow.*?Dock Supervisor.*?</li>', html, flags=re.S)
+    assert row and tag in row[0]

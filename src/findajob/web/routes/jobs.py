@@ -28,6 +28,7 @@ from findajob import actions, config_loader, posting_tidy, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
+from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
 from findajob.web import decide, job_actions, job_documents, job_story, posting_view, return_to
@@ -63,7 +64,8 @@ logger = logging.getLogger(__name__)
 
 _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
-    "relevance_score, strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, "
+    "relevance_score, llm_relevance_score, scored_by, strengths_alignment, ai_notes, comp_estimate, "
+    "known_contacts, stage, "
     "stage_updated, created_at, synthetic, dupe_of, reject_reason, user_notes, "
     "prep_folder_path, speculative_briefing_folder, shadow_evidence, archived_at, jd_clean_md, jd_clean_key"
 )
@@ -404,6 +406,7 @@ def job_page(
         "where": job_story.where_line(row["company"], row["location"], row["remote_status"]),
         "status": (pill_label, pill_tone),
         "score": row["relevance_score"],
+        "lowered": is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"]),
         "posting_url": row["url"] if urlcheck.is_http_url(row["url"]) else None,
         "steps": steps,
         "learned": learned,
