@@ -22,7 +22,7 @@ from typing import Literal
 
 from findajob.actions import POST_APPLICATION_STAGES
 from findajob.background_tasks import PREP_TASK_KINDS
-from findajob.classification import MIN_USABLE_JD_CHARS
+from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, title_pattern_matches
 from findajob.timeutil import parse_utc
 from findajob.web import job_story, return_to
@@ -211,10 +211,11 @@ def is_short_posting(text: str | None) -> bool:
     The floor is the scorer's own (``classification.MIN_USABLE_JD_CHARS``): under it the
     scorer treats the posting as missing and works from the title and company alone.
     Prep's 50-character floor says whether prep can run, which is another question.
-    The wall-page phrases ``jd_is_usable`` also checks are not about length, so they are
-    left out.
+    A fetch stand-in line (``[ERROR fetching JD: …]`` and the like, #1517) is no posting, however
+    long its error text is. The wall-page phrases ``jd_is_usable`` also checks are not about
+    length, so they are left out.
     """
-    return len((text or "").strip()) < MIN_USABLE_JD_CHARS
+    return len((text or "").strip()) < MIN_USABLE_JD_CHARS or is_fetch_placeholder(text)
 
 
 # ── the panel ──────────────────────────────────────────────────────────────────

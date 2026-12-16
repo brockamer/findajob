@@ -464,8 +464,23 @@ def _state_clauses(state: ListState) -> Where:
     return sql, tuple(out_params)
 
 
+# The posting's length as ``is_short_posting`` judges it: the trimmed text's length, or 0 for a
+# fetch stand-in line (#1517). The stand-in test is ``classification.is_fetch_placeholder`` in SQL
+# (SQLite has no regex): one of the two exact lines, or an ``[ERROR fetching JD:`` or
+# ``[LinkedIn JD unavailable`` start with a closing ``]``. ``=`` and ``substr`` are case-sensitive,
+# as the regex is. ``tests/test_all_jobs.py`` holds the two to the same answers. ``trim`` strips only
+# ASCII whitespace where ``str.strip`` strips all of it; no fetcher pads a stand-in, so the two agree.
+_TRIMMED_JD = "trim(jobs.raw_jd_text, ' ' || char(9, 10, 11, 12, 13))"
+JD_LEN_SQL = (
+    f"CASE WHEN {_TRIMMED_JD} IN ('[No description available]', '[No URL available]') "
+    f"OR ((substr({_TRIMMED_JD}, 1, 19) = '[ERROR fetching JD:' "
+    f"OR substr({_TRIMMED_JD}, 1, 24) = '[LinkedIn JD unavailable') "
+    f"AND substr({_TRIMMED_JD}, -1) = ']') "
+    f"THEN 0 ELSE length({_TRIMMED_JD}) END"
+)
+
 # What a row needs, and not the posting itself (``raw_jd_text`` is large): ``jd_len`` is enough for
-# ``check_reason`` (D6). It is the length of the trimmed text, as ``is_short_posting`` counts it.
+# ``check_reason`` (D6).
 # ``applied_at``, ``set_aside`` and ``blocked`` are computed per row, ``blocked`` only for a
 # waitlisted one.
 _LIST_COLUMNS = (
@@ -473,7 +488,7 @@ _LIST_COLUMNS = (
     "jobs.relevance_score, jobs.stage, jobs.stage_updated, jobs.created_at, jobs.synthetic, jobs.dupe_of, "
     "jobs.comp_estimate, jobs.known_contacts, jobs.user_notes, jobs.strengths_alignment, jobs.ai_notes, "
     "jobs.score_flag_reason, jobs.reject_reason, jobs.prep_folder_path, jobs.speculative_briefing_folder, "
-    "length(trim(jobs.raw_jd_text, ' ' || char(9, 10, 11, 12, 13))) AS jd_len"
+    f"{JD_LEN_SQL} AS jd_len"
 )
 
 _BLOCKED_SQL = (

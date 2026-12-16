@@ -57,7 +57,12 @@ def is_fetch_placeholder(text: str | None) -> bool:
 
 
 def jd_is_usable(jd_text: str | None) -> bool:
-    if not jd_text or len(jd_text.strip()) < MIN_USABLE_JD_CHARS:
+    """True when the stored posting is worth sending to the scorer.
+
+    Under the 30-character floor, a fetch stand-in line (#1517) and a wall page all count as no
+    posting: the scorer then works from the title and company alone and no LLM call reads them.
+    """
+    if not jd_text or len(jd_text.strip()) < MIN_USABLE_JD_CHARS or is_fetch_placeholder(jd_text):
         return False
     lower = jd_text.lower()
     return not any(s in lower for s in _JD_WALL_SIGNALS)

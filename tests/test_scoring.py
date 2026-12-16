@@ -7,6 +7,7 @@ import pytest
 
 from findajob import scoring
 from findajob.scoring import _normalize_llm_output
+from tests.fetch_stand_ins import FETCH_STAND_INS
 
 
 class TestNormalizeLlmOutput:
@@ -587,3 +588,31 @@ def test_score_job_also_treats_a_non_object_reply_as_unusable(monkeypatch):
     monkeypatch.setattr("findajob.scoring.prefilter_score", lambda *a, **kw: (None, None))
     result, _, completion = scoring.score_job(_RULE_TITLE, "Example Corp", "Remote", _USABLE_JD, "P")
     assert result["scored_by"] == "prefilter_stage1" and completion is bad
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_a_fetch_stand_in_never_reaches_the_scorer_prompt(monkeypatch, stand_in):
+    """#1517: an error line stored in place of the posting is scored as no posting."""
+    monkeypatch.setattr("findajob.scoring.prefilter_score", lambda *a, **kw: (None, None))
+    captured = _capture_complete(monkeypatch)
+    scoring.score_job("Warehouse Lead", "Acme", "Remote", stand_in, "CANDIDATE PROFILE: example")
+
+    prompt = captured.get("prompt", "")
+    assert "score from title and company only" in prompt
+    assert stand_in.strip().splitlines()[0] not in prompt
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_score_job_tells_the_prefilter_a_stand_in_is_no_posting(monkeypatch, stand_in):
+    """#1517: the prefilter's Stage 2 (no usable posting) sees a stand-in as no posting."""
+    seen: list[bool] = []
+
+    def _spy(title, company, jd_usable, **kw):
+        seen.append(jd_usable)
+        return {"relevance_score": 5, "scored_by": "prefilter_stage2"}, "stage2"
+
+    monkeypatch.setattr("findajob.scoring.prefilter_score", _spy)
+    monkeypatch.setattr("findajob.scoring.complete", lambda **kw: pytest.fail("no LLM call for a Stage-2 hit"))
+    result, _, completion = scoring.score_job("Warehouse Lead", "Acme", "Remote", stand_in, "P")
+    assert seen == [False]
+    assert result["scored_by"] == "prefilter_stage2" and completion is None

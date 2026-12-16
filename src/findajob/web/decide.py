@@ -220,7 +220,8 @@ def check_reason(
     """One plain sentence for a job flagged for a check. Never the raw flag text.
 
     A list does not read the posting (it is large): it passes ``jd_len``, the length of the
-    trimmed text, and ``raw_jd_text`` is then ignored. The answer is the same as for the text
+    trimmed text or 0 for a fetch stand-in line (``all_jobs.JD_LEN_SQL``), and ``raw_jd_text`` is
+    then ignored. The answer is the same as for the text
     (#1403, D6). ``jd_len`` of ``None`` means no length was given: the text decides.
     """
     short = job_actions.is_short_posting(raw_jd_text) if jd_len is None else jd_len < MIN_USABLE_JD_CHARS

@@ -11,6 +11,7 @@ import pytest
 from findajob import actions, classification
 from findajob.web import decide, new_matches
 from findajob.web import job_actions as ja
+from tests.fetch_stand_ins import FETCH_STAND_INS
 from tests.job_page_seed import add_stage, make_base, seed_job
 from tests.plain_copy import plain_copy_problems
 
@@ -274,6 +275,13 @@ def test_check_this_one_says_the_posting_is_short_only_when_it_is():
 )
 def test_is_short_posting(text, short):
     assert ja.is_short_posting(text) is short
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_a_fetch_stand_in_is_a_short_posting(stand_in):
+    """#1517: a stand-in line is no posting, however long its error text is."""
+    assert ja.is_short_posting(stand_in) is True
+    assert classification.jd_is_usable(stand_in) is False
 
 
 def test_the_short_floor_is_the_scorers_own():
