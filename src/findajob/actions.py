@@ -52,6 +52,7 @@ from findajob.background_tasks import (
     running_prep_sql,
 )
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
+from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
 
 if TYPE_CHECKING:
@@ -185,8 +186,6 @@ def handle_rejection(
     if not (jd is not None and is_synthetic_job(jd)):
         # The AI's score, not the learning trial's lowered one, read from this
         # transaction's own row (#1391).
-        from findajob.scoring_loop import base_score
-
         fb_score = base_score(jd["relevance_score"], jd["llm_relevance_score"], jd["scored_by"])
         conn.execute(
             """INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason, jd_excerpt)

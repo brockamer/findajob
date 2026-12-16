@@ -25,8 +25,9 @@ from findajob.db import connect
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
 from findajob.paths import BASE, load_env
+from findajob.score_basis import BASE_SCORE_SQL
 from findajob.scoring import score_job, write_score
-from findajob.scoring_loop import BASE_SCORE_SQL, no_operator_stage_clause
+from findajob.scoring_loop import no_operator_stage_clause
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"

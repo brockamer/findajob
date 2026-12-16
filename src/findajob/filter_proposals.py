@@ -23,7 +23,7 @@ from findajob.config_loader import (
 )
 from findajob.paths import BASE
 from findajob.profile import target_role_text
-from findajob.scoring_loop import base_score
+from findajob.score_basis import base_score
 
 # Stages a job sits in while still surfaced and un-actioned by the operator.
 _ACTIVE_STAGES = ("scored", "manual_review")

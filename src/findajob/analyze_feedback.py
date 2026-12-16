@@ -34,6 +34,7 @@ from typing import Any
 from findajob.config_loader import load_reject_reasons, load_title_signal_keywords
 from findajob.db import connect
 from findajob.paths import BASE
+from findajob.score_basis import BASE_SCORE_SQL
 
 DB_PATH = f"{BASE}/data/pipeline.db"
 
@@ -133,11 +134,11 @@ def analyze(conn: sqlite3.Connection) -> dict[str, Any]:
         """
     ).fetchall()
     rejected_rows = conn.execute(
-        """
+        f"""
         SELECT title FROM jobs
         WHERE stage = 'rejected'
           AND (dupe_of = '' OR dupe_of IS NULL)
-          AND relevance_score >= 7
+          AND {BASE_SCORE_SQL("jobs")} >= 7
         """
     ).fetchall()
 
@@ -176,10 +177,10 @@ def analyze(conn: sqlite3.Connection) -> dict[str, Any]:
 
     # Overall rejection rate by source (false positives / total jobs from source)
     source_totals = conn.execute(
-        """
+        f"""
         SELECT source, COUNT(*) as n
         FROM jobs
-        WHERE (dupe_of = '' OR dupe_of IS NULL) AND relevance_score >= 7
+        WHERE (dupe_of = '' OR dupe_of IS NULL) AND {BASE_SCORE_SQL("jobs")} >= 7
         GROUP BY source
         """
     ).fetchall()

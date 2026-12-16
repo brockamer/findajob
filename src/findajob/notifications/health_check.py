@@ -15,6 +15,7 @@ from findajob.notifications.ntfy import db_connect, recent_log_events, send
 from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
 from findajob.profile import target_role_text
+from findajob.score_basis import BASE_SCORE_SQL
 
 #: A board dead this long (from ``first_dead_at``) whose latest lookup is still unreachable gets the WARN (R4).
 UNREACHABLE_ALERT_AFTER = timedelta(days=7)
@@ -420,8 +421,6 @@ def _key_refused_line(events: list[dict]) -> str | None:
 
 def _low_scoring_rows(conn: sqlite3.Connection, cutoff: str) -> list[sqlite3.Row]:
     """Scored or manual-review jobs created since ``cutoff`` whose AI (base) score is 3-6 (#1391)."""
-    from findajob.scoring_loop import BASE_SCORE_SQL
-
     return conn.execute(
         f"""
         SELECT title, company, {BASE_SCORE_SQL("jobs")} AS relevance_score FROM jobs

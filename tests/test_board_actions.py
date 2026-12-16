@@ -3962,3 +3962,17 @@ class TestRejectWritesBaseScore:
         client.post("/board/jobs/fp_manual/reject", data={"reason": "Low Fit Score"})
 
         assert self._feedback_score(client, "fp_manual") == 5
+
+    def test_both_scores_null_logs_null(self, client: TestClient):
+        conn = sqlite3.connect(client._db_path)
+        conn.execute(
+            "UPDATE jobs SET relevance_score=NULL, llm_relevance_score=NULL, scored_by='llm' "
+            "WHERE fingerprint='fp_scored'"
+        )
+        conn.commit()
+        conn.close()
+
+        response = client.post("/board/jobs/fp_scored/reject", data={"reason": "Low Fit Score"})
+
+        assert response.status_code == 200
+        assert self._feedback_score(client, "fp_scored") is None
