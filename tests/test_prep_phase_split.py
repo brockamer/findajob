@@ -2971,3 +2971,9 @@ def test_phase_a_inline_failures_send_nothing_when_the_reset_missed(
         orch._run_prep_phase_a(COMPANY, TITLE, URL, JOB_ID)
 
     assert _failure_bodies(calls) == []
+    expected_event = {
+        "jd": "prep_jd_unavailable",
+        "missing": "prep_missing_candidate_files",
+        "validation": "prep_validation_failed",
+    }[path]
+    assert expected_event in [e["event"] for e in _events(isolate_event_log)]  # the intended branch ran
