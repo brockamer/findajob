@@ -803,7 +803,9 @@ class ShadowPassSummary:
     would_drop_below_7: int
     written: int
     lowered: int = 0
-    score_writes: int = 0
+    score_writes: int = 0  # relevance_score changes this pass, both directions (``on`` only)
+    moved_down: int = 0  # of those, scores lowered this pass
+    moved_up: int = 0  # of those, scores raised back this pass (evidence gone)
 
 
 def _evidence_changed(stored_raw: str | None, new: Mapping[str, Any]) -> bool:
@@ -834,6 +836,7 @@ def run_shadow_pass(
     tier1_companies: Sequence[str] = (),
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
     at: str | None = None,
+    log: bool = True,
 ) -> ShadowPassSummary:
     """Store the would-score evidence on every eligible job; in ``on`` mode also apply it.
 
@@ -883,6 +886,8 @@ def run_shadow_pass(
 
     written = 0
     score_writes = 0
+    moved_down = 0
+    moved_up = 0
     in_batch = 0
     for delta, evidence_json, job_id, base, read_rel, would in pending:
         if apply:
@@ -894,6 +899,10 @@ def run_shadow_pass(
             if cur.rowcount == 1 and would != read_rel:
                 write_audit(conn, job_id, "relevance_score", read_rel, would, changed_by="scorer_loop", commit=False)
                 score_writes += 1
+                if read_rel is not None and would < read_rel:
+                    moved_down += 1
+                else:
+                    moved_up += 1
         else:
             cur = conn.execute(
                 "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
@@ -917,7 +926,11 @@ def run_shadow_pass(
         written=written,
         lowered=lowered,
         score_writes=score_writes,
+        moved_down=moved_down,
+        moved_up=moved_up,
     )
+    if not log:
+        return summary
     extra: dict[str, Any] = {} if at is None else {"at": at}
     log_event(
         "shadow_pass_complete",
@@ -928,6 +941,8 @@ def run_shadow_pass(
         mode=mode,
         lowered=summary.lowered,
         score_writes=summary.score_writes,
+        moved_down=summary.moved_down,
+        moved_up=summary.moved_up,
         loop_version=LOOP_VERSION,
         corpus_size=history.corpus_size,
         outcome_records=len(history.outcomes),
@@ -971,7 +986,8 @@ class RecomputeSummary:
     mode: str
     restored: int  # lowered jobs put back at their AI score
     lowered: int  # eligible jobs still ranked below their AI score afterwards
-    score_writes: int  # jobs whose score this call moved down (``on`` only)
+    score_writes: int  # score changes this call, lowered and raised back (``on`` only)
+    ranked_lower: int  # jobs whose score this call lowered (``on`` only)
     written: int  # jobs whose evidence or score was written
     evidence: bool  # whether the evidence/apply pass ran
 
@@ -985,12 +1001,18 @@ def recompute(
     now: datetime,
     at: str,
     evidence: bool = True,
+    log: bool = True,
 ) -> RecomputeSummary:
     """Bring every eligible job's score in line with ``mode`` (D5). Commits its own writes.
 
     ``off``: restore. ``shadow``: restore, then the evidence pass when ``evidence``.
     ``on``: apply. The history is loaded before the first write. Exceptions are
     not caught: the caller (triage, the command, a web hook) decides.
+
+    Logs one ``learned_recompute_complete`` event (``mode``, ``at``, ``restored``,
+    ``lowered``, ``score_writes``, ``ranked_lower``, ``evidence``) and, when the
+    evidence pass runs, ``shadow_pass_complete``. ``log=False`` suppresses both
+    (a dry run). In ``on``, ``restored`` counts scores raised back this call.
     """
     from findajob.profile import target_company_names, target_role_text
 
@@ -1009,7 +1031,10 @@ def recompute(
             mode=mode,
             at=at,
             tier1_companies=target_company_names(profile_text),
+            log=log,
         )
+        if mode == "on":
+            restored = summary.moved_up
     lowered = (
         summary.lowered
         if summary is not None
@@ -1020,18 +1045,21 @@ def recompute(
         restored=restored,
         lowered=lowered,
         score_writes=summary.score_writes if summary else 0,
+        ranked_lower=summary.moved_down if summary else 0,
         written=summary.written if summary else 0,
         evidence=summary is not None,
     )
-    log_event(
-        "learned_recompute_complete",
-        mode=mode,
-        at=at,
-        restored=restored,
-        lowered=lowered,
-        score_writes=result.score_writes,
-        evidence=result.evidence,
-    )
+    if log:
+        log_event(
+            "learned_recompute_complete",
+            mode=mode,
+            at=at,
+            restored=restored,
+            lowered=lowered,
+            score_writes=result.score_writes,
+            ranked_lower=result.ranked_lower,
+            evidence=result.evidence,
+        )
     return result
 
 

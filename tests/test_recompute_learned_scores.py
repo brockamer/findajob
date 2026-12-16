@@ -126,3 +126,65 @@ def test_script_error_exits_1(db, tmp_path, monkeypatch, capsys) -> None:
     mod = _script(tmp_path, monkeypatch, db)
     monkeypatch.setattr(mod, "PROFILE_PATH", str(tmp_path / "missing.md"))
     assert mod.main([]) == 1
+
+
+def _rel(db):
+    return sqlite3.connect(db).execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0]
+
+
+def _add_rejects(db):
+    c = sqlite3.connect(db)
+    cols = (
+        "(id, fingerprint, url, title, company, source, stage, score_status, scored_by, "
+        "relevance_score, llm_relevance_score, reject_reason)"
+    )
+    for jid, co in (("r1", "Riverbend"), ("r2", "Copperline"), ("r3", "Maple")):
+        c.execute(
+            f"INSERT INTO jobs {cols} VALUES (?, ?, ?, 'Grant Writer', ?, 'manual', 'rejected', 'scored', 'llm', 3, 3, "
+            "'Skills Mismatch')",
+            (jid, f"fp-{jid}", f"https://e.com/{jid}", co),
+        )
+        c.execute(
+            "INSERT INTO feedback_log (job_id, title, company, reject_reason, created_at) "
+            "VALUES (?, 'Grant Writer', ?, 'Skills Mismatch', datetime('now', '-5 days'))",
+            (jid, co),
+        )
+    c.execute("UPDATE jobs SET relevance_score = 8 WHERE id='j1'")
+    c.commit()
+    c.close()
+
+
+def test_script_on_counts_lowered_and_raised_separately(db, tmp_path, monkeypatch, capsys) -> None:
+    _add_rejects(db)
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    assert mod.main([]) == 0
+    assert "Ranked lower: 1. Put back: 0. Still ranked lower: 1." in capsys.readouterr().out
+    assert _rel(db) == 6
+    # The evidence goes away: the reject rows are removed, so the job is raised back.
+    c = sqlite3.connect(db)
+    c.execute("DELETE FROM feedback_log")
+    c.commit()
+    c.close()
+    assert mod.main([]) == 0
+    assert "Ranked lower: 0. Put back: 1. Still ranked lower: 0." in capsys.readouterr().out
+    assert _rel(db) == 8
+
+
+def test_script_shadow_counts_put_back_only(db, tmp_path, monkeypatch, capsys) -> None:
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")
+    assert mod.main([]) == 0
+    assert "Ranked lower: 0. Put back: 1. Still ranked lower: 0." in capsys.readouterr().out
+
+
+def test_dry_run_logs_no_event_and_opens_read_only(db, tmp_path, monkeypatch, capsys) -> None:
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")
+    seen: dict = {}
+    real = mod.connect
+    monkeypatch.setattr(mod, "connect", lambda *a, **k: (seen.update(k), real(*a, **k))[1])
+    assert mod.main(["--dry-run"]) == 0
+    assert seen["ro"] is True
+    assert not (tmp_path / "events.jsonl").exists() or _log(tmp_path) == []
+    assert _rel(db) == 5

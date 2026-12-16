@@ -181,11 +181,7 @@ def test_start_pass_runs_before_scoring_and_off_restores(harness, monkeypatch, t
     recs = [e for e in _events_full(tmp_path) if e["event"] == "learned_recompute_complete"]
     assert recs[0]["at"] == "start" and recs[0]["restored"] == 1
     seen = events()
-    assert (
-        seen.index("learned_recompute_complete") < seen.index("scoring_complete")
-        if "scoring_complete" in seen
-        else True
-    )
+    assert seen.index("learned_recompute_complete") < seen.index("scoring_started")
     assert seen.index("learned_recompute_complete") < seen.index("pipeline_complete")
 
 
@@ -210,6 +206,7 @@ def test_on_lowers_before_pipeline_complete(harness, monkeypatch, tmp_path) -> N
 
 def test_failed_pass_rolls_back_partial_batch(harness, monkeypatch, tmp_path) -> None:
     orchestrator, events, row = harness
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
     from findajob import scoring_loop
 
     def partial(conn, history, **kwargs):
@@ -221,4 +218,4 @@ def test_failed_pass_rolls_back_partial_batch(harness, monkeypatch, tmp_path) ->
     assert row()[0] == 0
     assert "pipeline_complete" in events()
     failed = [e for e in _events_full(tmp_path) if e["event"] == "shadow_pass_failed"]
-    assert failed and failed[0]["at"] == "end"
+    assert failed and failed[0]["at"] == "start"

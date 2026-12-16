@@ -30,7 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with open(PROFILE_PATH) as f:
             profile = f.read()
-        conn = connect(DB_PATH, timeout=30)
+        conn = connect(DB_PATH, ro=args.dry_run, timeout=30)
+        target: sqlite3.Connection | None = None
         try:
             target = conn
             if args.dry_run:
@@ -43,17 +44,18 @@ def main(argv: list[str] | None = None) -> int:
                 scopes=load_scorer_scopes(),
                 now=datetime.now(UTC),
                 at="command",
+                log=not args.dry_run,
             )
-            if target is not conn:
-                target.close()
         finally:
+            if target is not None and target is not conn:
+                target.close()
             conn.close()
     except Exception as e:  # noqa: BLE001 - report plainly, exit 1
         print(f"Could not recompute learned scores: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     prefix = "Dry run, nothing saved. " if args.dry_run else ""
     print(
-        f"{prefix}Ranked lower: {summary.score_writes}. Put back: {summary.restored}. "
+        f"{prefix}Ranked lower: {summary.ranked_lower}. Put back: {summary.restored}. "
         f"Still ranked lower: {summary.lowered}."
     )
     return 0
