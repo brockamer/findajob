@@ -10,10 +10,12 @@ from pathlib import Path
 
 import pytest
 
+from findajob import classification
 from findajob.web import all_jobs, decide, job_actions, job_story, new_matches
 from findajob.web.company_history import fetch_company_history
 from findajob.web.filters.url import ParsedFilters
 from findajob.web.routes import board
+from tests.fetch_stand_ins import FETCH_STAND_INS
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
 from tests.plain_copy import plain_copy_problems
 
@@ -493,6 +495,69 @@ def test_check_reason_with_a_length_agrees_with_the_posting_text() -> None:
         by_len = decide.check_reason(None, None, 5, jd_len=len(text.strip()))
         assert by_len == by_text
     assert decide.check_reason(None, None, 5, jd_len=None) == job_actions.LINE_TOO_SHORT
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_check_reason_reads_a_fetch_stand_in_as_no_posting(stand_in: str) -> None:
+    """#1517: the text path and the list's length path agree on every stand-in."""
+    assert decide.check_reason("Scorer returned no JSON", stand_in, 5) == job_actions.LINE_TOO_SHORT
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_the_list_reads_a_fetch_stand_in_as_no_posting(base: Path, stand_in: str) -> None:
+    """#1517: the list's ``jd_len`` is 0 for a stand-in, so the row says the posting is too short."""
+    seed_job(
+        base,
+        fingerprint="si",
+        stage="manual_review",
+        relevance_score=None,
+        raw_jd_text=stand_in,
+        score_flag_reason="Scorer returned no JSON",
+    )
+    assert _rv(base, "si").story.endswith(job_actions.LINE_TOO_SHORT)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        *FETCH_STAND_INS,
+        None,
+        "",
+        "Coordinate deliveries across two warehouses.",
+        "[ERROR fetching JD: no closing bracket",
+        "[error fetching JD: lower case]",
+        "[LinkedIn JD unavailable]",
+        "[ERROR fetching JD:]",
+        "[No description available] and more",
+        "x[No URL available]",
+    ],
+)
+def test_the_list_sql_stand_in_test_matches_is_fetch_placeholder(text: str | None) -> None:
+    """``JD_LEN_SQL`` is ``is_fetch_placeholder`` in SQL: 0 exactly when the regex matches."""
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.execute("CREATE TABLE jobs (raw_jd_text TEXT)")
+        conn.execute("INSERT INTO jobs VALUES (?)", (text,))
+        (jd_len,) = conn.execute(f"SELECT {all_jobs.JD_LEN_SQL} FROM jobs").fetchone()
+    finally:
+        conn.close()
+    if classification.is_fetch_placeholder(text):
+        assert jd_len == 0
+    else:
+        assert jd_len == (None if text is None else len(text.strip()))
+
+
+def test_the_list_reads_a_posting_that_mentions_a_stand_in_by_its_length(base: Path) -> None:
+    text = "Coordinate deliveries. [ERROR fetching JD: x] was in an old copy of this posting]"
+    seed_job(
+        base,
+        fingerprint="mention",
+        stage="manual_review",
+        relevance_score=None,
+        raw_jd_text="See notes. " + text,
+        score_flag_reason="Scorer returned no JSON",
+    )
+    assert _rv(base, "mention").story.endswith(decide.CHECK_FAILED)
 
 
 def test_the_length_the_list_selects_ignores_surrounding_whitespace(base: Path) -> None:

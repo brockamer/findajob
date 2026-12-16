@@ -20,6 +20,7 @@ from findajob.classification import (
     jd_is_usable,
     strip_jd_boilerplate,
 )
+from tests.fetch_stand_ins import FETCH_STAND_INS
 
 # ── jd_is_usable ────────────────────────────────────────────────────
 
@@ -40,6 +41,16 @@ from findajob.classification import (
 )
 def test_jd_is_usable(jd_text: str | None, expected: bool) -> None:
     assert jd_is_usable(jd_text) is expected
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_a_fetch_stand_in_is_not_usable(stand_in: str) -> None:
+    assert jd_is_usable(stand_in) is False
+
+
+def test_a_posting_that_only_mentions_a_stand_in_is_usable() -> None:
+    text = "Coordinate deliveries. Our old site showed [No description available] here."
+    assert jd_is_usable(text) is True
 
 
 # ── is_aggregator_company ───────────────────────────────────────────
