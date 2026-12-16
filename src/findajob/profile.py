@@ -177,23 +177,46 @@ def load_voice_samples(samples_dir: str | None = None, max_chars: int = 32000) -
     return text
 
 
-_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?P<item>.+?)\s*$")
+_BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_LABEL_WORDS_RE = re.compile(r"tier|priority|group|target|compan|organi|list|primary|secondary", re.IGNORECASE)
 
 
 def target_company_names(profile_text: str) -> list[str]:
-    """One name per list item of the Target Companies section; ``[]`` when absent.
+    """Company names of the profile's Target Companies section; ``[]`` when absent.
 
-    Strips bullets and emphasis, and drops anything after an em dash, a colon
-    or an opening parenthesis (or a spaced hyphen).
+    Headings tried, as in the company discoverer: "Target Companies /
+    Organizations", "Target Companies/Organizations", "Target Companies",
+    "Target Organizations". Bullet and plain lines both count, and a line
+    may hold a comma list. Emphasis and bullets are stripped; a note after
+    an em dash or an opening parenthesis is dropped. For "Label: a, b" (for
+    example ``- **Tier 1:** Acme, Beta``) the names after the colon are
+    taken; a bare "Label:" header line gives nothing. A colon after a
+    non-label name ("Acme: hardware") starts a note, which is dropped.
+    Names are split on " / " too.
     """
-    body = extract_section(profile_text, "Target Companies / Organizations", "Target Companies")
+    from findajob.config_loader import _emit_tier1_names
+
+    body = extract_section(
+        profile_text,
+        "Target Companies / Organizations",
+        "Target Companies/Organizations",
+        "Target Companies",
+        "Target Organizations",
+    )
     names: list[str] = []
     for line in body.splitlines():
-        m = _LIST_ITEM_RE.match(line)
-        if not m:
+        text = _BULLET_PREFIX_RE.sub("", line).strip()
+        if not text or text.startswith(("#", "|")):
             continue
-        item = re.split(r"\s+[\u2014\u2013-]\s+|[\u2014:(]", m.group("item"), maxsplit=1)[0]
-        item = re.sub(r"[*_`]", "", item).strip()
-        if item:
-            names.append(item)
+        raw_label_form = re.match(r"^\*{1,2}[^*]*:\*{1,2}", text) is not None
+        text = re.sub(r"[*_`]", "", text)
+        text = re.sub(r"\([^)]*\)", "", text)
+        if ":" in text:
+            before, after = text.split(":", 1)
+            if raw_label_form or "," in after or _LABEL_WORDS_RE.search(before):
+                text = after.strip()
+            else:
+                text = before.strip()
+        for part in text.split(","):
+            _emit_tier1_names(part.strip().rstrip("."), names)
     return names

@@ -757,8 +757,8 @@ def LOWERED_SQL(alias: str) -> str:  # noqa: N802
     """SQL fragment for :func:`is_lowered` on table alias ``alias``."""
     a = alias
     return (
-        f"({a}.scored_by = 'llm' AND {a}.llm_relevance_score IS NOT NULL "
-        f"AND {a}.relevance_score < {a}.llm_relevance_score)"
+        f"COALESCE({a}.scored_by = 'llm' AND {a}.llm_relevance_score IS NOT NULL "
+        f"AND {a}.relevance_score < {a}.llm_relevance_score, 0)"
     )
 
 

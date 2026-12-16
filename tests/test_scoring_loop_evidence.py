@@ -410,7 +410,7 @@ def _tier1_two_drop(base, tier1):
 def test_tier1_base_7_floors_at_6():
     r = _tier1_two_drop(7, True)
     assert r.would_score == 6 and r.tier1_floor is True
-    assert r.status == "below_threshold" or r.delta == -1
+    assert r.delta == -1 and r.status == "would_lower"
 
 
 def test_tier1_base_8_floors_at_6():
@@ -420,6 +420,7 @@ def test_tier1_base_8_floors_at_6():
 def test_tier1_base_5_stays_5():
     r = _tier1_two_drop(5, True)
     assert r.would_score == 5 and r.tier1_floor is True
+    assert r.status == "below_threshold" and r.delta == 0
 
 
 def test_non_tier1_base_7_drops_to_5():

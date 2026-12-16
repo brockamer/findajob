@@ -37,3 +37,12 @@ def test_sql_matches_python():
     for (i, b, lw), (_r, _l, _by, base, lowered) in zip(rows, CASES, strict=True):
         assert b == base, i
         assert bool(lw) is lowered, i
+
+
+def test_lowered_sql_is_never_null():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE j (relevance_score INT, llm_relevance_score INT, scored_by TEXT)")
+    db.execute("INSERT INTO j VALUES (NULL, 8, 'llm')")
+    db.execute("INSERT INTO j VALUES (6, 8, NULL)")
+    assert [r[0] for r in db.execute(f"SELECT {LOWERED_SQL('j')} FROM j")] == [0, 0]
+    assert db.execute(f"SELECT count(*) FROM j WHERE NOT {LOWERED_SQL('j')}").fetchone()[0] == 2
