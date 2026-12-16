@@ -178,7 +178,10 @@ def load_voice_samples(samples_dir: str | None = None, max_chars: int = 32000) -
 
 
 _BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-_LABEL_WORDS_RE = re.compile(r"tier|priority|group|target|compan|organi|list|primary|secondary", re.IGNORECASE)
+_BOLD_LABEL_RE = re.compile(r"^(?:\*\*[^*]*:\*\*|\*\*[^*]*\*\*:)")
+_TIER_LABEL_RE = re.compile(r"^tier\b", re.IGNORECASE)
+_EMPHASIS_RE = re.compile(r"(\*\*|__|\*)(.+?)\1")
+_NOTE_RE = re.compile(r"\s[\u2014\u2013-]\s|[\u2014\u2013]|\s\(")
 
 
 def target_company_names(profile_text: str) -> list[str]:
@@ -186,13 +189,15 @@ def target_company_names(profile_text: str) -> list[str]:
 
     Headings tried, as in the company discoverer: "Target Companies /
     Organizations", "Target Companies/Organizations", "Target Companies",
-    "Target Organizations". Bullet and plain lines both count, and a line
-    may hold a comma list. Emphasis and bullets are stripped; a note after
-    an em dash or an opening parenthesis is dropped. For "Label: a, b" (for
-    example ``- **Tier 1:** Acme, Beta``) the names after the colon are
-    taken; a bare "Label:" header line gives nothing. A colon after a
-    non-label name ("Acme: hardware") starts a note, which is dropped.
-    Names are split on " / " too.
+    "Target Organizations". Per line: bullets and span emphasis are stripped;
+    "Label:" with nothing after it is a group header and gives nothing; a
+    colon splits "label: names" only for a bold label or a "Tier N" label,
+    otherwise it is "Name: note" and the note is dropped; a note after a
+    spaced dash, an em or en dash, or " (" is cut; the rest splits on commas
+    and " / ". An unspaced hyphen stays ("Hewlett-Packard").
+
+    Limit: a prose sentence in the section can yield phrase "names". That
+    errs toward protecting more jobs from the floor's perspective.
     """
     from findajob.config_loader import _emit_tier1_names
 
@@ -205,18 +210,18 @@ def target_company_names(profile_text: str) -> list[str]:
     )
     names: list[str] = []
     for line in body.splitlines():
-        text = _BULLET_PREFIX_RE.sub("", line).strip()
-        if not text or text.startswith(("#", "|")):
+        text = line.strip()
+        if not text or text.startswith("#"):
             continue
-        raw_label_form = re.match(r"^\*{1,2}[^*]*:\*{1,2}", text) is not None
-        text = re.sub(r"[*_`]", "", text)
-        text = re.sub(r"\([^)]*\)", "", text)
+        text = _BULLET_PREFIX_RE.sub("", text).strip()
+        bold_label = _BOLD_LABEL_RE.match(text) is not None
+        text = _EMPHASIS_RE.sub(r"\2", text)
         if ":" in text:
             before, after = text.split(":", 1)
-            if raw_label_form or "," in after or _LABEL_WORDS_RE.search(before):
-                text = after.strip()
-            else:
-                text = before.strip()
+            if not after.strip():
+                continue
+            text = after if bold_label or _TIER_LABEL_RE.match(before.strip()) else before
+        text = _NOTE_RE.split(text, maxsplit=1)[0]
         for part in text.split(","):
             _emit_tier1_names(part.strip().rstrip("."), names)
     return names

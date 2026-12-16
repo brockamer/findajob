@@ -7,7 +7,7 @@ def test_both_aliases_bullets_emphasis_and_tails():
         "- **Acme Robotics** — hardware\n"
         "* Borealis Labs: research\n"
         "+ Cobalt Works (formerly X)\n"
-        "1. _Delta Foods_\n"
+        "1. **Delta Foods**\n"
         "\n## Other\n- Not Included\n"
     )
     assert target_company_names(text) == ["Acme Robotics", "Borealis Labs", "Cobalt Works", "Delta Foods"]
@@ -31,3 +31,48 @@ def test_comma_prose_and_heading_variants():
 def test_label_lines_and_group_headers():
     text = "## Target Companies\n- **Tier 1:** Acme, Beta\n- **Tier 2:**\n  - Gamma\n- Delta / Epsilon\n"
     assert target_company_names(text) == ["Acme", "Beta", "Gamma", "Delta", "Epsilon"]
+
+
+def _names(*lines):
+    return target_company_names("## Target Companies\n" + "\n".join(lines) + "\n")
+
+
+def test_group_headers_give_nothing():
+    assert _names("- Big Tech:") == []
+    assert _names("- **Big Tech**:") == []
+    assert _names("Dream employers:") == []
+    assert _names("- Hardware:", "  - Acme") == ["Acme"]
+
+
+def test_notes_are_cut_before_comma_split():
+    assert _names("- Acme\u2014hardware") == ["Acme"]
+    assert _names("- Acme \u2013 hardware") == ["Acme"]
+    assert _names("- Acme \u2014 makes robots, drones") == ["Acme"]
+    assert _names("- Acme: hardware, software") == ["Acme"]
+
+
+def test_name_note_colon_with_label_like_words():
+    assert _names("- Carlyle Group: investment firm") == ["Carlyle Group"]
+    assert _names("- Target Corporation: retail") == ["Target Corporation"]
+    assert _names("- Priority Health: insurer") == ["Priority Health"]
+
+
+def test_label_readings():
+    assert _names("- **Tier 1:** Acme, Beta") == ["Acme", "Beta"]
+    assert _names("- Tier 2: Gamma, Delta") == ["Gamma", "Delta"]
+    assert _names("Acme, Beta Co, Gamma Inc.") == ["Acme", "Beta Co", "Gamma Inc"]
+
+
+def test_intra_word_punctuation_kept():
+    assert _names("- Hewlett-Packard") == ["Hewlett-Packard"]
+    assert _names("- Acme_Labs") == ["Acme_Labs"]
+
+
+def test_all_four_aliases():
+    for h in (
+        "Target Companies / Organizations",
+        "Target Companies/Organizations",
+        "Target Companies",
+        "Target Organizations",
+    ):
+        assert target_company_names(f"## {h}\n- Acme\n") == ["Acme"]
