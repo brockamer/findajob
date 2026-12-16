@@ -361,7 +361,7 @@ def job_page(
     )
 
     learned = None
-    if learned_adjustment_mode() == "shadow":
+    if learned_adjustment_mode() in ("shadow", "on"):
         learned = turned_down_summary(read_evidence(row["shadow_evidence"]))
         if learned is not None and learned.count <= 0:
             learned = None

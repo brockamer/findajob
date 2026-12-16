@@ -1088,11 +1088,18 @@ def _most_common(items: Iterable[str]) -> str | None:
     return min(counts, key=lambda k: (-counts[k], k))
 
 
-def weekly_summary(conn: sqlite3.Connection, *, now: datetime, days: int = 7) -> WeeklySummary | None:
-    """Count eligible jobs created in the last ``days`` days whose evidence says would_lower."""
+def weekly_summary(
+    conn: sqlite3.Connection, *, now: datetime, days: int = 7, lowered_only: bool = False
+) -> WeeklySummary | None:
+    """Count eligible jobs created in the last ``days`` days whose evidence says would_lower.
+
+    With ``lowered_only`` a row also has to be lowered right now (a Tier 1 floor or a
+    restore can leave would_lower evidence on a row whose score was not lowered).
+    """
     cutoff = now - timedelta(days=days)
     rows = conn.execute(
         f"SELECT j.created_at, j.shadow_evidence FROM jobs j WHERE {ELIGIBLE_SQL} AND j.shadow_evidence IS NOT NULL"
+        + (f" AND {LOWERED_SQL('j')}" if lowered_only else "")
     ).fetchall()
     count = 0
     per_row: list[str] = []
