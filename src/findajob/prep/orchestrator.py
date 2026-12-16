@@ -163,6 +163,87 @@ def _recover_from_unhandled_exception(
         conn.close()
 
 
+# ── Prep-failure notice text (#1447) ──
+# Plain words only: what stopped and what the user can do next. Reason codes,
+# commands, exit codes and paths go to the event log, never to a notice. The
+# wording was agreed before it was built; tests/test_prep_failure_notices.py pins it.
+
+# The reset goes to ``scored``, which is in new matches only at a high enough score, so the
+# text points at All jobs, where every job is.
+_RESEARCH_TAIL = "Open the job from All jobs and choose Research it to try again."
+_DRAFTS_UNFINISHED_TAIL = "Your research is kept. Open the job and choose Finish my drafts to try again."
+# ``jd_unavailable`` means under ``_MIN_JD_CHARS``, not only empty.
+_DESCRIPTION_UNUSABLE = "the saved job description is missing or too short"
+_ADD_THE_JOB_AGAIN = "Add the job again on the Add a job page with the full description pasted in"
+
+_RESEARCH_FAILED_BODIES = {
+    "subprocess_failed": f"The research stopped because of an error. {_RESEARCH_TAIL}",
+    "spend_ceiling": (
+        "The research stopped because you reached your monthly AI spending cap. Raise the cap in Settings, "
+        "or wait until next month, then open the job from All jobs and choose Research it."
+    ),
+    "db_error": f"The research stopped because findajob could not read its saved data. {_RESEARCH_TAIL}",
+    "jd_unavailable": (
+        f"The research could not start because {_DESCRIPTION_UNUSABLE}. "
+        f"{_ADD_THE_JOB_AGAIN}, then choose Research it on the job."
+    ),
+    "validation_failed": f"The research came back incomplete, so it was not kept. {_RESEARCH_TAIL}",
+}
+
+_DRAFTS_FAILED_BODIES = {
+    "subprocess_failed": f"Your drafts stopped because of an error. {_DRAFTS_UNFINISHED_TAIL}",
+    "spend_ceiling": (
+        "Your drafts stopped because you reached your monthly AI spending cap. Your research is kept. "
+        "Raise the cap in Settings, then open the job and choose Finish my drafts."
+    ),
+    "db_error": f"Your drafts stopped because findajob could not read its saved data. {_DRAFTS_UNFINISHED_TAIL}",
+    "jd_unavailable": (
+        f"Your drafts could not start because {_DESCRIPTION_UNUSABLE}. Your research is kept. "
+        f"{_ADD_THE_JOB_AGAIN}, then open the job and choose Finish my drafts."
+    ),
+    # The files stay in the folder (written before the size check), so no "not kept" here.
+    "validation_failed": (
+        "Your drafts came back incomplete. Your research is kept. "
+        "Open the job and choose Finish my drafts to make them again."
+    ),
+}
+_DRAFTS_FAILED_FALLBACK = f"Your drafts stopped. {_DRAFTS_UNFINISHED_TAIL}"
+_MISSING_FOLDER_BODY = (
+    "Its research folder is missing, so the drafts could not start. "
+    "Open the job from All jobs and choose Research it to run the research again."
+)
+
+
+def _reason_key(reason: str) -> str:
+    """``subprocess_failed:pandoc`` → ``subprocess_failed``: the detail stays in the log."""
+    return reason.split(":", 1)[0]
+
+
+def _research_failed_body(reason: str) -> str:
+    """The notice text for a Phase A failure. An unknown reason reads as an error."""
+    return _RESEARCH_FAILED_BODIES.get(_reason_key(reason), _RESEARCH_FAILED_BODIES["subprocess_failed"])
+
+
+def _drafts_failed_body(reason: str) -> str:
+    """The notice text for a Phase B failure. An unknown reason gets the general text."""
+    return _DRAFTS_FAILED_BODIES.get(_reason_key(reason), _DRAFTS_FAILED_FALLBACK)
+
+
+def _missing_files_body(*, profile: bool, resume: bool) -> str:
+    """The notice text when the profile, the master résumé or both are missing. Names only what is."""
+    if profile and resume:
+        what = "your profile and your master résumé are missing"
+    elif profile:
+        what = "your profile is missing"
+    else:
+        what = "your master résumé is missing"
+    return (
+        f"The research could not start because {what}. "
+        f"Add {'them' if profile and resume else 'it'} under Your profile and search files, "
+        "then open the job from All jobs and choose Research it."
+    )
+
+
 def _handle_prep_subprocess_failure(
     conn: sqlite3.Connection,
     job_id: str,
@@ -202,10 +283,11 @@ def _handle_prep_subprocess_failure(
         cmd=cmd,
         returncode=exc.returncode,
     )
-    reset_prep_to_scored(conn, job_id, reason=f"subprocess_failed:{os.path.basename(cmd)}", task_id=task_id)
+    if not reset_prep_to_scored(conn, job_id, reason=f"subprocess_failed:{os.path.basename(cmd)}", task_id=task_id):
+        return  # the job moved on (a reject, or a newer run's claim): no "research it again" text (#1447)
     ntfy_send(
         f"Prep failed: {company} — {title}",
-        f"A: subprocess_error\n{cmd} exit {exc.returncode}",
+        _research_failed_body("subprocess_failed"),
         kind="prep_failure",
     )
 
@@ -251,7 +333,7 @@ def _handle_prep_runtime_failure(
     log_event("prep_runtime_failed", company=company, title=title, job_id=job_id, reason=reason)
     ntfy_send(
         f"Prep failed: {company} — {title}",
-        f"A: {reason}\nStage reset to scored.",
+        _research_failed_body(reason),
         kind="prep_failure",
     )
 
@@ -425,12 +507,12 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 "prep_jd_unavailable", phase="a", company=company, title=title, job_id=job_id, jd_chars=len(jd_text)
             )
             shutil.rmtree(outdir, ignore_errors=True)
-            reset_prep_to_scored(conn, job_id, reason="jd_unavailable", task_id=task_id)
-            ntfy_send(
-                f"Prep failed: {company} — {title}",
-                "A: jd_unavailable\nNo usable job description is stored. Paste the JD on the ingest form.",
-                kind="prep_failure",
-            )
+            if reset_prep_to_scored(conn, job_id, reason="jd_unavailable", task_id=task_id):  # moved on: no notice
+                ntfy_send(
+                    f"Prep failed: {company} — {title}",
+                    _research_failed_body("jd_unavailable"),
+                    kind="prep_failure",
+                )
             raise SystemExit(1)
 
         with open(out["jd_txt"], "w") as f:
@@ -438,11 +520,13 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
 
         # ── Load profile and master resume — injected directly, never via RAG ──
         missing_files = []
+        profile_missing = resume_missing = False
         try:
             with open(PROFILE_PATH) as f:
                 profile_text = f.read()
         except FileNotFoundError:
             missing_files.append(f"profile.md ({PROFILE_PATH})")
+            profile_missing = True
             profile_text = ""
 
         try:
@@ -450,17 +534,20 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 master_text = f.read()
         except FileNotFoundError:
             missing_files.append(f"master_resume.md ({MASTER_RESUME_PATH})")
+            resume_missing = True
             master_text = ""
 
         if missing_files:
             log_event("prep_missing_candidate_files", job_id=job_id, company=company, missing="; ".join(missing_files))
             shutil.rmtree(outdir, ignore_errors=True)
-            reset_prep_to_scored(conn, job_id, reason="missing_candidate_files", task_id=task_id)
-            ntfy_send(
-                f"Prep failed: {company} — {title}",
-                f"A: missing_files\n{'; '.join(missing_files)}",
-                kind="prep_failure",
-            )
+            if reset_prep_to_scored(
+                conn, job_id, reason="missing_candidate_files", task_id=task_id
+            ):  # moved on: no notice
+                ntfy_send(
+                    f"Prep failed: {company} — {title}",
+                    _missing_files_body(profile=profile_missing, resume=resume_missing),
+                    kind="prep_failure",
+                )
             raise SystemExit(1)
 
         # ── Per-prep cost projection (#713) ──
@@ -707,12 +794,12 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
                 failures="; ".join(validation_failures),
             )
             shutil.rmtree(outdir, ignore_errors=True)
-            reset_prep_to_scored(conn, job_id, reason="validation_failed", task_id=task_id)
-            ntfy_send(
-                f"Prep failed: {company} — {title}",
-                f"A: validation_fail\n{'; '.join(validation_failures)}",
-                kind="prep_failure",
-            )
+            if reset_prep_to_scored(conn, job_id, reason="validation_failed", task_id=task_id):  # moved on: no notice
+                ntfy_send(
+                    f"Prep failed: {company} — {title}",
+                    _research_failed_body("validation_failed"),
+                    kind="prep_failure",
+                )
             raise SystemExit(1)
 
         # ── Phase A DB write: transition to briefing_ready with scores ──
@@ -1287,18 +1374,14 @@ def _handle_phase_b_missing_folder(
         did_reset = reset_prep_to_scored(conn, job_id, reason="missing_folder", task_id=task_id, from_stage=entry_stage)
     except Exception as e:  # noqa: BLE001 — recovery is best-effort; the watchdog backstops
         log_event("prep_reset_failed", job_id=job_id, reason="missing_folder", error=f"{type(e).__name__}: {e}")
-        did_reset = False  # no "back with your new matches" text for a job that did not move
+        did_reset = False  # no "research it again" text for a job that did not move
     if not did_reset:
         return
     ntfy_send(
         f"Prep failed: {company} — {title}",
-        "Its research folder is missing, so the drafts could not start. "
-        "The job is back with your new matches; run the research again.",
+        _MISSING_FOLDER_BODY,
         kind="prep_failure",
     )
-
-
-_DRAFTS_UNFINISHED_TAIL = "Your research is kept. Open the job and choose Finish my drafts to try again."
 
 
 def _drafts_unfinished_body(role: str) -> str:
@@ -1327,7 +1410,7 @@ def _handle_phase_b_failure(
     """Roll Phase B back to ``briefing_ready``. Returns True when the reset happened.
 
     ``body`` replaces the ``prep_failure`` ntfy text (#1499); ``None`` keeps
-    ``B: <reason>`` plus the retry line. The title and the ``prep_phase_b_failed``
+    ``_drafts_failed_body(reason)`` (#1447). The title and the ``prep_phase_b_failed``
     event (which carries ``reason``) do not change.
 
     ``notify=False`` is for a free-mode pause (#1355), which is not a failure:
@@ -1396,7 +1479,7 @@ def _handle_phase_b_failure(
         log_event("prep_phase_b_failed", company=company, title=title, job_id=job_id, reason=reason)
         ntfy_send(
             f"Prep failed: {company} — {title}",
-            body if body is not None else f"B: {reason}\nBriefing intact; retry available.",
+            body if body is not None else _drafts_failed_body(reason),
             kind="prep_failure",
         )
     return True
