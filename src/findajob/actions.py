@@ -2963,6 +2963,36 @@ def request_reactivate(db: sqlite3.Connection, fingerprint: str) -> ActionResult
     return ActionResult("done", stage="materials_drafted" if folder_moved else "scored")
 
 
+def recompute_learned_scores(db: sqlite3.Connection) -> None:
+    """Re-rank the learned scores right after a web change that moves the evidence (#1391). Never raises.
+
+    Does nothing unless the learning trial is ``on`` (then it does not open the profile or the database).
+    Call it after the gate's own commit. Any failure, a missing profile included, rolls back and logs
+    ``learned_recompute_failed``.
+    """
+    try:
+        from findajob.config_loader import load_scorer_scopes
+        from findajob.scoring_loop import learned_adjustment_mode, recompute
+
+        if learned_adjustment_mode() != "on":
+            return
+        profile_text = Path(f"{BASE}/candidate_context/profile.md").read_text()
+        recompute(
+            db,
+            mode="on",
+            profile_text=profile_text,
+            scopes=load_scorer_scopes(),
+            now=datetime.now(UTC),
+            at="web",
+        )
+    except Exception as e:  # noqa: BLE001 - a web action must never fail because of the learning loop
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log_event("learned_recompute_failed", at="web", error=f"{type(e).__name__}: {e}")
+
+
 def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Undo a rejection: back to ``scored``, ``feedback_log`` row deleted. Board ``/un-reject``.
 
@@ -2980,6 +3010,7 @@ def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
         un_reject_job(db, job, overwrite_fields={}, expect_stage=job["stage"])
     except StageMoved:
         return _missed_write(db, job["id"], "scored")
+    recompute_learned_scores(db)
     return ActionResult("done", stage="scored")
 
 
@@ -3037,6 +3068,7 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
             db.rollback()
         raise
     log_event("learned_score_kept", job_id=job["id"], company=job["company"], title=job["title"], score=ai)
+    recompute_learned_scores(db)
     return ActionResult("done", stage="scored")
 
 
@@ -3052,7 +3084,8 @@ def request_change_reject_reason(db: sqlite3.Connection, fingerprint: str, reaso
         return ActionResult("not_found")
     if job["stage"] != "rejected":
         return ActionResult("wrong_stage", stage=job["stage"])
-    change_reject_reason(db, job, (reason or "").strip() or "Other")
+    if change_reject_reason(db, job, (reason or "").strip() or "Other"):
+        recompute_learned_scores(db)
     return ActionResult("done", stage="rejected")
 
 

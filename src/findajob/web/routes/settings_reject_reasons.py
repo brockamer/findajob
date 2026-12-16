@@ -11,9 +11,12 @@ returning an HTMX partial with success/error feedback.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+import sqlite3
+
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
+from findajob import actions
 from findajob.config_loader import (
     _DEFAULT_SCORER_SCOPE,
     SCORER_SCOPES,
@@ -22,6 +25,7 @@ from findajob.config_loader import (
     load_reject_reasons,
     save_reject_reasons,
 )
+from findajob.web.routes.materials import get_db
 
 router = APIRouter(prefix="/settings/reject-reasons", tags=["settings"])
 
@@ -54,7 +58,10 @@ def get_reject_reasons_editor(request: Request) -> HTMLResponse:
 
 
 @router.post("/", response_class=HTMLResponse)
-async def post_reject_reasons_editor(request: Request) -> HTMLResponse:
+async def post_reject_reasons_editor(
+    request: Request,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> HTMLResponse:
     """Validate and save submitted reasons + title_signal flags."""
     form = await request.form()
 
@@ -92,6 +99,8 @@ async def post_reject_reasons_editor(request: Request) -> HTMLResponse:
     except ConfigError as e:
         return _render_save_result(request, "error", str(e))
 
+    # A reason's answer may have changed, which changes which jobs the trial lowers (#1391).
+    actions.recompute_learned_scores(db)
     return _render_save_result(request, "success", "")
 
 
