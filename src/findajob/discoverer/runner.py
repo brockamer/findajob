@@ -187,7 +187,8 @@ def run(
 
         parsed = parse_markdown(raw_md)
         json_payload: dict = {
-            "generated_at": datetime.now(UTC).strftime("%Y-%m-%d"),
+            # #1439: a full UTC timestamp, so the web reader can place the run on the user's day.
+            "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "model": result.model,
             "companies": [
                 {

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -148,6 +149,10 @@ def test_run_happy_path_writes_both_files_and_returns_success(tmp_path: Path) ->
     assert "Alpha Co" in md
     payload = json.loads((tmp_path / "candidate_context" / "discovered_companies.json").read_text())
     assert len(payload["companies"]) == 3
+    # #1439: a full UTC timestamp, so a reader can place the run in any zone.
+    stamp = datetime.fromisoformat(payload["generated_at"])
+    assert stamp.utcoffset() == timedelta(0)
+    assert "T" in payload["generated_at"]
 
 
 def test_run_strips_think_blocks_before_parser(tmp_path: Path) -> None:
