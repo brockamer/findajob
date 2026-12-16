@@ -166,7 +166,7 @@ SQLite serialises writers. Each UPDATE is one statement, and its audit rows go i
 
 Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T11. Tasks marked **[Fable review]** touch a live delivery path, concurrency or irreversible writes; they get their verdict in the one final whole-branch Fable review.
 
-### T1. The `on` mode and the base-score helpers
+### Task 1: The `on` mode and the base-score helpers
 - **Files:** `src/findajob/scoring_loop.py`, `tests/test_scoring_loop_pass.py`, new `tests/test_scoring_loop_base_score.py`.
 - [ ] `learned_adjustment_mode()` (`scoring_loop.py:700-713`) returns `"on"` for `on`. Unknown values still give `off` and log the event. Update the docstring and `__all__`.
 - [ ] Add `base_score(relevance, llm, scored_by) -> int | None` (D2) and `BASE_SCORE_SQL(alias)`: `CASE WHEN a.scored_by='llm' THEN MAX(COALESCE(a.relevance_score,0), COALESCE(a.llm_relevance_score,0)) ELSE a.relevance_score END`. Both NULL must give NULL, matching Python's `None`; handle this explicitly.
@@ -182,7 +182,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_scoring_loop_pass.py tests/test_scoring_loop_base_score.py -q`
 - **Commit:** `feat(scoring_loop): accept FINDAJOB_LEARNED_ADJUSTMENT=on and add the base-score helpers (#1391)`
 
-### T2. The Tier 1 floor (A1 + M1)
+### Task 2: The Tier 1 floor (A1 + M1)
 - **Files:** `src/findajob/profile.py`, `src/findajob/scoring_loop.py`, `tests/test_scoring_loop_evidence.py`, a profile test.
 - [ ] Add `profile.target_company_names` (M1), with tests:
   - both heading aliases;
@@ -205,7 +205,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_scoring_loop_evidence.py tests/test_scoring_loop_outcomes.py tests/test_profile*.py -q`
 - **Commit:** `feat(scoring_loop): never lower a Tier 1 job below 6 (#1391)`
 
-### T3. Apply and restore in the pass [Fable review]
+### Task 3: Apply and restore in the pass [Fable review]
 - **Files:** `src/findajob/scoring_loop.py`, `tests/test_scoring_loop_pass.py`.
 - [ ] Add `KEPT_FIELD = "learned_adjustment"` and `no_kept_mark_clause(alias)`: `NOT EXISTS (SELECT 1 FROM audit_log m WHERE m.job_id = {alias}.id AND m.field_changed = 'learned_adjustment')`. AND it into `ELIGIBLE_SQL`.
 - [ ] `run_shadow_pass(conn, history, *, params, mode="shadow", tier1_companies=())`:
@@ -229,7 +229,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_scoring_loop_pass.py tests/test_scoring_loop_history.py -q`
 - **Commit:** `feat(scoring_loop): apply the would-score when on, and restore AI scores otherwise (#1391)`
 
-### T4. Recompute entry point, triage start and end, and the one-shot command [Fable review]
+### Task 4: Recompute entry point, triage start and end, and the one-shot command [Fable review]
 - **Files:** `src/findajob/scoring_loop.py`, `src/findajob/triage/orchestrator.py`, new `scripts/recompute_learned_scores.py`, `tests/test_triage_shadow_pass.py`, new `tests/test_recompute_learned_scores.py`.
 - [ ] `recompute(conn, *, mode, profile_text, scopes, now, at, evidence=True) -> RecomputeSummary` implements D5:
   - it derives `tier1_companies` from `profile_text` (M1);
@@ -254,7 +254,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_triage_shadow_pass.py tests/test_recompute_learned_scores.py -q`
 - **Commit:** `feat(triage): recompute learned scores at the start and end of each run, plus a one-shot command (#1391)`
 
-### T5. Base-score readers [Fable review]
+### Task 5: Base-score readers [Fable review]
 - **Files:** the §3 files, and `tests/test_filter_proposals_apply.py`, `tests/test_filter_proposals_generate.py`, `tests/test_analyze_feedback.py`, `tests/test_board_actions.py`, `tests/test_rescore_all_writes.py`, and the health-check test that covers `TARGET_LOWSCORE_DAYS`.
 - [ ] Make each change in the §3 table.
 - [ ] Tests:
@@ -268,7 +268,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_filter_proposals_apply.py tests/test_filter_proposals_generate.py tests/test_analyze_feedback.py tests/test_rescore_all_writes.py tests/test_board_actions.py -q`
 - **Commit:** `fix(learning): filter proposals, feedback and checks read the AI's score, not the lowered one (#1391)`
 
-### T6. "No, this one's fine": the gate, the counter-evidence and the route [Fable review]
+### Task 6: "No, this one's fine": the gate, the counter-evidence and the route [Fable review]
 - **Files:** `src/findajob/actions.py`, `src/findajob/scoring_loop.py` (`_ADVANCES_SQL`), `src/findajob/web/routes/jobs.py`, `src/findajob/web/job_actions.py`, `tests/test_web_htmx_guard.py`, new `tests/test_keep_learned_score.py`.
 - [ ] Add `request_keep_learned_score(db, fingerprint) -> ActionResult`:
   - outcomes `not_found` | `wrong_stage` | `already` | `done`;
@@ -290,7 +290,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_keep_learned_score.py tests/test_web_htmx_guard.py tests/test_scoring_loop_history.py -q`
 - **Commit:** `feat(jobs): "No, this one's fine" puts a lowered job back and teaches the trial (#1391)`
 
-### T7. Web recompute hooks [Fable review]
+### Task 7: Web recompute hooks [Fable review]
 - **Files:** `src/findajob/actions.py`, `src/findajob/ingest.py`, `src/findajob/web/routes/settings_reject_reasons.py`, new `tests/test_learned_recompute_hooks.py`.
 - [ ] Add `actions.recompute_learned_scores(db) -> None`:
   - it does nothing unless `learned_adjustment_mode() == "on"`;
@@ -311,7 +311,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_learned_recompute_hooks.py tests/test_ingest.py tests/test_settings_reject_reasons.py -q`
 - **Commit:** `feat(learning): un-reject, reason and scope edits re-rank learned scores at once (#1391)`
 
-### T8. The tag and its renderer
+### Task 8: The tag and its renderer
 - **Files:** `templates/ui/_components.html`, `src/findajob/web/all_jobs.py`, `templates/all_jobs/_row.html`, `src/findajob/web/routes/jobs.py`, `templates/jobs/job.html`, `src/findajob/web/routes/decide.py`, `templates/decide/_card.html`, and the job page, All jobs and deck tests.
 - [ ] Add a new `lowered_tag()` macro. `Kind.SCORE` and `match_mark` are not touched. Text from A4; no number.
 - [ ] Add `llm_relevance_score, scored_by` to `_LIST_COLUMNS` (`all_jobs.py`), `_COLUMNS` (`jobs.py`) and `_COLUMNS` (`decide.py`).
@@ -326,7 +326,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_web_job_page.py tests/test_web_job_page_copy.py tests/test_web_all_jobs*.py tests/test_web_decide*.py -q`
 - **Commit:** `feat(web): tag a job the trial ranked lower and offer one tap to undo it (#1391)`
 
-### T9. Sentences when on [Fable review]
+### Task 9: Sentences when on [Fable review]
 - **Files:** `src/findajob/notifications/feedback_review.py`, `src/findajob/web/routes/jobs.py`, `src/findajob/web/routes/materials.py`, `tests/test_notify_dejargon.py`, `tests/test_web_job_page.py`, `tests/test_materials_learned_note.py`.
 - [ ] The gates change from `== "shadow"` to `in ("shadow", "on")`.
 - [ ] When `on`, the weekly sentence reads `findajob ranked {_p(n,'new job')} lower because {it looks|they look} like ones you passed on for "<reason>".`, with no "isn't acting" clause. The shadow wording is unchanged.
@@ -334,7 +334,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_notify_dejargon.py tests/test_web_job_page.py tests/test_materials_learned_note.py -q`
 - **Commit:** `feat(notify): say what the trial did, not what it would do, when it is on (#1391)`
 
-### T10. Eval: Tier 1 input, page strings and a free republish
+### Task 10: Eval: Tier 1 input, page strings and a free republish
 - **Files:** `src/findajob/evals/learning_loop.py`, `src/findajob/evals/report.py`, `tests/test_eval_learning_loop.py`, `tests/test_eval_report.py`, `docs/evals.md`, `evals/learning_loop/results/<date>-replay.json`.
 - [ ] `code_arm(..., tier1_companies=())` passes `tier1=` per job. `_run` and `_replay` take the list from the made-up candidate's profile (M1).
 - [ ] Change the stale string in `report.py`: "findajob runs this alongside its real scores today without changing any of them." becomes "findajob runs this alongside its real scores and changes them only on an instance where it has been switched on."
@@ -343,7 +343,7 @@ Order: T1 → T2 → T3 → T4 → T5 → T6 → T7 → T8 → T9 → T10 → T1
 - **Verify:** `uv run pytest tests/test_eval_learning_loop.py tests/test_eval_report.py -q`
 - **Commit:** `feat(evals): replay the trial with the Tier 1 floor and republish (#1391)`
 
-### T11. Docs, CHANGELOG and spec amendments
+### Task 11: Docs, CHANGELOG and spec amendments
 - Every file in §8.
 - **Verify:** `uv run pytest tests/test_role_prompt_neutrality.py -q`, then a grep for "there is no `on`" and "No `on` value" across `docs/`. The grep must return nothing stale.
 - **Commit:** `docs(learning): document switching the trial on and rolling it back (#1391)`
