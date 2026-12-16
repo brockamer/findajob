@@ -266,7 +266,9 @@ def _stub_analysis(monkeypatch, feedback_review, stdout=_ANALYSIS_JSON):
 
 
 def _learning_sentence(body: str) -> str:
-    return body[body.index(_LEARNING_OPENING) :].splitlines()[0]
+    """The learning sentence: it starts at the opener in shadow mode and at "findajob ranked" when on."""
+    start = body.index(_LEARNING_OPENING) if _LEARNING_OPENING in body else body.index("findajob ranked")
+    return body[start:].splitlines()[0]
 
 
 def test_feedback_review_adds_learning_sentence(fixtured_db, monkeypatch):
@@ -342,6 +344,8 @@ def test_feedback_review_on_mode_sentence(fixtured_db, monkeypatch, n, phrase):
     body = sent[0]["body"]
     sentence = _learning_sentence(body)
     assert phrase in body
+    assert _LEARNING_OPENING not in body
+    assert "\nfindajob ranked " in body
     assert 'passed on for "Skills Mismatch".' in body
     assert "would have" not in body
     assert "isn't acting" not in body

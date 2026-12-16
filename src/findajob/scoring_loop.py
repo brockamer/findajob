@@ -1093,8 +1093,9 @@ def weekly_summary(
 ) -> WeeklySummary | None:
     """Count eligible jobs created in the last ``days`` days whose evidence says would_lower.
 
-    With ``lowered_only`` a row also has to be lowered right now (a Tier 1 floor or a
-    restore can leave would_lower evidence on a row whose score was not lowered).
+    With ``lowered_only`` a row also has to be lowered right now (a restore, a mode
+    switch before the first apply, or a re-score can leave would_lower evidence on a row whose
+    score is not lowered).
     """
     cutoff = now - timedelta(days=days)
     rows = conn.execute(

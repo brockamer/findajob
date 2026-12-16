@@ -90,8 +90,7 @@ def cmd_feedback_review() -> None:
                 looks = "it looks" if summary.count == 1 else "they look"
                 if mode == "on":
                     body += (
-                        "\nfindajob is learning from the jobs you turn down. "
-                        f"findajob ranked {_p(summary.count, 'new job')} lower because "
+                        f"\nfindajob ranked {_p(summary.count, 'new job')} lower because "
                         f'{looks} like ones you passed on for "{summary.top_reason}".'
                     )
                 else:
