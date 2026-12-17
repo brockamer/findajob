@@ -75,13 +75,20 @@ def test_a_pass_paused_after_its_history_read_never_undoes_an_un_reject(
 
     def paused_load(conn, **kw):  # type: ignore[no-untyped-def]
         history = real_load(conn, **kw)
-        if conn is conn_a:
-            a_loads.append(1)
+        if conn is conn_a and not conn.in_transaction:  # A's ranking read, not its check under the lock
             loaded.set()
             go.wait(PAUSE_S)  # B un-rejects and recomputes here, if A lets it
         return history
 
+    real_pass = scoring_loop.run_shadow_pass
+
+    def counting_pass(conn, *a, **kw):  # type: ignore[no-untyped-def]
+        if conn is conn_a:
+            a_loads.append(1)
+        return real_pass(conn, *a, **kw)
+
     monkeypatch.setattr(scoring_loop, "load_history", paused_load)
+    monkeypatch.setattr(scoring_loop, "run_shadow_pass", counting_pass)
 
     def run(conn: sqlite3.Connection, at: str) -> None:
         recompute(conn, mode="on", profile_text="", scopes=SCOPES, now=datetime.now(UTC), at=at)
@@ -117,7 +124,7 @@ def test_a_pass_paused_after_its_history_read_never_undoes_an_un_reject(
         assert check.execute("SELECT COUNT(*) FROM feedback_log").fetchone()[0] == 1
         # One similar reject left: the job is back at (or never left) its AI score.
         assert check.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0] == 8
-        assert len(a_loads) == 2  # A saw B's commit, dropped its pass and ranked again from fresh history
+        assert len(a_loads) == 2  # A saw B's un-reject, dropped its ranking and ranked again from fresh history
     finally:
         check.close()
         conn_a.close()
@@ -140,9 +147,11 @@ def test_a_pass_overtaken_on_every_try_writes_no_score(tmp_path: Path, monkeypat
 
     def overtaken_load(c, **kw):  # type: ignore[no-untyped-def]
         history = real_load(c, **kw)
-        loads.append(1)
-        other.execute("UPDATE jobs SET title = title WHERE id = 'r1'")  # any commit by another connection
-        other.commit()
+        if not c.in_transaction:  # a ranking read: another connection then adds a reject the ranking did not see
+            loads.append(1)
+            n = len(loads)
+            _reject(other, f"x{n}", f"Lakeside Foods {n}")
+            other.commit()
         return history
 
     monkeypatch.setattr(scoring_loop, "load_history", overtaken_load)
@@ -228,5 +237,37 @@ def test_a_retry_reads_the_scopes_again(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(scoring_loop, "load_history", save_mid_pass)
     recompute(conn, mode="on", profile_text="", scopes=lambda: saved["scopes"], now=datetime.now(UTC), at="end")
     assert conn.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0] == 8
+    other.close()
+    conn.close()
+
+
+def test_an_unrelated_commit_between_ranking_and_writing_never_re_ranks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    conn = sqlite3.connect(db)
+    _reject(conn, "r1", "Riverbend Clinic")
+    _reject(conn, "r2", "Copperline Utilities")
+    _job(conn, "j1")
+    conn.commit()
+    other = sqlite3.connect(db)
+    rankings: list[int] = []
+    real_rank = scoring_loop.shadow_adjustment
+
+    def ranking(*a, **kw):  # type: ignore[no-untyped-def]
+        result = real_rank(*a, **kw)
+        rankings.append(1)
+        # a cost row from a prep run in another process lands while the pass ranks
+        other.execute("INSERT INTO cost_log (job_id, operation, model, cost_usd) VALUES ('j9', 'prep', 'm', 0.01)")
+        other.commit()
+        return result
+
+    monkeypatch.setattr(scoring_loop, "shadow_adjustment", ranking)
+    summary = recompute(conn, mode="on", profile_text="", scopes=SCOPES, now=datetime.now(UTC), at="end")
+    assert len(rankings) == 1  # one eligible job, ranked once: no re-rank
+    assert summary.score_writes == 1
+    assert conn.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0] == 7
     other.close()
     conn.close()

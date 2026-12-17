@@ -60,7 +60,6 @@ __all__ = [
     "company_matches",
     "is_tier1",
     "cosine",
-    "data_version",
     "is_lowered",
     "is_neighbor",
     "is_target_title",
@@ -70,6 +69,7 @@ __all__ = [
     "no_operator_stage_clause",
     "normalize_key",
     "parse_utc",
+    "ranking_inputs",
     "read_evidence",
     "recompute",
     "restore_llm_scores",
@@ -761,12 +761,26 @@ _FRESH_TRIES = 3  # ``on``: passes that may start over because the history chang
 
 
 class StaleHistory(Exception):
-    """Another connection committed after this pass read its history; the pass wrote nothing."""
+    """The ranking inputs changed after this pass read them; the pass wrote nothing."""
 
 
-def data_version(conn: sqlite3.Connection) -> int:
-    """SQLite's ``PRAGMA data_version``: it changes when another connection commits, never on this one's commits."""
-    return int(conn.execute("PRAGMA data_version").fetchone()[0])
+def ranking_inputs(history: FeedbackHistory, tier1_companies: Sequence[str]) -> tuple[Any, ...]:
+    """Everything a ranking reads, as one comparable value: the history without its clock, and the Tier 1 names.
+
+    Two rankings with equal values give the same would-score for every row whose
+    own guard still holds. ``now`` is left out: it moves with the clock, not with
+    the operator's acts.
+    """
+    return (
+        history.rejects,
+        history.advances,
+        tuple(sorted(history.idf.items())),
+        history.corpus_size,
+        tuple(sorted(history.scopes.items())),
+        history.target_lines,
+        history.outcomes,
+        tuple(tier1_companies),
+    )
 
 
 def learned_adjustment_mode() -> str:
@@ -827,7 +841,7 @@ def run_shadow_pass(
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
     at: str | None = None,
     log: bool = True,
-    history_version: int | None = None,
+    still_fresh: Callable[[sqlite3.Connection], bool] | None = None,
 ) -> ShadowPassSummary:
     """Store the would-score evidence on every eligible job; in ``on`` mode also apply it.
 
@@ -841,11 +855,11 @@ def run_shadow_pass(
     score that moved, all in one transaction and one commit. It never touches
     ``updated_at`` or ``stage_updated``, and makes no feedback entry or LLM call.
 
-    ``history_version`` (``on`` only) is :func:`data_version` read just before
-    ``history`` was loaded. The writes then start with ``BEGIN IMMEDIATE``; if
-    another connection committed since that read, the pass rolls back, writes
-    nothing and raises :class:`StaleHistory`, so a pass never writes a score
-    ranked from history older than a commit it cannot see (#1391).
+    ``still_fresh`` (``on`` only) is asked, after ``BEGIN IMMEDIATE`` and before
+    any write, whether the inputs this ranking used are still current. If not,
+    the pass rolls back, writes nothing and raises :class:`StaleHistory`, so a
+    pass never writes a score ranked from inputs older than another
+    connection's commit (#1391).
     """
     if mode not in ("shadow", "on"):
         raise ValueError(f"run_shadow_pass mode must be 'shadow' or 'on', not {mode!r}")
@@ -881,11 +895,11 @@ def run_shadow_pass(
         if _evidence_changed(row[5], evidence) or (apply and read_rel != result.would_score):
             pending.append((result.delta, json.dumps(evidence), job_id, base, read_rel, result.would_score))
 
-    if apply and history_version is not None:
+    if apply and still_fresh is not None:
         if conn.in_transaction:
             conn.commit()  # the caller's own finished work: never folded into, or rolled back with, this pass
         conn.execute("BEGIN IMMEDIATE")
-        if data_version(conn) != history_version:
+        if not still_fresh(conn):
             conn.rollback()
             raise StaleHistory
 
@@ -1018,10 +1032,13 @@ def recompute(
     stop the evidence pass but never the restore. Exceptions are not caught: the
     caller (triage, the command, a web hook) decides.
 
-    In ``on`` the history is loaded before the first write, and the writes land
-    only if no other connection committed since that load (:class:`StaleHistory`);
-    otherwise the pass starts over, up to ``_FRESH_TRIES`` times. When every try
-    is overtaken it writes no score and logs ``learned_recompute_stale``.
+    In ``on`` the pass ranks outside any lock, then opens ``BEGIN IMMEDIATE``,
+    reads its inputs again (history, scopes, profile-derived lines and Tier 1
+    names; not the clock) and writes only if they equal the ones it ranked from
+    (:func:`ranking_inputs`). A commit that changes none of them, such as view
+    state or a cost row, does not stop it. If they changed, it releases the lock
+    and ranks again, up to ``_FRESH_TRIES`` times; when every try is overtaken it
+    writes no score and logs ``learned_recompute_stale``.
 
     Logs one ``learned_recompute_complete`` event (``mode``, ``at``, ``restored``,
     ``lowered``, ``score_writes``, ``ranked_lower``, ``evidence``) and, when the
@@ -1048,15 +1065,25 @@ def recompute(
             conn, history, mode="shadow", at=at, tier1_companies=target_company_names(text), log=log
         )
     elif mode == "on":
-        for _ in range(_FRESH_TRIES):
-            version = data_version(conn)
-            # Read inside the loop: a retry follows a reject-reasons save that landed mid-pass.
+
+        def _inputs(c: sqlite3.Connection) -> tuple[FeedbackHistory, list[str]]:
+            # Read on every call: a retry follows a reject-reasons save that landed mid-pass.
             text, scope_map = _profile(), _scopes()
-            tier1 = target_company_names(text)
-            history = load_history(conn, now=now, scopes=scope_map, profile_text=target_role_text(text))
+            history = load_history(c, now=now, scopes=scope_map, profile_text=target_role_text(text))
+            return history, target_company_names(text)
+
+        for _ in range(_FRESH_TRIES):
+            history, tier1 = _inputs(conn)
+            used = ranking_inputs(history, tier1)
+
+            def _unchanged(c: sqlite3.Connection, used: tuple[Any, ...] = used) -> bool:
+                # Under the write lock: re-read the inputs and compare. Any other commit (view state, a cost
+                # row) leaves them equal and the pass writes; only a change the ranking reads re-ranks.
+                return ranking_inputs(*_inputs(c)) == used
+
             try:
                 summary = run_shadow_pass(
-                    conn, history, mode="on", at=at, tier1_companies=tier1, log=log, history_version=version
+                    conn, history, mode="on", at=at, tier1_companies=tier1, log=log, still_fresh=_unchanged
                 )
             except StaleHistory:
                 continue
