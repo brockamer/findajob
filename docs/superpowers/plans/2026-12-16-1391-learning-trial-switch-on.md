@@ -34,6 +34,14 @@ Amendments by the coordinator. They take precedence over the body below.
   - T10 does the free replay, re-run with the Tier 1 floor.
   - A paid re-run (the role file changed since the published run) needs a separate spend ruling. If approved, the coordinator runs it, not an implementer, and records the spend first.
 - **M5, test runs.** Implementers run only the focused `pytest` commands their task names, plus `ruff` and `mypy` on the files they touched. The full suite runs once, on the finished PR, in CI. Delete nothing outside your own named scratch files. No glob `rm`.
+- **M6, as shipped (final review, 2026-12-16).** Where the body below differs, these win:
+  - The notice after the tap is "Back to how findajob first ranked it." (the body's "Back at its original score." in §0 and Task 6 is superseded).
+  - `restored` is on `learned_recompute_complete` (with `mode`, `at`, `lowered`, `score_writes`, `ranked_lower`, `evidence`); `shadow_pass_complete` gains `mode`, `at`, `lowered`, `score_writes`, `moved_down` and `moved_up` (D6 is superseded on this point).
+  - The command prints one line: `Ranked lower: N. Put back: N. Still ranked lower: N.` (prefixed `Dry run, nothing saved. ` with `--dry-run`).
+  - In `on`, a pass that read its history before another connection committed writes nothing and ranks again (`PRAGMA data_version`, checked under `BEGIN IMMEDIATE`; three tries, then `learned_recompute_stale`), and its writes commit once. Holding the write lock for the whole pass was ruled out: the pass takes seconds at a realistic size. See the race table in §4.
+  - `off` reads neither the profile nor the scorer scopes, and `shadow` restores before it reads them.
+  - "No, this one's fine" answers `wrong_stage` for a row no longer AI-scored (re-scored or hidden by a rule since the page loaded), except its own earlier tap (`already`), and `busy` for a lock at the commit as at `BEGIN IMMEDIATE`.
+  - When the trial is on, the score-check page's band for a lowered job is its lowered score (§3, Calibration).
 
 ## 1. Goal and scope
 
@@ -146,6 +154,7 @@ SQLite serialises writers. Each UPDATE is one statement, and its audit rows go i
 | `write_score` re-score between compute and write | Misses on `llm_relevance_score` and `relevance_score` |
 | Operator stage round trip between compute and write | Misses on `no_operator_stage_clause` |
 | "Fine", then reject | The reject is the later act on that key and wins (`_latest_per_key`, `scoring_loop.py:342-369`) |
+| An un-reject (or any other commit) between the pass's history read and its writes | The `on` pass sees `data_version` change under `BEGIN IMMEDIATE`, writes nothing and ranks again from the new history (M6) |
 
 ## 5. File map
 

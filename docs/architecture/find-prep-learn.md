@@ -1,6 +1,6 @@
 # Find → prep → learn
 
-findajob runs a loop. Each night it finds and scores job postings. When you pick a job, it prepares the application. When you turn a job down, your reason is recorded. Today it changes a score only through a filter rule you approve; interviews and offers feed a watch-only trial, and so does an employer rejection that comes after an interview or offer; one that comes before either is ignored (see [Learn](#learn)).
+findajob runs a loop. Each night it finds and scores job postings. When you pick a job, it prepares the application. When you turn a job down, your reason is recorded. By default it changes a score only through a filter rule you approve; interviews and offers feed a learning trial that only records what it would change unless you switch it on, and so does an employer rejection that comes after an interview or offer; one that comes before either is ignored (see [Learn](#learn)).
 
 This page follows that loop step by step. For each step it names the code that runs it and says whether the step is **code**, which gives the same answer every time, or an **LLM** call, which is a judgment by an AI model. Details of each part are in [`architecture.md`](../architecture.md) and [`board-lifecycle.md`](board-lifecycle.md).
 
@@ -9,8 +9,9 @@ This page follows that loop step by step. For each step it names the code that r
   ─────────────                 ───────────────────────           ────────────────────────
   fetch → clean → dedup         Phase A: research, briefing,      reject reasons, advances,
   → prefilter → score           fit analysis                      interviews, offers
-  → watch-only learning pass    Phase B: resume, cover letter,    → learning trial (watch-only),
-  → board                       critique, outreach                  filter proposals you approve
+  → learning pass               Phase B: resume, cover letter,    → learning trial (records only
+  → board                       critique, outreach                  unless on), filter proposals
+                                                                    you approve
         ▲                                                                  │
         └──────────────────────────── next night ──────────────────────────┘
 ```
@@ -54,7 +55,7 @@ Phase B starts when you click **Continue prep**. It runs the steps from Resume o
 
 ## Learn
 
-"findajob learns from your rejections" covers the parts below. Today only filter proposals you approve, and a title rule you remove after the check flags it, change scores.
+"findajob learns from your rejections" covers the parts below. By default only filter proposals you approve, and a title rule you remove after the check flags it, change scores. The learning trial changes scores too once it is switched on for an instance.
 
 **What gets recorded.** When you turn a job down, you pick a reason. `handle_rejection()` in [`actions.py`](../../src/findajob/actions.py) stores the job's title, company, score and reason in `feedback_log`. Some events are kept out of that table on purpose: a rejection from an employer, a job you moved to the waitlist, and cold-outreach jobs. Interviews, offers and employer rejections are read separately by `job_outcomes()` in [`outcomes.py`](../../src/findajob/outcomes.py).
 
@@ -65,7 +66,7 @@ Phase B starts when you click **Continue prep**. It runs the steps from Resume o
 | Filter proposals | Once a week, finds 2–3-word title phrases that appear at least 3 times among jobs you turned down for a title reason after they scored 8 or more, and never in jobs you applied to or prepared materials for. It proposes each one as a hard-reject rule. A rule that would match your own target roles is never proposed. You approve or skip each rule on `/board/filter-proposals/`. Nothing is applied without your click. | Code | Only after you approve: matching jobs score 1 from then on | `_prefilter_candidates()` in [`analyze_feedback.py`](../../src/findajob/analyze_feedback.py); `generate_proposals()`, `apply_proposal()`, `revert_proposal()` in [`filter_proposals.py`](../../src/findajob/filter_proposals.py) |
 | Title rule check | Keeps the scorer's answer for each title-rule reject it checked, so a rule that keeps hiding good matches can be shown to you. | **LLM** | Only when you remove a flagged rule | `run_audit()`, `rule_counts()` in [`title_rule_audit.py`](../../src/findajob/title_rule_audit.py) |
 
-**Checking that higher scores mean more interviews.** The `/board/score-check/` page groups the jobs you applied to by score and shows the interview rate in each group (`score_check()` in [`calibration.py`](../../src/findajob/calibration.py)). The same code also groups the learning trial's would-scores, which is part of the check before the trial is ever allowed to change real scores.
+**Checking that higher scores mean more interviews.** The `/board/score-check/` page groups the jobs you applied to by score and shows the interview rate in each group (`score_check()` in [`calibration.py`](../../src/findajob/calibration.py)). The same code also groups the learning trial's would-scores. When the trial is on, a job's score in these groups is the lowered score, not the AI's first score.
 
 ## Does the learning help? (M2 results)
 
@@ -78,6 +79,6 @@ The eval in [`docs/evals.md`](../evals.md) (run 2026-11-30, made-up data only, o
 | The learning trial | 92% |
 | Hint plus trial | 85% |
 
-On this data, the learning trial scored more jobs right than no history and than the old hint. It also pushed none of the candidate's own target-title jobs below 7. The old hint scored fewer jobs right than no history, mostly because it pushed good fits below 7, so it was dropped. These are results on made-up data. They show the learning *can* help when a pattern is there, not that it helps every search. The trial is switched on per instance (see [`config-reference.md`](../operations/config-reference.md)); an upgrade alone changes no score. The eval applies the floor, and the made-up candidate's Target Companies section lists three companies. The floor never lifts a score above 6, so it cannot change the counts on the results page. The published numbers (2026-11-30) stand; a re-run is pending because the scorer's role file changed since then and the made-up profile, which is part of the AI scorer's input, changed.
+On this data, the learning trial scored more jobs right than no history and than the old hint. It also pushed none of the candidate's own target-title jobs below 7. The old hint scored fewer jobs right than no history, mostly because it pushed good fits below 7, so it was dropped. These are results on made-up data. They show the learning *can* help when a pattern is there, not that it helps every search. The trial is switched on per instance (see [`config-reference.md`](../operations/config-reference.md)); an upgrade alone changes no score. The eval applies the Tier 1 floor, and the made-up candidate's Target Companies section lists three companies. The floor cannot change how many jobs each way scores right. The only count on the results page it can change is the target-title "Scored lower (by any amount)" count, and it can only reduce it. The published numbers (2026-11-30) stand; a re-run is pending because the scorer's role file changed since then and the made-up profile, which is part of the AI scorer's input, changed.
 
 To reproduce the run or check its cost, see [`docs/evals.md` § How and when this is re-run](../evals.md#how-and-when-this-is-re-run). The harness is [`src/findajob/evals/`](../../src/findajob/evals/).
