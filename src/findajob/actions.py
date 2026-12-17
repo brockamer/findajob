@@ -2964,34 +2964,29 @@ def request_reactivate(db: sqlite3.Connection, fingerprint: str) -> ActionResult
 
 
 def recompute_learned_scores(db: sqlite3.Connection) -> None:
-    """Re-rank the learned scores right after a web change that moves the evidence (#1391). Never raises.
+    """Ask for a re-rank of the learned scores after a web change that moves the evidence (#1391). Never raises.
 
-    Does nothing unless the learning trial is ``on`` (then it does not open the profile or the database).
-    Call it after the gate's own commit. Any failure, a missing profile included, rolls back and logs
-    ``learned_recompute_failed``.
+    Does nothing unless the learning trial is ``on``. Otherwise it hands the pass to the background
+    worker in :mod:`findajob.learned_worker` and returns at once; the worker opens its own connection,
+    waits out an in-app restore and logs ``learned_recompute_failed`` on any failure. Call it after
+    the gate's own commit.
     """
     try:
-        from findajob.config_loader import load_scorer_scopes
-        from findajob.scoring_loop import learned_adjustment_mode, recompute
+        from findajob import learned_worker
+        from findajob.scoring_loop import learned_adjustment_mode
 
         if learned_adjustment_mode() != "on":
             return
-        profile_path = Path(f"{BASE}/candidate_context/profile.md")
-        # Callables, not values: the pass re-reads both under its write lock before it writes.
-        recompute(
-            db,
-            mode="on",
-            profile_text=profile_path.read_text,
-            scopes=load_scorer_scopes,
-            now=datetime.now(UTC),
-            at="web",
-        )
+        db_file = next((row[2] for row in db.execute("PRAGMA database_list") if row[1] == "main"), "")
+        if not db_file:
+            log_event("learned_recompute_failed", at="web", error="no database file")
+            return
+        learned_worker.request(db_file, Path(BASE))
     except Exception as e:  # noqa: BLE001 - a web action must never fail because of the learning loop
         try:
-            db.rollback()
+            log_event("learned_recompute_failed", at="web", error=f"{type(e).__name__}: {e}")
         except Exception:  # noqa: BLE001
             pass
-        log_event("learned_recompute_failed", at="web", error=f"{type(e).__name__}: {e}")
 
 
 def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:

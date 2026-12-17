@@ -14,7 +14,6 @@ from __future__ import annotations
 import sqlite3
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
 from findajob import actions
@@ -101,7 +100,7 @@ async def post_reject_reasons_editor(
         return _render_save_result(request, "error", str(e))
 
     # A reason's answer may have changed, which changes which jobs the trial lowers (#1391).
-    await run_in_threadpool(actions.recompute_learned_scores, db)
+    actions.recompute_learned_scores(db)
     return _render_save_result(request, "success", "")
 
 

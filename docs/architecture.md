@@ -138,7 +138,7 @@ A would-score never takes a job below 6 when its company is a Tier 1 target: a n
 
 The pass logs `shadow_pass_complete` (`eligible`, `would_lower`, `would_drop_below_7`, `written`, `mode`, `at`, `lowered`, `score_writes`, `moved_down`, `moved_up`, `loop_version`,
 `corpus_size`, `outcome_records`, `duration_ms`) and `learned_recompute_complete` (`mode`, `at`, `restored`, `lowered`, `score_writes`, `ranked_lower`, `evidence`) when it finishes, `shadow_history_unavailable` when it cannot read
-its history, `shadow_pass_failed` when it fails in triage (the pass rolls back and never stops the run) and `learned_recompute_failed` when a web hook fails (the hook never raises into the request). `at` is `start`, `end`, `web` or `command`.
+its history, `shadow_pass_failed` when it fails in triage (the pass rolls back and never stops the run), `learned_recompute_deferred` when a web re-rank waited for an in-app restore (logged once, after the restore), and `learned_recompute_failed` when a web hook fails (the hook never raises into the request). `at` is `start`, `end`, `web` or `command`.
 
 Everything that treats `relevance_score` as the AI's opinion reads the base score instead (`findajob.score_basis`: `base_score`, `BASE_SCORE_SQL`). Filter proposals, the rejection analysis, the target-company mis-score check and `rescore_all.py --min-score` all use it, so a lowered score does not feed back into the loop. `feedback_log.relevance_score` stores the base score at the time of the rejection.
 
