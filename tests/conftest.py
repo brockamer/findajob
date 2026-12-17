@@ -106,6 +106,15 @@ def seed_stored_keys(
 
 
 @pytest.fixture(autouse=True)
+def _learned_worker_idle(monkeypatch, tmp_path):  # params pin teardown order: this runs before both are undone
+    """After each test, let the learned-score worker finish so no thread writes into a deleted tmp_path (#1552)."""
+    yield
+    from findajob import learned_worker
+
+    learned_worker.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _use_fixture_configs(monkeypatch):
     monkeypatch.setattr(config_loader, "_RULES_PATH", FIXTURES / "prefilter_rules.yaml")
     monkeypatch.setattr(config_loader, "_IN_DOMAIN_PATH", FIXTURES / "in_domain_patterns.yaml")

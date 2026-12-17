@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from findajob import actions, config_loader, ingest
+from findajob import actions, config_loader, ingest, learned_worker
 from findajob import scoring_loop as sl
 from tests.conftest import init_test_db
 
@@ -91,6 +92,7 @@ def test_un_reject_restores_neighbour_in_same_request(conn):
     for i in range(len(COMPANIES)):
         res = actions.request_un_reject(conn, f"fp-r{i}")
         assert res.outcome == "done"
+    assert learned_worker.wait_idle(10)
     assert _score(conn, "n1") == 8
 
 
@@ -99,21 +101,23 @@ def test_reason_edit_to_none_scope_restores(conn, monkeypatch):
     monkeypatch.setitem(SCOPES, "Other Reason", "none")
     for i in range(len(COMPANIES)):
         assert actions.request_change_reject_reason(conn, f"fp-r{i}", "Other Reason").outcome == "done"
+    assert learned_worker.wait_idle(10)
     assert _score(conn, "n1") == 8
 
 
 def test_noop_reason_change_does_not_recompute(conn, monkeypatch):
     _lowered_setup(conn)
-    calls = []
-    monkeypatch.setattr(sl, "recompute", lambda *a, **k: calls.append(1))
+    requests = []
+    monkeypatch.setattr(learned_worker, "request", lambda *a, **k: requests.append(a))
     actions.request_change_reject_reason(conn, "fp-r0", "Skills Mismatch")
-    assert calls == []
+    assert requests == []
 
 
 def test_scope_edit_restores(conn, monkeypatch):
     _lowered_setup(conn)
     monkeypatch.setitem(SCOPES, "Skills Mismatch", "none")
     actions.recompute_learned_scores(conn)
+    assert learned_worker.wait_idle(10)
     assert _score(conn, "n1") == 8
 
 
@@ -127,6 +131,7 @@ def test_non_on_modes_do_not_recompute(conn, monkeypatch, mode):
     before = _score(conn, "n1")
     for i in range(len(COMPANIES)):
         assert actions.request_un_reject(conn, f"fp-r{i}").outcome == "done"
+    assert learned_worker.wait_idle(10)
     assert _score(conn, "n1") == before
     assert calls == []
     assert "learned_recompute_failed" not in events
@@ -135,22 +140,24 @@ def test_non_on_modes_do_not_recompute(conn, monkeypatch, mode):
 def test_raising_recompute_still_done_and_logs(conn, monkeypatch):
     _lowered_setup(conn)
     events = []
-    monkeypatch.setattr(actions, "log_event", lambda name, **kw: events.append((name, kw)))
+    monkeypatch.setattr(learned_worker, "log_event", lambda name, **kw: events.append((name, kw)))
 
     def boom(*a, **k):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(sl, "recompute", boom)
     assert actions.request_un_reject(conn, "fp-r0").outcome == "done"
+    assert learned_worker.wait_idle(10)
     assert any(n == "learned_recompute_failed" and kw["at"] == "web" and "boom" in kw["error"] for n, kw in events)
 
 
 def test_missing_profile_logs_and_never_raises(conn, monkeypatch):
     _lowered_setup(conn)
     events = []
-    monkeypatch.setattr(actions, "log_event", lambda name, **kw: events.append(name))
+    monkeypatch.setattr(learned_worker, "log_event", lambda name, **kw: events.append(name))
     (Path(actions.BASE) / "candidate_context" / "profile.md").unlink()
     assert actions.request_un_reject(conn, "fp-r0").outcome == "done"
+    assert learned_worker.wait_idle(10)
     assert "learned_recompute_failed" in events
 
 
@@ -170,13 +177,15 @@ def test_ingest_unreject_restores_neighbour(conn):
             conn, company=c, title="Grant Writer", url=f"https://example.com/r{i}", source="manual"
         )
         assert res.status == "resurfaced", (res, r)
+    assert learned_worker.wait_idle(10)
     assert _score(conn, "n1") == 8
 
 
 def test_keep_learned_score_survives_its_own_recompute(conn):
     _lowered_setup(conn)
     ai = conn.execute("SELECT llm_relevance_score FROM jobs WHERE id='n1'").fetchone()[0]
-    assert actions.request_keep_learned_score(conn, "fp-n1").outcome == "done"  # runs the real recompute
+    assert actions.request_keep_learned_score(conn, "fp-n1").outcome == "done"  # hands the real recompute to the worker
+    assert learned_worker.wait_idle(10)
     row = conn.execute("SELECT relevance_score, scored_by FROM jobs WHERE id='n1'").fetchone()
     assert (row[0], row[1]) == (ai, "operator")
 
@@ -196,4 +205,33 @@ def test_hook_rereads_the_scopes_under_the_lock(conn, monkeypatch):
 
     monkeypatch.setattr(sl, "load_history", save_mid_pass)
     actions.recompute_learned_scores(conn)
+    assert learned_worker.wait_idle(10)
     assert _score(conn, "n1") == 8
+
+
+def test_hand_off_returns_before_the_pass(conn, monkeypatch):
+    _lowered_setup(conn)
+    started, release = threading.Event(), threading.Event()
+
+    def blocked(db_path, base):
+        started.set()
+        release.wait(10)
+
+    monkeypatch.setattr(learned_worker, "_run_pass", blocked)
+    try:
+        res = actions.request_un_reject(conn, "fp-r0")
+        assert res.outcome == "done"
+        assert started.wait(5)
+        assert learned_worker.wait_idle(0.2) is False  # the pass is still blocked
+    finally:
+        release.set()
+    assert learned_worker.wait_idle(10)
+
+
+def test_non_on_mode_requests_no_pass(conn, monkeypatch):
+    _lowered_setup(conn)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")
+    requests = []
+    monkeypatch.setattr(learned_worker, "request", lambda *a, **k: requests.append(a))
+    assert actions.request_un_reject(conn, "fp-r0").outcome == "done"
+    assert requests == []

@@ -11,7 +11,10 @@ The coordination is an ``flock`` on ``data/.restore-lock``:
 * the restore holds it **exclusively** for its whole run, and refuses to start
   while any job holds it;
 * every state-touching entry script holds it **shared** while it runs, and
-  skips its run when a restore holds it.
+  skips its run when a restore holds it;
+* the web process's learned re-rank worker (``learned_worker``) holds it
+  **shared** through ``shared()`` while a pass runs, and waits and retries
+  while a restore holds it.
 
 The kernel drops a lock when its process exits, however it exits, so a crashed
 restore never leaves the scheduler stuck.  The restore leaves the lock file in
@@ -134,4 +137,11 @@ def state_job(name: str, base: Path | None = None) -> Iterator[None]:
         except StateBusy:
             print(f"{name}: skipped, a restore from backup is in progress", flush=True)
             sys.exit(0)
+        yield
+
+
+@contextmanager
+def shared(base: Path) -> Iterator[None]:
+    """Hold the lock shared without printing or exiting.  Raises ``StateBusy`` while a restore runs."""
+    with _locked(base, fcntl.LOCK_SH):
         yield
