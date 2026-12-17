@@ -70,15 +70,15 @@ Phase B starts when you click **Continue prep**. It runs the steps from Resume o
 
 ## Does the learning help? (M2 results)
 
-The eval in [`docs/evals.md`](../evals.md) (run 2026-11-30, made-up data only, one made-up candidate) scored the same 1,255 jobs four ways:
+The eval in [`docs/evals.md`](../evals.md) (run 2026-12-17, made-up data only, one made-up candidate) scored the same 1,256 jobs four ways:
 
 | Way | Jobs scored right |
 |---|---|
 | No history | 89% |
 | The old hint | 82% |
-| The learning trial | 92% |
-| Hint plus trial | 85% |
+| The learning trial | 93% |
+| Hint plus trial | 84% |
 
-On this data, the learning trial scored more jobs right than no history and than the old hint. It also pushed none of the candidate's own target-title jobs below 7. The old hint scored fewer jobs right than no history, mostly because it pushed good fits below 7, so it was dropped. These are results on made-up data. They show the learning *can* help when a pattern is there, not that it helps every search. The trial is switched on per instance (see [`config-reference.md`](../operations/config-reference.md)); an upgrade alone changes no score. The eval applies the Tier 1 floor, and the made-up candidate's Target Companies section lists three companies. The floor cannot change how many jobs each way scores right. The only count on the results page it can change is the target-title "Scored lower (by any amount)" count, and it can only reduce it. The published numbers (2026-11-30) stand; a re-run is pending because the scorer's role file changed since then and the made-up profile, which is part of the AI scorer's input, changed.
+On this data, the learning trial scored more jobs right than no history and than the old hint. It also pushed none of the candidate's own target-title jobs below 7. The old hint scored fewer jobs right than no history, mostly because it pushed good fits below 7 (its good fits hidden went from 76 to 184), so it was dropped. These are results on made-up data. They show the learning *can* help when a pattern is there, not that it helps every search. The trial is switched on per instance (see [`config-reference.md`](../operations/config-reference.md)); an upgrade alone changes no score. The eval applies the Tier 1 floor, and the made-up candidate's Target Companies section lists three companies. The floor cannot change how many jobs each way scores right. The only count on the results page it can change is the target-title "Scored lower (by any amount)" count, and it can only reduce it. The published numbers (2026-12-17) include the floor.
 
 To reproduce the run or check its cost, see [`docs/evals.md` § How and when this is re-run](../evals.md#how-and-when-this-is-re-run). The harness is [`src/findajob/evals/`](../../src/findajob/evals/).

@@ -33,6 +33,7 @@ Amendments by the coordinator. They take precedence over the body below.
 - **M4, the eval.**
   - T10 does the free replay, re-run with the Tier 1 floor.
   - A paid re-run (the role file changed since the published run) needs a separate spend ruling. If approved, the coordinator runs it, not an implementer, and records the spend first.
+  - The paid re-run happened on 2026-12-17 (approved; $1.31, loop version outcome-v2). It is published as `evals/learning_loop/results/2026-12-17.json` and `docs/evals.md`: the learning trial 1,169 of 1,256 (93%), no history 89%, the old hint 82%, hint plus trial 84%.
 - **M5, test runs.** Implementers run only the focused `pytest` commands their task names, plus `ruff` and `mypy` on the files they touched. The full suite runs once, on the finished PR, in CI. Delete nothing outside your own named scratch files. No glob `rm`.
 - **M6, as shipped (final review, 2026-12-16).** Where the body below differs, these win:
   - The notice after the tap is "Back to how findajob first ranked it." (the body's "Back at its original score." in §0 and Task 6 is superseded).
