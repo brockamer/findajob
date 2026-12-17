@@ -254,3 +254,25 @@ def test_both_triage_passes_start_with_no_open_transaction(harness, monkeypatch)
     monkeypatch.setattr(orchestrator, "recompute", watching)
     orchestrator.main()
     assert seen == [("start", False), ("end", False)]
+
+
+def test_triage_pass_rereads_the_scopes_under_the_lock(harness, monkeypatch, tmp_path) -> None:
+    orchestrator, events, row = harness
+    from findajob import scoring_loop
+
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    current = {"scopes": {"Skills Mismatch": "role"}}
+    monkeypatch.setattr(orchestrator, "load_scorer_scopes", lambda: dict(current["scopes"]))
+    real_load = scoring_loop.load_history
+
+    def save_mid_pass(c, **kw):
+        history = real_load(c, **kw)
+        if not c.in_transaction and current["scopes"]["Skills Mismatch"] == "role":
+            current["scopes"] = {"Skills Mismatch": "none"}
+        return history
+
+    monkeypatch.setattr(scoring_loop, "load_history", save_mid_pass)
+    c = sqlite3.connect(tmp_path / "pipeline.db")
+    orchestrator._run_learning_pass(c, "Test candidate profile.\n", "end")
+    c.close()
+    assert row()[2] == 8

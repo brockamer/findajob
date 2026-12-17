@@ -690,6 +690,7 @@ _REJECTS_SQL = f"""
            f.created_at
     FROM feedback_log f JOIN jobs j ON j.id = f.job_id
     WHERE {_REAL_JOB}
+    ORDER BY f.id
 """
 
 _ADV_STAGES_SQL = ", ".join(f"'{s}'" for s in _ADVANCE_STAGES)
@@ -710,9 +711,11 @@ _ADVANCES_SQL = f"""
       AND (j.stage IN ({_ADV_STAGES_SQL})
            OR EXISTS (SELECT 1 FROM audit_log a
                        WHERE a.job_id = j.id AND {_ADVANCE_EVENT_SQL}))
+    ORDER BY j.id
 """
 
-_CORPUS_SQL = f"SELECT j.title FROM jobs j WHERE {_REAL_JOB}"
+# Every history read has an ORDER BY: ``ranking_inputs`` compares two reads, so row order must not depend on the plan.
+_CORPUS_SQL = f"SELECT j.title FROM jobs j WHERE {_REAL_JOB} ORDER BY j.id"
 
 
 def load_history(
@@ -895,46 +898,62 @@ def run_shadow_pass(
         if _evidence_changed(row[5], evidence) or (apply and read_rel != result.would_score):
             pending.append((result.delta, json.dumps(evidence), job_id, base, read_rel, result.would_score))
 
+    locked = False
     if apply and still_fresh is not None:
         if conn.in_transaction:
             conn.commit()  # the caller's own finished work: never folded into, or rolled back with, this pass
         conn.execute("BEGIN IMMEDIATE")
-        if not still_fresh(conn):
-            conn.rollback()
-            raise StaleHistory
+        locked = True
 
     written = 0
     score_writes = 0
     moved_down = 0
     moved_up = 0
     in_batch = 0
-    for delta, evidence_json, job_id, base, read_rel, would in pending:
-        if apply:
-            cur = conn.execute(
-                "UPDATE jobs SET relevance_score=:would, shadow_adjustment=:delta, shadow_evidence=:ev "
-                f"WHERE {_GUARD_SQL}",
-                {"would": would, "delta": delta, "ev": evidence_json, "id": job_id, "base": base, "read_rel": read_rel},
-            )
-            if cur.rowcount == 1 and would != read_rel:
-                write_audit(conn, job_id, "relevance_score", read_rel, would, changed_by="scorer_loop", commit=False)
-                score_writes += 1
-                if read_rel is not None and would < read_rel:
-                    moved_down += 1
-                else:
-                    moved_up += 1
-        else:
-            cur = conn.execute(
-                "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
-                "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
-                (delta, evidence_json, job_id, base),
-            )
-        written += cur.rowcount
-        in_batch += cur.rowcount
-        # ``on`` commits once: a mid-pass commit would let another writer in before the last score lands.
-        if not apply and in_batch >= _PASS_COMMIT_EVERY:
-            conn.commit()
-            in_batch = 0
-    conn.commit()
+    try:
+        if still_fresh is not None and locked and not still_fresh(conn):
+            conn.rollback()
+            raise StaleHistory
+        for delta, evidence_json, job_id, base, read_rel, would in pending:
+            if apply:
+                cur = conn.execute(
+                    "UPDATE jobs SET relevance_score=:would, shadow_adjustment=:delta, shadow_evidence=:ev "
+                    f"WHERE {_GUARD_SQL}",
+                    {
+                        "would": would,
+                        "delta": delta,
+                        "ev": evidence_json,
+                        "id": job_id,
+                        "base": base,
+                        "read_rel": read_rel,
+                    },
+                )
+                if cur.rowcount == 1 and would != read_rel:
+                    write_audit(
+                        conn, job_id, "relevance_score", read_rel, would, changed_by="scorer_loop", commit=False
+                    )
+                    score_writes += 1
+                    if read_rel is not None and would < read_rel:
+                        moved_down += 1
+                    else:
+                        moved_up += 1
+            else:
+                cur = conn.execute(
+                    "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
+                    "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
+                    (delta, evidence_json, job_id, base),
+                )
+            written += cur.rowcount
+            in_batch += cur.rowcount
+            # ``on`` commits once: a mid-pass commit would let another writer in before the last score lands.
+            if not apply and in_batch >= _PASS_COMMIT_EVERY:
+                conn.commit()
+                in_batch = 0
+        conn.commit()
+    except BaseException:
+        if locked and conn.in_transaction:
+            conn.rollback()  # our own BEGIN IMMEDIATE: never left open for the caller to clean up
+        raise
 
     lowered = int(
         conn.execute(f"SELECT COUNT(*) FROM jobs j WHERE {ELIGIBLE_SQL} AND {LOWERED_SQL('j')}").fetchone()[0]

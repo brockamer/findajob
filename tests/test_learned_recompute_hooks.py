@@ -179,3 +179,21 @@ def test_keep_learned_score_survives_its_own_recompute(conn):
     assert actions.request_keep_learned_score(conn, "fp-n1").outcome == "done"  # runs the real recompute
     row = conn.execute("SELECT relevance_score, scored_by FROM jobs WHERE id='n1'").fetchone()
     assert (row[0], row[1]) == (ai, "operator")
+
+
+def test_hook_rereads_the_scopes_under_the_lock(conn, monkeypatch):
+    """A scope save lands while the hook ranks: the hook must not write the ranking from the old scopes."""
+    _lowered_setup(conn)
+    current = {"scopes": dict(SCOPES)}
+    monkeypatch.setattr(config_loader, "load_scorer_scopes", lambda: dict(current["scopes"]))
+    real_load = sl.load_history
+
+    def save_mid_pass(c, **kw):
+        history = real_load(c, **kw)
+        if not c.in_transaction and current["scopes"]["Skills Mismatch"] == "role":
+            current["scopes"] = {**SCOPES, "Skills Mismatch": "none"}  # the file now says this reason does not count
+        return history
+
+    monkeypatch.setattr(sl, "load_history", save_mid_pass)
+    actions.recompute_learned_scores(conn)
+    assert _score(conn, "n1") == 8

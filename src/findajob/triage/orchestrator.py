@@ -63,15 +63,26 @@ SCORE_WORKERS = 6  # concurrent LLM scoring threads
 DUPLICATE_FLUSH_BATCH = 100  # duplicate_groups rows written per commit (#1236)
 
 
+def _current_profile(started_with: str) -> str:
+    """The profile as it is now; the text the run started with if the file cannot be read."""
+    try:
+        with open(PROFILE_PATH) as f:
+            return f.read()
+    except OSError:
+        return started_with
+
+
 def _run_learning_pass(conn: sqlite3.Connection, candidate_profile: str, at: str) -> None:
     """Recompute the learned scores for this run's mode (#1391). Never raises; a failure rolls back."""
     try:
         mode = learned_adjustment_mode()
+        # Callables: read only when needed (a bad scope never blocks a restore), and re-read under the
+        # pass's write lock. The profile falls back to the text this run started with if the file is gone.
         recompute(
             conn,
             mode=mode,
-            profile_text=candidate_profile,
-            scopes=load_scorer_scopes,  # read only when needed: a bad scope never blocks a restore
+            profile_text=lambda: _current_profile(candidate_profile),
+            scopes=load_scorer_scopes,
             now=datetime.now(UTC),
             at=at,
             evidence=not (at == "start" and mode == "shadow"),

@@ -271,3 +271,32 @@ def test_an_unrelated_commit_between_ranking_and_writing_never_re_ranks(
     assert conn.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0] == 7
     other.close()
     conn.close()
+
+
+def test_a_raise_under_the_lock_rolls_back_the_pass_own_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    conn = sqlite3.connect(db)
+    _reject(conn, "r1", "Riverbend Clinic")
+    _reject(conn, "r2", "Copperline Utilities")
+    _job(conn, "j1")
+    conn.commit()
+
+    def boom(*a, **kw):  # type: ignore[no-untyped-def]
+        raise RuntimeError("audit write failed")
+
+    monkeypatch.setattr(scoring_loop, "write_audit", boom)
+    history = scoring_loop.load_history(conn, now=datetime.now(UTC), scopes=SCOPES, profile_text="")
+    with pytest.raises(RuntimeError, match="audit write failed"):
+        scoring_loop.run_shadow_pass(conn, history, mode="on", still_fresh=lambda c: True)
+    assert not conn.in_transaction  # the pass closed its own BEGIN IMMEDIATE
+    assert conn.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0] == 8
+    conn.close()
+
+
+def test_every_history_read_is_ordered() -> None:
+    for sql in (scoring_loop._REJECTS_SQL, scoring_loop._ADVANCES_SQL, scoring_loop._CORPUS_SQL):
+        assert "ORDER BY" in sql

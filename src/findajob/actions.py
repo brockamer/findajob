@@ -2976,12 +2976,13 @@ def recompute_learned_scores(db: sqlite3.Connection) -> None:
 
         if learned_adjustment_mode() != "on":
             return
-        profile_text = Path(f"{BASE}/candidate_context/profile.md").read_text()
+        profile_path = Path(f"{BASE}/candidate_context/profile.md")
+        # Callables, not values: the pass re-reads both under its write lock before it writes.
         recompute(
             db,
             mode="on",
-            profile_text=profile_text,
-            scopes=load_scorer_scopes(),
+            profile_text=profile_path.read_text,
+            scopes=load_scorer_scopes,
             now=datetime.now(UTC),
             at="web",
         )
