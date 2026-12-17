@@ -91,6 +91,49 @@ def test_not_lowered_is_already_with_no_write(conn):
     assert _audits(conn, "j1") == []
 
 
+@pytest.mark.parametrize(
+    "cols",
+    [
+        {"scored_by": "prefilter_stage1", "relevance_score": 1},  # a filter rule hid it
+        {"scored_by": "prefilter", "relevance_score": 1, "llm_relevance_score": None},  # re-scored by a rule
+        {"scored_by": "operator", "relevance_score": 7},  # kept by the operator another way, no fine mark
+    ],
+)
+def test_a_row_superseded_since_the_page_loaded_is_stale_with_no_write(conn, cols):
+    _job(conn, "j1", **cols)
+    before = tuple(conn.execute("SELECT relevance_score, scored_by FROM jobs WHERE id='j1'").fetchone())
+    assert actions.request_keep_learned_score(conn, "fp-j1").outcome == "wrong_stage"
+    assert tuple(conn.execute("SELECT relevance_score, scored_by FROM jobs WHERE id='j1'").fetchone()) == before
+    assert _audits(conn, "j1") == []
+    assert not conn.in_transaction
+
+
+class _CommitLocked(sqlite3.Connection):
+    fail_commit = False
+
+    def commit(self) -> None:
+        if self.fail_commit:
+            raise sqlite3.OperationalError("database is locked")
+        super().commit()
+
+
+def test_a_lock_at_commit_is_busy_with_no_write(tmp_path):
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    c = sqlite3.connect(db, factory=_CommitLocked)
+    c.row_factory = sqlite3.Row
+    _job(c, "j1")
+    c.fail_commit = True
+    try:
+        assert actions.request_keep_learned_score(c, "fp-j1").outcome == "busy"
+        assert not c.in_transaction
+    finally:
+        c.fail_commit = False
+    assert tuple(c.execute("SELECT relevance_score, scored_by FROM jobs WHERE id='j1'").fetchone()) == (6, "llm")
+    assert _audits(c, "j1") == []
+    c.close()
+
+
 def test_after_reject_is_wrong_stage_with_no_write(conn):
     _job(conn, "j1", stage="rejected")
     res = actions.request_keep_learned_score(conn, "fp-j1")

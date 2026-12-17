@@ -71,7 +71,7 @@ def _run_learning_pass(conn: sqlite3.Connection, candidate_profile: str, at: str
             conn,
             mode=mode,
             profile_text=candidate_profile,
-            scopes=load_scorer_scopes(),
+            scopes=load_scorer_scopes,  # read only when needed: a bad scope never blocks a restore
             now=datetime.now(UTC),
             at=at,
             evidence=not (at == "start" and mode == "shadow"),

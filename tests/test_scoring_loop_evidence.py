@@ -447,3 +447,9 @@ def test_is_tier1_matching():
     assert not sl.is_tier1("  ", ["Acme"])
     assert not sl.is_tier1("Acme", [])
     assert not sl.is_tier1("Acme", [""])
+
+
+def test_is_tier1_matches_an_identical_name_that_ends_in_punctuation():
+    assert sl.is_tier1("Mason Works!", ["Mason Works!"])
+    assert sl.is_tier1("  mason   WORKS! ", ["Mason Works!"])  # casefold and whitespace only
+    assert not sl.is_tier1("Stonemason Works!", ["Mason Works!"])

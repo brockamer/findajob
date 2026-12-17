@@ -22,14 +22,18 @@ DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
 
 
+def _read_profile() -> str:
+    with open(PROFILE_PATH) as f:
+        return f.read()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="show the result and write nothing")
     args = parser.parse_args(argv)
     load_env()
+    mode = learned_adjustment_mode()
     try:
-        with open(PROFILE_PATH) as f:
-            profile = f.read()
         conn = connect(DB_PATH, ro=args.dry_run, timeout=30)
         target: sqlite3.Connection | None = None
         try:
@@ -37,11 +41,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.dry_run:
                 target = sqlite3.connect(":memory:")
                 conn.backup(target)
+            # The profile and scopes are read only when the pass needs them: a restore never does.
             summary = recompute(
                 target,
-                mode=learned_adjustment_mode(),
-                profile_text=profile,
-                scopes=load_scorer_scopes(),
+                mode=mode,
+                profile_text=_read_profile,
+                scopes=load_scorer_scopes,
                 now=datetime.now(UTC),
                 at="command",
                 log=not args.dry_run,

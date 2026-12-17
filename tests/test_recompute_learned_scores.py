@@ -62,7 +62,7 @@ def test_shadow_restores_then_writes_evidence_with_at(db, tmp_path) -> None:
     assert done and done[0]["at"] == "command"
 
 
-def test_history_loaded_before_first_write(db, monkeypatch) -> None:
+def test_shadow_restores_before_it_reads_the_history(db, monkeypatch) -> None:
     from findajob import scoring_loop
 
     order: list[str] = []
@@ -70,7 +70,32 @@ def test_history_loaded_before_first_write(db, monkeypatch) -> None:
     monkeypatch.setattr(scoring_loop, "load_history", lambda *a, **k: (order.append("load"), real_load(*a, **k))[1])
     monkeypatch.setattr(scoring_loop, "restore_llm_scores", lambda c: (order.append("restore"), real_restore(c))[1])
     recompute(sqlite3.connect(db), mode="shadow", profile_text=PROFILE, scopes=SCOPES, now=datetime.now(UTC), at="end")
-    assert order == ["load", "restore"]
+    # A failing history read or a bad profile can stop the evidence pass, never the restore.
+    assert order == ["restore", "load"]
+
+
+def _unreadable_scopes() -> dict[str, str]:
+    raise ValueError("scorer_scope: 'Skills Mismatch' has an unknown scope")
+
+
+def _missing_profile() -> str:
+    raise FileNotFoundError("profile.md")
+
+
+def test_off_restores_without_reading_the_profile_or_the_scopes(db) -> None:
+    conn = sqlite3.connect(db)
+    s = recompute(
+        conn, mode="off", profile_text=_missing_profile, scopes=_unreadable_scopes, now=datetime.now(UTC), at="start"
+    )
+    assert s.restored == 1
+    assert conn.execute("SELECT relevance_score FROM jobs").fetchone()[0] == 8
+
+
+def test_shadow_restores_even_when_the_scopes_cannot_be_read(db) -> None:
+    conn = sqlite3.connect(db)
+    with pytest.raises(ValueError):
+        recompute(conn, mode="shadow", profile_text=PROFILE, scopes=_unreadable_scopes, now=datetime.now(UTC), at="end")
+    assert sqlite3.connect(db).execute("SELECT relevance_score FROM jobs").fetchone()[0] == 8
 
 
 def test_run_shadow_pass_rejects_off(db) -> None:
@@ -124,8 +149,30 @@ def test_script_dry_run_writes_nothing(db, tmp_path, monkeypatch, capsys) -> Non
 
 def test_script_error_exits_1(db, tmp_path, monkeypatch, capsys) -> None:
     mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
     monkeypatch.setattr(mod, "PROFILE_PATH", str(tmp_path / "missing.md"))
     assert mod.main([]) == 1
+
+
+@pytest.mark.parametrize("broken", ["profile", "scopes"])
+def test_script_off_restores_with_a_missing_profile_or_bad_scopes(db, tmp_path, monkeypatch, capsys, broken) -> None:
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
+    if broken == "profile":
+        monkeypatch.setattr(mod, "PROFILE_PATH", str(tmp_path / "missing.md"))
+    else:
+        monkeypatch.setattr(mod, "load_scorer_scopes", _unreadable_scopes)
+    assert mod.main([]) == 0
+    assert "Put back: 1" in capsys.readouterr().out
+    assert _rel(db) == 8
+
+
+def test_script_shadow_restores_before_a_bad_scope_stops_it(db, tmp_path, monkeypatch, capsys) -> None:
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")
+    monkeypatch.setattr(mod, "load_scorer_scopes", _unreadable_scopes)
+    assert mod.main([]) == 1
+    assert _rel(db) == 8
 
 
 def _rel(db):

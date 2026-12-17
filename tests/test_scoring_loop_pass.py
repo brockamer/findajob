@@ -370,13 +370,34 @@ def test_restore_puts_lowered_rows_back_with_audits(conn, events):
     assert restore_llm_scores(conn) == 0
 
 
-def test_restore_skips_a_row_changed_since_it_was_read(conn, events):
+def test_restore_leaves_an_operator_stage_row_frozen(conn, events):
     _seed_three_rejects(conn)
     _job(conn, "j1", relevance_score=6)
     # an operator-stage row stays frozen even when lowered
     _job(conn, "j2", relevance_score=6, stage="applied")
     assert restore_llm_scores(conn) == 1
     assert _scores(conn, "j2")[0] == 6
+
+
+def test_restore_skips_a_row_rescored_between_its_read_and_its_write(conn, events, monkeypatch):
+    _job(conn, "j1", relevance_score=6)
+    _job(conn, "j2", relevance_score=6, company="Lakeside Foods")
+    real = scoring_loop.write_audit
+    raced: list[str] = []
+
+    def racing(c, job_id, *args, **kwargs):
+        real(c, job_id, *args, **kwargs)
+        if not raced:
+            # after the restore read both rows: the other one is re-scored, and is still lower than its new AI score
+            other = "j2" if job_id == "j1" else "j1"
+            raced.append(other)
+            c.execute("UPDATE jobs SET relevance_score = 5, llm_relevance_score = 7 WHERE id = ?", (other,))
+
+    monkeypatch.setattr(scoring_loop, "write_audit", racing)
+    assert restore_llm_scores(conn) == 1
+    [other] = raced
+    assert _scores(conn, other) == (5, 7, "llm")
+    assert _loop_audits(conn, other) == []
 
 
 def test_upgrade_is_a_no_op_in_shadow_when_scores_equal_llm(conn, events):

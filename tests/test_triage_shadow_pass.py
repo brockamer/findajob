@@ -219,3 +219,38 @@ def test_failed_pass_rolls_back_partial_batch(harness, monkeypatch, tmp_path) ->
     assert "pipeline_complete" in events()
     failed = [e for e in _events_full(tmp_path) if e["event"] == "shadow_pass_failed"]
     assert failed and failed[0]["at"] == "start"
+
+
+def _bad_scopes() -> dict[str, str]:
+    raise ValueError("scorer_scope: unknown scope")
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_a_bad_scope_never_blocks_the_restore(harness, monkeypatch, tmp_path, mode) -> None:
+    orchestrator, events, row = harness
+    db = tmp_path / "pipeline.db"
+    c = sqlite3.connect(db)
+    c.execute("UPDATE jobs SET relevance_score = 5 WHERE id = 'j1'")
+    c.commit()
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", mode)
+    monkeypatch.setattr(orchestrator, "load_scorer_scopes", _bad_scopes)
+    orchestrator._run_learning_pass(c, "Test candidate profile.\n", "end")
+    c.close()
+    assert row()[2] == 8
+    failed = [e for e in _events_full(tmp_path) if e["event"] == "shadow_pass_failed"]
+    assert len(failed) == (1 if mode == "shadow" else 0)
+
+
+def test_both_triage_passes_start_with_no_open_transaction(harness, monkeypatch) -> None:
+    orchestrator, events, row = harness
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    seen: list[tuple[str, bool]] = []
+    real = orchestrator.recompute
+
+    def watching(conn, **kw):
+        seen.append((kw["at"], conn.in_transaction))
+        return real(conn, **kw)
+
+    monkeypatch.setattr(orchestrator, "recompute", watching)
+    orchestrator.main()
+    assert seen == [("start", False), ("end", False)]

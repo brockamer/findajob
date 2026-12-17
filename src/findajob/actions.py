@@ -3018,11 +3018,15 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
     """Put a lowered job back at its AI score and mark it so the learning trial never lowers it again (#1391).
 
     Job-page ``/score-fine``. Gate order: unknown or synthetic fingerprint (``not_found``) -> stage must be
-    ``scored`` (``wrong_stage``) -> not lowered (``already``) -> ``BEGIN IMMEDIATE``, re-read, then one
-    conditional UPDATE (``relevance_score = llm_relevance_score``, ``scored_by = 'operator'``) and two
-    ``user`` audit rows (``relevance_score`` and ``learned_adjustment`` lowered -> kept), in one commit.
+    ``scored`` (``wrong_stage``) -> ``BEGIN IMMEDIATE`` and a re-read: stage again (``wrong_stage``); a row
+    no longer AI-scored (``scored_by`` not ``llm``, or no AI score: re-scored or hidden by a rule since the
+    page loaded) is ``wrong_stage``, except this button's own earlier tap (kept mark, back at the AI score),
+    which is ``already`` -> one conditional UPDATE (``relevance_score = llm_relevance_score``,
+    ``scored_by = 'operator'``); an AI-scored row that is no longer lowered is ``already`` -> two ``user``
+    audit rows (``relevance_score`` and ``learned_adjustment`` lowered -> kept), in one commit.
     The audit row is the durable mark and counts the job as counter-evidence in the loop's history.
-    Writes no ``feedback_log`` row. A locked database answers ``busy`` with nothing written.
+    Writes no ``feedback_log`` row. A locked database, at ``BEGIN IMMEDIATE`` or at the commit, answers
+    ``busy`` with nothing written.
     """
     from findajob.scoring_loop import KEPT_FIELD  # local import: scoring_loop is heavy
 
@@ -3042,7 +3046,10 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
         raise
     try:
         row = db.execute(
-            "SELECT stage, scored_by, relevance_score, llm_relevance_score FROM jobs WHERE id=?", (job["id"],)
+            "SELECT stage, scored_by, relevance_score, llm_relevance_score, "
+            f"EXISTS (SELECT 1 FROM audit_log WHERE job_id=jobs.id AND field_changed='{KEPT_FIELD}') AS kept "
+            "FROM jobs WHERE id=?",
+            (job["id"],),
         ).fetchone()
         if row is None:
             db.rollback()
@@ -3051,6 +3058,12 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
             db.rollback()
             return ActionResult("wrong_stage", stage=row["stage"])
         old, ai = row["relevance_score"], row["llm_relevance_score"]
+        if row["scored_by"] != "llm" or ai is None:
+            db.rollback()
+            if row["kept"] and row["scored_by"] == "operator" and ai is not None and old == ai:
+                return ActionResult("already", stage="scored")  # this button's own earlier tap
+            # Re-scored, or a rule hid it, since the page loaded: not a restore to report.
+            return ActionResult("wrong_stage", stage="scored")
         cur = db.execute(
             "UPDATE jobs SET relevance_score=llm_relevance_score, scored_by='operator' "
             "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score IS NOT NULL "
@@ -3063,6 +3076,12 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
         write_audit(db, job["id"], "relevance_score", old, ai, changed_by="user", commit=False)
         write_audit(db, job["id"], KEPT_FIELD, "lowered", "kept", changed_by="user", commit=False)
         db.commit()
+    except sqlite3.OperationalError as exc:
+        if db.in_transaction:
+            db.rollback()
+        if _locked(exc):
+            return ActionResult("busy", stage="scored")  # e.g. the commit could not get its lock: nothing written
+        raise
     except BaseException:
         if db.in_transaction:
             db.rollback()

@@ -1,8 +1,11 @@
-"""Pure helpers for the #1337 shadow learning loop.
+"""The #1337 learning loop (the "learning trial") and its pure helpers.
 
 The loop reads the operator's reject reasons and computes the score the scorer
-*would* give a job, next to the score it did give. It never changes
-``relevance_score``. This module holds the building blocks that need no
+*would* give a job, next to the score it did give. By default (``shadow``) it
+only records that would-score and never changes ``relevance_score``; with
+``FINDAJOB_LEARNED_ADJUSTMENT=on`` it writes the would-score to
+``relevance_score``, audited, and in ``off`` or ``shadow`` it puts any lowered
+score back (#1391). Its building blocks need no
 database, config or LLM access: a domain-neutral title tokenizer, IDF-weighted
 cosine similarity, the neighbour test, target-role containment, key
 normalisation and timestamp parsing. It adds no field or seniority vocabulary:
@@ -24,7 +27,7 @@ import re
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -49,6 +52,7 @@ __all__ = [
     "RejectRecord",
     "ShadowPassSummary",
     "ShadowResult",
+    "StaleHistory",
     "TurnedDown",
     "WeeklySummary",
     "base_score",
@@ -56,6 +60,7 @@ __all__ = [
     "company_matches",
     "is_tier1",
     "cosine",
+    "data_version",
     "is_lowered",
     "is_neighbor",
     "is_target_title",
@@ -165,13 +170,21 @@ def normalize_key(s: str) -> str:
 
 
 def is_tier1(company: str, tier1_companies: Sequence[str]) -> bool:
-    """True when ``company`` matches a Tier 1 name (word boundary, blank-guarded)."""
+    """True when ``company`` matches a Tier 1 name (blank-guarded).
+
+    An identical name (casefolded, whitespace collapsed) always matches, so a
+    name that ends in punctuation is not lost to the word-boundary matcher;
+    anything else goes through that matcher (word boundary, never substring).
+    """
     # Lazy: find_contacts imports the LLM transport; this module stays import-light.
     from findajob.find_contacts import company_match
 
     if not company or not company.strip():
         return False
-    return any(company_match(name, company) for name in tier1_companies if name and name.strip())
+    names = [name for name in tier1_companies if name and name.strip()]
+    if any(company_matches(name, company) for name in names):
+        return True
+    return any(company_match(name, company) for name in names)
 
 
 def company_matches(a: str, b: str) -> bool:
@@ -744,6 +757,16 @@ def load_history(
 
 _PASS_COMMIT_EVERY = 100
 _MODE_ENV = "FINDAJOB_LEARNED_ADJUSTMENT"
+_FRESH_TRIES = 3  # ``on``: passes that may start over because the history changed while they ranked
+
+
+class StaleHistory(Exception):
+    """Another connection committed after this pass read its history; the pass wrote nothing."""
+
+
+def data_version(conn: sqlite3.Connection) -> int:
+    """SQLite's ``PRAGMA data_version``: it changes when another connection commits, never on this one's commits."""
+    return int(conn.execute("PRAGMA data_version").fetchone()[0])
 
 
 def learned_adjustment_mode() -> str:
@@ -804,6 +827,7 @@ def run_shadow_pass(
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
     at: str | None = None,
     log: bool = True,
+    history_version: int | None = None,
 ) -> ShadowPassSummary:
     """Store the would-score evidence on every eligible job; in ``on`` mode also apply it.
 
@@ -812,10 +836,16 @@ def run_shadow_pass(
     from the would-score), and only if the row is still an LLM-scored ``scored``
     row with the AI score and relevance read here: a row that moved on in the
     meantime is left alone. In ``shadow`` it writes ``shadow_adjustment`` and
-    ``shadow_evidence`` only, with no audit entry. In ``on`` it also writes
-    ``relevance_score``, with one ``scorer_loop`` audit row per score that moved,
-    in the same transaction. It never touches ``updated_at`` or ``stage_updated``,
-    and makes no feedback entry or LLM call.
+    ``shadow_evidence`` only, with no audit entry, committed in batches. In ``on``
+    it also writes ``relevance_score``, with one ``scorer_loop`` audit row per
+    score that moved, all in one transaction and one commit. It never touches
+    ``updated_at`` or ``stage_updated``, and makes no feedback entry or LLM call.
+
+    ``history_version`` (``on`` only) is :func:`data_version` read just before
+    ``history`` was loaded. The writes then start with ``BEGIN IMMEDIATE``; if
+    another connection committed since that read, the pass rolls back, writes
+    nothing and raises :class:`StaleHistory`, so a pass never writes a score
+    ranked from history older than a commit it cannot see (#1391).
     """
     if mode not in ("shadow", "on"):
         raise ValueError(f"run_shadow_pass mode must be 'shadow' or 'on', not {mode!r}")
@@ -851,6 +881,14 @@ def run_shadow_pass(
         if _evidence_changed(row[5], evidence) or (apply and read_rel != result.would_score):
             pending.append((result.delta, json.dumps(evidence), job_id, base, read_rel, result.would_score))
 
+    if apply and history_version is not None:
+        if conn.in_transaction:
+            conn.commit()  # the caller's own finished work: never folded into, or rolled back with, this pass
+        conn.execute("BEGIN IMMEDIATE")
+        if data_version(conn) != history_version:
+            conn.rollback()
+            raise StaleHistory
+
     written = 0
     score_writes = 0
     moved_down = 0
@@ -878,7 +916,8 @@ def run_shadow_pass(
             )
         written += cur.rowcount
         in_batch += cur.rowcount
-        if in_batch >= _PASS_COMMIT_EVERY:
+        # ``on`` commits once: a mid-pass commit would let another writer in before the last score lands.
+        if not apply and in_batch >= _PASS_COMMIT_EVERY:
             conn.commit()
             in_batch = 0
     conn.commit()
@@ -963,8 +1002,8 @@ def recompute(
     conn: sqlite3.Connection,
     *,
     mode: str,
-    profile_text: str,
-    scopes: Mapping[str, str],
+    profile_text: str | Callable[[], str],
+    scopes: Mapping[str, str] | Callable[[], Mapping[str, str]],
     now: datetime,
     at: str,
     evidence: bool = True,
@@ -973,35 +1012,58 @@ def recompute(
     """Bring every eligible job's score in line with ``mode`` (D5). Commits its own writes.
 
     ``off``: restore. ``shadow``: restore, then the evidence pass when ``evidence``.
-    ``on``: apply. The history is loaded before the first write. Exceptions are
-    not caught: the caller (triage, the command, a web hook) decides.
+    ``on``: apply. ``profile_text`` and ``scopes`` may be given as callables, read
+    only when the pass needs them: ``off`` never reads them, and ``shadow`` reads
+    them after the restore has committed, so a missing profile or a bad scope can
+    stop the evidence pass but never the restore. Exceptions are not caught: the
+    caller (triage, the command, a web hook) decides.
+
+    In ``on`` the history is loaded before the first write, and the writes land
+    only if no other connection committed since that load (:class:`StaleHistory`);
+    otherwise the pass starts over, up to ``_FRESH_TRIES`` times. When every try
+    is overtaken it writes no score and logs ``learned_recompute_stale``.
 
     Logs one ``learned_recompute_complete`` event (``mode``, ``at``, ``restored``,
     ``lowered``, ``score_writes``, ``ranked_lower``, ``evidence``) and, when the
-    evidence pass runs, ``shadow_pass_complete``. ``log=False`` suppresses both
+    evidence pass runs, ``shadow_pass_complete``. ``log=False`` suppresses these
     (a dry run). In ``on``, ``restored`` counts scores raised back this call.
     """
     from findajob.profile import target_company_names, target_role_text
 
+    def _profile() -> str:
+        return profile_text() if callable(profile_text) else profile_text
+
+    def _scopes() -> Mapping[str, str]:
+        return scopes() if callable(scopes) else scopes
+
     mode = mode if mode in ("shadow", "on") else "off"
-    history = None
-    if mode == "on" or (mode == "shadow" and evidence):
-        history = load_history(conn, now=now, scopes=scopes, profile_text=target_role_text(profile_text))
     restored = 0
     summary: ShadowPassSummary | None = None
     if mode != "on":
         restored = restore_llm_scores(conn)
-    if history is not None:
+    if mode == "shadow" and evidence:
+        text, scope_map = _profile(), _scopes()
+        history = load_history(conn, now=now, scopes=scope_map, profile_text=target_role_text(text))
         summary = run_shadow_pass(
-            conn,
-            history,
-            mode=mode,
-            at=at,
-            tier1_companies=target_company_names(profile_text),
-            log=log,
+            conn, history, mode="shadow", at=at, tier1_companies=target_company_names(text), log=log
         )
-        if mode == "on":
+    elif mode == "on":
+        text, scope_map = _profile(), _scopes()
+        tier1 = target_company_names(text)
+        for _ in range(_FRESH_TRIES):
+            version = data_version(conn)
+            history = load_history(conn, now=now, scopes=scope_map, profile_text=target_role_text(text))
+            try:
+                summary = run_shadow_pass(
+                    conn, history, mode="on", at=at, tier1_companies=tier1, log=log, history_version=version
+                )
+            except StaleHistory:
+                continue
             restored = summary.moved_up
+            break
+        else:
+            if log:
+                log_event("learned_recompute_stale", at=at, tries=_FRESH_TRIES)
     lowered = (
         summary.lowered
         if summary is not None

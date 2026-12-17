@@ -40,6 +40,15 @@ def test_fine_on_a_job_not_at_scored_is_stale(client: TestClient, base: Path) ->
     assert (r.status_code, r.headers["location"]) == (303, "/jobs/fp/?action_error=stale#actions")
 
 
+def test_fine_on_a_job_a_rule_hid_since_the_page_loaded_is_stale(client: TestClient, base: Path) -> None:
+    seed_job(base, scored_by="prefilter_stage1", relevance_score=1, llm_relevance_score=8)
+    r = client.post("/jobs/fp/score-fine")
+    assert (r.status_code, r.headers["location"]) == (303, "/jobs/fp/?action_error=stale#actions")
+    page = client.get(r.headers["location"])
+    assert "This job changed since the page loaded." in page.text
+    assert "Back to how findajob first ranked it." not in page.text
+
+
 def test_fine_on_an_unknown_job_is_404(client: TestClient) -> None:
     assert client.post("/jobs/nope/score-fine").status_code == 404
 
