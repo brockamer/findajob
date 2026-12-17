@@ -201,3 +201,32 @@ def test_on_commits_its_writes_once_however_many_rows_move(tmp_path: Path, monke
     # one commit: a batch commit mid-pass would let another writer in before the last score lands
     assert _CountingConnection.commits == 1
     conn.close()
+
+
+def test_a_retry_reads_the_scopes_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reject-reasons save lands mid-pass: the retry ranks with the new scopes, not the ones read first."""
+    db = tmp_path / "pipeline.db"
+    init_test_db(db)
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+    conn = sqlite3.connect(db)
+    _reject(conn, "r1", "Riverbend Clinic")
+    _reject(conn, "r2", "Copperline Utilities")
+    _job(conn, "j1")
+    conn.commit()
+    other = sqlite3.connect(db)
+    saved = {"scopes": dict(SCOPES)}
+    real_load = scoring_loop.load_history
+
+    def save_mid_pass(c, **kw):  # type: ignore[no-untyped-def]
+        history = real_load(c, **kw)
+        if saved["scopes"]["Skills Mismatch"] == "role":
+            saved["scopes"] = {"Skills Mismatch": "none"}  # the operator stops this reason counting
+            other.execute("UPDATE jobs SET title = title WHERE id = 'r1'")  # the save's hook commits
+            other.commit()
+        return history
+
+    monkeypatch.setattr(scoring_loop, "load_history", save_mid_pass)
+    recompute(conn, mode="on", profile_text="", scopes=lambda: saved["scopes"], now=datetime.now(UTC), at="end")
+    assert conn.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()[0] == 8
+    other.close()
+    conn.close()

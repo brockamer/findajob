@@ -218,6 +218,17 @@ def test_script_on_counts_lowered_and_raised_separately(db, tmp_path, monkeypatc
     assert _rel(db) == 8
 
 
+def test_script_dry_run_in_on_writes_nothing(db, tmp_path, monkeypatch, capsys) -> None:
+    _add_rejects(db)
+    mod = _script(tmp_path, monkeypatch, db)
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    assert mod.main(["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "Dry run, nothing saved. Ranked lower: 1. Put back: 0. Still ranked lower: 1." in out
+    assert _rel(db) == 8
+    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+
+
 def test_script_shadow_counts_put_back_only(db, tmp_path, monkeypatch, capsys) -> None:
     mod = _script(tmp_path, monkeypatch, db)
     monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")

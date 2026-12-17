@@ -1048,10 +1048,11 @@ def recompute(
             conn, history, mode="shadow", at=at, tier1_companies=target_company_names(text), log=log
         )
     elif mode == "on":
-        text, scope_map = _profile(), _scopes()
-        tier1 = target_company_names(text)
         for _ in range(_FRESH_TRIES):
             version = data_version(conn)
+            # Read inside the loop: a retry follows a reject-reasons save that landed mid-pass.
+            text, scope_map = _profile(), _scopes()
+            tier1 = target_company_names(text)
             history = load_history(conn, now=now, scopes=scope_map, profile_text=target_role_text(text))
             try:
                 summary = run_shadow_pass(
