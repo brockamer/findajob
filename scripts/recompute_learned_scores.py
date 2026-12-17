@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from findajob.config_loader import load_scorer_scopes
 from findajob.db import connect
 from findajob.paths import BASE, load_env
+from findajob.restore_lock import state_job
 from findajob.scoring_loop import learned_adjustment_mode, recompute
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -39,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             target = conn
             if args.dry_run:
-                target = sqlite3.connect(":memory:")
+                target = connect(":memory:")
                 conn.backup(target)
             # The profile and scopes are read only when the pass needs them: a restore never does.
             summary = recompute(
@@ -67,4 +68,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Hold off while a restore swaps state (findajob.restore_lock).
+    with state_job("recompute-learned-scores"):
+        sys.exit(main())

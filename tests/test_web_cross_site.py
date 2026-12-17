@@ -277,6 +277,7 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/redo-drafts"),
         ("POST", "/jobs/{fingerprint}/interview"),
         ("POST", "/jobs/{fingerprint}/offer"),
+        ("POST", "/jobs/{fingerprint}/score-fine"),
         ("POST", "/jobs/{fingerprint}/they-passed"),
         ("POST", "/jobs/{fingerprint}/withdrew"),
         ("POST", "/jobs/{fingerprint}/withdrew-backup"),
@@ -299,7 +300,8 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/posting/tidy"),
     }
 )
-_NOT_STAGE_ACTIONS = frozenset({"/jobs/{fingerprint}/posting/tidy"})
+# score-fine keeps a learned score (#1391); it changes no stage.
+_NOT_STAGE_ACTIONS = frozenset({"/jobs/{fingerprint}/posting/tidy", "/jobs/{fingerprint}/score-fine"})
 _HTMX_JOB_ROUTES = frozenset({"undo-applied"})
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
