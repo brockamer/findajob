@@ -49,9 +49,8 @@ from findajob.llm.openrouter import FreeModelsPaused
 from findajob.metrics.config_changes import detect_and_record
 from findajob.onboarding import is_complete as _onboarding_is_complete
 from findajob.paths import BASE, load_env
-from findajob.profile import target_role_text
 from findajob.scoring import score_job, write_score
-from findajob.scoring_loop import learned_adjustment_mode, load_history, run_shadow_pass
+from findajob.scoring_loop import learned_adjustment_mode, recompute
 from findajob.triage import company_waits
 from findajob.triage.contacts import find_contacts
 from findajob.triage.null_score_retry import score_null_manual_review_rows
@@ -64,20 +63,36 @@ SCORE_WORKERS = 6  # concurrent LLM scoring threads
 DUPLICATE_FLUSH_BATCH = 100  # duplicate_groups rows written per commit (#1236)
 
 
-def _run_shadow_pass(conn: sqlite3.Connection, candidate_profile: str) -> None:
-    """Store the #1337 shadow evidence for eligible jobs. Never raises, never changes a score."""
-    if learned_adjustment_mode() != "shadow":
-        return
+def _current_profile(started_with: str) -> str:
+    """The profile as it is now; the text the run started with if the file cannot be read."""
     try:
-        history = load_history(
+        with open(PROFILE_PATH) as f:
+            return f.read()
+    except OSError:
+        return started_with
+
+
+def _run_learning_pass(conn: sqlite3.Connection, candidate_profile: str, at: str) -> None:
+    """Recompute the learned scores for this run's mode (#1391). Never raises; a failure rolls back."""
+    try:
+        mode = learned_adjustment_mode()
+        # Callables: read only when needed (a bad scope never blocks a restore), and re-read under the
+        # pass's write lock. The profile falls back to the text this run started with if the file is gone.
+        recompute(
             conn,
+            mode=mode,
+            profile_text=lambda: _current_profile(candidate_profile),
+            scopes=load_scorer_scopes,
             now=datetime.now(UTC),
-            scopes=load_scorer_scopes(),
-            profile_text=target_role_text(candidate_profile),
+            at=at,
+            evidence=not (at == "start" and mode == "shadow"),
         )
-        run_shadow_pass(conn, history)
-    except Exception as e:  # noqa: BLE001 — shadow must never crash triage
-        log_event("shadow_pass_failed", error=f"{type(e).__name__}: {e}")
+    except Exception as e:  # noqa: BLE001 - the learning loop must never crash triage
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log_event("shadow_pass_failed", at=at, error=f"{type(e).__name__}: {e}")
 
 
 def _run_title_rule_audit(conn: sqlite3.Connection, candidate_profile: str, job_ids: list[str]) -> None:
@@ -264,6 +279,9 @@ def main(gmail_since_days: int | None = None):
 
     with open(PROFILE_PATH) as f:
         candidate_profile = f.read()
+
+    # Learned scores: restore or apply before this run's fetch and scoring (#1391).
+    _run_learning_pass(conn, candidate_profile, "start")
 
     # ── Fetch with retry ──────────────────────────────────────────────────
     # The triage runs once daily. If DNS or network is down at run time,
@@ -717,7 +735,7 @@ def main(gmail_since_days: int | None = None):
             log_event("null_score_retry_complete", rescored=rescored)
         _run_title_rule_audit(conn, candidate_profile, title_rejects)
 
-    _run_shadow_pass(conn, candidate_profile)
+    _run_learning_pass(conn, candidate_profile, "end")
 
     conn.close()
 

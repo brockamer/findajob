@@ -97,7 +97,7 @@ action is the `request_*` gate function first (built on a `findajob.actions`
 helper), then the web handlers. Confirming a rejection email, with or without
 a different job picked, is one gate, `request_record_rejection_email`, called by
 both the rejection-email page and the Next steps card. Removing a title rule, any title rule, whatever wrote it, goes through
-`findajob.user_rules.request_remove_title_rule`, the one removal gate, from Learned, Next steps and the rules page. The one exception is Undo on a suggested rule, from the rules page or from Learned (both post to the `filter_proposals` revert route), which calls `filter_proposals.revert_proposal` because the proposal's status has to change with the rule.
+`findajob.user_rules.request_remove_title_rule`, the one removal gate, from Learned, Next steps and the rules page. "No, this one's fine" on a job the learning trial ranked lower is `findajob.actions.request_keep_learned_score` (job page, `POST /jobs/{fingerprint}/score-fine`): the gate writes the score back and the operator mark, never a `feedback_log` row, and the web recompute hooks (`actions.recompute_learned_scores`) do nothing unless `FINDAJOB_LEARNED_ADJUSTMENT=on`. The one exception is Undo on a suggested rule, from the rules page or from Learned (both post to the `filter_proposals` revert route), which calls `filter_proposals.revert_proposal` because the proposal's status has to change with the rule.
 Which transitions spawn generator subprocesses (prep, interview prep, speculative research) is in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md).
 
 ### Path Resolution
@@ -146,7 +146,7 @@ categories, so revert is surgical). Apply re-scores matching active jobs to 1 (n
 change, NEVER writes `feedback_log`) so the change is visible immediately, and records
 provenance in `config_changes` (`changed_by='auto_tuner'`; revert uses `'auto_tuner_revert'`).
 An apply-time danger recompute on the FINAL (possibly operator-edited) pattern forces an
-explicit confirm when the rule would hard-reject unactioned score-7+ jobs. Never auto-apply
+explicit confirm when the rule would hard-reject unactioned score-7+ jobs. The danger check and the mining read the job's base score (`findajob.score_basis`: the AI's own score, not one the learning trial lowered), and `feedback_log` stores the base score. Never auto-apply
 without the operator click — Stage-1 hard rejects skip the LLM, so a bad rule silently kills
 good jobs.
 

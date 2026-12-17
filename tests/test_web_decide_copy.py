@@ -308,3 +308,12 @@ def test_the_pinned_variants_cover_every_deck_state() -> None:
 
     shown = {v.query.split("=")[1] for v in VARIANTS if v.query.startswith("?action_error=")}
     assert shown >= set(decide.NOTICE_CODES), set(decide.NOTICE_CODES) - shown
+
+
+def test_decide_card_tags_a_lowered_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.job_page_seed import client_for, make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    seed_job(base, fingerprint="low", relevance_score=7, llm_relevance_score=9, scored_by="llm")
+    html = client_for(base).get("/decide/").text
+    assert "Ranked lower: looks like jobs you passed on" in html

@@ -28,6 +28,7 @@ from findajob import actions, config_loader, posting_tidy, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
+from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
 from findajob.web import decide, job_actions, job_documents, job_story, posting_view, return_to
@@ -63,7 +64,8 @@ logger = logging.getLogger(__name__)
 
 _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, url, source, raw_jd_text, "
-    "relevance_score, strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, "
+    "relevance_score, llm_relevance_score, scored_by, strengths_alignment, ai_notes, comp_estimate, "
+    "known_contacts, stage, "
     "stage_updated, created_at, synthetic, dupe_of, reject_reason, user_notes, "
     "prep_folder_path, speculative_briefing_folder, shadow_evidence, archived_at, jd_clean_md, jd_clean_key"
 )
@@ -359,7 +361,7 @@ def job_page(
     )
 
     learned = None
-    if learned_adjustment_mode() == "shadow":
+    if learned_adjustment_mode() in ("shadow", "on"):
         learned = turned_down_summary(read_evidence(row["shadow_evidence"]))
         if learned is not None and learned.count <= 0:
             learned = None
@@ -398,12 +400,15 @@ def job_page(
     origin = origin_from(collapse_params(request)) or ALL_JOBS_ORIGIN
 
     notes = (row["user_notes"] or "").strip()
+    lowered = is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"])
     context: dict[str, Any] = {
         "fp": fingerprint,
         "title": shown_title,
         "where": job_story.where_line(row["company"], row["location"], row["remote_status"]),
         "status": (pill_label, pill_tone),
         "score": row["relevance_score"],
+        "lowered": lowered,
+        "lowered_undo": lowered and stage == "scored",
         "posting_url": row["url"] if urlcheck.is_http_url(row["url"]) else None,
         "steps": steps,
         "learned": learned,
@@ -476,6 +481,7 @@ _OUTCOME_CODES = {
     "spend_ceiling": "spend_ceiling",
     "undo_expired": "undo_expired",
     "bad_target": "pick_job",
+    "busy": "save_busy",
 }
 
 
@@ -715,6 +721,18 @@ def interview(
     if error is None and result.launch_note == "free_refused":
         error = "free_interview"  # "already_running" needs no notice: the page says it is writing the notes
     return _back(fingerprint, error=error, origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/score-fine")
+def score_fine(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    result = actions.request_keep_learned_score(db, fingerprint)
+    error = _error_code(result)
+    done = "score_restored" if result.outcome in ("done", "already") else None
+    return _back(fingerprint, done=done, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/offer")

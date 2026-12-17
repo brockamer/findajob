@@ -266,7 +266,9 @@ def _stub_analysis(monkeypatch, feedback_review, stdout=_ANALYSIS_JSON):
 
 
 def _learning_sentence(body: str) -> str:
-    return body[body.index(_LEARNING_OPENING) :].splitlines()[0]
+    """The learning sentence: it starts at the opener in shadow mode and at "findajob ranked" when on."""
+    start = body.index(_LEARNING_OPENING) if _LEARNING_OPENING in body else body.index("findajob ranked")
+    return body[start:].splitlines()[0]
 
 
 def test_feedback_review_adds_learning_sentence(fixtured_db, monkeypatch):
@@ -312,6 +314,62 @@ def test_feedback_review_learning_sentence_plural(fixtured_db, monkeypatch):
     print("WEEKLY SENTENCE (plural):", sentence)
     assert "ranked 2 new jobs lower because they look like ones you passed on" in sentence
     _assert_copy_rules(sentence)
+
+
+def _seed_lowered(db, job_id, *, lowered):
+    """Seed a would_lower row; ``lowered`` decides whether its score was really cut."""
+    _seed_would_lower(db, job_id=job_id)
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE jobs SET relevance_score = ? WHERE id = ?", (6 if lowered else 8, job_id))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize(
+    ("n", "phrase"),
+    [(1, "ranked 1 new job lower because it looks like"), (2, "ranked 2 new jobs lower because they look like")],
+)
+def test_feedback_review_on_mode_sentence(fixtured_db, monkeypatch, n, phrase):
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
+    _seed_rejects(db, real=15)
+    for i in range(n):
+        _seed_lowered(db, f"on{i}", lowered=True)
+
+    feedback_review.cmd_feedback_review()
+    body = sent[0]["body"]
+    sentence = _learning_sentence(body)
+    assert phrase in body
+    assert _LEARNING_OPENING not in body
+    assert "\nfindajob ranked " in body
+    assert 'passed on for "Skills Mismatch".' in body
+    assert "would have" not in body
+    assert "isn't acting" not in body
+    _assert_no_jargon(body, "feedback-review")
+    _assert_copy_rules(sentence)
+
+
+def test_feedback_review_on_mode_counts_only_really_lowered(fixtured_db, monkeypatch):
+    db, sent, fake_send = fixtured_db
+    from findajob.notifications import feedback_review
+
+    monkeypatch.setattr(feedback_review, "send", fake_send)
+    _stub_analysis(monkeypatch, feedback_review)
+    _seed_rejects(db, real=15)
+    _seed_lowered(db, "kept", lowered=False)
+    _seed_lowered(db, "cut", lowered=True)
+
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "shadow")
+    feedback_review.cmd_feedback_review()
+    assert "would have ranked 2 new jobs lower" in sent[-1]["body"]
+
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    feedback_review.cmd_feedback_review()
+    assert "findajob ranked 1 new job lower because it looks like" in sent[-1]["body"]
 
 
 def test_feedback_review_learning_sentence_on_the_fallback_body(fixtured_db, monkeypatch):

@@ -1,8 +1,11 @@
-"""Pure helpers for the #1337 shadow learning loop.
+"""The #1337 learning loop (the "learning trial") and its pure helpers.
 
 The loop reads the operator's reject reasons and computes the score the scorer
-*would* give a job, next to the score it did give. It never changes
-``relevance_score``. This module holds the building blocks that need no
+*would* give a job, next to the score it did give. By default (``shadow``) it
+only records that would-score and never changes ``relevance_score``; with
+``FINDAJOB_LEARNED_ADJUSTMENT=on`` it writes the would-score to
+``relevance_score``, audited, and in ``off`` or ``shadow`` it puts any lowered
+score back (#1391). Its building blocks need no
 database, config or LLM access: a domain-neutral title tokenizer, IDF-weighted
 cosine similarity, the neighbour test, target-role containment, key
 normalisation and timestamp parsing. It adds no field or seniority vocabulary:
@@ -24,39 +27,52 @@ import re
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from findajob.analyze_feedback import _STOPWORDS
-from findajob.audit import log_event
+from findajob.audit import log_event, write_audit
 from findajob.outcomes import REAL_JOB_SQL, OutcomeRecord, job_outcomes
+from findajob.score_basis import BASE_SCORE_SQL, LOWERED_SQL, base_score, is_lowered
 from findajob.timeutil import parse_utc
 
 __all__ = [
+    "BASE_SCORE_SQL",
     "ELIGIBLE_SQL",
+    "KEPT_FIELD",
     "LOOP_VERSION",
+    "LOWERED_SQL",
     "AdvanceRecord",
     "FeedbackHistory",
     "LoopParams",
     "Neighbor",
+    "RecomputeSummary",
     "RejectRecord",
     "ShadowPassSummary",
     "ShadowResult",
+    "StaleHistory",
     "TurnedDown",
     "WeeklySummary",
+    "base_score",
     "build_idf",
     "company_matches",
+    "is_tier1",
     "cosine",
+    "is_lowered",
     "is_neighbor",
     "is_target_title",
     "learned_adjustment_mode",
     "load_history",
+    "no_kept_mark_clause",
     "no_operator_stage_clause",
     "normalize_key",
     "parse_utc",
+    "ranking_inputs",
     "read_evidence",
+    "recompute",
+    "restore_llm_scores",
     "run_shadow_pass",
     "shadow_adjustment",
     "tokenize_title",
@@ -64,7 +80,7 @@ __all__ = [
     "weekly_summary",
 ]
 
-LOOP_VERSION = "outcome-v1"
+LOOP_VERSION = "outcome-v2"
 
 
 def tokenize_title(title: str) -> frozenset[str]:
@@ -153,6 +169,24 @@ def normalize_key(s: str) -> str:
     return " ".join(s.casefold().split())
 
 
+def is_tier1(company: str, tier1_companies: Sequence[str]) -> bool:
+    """True when ``company`` matches a Tier 1 name (blank-guarded).
+
+    An identical name (casefolded, whitespace collapsed) always matches, so a
+    name that ends in punctuation is not lost to the word-boundary matcher;
+    anything else goes through that matcher (word boundary, never substring).
+    """
+    # Lazy: find_contacts imports the LLM transport; this module stays import-light.
+    from findajob.find_contacts import company_match
+
+    if not company or not company.strip():
+        return False
+    names = [name for name in tier1_companies if name and name.strip()]
+    if any(company_matches(name, company) for name in names):
+        return True
+    return any(company_match(name, company) for name in names)
+
+
 def company_matches(a: str, b: str) -> bool:
     """Exact equality after normalisation; a blank value never matches.
 
@@ -188,6 +222,7 @@ class LoopParams:
     floor_score: int = 2
     high_base: int = 9
     high_floor: int = 7
+    tier1_floor: int = 6  # a Tier 1 target-company job is never lowered below this
     max_neighbors: int = 5
     # Outcome weights (spec section 11.2): a job's outcome level scales its
     # advance in ``A``. A weight is never below 1, so an outcome never lowers
@@ -283,17 +318,18 @@ class ShadowResult:
     share: float = 0.0
     n: int = 0
     target_role_cap: bool = False
+    tier1_floor: bool = False
     company_c: float = 0.0
     company_n: int = 0
     neighbors: tuple[Neighbor, ...] = field(default=())
     corpus_size: int = 0
     key_digest: str = ""
 
-    def evidence(self, computed_at: datetime) -> dict[str, Any]:
+    def evidence(self, computed_at: datetime, *, mode: str) -> dict[str, Any]:
         """The JSON-ready evidence record, floats rounded to 3 places."""
         return {
             "v": LOOP_VERSION,
-            "mode": "shadow",
+            "mode": mode,
             "status": self.status,
             "base": self.base,
             "would_score": self.would_score,
@@ -305,6 +341,7 @@ class ShadowResult:
                 "n": self.n,
                 "target_role_cap": self.target_role_cap,
             },
+            "tier1_floor": self.tier1_floor,
             "company": {"C": round(self.company_c, 3), "n": self.company_n},
             "neighbors": [
                 {
@@ -419,6 +456,7 @@ def shadow_adjustment(
     history: FeedbackHistory,
     *,
     exclude_job_id: str | None = None,
+    tier1: bool = False,
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
     _levels: Mapping[str, tuple[str, float, datetime | None]] | None = None,
 ) -> ShadowResult:
@@ -538,6 +576,11 @@ def shadow_adjustment(
     would = max(base_score + total, min(base_score, p.floor_score))
     if base_score >= p.high_base:
         would = max(would, p.high_floor)
+    tier1_fired = False
+    if tier1:
+        floored = max(would, min(base_score, p.tier1_floor))
+        tier1_fired = floored != would
+        would = floored
     delta = would - base_score
 
     status: Literal["no_history", "no_match", "below_threshold", "would_lower"]
@@ -589,6 +632,7 @@ def shadow_adjustment(
         share=share,
         n=n,
         target_role_cap=target_cap,
+        tier1_floor=tier1_fired,
         company_c=company_c,
         company_n=company_n,
         neighbors=neighbors,
@@ -619,11 +663,23 @@ def no_operator_stage_clause(alias: str) -> str:
     )
 
 
+# The audit field that records the operator's "this one's fine" on a lowered job.
+KEPT_FIELD = "learned_adjustment"
+
+
+def no_kept_mark_clause(alias: str) -> str:
+    """SQL: the operator never marked this job's lowered score as fine.
+
+    ``scored_by`` alone is not enough: a later re-score resets it to ``llm``.
+    """
+    return f"NOT EXISTS (SELECT 1 FROM audit_log m WHERE m.job_id = {alias}.id AND m.field_changed = '{KEPT_FIELD}')"
+
+
 # WHERE body for the rows the shadow loop may adjust (alias ``j``).
 ELIGIBLE_SQL = (
     "j.stage = 'scored' AND j.score_status = 'scored' AND j.scored_by = 'llm' "
     "AND j.synthetic = 0 AND (j.dupe_of = '' OR j.dupe_of IS NULL) "
-    "AND j.llm_relevance_score IS NOT NULL AND " + no_operator_stage_clause("j")
+    "AND j.llm_relevance_score IS NOT NULL AND " + no_operator_stage_clause("j") + " AND " + no_kept_mark_clause("j")
 )
 
 _REAL_JOB = REAL_JOB_SQL
@@ -634,23 +690,32 @@ _REJECTS_SQL = f"""
            f.created_at
     FROM feedback_log f JOIN jobs j ON j.id = f.job_id
     WHERE {_REAL_JOB}
+    ORDER BY f.id
 """
 
 _ADV_STAGES_SQL = ", ".join(f"'{s}'" for s in _ADVANCE_STAGES)
 
+_ADVANCE_EVENT_SQL = (
+    f"((a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})) "
+    f"OR (a.field_changed = '{KEPT_FIELD}' AND a.new_value = 'kept'))"
+)
+
+# A job also counts as an advance once the operator tapped "No, this one's fine" on its lowered score.
 _ADVANCES_SQL = f"""
     SELECT j.id, j.title, j.company,
            (SELECT MIN(a.changed_at) FROM audit_log a
-             WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})),
+             WHERE a.job_id = j.id AND {_ADVANCE_EVENT_SQL}),
            j.created_at
     FROM jobs j
     WHERE {_REAL_JOB}
       AND (j.stage IN ({_ADV_STAGES_SQL})
            OR EXISTS (SELECT 1 FROM audit_log a
-                       WHERE a.job_id = j.id AND a.field_changed = 'stage' AND a.new_value IN ({_ADV_STAGES_SQL})))
+                       WHERE a.job_id = j.id AND {_ADVANCE_EVENT_SQL}))
+    ORDER BY j.id
 """
 
-_CORPUS_SQL = f"SELECT j.title FROM jobs j WHERE {_REAL_JOB}"
+# Every history read has an ORDER BY: ``ranking_inputs`` compares two reads, so row order must not depend on the plan.
+_CORPUS_SQL = f"SELECT j.title FROM jobs j WHERE {_REAL_JOB} ORDER BY j.id"
 
 
 def load_history(
@@ -695,18 +760,43 @@ def load_history(
 
 _PASS_COMMIT_EVERY = 100
 _MODE_ENV = "FINDAJOB_LEARNED_ADJUSTMENT"
+_FRESH_TRIES = 3  # ``on``: passes that may start over because the history changed while they ranked
+
+
+class StaleHistory(Exception):
+    """The ranking inputs changed after this pass read them; the pass wrote nothing."""
+
+
+def ranking_inputs(history: FeedbackHistory, tier1_companies: Sequence[str]) -> tuple[Any, ...]:
+    """Everything a ranking reads, as one comparable value: the history without its clock, and the Tier 1 names.
+
+    Two rankings with equal values give the same would-score for every row whose
+    own guard still holds. ``now`` is left out: it moves with the clock, not with
+    the operator's acts.
+    """
+    return (
+        history.rejects,
+        history.advances,
+        tuple(sorted(history.idf.items())),
+        history.corpus_size,
+        tuple(sorted(history.scopes.items())),
+        history.target_lines,
+        history.outcomes,
+        tuple(tier1_companies),
+    )
 
 
 def learned_adjustment_mode() -> str:
-    """``"shadow"`` or ``"off"``, read from ``FINDAJOB_LEARNED_ADJUSTMENT`` on every call.
+    """``"on"``, ``"shadow"`` or ``"off"``, read from ``FINDAJOB_LEARNED_ADJUSTMENT`` on every call.
 
-    Unset or empty means shadow. An unknown value, including ``on``, logs
-    ``learned_adjustment_invalid`` and counts as off: there is no mode that
-    changes a score.
+    Unset or empty means shadow. Only ``on`` lets the loop change a score. An
+    unknown value logs ``learned_adjustment_invalid`` and counts as off.
     """
     raw = os.environ.get(_MODE_ENV, "").strip().lower()
     if raw in ("", "shadow"):
         return "shadow"
+    if raw == "on":
+        return "on"
     if raw == "off":
         return "off"
     log_event("learned_adjustment_invalid", value=raw)
@@ -719,6 +809,10 @@ class ShadowPassSummary:
     would_lower: int
     would_drop_below_7: int
     written: int
+    lowered: int = 0
+    score_writes: int = 0  # relevance_score changes this pass, both directions (``on`` only)
+    moved_down: int = 0  # of those, scores lowered this pass
+    moved_up: int = 0  # of those, scores raised back this pass (evidence gone)
 
 
 def _evidence_changed(stored_raw: str | None, new: Mapping[str, Any]) -> bool:
@@ -732,73 +826,317 @@ def _evidence_changed(stored_raw: str | None, new: Mapping[str, Any]) -> bool:
     return any(stored.get(k) != new.get(k) for k in ("delta", "status", "key_digest", "v"))
 
 
+# The guard every loop write repeats: the row is still an LLM-scored ``scored``
+# row that no operator act has frozen, with the AI score read when computed.
+_GUARD_SQL = (
+    "id=:id AND stage='scored' AND score_status='scored' AND scored_by='llm' "
+    "AND llm_relevance_score=:base AND relevance_score IS :read_rel "
+    "AND " + no_operator_stage_clause("jobs") + " AND " + no_kept_mark_clause("jobs")
+)
+
+
 def run_shadow_pass(
     conn: sqlite3.Connection,
     history: FeedbackHistory,
     *,
+    mode: str = "shadow",
+    tier1_companies: Sequence[str] = (),
     params: LoopParams = LoopParams(),  # noqa: B008 - frozen dataclass, safe default
+    at: str | None = None,
+    log: bool = True,
+    still_fresh: Callable[[sqlite3.Connection], bool] | None = None,
 ) -> ShadowPassSummary:
-    """Store the would-score evidence on every eligible job. Never changes a score.
+    """Store the would-score evidence on every eligible job; in ``on`` mode also apply it.
 
     Every row is computed in memory before the first write. A write happens only
-    when the evidence changed, and only if the row is still an LLM-scored
-    ``scored`` row with the base score read here: a row that moved on in the
-    meantime is left alone. Writes ``shadow_adjustment`` and ``shadow_evidence``
-    and nothing else: no audit entry, no feedback entry, no LLM call.
+    when the evidence changed (or, in ``on``, when ``relevance_score`` differs
+    from the would-score), and only if the row is still an LLM-scored ``scored``
+    row with the AI score and relevance read here: a row that moved on in the
+    meantime is left alone. In ``shadow`` it writes ``shadow_adjustment`` and
+    ``shadow_evidence`` only, with no audit entry, committed in batches. In ``on``
+    it also writes ``relevance_score``, with one ``scorer_loop`` audit row per
+    score that moved, all in one transaction and one commit. It never touches
+    ``updated_at`` or ``stage_updated``, and makes no feedback entry or LLM call.
+
+    ``still_fresh`` (``on`` only) is asked, after ``BEGIN IMMEDIATE`` and before
+    any write, whether the inputs this ranking used are still current. If not,
+    the pass rolls back, writes nothing and raises :class:`StaleHistory`, so a
+    pass never writes a score ranked from inputs older than another
+    connection's commit (#1391).
     """
+    if mode not in ("shadow", "on"):
+        raise ValueError(f"run_shadow_pass mode must be 'shadow' or 'on', not {mode!r}")
     started = time.monotonic()
+    apply = mode == "on"
     rows = conn.execute(
-        "SELECT j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence "
-        f"FROM jobs j WHERE {ELIGIBLE_SQL}"
+        "SELECT j.id, j.title, j.company, j.llm_relevance_score, j.shadow_adjustment, j.shadow_evidence, "
+        f"j.relevance_score FROM jobs j WHERE {ELIGIBLE_SQL}"
     ).fetchall()
 
     would_lower = 0
     would_drop_below_7 = 0
-    pending: list[tuple[int, str, str, int]] = []
+    pending: list[tuple[int, str, str, int, int | None, int]] = []
     levels = _outcome_levels(history.outcomes, params)
     for row in rows:
         job_id, title, company, base = row[0], row[1] or "", row[2] or "", int(row[3])
-        result = shadow_adjustment(title, company, base, history, exclude_job_id=job_id, params=params, _levels=levels)
+        read_rel = row[6]
+        result = shadow_adjustment(
+            title,
+            company,
+            base,
+            history,
+            exclude_job_id=job_id,
+            tier1=is_tier1(company, tier1_companies),
+            params=params,
+            _levels=levels,
+        )
         if result.status == "would_lower":
             would_lower += 1
         if base >= 7 and result.would_score < 7:
             would_drop_below_7 += 1
-        evidence = result.evidence(history.now)
-        if _evidence_changed(row[5], evidence):
-            pending.append((result.delta, json.dumps(evidence), job_id, base))
+        evidence = result.evidence(history.now, mode=mode)
+        if _evidence_changed(row[5], evidence) or (apply and read_rel != result.would_score):
+            pending.append((result.delta, json.dumps(evidence), job_id, base, read_rel, result.would_score))
+
+    locked = False
+    if apply and still_fresh is not None:
+        if conn.in_transaction:
+            conn.commit()  # the caller's own finished work: never folded into, or rolled back with, this pass
+        conn.execute("BEGIN IMMEDIATE")
+        locked = True
 
     written = 0
-    committed_at = 0
-    for delta, evidence_json, job_id, base in pending:
-        cur = conn.execute(
-            "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
-            "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
-            (delta, evidence_json, job_id, base),
-        )
-        written += cur.rowcount
-        if written - committed_at >= _PASS_COMMIT_EVERY:
-            conn.commit()
-            committed_at = written
-    conn.commit()
+    score_writes = 0
+    moved_down = 0
+    moved_up = 0
+    in_batch = 0
+    try:
+        if still_fresh is not None and locked and not still_fresh(conn):
+            conn.rollback()
+            raise StaleHistory
+        for delta, evidence_json, job_id, base, read_rel, would in pending:
+            if apply:
+                cur = conn.execute(
+                    "UPDATE jobs SET relevance_score=:would, shadow_adjustment=:delta, shadow_evidence=:ev "
+                    f"WHERE {_GUARD_SQL}",
+                    {
+                        "would": would,
+                        "delta": delta,
+                        "ev": evidence_json,
+                        "id": job_id,
+                        "base": base,
+                        "read_rel": read_rel,
+                    },
+                )
+                if cur.rowcount == 1 and would != read_rel:
+                    write_audit(
+                        conn, job_id, "relevance_score", read_rel, would, changed_by="scorer_loop", commit=False
+                    )
+                    score_writes += 1
+                    if read_rel is not None and would < read_rel:
+                        moved_down += 1
+                    else:
+                        moved_up += 1
+            else:
+                cur = conn.execute(
+                    "UPDATE jobs SET shadow_adjustment=?, shadow_evidence=? "
+                    "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score=?",
+                    (delta, evidence_json, job_id, base),
+                )
+            written += cur.rowcount
+            in_batch += cur.rowcount
+            # ``on`` commits once: a mid-pass commit would let another writer in before the last score lands.
+            if not apply and in_batch >= _PASS_COMMIT_EVERY:
+                conn.commit()
+                in_batch = 0
+        conn.commit()
+    except BaseException:
+        if locked and conn.in_transaction:
+            conn.rollback()  # our own BEGIN IMMEDIATE: never left open for the caller to clean up
+        raise
 
+    lowered = int(
+        conn.execute(f"SELECT COUNT(*) FROM jobs j WHERE {ELIGIBLE_SQL} AND {LOWERED_SQL('j')}").fetchone()[0]
+    )
     summary = ShadowPassSummary(
         eligible=len(rows),
         would_lower=would_lower,
         would_drop_below_7=would_drop_below_7,
         written=written,
+        lowered=lowered,
+        score_writes=score_writes,
+        moved_down=moved_down,
+        moved_up=moved_up,
     )
+    if not log:
+        return summary
+    extra: dict[str, Any] = {} if at is None else {"at": at}
     log_event(
         "shadow_pass_complete",
         eligible=summary.eligible,
         would_lower=summary.would_lower,
         would_drop_below_7=summary.would_drop_below_7,
         written=summary.written,
+        mode=mode,
+        lowered=summary.lowered,
+        score_writes=summary.score_writes,
+        moved_down=summary.moved_down,
+        moved_up=summary.moved_up,
         loop_version=LOOP_VERSION,
         corpus_size=history.corpus_size,
         outcome_records=len(history.outcomes),
         duration_ms=int((time.monotonic() - started) * 1000),
+        **extra,
     )
     return summary
+
+
+def restore_llm_scores(conn: sqlite3.Connection) -> int:
+    """Put every lowered, still-eligible job back at its AI score. Returns the count restored.
+
+    Needs no history and no LLM. Each restore writes one ``scorer_loop`` audit row
+    in the same transaction, committed in batches of 100. A row that changed since
+    it was read is left alone.
+    """
+    rows = conn.execute(
+        f"SELECT j.id, j.llm_relevance_score, j.relevance_score FROM jobs j WHERE {ELIGIBLE_SQL} AND {LOWERED_SQL('j')}"
+    ).fetchall()
+    restored = 0
+    in_batch = 0
+    for job_id, llm, read_rel in rows:
+        cur = conn.execute(
+            "UPDATE jobs SET relevance_score=llm_relevance_score "
+            f"WHERE {_GUARD_SQL} AND relevance_score < llm_relevance_score",
+            {"id": job_id, "base": llm, "read_rel": read_rel},
+        )
+        if cur.rowcount == 1:
+            write_audit(conn, job_id, "relevance_score", read_rel, llm, changed_by="scorer_loop", commit=False)
+            restored += 1
+            in_batch += 1
+            if in_batch >= _PASS_COMMIT_EVERY:
+                conn.commit()
+                in_batch = 0
+    conn.commit()
+    return restored
+
+
+@dataclass(frozen=True)
+class RecomputeSummary:
+    mode: str
+    restored: int  # lowered jobs put back at their AI score
+    lowered: int  # eligible jobs still ranked below their AI score afterwards
+    score_writes: int  # score changes this call, lowered and raised back (``on`` only)
+    ranked_lower: int  # jobs whose score this call lowered (``on`` only)
+    written: int  # jobs whose evidence or score was written
+    evidence: bool  # whether the evidence/apply pass ran
+
+
+def recompute(
+    conn: sqlite3.Connection,
+    *,
+    mode: str,
+    profile_text: str | Callable[[], str],
+    scopes: Mapping[str, str] | Callable[[], Mapping[str, str]],
+    now: datetime,
+    at: str,
+    evidence: bool = True,
+    log: bool = True,
+) -> RecomputeSummary:
+    """Bring every eligible job's score in line with ``mode`` (D5). Commits its own writes.
+
+    ``off``: restore. ``shadow``: restore, then the evidence pass when ``evidence``.
+    ``on``: apply. ``profile_text`` and ``scopes`` may be given as callables, read
+    only when the pass needs them: ``off`` never reads them, and ``shadow`` reads
+    them after the restore has committed, so a missing profile or a bad scope can
+    stop the evidence pass but never the restore. Exceptions are not caught: the
+    caller (triage, the command, a web hook) decides.
+
+    In ``on`` the pass ranks outside any lock, then opens ``BEGIN IMMEDIATE``,
+    reads its inputs again (history, scopes, profile-derived lines and Tier 1
+    names; not the clock) and writes only if they equal the ones it ranked from
+    (:func:`ranking_inputs`). A commit that changes none of them, such as view
+    state or a cost row, does not stop it. If they changed, it releases the lock
+    and ranks again, up to ``_FRESH_TRIES`` times; when every try is overtaken it
+    writes no score and logs ``learned_recompute_stale``.
+
+    Logs one ``learned_recompute_complete`` event (``mode``, ``at``, ``restored``,
+    ``lowered``, ``score_writes``, ``ranked_lower``, ``evidence``) and, when the
+    evidence pass runs, ``shadow_pass_complete``. ``log=False`` suppresses these
+    (a dry run). In ``on``, ``restored`` counts scores raised back this call.
+    """
+    from findajob.profile import target_company_names, target_role_text
+
+    def _profile() -> str:
+        return profile_text() if callable(profile_text) else profile_text
+
+    def _scopes() -> Mapping[str, str]:
+        return scopes() if callable(scopes) else scopes
+
+    mode = mode if mode in ("shadow", "on") else "off"
+    restored = 0
+    summary: ShadowPassSummary | None = None
+    if mode != "on":
+        restored = restore_llm_scores(conn)
+    if mode == "shadow" and evidence:
+        text, scope_map = _profile(), _scopes()
+        history = load_history(conn, now=now, scopes=scope_map, profile_text=target_role_text(text))
+        summary = run_shadow_pass(
+            conn, history, mode="shadow", at=at, tier1_companies=target_company_names(text), log=log
+        )
+    elif mode == "on":
+
+        def _inputs(c: sqlite3.Connection) -> tuple[FeedbackHistory, list[str]]:
+            # Read on every call: a retry follows a reject-reasons save that landed mid-pass.
+            text, scope_map = _profile(), _scopes()
+            history = load_history(c, now=now, scopes=scope_map, profile_text=target_role_text(text))
+            return history, target_company_names(text)
+
+        for _ in range(_FRESH_TRIES):
+            history, tier1 = _inputs(conn)
+            used = ranking_inputs(history, tier1)
+
+            def _unchanged(c: sqlite3.Connection, used: tuple[Any, ...] = used) -> bool:
+                # Under the write lock: re-read the inputs and compare. Any other commit (view state, a cost
+                # row) leaves them equal and the pass writes; only a change the ranking reads re-ranks.
+                return ranking_inputs(*_inputs(c)) == used
+
+            try:
+                summary = run_shadow_pass(
+                    conn, history, mode="on", at=at, tier1_companies=tier1, log=log, still_fresh=_unchanged
+                )
+            except StaleHistory:
+                continue
+            restored = summary.moved_up
+            break
+        else:
+            if log:
+                log_event("learned_recompute_stale", at=at, tries=_FRESH_TRIES)
+    lowered = (
+        summary.lowered
+        if summary is not None
+        else int(conn.execute(f"SELECT COUNT(*) FROM jobs j WHERE {ELIGIBLE_SQL} AND {LOWERED_SQL('j')}").fetchone()[0])
+    )
+    result = RecomputeSummary(
+        mode=mode,
+        restored=restored,
+        lowered=lowered,
+        score_writes=summary.score_writes if summary else 0,
+        ranked_lower=summary.moved_down if summary else 0,
+        written=summary.written if summary else 0,
+        evidence=summary is not None,
+    )
+    if log:
+        log_event(
+            "learned_recompute_complete",
+            mode=mode,
+            at=at,
+            restored=restored,
+            lowered=lowered,
+            score_writes=result.score_writes,
+            ranked_lower=result.ranked_lower,
+            evidence=result.evidence,
+        )
+    return result
 
 
 def read_evidence(raw: str | None) -> dict[str, Any] | None:
@@ -859,11 +1197,19 @@ def _most_common(items: Iterable[str]) -> str | None:
     return min(counts, key=lambda k: (-counts[k], k))
 
 
-def weekly_summary(conn: sqlite3.Connection, *, now: datetime, days: int = 7) -> WeeklySummary | None:
-    """Count eligible jobs created in the last ``days`` days whose evidence says would_lower."""
+def weekly_summary(
+    conn: sqlite3.Connection, *, now: datetime, days: int = 7, lowered_only: bool = False
+) -> WeeklySummary | None:
+    """Count eligible jobs created in the last ``days`` days whose evidence says would_lower.
+
+    With ``lowered_only`` a row also has to be lowered right now (a restore, a mode
+    switch before the first apply, or a re-score can leave would_lower evidence on a row whose
+    score is not lowered).
+    """
     cutoff = now - timedelta(days=days)
     rows = conn.execute(
         f"SELECT j.created_at, j.shadow_evidence FROM jobs j WHERE {ELIGIBLE_SQL} AND j.shadow_evidence IS NOT NULL"
+        + (f" AND {LOWERED_SQL('j')}" if lowered_only else "")
     ).fetchall()
     count = 0
     per_row: list[str] = []

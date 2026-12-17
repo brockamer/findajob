@@ -77,6 +77,11 @@
   {%- if show_label %}<span class="mm-l">{{ word }}</span>{% endif -%}
 {%- endmacro %}
 
+{# The tag on a job the learning trial ranked lower. Words only, no number. #}
+{% macro lowered_tag() -%}
+  <span class="pill lowered-tag">Ranked lower: looks like jobs you passed on</span>
+{%- endmacro %}
+
 {# A white panel. The body is the call block; `cls` adds classes. #}
 {% macro card(cls="") -%}
   <div class="{{ ['card', cls] | select | join(' ') }}">{{ caller() }}</div>

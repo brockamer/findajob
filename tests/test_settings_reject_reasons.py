@@ -330,3 +330,15 @@ def test_post_with_no_answers_still_passes_an_explicit_mapping(
     assert "Saved" in resp.text
     assert seen["scorer_scope"] == {}
     assert "scorer_scope" not in yaml.safe_load(yaml_path.read_text())
+
+
+def test_post_success_re_ranks_learned_scores_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1391: a saved edit re-ranks the learned scores; a refused save does not."""
+    from findajob import actions
+
+    calls: list[int] = []
+    monkeypatch.setattr(actions, "recompute_learned_scores", lambda db: calls.append(1))
+    client.post("/settings/reject-reasons/", data={"row_count": "1", "reason_0": "with,comma"})
+    assert calls == []
+    client.post("/settings/reject-reasons/", data={"row_count": "1", "reason_0": "Geography"})
+    assert calls == [1]

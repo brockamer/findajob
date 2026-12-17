@@ -289,9 +289,9 @@ def test_outcome_weights_never_lower_more_than_v1(case):
 
 
 def test_loop_version_is_outcome_v1():
-    assert sl.LOOP_VERSION == "outcome-v1"
+    assert sl.LOOP_VERSION == "outcome-v2"
     rejects, advances, outcomes, _ = case_a()
-    assert run(rejects, advances, outcomes).evidence(NOW)["v"] == "outcome-v1"
+    assert run(rejects, advances, outcomes).evidence(NOW, mode="shadow")["v"] == "outcome-v2"
 
 
 def test_an_interview_changes_the_digest_even_when_the_delta_does_not():
@@ -355,14 +355,14 @@ def test_neighbor_outcome_is_the_level_for_advances_and_none_for_rejects():
 
 def test_evidence_emits_the_neighbor_outcome():
     rejects, advances, outcomes, _ = case_a()
-    ev = run(rejects, advances, outcomes).evidence(NOW)
+    ev = run(rejects, advances, outcomes).evidence(NOW, mode="shadow")
     assert all(set(nb) == {"title", "company", "reason", "kind", "age_days", "outcome"} for nb in ev["neighbors"])
     assert [nb["outcome"] for nb in ev["neighbors"] if nb["kind"] == "advance"] == ["interview"]
     assert {nb["outcome"] for nb in ev["neighbors"] if nb["kind"] == "reject"} == {None}
 
 
 def test_a_plain_advance_has_no_outcome_in_the_evidence():
-    ev = run(fresh_rejects(2), [adv("a1", 5)], []).evidence(NOW)
+    ev = run(fresh_rejects(2), [adv("a1", 5)], []).evidence(NOW, mode="shadow")
     assert [nb["outcome"] for nb in ev["neighbors"] if nb["kind"] == "advance"] == [None]
 
 
@@ -382,7 +382,7 @@ def test_same_time_advances_report_the_highest_level():
 
 def test_evidence_with_outcomes_is_json_serialisable():
     rejects, advances, outcomes, _ = case_e()
-    json.dumps(run(rejects, advances, outcomes).evidence(NOW))
+    json.dumps(run(rejects, advances, outcomes).evidence(NOW, mode="shadow"))
 
 
 # ---- rejects keep their neighbour slots (review of #1338) -----------------------------------------

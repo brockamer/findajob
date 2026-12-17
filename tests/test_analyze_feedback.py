@@ -41,6 +41,8 @@ def conn(monkeypatch):
             stage TEXT,
             dupe_of TEXT DEFAULT '',
             relevance_score INTEGER,
+            llm_relevance_score INTEGER,
+            scored_by TEXT,
             synthetic INTEGER NOT NULL DEFAULT 0
         );
         """
@@ -169,6 +171,7 @@ def test_main_notify_calls_ntfy_send_with_feedback_review_kind(tmp_path, monkeyp
         CREATE TABLE jobs (
             id TEXT PRIMARY KEY, title TEXT, company TEXT, source TEXT,
             url TEXT, stage TEXT, dupe_of TEXT DEFAULT '', relevance_score INTEGER,
+            llm_relevance_score INTEGER, scored_by TEXT,
             synthetic INTEGER NOT NULL DEFAULT 0
         );
         INSERT INTO jobs (id, title, company, source, url, stage, relevance_score)
@@ -261,3 +264,16 @@ def test_analyze_excludes_orphan_feedback(conn):
     conn.commit()
 
     assert analyze(conn)["total_feedback"] == 0
+
+
+def test_analyze_counts_lowered_rejected_job_by_base_score(conn):
+    """A rejected job the learning trial lowered 8->6 still counts as a 7+ rejection (#1391)."""
+    _seed_feedback(conn, "j1", "Ops Lead", "Acme", 8, "Low Fit Score")
+    conn.execute("UPDATE jobs SET relevance_score=6, llm_relevance_score=8, scored_by='llm' WHERE id='j1'")
+    conn.commit()
+
+    result = analyze(conn)
+
+    assert result["n_rejected_high_score"] == 1
+    assert result["fp_by_source"] == [("test", 1)]
+    assert result["source_fp_rates"][0]["total_scored_7plus"] == 1

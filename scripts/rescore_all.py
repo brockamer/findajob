@@ -25,6 +25,7 @@ from findajob.db import connect
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
 from findajob.paths import BASE, load_env
+from findajob.score_basis import BASE_SCORE_SQL
 from findajob.scoring import score_job, write_score
 from findajob.scoring_loop import no_operator_stage_clause
 
@@ -83,12 +84,12 @@ def main():
           {stage_filter}
     """
     if args.min_score is not None:
-        query += " AND relevance_score >= ?"
+        query += f" AND {BASE_SCORE_SQL('jobs')} >= ?"
         params.append(args.min_score)
     if not args.include_operator:
         query += " AND COALESCE(scored_by, '') != 'operator'"
         query += f" AND {no_operator_stage_clause('jobs')}"
-    query += " ORDER BY relevance_score DESC, created_at DESC"
+    query += f" ORDER BY {BASE_SCORE_SQL('jobs')} DESC, created_at DESC"
     if args.limit is not None:
         query += " LIMIT ?"
         params.append(args.limit)

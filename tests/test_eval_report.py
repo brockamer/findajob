@@ -15,6 +15,7 @@ from findajob import calibration
 from findajob.evals import learning_loop as ll
 from findajob.evals import made_up_data, report, stats
 from findajob.evals.report import render_page, summarize
+from findajob.profile import target_company_names
 from tests.test_eval_learning_loop import DATA_DIR, REPO_ROOT, _no_calls, scratch  # noqa: F401
 
 # ---------------------------------------------------------------- builders
@@ -199,7 +200,8 @@ FIXED_PARAGRAPHS = [
     "| The old hint | The list of turned-down jobs that findajob gave the AI until 2026-11-30, when it was dropped "
     "(#1391). |\n"
     "| The learning trial | The no-history scores, then lowered by code that compares each job with similar past "
-    "jobs. findajob runs this alongside its real scores today without changing any of them. |\n"
+    "jobs. findajob runs this alongside its real scores and changes them only on an instance where it has been "
+    "switched on. |\n"
     "| Hint plus trial | The old hint's scores, lowered by the same code. |",
     "Hint plus trial counts the history twice: once in the hint the AI read, and again in the code. Its numbers are "
     "shown because they help decide whether the hint should stay if the trial is ever switched on, but they are not "
@@ -757,6 +759,24 @@ def test_replay_needs_no_llm_and_matches(
     capsys.readouterr()
     assert ll.main(argv, base_dir=scratch, results_dir=tmp_path / "results", page_path=page) == 2
     assert "already exists" in capsys.readouterr().err
+
+
+def test_replay_passes_the_profiles_target_companies_to_build_results(
+    scratch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved_run: dict
+) -> None:
+    _no_calls(monkeypatch)
+    seen: dict = {}
+    real = ll.build_results
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ll, "build_results", spy)
+    path = _write(tmp_path / "run.json", saved_run)
+    assert ll.main(["--replay", str(path)], base_dir=scratch, page_path=tmp_path / "p.md") == 0
+    assert list(seen["tier1_companies"]) == target_company_names(made_up_data.load_data().profile_text)
+    assert list(seen["tier1_companies"])
 
 
 def test_replay_recomputes_the_trial_from_the_saved_scores(

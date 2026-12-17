@@ -141,3 +141,17 @@ def test_rescore_skips_operator_acted_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["rescore_all.py", "--include-operator"])
     rescore_all.main()
     assert _scores(db) == {"j_op": 2, "j_llm": 2}
+
+
+def test_min_score_selects_lowered_row_by_base_score(tmp_path, monkeypatch):
+    db = _seed_operator_and_llm_rows(tmp_path, monkeypatch)
+    conn = sqlite3.connect(db)
+    # j_llm: the AI said 8, the learning trial lowered it to 6.
+    conn.execute("UPDATE jobs SET llm_relevance_score=8, relevance_score=6 WHERE id='j_llm'")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(sys, "argv", ["rescore_all.py", "--stage", "scored", "--min-score", "7"])
+
+    rescore_all.main()
+
+    assert _scores(db)["j_llm"] == 2

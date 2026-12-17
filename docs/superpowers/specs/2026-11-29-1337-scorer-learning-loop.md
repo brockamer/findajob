@@ -195,7 +195,7 @@ All constants live in one frozen `LoopParams` (θ, half-life, k, thresholds, cap
 
 - **Prefilter, `manual_review` and null-score rows** get no shadow result.
 - **The location cap is preserved**, because the delta only lowers.
-- **The Tier 1 floor is not.** The role file promises at least 6 (`config/roles/job_scorer.md:86-88`), and a would-score may fall below it. Switch-on must decide this (§7.3).
+- **The Tier 1 floor is kept (#1391, decision M1).** The role file promises at least 6 (`config/roles/job_scorer.md`, "TIER 1 COMPANY EXCEPTION"). `LoopParams.tier1_floor = 6` makes the would-score `max(would, min(base, 6))` for a Tier 1 job, so the floor never raises a score and never lowers a job below 6. Tier 1 means a name in the profile's `Target Companies / Organizations` section (`findajob.profile.target_company_names`), matched on word boundaries with a blank guard: the same list the prompt names. `jobs.company_tier` and `config/target_companies.md` are other lists and are not used. A profile with no such section has no floor. `LOOP_VERSION` is `outcome-v2`.
 
 ### 3.6 Eligibility
 
@@ -219,16 +219,17 @@ Rows that are never eligible:
 - **Eligibility in the WHERE clause.** Each UPDATE carries `stage='scored' AND scored_by='llm' AND llm_relevance_score=?`, so an operator act or a re-score between compute and write leaves the row alone.
 - **No audit rows.** It writes no `audit_log` row, because the score does not change.
 - **No `feedback_log` writes, no LLM call, no cost.**
-- **No web request runs it.** A reject, un-reject, reason edit or scope edit is reflected at the next triage run. The shared score writer (§4.2) resets a row's shadow columns whenever it writes a new LLM score, so no row shows a result computed for an older score.
+- **In `shadow` and `off`, no web request runs it.** A reject, un-reject, reason edit or scope edit is reflected at the next triage run. With `on`, the web hooks of decision (w) re-run it. The shared score writer (§4.2) resets a row's shadow columns whenever it writes a new LLM score, so no row shows a result computed for an older score.
 
-`FINDAJOB_LEARNED_ADJUSTMENT` takes two values:
+`FINDAJOB_LEARNED_ADJUSTMENT` takes three values (#1391 added `on`; the paragraphs above describe `shadow`):
 
 | Value | Effect |
 |---|---|
-| `shadow` (default) | The pass runs. |
-| `off` | The pass does not run. The job-page sentence and the weekly sentence are not shown. |
+| `shadow` (default) | The pass records evidence at the end of a run and changes no score. At the start of a run, and in the one-shot command, it puts any lowered score back. |
+| `on` | The pass writes the would-score to `relevance_score` at the start and end of a run, with an audit row per change (`changed_by='scorer_loop'`), and the web hooks re-run it (§7.3, D4). |
+| `off` | The pass writes no evidence. It puts any lowered score back. The job-page sentence and the weekly sentence are not shown. |
 
-Any other value is treated as `off` and logged. No `on` value exists until switch-on.
+Any other value is treated as `off` and logged. The default stays `shadow`, so an upgrade changes no score (§7.3).
 
 ### 3.8 Visibility in shadow
 
@@ -253,7 +254,7 @@ Not in shadow scope: anything on the board, the filter-proposals panel (its copy
 
 - **No gate is needed in shadow:** it changes no score and is visible on the materials page and in the counts.
 - **Prefilter.** The prefilter runs first and returns before the LLM (`src/findajob/scoring.py:176-180`). Prefilter rows are never eligible. Applying a filter proposal sets `scored_by='prefilter_stage1'` (`src/findajob/filter_proposals.py:184`), so those rows stop being eligible.
-- **Filter proposals are unchanged in shadow.** `relevance_score` is never lowered, so false-positive mining and the danger check read the same scores as today. Switch-on must re-read them from the base score (§7.3).
+- **Filter proposals are unchanged in shadow.** `relevance_score` is never lowered, so false-positive mining and the danger check read the same scores as today. With `on` they read the base score (decision D2): the AI's own score, not a lowered one and not a stale value a rule left behind. The danger check, its preview, the rejection analysis, the target-company mis-score check and `rescore_all.py --min-score` use `findajob.score_basis.base_score` / `BASE_SCORE_SQL`, and `feedback_log.relevance_score` stores the base score at the reject.
 
 ## 4. Data and schema
 
@@ -422,7 +423,9 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - The shadow visibility in §3.8 (one task, last in PR 2).
 - Docs.
 
-### 7.3 Switch-on: a future issue, not numbered yet
+### 7.3 Switch-on: built (#1391)
+
+**Built (#1391).** Rulings of 2026-12-16: build it; never lower a Tier 1 job below 6 (§8.2 item 2, resolved); the default stays `shadow`, with `on` set per instance; the old prompt hint stays dropped (#1394). The list below is the scope the build followed.
 
 **Entry criteria, all required:**
 
@@ -469,8 +472,10 @@ Banding the would-score next to the live score is in-instance evidence for the s
 
 ### 8.2 Open
 
+Item 2 is resolved (#1391): a would-score never takes a Tier 1 job below 6 (§3.5).
+
 1. **Are the constants right?** θ, the half-life, k, the thresholds and the caps are untested until #1331 runs. Measured once on made-up data with the shipped `LoopParams` (see `docs/evals.md`); not tuned. The tune split is held out.
-2. **Should a would-score below the Tier 1 floor stay possible at switch-on?** Not addressed by #1331.
+2. **Should a would-score below the Tier 1 floor stay possible at switch-on?** Resolved (#1391): no. The floor is 6 (§3.5).
 3. **Does the operator need a `level` scope?** Reasons such as "Too Senior" stay `none` until one exists. Not addressed by #1331.
 4. **Is containment too strict?** It misses reworded titles. Shadow evidence will show how often. On the made-up data the trial matched no history for 50 of the 128 role-pattern test jobs (status `no_match`), where half of the history titles are deliberately reworded (2026-11-30 run).
 5. **Should switch-on keep the hint and stack code on top, or drop the hint?** The derived arm (§5.2) informs this. On the made-up data, hint plus code showed no clear difference from today's hint alone (+36 jobs scored right, below the verdict bar); the derived arm counts the history twice, so this is a hint, not a fair comparison (2026-11-30 run).
@@ -565,6 +570,15 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - (q) Arm 2's hint is rendered through a scratch `feedback_log` (#1331), so it reuses the hint's own exclusions. This departs from §3.2's "without touching a database". The block shows at most six titles per reason, so a golden test pins it and the page says the AI saw only part of the history.
 - (r) `--repeat-arm1` is an optional third LLM pass (#1331), arm 1 scored again, which measures how far scores move between two runs of one prompt. It departs from "two LLM passes" when used. The probe always uses it, and without it the page says the movement was not measured.
 - (s) The history's `now` is fixed at `2026-11-01T00:00:00+00:00` and stored in `history.json` (#1331). Arm 3 and the derived arm never read the wall clock, so a replay gives the same answer on any day.
+
+- (t) **D1, the "No, this one's fine" mark needs no migration (#1391).** The tap writes `jobs.scored_by='operator'` and two `audit_log` rows with `changed_by='user'` (`relevance_score`, and `learned_adjustment` from `lowered` to `kept`). `audit_log` has no CHECK on `field_changed`, and every web reader of `audit_log` filters `field_changed='stage'`. The `learned_adjustment` row is the durable mark, because `write_score` resets `scored_by` to `llm` on a re-score; the mark excludes the job from eligibility and counts it as counter-evidence for its neighbours.
+- (u) **D2, the base score (#1391).** `base_score = max(llm_relevance_score or 0, relevance_score or 0)` when `scored_by='llm'`, otherwise `relevance_score`, and `None` when both are NULL. A plain max would be wrong after a filter proposal applies: it sets `relevance_score=1, scored_by='prefilter_stage1'` and leaves a stale `llm_relevance_score`. `BASE_SCORE_SQL` returns NULL when both are NULL.
+- (v) **D3, the tag and the undo follow row state, not the env (#1391).** "Lowered" means `scored_by='llm' AND llm_relevance_score IS NOT NULL AND relevance_score < llm_relevance_score`. The web process reads `data/.env` only at start, while cron jobs and scripts read it on every run.
+- (w) **D4, extra recompute triggers (#1391).** Besides un-reject, reason edit, scope edit and triage start and end, the recompute runs after "fine" (it adds counter-evidence) and after the ingest un-reject, and after a reject-reasons settings save. A new reject waits for the next triage run: it can only lower further. The web hooks do nothing unless the web process's mode is `on`; they never raise and log `learned_recompute_failed` on a failure.
+- (x) **D5, writes by mode and caller (#1391).** `off`: restore at triage start and end and in the command. `shadow`: restore at start; restore, then evidence at end; the command does restore, then evidence. `on`: apply at start, end, in the web hooks and in the command. Restore puts `relevance_score` back at `llm_relevance_score`; apply writes `relevance_score`, `shadow_adjustment` and `shadow_evidence` when the evidence changed or the score differs from the would-score. Every write is one conditional `UPDATE` (stage, `scored_by`, `llm_relevance_score`, the read `relevance_score`, no operator stage act, no kept mark) with its audit row in the same transaction. The loop's writes never touch `updated_at` or `stage_updated`, because `daily_stats` counts "new today" by `updated_at`.
+- (y) **D6, events (#1391).** `shadow_pass_complete` keeps its name and gains `mode`, `at` (`start`, `end`, `web` or `command`), `lowered`, `score_writes`, `moved_down` and `moved_up`. A new `learned_recompute_complete` event carries the per-call totals. A web-hook failure logs `learned_recompute_failed`; a triage failure keeps `shadow_pass_failed` and rolls back.
+- (z) **A5 and A6 (#1391).** The tag shows on All jobs rows, the Next steps deck card and the job page; the button is on the job page only, because a row is one link. A job lowered below 7 leaves Next steps and the deck (they read the live score); it shows in All jobs under 5–6 or below 5 and on its own page. After "fine", the job page still shows "Similar to N jobs you passed on."
+- (aa) **M1, the Tier 1 source (#1391).** See §3.5. The eval passes the made-up profile's Target Companies section the same way; that section lists three made-up companies. The floor never lifts a score above 6, so it cannot change how many jobs each way scores right. The 2026-12-17 run includes the floor: the learning trial scored 1,169 of 1,256 jobs right (93%), against 1,122 (89%) with no history and 1,024 (82%) with the old hint.
 
 ## 11. Outcomes (#1338)
 
@@ -695,4 +709,3 @@ Banding the would-score next to the live score is in-instance evidence for the s
 - §4.3: the neighbour `outcome` field.
 - §5.3: "built; see §11".
 - Decisions made during implementation: items (h) to (l), added when #1338 was built; items (m) and (n), added when #1339 was built; items (o) to (s), added when #1331 was built.
-

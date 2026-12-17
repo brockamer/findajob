@@ -76,19 +76,30 @@ def cmd_feedback_review() -> None:
     # What findajob is learning from the passes (#1337). Its own guard: a database
     # without the learning columns must not stop the push.
     try:
-        if learned_adjustment_mode() == "shadow":
+        mode = learned_adjustment_mode()
+        if mode in ("shadow", "on"):
             learning_conn = db_connect()
             try:
-                summary = weekly_summary(learning_conn, now=datetime.now(UTC))
+                if mode == "on":
+                    summary = weekly_summary(learning_conn, now=datetime.now(UTC), lowered_only=True)
+                else:
+                    summary = weekly_summary(learning_conn, now=datetime.now(UTC))
             finally:
                 learning_conn.close()
             if summary is not None and summary.top_reason:
-                body += (
-                    "\nfindajob is learning from the jobs you turn down. "
-                    f"This week it would have ranked {_p(summary.count, 'new job')} lower because "
-                    f"{'it looks' if summary.count == 1 else 'they look'} like ones you passed on "
-                    f'for "{summary.top_reason}". It isn\'t acting on this yet.'
-                )
+                looks = "it looks" if summary.count == 1 else "they look"
+                if mode == "on":
+                    body += (
+                        f"\nfindajob ranked {_p(summary.count, 'new job')} lower because "
+                        f'{looks} like ones you passed on for "{summary.top_reason}".'
+                    )
+                else:
+                    body += (
+                        "\nfindajob is learning from the jobs you turn down. "
+                        f"This week it would have ranked {_p(summary.count, 'new job')} lower because "
+                        f'{looks} like ones you passed on for "{summary.top_reason}". '
+                        "It isn't acting on this yet."
+                    )
     except sqlite3.Error as e:
         log_event("learning_summary_unavailable", error=str(e))
 

@@ -34,6 +34,7 @@ from fastapi.responses import HTMLResponse
 
 from findajob import actions, config_loader
 from findajob.config_loader import ConfigError, load_reject_reasons
+from findajob.score_basis import is_lowered
 from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, job_actions, job_story, new_matches, posting_view
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
@@ -57,7 +58,8 @@ _CHOICE_STYLE = {"research": "primary", "later": "", "pass": ""}
 
 _COLUMNS = (
     "id, fingerprint, title, company, location, remote_status, raw_jd_text, relevance_score, "
-    "strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, created_at, synthetic, "
+    "llm_relevance_score, scored_by, strengths_alignment, ai_notes, comp_estimate, known_contacts, stage, "
+    "created_at, synthetic, "
     "dupe_of, score_flag_reason, jd_clean_md, jd_clean_key"
 )
 
@@ -133,6 +135,7 @@ def _card(db: sqlite3.Connection, item: new_matches.QueueItem) -> dict[str, Any]
         "company": row["company"] or "",
         "check": check,
         "score": row["relevance_score"],
+        "lowered": is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"]),
         # A check card says why it needs a look; a match card says only that research stopped.
         "line": decide.check_reason(row["score_flag_reason"], row["raw_jd_text"], row["relevance_score"])
         if check

@@ -15,6 +15,7 @@ from findajob.notifications.ntfy import db_connect, recent_log_events, send
 from findajob.paths import BASE, resolve_prep_folder
 from findajob.prep.quarantine import tracked_top_level_folder_names
 from findajob.profile import target_role_text
+from findajob.score_basis import BASE_SCORE_SQL
 
 #: A board dead this long (from ``first_dead_at``) whose latest lookup is still unreachable gets the WARN (R4).
 UNREACHABLE_ALERT_AFTER = timedelta(days=7)
@@ -418,6 +419,20 @@ def _key_refused_line(events: list[dict]) -> str | None:
     )
 
 
+def _low_scoring_rows(conn: sqlite3.Connection, cutoff: str) -> list[sqlite3.Row]:
+    """Scored or manual-review jobs created since ``cutoff`` whose AI (base) score is 3-6 (#1391)."""
+    return conn.execute(
+        f"""
+        SELECT title, company, {BASE_SCORE_SQL("jobs")} AS relevance_score FROM jobs
+        WHERE {BASE_SCORE_SQL("jobs")} BETWEEN 3 AND 6
+          AND created_at >= ?
+          AND stage IN ('scored', 'manual_review')
+          AND archived_at IS NULL
+    """,
+        (cutoff,),
+    ).fetchall()
+
+
 def cmd_health_check() -> None:
     events = recent_log_events(hours=25)
 
@@ -580,16 +595,7 @@ def cmd_health_check() -> None:
     from findajob.config_loader import is_company_of_interest
 
     cutoff = (datetime.now(UTC) - timedelta(days=TARGET_LOWSCORE_DAYS)).isoformat()
-    low_target = conn.execute(
-        """
-        SELECT title, company, relevance_score FROM jobs
-        WHERE relevance_score BETWEEN 3 AND 6
-          AND created_at >= ?
-          AND stage IN ('scored', 'manual_review')
-          AND archived_at IS NULL
-    """,
-        (cutoff,),
-    ).fetchall()
+    low_target = _low_scoring_rows(conn, cutoff)
     mis_scored = [
         (r["title"], r["company"], r["relevance_score"]) for r in low_target if is_company_of_interest(r["company"])
     ]

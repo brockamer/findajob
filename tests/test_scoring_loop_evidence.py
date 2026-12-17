@@ -357,7 +357,7 @@ def test_digest_changes_when_only_a_reject_reason_changes():
 
 def test_evidence_shape_and_rounding():
     r = run(three_rejects(), [adv("a1", "Grant Writer", "Riverbend Foundation")])
-    ev = r.evidence(NOW)
+    ev = r.evidence(NOW, mode="shadow")
     assert list(ev) == [
         "v",
         "mode",
@@ -366,13 +366,14 @@ def test_evidence_shape_and_rounding():
         "would_score",
         "delta",
         "role",
+        "tier1_floor",
         "company",
         "neighbors",
         "corpus_size",
         "key_digest",
         "computed_at",
     ]
-    assert ev["v"] == "outcome-v1" == sl.LOOP_VERSION
+    assert ev["v"] == "outcome-v2" == sl.LOOP_VERSION
     assert ev["mode"] == "shadow"
     assert ev["status"] == "below_threshold"
     assert ev["role"] == {"R": 3.0, "A": 1.0, "share": 0.429, "n": 3, "target_role_cap": False}
@@ -386,7 +387,7 @@ def test_evidence_shape_and_rounding():
 def test_evidence_is_json_serialisable():
     import json
 
-    json.dumps(run(three_rejects()).evidence(NOW))
+    json.dumps(run(three_rejects()).evidence(NOW, mode="shadow"))
 
 
 def test_from_records_builds_target_lines_and_idf():
@@ -396,3 +397,59 @@ def test_from_records_builds_target_lines_and_idf():
     assert frozenset({"charge", "nurse"}) in h.target_lines
     assert all(line for line in h.target_lines)
     assert h.now == NOW
+
+
+# ---------------------------------------------------------------- Tier 1 floor (#1391)
+
+
+def _tier1_two_drop(base, tier1):
+    rejects = [rej(f"r{i}", "Grant Writer", f"Co{i}") for i in range(3)]
+    return run(rejects, base=base, tier1=tier1)
+
+
+def test_tier1_base_7_floors_at_6():
+    r = _tier1_two_drop(7, True)
+    assert r.would_score == 6 and r.tier1_floor is True
+    assert r.delta == -1 and r.status == "would_lower"
+
+
+def test_tier1_base_8_floors_at_6():
+    assert _tier1_two_drop(8, True).would_score == 6
+
+
+def test_tier1_base_5_stays_5():
+    r = _tier1_two_drop(5, True)
+    assert r.would_score == 5 and r.tier1_floor is True
+    assert r.status == "below_threshold" and r.delta == 0
+
+
+def test_non_tier1_base_7_drops_to_5():
+    r = _tier1_two_drop(7, False)
+    assert r.would_score == 5 and r.tier1_floor is False
+
+
+def test_tier1_default_off_keeps_v1_equivalence():
+    assert (
+        _tier1_two_drop(7, False).would_score
+        == run([rej(f"r{i}", "Grant Writer", f"Co{i}") for i in range(3)], base=7).would_score
+    )
+
+
+def test_evidence_writes_mode_and_flag():
+    ev = _tier1_two_drop(7, True).evidence(NOW, mode="on")
+    assert ev["mode"] == "on" and ev["tier1_floor"] is True
+
+
+def test_is_tier1_matching():
+    assert sl.is_tier1("Acme Inc", ["Acme"])
+    assert not sl.is_tier1("GreenApple", ["Apple"])
+    assert not sl.is_tier1("", ["Acme"])
+    assert not sl.is_tier1("  ", ["Acme"])
+    assert not sl.is_tier1("Acme", [])
+    assert not sl.is_tier1("Acme", [""])
+
+
+def test_is_tier1_matches_an_identical_name_that_ends_in_punctuation():
+    assert sl.is_tier1("Mason Works!", ["Mason Works!"])
+    assert sl.is_tier1("  mason   WORKS! ", ["Mason Works!"])  # casefold and whitespace only
+    assert not sl.is_tier1("Stonemason Works!", ["Mason Works!"])

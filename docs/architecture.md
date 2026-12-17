@@ -95,8 +95,8 @@ Everything between them is mediated by SQLite.
           └────────────┬────────────────┘
                        │
           ┌────────────▼────────────────┐
-          │  Shadow pass (#1337)        │
-          │  would-score evidence only  │
+          │  Learning pass (#1337,#1391)│
+          │  evidence; lowers if `on`   │
           └────────────┬────────────────┘
                        │
           ┌────────────▼────────────────┐
@@ -114,28 +114,37 @@ actually run on a given stack is gated by `config/active_sources.txt` and each
 adapter's own `is_configured()` check, so an unconfigured source is skipped
 rather than erroring.
 
-After the SQLite write, `findajob.scoring_loop.run_shadow_pass` records a
-would-score and its evidence for each eligible job (#1337). It reads the
+A learning pass (`findajob.scoring_loop.recompute`, #1337, #1391) runs at the start and at the end of every triage run, and `FINDAJOB_LEARNED_ADJUSTMENT` selects what it does. It reads the
 operator's reject reasons (through `reject_reasons.yaml`'s `scorer_scope`), the
 jobs the operator advanced, their interview, offer and company-rejection
 outcomes (`findajob.outcomes`, #1338; an outcome only re-weights the advance its
-job already has) and the titles in the database. It writes
-`shadow_adjustment` and `shadow_evidence` and nothing else: it never changes
-`relevance_score`, writes no audit or feedback row and calls no LLM. A job is
+job already has) and the titles in the database, and works out a would-score and its evidence for each eligible job. It calls no LLM and has no cost row. A job is
 eligible when it is in `scored` with `score_status='scored'`, `scored_by='llm'`,
-not synthetic, not a duplicate, has a non-NULL `llm_relevance_score`, and no audit
-row moves it to a stage past `scored`. A job the operator has acted on keeps its
-frozen evidence. `FINDAJOB_LEARNED_ADJUSTMENT` selects `shadow` (default) or `off`
-and is read on every call. An empty value or `shadow` runs the pass, `off` skips
-it, and any other value (there is no `on`) logs `learned_adjustment_invalid` and
-counts as off. The pass never raises into triage. It logs `shadow_pass_complete`
-(`eligible`, `would_lower`, `would_drop_below_7`, `written`, `loop_version`,
-`corpus_size`, `outcome_records`, `duration_ms`) when it finishes, `shadow_history_unavailable` when it cannot read
-its history, and `shadow_pass_failed` when it fails.
+not synthetic, not a duplicate, has a non-NULL `llm_relevance_score`, no audit
+row moves it to a stage past `scored`, and the operator has not marked it "No, this one's fine". A job the operator has acted on keeps its
+frozen evidence and its score.
+
+| Mode | Triage start | Triage end |
+|---|---|---|
+| `shadow` (default; an empty value counts as `shadow`) | Puts any lowered score back at the AI's score | Puts any lowered score back, then writes `shadow_adjustment` and `shadow_evidence`. It never changes `relevance_score` otherwise |
+| `on` | Applies | Applies: writes `relevance_score`, `shadow_adjustment` and `shadow_evidence` |
+| `off` (an unknown value logs `learned_adjustment_invalid` and counts as `off`) | Restores | Restores |
+
+Applying lowers `relevance_score` to the would-score and writes one `audit_log` row per change (`field_changed='relevance_score'`, `changed_by='scorer_loop'`). Restoring puts `relevance_score` back at `llm_relevance_score` with the same kind of row. Every write is one conditional `UPDATE` that misses when the job's stage, score or mark changed since the history was read, so the pass never overwrites an operator act. In `on` the pass also never writes a score ranked from inputs older than another connection's commit. It ranks with no lock, then opens `BEGIN IMMEDIATE`, reads its inputs again (the history without the clock, the reject-reason scopes, the target-role lines and the Tier 1 names from the profile: `scoring_loop.ranking_inputs`) and writes every change in that one transaction only if they equal the ones it ranked from. A commit that changes none of them, such as view state or a cost row, does not stop it. If they changed (an un-reject in the web app, say), it writes nothing, releases the lock and ranks again from the new inputs, up to three times; after that it logs `learned_recompute_stale` and leaves the scores to the next pass. The write lock is held for the re-read and the writes, not while the pass ranks. In `off` the pass reads neither the profile nor the scorer scopes, and in `shadow` it puts lowered scores back before it reads them, so a missing profile or a bad `scorer_scope` never blocks a restore. The pass writes neither `updated_at` nor `stage_updated`. Applying with the same history changes nothing, so a second run writes no score.
+
+The web write paths that can raise a score re-run the pass at once when the web process's mode is `on` (un-reject, a reject-reason change, "No, this one's fine", the ingest un-reject and a reject-reasons settings save). They do nothing otherwise. A new reject can only lower more, so it waits for the next triage run. Other changes that can raise a score also wait for the next triage run: moving a similar job forward (research, apply) and an edit of `reject_reasons.yaml` or the profile through `/config/`. `python scripts/recompute_learned_scores.py` runs the same pass by hand (`--dry-run` writes nothing).
+
+A would-score never takes a job below 6 when its company is a Tier 1 target: a name in the profile's `Target Companies / Organizations` section, matched on word boundaries (`findajob.profile.target_company_names`). The floor never raises a score. A profile with no such section has no floor. `LOOP_VERSION` is `outcome-v2`, so the first pass after an upgrade rewrites each eligible job's stored evidence once (shadow columns only).
+
+The pass logs `shadow_pass_complete` (`eligible`, `would_lower`, `would_drop_below_7`, `written`, `mode`, `at`, `lowered`, `score_writes`, `moved_down`, `moved_up`, `loop_version`,
+`corpus_size`, `outcome_records`, `duration_ms`) and `learned_recompute_complete` (`mode`, `at`, `restored`, `lowered`, `score_writes`, `ranked_lower`, `evidence`) when it finishes, `shadow_history_unavailable` when it cannot read
+its history, `shadow_pass_failed` when it fails in triage (the pass rolls back and never stops the run) and `learned_recompute_failed` when a web hook fails (the hook never raises into the request). `at` is `start`, `end`, `web` or `command`.
+
+Everything that treats `relevance_score` as the AI's opinion reads the base score instead (`findajob.score_basis`: `base_score`, `BASE_SCORE_SQL`). Filter proposals, the rejection analysis, the target-company mis-score check and `rescore_all.py --min-score` all use it, so a lowered score does not feed back into the loop. `feedback_log.relevance_score` stores the base score at the time of the rejection.
 
 The read-only `/board/score-check/` page (opened from Learned) compares interview rates across score bands for decided applications, using `findajob.outcomes` (#1339). The same reader (`findajob.calibration`) also bands `llm_relevance_score` and the frozen would-score as measurement data for #1331 and the switch-on check; that data is never shown on a page.
 
-The #1331 harness (`findajob.evals`) runs the scorer with and without the hint on made-up data and replays the shadow code over both. The results are in `docs/evals.md`.
+The #1331 harness (`findajob.evals`) runs the scorer with and without the hint on made-up data and replays the learning code (with the Tier 1 floor) over both. The results are in `docs/evals.md`.
 
 ---
 
@@ -311,8 +320,8 @@ jd_clean_key TEXT                -- key of the text jd_clean_md was made from (F
 remote_status TEXT               -- Remote | Hybrid | On-site | Unknown
 relevance_score INTEGER          -- 1–10 from LLM scorer
 llm_relevance_score INTEGER      -- the LLM's own score; NULL for prefilter and manual-review rows (#1337)
-shadow_adjustment INTEGER        -- shadow loop's would-score delta, 0 when none (default 0, never applied) (#1337)
-shadow_evidence TEXT             -- shadow loop's evidence JSON; NULL until the pass writes it (#1337)
+shadow_adjustment INTEGER        -- the trial's would-score delta, 0 when none (default 0); applied to relevance_score only when FINDAJOB_LEARNED_ADJUSTMENT=on (#1337, #1391)
+shadow_evidence TEXT             -- the trial's evidence JSON; NULL until the pass writes it (#1337)
 interview_likelihood INTEGER     -- 1–10 from LLM scorer
 strengths_alignment TEXT
 industry_sector TEXT
@@ -348,7 +357,10 @@ field_changed TEXT
 old_value TEXT
 new_value TEXT
 changed_at TEXT DEFAULT (datetime('now'))
-changed_by TEXT DEFAULT 'system' -- 'user' | 'outreach_button' | 'gmail_rejection_detector' | ...
+changed_by TEXT DEFAULT 'system' -- 'user' | 'outreach_button' | 'gmail_rejection_detector' | 'scorer_loop' | ...
+                                    -- 'scorer_loop' rows: relevance_score (lowered or put back by the learning trial);
+                                    -- 'No, this one's fine' writes two 'user' rows: relevance_score and
+                                    -- field_changed='learned_adjustment' ('lowered' -> 'kept') (#1391)
 ```
 
 **`cost_log`** — one row per LLM call; the authoritative spend ledger
@@ -365,7 +377,7 @@ cost_usd REAL                    -- from OpenRouter's response.usage.cost — no
 logged_at TEXT DEFAULT (datetime('now'))
 ```
 
-**`feedback_log`** — rejection history that feeds filter proposals and the shadow loop
+**`feedback_log`** — rejection history that feeds filter proposals and the learning loop; `relevance_score` holds the base score (the AI's own), not a lowered one (#1391)
 ```
 id INTEGER PRIMARY KEY AUTOINCREMENT
 job_id TEXT
@@ -411,7 +423,7 @@ created_at TEXT DEFAULT (datetime('now'))
 | JSON output validation | `jsonschema` validates every LLM scoring response. Malformed output → manual_review, not a crash. |
 | Web materials viewer (not Drive) | Prep folders are served locally via uvicorn/FastAPI — no cloud sync dependency. Markdown rendered inline; `.docx` offered as download. |
 | Web POST handlers are the sole write surface | Every STATUS / REJECT_REASON transition is a `request_*` gate function in `findajob.actions`. The board handler (`findajob.web.routes.board_actions`), the materials handler where one exists and the job-page routes (`/jobs/{fp}/…`) call it and respond in the same request (the rejections review queue calls `handle_not_selected` directly) — no poll cycle, no mirror table, single source of truth in SQLite. |
-| Learning loop runs in shadow first | The scorer's prompt carries no rejection history: the hint it used to carry was dropped after the #1331 eval (#1391). A deterministic pass (`findajob.scoring_loop`, code, not prompt) records what the score would be if the operator's reject reasons were applied, and never changes `relevance_score`. There is no mode that applies it. Switching it on needs the #1331 results (`docs/evals.md`), a review of the stored shadow evidence and the operator's decision. The user sees only plain sentences about turned-down jobs, never scores. |
+| Learning loop is opt-in per instance, and never lowers a Tier 1 job below 6 | The scorer's prompt carries no rejection history: the hint it used to carry was dropped after the #1331 eval (#1391). A deterministic pass (`findajob.scoring_loop`, code, not prompt) works out what the score would be if the operator's reject reasons were applied. By default (`shadow`) it records that and changes no score. `FINDAJOB_LEARNED_ADJUSTMENT=on` applies it, so an upgrade alone changes no score. Every change is audited, a lowered job shows a plain tag with a one-tap "No, this one's fine", and `off` puts every lowered score back. A job whose company is in the profile's Target Companies section is never lowered below 6, because the scorer's own prompt promises the same floor. The user sees plain sentences about turned-down jobs, never score arithmetic. |
 | `abbrev_title()` in folder names | Same-day preps for the same company would overwrite each other without title disambiguation. HHMMSS suffix prevents same-title same-day overwrites. |
 | One instance per person (not tenancy inside one instance) | An instance holds one person's materials and one set of keys in its own `state/` directory. Running findajob for several people means one instance each (Decision 37(c) in [`roadmap.md`](roadmap.md)). Keeping each instance's keys separate is the operator's job; the code does not enforce it. Who controls what, and what leaves the host: [`operations/data-handling.md`](operations/data-handling.md). |
 

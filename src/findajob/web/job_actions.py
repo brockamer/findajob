@@ -84,6 +84,7 @@ NOTICES: dict[str, str] = {
     "queue_full": "findajob is already working on other jobs. Try again in a few minutes.",
     "prep_running": "findajob is still working on this job. Try again when it finishes.",
     "undo_expired": "It's too late to undo that here.",
+    "save_busy": "findajob is busy right now. Try again in a minute.",
     "stale": "This job changed since the page loaded. Here's where it is now.",
     "pick_job": "Choose the job this rejection was for.",
     "missing_target": "Choose the job this rejection was for.",
@@ -97,6 +98,7 @@ NOTICES: dict[str, str] = {
 DONE_NOTICES: dict[str, str] = {
     "hidden": "findajob will hide jobs like this from now on.",
     "notes_saved": "Notes saved.",
+    "score_restored": "Back to how findajob first ranked it.",
     "brought_back": "Brought back. This job is in your lists again.",
 }
 

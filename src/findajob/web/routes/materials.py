@@ -652,7 +652,7 @@ def folder_view(
     # What findajob has learned from jobs the operator turned down (#1337).
     learned = (
         turned_down_summary(read_evidence(row["shadow_evidence"]))
-        if row is not None and learned_adjustment_mode() == "shadow"
+        if row is not None and learned_adjustment_mode() in ("shadow", "on")
         else None
     )
 

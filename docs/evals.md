@@ -1,12 +1,12 @@
 # Does findajob score better when it knows what you turned down?
 
-_Last run: 2026-11-30 (UTC)._
+_Last run: 2026-12-17 (UTC)._
 
 findajob learns from the jobs you turn down and from what happened with the ones you applied to. This page checks whether that makes its scores better. It uses only made-up jobs, a made-up candidate and a made-up history: no real person's search, and no data from any findajob instance. There is one made-up candidate, a nurse moving into nurse leadership or clinical education. So this page shows whether the learning can help when a pattern is there, not that it helps every user.
 
 ## The short answer
 
-The old hint scored fewer of the made-up jobs right than no history did. The learning trial scored more jobs right than no history did, and more than lowering the same number of jobs at random would have. The learning trial scored more jobs right than the old hint. The learning trial did not push any of the candidate's own target-title jobs below 7. 1 of the 1,256 jobs got no score from the AI in at least one run and are left out of every comparison.
+The old hint scored fewer of the made-up jobs right than no history did. The learning trial scored more jobs right than no history did, and more than lowering the same number of jobs at random would have. The learning trial scored more jobs right than the old hint. The learning trial did not push any of the candidate's own target-title jobs below 7.
 
 These results come from made-up data. They switch nothing on: whether the learning trial should ever change real scores is the operator's decision.
 
@@ -18,7 +18,7 @@ findajob scored the same made-up jobs in four ways.
 |---|---|
 | No history | Nothing about past choices. |
 | The old hint | The list of turned-down jobs that findajob gave the AI until 2026-11-30, when it was dropped (#1391). |
-| The learning trial | The no-history scores, then lowered by code that compares each job with similar past jobs. findajob runs this alongside its real scores today without changing any of them. |
+| The learning trial | The no-history scores, then lowered by code that compares each job with similar past jobs. findajob runs this alongside its real scores and changes them only on an instance where it has been switched on. |
 | Hint plus trial | The old hint's scores, lowered by the same code. |
 
 Hint plus trial counts the history twice: once in the hint the AI read, and again in the code. Its numbers are shown because they help decide whether the hint should stay if the trial is ever switched on, but they are not a fair comparison with the other three ways.
@@ -31,26 +31,25 @@ Each made-up job has a label written in advance: a good fit for the made-up cand
 
 | Way | Jobs scored right | Poor fits shown (7 or more) | Good fits hidden (6 or less) |
 |---|---|---|---|
-| No history | 1,118 of 1,255 (89%) | 58 | 79 |
-| The old hint | 1,027 of 1,255 (82%) | 52 | 176 |
-| The learning trial | 1,157 of 1,255 (92%) | 16 | 82 |
-| Hint plus trial | 1,063 of 1,255 (85%) | 2 | 190 |
+| No history | 1,122 of 1,256 (89%) | 58 | 76 |
+| The old hint | 1,024 of 1,256 (82%) | 48 | 184 |
+| The learning trial | 1,169 of 1,256 (93%) | 6 | 81 |
+| Hint plus trial | 1,059 of 1,256 (84%) | 1 | 196 |
 
 ## Differences
 
 | Comparison | Jobs that changed sides | Net change in jobs scored right | Verdict |
 |---|---|---|---|
-| The old hint against no history | 105 | -91 | Worse |
-| The learning trial against no history | 45 | +39 | Better |
-| The learning trial against the old hint | 138 | +130 | Better |
-| Hint plus trial against the old hint | 64 | +36 | No clear difference |
-| No history, scored a second time, against the first time | 26 | +0 | No clear difference |
+| The old hint against no history | 128 | -98 | Worse |
+| The learning trial against no history | 57 | +47 | Better |
+| The learning trial against the old hint | 161 | +145 | Better |
+| Hint plus trial against the old hint | 59 | +35 | No clear difference |
 
 - The same jobs go through every way, so each comparison looks only at the jobs that land on different sides of 7.
 - Similar jobs were made from the same template and tend to be scored alike, so they are counted together in groups of 8. A difference counts only when it holds across many groups, not just a few: a verdict needs at least 10 groups that differ, and a result that would happen by chance less than 1 time in 20.
 - The learning trial can only lower a score, and only a job scored 7 or 8 can drop below 7. Lowering such jobs at random would already help whenever many of them are poor fits. So the learning trial counts as better only if the jobs it lowered were poorer fits than the jobs scored 7 or 8 in general, by a margin that would happen by chance less than 1 time in 200.
-- Some poor fits can only be spotted from past rejections. With no history, the AI scored 126 of these 184 jobs 6 or below, 43 at 7 or 8, and 15 at 9 or 10. The learning trial can only move the 7s and 8s below 7, so that is how much room it had.
-- Only 43 of the 184 jobs that past rejections should catch started at 7 or 8. The test assumed most would, so it is less likely than planned to catch a real improvement.
+- Some poor fits can only be spotted from past rejections. With no history, the AI scored 126 of these 184 jobs 6 or below, 53 at 7 or 8, and 5 at 9 or 10. The learning trial can only move the 7s and 8s below 7, so that is how much room it had.
+- Only 53 of the 184 jobs that past rejections should catch started at 7 or 8. The test assumed most would, so it is less likely than planned to catch a real improvement.
 - The checks behind these rules are in [the sample-size note](superpowers/experiments/2026-11-30-1331-eval-power.md).
 
 ## The candidate's own target titles
@@ -59,10 +58,10 @@ The made-up candidate's profile names the jobs they are looking for. The made-up
 
 | Way | Target-title jobs scored 6 or less | Of those, 7 or more before this way | Scored lower (by any amount) |
 |---|---|---|---|
-| No history | 0 of 96 | — | — |
-| The old hint | 2 of 96 | 2 | 55 |
-| The learning trial | 0 of 96 | 0 | 0 |
-| Hint plus trial | 2 of 96 | 0 | 0 |
+| No history | 3 of 96 | — | — |
+| The old hint | 4 of 96 | 4 | 39 |
+| The learning trial | 3 of 96 | 0 | 0 |
+| Hint plus trial | 4 of 96 | 0 | 0 |
 
 ## Do higher scores lead to interviews? (made-up outcomes)
 
@@ -70,10 +69,10 @@ Each made-up job was also given a made-up outcome, drawn from its label before a
 
 | Way | 6 or lower | 7 | 8 | 9–10 | Answer |
 |---|---|---|---|---|---|
-| No history | 764 jobs, 7% interviews | 56 jobs, 30% interviews | 295 jobs, 22% interviews | 140 jobs, 26% interviews | Higher scores led to more interviews. |
-| The old hint | 867 jobs, 9% interviews | 162 jobs, 25% interviews | 202 jobs, 25% interviews | 24 jobs, 21% interviews | Higher scores led to more interviews. |
-| The learning trial | 809 jobs, 7% interviews | 95 jobs, 29% interviews | 230 jobs, 22% interviews | 121 jobs, 30% interviews | Higher scores led to more interviews. |
-| Hint plus trial | 931 jobs, 9% interviews | 140 jobs, 31% interviews | 161 jobs, 26% interviews | 23 jobs, 22% interviews | Higher scores led to more interviews. |
+| No history | 762 jobs, 7% interviews | 109 jobs, 18% interviews | 289 jobs, 24% interviews | 96 jobs, 30% interviews | Higher scores led to more interviews. |
+| The old hint | 880 jobs, 10% interviews | 144 jobs, 25% interviews | 209 jobs, 20% interviews | 23 jobs, 30% interviews | Higher scores led to more interviews. |
+| The learning trial | 819 jobs, 7% interviews | 126 jobs, 24% interviews | 221 jobs, 26% interviews | 90 jobs, 31% interviews | Higher scores led to more interviews. |
+| Hint plus trial | 939 jobs, 10% interviews | 124 jobs, 27% interviews | 170 jobs, 22% interviews | 23 jobs, 30% interviews | Higher scores led to more interviews. |
 
 ## The made-up data
 
@@ -87,14 +86,14 @@ Each made-up job was also given a made-up outcome, drawn from its label before a
 
 ## Versions
 
-- Date of this run: 2026-11-30
+- Date of this run: 2026-12-17
 - Scorer model: openrouter:deepseek/deepseek-v3.2, as reported by the AI provider for each call
-- Scorer instructions: `config/roles/job_scorer.md`, SHA-256 `cc060e29a4d62957f73d4c4ed504b1d412081a41fa48da413b67a653410e24af`
+- Scorer instructions: `config/roles/job_scorer.md`, SHA-256 `5eb7480738d09bd817c55c2d477d73e8449fdde0a2d69aae85f3d5bb18aac59b`
 - A later change to the scorer's model or instructions shows on this page only after the next run.
-- Learning trial: version `outcome-v1`, settings: company_mild_c 0.75, company_strong_c 1.5, date_by_outcome True, floor_score 2, half_life_days 180.0, high_base 9, high_floor 7, k 4.0, max_neighbors 5, max_total_drop 2, mild_n 2, mild_r 1.2, mild_share 0.75, strong_n 3, strong_r 2.5, strong_share 0.85, theta 0.6, w_interview 2.0, w_interview_rejected 1.5, w_offer 3.0
-- Made-up data: 1,755 titles in all; data SHA-256 `5322595900bc0178d898610d2a6dc7736a073285b84aa752488f5b159c55b5a6`
-- findajob version: 0.39.0
-- Cost of this run: $1.72, the sum of the AI provider's reported costs for each call. The estimate before the run was $4.77.
+- Learning trial: version `outcome-v2`, settings: company_mild_c 0.75, company_strong_c 1.5, date_by_outcome True, floor_score 2, half_life_days 180.0, high_base 9, high_floor 7, k 4.0, max_neighbors 5, max_total_drop 2, mild_n 2, mild_r 1.2, mild_share 0.75, strong_n 3, strong_r 2.5, strong_share 0.85, theta 0.6, tier1_floor 6, w_interview 2.0, w_interview_rejected 1.5, w_offer 3.0
+- Made-up data: 1,755 titles in all; data SHA-256 `3f43c6ce10cb660d0cb0b27ea00fc90b1cda6edd98f5b502c0c80c1a35e680a6`
+- findajob version: 0.47.0
+- Cost of this run: $1.31, the sum of the AI provider's reported costs for each call. The estimate before the run was $3.48.
 
 ## How and when this is re-run
 

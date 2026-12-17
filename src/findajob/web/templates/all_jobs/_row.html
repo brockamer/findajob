@@ -5,12 +5,12 @@
   gets a tick box tied to the page's bulk form, #1463). The full row is title and company, the status, the
   story and the chosen extras; the compact row is one line.
 #}
-{% from "ui/_components.html" import pill, match_mark, button %}
+{% from "ui/_components.html" import pill, match_mark, button, lowered_tag %}
 <li class="jrow{% if compact %} compact{% endif %}">
   {% if bulk_actions %}<input class="jtick" type="checkbox" name="fp" value="{{ r.fp }}" form="bulk-form" aria-labelledby="bulk-select-word jt-{{ r.fp }}">{% endif %}
   <div class="jmain"><a class="jtitle"{% if bulk_actions %} id="jt-{{ r.fp }}"{% endif %} href="{{ r.href }}{{ origin_query | default("") }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
   <div class="jstatus">
-    {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% endif %}
+    {% if not compact and r.score_for_mark is not none %}{{ match_mark(r.score_for_mark) }}{% if r.lowered %}{{ lowered_tag() }}{% endif %}{% endif %}
     {% if r.pill %}{{ pill(r.pill, r.tone) }}{% endif %}
     {% if compact and r.ago %}<span class="jago muted small">{{ r.ago }}</span>{% endif %}
     {% if archived_view %}{{ button(bring_back_label, "ghost", form=r.href ~ "unarchive" ~ (origin_query | default("")), size="sm") }}{% endif %}

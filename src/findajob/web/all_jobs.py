@@ -51,6 +51,7 @@ from urllib.parse import parse_qsl, quote, urlencode
 
 from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.audit import log_event
+from findajob.score_basis import is_lowered
 from findajob.web import decide, job_actions, job_story, view_prefs
 from findajob.web.filters.query import build_filter_clauses
 from findajob.web.filters.registry import ALL_JOBS_FILTERS, APPLIED_AT_SQL
@@ -485,7 +486,8 @@ JD_LEN_SQL = (
 # waitlisted one.
 _LIST_COLUMNS = (
     "jobs.id, jobs.fingerprint, jobs.title, jobs.company, jobs.location, jobs.remote_status, "
-    "jobs.relevance_score, jobs.stage, jobs.stage_updated, jobs.created_at, jobs.synthetic, jobs.dupe_of, "
+    "jobs.relevance_score, jobs.llm_relevance_score, jobs.scored_by, "
+    "jobs.stage, jobs.stage_updated, jobs.created_at, jobs.synthetic, jobs.dupe_of, "
     "jobs.comp_estimate, jobs.known_contacts, jobs.user_notes, jobs.strengths_alignment, jobs.ai_notes, "
     "jobs.score_flag_reason, jobs.reject_reason, jobs.prep_folder_path, jobs.speculative_briefing_folder, "
     f"{JD_LEN_SQL} AS jd_len"
@@ -644,6 +646,7 @@ class RowView:
     pill: str
     tone: str
     score_for_mark: int | float | None
+    lowered: bool
     story: str
     ago: str
     extras: tuple[str, ...]
@@ -744,6 +747,7 @@ def row_view(
         pill=pill,
         tone=tone,
         score_for_mark=score if stage in _MARK_STAGES and score is not None else None,
+        lowered=is_lowered(score, row["llm_relevance_score"], row["scored_by"]),
         story=story,
         ago=ago,
         extras=tuple(extras),

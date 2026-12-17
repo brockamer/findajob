@@ -6,7 +6,7 @@
   A card can have no choices (a duplicate): Skip, Open the job page and the posting always show. Ids for the keys (Task 7): #decide-research and #decide-later (the forms),
   #decide-pass (the details), #decide-skip (the link).
 #}
-{% from "ui/_components.html" import match_mark, sheet_trigger %}
+{% from "ui/_components.html" import match_mark, sheet_trigger, lowered_tag %}
 {% from "jobs/_hide_sheet.html" import hide_sheet %}
 {% from "jobs/_posting.html" import posting_block, tidy_attrs %}
 {% set base = "/jobs/" ~ (card.fp | urlencode) %}
@@ -18,7 +18,7 @@
   {% if card.check %}
   <p class="check-head">{{ labels.HEADING_CHECK }}</p>
   {% else %}
-  <p class="match">{{ match_mark(card.score) }}</p>
+  <p class="match">{{ match_mark(card.score) }}{% if card.lowered %}{{ lowered_tag() }}{% endif %}</p>
   {% endif %}
   <h2>{{ card.title }}</h2>
   <p class="muted">{{ card.company }}</p>

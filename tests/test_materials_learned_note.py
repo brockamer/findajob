@@ -159,6 +159,12 @@ def test_note_absent_without_would_lower_evidence(folder_client, stored):
     assert "you turned down" not in resp.text
 
 
+def test_note_shows_in_on_mode(folder_client, monkeypatch):
+    monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "on")
+    resp = folder_client(json.dumps(_evidence())).get("/materials/fp")
+    assert "Similar to 3 jobs you turned down." in _slice(resp.text, "learned-note")
+
+
 def test_note_absent_when_off(folder_client, monkeypatch):
     monkeypatch.setenv("FINDAJOB_LEARNED_ADJUSTMENT", "off")
     resp = folder_client(json.dumps(_evidence())).get("/materials/fp")

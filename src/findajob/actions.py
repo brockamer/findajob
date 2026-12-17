@@ -52,6 +52,7 @@ from findajob.background_tasks import (
     running_prep_sql,
 )
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
+from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
 
 if TYPE_CHECKING:
@@ -172,17 +173,24 @@ def handle_rejection(
     if expect_stage is not None:
         _require_landed(conn, cur)
     # jd_excerpt: first 500 chars of raw_jd_text for post-hoc analysis
-    jd = conn.execute("SELECT raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE id=?", (job["id"],)).fetchone()
+    jd = conn.execute(
+        "SELECT raw_jd_text, prep_folder_path, synthetic, relevance_score, llm_relevance_score, scored_by "
+        "FROM jobs WHERE id=?",
+        (job["id"],),
+    ).fetchone()
     jd_excerpt = (jd["raw_jd_text"] or "")[:500] if jd and jd["raw_jd_text"] else ""
     from findajob.classification import is_synthetic_job  # local import to avoid circular at module load
 
     # Read the flag from this helper's own row: the web callers' SELECTs omit `synthetic`,
     # and is_synthetic_job reads a missing key as False (#1337).
     if not (jd is not None and is_synthetic_job(jd)):
+        # The AI's score, not the learning trial's lowered one, read from this
+        # transaction's own row (#1391).
+        fb_score = base_score(jd["relevance_score"], jd["llm_relevance_score"], jd["scored_by"])
         conn.execute(
             """INSERT INTO feedback_log (job_id, title, company, relevance_score, reject_reason, jd_excerpt)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (job["id"], job["title"], job["company"], job["relevance_score"], reason, jd_excerpt),
+            (job["id"], job["title"], job["company"], fb_score, reason, jd_excerpt),
         )
 
     # Stage folder move + marker write as deferred fs ops; DB row gets the
@@ -2156,6 +2164,7 @@ class ActionResult:
         "undo_expired",
         "bad_target",
         "sent_kept",
+        "busy",
     ]
     stage: str | None = None
     """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
@@ -2954,6 +2963,37 @@ def request_reactivate(db: sqlite3.Connection, fingerprint: str) -> ActionResult
     return ActionResult("done", stage="materials_drafted" if folder_moved else "scored")
 
 
+def recompute_learned_scores(db: sqlite3.Connection) -> None:
+    """Re-rank the learned scores right after a web change that moves the evidence (#1391). Never raises.
+
+    Does nothing unless the learning trial is ``on`` (then it does not open the profile or the database).
+    Call it after the gate's own commit. Any failure, a missing profile included, rolls back and logs
+    ``learned_recompute_failed``.
+    """
+    try:
+        from findajob.config_loader import load_scorer_scopes
+        from findajob.scoring_loop import learned_adjustment_mode, recompute
+
+        if learned_adjustment_mode() != "on":
+            return
+        profile_path = Path(f"{BASE}/candidate_context/profile.md")
+        # Callables, not values: the pass re-reads both under its write lock before it writes.
+        recompute(
+            db,
+            mode="on",
+            profile_text=profile_path.read_text,
+            scopes=load_scorer_scopes,
+            now=datetime.now(UTC),
+            at="web",
+        )
+    except Exception as e:  # noqa: BLE001 - a web action must never fail because of the learning loop
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log_event("learned_recompute_failed", at="web", error=f"{type(e).__name__}: {e}")
+
+
 def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     """Undo a rejection: back to ``scored``, ``feedback_log`` row deleted. Board ``/un-reject``.
 
@@ -2971,6 +3011,84 @@ def request_un_reject(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
         un_reject_job(db, job, overwrite_fields={}, expect_stage=job["stage"])
     except StageMoved:
         return _missed_write(db, job["id"], "scored")
+    recompute_learned_scores(db)
+    return ActionResult("done", stage="scored")
+
+
+def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Put a lowered job back at its AI score and mark it so the learning trial never lowers it again (#1391).
+
+    Job-page ``/score-fine``. Gate order: unknown or synthetic fingerprint (``not_found``) -> stage must be
+    ``scored`` (``wrong_stage``) -> ``BEGIN IMMEDIATE`` and a re-read: stage again (``wrong_stage``); a row
+    no longer AI-scored (``scored_by`` not ``llm``, or no AI score: re-scored or hidden by a rule since the
+    page loaded) is ``wrong_stage``, except this button's own earlier tap (kept mark, back at the AI score),
+    which is ``already`` -> one conditional UPDATE (``relevance_score = llm_relevance_score``,
+    ``scored_by = 'operator'``); an AI-scored row that is no longer lowered is ``already`` -> two ``user``
+    audit rows (``relevance_score`` and ``learned_adjustment`` lowered -> kept), in one commit.
+    The audit row is the durable mark and counts the job as counter-evidence in the loop's history.
+    Writes no ``feedback_log`` row. A locked database, at ``BEGIN IMMEDIATE`` or at the commit, answers
+    ``busy`` with nothing written.
+    """
+    from findajob.scoring_loop import KEPT_FIELD  # local import: scoring_loop is heavy
+
+    job = _transition_job(db, fingerprint)
+    if job is None or job["synthetic"]:
+        return ActionResult("not_found")
+    if job["stage"] != "scored":
+        return ActionResult("wrong_stage", stage=job["stage"])
+    if db.in_transaction:
+        # Not ours to join: the commit below would end the caller's work.
+        raise RuntimeError("request_keep_learned_score needs a connection with no open transaction")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as exc:
+        if _locked(exc):
+            return ActionResult("busy", stage="scored")  # a busy writer: nothing written, tap again
+        raise
+    try:
+        row = db.execute(
+            "SELECT stage, scored_by, relevance_score, llm_relevance_score, "
+            f"EXISTS (SELECT 1 FROM audit_log WHERE job_id=jobs.id AND field_changed='{KEPT_FIELD}') AS kept "
+            "FROM jobs WHERE id=?",
+            (job["id"],),
+        ).fetchone()
+        if row is None:
+            db.rollback()
+            return ActionResult("not_found")
+        if row["stage"] != "scored":
+            db.rollback()
+            return ActionResult("wrong_stage", stage=row["stage"])
+        old, ai = row["relevance_score"], row["llm_relevance_score"]
+        if row["scored_by"] != "llm" or ai is None:
+            db.rollback()
+            if row["kept"] and row["scored_by"] == "operator" and ai is not None and old == ai:
+                return ActionResult("already", stage="scored")  # this button's own earlier tap
+            # Re-scored, or a rule hid it, since the page loaded: not a restore to report.
+            return ActionResult("wrong_stage", stage="scored")
+        cur = db.execute(
+            "UPDATE jobs SET relevance_score=llm_relevance_score, scored_by='operator' "
+            "WHERE id=? AND stage='scored' AND scored_by='llm' AND llm_relevance_score IS NOT NULL "
+            "AND relevance_score < llm_relevance_score",
+            (job["id"],),
+        )
+        if cur.rowcount != 1:
+            db.rollback()
+            return ActionResult("already", stage="scored")
+        write_audit(db, job["id"], "relevance_score", old, ai, changed_by="user", commit=False)
+        write_audit(db, job["id"], KEPT_FIELD, "lowered", "kept", changed_by="user", commit=False)
+        db.commit()
+    except sqlite3.OperationalError as exc:
+        if db.in_transaction:
+            db.rollback()
+        if _locked(exc):
+            return ActionResult("busy", stage="scored")  # e.g. the commit could not get its lock: nothing written
+        raise
+    except BaseException:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    log_event("learned_score_kept", job_id=job["id"], company=job["company"], title=job["title"], score=ai)
+    recompute_learned_scores(db)
     return ActionResult("done", stage="scored")
 
 
@@ -2986,7 +3104,8 @@ def request_change_reject_reason(db: sqlite3.Connection, fingerprint: str, reaso
         return ActionResult("not_found")
     if job["stage"] != "rejected":
         return ActionResult("wrong_stage", stage=job["stage"])
-    change_reject_reason(db, job, (reason or "").strip() or "Other")
+    if change_reject_reason(db, job, (reason or "").strip() or "Other"):
+        recompute_learned_scores(db)
     return ActionResult("done", stage="rejected")
 
 

@@ -708,6 +708,28 @@ def test_sample_run_never_writes_tracked_files(
     assert scratch.exists()
 
 
+def test_run_passes_the_profiles_target_companies_to_build_results(
+    scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.profile import target_company_names
+
+    _no_calls(monkeypatch)
+    monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    seen: dict = {}
+    real = ll.build_results
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ll, "build_results", spy)
+    argv = ["--run", "--max-usd", "1", "--sample-families", "2", "--rates", "0.30", "0.45"]
+    assert ll.main(argv, base_dir=scratch) == 0
+    names = target_company_names(m.load_data().profile_text)
+    assert names and list(seen["tier1_companies"]) == names
+
+
 def test_sample_takes_families_evenly_across_segments(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _no_calls(monkeypatch)
     monkeypatch.setattr(ll, "score_job", _fake(score=7, cost=0.001))
@@ -745,7 +767,7 @@ def test_full_fake_run_writes_results_and_page(
     assert [r["id"] for r in results["jobs"]] == sorted(r["id"] for r in results["jobs"])
     assert results["calls"] == 3040 and results["failures"] == 0
     assert results["actual_usd"] == pytest.approx(3.04)
-    assert results["loop_version"] == "outcome-v1" and results["loop_params"]["theta"] == 0.6
+    assert results["loop_version"] == "outcome-v2" and results["loop_params"]["theta"] == 0.6
     assert results["models"] == ["openrouter:fake/model"]
     for key in ("role_sha256", "schema_sha256", "data_sha256", "app_version", "corpus_size", "estimate_usd"):
         assert results[key] not in (None, "")
@@ -1318,3 +1340,15 @@ def test_rates_that_are_not_finite_are_refused_before_any_call(
     _no_calls(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
     assert ll.main(["--run", "--max-usd", "1", "--rates", *rates], base_dir=scratch) == 2
+
+
+def test_code_arm_tier1_floor_holds_at_six(data: m.MadeUpData, loop_history) -> None:
+    bases: dict[str, int | None] = dict.fromkeys((j.id for j in data.jobs), 7)
+    plain = ll.code_arm(data.jobs, bases, loop_history)
+    lowered = [j for j in data.jobs if (plain[j.id].score or 7) < 6]
+    assert lowered, "fixture must lower at least one job below 6"
+    floored = ll.code_arm(data.jobs, bases, loop_history, tier1_companies=sorted({j.company for j in lowered}))
+    for j in lowered:
+        assert floored[j.id].score == 6
+    for j in data.jobs:
+        assert (floored[j.id].score or 0) >= (plain[j.id].score or 0)

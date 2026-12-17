@@ -28,7 +28,14 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Literal
 
-from findajob.actions import StageMoved, reactivate_from_ingest, refresh_active_job, un_reject_job, unarchive_jobs
+from findajob.actions import (
+    StageMoved,
+    reactivate_from_ingest,
+    recompute_learned_scores,
+    refresh_active_job,
+    un_reject_job,
+    unarchive_jobs,
+)
 from findajob.audit import log_event
 from findajob.cleaning import (
     clean_company,
@@ -114,6 +121,7 @@ def _route_duplicate(
     try:
         if stage == "rejected":
             un_reject_job(conn, row, overwrite_fields, expect_stage=stage)
+            recompute_learned_scores(conn)  # after un_reject_job's own commit
         elif stage == "waitlisted":
             reactivate_from_ingest(conn, row, overwrite_fields, expect_stage=stage)
         else:

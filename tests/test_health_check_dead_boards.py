@@ -379,7 +379,7 @@ def test_missing_table_or_feed_file_does_not_stop_the_health_check(monkeypatch, 
     conn.execute(
         "CREATE TABLE jobs (id INTEGER PRIMARY KEY, title TEXT, company TEXT, stage TEXT, "
         "relevance_score INTEGER, created_at TEXT, stage_updated TEXT, prep_folder_path TEXT, dupe_of TEXT, "
-        "speculative_briefing_folder TEXT, archived_at TEXT)"
+        "speculative_briefing_folder TEXT, archived_at TEXT, scored_by TEXT, llm_relevance_score INTEGER)"
     )
     conn.execute("CREATE TABLE speculative_requests (briefing_folder TEXT, status TEXT)")
     (tmp_path / "companies").mkdir()
