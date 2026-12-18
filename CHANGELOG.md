@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.0] — 2026-12-18
+
 ### Added
 
 - **The learning trial can now be switched on: findajob ranks a job lower when it looks like jobs you passed on, and you can undo it with one tap.** Set `FINDAJOB_LEARNED_ADJUSTMENT=on` in `data/.env`, restart the stack and run `python -m findajob.web.verify_auth` in the container. A job that looks like ones you turned down is ranked lower (by 2 points at most, and not below 7 when the AI gave it 9 or 10), and it shows the tag "Ranked lower: looks like jobs you passed on" on All jobs, on the Next steps card and on its page. The job page has a "No, this one's fine" button: it puts the job back at the AI's score and the trial never lowers that job again. The tap counts like moving the job forward, so it usually also puts back the other jobs lowered for having a similar title, and it outweighs many similar jobs you passed on. The default is unchanged (`shadow`: it records what it would do and changes no score), so an upgrade changes no score and no migration is required. The weekly feedback message says "findajob ranked N new jobs lower because …" when it is on. Every change is recorded in the job's history. To roll back, set `off`, restart, run `scripts/recompute_learned_scores.py` until it prints "Still ranked lower: 0", then change the image, and check the login gate with `python -m findajob.web.verify_auth` after every restart (see `docs/operations/config-reference.md`). Jobs you already moved on keep their score. The published results on `docs/evals.md` (2026-12-17, includes the Tier 1 floor) show the learning trial scoring 93% of the made-up jobs right, against 89% with no history and 82% with the old hint. The Tier 1 floor cannot change how many jobs each way scores right; the only count on that page it can change is the target-title "Scored lower (by any amount)" count, and it can only reduce it. After a tap that changes what the trial learns from, the page answers at once and the other jobs' scores update a short time later. (#1391, #1552)
@@ -2152,7 +2154,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/brockamer/findajob/releases/tag/v0.48.0
 [0.47.0]: https://github.com/brockamer/findajob/releases/tag/v0.47.0
 [0.46.0]: https://github.com/brockamer/findajob/releases/tag/v0.46.0
 [0.45.1]: https://github.com/brockamer/findajob/releases/tag/v0.45.1
