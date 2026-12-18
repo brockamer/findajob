@@ -6,6 +6,8 @@ src/findajob/web/ docs/architecture/web-frontend.md
 src/findajob/actions.py docs/architecture/board-lifecycle.md
 scripts/watchdog.py docs/architecture/board-lifecycle.md
 config/roles/ docs/architecture/models-and-paths.md
+config/free_models.yaml docs/architecture/models-and-paths.md
+config/model_pricing.yaml docs/architecture/models-and-paths.md
 src/findajob/llm/ docs/architecture/models-and-paths.md
 src/findajob/fetchers/ docs/architecture/models-and-paths.md
 src/findajob/paths.py docs/architecture/models-and-paths.md

@@ -6,7 +6,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 ## Layout
 
-``
+```
 # ── Package (uv sync --extra dev installs findajob editable + dev deps; uv sync --locked builds /app/.venv in the Docker image) ──
 <repo>/src/findajob/restore_lock.py         # flock on data/.restore-lock: an in-app restore holds it exclusive, every state-touching entry script holds it shared via state_job() and skips its run (exit 0) while a restore holds it; the web process holds it shared via shared() in the learned re-rank worker (learned_worker.py), which waits and retries instead
 <repo>/src/findajob/db/migrate.py           # versioned migration runner — apply_pending() applies numbered files from migrations/ in one transaction each, turns foreign_keys off around the pass, refuses a jobs rebuild while any row has score_status='needs_info', then runs the API-key clearing hook (VACUUM); reads no SQL out of the files
@@ -492,4 +492,4 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/.github/workflows/docs-drift.yml     # warn-only: names the doc a PR should update, from .github/docs-map.txt (#1555)
 <repo>/.github/docs-map.txt                 # code path → doc rules read by docs-drift.yml
 <repo>/.github/PULL_REQUEST_TEMPLATE.md     # PR template, with the Docs line
-``
+```

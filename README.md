@@ -43,7 +43,7 @@ This gets you from an empty machine to a running findajob. Allow 15 minutes for 
    | `FINDAJOB_TZ` | Your timezone, for example `America/Chicago`. The nightly run starts at midnight in this timezone. |
    | `FINDAJOB_WEB_URL` | The address you will type in your browser, for example `http://192.168.1.20:8090`. |
    | `FINDAJOB_MATERIALS_BASE_URL` | The same address. |
-   | `PUID`, `PGID` | The output of `id -u` and `id -g`. Change them only if they are not `1000`. |
+   | `PUID`, `PGID` | The output of `id -u` and `id -g` for your normal user. Change them only if they are not `1000`. Do not use `0` (root): the container does not start. |
 
 4. Start findajob:
 
@@ -74,13 +74,14 @@ This gets you from an empty machine to a running findajob. Allow 15 minutes for 
 9. Click **Connect OpenRouter**. Sign in to OpenRouter or make an account; findajob saves the key for you. A new account has no credit. Add credit, or turn on free mode (see [What it costs](#what-it-costs)).
 10. Optional: paste a RapidAPI key to add LinkedIn search. You can add it later.
 11. Click **Start interview**. In a chat of 60 to 90 minutes, findajob asks about your background and the job you want. Then it writes your profile and search settings. You can close the tab and come back.
-12. Follow the last setup pages: a check of your job feeds, your timezone, a monthly spending limit, Gmail and your LinkedIn connections. Only the feed check and the timezone are necessary. You can do the others later.
+12. Follow the last setup pages: a check of your job feeds, your timezone, a monthly spending limit, Gmail and your LinkedIn connections. Go through every page until **Next steps** opens. On a page you do not need, click **Skip for now** or **Continue**: you can do it later. The nightly run starts only after the last page.
 
 **Then wait one night.** At midnight in your timezone, findajob finds and scores its first jobs. In the morning, open your address. **Next steps** shows your first matches.
 
 **Keep it running:**
 
 - **Upgrade:** read [`CHANGELOG.md`](CHANGELOG.md) first. Some releases have a "Migration required" step. Then run `docker compose pull && docker compose up -d`.
+- **Check the sign-in after each start or upgrade:** wait a few seconds, then run `docker compose exec -u 1000 scheduler python -m findajob.web.verify_auth` (use your `PUID` for `1000`). It must exit with no error. If it fails, run `docker compose down` until you fix it. `/healthz` does not check the sign-in.
 - **Back up:** open **Setup → Settings → Backup** (`/settings/backup/`). A backup does not contain your API keys.
 - **Reach it from the internet:** read [Internet exposure](docs/operations/internet-exposure.md) first.
 - **More detail:** the full [Docker install guide](docs/operations/install-docker.md) and the [getting-started guide](docs/getting-started/README.md).

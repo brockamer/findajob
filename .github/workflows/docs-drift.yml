@@ -30,7 +30,7 @@ jobs:
           python3 - <<'EOF'
           import os, subprocess
           changed = subprocess.run(
-              ["git", "diff", "--name-only", f"{os.environ['BASE_SHA']}...HEAD"],
+              ["git", "diff", "--name-only", "--no-renames", f"{os.environ['BASE_SHA']}...HEAD"],
               check=True, capture_output=True, text=True,
           ).stdout.split("\n")
           changed = {p for p in changed if p}
@@ -39,7 +39,11 @@ jobs:
               line = line.strip()
               if not line or line.startswith("#"):
                   continue
-              prefix, doc = line.split()
+              fields = line.split()
+              if len(fields) != 2:
+                  print(f"::warning title=docs-map.txt::Skipped a line that is not '<path> <doc>': {line[:80]}")
+                  continue
+              prefix, doc = fields
               hit = [p for p in changed if (p.startswith(prefix) if prefix.endswith("/") else p == prefix)]
               if hit and doc not in changed:
                   missing.setdefault(doc, set()).add(prefix)
