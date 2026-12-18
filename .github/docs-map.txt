@@ -1,0 +1,17 @@
+# Which doc to check when a pull request changes code under a path (#1555).
+# One rule per line: <path prefix> <doc path>. A prefix ending in "/" matches every file under it.
+# The docs-drift workflow warns, never fails, when a PR changes a path here but not its doc.
+# Keep this in step with AGENTS.md § Key File Locations.
+src/findajob/web/ docs/architecture/web-frontend.md
+src/findajob/actions.py docs/architecture/board-lifecycle.md
+scripts/watchdog.py docs/architecture/board-lifecycle.md
+config/roles/ docs/architecture/models-and-paths.md
+src/findajob/llm/ docs/architecture/models-and-paths.md
+src/findajob/fetchers/ docs/architecture/models-and-paths.md
+src/findajob/paths.py docs/architecture/models-and-paths.md
+src/findajob/web/restore.py docs/architecture/data-ownership.md
+src/findajob/web/backup.py docs/architecture/data-ownership.md
+scripts/ docs/architecture/scripts.md
+ops/ docs/operations/config-reference.md
+data/.env.example docs/operations/config-reference.md
+src/findajob/migrations/ CHANGELOG.md
