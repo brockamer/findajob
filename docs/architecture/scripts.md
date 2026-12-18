@@ -18,10 +18,11 @@ A run the free-model limit stops (#1355) is not a failure. `discover_companies.p
 
 Fetches jobs from all sources, deduplicates, enriches with JD text, then scores with LLM in parallel (6 concurrent threads), writes to SQLite. Scoring takes every `enriched` job, including ones an earlier run left unscored, so a run that fetches no jobs still scores them, unless the network was down for every fetch attempt (`scoring_skipped`, reason `network_down`).
 
-**Sources:**
-- LinkedIn / Indeed via RapidAPI jobs-api14 (per `config/active_sources.txt`).
-- Gmail IMAP (LinkedIn job alerts, Indeed digests, recruiter messages — config at `/config/gmail/`).
-- Greenhouse / Lever / Ashby JSON APIs (slugs / URLs in `config/feed_urls.txt`).
+**Sources:** every adapter in `REGISTERED_ADAPTERS` (`src/findajob/fetchers/adapters/registry.py`) that `config/active_sources.txt` lists and whose `is_configured()` check passes:
+- RapidAPI jobs-api14 (LinkedIn, Indeed and Bing searches), through the quota gate.
+- Gmail IMAP (LinkedIn job alerts, Indeed digests, recruiter messages; config at `/config/gmail/`).
+- Greenhouse, Lever and Ashby boards (company lines in `config/feed_urls.txt`), Workday CXS and Gem boards.
+- Public boards: Remote OK, Remotive, We Work Remotely, Himalayas, Jobicy, Algora bounties and Hacker News hiring threads (opt in on `/settings/active-sources/`).
 
 **Dead company boards (#1473).** After the fetch loop and the drift scan, and before scoring, triage runs `findajob.fetchers.board_repair.repair_dead_boards` (not when the run was offline). It reads the run's fetch outcomes from `logs/pipeline.jsonl`, keeps the `dead_boards` table current, and looks up a new address for up to 5 dead Greenhouse, Lever or Ashby boards (never-tried boards first, then the oldest try) with `findajob.fetchers.board_resolver.resolve`, which makes public GET requests only. It switches a line only when exactly one live board carries the company's own name; only HTTP 200 and 404 count as answers, so any other status, a timeout or a 5xx on any request makes the lookup `unreachable` (unless two boards already verify: that outcome is `ambiguous`, which is alerted), and an `unreachable` lookup changes nothing, sends no alert and is retried next run; a board dead for 7 days or more whose latest lookup is still `unreachable` gets the operator WARN once. If the line's company comment changed during the lookup, findajob does not switch it. A rewrite that cannot be written counts as `unreachable`, so it gets the operator WARN once after 7 days. The rewrite runs under the `config/.feed_urls.txt.lock` sidecar lock and changes only the dead line, keeping every other line's text and the file mode (and the file's owner when it can), with two exceptions: later lines for the same dead board are dropped (the adapter never fetched them), and the dead line itself is dropped, not rewritten, when the new board is already listed. It adds a `config_changes` row (`changed_by='board_repair'`, `diff_summary` the JSON `{"old", "new"}`). A repair the operator undid by putting the old line back is not repeated. The step never raises into triage.
 
@@ -124,6 +125,53 @@ Renames `companies/` folders from old format (`{Company}_{date}_{time}`) to new 
 
 Creates `data/pipeline.db` with all tables and applies any pending migrations. Safe to re-run — a no-op once the database is at the newest migration.
 
+## Scheduled and web-launched scripts
+
+### `detect_rejections.py`
+**Run by:** scheduler (every 30 min, job `detect-rejections`). Optional flag: `--since-days N`.
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/detect_rejections.py [--since-days N]`
+
+Scans Gmail for company rejection emails (sender allowlist `config.rejection_sender_allowlist`), matches each to a job at `applied`, `interview` or `offer`, and writes pending rows to `rejection_suggestions` for review at `/board/rejections-review/`. It never changes a job. It exits at once when Gmail is not configured. The first run sweeps a backlog window; later runs continue from the saved UID. `--since-days N` (1 or more, capped) rescans the last N days once, for a sender added to the allowlist after its email arrived.
+
+### `discover_companies.py`
+**Run by:** scheduler (Sunday 02:00, job `discover`); also after onboarding completes. Flags: `--profile PATH` (default `candidate_context/profile.md`) and `--ntfy` / `--no-ntfy` (alerts on a failure or a cost-threshold breach, on by default).
+**Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/discover_companies.py`
+
+Runs the `company_discoverer` role through `findajob.discoverer.run` and writes `candidate_context/discovered_companies.md` and `.json` (the old pair is copied to `.backups/` first). Exits 0 on success or a free-model pause, 1 on a failure. The Learned page shows the result.
+
+### `interview_prep.py` (entry-point shim)
+*Entry-point shim; implementation in `src/findajob/interview/orchestrator.py`.*
+
+**Run by:** the board and job-page Interviewing action and the materials page's re-run button, as a detached subprocess. Args: `company title job_id`.
+
+Writes the interview-prep notes, then the study guide and flashcard deck, and a podcast when `GEMINI_API_KEY` is set. A free-model pause exits 4.
+
+### `run_speculative_research.py`
+**Run by:** `POST /ingest/speculative` and `POST /speculative/regenerate/{id}`, as a detached subprocess. Arg: the `speculative_requests` id.
+
+Runs the candidate-led briefing and the role synthesis for that request and sets its status. Safe to start again for the same request. A free-model pause leaves the request `paused` and exits 4.
+
+## Entrypoint helpers
+
+Run by `ops/entrypoint.sh` at container start, not by hand.
+
+- `render_crontab.py` renders `ops/scheduled-jobs.yaml` plus the `FINDAJOB_<JOB>_SCHEDULE` and `FINDAJOB_<JOB>_ENABLED` overrides to `/app/crontab`. A malformed YAML file or an invalid override exits non-zero, so the container restarts instead of running a wrong schedule.
+- `seed_runtime_config.py [BASE]` creates the live config files that a fresh install needs from their `.example` files (`findajob.config_seed.seed_runtime_config`). It does nothing when they all exist.
+- `resolve_timezone.py` prints the IANA zone saved in `data/timezone` for `export TZ`. It exits 1, printing nothing, when no valid zone is saved.
+- `read_env_value.py --key NAME [--path FILE]` prints one value from `data/.env` (or `FILE`) without a shell, so values with special characters come out as written. It exits 1 when the file or the key is missing.
+- `init_db.py` is under [Core pipeline scripts](#init_dbpy).
+
+## Maintenance and one-off scripts
+
+All are manual. Run them as `docker compose exec -u 1000 scheduler python3 scripts/<name>.py`. Each is safe to run again unless noted.
+
+- `analyze_feedback.py [--notify] [--json]` (entry-point shim over `findajob.analyze_feedback`): prints the rejection analysis, with no LLM call. `--notify` also sends it by ntfy. The weekly feedback-review notification runs it with `--json`.
+- `critique_review.py [--since YYYY-MM-DD] [--min-companies N] [--min-theme-companies N] [--print]` (shim over `findajob.critique_aggregator.pipeline`): collects the recruiter critiques in `companies/` and reports the resume lines that many companies flagged. It writes a dated report to `candidate_context/critique_aggregate/` (gitignored). `/tools/critique-review/` shows the same aggregate without writing the file.
+- `backfill_company_tier.py`: sets `jobs.company_tier` on every row from `config/companies_of_interest.txt` (`findajob.tiers`): `tier1` for a listed company, `other` for the rest. With no such file, every row becomes `unknown`.
+- `backfill_jd.py [--truncated] [--dry-run] [--rescore]`: fetches missing job descriptions for `gmail_linkedin` jobs; `--truncated` re-fetches descriptions cut at the old 8,000-character limit for every source (`--dry-run` only reports, in that mode). `--rescore` then runs `rescore_all.py`. Requests go through the RapidAPI quota gate.
+- `backfill_linkedin_titles.py [--dry-run] [--limit N]`: re-fetches the real title for `gmail_linkedin` rows whose stored title is a URL or the company name, recomputes the fingerprint, and writes one `title_backfill` audit row each (#656). It also goes through the quota gate.
+- `cleanup_reject_reasons.py [--dry-run]`: maps every non-canonical `jobs.reject_reason` to the canonical vocabulary (unknown values become "Other") and writes an audit row per change (`changed_by='reject_reason_cleanup_445'`). An alias key from `REJECT_REASON_ALIASES` counts as canonical.
+
 ## Measurement scripts
 
 ### `eval_learning_loop.py` (entry-point shim)
@@ -156,3 +204,13 @@ Run manually for debugging. Not part of normal pipeline operation.
 ### `debug_contacts.py`
 Shows contact matching diagnostics for a batch of jobs. Useful for debugging false positive/negative company-name matches.
 **Manual run:** `docker compose exec -u 1000 scheduler python3 scripts/diag/debug_contacts.py`
+
+### `validate_resume.py`
+Checks a tailored resume (or every folder under `companies/`) against the resume prompt's format rules. Args: `<resume.md|folder> [--json]`. Exits 1 when any HIGH violation is found.
+
+### `cache_control_spike.py`
+A one-off check, run from a dev checkout with `OPENROUTER_API_KEY` set, that prompt-cache control reaches an Anthropic model through the OpenRouter wrapper (#470). Not part of normal operation.
+
+## Container smoke test
+
+`scripts/test_container_integration.sh` starts a throwaway stack with empty mounts, one fixture profile and live API keys, runs triage once and checks that a scored job lands in the database. Run it on a host with Docker before cutting a release tag (see [`docs/maintainers/release-process.md`](../maintainers/release-process.md)).

@@ -1,0 +1,53 @@
+name: Docs drift
+
+# Warns, never fails (#1555). For each rule in .github/docs-map.txt, a pull
+# request that changes code under the rule's path but not the rule's doc gets
+# a warning that names the doc. Ignore the warning when the doc does not need
+# a change; the PR template asks you to say so.
+#
+# Security note: the only ${{ }} value is the base commit SHA, passed through
+# `env:`. No PR title, body or branch name reaches a shell command. The job
+# reads the repository and needs no secret.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docs-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check that changed code has its doc changed too
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 - <<'EOF'
+          import os, subprocess
+          changed = subprocess.run(
+              ["git", "diff", "--name-only", "--no-renames", f"{os.environ['BASE_SHA']}...HEAD"],
+              check=True, capture_output=True, text=True,
+          ).stdout.split("\n")
+          changed = {p for p in changed if p}
+          missing = {}
+          for line in open(".github/docs-map.txt"):
+              line = line.strip()
+              if not line or line.startswith("#"):
+                  continue
+              fields = line.split()
+              if len(fields) != 2:
+                  print(f"::warning title=docs-map.txt::Skipped a line that is not '<path> <doc>': {line[:80]}")
+                  continue
+              prefix, doc = fields
+              hit = [p for p in changed if (p.startswith(prefix) if prefix.endswith("/") else p == prefix)]
+              if hit and doc not in changed:
+                  missing.setdefault(doc, set()).add(prefix)
+          for doc, prefixes in sorted(missing.items()):
+              print(f"::warning title=Doc not updated::This PR changes {', '.join(sorted(prefixes))} but not {doc}. Update it, or say in the PR why it needs no change.")
+          print(f"{len(missing)} doc(s) to check." if missing else "Every mapped doc was updated or not needed.")
+          EOF

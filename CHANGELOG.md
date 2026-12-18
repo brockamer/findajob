@@ -16,6 +16,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Changed
 
+- **The README has a self-contained Quick start, and the docs describe what findajob does today.** The Quick start takes a new operator from a Linux machine with Docker to a running instance on one page. The install guide's first-run section follows the current onboarding (sign-in, Connect OpenRouter, free mode, interview, feed check, timezone, spending limit, Gmail, connections), and the architecture, operations and contributor docs were checked against the code. The in-app restore's "jobs running" message now also names a score update as a cause and says how long to wait. A new warn-only check (`docs-drift`) names the doc to update when a pull request changes mapped code but not its doc. (#1555)
 - **Filter proposals, the feedback review and the target-company check now judge a job by the AI's own score.** When the trial is on, a lowered score would otherwise teach the trial from its own output, so these read the AI's score instead, and a rejection is stored with the AI's score. A re-score by `rescore_all.py` also clears a lowering until the next triage run or `recompute_learned_scores.py` applies it again. (#1391)
 - **The trial never ranks a job at a company in your profile's Target Companies section below 6.** This matches what the scorer's own instructions already promise for those companies. A profile without that section has no such floor. The first run after an upgrade rewrites the stored learning records once, with no change to any score. (#1391)
 

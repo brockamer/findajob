@@ -166,6 +166,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/templates/spending/ # `spending.html` — the Spending page (#1405)
 <repo>/src/findajob/web/static/all_jobs.js   # All jobs list (#1403): the Copy link button, the current chip scrolled into view and the bulk bar (counts the ticks, asks before a large batch); never writes the address bar
 <repo>/src/findajob/web/static/clipboard.js  # `window.findajobCopyText(text)` → Promise<boolean>: `navigator.clipboard` first, then a temporary-textarea `execCommand('copy')` for plain-http pages (#1403)
+<repo>/src/findajob/web/static/vendor/      # vendored htmx, Alpine.js and Tailwind Play at exact versions; VERSIONS.md lists each file's version and hash (tests/test_web_vendored_assets.py)
 <repo>/src/findajob/web/title_drafting.py   # drafts a word-boundary title rule from a job title (`draft_title_pattern`, `draft_title_tokens`); shared by the board's Exclude modal and the job page's Hide sheet (#1401)
 <repo>/src/findajob/web/job_documents.py     # the job page's documents: folder files grouped per step with the user's names, earlier versions, flashcard cards; plain Python (#1400)
 <repo>/src/findajob/web/templates/jobs/      # job page templates (#1400): `job.html`, `_doc.html` (one document row), `_pack.html` (interview prep pack), `_listen.html`, `_learned.html` ("passed on" note), `_actions.html` (the action panel, notices and undo toast), `_sheets.html` (confirm, different-job and Hide sheets), `_other_jobs.html` (the different-job search results; #1401), `read.html` (document read view), `_save_result.html` (save sentence); `_hide_sheet.html` (the `hide_sheet` macro, shared with the decide deck, #1402), `_posting.html` (the `posting_inner`, `posting_block` and `tidy_attrs` macros: the formatted posting, Show original and the on-open tidy trigger, shared by the job page and the decide card, #1512), `_posting_body.html` (the fragment `POST /jobs/{fp}/posting/tidy` answers with)
@@ -244,6 +245,145 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/find_contacts.py         # find_contacts implementation (called by scripts/find_contacts.py shim)
 <repo>/src/findajob/critique_aggregator/      # recruiter_critic aggregator (#265) — parse, anchor (fuzzy source-line), cluster, corpus, analyze, report, pipeline
 
+# ── Remaining modules and assets (one line per file) ──
+<repo>/src/findajob/analyze_feedback.py                   # Feedback loop analysis — no LLM, pure SQL + Python
+<repo>/src/findajob/background_tasks.py                   # helpers for the `background_tasks` table
+<repo>/src/findajob/classification.py                     # Boolean classifiers + JD text quality / boilerplate filters
+<repo>/src/findajob/cliargs.py                            # Positional arguments for the detached job-prep entry points
+<repo>/src/findajob/config_loader.py                      # Loads prefilter rules and companies-of-interest from gitignored configs
+<repo>/src/findajob/cost_tracking.py                      # cost_log row writer for `findajob.llm.openrouter` callers
+<repo>/src/findajob/critique_aggregator/analyze.py        # Aggregate flagged items into the report's three surfaces (#265)
+<repo>/src/findajob/critique_aggregator/anchor.py         # Fuzzy-anchor a quoted critique fragment to a source line (#265)
+<repo>/src/findajob/critique_aggregator/cluster.py        # Cluster anchored critique flags by source line (#265)
+<repo>/src/findajob/critique_aggregator/corpus.py         # Corpus scan + flag assembly for the critique aggregator (#265)
+<repo>/src/findajob/critique_aggregator/parse.py          # Parse a recruiter_critic `critique.md` body into its three sections (#265)
+<repo>/src/findajob/critique_aggregator/pipeline.py       # Top-level orchestration for the critique aggregator (#265)
+<repo>/src/findajob/discoverer/prompt.py                  # Prompt builder for the company_discoverer role
+<repo>/src/findajob/discoverer/writer.py                  # Atomic temp+replace writer for the discoverer output pair
+<repo>/src/findajob/env_file.py                           # Atomic, owner-only writes for files that hold secrets (`data/.env`, `config/gmail.json`)
+<repo>/src/findajob/fetchers/adapters/_keys.py            # shared RapidAPI key resolver (#414)
+<repo>/src/findajob/fetchers/adapters/_locations.py       # reader for the instance's target locations (#372)
+<repo>/src/findajob/fetchers/adapters/_slugs.py           # shared parser for `feed_urls.txt` company lines
+<repo>/src/findajob/fetchers/adapters/algora_bounties.py  # AlgoraBountiesAdapter: the Algora public bounty API
+<repo>/src/findajob/fetchers/adapters/ashby.py            # AshbyAdapter: company boards from `feed_urls.txt`
+<repo>/src/findajob/fetchers/adapters/base.py             # the `JobSourceAdapter` Protocol and the result dataclasses (#408)
+<repo>/src/findajob/fetchers/adapters/gem.py              # GemAdapter: Gem GraphQL board feed (#249)
+<repo>/src/findajob/fetchers/adapters/gmail.py            # GmailLinkedInAdapter: LinkedIn and Indeed alert emails read over IMAP
+<repo>/src/findajob/fetchers/adapters/greenhouse.py       # GreenhouseAdapter: company boards from `feed_urls.txt`
+<repo>/src/findajob/fetchers/adapters/himalayas.py        # HimalayasAdapter: the public Himalayas JSON feed
+<repo>/src/findajob/fetchers/adapters/hn_firebase.py      # HNFirebaseAdapter: Hacker News monthly hiring threads
+<repo>/src/findajob/fetchers/adapters/jobicy.py           # JobicyAdapter: the public Jobicy JSON feed
+<repo>/src/findajob/fetchers/adapters/jobs_api14.py       # JobsApi14Adapter: the jobs-api14 RapidAPI feed (LinkedIn coverage)
+<repo>/src/findajob/fetchers/adapters/jobs_api14_bing.py  # JobsApi14BingAdapter: Bing coverage through the jobs-api14 feed (#422)
+<repo>/src/findajob/fetchers/adapters/jobs_api14_indeed.py # JobsApi14IndeedAdapter: Indeed coverage through the jobs-api14 feed (#414)
+<repo>/src/findajob/fetchers/adapters/lever.py            # LeverAdapter: company boards from `feed_urls.txt`
+<repo>/src/findajob/fetchers/adapters/remote_ok.py        # RemoteOkAdapter: the public Remote OK JSON feed
+<repo>/src/findajob/fetchers/adapters/remotive.py         # RemotiveAdapter: the public Remotive JSON feed
+<repo>/src/findajob/fetchers/adapters/we_work_remotely.py # WeWorkRemotelyAdapter: the public We Work Remotely RSS feed
+<repo>/src/findajob/fetchers/adapters/workday_cxs.py      # WorkdayCXSAdapter: direct Workday CXS API ingestion (#617)
+<repo>/src/findajob/gmail_imap.py                         # Gmail IMAP client for findajob
+<repo>/src/findajob/interview/flashcards.py               # Flashcard deck builder: LLM JSON → .apkg (Anki) + .csv (Quizlet) + .json (UI)
+<repo>/src/findajob/jsonl_tail.py                         # Bounded tail of pipeline.jsonl. Yields decoded events newest-first
+<repo>/src/findajob/llm/role_runner.py                    # LLM role runner — single OpenRouter call wrapped with cost-log persistence
+<repo>/src/findajob/llm_parsing.py                        # LLM-output JSON extraction + schema validation
+<repo>/src/findajob/metrics/config_changes.py             # Config-change detector for hybrid-windowing causal attribution
+<repo>/src/findajob/notifications/apply_reminder.py       # Daily nudge with quip + checklist — user-facing
+<repo>/src/findajob/notifications/cli.py                  # Dispatch table + entry point for the notifications CLI
+<repo>/src/findajob/notifications/daily_stats.py          # Morning summary of pipeline state — user-facing notification
+<repo>/src/findajob/notifications/feedback_review.py      # Analysis of jobs the user has passed on — user-facing
+<repo>/src/findajob/notifications/health_check.py         # Operator diagnostic — surface errors and stale automations
+<repo>/src/findajob/notifications/ntfy.py                 # Shared infrastructure for the notification suite
+<repo>/src/findajob/notifications/send_raw.py             # Passthrough notification — `notify-py send-raw <title> <body>`
+<repo>/src/findajob/onboarding/key_validation.py          # Format validators for API keys collected at onboarding
+<repo>/src/findajob/onboarding/keys.py                    # This instance's API keys: one writer and one reader
+<repo>/src/findajob/onboarding/openrouter_smoke.py        # Smoke-check a user-supplied OpenRouter API key (#328)
+<repo>/src/findajob/onboarding/rapidapi_smoke.py          # Smoke-check a user-supplied RapidAPI key at onboarding Step 1 (#689)
+<repo>/src/findajob/onboarding/voice_processor.py         # Voice sample cleaning + redaction for onboarding (#262)
+<repo>/src/findajob/prep/cost_projection.py               # Per-prep cost projection at `_run_prep_phase_a` start (#713)
+<repo>/src/findajob/prep/docx_postprocess.py              # Cosmetic post-processing for prep output documents
+<repo>/src/findajob/prep/docx_render.py                   # Pandoc wrapper for rendering prep markdown into the reference-doc-themed .docx
+<repo>/src/findajob/prep/quarantine.py                    # Quarantine stale prep folders before a new prep run
+<repo>/src/findajob/prep_naming.py                        # Filename construction for prep folders and outreach drafts
+<repo>/src/findajob/profile.py                            # Candidate profile / voice-sample readers
+<repo>/src/findajob/rejection_detector/classifier.py      # Three-layer rejection classifier
+<repo>/src/findajob/rejection_detector/matcher.py         # Match a classified rejection to a candidate jobs.id
+<repo>/src/findajob/rejection_detector/patterns.py        # Pattern data for the rejection-detection classifier
+<repo>/src/findajob/speculative/approver.py               # Approver: on operator approve, write 1 jobs row per kept role card
+<repo>/src/findajob/speculative/storage.py                # filesystem layout for speculative submissions
+<repo>/src/findajob/spend_ceiling.py                      # Monthly LLM spend-ceiling enforcement helpers (#671)
+<repo>/src/findajob/tiers.py                              # Tier resolver for jobs.company_tier population
+<repo>/src/findajob/triage/null_score_retry.py            # Re-score manual_review rows whose `relevance_score` is NULL (prior scorer failure)
+<repo>/src/findajob/triage/schedule.py                    # Next scheduled triage fire time for UI surfaces (#752)
+<repo>/src/findajob/urlcheck.py                           # URL checks for job links: scheme allowlist, host matching, fetch targets
+<repo>/src/findajob/version.py                            # Running-version lookup + dependency-free version comparison
+<repo>/src/findajob/web/auth.py                           # HTTP Basic Auth middleware for internet-exposed findajob instances (#327)
+<repo>/src/findajob/web/auth_env.py                       # Read / write FINDAJOB_AUTH_USER + FINDAJOB_AUTH_PASS in `data/.env`
+<repo>/src/findajob/web/company_history.py                # Prior-application history per company — powers the Dashboard + Waitlist history cell added in #234
+<repo>/src/findajob/web/constants.py                      # Shared constants for the web app and call sites that need to mirror it
+<repo>/src/findajob/web/cron_dispatch.py                  # Shared cron-launch handler used by both `/tools/trigger-cron/{slug}` (#650) and the existing `/board/trigger-triage` banner route (#752)
+<repo>/src/findajob/web/cron_registry.py                  # Curated registry of cron tiles for the `/tools/` operator panel (#650)
+<repo>/src/findajob/web/discoveries.py                    # Helper for #288 Section B — read `discovered_companies.json` for the Learned page
+<repo>/src/findajob/web/filters/query.py                  # Compose a parameterized WHERE-clause fragment from ParsedFilters
+<repo>/src/findajob/web/filters/spec.py                   # Column-spec data model: ColumnSpec dataclass + Kind enum + validator
+<repo>/src/findajob/web/filters/url.py                    # Parse a request's query-string into a typed ParsedFilters object
+<repo>/src/findajob/web/helpers.py                        # Pure helpers for board-row conditional formatting
+<repo>/src/findajob/web/routes/onboarding_spend_ceiling.py # GET + POST /onboarding/spend-ceiling/{session_id} — spend ceiling onboarding step (#671)
+<repo>/src/findajob/web/routes/onboarding_timezone.py     # GET + POST /onboarding/timezone/{session_id}/ — deterministic timezone capture (#989)
+<repo>/src/findajob/web/routes/settings_active_sources.py # #603: /settings/active-sources/ — operator UI for adapter selection
+<repo>/src/findajob/web/routes/settings_connections.py    # #614: /settings/connections/ — returning-user maintenance UI for connections.csv
+<repo>/src/findajob/web/routes/settings_gemini.py         # GET + POST /settings/gemini/ — Gemini API key management (#870)
+<repo>/src/findajob/web/routes/settings_reject_reasons.py # #490: /settings/reject-reasons/ — rich editor for config/reject_reasons.yaml
+<repo>/src/findajob/web/routes/settings_spend_ceiling.py  # GET + POST /settings/spend-ceiling/ — monthly LLM spend ceiling (#671)
+<repo>/src/findajob/web/routes/settings_timezone.py       # GET + POST /settings/timezone/ — change the operator's IANA timezone (#988)
+<repo>/src/findajob/web/routes/speculative.py             # Web routes for speculative ingest (#131 B3)
+<repo>/src/findajob/web/routes/tools_actions.py           # Write-side handlers for the `/tools/` operator console (#650)
+<repo>/src/findajob/web/routes/tools_logs.py              # `/tools/logs/pipeline/` — bounded tail viewer for pipeline.jsonl (#650)
+<repo>/src/findajob/web/routes/update.py                  # Next steps "Update now" button → delegate to Watchtower (#1017)
+<repo>/src/findajob/web/static/app.css                    # design tokens and styles for the classic pages
+<repo>/src/findajob/web/static/favicon.svg                # the site icon
+<repo>/src/findajob/web/static/filters.js                 # filter-bar behaviour for the classic board
+<repo>/src/findajob/web/static/focus_panels.js            # focus handling for slide-over panels
+<repo>/src/findajob/web/static/onboarding-stream.js       # streams interview turns into the onboarding page
+<repo>/src/findajob/web/static/row_fade.js                # fades out a board row after its action succeeds
+<repo>/src/findajob/web/update_check.py                   # In-app 'update available' check (#1016)
+<repo>/src/findajob/web/verify_auth.py                    # Self-verifies the basic-auth gate from inside the running container (#487)
+<repo>/src/findajob/web/watchtower.py                     # Opt-in Watchtower HTTP-API trigger for the Update button on Next steps (#1017)
+
+# ── Other web templates (one line per directory) ──
+<repo>/src/findajob/web/templates/board/    # classic board: `dashboard.html`, `applied.html`, `waitlist.html`, `rejected.html`, `not_selected.html`, `fallback.html`, `archive.html` with `_archive_rows.html` and `_archive_actions_cell.html`, and the row cells, modals, banners, toasts and widgets (`_status_cell.html`, `_reject_cell.html`, `_notes_cell.html`, `_exclude_modal.html`, `_reattribute_modal.html`, `_confirm_modal.html`, `_tabs.html`, `_undo_toast.html`, `_stage_change_toast.html`, `_update_banner.html`, `_timezone_banner.html`, `_spend_ceiling_banner.html`, `_first_triage_banner.html`, `_active_sources_banner.html`, `_filter_proposals_widget.html`, `_rejections_widget.html`, `_discoveries_widget.html`, `_path_a_panel.html` and the other `_*_cell.html` partials)
+<repo>/src/findajob/web/templates/{_active_filters,_cost_widget,_filters,_gmail_disclosure,_job_row,_job_rows_fragment,_table_header}.html # shared partials for the classic board: filter bar and chips, cost widget, the Gmail disclosure banner, one board row, the row fragment HTMX swaps, the column header
+<repo>/src/findajob/web/templates/landing.html # the landing page
+<repo>/src/findajob/web/templates/ingest/   # `/ingest/` pages: `form.html`, `_result.html`
+<repo>/src/findajob/web/templates/config/   # `/config/` file index (`index.html`) and the file editor (`editor.html`)
+<repo>/src/findajob/web/templates/docs/     # the in-app docs viewer: `index.html`, `page.html`
+<repo>/src/findajob/web/templates/gmail_config/ # `/config/gmail/` page: `index.html`, `_status_pill.html`, `_validation_error.html`
+<repo>/src/findajob/web/templates/materials/ # materials viewer: `index.html`, `folder.html`, `_learned_note.html`
+<repo>/src/findajob/web/templates/notifications/ # `index.html`, the in-app notification list
+<repo>/src/findajob/web/templates/onboarding/ # onboarding steps and fragments: `index.html`, `interview.html`, `feed_check.html`, `restore.html`, `spend_ceiling.html`, `timezone.html`, `_auth_form.html`, `_turn.html`, `_turn_bubble.html`, `_turn_error.html`, `_feed_check_results.html`, `_voice_redact_failed_banner.html`
+<repo>/src/findajob/web/templates/onboarding_connections/ # the onboarding connections step (`index.html`)
+<repo>/src/findajob/web/templates/onboarding_feed_config/ # the onboarding feed step: `index.html`, `_live_test_result.html`
+<repo>/src/findajob/web/templates/onboarding_gmail_config/ # the onboarding Gmail step (`index.html`)
+<repo>/src/findajob/web/templates/settings/ # `/settings/` pages: `active_sources.html`, `backup.html`, `connections.html`, `excluded_employers.html`, `feed_urls.html`, `gemini.html`, `reject_reasons.html`, `spend_ceiling.html`, `timezone.html`, their `_*_save_result.html` and remove/verify partials, `_settings_nav.html`, `_linkedin_export_explainer.html`
+<repo>/src/findajob/web/templates/speculative/ # speculative status page and its fragment: `status.html`, `_status_fragment.html`
+<repo>/src/findajob/web/templates/tools/    # `/tools/` operator console: `index.html`, `logs.html`, `critique_review.html`, `_trigger_tile.html`
+
+<repo>/scripts/detect_rejections.py                        # rejection detection, run every 30 min (job `detect-rejections`): scans Gmail and writes pending `rejection_suggestions` (#362)
+<repo>/src/findajob/critique_aggregator/report.py          # Render an :class:`AggregateResult` to a markdown report (#265)
+<repo>/src/findajob/discoverer/parser.py                   # Markdown -> structured parser for the company_discoverer output
+<repo>/src/findajob/discoverer/runner.py                   # Orchestration for the company_discoverer pipeline (#284)
+<repo>/src/findajob/fetchers/adapters/curation.py          # per-adapter signup metadata shown on `/onboarding/feed-config/`
+<repo>/src/findajob/fetchers/adapters/jsearch.py           # JSearchAdapter, retired: listed in `RETIRED_ADAPTERS`, not registered (#1095)
+<repo>/src/findajob/fetchers/adapters/registry.py          # `REGISTERED_ADAPTERS`, `RETIRED_ADAPTERS`, `RETIRED_SUCCESSORS` and the helpers triage uses to pick the active adapters
+<repo>/src/findajob/filter_proposals.py                    # rejection-mined Stage-1 filter proposals: generate, apply (with the danger recompute), skip, revert
+<repo>/src/findajob/interview/orchestrator.py              # Interview-prep orchestrator
+<repo>/src/findajob/rejection_detector/parser.py           # Email parsing for the rejection detector
+<repo>/src/findajob/speculative/parser.py                  # Validates LLM output from speculative_roles_synth into RoleCard objects
+<repo>/src/findajob/speculative/runner.py                  # Speculative research runner
+<repo>/src/findajob/triage/contacts.py                     # ingest-side contact lookup; delegates to the one `company_match()` in `find_contacts.py`
+<repo>/src/findajob/triage/orchestrator.py                 # `main()` of the daily triage run: fetch, clean, dedup, prefilter, score, write
+<repo>/src/findajob/web/routes/board.py                    # the classic board's GET pages, row fragments and filter and view-reset routes
+<repo>/src/findajob/web/static/htmx_errors.js              # shows a toast when an HTMX request fails
+
 # ── Entry point scripts (called by supercronic, the web app or the CLI) ──────────────────────────
 <repo>/scripts/triage.py                    # daily ingest → score → DB
 <repo>/scripts/watchdog.py                  # resets stuck prep_in_progress jobs > 60 min and undecided briefings past the decision window (every 10 min cron)
@@ -257,6 +397,23 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/scripts/critique_review.py            # entry-point shim → findajob.critique_aggregator.pipeline (#265); manual, writes gitignored report
 <repo>/scripts/seed_runtime_config.py       # entrypoint-invoked at every container start; thin shim over findajob.config_seed.seed_runtime_config (#627)
 <repo>/scripts/resolve_timezone.py        # entrypoint shim: prints data/timezone's IANA zone for `export TZ` at boot (#981)
+<repo>/scripts/analyze_feedback.py                        # entry-point shim → findajob.analyze_feedback
+<repo>/scripts/backfill_company_tier.py                   # Backfill jobs.company_tier for existing rows. Idempotent
+<repo>/scripts/backfill_jd.py                             # Backfill job descriptions in the pipeline DB
+<repo>/scripts/backfill_linkedin_titles.py                # Backfill degenerate `jobs.title` values for gmail_linkedin rows (#656)
+<repo>/scripts/backfill_scored_by.py                      # Backfill jobs.scored_by for existing rows. Idempotent
+<repo>/scripts/cleanup_reject_reasons.py                  # One-shot cleanup: normalize jobs.reject_reason to the canonical vocabulary
+<repo>/scripts/diag/cache_control_spike.py                # manual diagnostic: checks that prompt-cache control passes through the OpenRouter wrapper (#470)
+<repo>/scripts/diag/debug_contacts.py                     # manual diagnostic: shows contact matching for a batch of jobs, with per-match detail
+<repo>/scripts/diag/validate_resume.py                    # manual diagnostic: mechanical format check of a tailored resume draft
+<repo>/scripts/init_db.py                                 # creates or migrates `pipeline.db` (applies pending migrations)
+<repo>/scripts/interview_prep.py                          # entry-point shim → findajob.interview.orchestrator (study guide, flashcards, podcast)
+<repo>/scripts/manual_prep.py                             # reads a manual job file and starts `prep_application.py`
+<repo>/scripts/read_env_value.py                          # prints one value from a `data/.env`-style file (#684)
+<repo>/scripts/render_crontab.py                          # renders `ops/scheduled-jobs.yaml` plus the `FINDAJOB_<JOB>_*` overrides to the supercronic crontab
+<repo>/scripts/rescore_all.py                             # manual: re-scores jobs that have JD text after a scorer model or prompt change; not scheduled
+<repo>/scripts/run_speculative_research.py                # detached subprocess entry: runs speculative research for one request id
+<repo>/scripts/test_container_integration.sh              # fresh-install smoke test: a throwaway stack with empty mounts runs one triage and checks that a scored job lands in the DB; a pre-tag check
 
 # ── Candidate content (all gitignored — fill these in after cloning) ────────
 <repo>/candidate_context/profile.md         # candidate profile — injected into scoring, resume, CL, outreach
@@ -295,11 +452,15 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 # ── Operations ──────────────────────────────────────────────────────────────
 <repo>/docs/operations/README.md                       # operator reference: manual commands, monitoring, notifications
-<repo>/docs/operations/install-docker.md               # external-user Docker install + operations guide
+<repo>/docs/operations/install-docker.md               # Docker install and operations guide for an operator
 <repo>/docs/operations/config-reference.md             # per-file configuration reference
 <repo>/docs/operations/restore.md                      # restore from backup: the state/ contract and verification
 <repo>/docs/operations/internet-exposure.md            # exposing an instance to the internet: auth, threat model
 <repo>/docs/operations/data-handling.md                # who controls what, and what leaves the host
+<repo>/ops/compose.yaml.example                           # the example Compose file an operator copies to a stack directory: one service, the volume mounts, and the per-stack settings read from `.env`
+<repo>/ops/entrypoint.sh                                  # container entrypoint: creates the run-as user from PUID:PGID, creates the state subdirs, re-seeds the bundled config on every start, fixes ownership, then drops privileges and runs supercronic (and uvicorn) through `findajob.env_exec`
+<repo>/ops/scheduled-jobs.yaml                            # the scheduled jobs (name, cron schedule, command, description); `scripts/render_crontab.py` renders it to the crontab
+<repo>/ops/stack.env.example                              # the example per-stack `.env` an operator copies beside the compose file (image tag, timezone, per-job schedule overrides); holds no API keys
 
 # ── Evals (#1331) ───────────────────────────────────────────────────────────
 <repo>/evals/learning_loop/                 # tracked made-up data (templates.yaml, jobs.jsonl, history.json), the fixture base (base/), the golden hint text (hint_block.txt) and dated results (results/<date>.json); not in the image
@@ -319,7 +480,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 
 # ── Quality ─────────────────────────────────────────────────────────────────
 <repo>/pyproject.toml                       # deps, pytest, ruff, mypy config
-<repo>/tests/                               # ~4,600 tests (pytest)
+<repo>/tests/                               # the pytest suite, one `test_*.py` file per area
 <repo>/tests/test_free_*.py, test_openrouter_free_mode.py, test_routes_free_mode_switch.py, test_triage_free_mode.py, test_interview_prep_free_mode.py, test_speculative_script_free_mode.py, test_discover_companies_script_free_mode.py, test_role_runner_free_mode.py, test_interview_runner_free_mode.py # free mode (#1355): the vetted list, flag and resolver, pause state and call gate, the launch gate, the switch and banner, and `test_free_mode_callers.py`, the guard that lists every caller of a free-mode role so a new one cannot skip the pause
 <repo>/tests/fixtures/llm/openrouter_models_list.json # trimmed recording of OpenRouter's model list (field shapes as served) for the model-list client and Models page tests (#1169)
 <repo>/tests/fixtures/postings/                # synthetic stored postings, one per source family, each `<name>.txt` (stored text), `<name>.html` (where it came from, for the pandoc sources) and `<name>.tidy.md` (a correct tidy copy); read by the posting tests (#1512)
@@ -327,4 +488,9 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/.github/workflows/build-image.yml   # image build and push to GHCR: `:main-<sha>` + `:edge` on a main push, `:vX.Y.Z` + `:vX.Y` on a tag push, `:latest` only for the highest plain release (#1378)
 <repo>/.github/workflows/retag-latest.yml  # manual workflow: points `:latest` at an existing release image by digest, no rebuild (rollback, #1378)
 <repo>/.github/scripts/image_tags.sh       # the `:latest` decision and the retag input check, shared by both image workflows; tested by tests/test_image_tag_rules.py
+<repo>/.github/workflows/pii-scan.yml       # PR diff scan against the PII_PATTERNS_REGEX secret; pull requests only
+<repo>/.github/workflows/create-release.yml # GitHub release from a pushed version tag
+<repo>/.github/workflows/docs-drift.yml     # warn-only: names the doc a PR should update, from .github/docs-map.txt (#1555)
+<repo>/.github/docs-map.txt                 # code path → doc rules read by docs-drift.yml
+<repo>/.github/PULL_REQUEST_TEMPLATE.md     # PR template, with the Docs line
 ```

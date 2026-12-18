@@ -93,6 +93,8 @@ Prep normally finishes in 3–5 minutes. If a job stays in `prep_in_progress` be
 jq -c 'select(.event == "watchdog_run")' state/logs/pipeline.jsonl | tail -5
 ```
 
+When prep fails, the notice (on `/notifications/` and on ntfy) says in plain words whether the research or the application stopped and what to do next. The codes and paths are in `pipeline.jsonl`.
+
 **Cause of the stuck prep** is usually in `pipeline.jsonl` — look for a `prep_failed`, `prep_validation_failed`, or `prep_subprocess_failed` event near the `prep_started` entry:
 
 ```bash

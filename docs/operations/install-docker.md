@@ -38,10 +38,12 @@ Pick any directory for your stack — Docker Compose's bind mounts are relative 
 
 ```bash
 # Replace <stack-dir> with your chosen path, e.g. /srv/findajob-<you> or ~/docker/findajob-<you>
-mkdir -p <stack-dir>/state/{data,config,candidate_context,companies,logs,.backups}
+mkdir -p <stack-dir>
 ```
 
-If you placed the stack in a system path like `/srv/`, prefix the `mkdir` with `sudo` and follow up with `sudo chown -R $(id -u):$(id -g) <stack-dir>/` so your user (rather than root) owns the bind-mount targets. Skip both for paths under your home directory.
+If you placed the stack in a system path like `/srv/`, prefix the `mkdir` with `sudo` and follow up with `sudo chown $(id -u):$(id -g) <stack-dir>` so your user (rather than root) owns it. Skip both for paths under your home directory.
+
+Do not make the `state/` subdirectories. The first start creates them under `<stack-dir>/state/` and gives them to `PUID:PGID`.
 
 Replace `<you>` with a short user tag.
 
@@ -79,14 +81,13 @@ There are two `.env` files in a findajob deployment with different roles
   `RAPIDAPI_KEY`), `NTFY_TOPIC`, the basic-auth pair
   (`FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS`), and similar runtime secrets.
 
-Seed `state/data/.env` before the first `docker compose up -d`. A missing
-file does not stop the container, but the template documents every key.
-The first-run onboarding interview writes your real API keys into it via the
-web UI; you don't hand-edit this file unless you're rotating keys later (see
-"Rotating an API key" further down). Keep it mode 0600 and owned by the user
-the container runs as (`PUID`); findajob keeps it 0600 on every save. If that
-user cannot read it, the container stops at start with a message naming the
-file.
+You do not make `state/data/.env`. findajob creates it (mode 0600) the first time
+setup saves a value, such as the sign-in pair or your OpenRouter key. You hand-edit
+it only to rotate keys or to set an option from [config-reference.md](config-reference.md).
+Keep it mode 0600 and owned by the user the container runs as (`PUID`); findajob
+keeps it 0600 on every save. If that user cannot read it, the container stops at
+start with a message naming the file. [`data/.env.example`](https://github.com/brockamer/findajob/blob/main/data/.env.example)
+documents every key.
 
 The variables in `state/data/.env` are not in the container's environment
 config, so `docker inspect` does not show them, and a command you start with
@@ -109,13 +110,7 @@ editing `state/data/.env` by hand, restart with `docker compose up -d
 --force-recreate`; a plain `up -d` does not notice a change to a file Compose
 does not read.
 
-```bash
-# Seed state/data/.env from the documented template:
-curl -fsSL -o state/data/.env https://raw.githubusercontent.com/brockamer/findajob/main/data/.env.example
-chmod 600 state/data/.env
-```
-
-The template leaves `NTFY_TOPIC` empty. Until onboarding sets your topic, notifications appear only on `/notifications/`; nothing is sent to ntfy.
+`NTFY_TOPIC` is empty until you set it. Until then, notifications appear only on `/notifications/`; nothing is sent to ntfy.
 
 Other files under `state/`:
 
@@ -228,66 +223,26 @@ producing notifications yet — that needs step 7.
 
 ## 7. First-run onboarding
 
-The first time you open the web UI — even at the bare URL — you'll be
-redirected to `/onboarding/`. This page now uses a two-step layout:
+The first time you open the web UI, even at the bare URL, you are redirected to `/onboarding/`.
 
-**Step 1 — API keys.** Provide your own keys before either interview
-path enables. You'll need:
+**Sign in.** If no `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair is set, the first page asks you to choose a username and a password. It also asks for the one-time setup token from the startup log (see [HTTP Basic Auth](#http-basic-auth-required-for-internet-exposed-instances)). Your browser then asks you to sign in with them.
 
-| Key | Required? | What it funds | Free tier? |
-|---|---|---|---|
-| **OpenRouter** | Yes | All pipeline LLM calls + the in-app interview itself | Pay-as-you-go from $0; about $1 per fully prepped job ([cost guide](../getting-started/cost.md)) |
-| **RapidAPI feed** (jobs-api14 — onboarding picker chooses the LinkedIn, Indeed or Bing endpoint) | Optional | LinkedIn + Indeed search ingestion | 150 requests/month BASIC (no credit card) |
+**Connect OpenRouter.** OpenRouter runs every AI call. Click **Connect OpenRouter**. You sign in to OpenRouter or make an account, and findajob saves the key. On a plain `http` address, OpenRouter cannot send the browser back; the page then shows a code for you to paste. You can instead paste a key by hand ([`api-keys.md`](../getting-started/api-keys.md), also in-app at `/docs/getting-started/api-keys`). A new account has no credit. Add credit at OpenRouter, or click **Use free models** to try findajob first ([Free mode](config-reference.md#configfree_modeyaml); the page shows a privacy note before it turns on).
 
-Skipping RapidAPI means LinkedIn + Indeed search is inactive, but
-Greenhouse / Ashby / Lever feeds and Gmail alert ingestion still work.
-Full sign-up walk-throughs:
-[`docs/getting-started/api-keys.md`](../getting-started/api-keys.md) — also reachable in-app at
-`/docs/getting-started/api-keys`.
+**RapidAPI key (optional).** A RapidAPI key adds LinkedIn and Indeed search. Without it, Greenhouse, Ashby and Lever feeds and Gmail alerts still work. A Gemini key (optional) enables interview-prep podcasts.
 
-**Step 2 — Run the interview.** Click "Start interview." findajob opens a
-chat surface where you have a structured 60–90 minute conversation with
-Claude Sonnet 5.5, billed against your own OpenRouter key. The session
-is server-side persistent — close the tab any time and the index page
-surfaces a "Resume your interview" affordance. When the LLM finishes
-emitting your config blocks (it does this in the chat itself; the
-parser extracts them automatically), a green Finalize button appears
-below the chat. Click it.
+**Run the interview.** Click **Start interview**. It is a 60 to 90 minute chat. findajob asks about your background, target role, exclusions and writing voice. The session is saved on the server: close the tab any time and use **Resume interview** on `/onboarding/`. When the chat has produced your config, a **Finalize** button appears below it. Click it. findajob checks the output, writes the config files and runs the first company discovery. Errors are shown as they are; fix them and send again. The interview costs a few dollars ([cost guide](../getting-started/cost.md)).
 
-Cost runs ~$3-6 per onboarding even with prompt caching enabled. The
-system prompt is cached at OpenRouter so subsequent turns are billed
-at ~10% of the system tokens, but voice-samples emission and the
-cumulative chat history dominate the bill in long interviews.
+**Last pages.** After Finalize:
 
-The injector validates the emission, runs a 1-token smoke check against
-OpenRouter to re-verify the key, atomically writes the config files
-(`findajob.config_loader` reads Tier 1 directly from `target_companies.md`
-at runtime — no derived file post-#211), and runs initial company
-discovery. Errors are surfaced verbatim — fix and resubmit.
+1. **Feed check** (`/onboarding/feed-check/<session>/`) tests that the job-board feeds from your interview resolve. It never blocks you.
+2. **Timezone.** The timezone you confirm is saved to `state/data/timezone`. It applies to the schedule after the next restart; until then the schedule uses `FINDAJOB_TZ`.
+3. **Spend ceiling.** A monthly limit. You can skip it and set it later at `/settings/spend-ceiling/`.
+4. **Feed config.** Shown only when the feed you chose needs a key that is not saved yet. You enter the key and run a live test.
+5. **Gmail** (optional). IMAP and a Google app password, so findajob reads job-alert emails. Later: `/config/gmail/`. The mailbox owner can enter their own password through a single-use setup link ([gmail.md](../getting-started/gmail.md)).
+6. **LinkedIn connections** (optional). Upload your `Connections.csv` so outreach drafts can name real contacts. Later: `/settings/connections/`. This last page writes `data/.onboarding-complete` and opens Next steps.
 
-**Step 3 — Feed check, timezone and spend ceiling.** After Finalize, you're
-routed to `/onboarding/feed-check/{session_id}/`, which checks that the
-job-board feeds your interview set up resolve. It's always shown and never
-blocks you. Next you confirm your timezone, then set a monthly spend ceiling
-(or skip it and set it later at `/settings/spend-ceiling/`). If the feed you
-chose needs an API key that isn't saved yet, a feed-config page follows where
-you enter the key and run a live test.
-
-**Step 4 — Gmail configuration (optional).** You're routed to
-`/onboarding/gmail-config/{session_id}/` to wire up IMAP + a Google
-app-password if you want findajob to ingest LinkedIn (and other ATS)
-job-alert emails. Skippable — you can configure later at `/config/gmail/`.
-
-**Step 5 — LinkedIn Connections.csv upload (optional, #571).** The Gmail
-gate routes to `/onboarding/connections/{session_id}/` where you upload
-your LinkedIn connections export so the outreach drafter can name real
-contacts at target companies. Skippable; can be uploaded later at
-`/settings/connections/`. The connections gate writes
-`data/.onboarding-complete` (the sentinel that lets `onboarding_guard`
-stop redirecting), then lands you on Next steps.
-
-After the connections gate, the next scheduled triage run (00:00 in your
-configured `TZ`) ingests its first batch of jobs.
+The next scheduled triage run (00:00 in the container's timezone) ingests the first jobs.
 
 ## 8. Send a test notification
 
@@ -298,9 +253,8 @@ docker compose exec -u 1000 scheduler python3 /app/scripts/notify.py health-chec
 # sends one notification.
 ```
 
-The onboarding injector sets `NTFY_TOPIC` in `state/data/.env` from your
-interview emission. Until it does, the topic is empty and notifications
-appear only on `/notifications/`.
+Finalize sets `NTFY_TOPIC` in `state/data/.env` from your interview. Until then,
+the topic is empty and notifications appear only on `/notifications/`.
 
 ## Driving the pipeline
 

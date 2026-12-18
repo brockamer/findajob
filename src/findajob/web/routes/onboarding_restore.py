@@ -32,8 +32,8 @@ _BUSY_REQUESTS = (
     "Close other findajob tabs (an onboarding chat keeps a request open) and try again."
 )
 _BUSY_JOBS = (
-    "A scheduled job or a prep run is running, so nothing was changed. "
-    "Wait for it to finish (see /tools/logs/pipeline/) and try again."
+    "A scheduled job, a prep run or a score update is running, so nothing was changed. "
+    "Try again later; most finish within a few minutes, the nightly job search can take up to two hours."
 )
 # How long the restore waits for requests already in flight to finish.
 _DRAIN_TIMEOUT_SECONDS = 15.0

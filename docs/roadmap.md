@@ -26,6 +26,8 @@ GA shipped 2026-05-04 (Decision 20); Multi-Tenancy Foundations shipped 2026-05-0
 
 **Updated 2026-11-29 (Decision 40).** The maintenance posture ends. findajob is actively developed, with priorities set by the instances its maintainer runs, and will follow a named roadmap. See Decision 40 and [`status.md`](status.md).
 
+**Where things stand.** Releases and their notes are in [`CHANGELOG.md`](../CHANGELOG.md). Current direction, milestones and rulings are in [`status.md`](status.md).
+
 ---
 
 ## Decision log
