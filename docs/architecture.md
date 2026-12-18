@@ -346,6 +346,8 @@ prep_folder_path TEXT            -- absolute path to the companies/ subfolder
 synthetic INTEGER                -- 1 for speculative cold-outreach rows
 speculative_briefing_folder TEXT -- reused briefing for synthetic rows
 dupe_of TEXT
+archived_at TEXT                 -- NULL unless the job is archived; an ISO-8601 UTC time (#1465)
+archive_batch TEXT               -- id shared by every job one start-fresh sweep archived; NULL otherwise
 stage_updated / created_at / updated_at TEXT
 ```
 
@@ -409,6 +411,8 @@ created_at TEXT DEFAULT (datetime('now'))
 | `duplicate_groups` | Maps duplicate job ids to their canonical fingerprint |
 | `onboarding_sessions` | First-run chat-interview state, captured profile blocks, cumulative cost (API keys live in `data/.env`, not here) |
 | `config_changes` | Ledger of scorer-config edits; the filter-proposals audit log (`changed_by='auto_tuner'`) |
+| `gmail_credential_links` | Single-use Gmail setup links: a hash of each token, its state, expiry and attempt counters (#1077) |
+| `rapidapi_quota` | RapidAPI quota guard state per host and key: header readings, period counts, pause and warning marks (#1094) |
 | `filter_proposals` | Rejection-mined Stage-1 prefilter regexes awaiting operator review at `/board/filter-proposals` — pattern, support and preview counts, status (`pending`, `applied`, `skipped`, `reverted`) |
 
 ---

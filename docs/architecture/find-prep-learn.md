@@ -36,7 +36,7 @@ Every LLM call, in triage and in prep, goes through one function, `complete()` i
 
 ## Prep
 
-Prep starts when you click **Flag for Prep** on a job. The click runs a web handler that claims one of three prep slots and starts [`prep/orchestrator.py`](../../src/findajob/prep/orchestrator.py) in the background (`claim_prep_slot` in [`actions.py`](../../src/findajob/actions.py)). Prep reads the description stored at triage and puts your profile and master resume straight into the prompts that need them, with no search index in between.
+Prep starts when you click **Research it** on a job (**Flag for Prep** on the classic board). The click runs a web handler that claims one of three prep slots and starts [`prep/orchestrator.py`](../../src/findajob/prep/orchestrator.py) in the background (`claim_prep_slot` in [`actions.py`](../../src/findajob/actions.py)). Prep reads the description stored at triage and puts your profile and master resume straight into the prompts that need them, with no search index in between.
 
 | Step | What happens | Kind | Code |
 |---|---|---|---|
@@ -51,7 +51,7 @@ Prep starts when you click **Flag for Prep** on a job. The click runs a web hand
 | Outreach | Code finds your contacts at the company in your LinkedIn export. The LLM drafts a message to each one. | Code + **LLM** | `company_match()` in [`find_contacts.py`](../../src/findajob/find_contacts.py); `outreach_drafter` role |
 | Documents | The Markdown files are converted to Word with pandoc. | Code | [`prep/docx_render.py`](../../src/findajob/prep/docx_render.py) |
 
-Phase B starts when you click **Continue prep**. It runs the steps from Resume onward. If Phase A fails, the job returns to `scored`. If Phase B fails, it returns to `briefing_ready` and keeps its briefing, so the briefing is not paid for twice. A job stuck for more than an hour is reset by `scripts/watchdog.py`. The stage-by-stage flow is in [`architecture.md` § Prep Workflow](../architecture.md#prep-workflow).
+Phase B starts when you click **Write my application** (**Continue prep** on the classic board). It runs the steps from Resume onward. If Phase A fails, the job returns to `scored`. If Phase B fails, it returns to `briefing_ready` and keeps its briefing, so the briefing is not paid for twice. A job stuck for more than an hour is reset by `scripts/watchdog.py`. The stage-by-stage flow is in [`architecture.md` § Prep Workflow](../architecture.md#prep-workflow).
 
 ## Learn
 
