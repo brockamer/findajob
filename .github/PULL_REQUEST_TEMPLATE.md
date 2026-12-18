@@ -1,14 +1,15 @@
 <!--
 Thanks for sending a PR. A few notes before you submit:
 
-- See CONTRIBUTING.md for the full contributor guide (dev setup, commit conventions,
-  architectural invariants).
-- For substantive changes, please file an issue first so we can align on shape.
+- See CONTRIBUTING.md for dev setup and commit conventions, and AGENTS.md for the
+  architectural invariants.
+- For a large change, open an issue first.
 - Changes to authentication, secrets, backup, restore and cost paths are made by the
   maintainer only. Open an issue for those instead of a PR (see docs/status.md,
   Contributions).
-- Run `uv run pytest`, `uv run ruff check src/ tests/`, and
-  `uv run ruff format --check src/ tests/` before opening the PR.
+- Run `uv run pytest tests/ -q`, `uv run ruff check src/ scripts/ tests/`,
+  `uv run ruff format --check src/ scripts/ tests/` and `uv run mypy src/findajob/`
+  before opening the PR.
 -->
 
 ## Summary
@@ -29,15 +30,24 @@ Thanks for sending a PR. A few notes before you submit:
 ## Migration impact
 
 <!--
-If this PR adds/removes a schema column, changes config layout, modifies the
-compose template, edits crontab/scheduled-jobs.yaml, or changes bind mounts,
-mark below — release notes will surface the PR for external operators.
+Mark migration required if this PR adds or removes a schema column, changes the
+config layout, changes the compose template, edits scheduled-jobs.yaml, changes
+bind mounts, adds a required env key, or needs `docker compose down` before
+`pull && up -d`. The release notes surface it for operators.
 -->
 
-- [ ] **Migration required** — schema, config, compose, crontab, or mount change
+- [ ] **Migration required** — see the list above
 - [ ] No migration impact
 
 If migration required, the CHANGELOG entry **must** include a `### Migration required` line describing the operator action.
+
+## Docs
+
+<!-- Same-PR docs rule (CONTRIBUTING.md § Keeping the docs current). The
+docs-drift check warns when you change code but not its doc. Tick one. -->
+
+- [ ] I updated the docs this change touches:
+- [ ] No doc needs a change, because:
 
 ## Tests
 
@@ -47,7 +57,7 @@ known-repeat-bug boundary. Otherwise encouraged but not gated. -->
 
 - [ ] Tests added or updated for the changed behavior
 - [ ] `uv run pytest` passes locally
-- [ ] `uv run ruff check src/ tests/` and `uv run ruff format --check src/ tests/` are clean
+- [ ] `uv run ruff check src/ scripts/ tests/`, `uv run ruff format --check src/ scripts/ tests/` and `uv run mypy src/findajob/` are clean
 
 ## Acceptance criteria
 

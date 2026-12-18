@@ -40,6 +40,7 @@ Set by `build-image.yml`:
 | `:edge` | moving | every `main` push | unreleased work; trying changes before they ship |
 | `:main-<sha>` | immutable | every `main` push | bisecting, precise pinning |
 | `:vX.Y.Z` | immutable | `v*.*.*` tag push | audit trail for a specific release |
+| `:pr-<N>` | moving | a pull request into `main` from the same repository (a fork's PR is built, not pushed) | trying a PR's image before merge |
 | `:vX.Y` | moving | a plain `vX.Y.Z` tag push (not a `-rc` tag) | freeze on a specific minor series |
 
 ---
