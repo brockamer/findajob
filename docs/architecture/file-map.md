@@ -166,6 +166,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/templates/spending/ # `spending.html` — the Spending page (#1405)
 <repo>/src/findajob/web/static/all_jobs.js   # All jobs list (#1403): the Copy link button, the current chip scrolled into view and the bulk bar (counts the ticks, asks before a large batch); never writes the address bar
 <repo>/src/findajob/web/static/clipboard.js  # `window.findajobCopyText(text)` → Promise<boolean>: `navigator.clipboard` first, then a temporary-textarea `execCommand('copy')` for plain-http pages (#1403)
+<repo>/src/findajob/web/static/vendor/      # vendored htmx, Alpine.js and Tailwind Play at exact versions; VERSIONS.md lists each file's version and hash (tests/test_web_vendored_assets.py)
 <repo>/src/findajob/web/title_drafting.py   # drafts a word-boundary title rule from a job title (`draft_title_pattern`, `draft_title_tokens`); shared by the board's Exclude modal and the job page's Hide sheet (#1401)
 <repo>/src/findajob/web/job_documents.py     # the job page's documents: folder files grouped per step with the user's names, earlier versions, flashcard cards; plain Python (#1400)
 <repo>/src/findajob/web/templates/jobs/      # job page templates (#1400): `job.html`, `_doc.html` (one document row), `_pack.html` (interview prep pack), `_listen.html`, `_learned.html` ("passed on" note), `_actions.html` (the action panel, notices and undo toast), `_sheets.html` (confirm, different-job and Hide sheets), `_other_jobs.html` (the different-job search results; #1401), `read.html` (document read view), `_save_result.html` (save sentence); `_hide_sheet.html` (the `hide_sheet` macro, shared with the decide deck, #1402), `_posting.html` (the `posting_inner`, `posting_block` and `tidy_attrs` macros: the formatted posting, Show original and the on-open tidy trigger, shared by the job page and the decide card, #1512), `_posting_body.html` (the fragment `POST /jobs/{fp}/posting/tidy` answers with)
@@ -321,7 +322,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/constants.py                      # Shared constants for the web app and call sites that need to mirror it
 <repo>/src/findajob/web/cron_dispatch.py                  # Shared cron-launch handler used by both `/tools/trigger-cron/{slug}` (#650) and the existing `/board/trigger-triage` banner route (#752)
 <repo>/src/findajob/web/cron_registry.py                  # Curated registry of cron tiles for the `/tools/` operator panel (#650)
-<repo>/src/findajob/web/discoveries.py                    # Helper for #288 Section B — read `discovered_companies.json` for the Dashboard widget
+<repo>/src/findajob/web/discoveries.py                    # Helper for #288 Section B — read `discovered_companies.json` for the Learned page
 <repo>/src/findajob/web/filters/query.py                  # Compose a parameterized WHERE-clause fragment from ParsedFilters
 <repo>/src/findajob/web/filters/spec.py                   # Column-spec data model: ColumnSpec dataclass + Kind enum + validator
 <repo>/src/findajob/web/filters/url.py                    # Parse a request's query-string into a typed ParsedFilters object
@@ -346,7 +347,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/static/row_fade.js                # fades out a board row after its action succeeds
 <repo>/src/findajob/web/update_check.py                   # In-app 'update available' check (#1016)
 <repo>/src/findajob/web/verify_auth.py                    # Self-verifies the basic-auth gate from inside the running container (#487)
-<repo>/src/findajob/web/watchtower.py                     # Opt-in Watchtower HTTP-API trigger for the dashboard 'Update now' button (#1017)
+<repo>/src/findajob/web/watchtower.py                     # Opt-in Watchtower HTTP-API trigger for the Update button on Next steps (#1017)
 
 # ── Other web templates (one line per directory) ──
 <repo>/src/findajob/web/templates/board/    # classic board: `dashboard.html`, `applied.html`, `waitlist.html`, `rejected.html`, `not_selected.html`, `fallback.html`, `archive.html` with `_archive_rows.html` and `_archive_actions_cell.html`, and the row cells, modals, banners, toasts and widgets (`_status_cell.html`, `_reject_cell.html`, `_notes_cell.html`, `_exclude_modal.html`, `_reattribute_modal.html`, `_confirm_modal.html`, `_tabs.html`, `_undo_toast.html`, `_stage_change_toast.html`, `_update_banner.html`, `_timezone_banner.html`, `_spend_ceiling_banner.html`, `_first_triage_banner.html`, `_active_sources_banner.html`, `_filter_proposals_widget.html`, `_rejections_widget.html`, `_discoveries_widget.html`, `_path_a_panel.html` and the other `_*_cell.html` partials)

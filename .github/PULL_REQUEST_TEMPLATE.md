@@ -7,7 +7,7 @@ Thanks for sending a PR. A few notes before you submit:
 - Changes to authentication, secrets, backup, restore and cost paths are made by the
   maintainer only. Open an issue for those instead of a PR (see docs/status.md,
   Contributions).
-- Run `uv run pytest tests/ -q`, `uv run ruff check src/ scripts/ tests/`,
+- Run `uv run pytest tests/ -q -n 2`, `uv run ruff check src/ scripts/ tests/`,
   `uv run ruff format --check src/ scripts/ tests/` and `uv run mypy src/findajob/`
   before opening the PR.
 -->
@@ -56,7 +56,7 @@ adapter, change to complete()/cost_rollups, dedup/cleaning helpers, or any
 known-repeat-bug boundary. Otherwise encouraged but not gated. -->
 
 - [ ] Tests added or updated for the changed behavior
-- [ ] `uv run pytest` passes locally
+- [ ] `uv run pytest tests/ -q -n 2` passes locally
 - [ ] `uv run ruff check src/ scripts/ tests/`, `uv run ruff format --check src/ scripts/ tests/` and `uv run mypy src/findajob/` are clean
 
 ## Acceptance criteria

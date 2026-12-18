@@ -81,7 +81,7 @@ This gets you from an empty machine to a running findajob. Allow 15 minutes for 
 **Keep it running:**
 
 - **Upgrade:** read [`CHANGELOG.md`](CHANGELOG.md) first. Some releases have a "Migration required" step. Then run `docker compose pull && docker compose up -d`.
-- **Check the sign-in after each start or upgrade:** wait a few seconds, then run `docker compose exec -u 1000 scheduler python -m findajob.web.verify_auth` (use your `PUID` for `1000`). It must exit with no error. If it fails, run `docker compose down` until you fix it. `/healthz` does not check the sign-in.
+- **Check the sign-in after setup, and after each restart or upgrade:** wait a few seconds, then run `docker compose exec -u 1000 scheduler python -m findajob.web.verify_auth` (use your `PUID` for `1000`). It must exit with no error. If it fails, run `docker compose down` until you fix it. `/healthz` does not check the sign-in.
 - **Back up:** open **Setup → Settings → Backup** (`/settings/backup/`). A backup does not contain your API keys.
 - **Reach it from the internet:** read [Internet exposure](docs/operations/internet-exposure.md) first.
 - **More detail:** the full [Docker install guide](docs/operations/install-docker.md) and the [getting-started guide](docs/getting-started/README.md).
@@ -132,7 +132,7 @@ findajob runs as one Docker container: Python 3.12, FastAPI and HTMX for the web
 
 The setup interview writes these files. To change a setting by hand, edit it on the **Config** page (`/config/`), or see the [configuration reference](docs/operations/config-reference.md).
 
-If your `compose.yaml` comes from a release before 0.40.0 and has an `env_file:` line, remove that line. findajob now reads `state/data/.env` itself.
+If your `compose.yaml` comes from a release before 0.40.0 and has an `env_file:` line, remove that line. findajob reads `state/data/.env` itself.
 
 ---
 

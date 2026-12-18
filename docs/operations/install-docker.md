@@ -236,13 +236,13 @@ The first time you open the web UI, even at the bare URL, you are redirected to 
 **Last pages.** After Finalize:
 
 1. **Feed check** (`/onboarding/feed-check/<session>/`) tests that the job-board feeds from your interview resolve. It never blocks you.
-2. **Timezone.** The timezone you confirm is saved to `state/data/timezone` and applies to the schedule.
+2. **Timezone.** The timezone you confirm is saved to `state/data/timezone`. It applies to the schedule after the next restart; until then the schedule uses `FINDAJOB_TZ`.
 3. **Spend ceiling.** A monthly limit. You can skip it and set it later at `/settings/spend-ceiling/`.
 4. **Feed config.** Shown only when the feed you chose needs a key that is not saved yet. You enter the key and run a live test.
 5. **Gmail** (optional). IMAP and a Google app password, so findajob reads job-alert emails. Later: `/config/gmail/`. The mailbox owner can enter their own password through a single-use setup link ([gmail.md](../getting-started/gmail.md)).
 6. **LinkedIn connections** (optional). Upload your `Connections.csv` so outreach drafts can name real contacts. Later: `/settings/connections/`. This last page writes `data/.onboarding-complete` and opens Next steps.
 
-The next scheduled triage run (00:00 in your timezone) ingests the first jobs.
+The next scheduled triage run (00:00 in the container's timezone) ingests the first jobs.
 
 ## 8. Send a test notification
 
