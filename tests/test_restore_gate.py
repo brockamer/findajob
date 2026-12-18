@@ -241,7 +241,7 @@ class TestGateDuringARestore:
                 r = _upload(client, payload)
 
         assert r.status_code == 409  # type: ignore[attr-defined]
-        assert "scheduled job or a prep run is running" in r.text  # type: ignore[attr-defined]
+        assert "a prep run or a score update is running" in r.text  # type: ignore[attr-defined]
         assert called == []
 
 
