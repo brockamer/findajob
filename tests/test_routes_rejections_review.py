@@ -362,10 +362,12 @@ def test_reattribute_unknown_suggestion_is_404(tmp_path):
 # ── dismiss ──────────────────────────────────────────────────────────────────
 
 
-def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path):
+def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path, monkeypatch):
     conn, client = _make_client(tmp_path)
     _seed_job(conn, job_id="job-1", stage="applied")
     _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    events: list[str] = []
+    monkeypatch.setattr(rejections_review, "log_event", lambda name, **kw: events.append(name))
 
     resp = client.post("/board/rejections-review/1/dismiss", headers={"HX-Request": "true"})
     assert resp.status_code == 200
@@ -380,6 +382,7 @@ def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path):
     # No audit rows from a dismiss.
     audits = conn.execute("SELECT COUNT(*) FROM audit_log WHERE job_id='job-1'").fetchone()[0]
     assert audits == 0
+    assert events == ["rejection_suggestion_dismissed"]
 
 
 def test_dismiss_after_a_confirm_committed_keeps_the_confirm(tmp_path, monkeypatch):
