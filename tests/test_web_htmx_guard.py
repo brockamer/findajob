@@ -84,6 +84,7 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/learned/title-rules/{rule_id}/show"),
         ("POST", "/board/rejections-review/{suggestion_id}/confirm"),
         ("POST", "/board/rejections-review/{suggestion_id}/dismiss"),
+        ("POST", "/board/rejections-review/{suggestion_id}/elsewhere"),
         ("POST", "/board/rejections-review/{suggestion_id}/reattribute"),
         # All jobs list (#1403): the "Show on each row" sheet's <form method="post">; saves UI choices only
         ("POST", "/jobs/view-prefs"),

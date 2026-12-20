@@ -456,6 +456,7 @@ def test_a_matched_email_card_has_yes_no_and_a_job_sheet(base: Path, client: Tes
     base_url = f"/board/rejections-review/{sid}"
     assert _forms_to(html, f"{base_url}/confirm") == [({"next": "next"}, ["Yes, it's a rejection"])]
     assert _forms_to(html, f"{base_url}/dismiss") == [({"next": "next"}, ["No"])]
+    assert _forms_to(html, f"{base_url}/elsewhere") == [({"next": "next"}, ["Applied outside findajob"])]
     [(fields, labels)] = _forms_to(html, f"{base_url}/reattribute")
     assert fields == {"next": "next"}
     assert labels == ["Record rejection"]
@@ -471,6 +472,9 @@ def test_an_unmatched_email_card_has_no_yes(base: Path, client: TestClient) -> N
     html = _page(client)
     assert _forms_to(html, f"/board/rejections-review/{sid}/confirm") == []
     assert len(_forms_to(html, f"/board/rejections-review/{sid}/dismiss")) == 1
+    assert _forms_to(html, f"/board/rejections-review/{sid}/elsewhere") == [
+        ({"next": "next"}, ["Applied outside findajob"])
+    ]
     assert "No jobs are waiting on a reply, so there is nothing to choose." in html
 
 
@@ -490,6 +494,16 @@ def test_dismiss_in_place(base: Path, client: TestClient) -> None:
     response = _post(client, f"/board/rejections-review/{sid}/dismiss", NEXT)
     assert _where(response) == "/next/"
     assert _action(base, sid) == "dismissed"
+    assert _stage(base, "m1") == "applied"
+
+
+def test_elsewhere_in_place(base: Path, client: TestClient) -> None:
+    # #1558: a real rejection for a job findajob does not track. The email leaves; no job changes.
+    _matched_email(base)
+    sid = _sid(base)
+    response = _post(client, f"/board/rejections-review/{sid}/elsewhere", NEXT)
+    assert _where(response) == "/next/"
+    assert _action(base, sid) == "elsewhere"
     assert _stage(base, "m1") == "applied"
 
 

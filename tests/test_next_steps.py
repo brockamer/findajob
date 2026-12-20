@@ -648,8 +648,10 @@ def test_a_matched_email_names_the_subject_the_company_and_the_title(base: Path,
         ("Yes, it's a rejection", f"{review}confirm", "post", (("next", "next"),)),
         ("No", f"{review}dismiss", "post", (("next", "next"),)),
         ("Different job\u2026", f"{review}reattribute", "post", (("next", "next"),)),
+        ("Applied outside findajob", f"{review}elsewhere", "post", (("next", "next"),)),  # #1558
     ]
     assert card.actions[2].sheet is not None
+    assert card.actions[3].sheet is None  # one click, no sheet
     assert card.kind == next_steps.REJECTION
     assert "Someone Else" not in card.line  # the matched job's company wins over the guess
 

@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Added
+
+- **A rejection email for a job you applied to outside findajob can now be cleared.** Each rejection email on the Rejection emails page and on Next steps has a new answer, **Applied outside findajob**: one click removes the email from the list and changes no job. It is not counted as "No" (not a rejection), and it is not counted in Learned's "rejections recorded from your inbox". Like "No", it has no undo. No migration is required. (#1558)
+
 ## [0.48.0] — 2026-12-18
 
 ### Added

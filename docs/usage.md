@@ -154,7 +154,7 @@ Next steps is the home page: `/` opens it, and so does the first item of the top
 | **Drafts ready for {Company}** | **Review and send** opens the job's page |
 | **Research done: {Company}** | **Read briefing** opens the job's page; **Pass** asks why |
 | **No reply from {Company} in N days** | Shows 14 to 21 days after you applied. **Open** the job, or **They passed** |
-| **Help findajob learn: is this a rejection?** | A possible rejection email. **Yes, it's a rejection**, **No**, or **Different job…** (see [Auto-detected company rejections](#auto-detected-company-rejections-boardrejections-review)) |
+| **Help findajob learn: is this a rejection?** | A possible rejection email. **Yes, it's a rejection**, **No**, **Different job…** or **Applied outside findajob** (see [Auto-detected company rejections](#auto-detected-company-rejections-boardrejections-review)) |
 | **Researching {Company}** / **Writing drafts for {Company}** | Work in progress; the page refreshes itself every 10 seconds while it runs |
 | **findajob suggests a rule** | **Hide them** or **Skip**. A rule that would also hide good matches you haven't looked at yet opens the rules page first, which says so, and nothing is hidden until you confirm |
 | **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. More than three of these become one card that opens Learned |
@@ -338,7 +338,7 @@ When Gmail integration is configured, a background scan runs every 30 minutes ag
 
 **Where to find it:**
 
-- Next steps shows each pending email as a card, **Help findajob learn: is this a rejection?**, with the three buttons below acting in place.
+- Next steps shows each pending email as a card, **Help findajob learn: is this a rejection?**, with the buttons below acting in place.
 - Learned's **Emails you confirmed** card has an **Answer** button when emails are waiting.
 - Or navigate directly to `/board/rejections-review/`.
 
@@ -347,9 +347,10 @@ When Gmail integration is configured, a background scan runs every 30 minutes ag
 - **Yes, it's a rejection** — marks the matched job as They passed. findajob checks the job first: an outreach-only job, or a job that is no longer waiting on a reply, is not recorded, and the page asks you to choose the job or says the job has moved on.
 - **No** — says "this isn't a rejection." The job's stage stays put; the suggestion is archived.
 - **Different job…** — opens a list of your applications waiting on a reply; choose the right one if the matcher picked the wrong row (e.g. a duplicate application at the same company), then **Record rejection**.
+- **Applied outside findajob** — says "this is a real rejection, for a job findajob doesn't track" (you applied on the employer's own site, for example). The email leaves the list and no job changes. It is not counted as **No**. Like **No**, it has no undo.
 - **Show the email** — opens an excerpt of the email.
 
-Rows that the matcher couldn't automatically link to a current application show as unmatched cards — "findajob couldn't tell which job this is about." **Yes, it's a rejection** is hidden; **Different job…** or **No** are the only paths. The most common cause is **company-name aliasing**: the name the email goes by doesn't match the company name stored for the job (the page doesn't show the sender; the excerpt under **Show the email** does show how the company names itself). To fix, add an entry to `config/company_aliases.yaml` via the `/config/` editor (the matcher reloads on every scan — no redeploy):
+Rows that the matcher couldn't automatically link to a current application show as unmatched cards — "findajob couldn't tell which job this is about." **Yes, it's a rejection** is hidden; **Different job…**, **No** or **Applied outside findajob** are the paths. The most common cause is **company-name aliasing**: the name the email goes by doesn't match the company name stored for the job (the page doesn't show the sender; the excerpt under **Show the email** does show how the company names itself). To fix, add an entry to `config/company_aliases.yaml` via the `/config/` editor (the matcher reloads on every scan — no redeploy):
 
 ```yaml
 # alias-or-display-name: canonical-DB-company

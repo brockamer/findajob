@@ -3,7 +3,7 @@
 The detector script (``scripts/detect_rejections.py``, Task 4) writes pending
 rows into ``rejection_suggestions`` whenever Gmail flags a likely company
 rejection. This module renders the operator's review queue and exposes the
-three confirm/dismiss/reattribute endpoints.
+four confirm/dismiss/elsewhere/reattribute endpoints.
 
 Per spec §4.5: never auto-flips; always operator-in-loop. Confirm and reattribute
 both call ``actions.request_record_rejection_email`` (#1406), which runs the gates
@@ -19,6 +19,10 @@ Routes:
     POST /board/rejections-review/{id}/dismiss
         Operator says "this isn't a rejection" — leave the job's stage
         alone, mark the suggestion ``user_action='dismissed'``.
+    POST /board/rejections-review/{id}/elsewhere
+        Operator says "a real rejection, for a job findajob doesn't track" (#1558).
+        No job changes; the suggestion is marked ``user_action='elsewhere'``, its
+        own answer, so it is never counted as "No". Like dismiss, it has no undo.
     POST /board/rejections-review/{id}/reattribute
         Operator picks a different ``jobs.id`` (form field ``job_id``).
         The gate records ``user_chose_job_id``, marks that job not selected
@@ -29,7 +33,7 @@ Learned's "Emails you confirmed" card (#1406); the old ``rejections_review.html`
 rollback. Routes, form fields, HTMX ids and targets are as they were. The page shows no sender, confidence
 word, reason code or stage.
 
-HTMX support: confirm/dismiss/reattribute return an empty 200 on
+HTMX support: confirm/dismiss/elsewhere/reattribute return an empty 200 on
 HX-Request so the calling card swaps out (``hx-target`` removes itself);
 non-HTMX POSTs redirect back to the index.
 
@@ -70,6 +74,7 @@ SHOW_EMAIL = "Show the email"
 YES = rejection_words.YES
 NO = rejection_words.NO
 DIFFERENT_JOB = rejection_words.DIFFERENT_JOB
+ELSEWHERE = rejection_words.ELSEWHERE
 DIFFERENT_TITLE = rejection_words.DIFFERENT_TITLE
 JOB_LABEL = rejection_words.JOB_LABEL
 JOB_OPTION = "{title} at {company}"
@@ -98,6 +103,7 @@ WORDS = SimpleNamespace(
     YES=YES,
     NO=NO,
     DIFFERENT_JOB=DIFFERENT_JOB,
+    ELSEWHERE=ELSEWHERE,
     DIFFERENT_TITLE=DIFFERENT_TITLE,
     JOB_LABEL=JOB_LABEL,
     JOB_OPTION=JOB_OPTION,
@@ -256,6 +262,31 @@ def confirm(
     return _answer(request, actions.request_record_rejection_email(db, suggestion_id, job_id=None), next)
 
 
+def _close_without_a_job(
+    request: Request, db: sqlite3.Connection, suggestion_id: int, answer: str, event: str, next_name: str
+) -> HTMLResponse | RedirectResponse:
+    """Mark a pending suggestion with an answer that changes no job: "No" or "Applied outside findajob".
+
+    Only a still-pending row is written, so an answer that committed first keeps its value.
+    """
+    suggestion = _load_suggestion(db, suggestion_id)
+
+    if suggestion["user_action"] != "pending":
+        return _hx_or_redirect(request, next_name)
+
+    cur = db.execute(
+        "UPDATE rejection_suggestions SET user_action = ?, user_action_at = ? WHERE id = ? AND user_action = 'pending'",
+        (answer, _now_iso(), suggestion_id),
+    )
+    db.commit()
+    if cur.rowcount == 0:
+        return _hx_or_redirect(request, next_name)
+
+    log_event(event, suggestion_id=suggestion_id)
+
+    return _hx_or_redirect(request, next_name)
+
+
 @router.post("/board/rejections-review/{suggestion_id}/dismiss", response_model=None)
 def dismiss(
     suggestion_id: int,
@@ -264,24 +295,18 @@ def dismiss(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
     """Operator-rejected the suggestion. Leave the job's stage; mark the row dismissed."""
-    suggestion = _load_suggestion(db, suggestion_id)
+    return _close_without_a_job(request, db, suggestion_id, "dismissed", "rejection_suggestion_dismissed", next)
 
-    if suggestion["user_action"] != "pending":
-        return _hx_or_redirect(request, next)
 
-    # Only a still-pending row: a Confirm that committed first keeps its answer.
-    cur = db.execute(
-        "UPDATE rejection_suggestions SET user_action = 'dismissed', user_action_at = ? "
-        "WHERE id = ? AND user_action = 'pending'",
-        (_now_iso(), suggestion_id),
-    )
-    db.commit()
-    if cur.rowcount == 0:
-        return _hx_or_redirect(request, next)
-
-    log_event("rejection_suggestion_dismissed", suggestion_id=suggestion_id)
-
-    return _hx_or_redirect(request, next)
+@router.post("/board/rejections-review/{suggestion_id}/elsewhere", response_model=None)
+def elsewhere(
+    suggestion_id: int,
+    request: Request,
+    next: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+) -> HTMLResponse | RedirectResponse:
+    """A real rejection for a job findajob doesn't track (#1558). No job changes; never counted as "No"."""
+    return _close_without_a_job(request, db, suggestion_id, "elsewhere", "rejection_suggestion_elsewhere", next)
 
 
 @router.post("/board/rejections-review/{suggestion_id}/reattribute", response_model=None)

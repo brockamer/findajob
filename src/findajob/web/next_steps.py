@@ -136,6 +136,7 @@ SUMMARY_REJECTION = "Help findajob learn: {n} emails look like rejections"
 YES_REJECTION = rejection_words.YES
 NOT_REJECTION = rejection_words.NO
 DIFFERENT_JOB = rejection_words.DIFFERENT_JOB
+ELSEWHERE = rejection_words.ELSEWHERE
 DIFFERENT_TITLE = rejection_words.DIFFERENT_TITLE
 JOB_LABEL = rejection_words.JOB_LABEL
 CHOOSE = rejection_words.CHOOSE
@@ -677,10 +678,10 @@ def rejection_steps(
     The line names the subject, and the company and title when the email is matched to a job (or
     names a company). More than ``PER_KIND_MAX`` become one summary card, which opens the review page.
     The sender's address is never read, so it cannot be shown. A card answers in place: "Yes, it's a
-    rejection" (only for an email matched to a job) and "No" are form posts to the review routes, and
-    "Different job…" opens a sheet to choose the job. ``targets`` (called once, only when a card shows)
-    gives the jobs the sheet may offer as ``{"id", "label"}``; with none the sheet says there is nothing
-    to choose.
+    rejection" (only for an email matched to a job), "No" and "Applied outside findajob" (#1558) are form
+    posts to the review routes, and "Different job…" opens a sheet to choose the job. ``targets`` (called
+    once, only when a card shows) gives the jobs the sheet may offer as ``{"id", "label"}``; with none the
+    sheet says there is nothing to choose.
     """
     pending = int(db.execute(_PENDING_EMAILS_SQL).fetchone()[0])
     if pending == 0:
@@ -717,6 +718,7 @@ def rejection_steps(
             ),
             Action(NOT_REJECTION, f"{review}dismiss", "", method="post", fields=IN_PLACE),
             Action(DIFFERENT_JOB, f"{review}reattribute", "ghost", method="post", fields=IN_PLACE, sheet=sheet),
+            Action(ELSEWHERE, f"{review}elsewhere", "ghost", method="post", fields=IN_PLACE),
         )
         cards.append(_step(REJECTION, str(row[0]), REJECTION_TITLE, line, *buttons))
     return tuple(cards)
