@@ -349,5 +349,9 @@ def test_get_says_what_the_title_checkbox_means_and_what_it_is_not_for(client: T
     text = re.sub(r"\s+", " ", client.get("/settings/reject-reasons/").text)
     assert "The title itself was the problem. findajob learns to hide titles like it." in text
     assert "Not for location, pay or company." in text
+    assert (
+        "Tick “The title itself was the problem” only when a job's title alone tells you it's wrong for you. "
+        "Not for location, pay or company."
+    ) in text
     assert "title-signal" not in text
     assert "Title looked right, job wasn't" not in text
