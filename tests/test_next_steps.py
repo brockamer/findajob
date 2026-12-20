@@ -745,6 +745,12 @@ RULES_URL = "/board/filter-proposals/"
 PATTERN = r"\bwarehouse\s+associate\b"
 
 
+EFFECT = (
+    "Hide them and findajob hides these in your list now, and new ones it finds. "
+    "You can still see them under Weak matches on All jobs, and undo this any time on Learned."
+)
+
+
 def _proposal(base: Path, n: int, status: str = "pending") -> None:
     conn = sqlite3.connect(base / "pipeline.db")
     try:
@@ -757,14 +763,16 @@ def _proposal(base: Path, n: int, status: str = "pending") -> None:
         conn.close()
 
 
-def _rule(base: Path, pattern: str, *, danger: int = 0, sample: str = "[]", created: str | None = None) -> int:
+def _rule(
+    base: Path, pattern: str, *, danger: int = 0, sample: str = "[]", created: str | None = None, count: int = 0
+) -> int:
     """One pending proposal with a readable pattern, a preview danger count and support titles."""
     conn = sqlite3.connect(base / "pipeline.db")
     try:
         cur = conn.execute(
             "INSERT INTO filter_proposals (pattern, pattern_norm, status, preview_danger_count, support_sample, "
-            "created_at) VALUES (?, ?, 'pending', ?, ?, COALESCE(?, datetime('now')))",
-            (pattern, pattern, danger, sample, created),
+            "created_at, support_count) VALUES (?, ?, 'pending', ?, ?, COALESCE(?, datetime('now')), ?)",
+            (pattern, pattern, danger, sample, created, count),
         )
         conn.commit()
         return int(cur.lastrowid or 0)
@@ -784,14 +792,13 @@ def test_one_proposal_is_one_card_in_plain_words(base: Path, db: sqlite3.Connect
     (step,) = next_steps.rule_steps(db)
     assert step.kind == next_steps.RULE
     assert step.key == str(pid)
-    assert step.title == "findajob suggests a rule"
-    assert step.line == (
-        "Hides titles with \u201coffice manager\u201d. "
-        "Based on jobs you passed on. Nothing is hidden until you say yes."
-    )
+    assert step.title == "Hide jobs with \u201coffice manager\u201d in the title?"
+    assert step.line == "Based on jobs you passed on. " + EFFECT
     assert step.actions == (
         next_steps.Action("Hide them", f"{RULES_URL}{pid}/apply", "primary", method="post", fields=(("next", "next"),)),
-        next_steps.Action("Skip", f"{RULES_URL}{pid}/skip", "", method="post", fields=(("next", "next"),)),
+        next_steps.Action(
+            "No, keep showing them", f"{RULES_URL}{pid}/skip", "", method="post", fields=(("next", "next"),)
+        ),
     )
 
 
@@ -826,33 +833,51 @@ def test_a_rule_whose_danger_is_unknown_is_not_offered_for_hiding(base: Path, db
     assert [a.label for a in step.actions] == ["Have a look"]
 
 
-def test_an_unreadable_pattern_falls_back_to_an_example_title_or_the_edited_words(
-    base: Path, db: sqlite3.Connection
-) -> None:
-    _rule(base, r"(?:odd|weird)\d+", sample='["Operations Coordinator"]')
-    _rule(base, r"(?:other|thing)\d+")
-    lines = [s.line for s in next_steps.rule_steps(db)]
-    assert sorted(lines) == sorted(
-        [
-            "Hides titles like \u201cOperations Coordinator\u201d. " + next_steps.RULE_LINE,
-            "A rule you edited. " + next_steps.RULE_LINE,
-        ]
+def test_an_unreadable_pattern_keeps_the_fallback_title_and_the_same_line(base: Path, db: sqlite3.Connection) -> None:
+    _rule(base, r"(?:odd|weird)\d+", sample='["Operations Coordinator"]', count=4)
+    (step,) = next_steps.rule_steps(db)
+    assert step.title == "findajob suggests a rule"
+    assert step.line == ("You passed on 4 jobs like these, such as \u201cOperations Coordinator\u201d. " + EFFECT)
+
+
+def test_the_card_line_counts_passes_and_names_up_to_three_examples(base: Path, db: sqlite3.Connection) -> None:
+    pattern = r"\boffice\s+manager\b"
+    sample = '["Office Manager", "Front Office Manager", "Office Manager II", "Fourth One"]'
+    _rule(base, pattern, sample=sample, count=5)
+    (step,) = next_steps.rule_steps(db)
+    assert step.line == (
+        "You passed on 5 jobs like these, such as \u201cOffice Manager\u201d, "
+        "\u201cFront Office Manager\u201d and \u201cOffice Manager II\u201d. " + EFFECT
     )
 
 
-def test_up_to_three_rules_are_one_card_each_newest_first(base: Path, db: sqlite3.Connection) -> None:
-    ids = [
-        _rule(base, rf"\btitle{word}\b", created=f"2026-03-0{i + 1} 10:00:00")
-        for i, word in enumerate(["alpha", "bravo", "charlie"])
-    ]
-    cards = next_steps.rule_steps(db)
-    assert [c.key for c in cards] == [str(i) for i in reversed(ids)]
-    assert {c.title for c in cards} == {"findajob suggests a rule"}
-    assert [c.line.split(".")[0] for c in cards] == [
-        "Hides titles with \u201ctitlecharlie\u201d",
-        "Hides titles with \u201ctitlebravo\u201d",
-        "Hides titles with \u201ctitlealpha\u201d",
-    ]
+@pytest.mark.parametrize(
+    ("count", "sample", "sentence"),
+    [
+        (1, '["Office Manager"]', "You passed on 1 job like this, such as \u201cOffice Manager\u201d."),
+        (2, '["A One", "B Two"]', "You passed on 2 jobs like these, such as \u201cA One\u201d and \u201cB Two\u201d."),
+        (3, "[]", "You passed on 3 jobs like these."),
+        (0, '["Office Manager"]', "Based on jobs you passed on."),
+    ],
+)
+def test_the_card_line_singular_pair_no_examples_and_no_count(
+    base: Path, db: sqlite3.Connection, count: int, sample: str, sentence: str
+) -> None:
+    _rule(base, r"\boffice\s+manager\b", sample=sample, count=count)
+    (step,) = next_steps.rule_steps(db)
+    assert step.line == sentence + " " + EFFECT
+
+
+def test_a_null_pass_count_reads_as_no_count(base: Path, db: sqlite3.Connection) -> None:
+    pid = _rule(base, r"\boffice\s+manager\b", count=7)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("UPDATE filter_proposals SET support_count = NULL WHERE id = ?", (pid,))
+        conn.commit()
+    finally:
+        conn.close()
+    (step,) = next_steps.rule_steps(db)
+    assert step.line == "Based on jobs you passed on. " + EFFECT
 
 
 def test_more_than_three_rules_are_one_summary_card(base: Path, db: sqlite3.Connection) -> None:

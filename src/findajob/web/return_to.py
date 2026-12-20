@@ -48,6 +48,7 @@ LEARNED_PATH = "/learned/"
 RULES_PATH = "/board/filter-proposals/"
 RULES_FRAGMENT = "#in-use"
 MAX_N = 1000
+MAX_RULE_ID = 2**31 - 1
 MAX_SKIPS = 200
 _N_RE = re.compile(r"[0-9]{1,4}")
 _SKIP_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -126,12 +127,20 @@ def wants_next(next_name: str | None) -> bool:
     return next_name == NEXT
 
 
-def next_url(*, done: str | None = None, error: str | None = None, job: str | None = None, n: int | None = None) -> str:
-    """The Next steps page: the fixed path ``/next/`` plus ``done``, ``job``, ``n`` and ``action_error`` when set.
+def next_url(
+    *,
+    done: str | None = None,
+    error: str | None = None,
+    job: str | None = None,
+    n: int | None = None,
+    rule: int | None = None,
+) -> str:
+    """The Next steps page: the fixed path ``/next/`` plus ``done``, ``job``, ``n``, ``rule``, ``action_error``.
 
     ``job`` is kept only with a ``done`` and only when it is a well-formed fingerprint
-    (:func:`parse_fingerprint`). ``n`` is kept only with a ``done`` and only in 0..:data:`MAX_N`. The values go
-    through ``urlencode``, so none can change the path or reach another host.
+    (:func:`parse_fingerprint`). ``n`` is kept only with a ``done`` and only in 0..:data:`MAX_N`. ``rule`` (a
+    suggested rule's id, #1559) is kept only with a ``done`` and only as a positive int up to
+    :data:`MAX_RULE_ID`. The values go through ``urlencode``, so none can change the path or reach another host.
     """
     params: list[tuple[str, str]] = []
     if done:
@@ -140,6 +149,8 @@ def next_url(*, done: str | None = None, error: str | None = None, job: str | No
             params.append(("job", fingerprint))
         if n is not None and 0 <= n <= MAX_N:
             params.append(("n", str(n)))
+        if rule is not None and 1 <= rule <= MAX_RULE_ID:
+            params.append(("rule", str(rule)))
     if error:
         params.append(("action_error", error))
     return f"{NEXT_PATH}?{urlencode(params)}" if params else NEXT_PATH
@@ -226,6 +237,14 @@ def parse_n(raw: str | None) -> int | None:
         return None
     value = int(raw)
     return value if value <= MAX_N else None
+
+
+def parse_rule_id(raw: str | None) -> int | None:
+    """A suggested rule's id carried in a query: a positive int of at most :data:`MAX_RULE_ID`, else ``None``."""
+    if raw is None or re.fullmatch(r"[0-9]{1,10}", raw) is None:
+        return None
+    value = int(raw)
+    return value if 1 <= value <= MAX_RULE_ID else None
 
 
 def parse_skips(values: Iterable[str]) -> list[str]:

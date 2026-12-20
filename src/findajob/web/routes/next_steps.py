@@ -133,14 +133,20 @@ def next_page(
     action_error: str = Query(""),
     job: str = Query(""),
     n: str = Query(""),
+    rule: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
-    """The page. ``done`` and ``action_error`` are fixed codes: only a known one shows its sentence."""
+    """The page. ``done`` and ``action_error`` are fixed codes: only a known one shows its sentence.
+
+    ``done=rule_hidden&rule=<id>`` shows the confirmation after Hide them with its Undo, while that rule
+    is still applied (#1559).
+    """
     home = _home(request, background_tasks, db)
     context = {
         **_context(home),
         "notice": next_steps.page_notice(done, action_error, parse_n(n)),
         "result": job_actions.list_result(db, done, job, NEXT_ORIGIN),
+        "rule_result": next_steps.rule_result(db, done, rule),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="next_steps/next.html", context=context)
 

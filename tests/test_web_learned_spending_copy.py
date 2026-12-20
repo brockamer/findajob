@@ -242,7 +242,10 @@ LEARNED_BASE = (
     "Emails you confirmed",
     "Details",
 )
-UNDO_WORDS = ("Undo this rule?", "Jobs it hid come back as they were. findajob won't suggest this rule again.")
+UNDO_WORDS = (
+    "Undo this rule?",
+    "Jobs this rule hid when you turned it on come back. findajob won't suggest this rule again.",
+)
 RULE_FLEET = r"\bfleet\s+readiness\b"
 RULE_DOCK = r"\bdock\s+lead\b"
 FIRST_RULE_DATE = "2026-03-10 09:00:00"
@@ -749,7 +752,7 @@ FP_PAGE_BASE = (
     "Jobs you passed on",
     "Grouped by reason. Nothing here hides a job on its own.",
 )
-CARD_WORDS = ("Advanced", "The rule's pattern. Edit with care.", "Hide them", "Skip")
+CARD_WORDS = ("Advanced", "The rule's pattern. Edit with care.", "Hide them", "No, keep showing them")
 PATTERN_ERROR = "findajob couldn't use that pattern. Check it under Advanced, or skip this rule."
 HX = {"HX-Request": "true"}
 R_OPS = r"\boperations\s+coordinator\b"
@@ -962,7 +965,7 @@ FILTER_CASES = [
             "Hide them anyway",
             "Cancel",
         ),
-        absent=("good or strong matches", "1 good or strong matches", "Advanced", "Skip", "matched"),
+        absent=("good or strong matches", "1 good or strong matches", "Advanced", "No, keep showing them", "matched"),
         markup=(
             'name="confirm"',
             'hx-post="/board/filter-proposals/1/apply"',
@@ -987,7 +990,7 @@ FILTER_CASES = [
             "Hide them anyway",
             "Cancel",
         ),
-        absent=("also hide 1 good", "good or strong match ", "Advanced", "Skip"),
+        absent=("also hide 1 good", "good or strong match ", "Advanced", "No, keep showing them"),
     ),
     # The pattern error: the card comes back with it, or the sentence stands alone.
     Case(
@@ -1003,7 +1006,7 @@ FILTER_CASES = [
         (PATTERN_ERROR,),
         absent=(
             "Hide them",
-            "Skip",
+            "No, keep showing them",
             "The rule's pattern. Edit with care.",
             "This would also hide",
             "Hide them anyway",

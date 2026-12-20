@@ -367,7 +367,13 @@ def _searching(base: Path, mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> Non
 
 _REVIEW = "Review the resume and cover letter, send them, then mark it applied."
 _BRIEFING = "Read the briefing, then decide whether to write the application."
-_RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
+_RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."  # the summary card
+_EFFECT = (
+    "Hide them and findajob hides these in your list now, and new ones it finds. "
+    "You can still see them under Weak matches on All jobs, and undo this any time on Learned."
+)
+_OFFICE_TITLE = "Hide jobs with \u201coffice manager\u201d in the title?"
+_OPS_TITLE = "Hide jobs with \u201coperations coordinator\u201d in the title?"
 
 VARIANTS: tuple[Variant, ...] = (
     # decide
@@ -606,13 +612,13 @@ VARIANTS: tuple[Variant, ...] = (
         _rules(_OFFICE),
         _kinds("rule", "empty"),
         (
-            "findajob suggests a rule",
-            "Hides titles with \u201coffice manager\u201d. " + _RULE_LINE,
+            _OFFICE_TITLE,
+            "Based on jobs you passed on. " + _EFFECT,
             "Hide them",
-            "Skip",
+            "No, keep showing them",
             "Also",
         ),
-        ("Have a look", "suggests 1 rules", "suggests 2 rules"),
+        ("Have a look", "suggests 1 rules", "suggests 2 rules", "Hides titles with", "Nothing is hidden until"),
         (r"\b", r"\s+"),
     ),
     Variant(
@@ -620,10 +626,11 @@ VARIANTS: tuple[Variant, ...] = (
         _rules(_OFFICE, _OPS),
         _kinds("rule", "empty"),
         (
-            "Hides titles with \u201coffice manager\u201d. " + _RULE_LINE,
-            "Hides titles with \u201coperations coordinator\u201d. " + _RULE_LINE,
+            _OFFICE_TITLE,
+            _OPS_TITLE,
+            _EFFECT,
             "Hide them",
-            "Skip",
+            "No, keep showing them",
             "Also",
         ),
         ("Have a look", "findajob suggests 2 rules"),
@@ -634,12 +641,12 @@ VARIANTS: tuple[Variant, ...] = (
         _rules((r"\boffice\s+manager\b", 2)),
         _kinds("rule", "empty"),
         (
-            "findajob suggests a rule",
-            "Hides titles with \u201coffice manager\u201d. " + _RULE_LINE,
+            _OFFICE_TITLE,
+            _EFFECT,
             "Have a look",
             "Also",
         ),
-        ("Hide them", "Skip"),
+        ("No, keep showing them",),
         (r"\b", r"\s+"),
     ),
     Variant(
@@ -647,7 +654,7 @@ VARIANTS: tuple[Variant, ...] = (
         _rules(_OFFICE, _OPS, (r"\bfront\s+desk\b", 0), (r"\bmail\s+clerk\b", 0)),
         _kinds("rule", "empty"),
         ("findajob suggests 4 rules", _RULE_LINE, "Have a look", "Also"),
-        ("Hide them", "Skip", "findajob suggests a rule", "Hides titles", "office manager"),
+        ("Hide them", "No, keep showing them", "findajob suggests a rule", "Hides titles", "office manager"),
         (r"\b", r"\s+"),
     ),
     # the update card

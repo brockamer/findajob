@@ -7,4 +7,4 @@ package imports through ``spending``) can both read one copy without an import c
 from __future__ import annotations
 
 HIDE_THEM = "Hide them"
-SKIP = "Skip"
+SKIP = "No, keep showing them"

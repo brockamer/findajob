@@ -242,7 +242,7 @@ def test_card_keeps_the_htmx_contract(tmp_path, monkeypatch):
     assert html.count('hx-swap="outerHTML"') >= 2
     assert re.search(r"<textarea[^>]*name=\"pattern\"", html)
     text = visible_text(html)
-    assert "Hide them" in text and "Skip" in text
+    assert "Hide them" in text and "No, keep showing them" in text
     assert "Apply" not in text
     assert "Hides titles with “fleet readiness”" in text
     assert "Based on 4 jobs you passed on as “Skills Mismatch”, such as “Fleet Readiness Lead”." in text
@@ -383,7 +383,7 @@ def test_undo_form_posts_next_rules_and_comes_back_here(tmp_path, monkeypatch):
     assert re.search(r'<input[^>]*name="next"[^>]*value="rules"', html)
     text = visible_text(html)
     assert "Undo this rule?" in text and "Undo rule" in text
-    assert "Jobs it hid come back as they were. findajob won't suggest this rule again." in text
+    assert "Jobs this rule hid when you turned it on come back. findajob won't suggest this rule again." in text
     r = client.post(f"/board/filter-proposals/{pid}/revert", data={"next": "rules"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/board/filter-proposals/?done=rule_undone#in-use"
     # Without a next the answer is as it always was.
