@@ -148,7 +148,10 @@ provenance in `config_changes` (`changed_by='auto_tuner'`; revert uses `'auto_tu
 An apply-time danger recompute on the FINAL (possibly operator-edited) pattern forces an
 explicit confirm when the rule would hard-reject unactioned score-7+ jobs. The danger check and the mining read the job's base score (`findajob.score_basis`: the AI's own score, not one the learning trial lowered), and `feedback_log` stores the base score. Never auto-apply
 without the operator click — Stage-1 hard rejects skip the LLM, so a bad rule silently kills
-good jobs.
+good jobs. Each refresh (`generate_proposals`) updates pending suggestions, retires ones that no longer qualify
+(`status='retired'`), brings a skipped one back only when its pass count is higher than when it was skipped, and never
+touches applied or reverted rows. A reason the operator explicitly answered company or just-this-posting never feeds a
+rule, even when ticked; an unanswered one is unchanged. A rule re-scores only `scored` jobs, never one waiting in Check.
 
 ### Synthetic Jobs Convention (Speculative Cold-Outreach)
 

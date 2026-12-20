@@ -102,20 +102,23 @@ def test_revert_restores_scores_and_removes_rule(conn):
     assert not reject_re.search("Fleet Readiness Manager")
 
 
-def test_revert_restores_score_status_for_manual_review_job(conn):
+def test_rule_leaves_a_job_waiting_in_check_alone(conn):
     pid = _seed_proposal(conn)
     conn.execute(
         "INSERT INTO jobs "
         "(id, fingerprint, url, source, title, company, relevance_score, scored_by, score_status, stage) "
         "VALUES ('jm','fpm','http://x/m','test','Fleet Readiness Manager',"
-        "'Acme',6,'llm','manual_review','manual_review')"
+        "'Acme',9,'llm','manual_review','manual_review')"
     )
     conn.commit()
-    filter_proposals.apply_proposal(conn, pid, r"\bfleet\s+readiness\b", force=True)
-    assert conn.execute("SELECT score_status FROM jobs WHERE id='jm'").fetchone()["score_status"] == "scored"
+    # A score-9 job in Check is not a danger and is not re-scored.
+    res = filter_proposals.apply_proposal(conn, pid, r"\bfleet\s+readiness\b")
+    assert res == {"result": "applied", "affected": 0}
+    row = conn.execute("SELECT relevance_score, scored_by, score_status, stage FROM jobs WHERE id='jm'").fetchone()
+    assert tuple(row) == (9, "llm", "manual_review", "manual_review")
     filter_proposals.revert_proposal(conn, pid)
-    row = conn.execute("SELECT relevance_score, scored_by, score_status FROM jobs WHERE id='jm'").fetchone()
-    assert row["relevance_score"] == 6 and row["scored_by"] == "llm" and row["score_status"] == "manual_review"
+    row = conn.execute("SELECT relevance_score, scored_by, score_status, stage FROM jobs WHERE id='jm'").fetchone()
+    assert tuple(row) == (9, "llm", "manual_review", "manual_review")
 
 
 def test_revert_removes_edited_pattern(conn):
@@ -169,3 +172,43 @@ def test_preview_sample_shows_base_score(conn):
     count, danger, sample = filter_proposals._preview(r"fleet readiness", jobs)
     assert (count, danger) == (1, 1)
     assert sample[0]["score"] == 8
+
+
+def test_apply_writes_nothing_when_the_rule_was_skipped_in_another_tab_meanwhile(conn, tmp_path, monkeypatch):
+    """#1559: Hide them reads pending, a Skip elsewhere commits, then Hide them must not apply the rule."""
+    pid = _seed_proposal(conn)
+    _seed_job(conn, "j1", "Fleet Readiness Manager", 5)
+    real_active = filter_proposals._active_jobs
+
+    def skip_elsewhere_then_read(c):
+        other = sqlite3.connect(tmp_path / "p.db")
+        other.execute("UPDATE filter_proposals SET status='skipped' WHERE id=?", (pid,))
+        other.commit()
+        other.close()
+        return real_active(c)
+
+    monkeypatch.setattr(filter_proposals, "_active_jobs", skip_elsewhere_then_read)
+    assert filter_proposals.apply_proposal(conn, pid, r"\bfleet\s+readiness\b")["result"] == "noop"
+    assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()["status"] == "skipped"
+    assert conn.execute("SELECT relevance_score FROM jobs WHERE id='j1'").fetchone()["relevance_score"] == 5
+    assert conn.execute("SELECT COUNT(*) FROM config_changes").fetchone()[0] == 0
+    rules = tmp_path / "prefilter_rules.yaml"
+    assert not rules.exists() or "fleet" not in rules.read_text()
+
+
+def test_skip_leaves_a_rule_applied_in_another_tab_meanwhile(conn, tmp_path, monkeypatch):
+    """#1559: Skip reads pending, a Hide them elsewhere commits, then Skip must not overwrite applied."""
+    pid = _seed_proposal(conn)
+    real_load = filter_proposals._load_pending
+
+    def read_then_apply_elsewhere(c, proposal_id):
+        row = real_load(c, proposal_id)
+        other = sqlite3.connect(tmp_path / "p.db")
+        other.execute("UPDATE filter_proposals SET status='applied' WHERE id=?", (pid,))
+        other.commit()
+        other.close()
+        return row
+
+    monkeypatch.setattr(filter_proposals, "_load_pending", read_then_apply_elsewhere)
+    assert filter_proposals.skip_proposal(conn, pid) is False
+    assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()["status"] == "applied"

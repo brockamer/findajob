@@ -234,7 +234,8 @@ def apply(
     request only: 303 to ``/next/`` once the rule is applied (or was already decided). A rule that needs the
     danger confirm, or a pattern that cannot be read, goes 303 to the rules page and applies nothing: the
     confirm is never bypassed. The confirm lands with ``action_error=needs_confirm``, which the page says in words.
-    ``next`` is a name, never a URL; every other request is answered as before.
+    ``next`` is a name, never a URL; every other request is answered as before. An applied rule goes to
+    ``/next/?done=rule_hidden&rule=<id>``, where the page confirms it with an Undo (#1559).
     """
     in_place = _in_place(request, next)
     try:
@@ -271,6 +272,8 @@ def apply(
                 "also_hide": _also_hide(result["danger_count"]),
             },
         )
+    if in_place and result.get("result") == "applied":
+        return RedirectResponse(url=next_url(done="rule_hidden", rule=proposal_id), status_code=303)
     return _hx_or_redirect(request, next)
 
 
@@ -281,8 +284,11 @@ def skip(
     next: str = Form(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse | RedirectResponse:
-    """Skip a rule. ``next=next`` (a Next steps card, #1406) answers a non-HTMX request 303 to ``/next/``."""
-    filter_proposals.skip_proposal(db, proposal_id)
+    """Skip a rule. ``next=next`` (a Next steps card, #1406) answers a non-HTMX request 303 to ``/next/``,
+    with ``done=rule_skipped`` once the suggestion was skipped (#1559)."""
+    skipped = filter_proposals.skip_proposal(db, proposal_id)
+    if skipped and _in_place(request, next):
+        return RedirectResponse(url=next_url(done="rule_skipped"), status_code=303)
     return _hx_or_redirect(request, next)
 
 
@@ -298,11 +304,14 @@ def revert(
     ``next=learned`` (Undo on the Learned page, #1405) and ``next=rules`` (Undo on the rules page, #1406)
     change the answer of a non-HTMX request only: 303 to ``/learned/`` or to the rules page's In use section,
     with a fixed notice code. ``next`` is a name, never a URL; any other value, and every HTMX request, is
-    answered exactly as before.
+    answered exactly as before. ``next=next`` (Undo in the Next steps notice after Hide them, #1559) is the
+    same: 303 to ``/next/?done=rule_undone``, or ``action_error=rule_gone``.
     """
     reverted = filter_proposals.revert_proposal(db, proposal_id)
     if not request.headers.get("HX-Request"):
         done, error = ("rule_undone", None) if reverted else (None, "rule_gone")
+        if wants_next(next):
+            return RedirectResponse(url=next_url(done=done, error=error), status_code=303)
         if wants_learned(next):
             return RedirectResponse(url=learned_url(done=done, error=error), status_code=303)
         if wants_rules(next):

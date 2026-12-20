@@ -305,8 +305,8 @@ def test_every_step_kind_reaches_the_user_and_a_rejected_job_does_not(base: Path
         "No reply from Eastside Freight in 15 days",
         "Help findajob learn: is this a rejection?",
         "Researching Westfield Mills",
-        "findajob suggests a rule",
-        "Hides titles with \u201cwarehouse associate1\u201d. Based on jobs you passed on.",
+        "Hide jobs with \u201cwarehouse associate1\u201d in the title?",
+        "Based on jobs you passed on. Hide them and findajob hides these in your list now",
     ):
         assert expected in text, expected
     assert "Quarry Street Works" not in text
@@ -352,7 +352,7 @@ def test_the_researching_cards_follow_the_steps_and_the_also_group_comes_last(ba
     decide_at = body.index("Decide on 1 new match")
     researching_at = body.index("Researching Westfield Mills")
     also_at = body.index(">Also<")
-    rule_at = body.index("findajob suggests a rule")
+    rule_at = body.index("in the title?")
     assert decide_at < researching_at < also_at < rule_at
     assert 'class="label"' in body[also_at - 40 : also_at]
 
@@ -642,7 +642,7 @@ def test_skipping_a_rule_changes_what_the_poll_asks_about(base: Path, client: Te
     assert skip.status_code == 303
     changed = client.get(url, headers=HX)
     assert changed.status_code == 200  # the digest includes each rule card's key
-    assert changed.text.count("findajob suggests a rule") == 1
+    assert changed.text.count("in the title?") == 1
 
 
 def _poll_url(client: TestClient) -> str:
@@ -1021,7 +1021,7 @@ def test_the_also_order_is_rules_money_update_setup(
     order = [
         text.index(w)
         for w in (
-            "findajob suggests a rule",
+            "in the title?",
             "Your monthly budget is nearly used",
             "Your AI credit is running low",
             "A new version is ready",

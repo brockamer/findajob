@@ -11,10 +11,8 @@
     changes show up the next time you load the board.
   </p>
   <p class="text-sm text-slate-600 mb-6">
-    Tick <strong>title-signal</strong> on a reason if it means "the job
-    title looked like a match but the actual job wasn't" — that tells
-    findajob to learn which kinds of job titles to filter out automatically
-    next time.
+    Tick “The title itself was the problem” only when a job's title alone tells you it's wrong for you.
+    Not for location, pay or company.
   </p>
 
   {# JSON.parse from a <script> tag avoids the double-quote / x-data
@@ -50,8 +48,8 @@
             placeholder="Reason label"
             class="flex-1 rounded border-slate-300 shadow-sm focus:border-slate-500 focus:ring-slate-500 text-sm"
           />
-          <label class="flex items-center gap-1.5 text-sm text-slate-700 whitespace-nowrap"
-                 title="Internally called a 'title-signal' reason: the title looked like a match but the job wasn't, so findajob learns to filter similar titles.">
+          <label class="flex items-center gap-1.5 text-sm text-slate-700 w-64 shrink-0"
+                 title="The title itself was the problem. findajob learns to hide titles like it. Not for location, pay or company.">
             <input
               type="checkbox"
               :name="'title_signal_' + i"
@@ -59,7 +57,7 @@
               value="on"
               class="rounded border-slate-400 text-slate-700 focus:ring-slate-500"
             />
-            Title looked right, job wasn't
+            The title itself was the problem. findajob learns to hide titles like it.
           </label>
           <button
             type="button"

@@ -60,7 +60,7 @@ from findajob.web import (
     update_check,
 )
 from findajob.web.folder_resolver import resolve_folder
-from findajob.web.return_to import DECIDE_PATH, LEARNED_PATH, NEXT_ORIGIN, job_page_url
+from findajob.web.return_to import DECIDE_PATH, LEARNED_PATH, NEXT_ORIGIN, job_page_url, parse_rule_id
 
 PER_KIND_MAX = 3
 NO_REPLY_MIN_DAYS = 14
@@ -148,6 +148,17 @@ SUBJECT_MAX = 80
 RULE_TITLE_ONE = "findajob suggests a rule"
 RULE_TITLE = "findajob suggests {n} rules"
 RULE_LINE = "Based on jobs you passed on. Nothing is hidden until you say yes."
+RULE_TITLE_WORDS = "Hide jobs with “{words}” in the title?"
+RULE_PASSED = "You passed on {n} jobs like these{examples}."
+RULE_PASSED_ONE = "You passed on 1 job like this{examples}."
+RULE_PASSED_NONE = "Based on jobs you passed on."
+RULE_EXAMPLES = ", such as {examples}"
+RULE_EFFECT = (
+    "Hide them and findajob hides these in your list now, and new ones it finds. "
+    "You can still see them under Weak matches on All jobs, and undo this any time on Learned."
+)
+# Sentence 2 of a card that would also hide good matches: it has no Hide them button, so it names none.
+RULE_LOOK_FIRST = "Some of these look like good matches, so have a look before you decide."
 HAVE_A_LOOK = "Have a look"
 RULE_CHECK_TITLE = "A rule may be hiding jobs you'd want"
 RULE_CHECK_LINE = "{words}. findajob checked a few jobs this rule hid, and {n} looked like good matches."
@@ -174,7 +185,15 @@ NOTICES: dict[str, str] = {
     "update_failed": UPDATE_FAILED,
     "rule_gone": learned.NOTICES["rule_gone"],
 }
-DONE_NOTICES: dict[str, str] = {"update_started": UPDATE_STARTED}
+RULE_SKIPPED = "OK, findajob will keep showing them. It will ask again only if you pass on more jobs like these."
+RULE_HIDDEN = "Done. findajob hides jobs with “{words}” in the title now and any new ones it finds."
+RULE_HIDDEN_NO_WORDS = "Done. findajob hides jobs like these now and any new ones it finds."
+UNDO_LABEL = "Undo"
+DONE_NOTICES: dict[str, str] = {
+    "update_started": UPDATE_STARTED,
+    "rule_undone": learned.NOTICES["rule_undone"],
+    "rule_skipped": RULE_SKIPPED,
+}
 
 # The money cards (plan row 64, D8). No figure and no "$": the amounts are on Spending.
 BUDGET_USED_UP_TITLE = "Your monthly budget is used up"
@@ -401,6 +420,24 @@ def page_notice(done: str | None, error: str | None, n: int | None = None) -> st
     if done in ("rule_shown", "rule_kept"):
         return learned.rule_notice(done, n)
     return DONE_NOTICES.get(done or "", "")
+
+
+def rule_result(db: sqlite3.Connection, done: str | None, raw_rule: str | None) -> tuple[str, Action] | None:
+    """The confirmation after Hide them (#1559): its sentence and its Undo button, or ``None``.
+
+    Shown only for ``done=rule_hidden`` and only while that rule is still applied, so a reload after Undo, an
+    unknown id, a rule that is not applied and a malformed ``rule`` show nothing. The words come from the
+    stored row; nothing from the request is echoed. Undo is a plain form post to the revert route.
+    """
+    rule_id = parse_rule_id(raw_rule)
+    if done != "rule_hidden" or rule_id is None:
+        return None
+    row = db.execute("SELECT pattern FROM filter_proposals WHERE id = ? AND status = 'applied'", (rule_id,)).fetchone()
+    if row is None:
+        return None
+    words = learned.rule_phrase(str(row[0] or ""))
+    text = RULE_HIDDEN.format(words=words) if words else RULE_HIDDEN_NO_WORDS
+    return text, Action(UNDO_LABEL, f"{RULES_URL}{rule_id}/revert", "", method="post", fields=IN_PLACE)
 
 
 # ── Building blocks ───────────────────────────────────────────────────────────
@@ -727,14 +764,35 @@ def rejection_steps(
 # ── Suggested rules ───────────────────────────────────────────────────────────
 
 
-def _rule_card(row: Sequence[object]) -> Step:
-    """One suggested rule as a card: its words, and "Hide them" and "Skip" when hiding is safe.
+def _quoted_list(titles: Sequence[str]) -> str:
+    """``“A”``, ``“A” and “B”`` or ``“A”, “B” and “C”``."""
+    quoted = [f"“{t}”" for t in titles]
+    if len(quoted) <= 1:
+        return "".join(quoted)
+    return ", ".join(quoted[:-1]) + " and " + quoted[-1]
 
-    ``row`` is ``(id, pattern, support_sample, preview_danger_count)``. The line is the rule in plain
-    words (``learned.rule_words``) and the shipped sentence; the pattern itself is never shown, and the
+
+def _rule_passed(sample: Sequence[object], count: object) -> str:
+    """Sentence 1 of a rule card: how many jobs the user passed on, with up to three example titles."""
+    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        return RULE_PASSED_NONE
+    titles = [t.strip() for t in sample if isinstance(t, str) and t.strip()][:3]
+    examples = RULE_EXAMPLES.format(examples=_quoted_list(titles)) if titles else ""
+    template = RULE_PASSED_ONE if count == 1 else RULE_PASSED
+    return template.format(n=count, examples=examples)
+
+
+def _rule_card(row: Sequence[object]) -> Step:
+    """One suggested rule as a card: its words, and "Hide them" and "No, keep showing them" when hiding is safe.
+
+    ``row`` is ``(id, pattern, support_sample, preview_danger_count, support_count)``. The title names the
+    rule's words (``learned.rule_phrase``); the line says how many passes it is based on, with up to three
+    example titles, then what Hide them does, where the jobs go and how to undo it (#1559). The pattern
+    itself is never shown, and the
     "Hide them" form carries only ``next=next``, so the rules route applies the stored pattern. A rule that
     would hide a job the user has not acted on and may want (a danger count above zero, or one that
-    cannot be read) keeps one "Have a look" button to the rules page, where the confirm lives.
+    cannot be read) keeps one "Have a look" button to the rules page, where the confirm lives, and its
+    second sentence (``RULE_LOOK_FIRST``) names no button it does not have.
     """
     pid = int(row[0])  # type: ignore[call-overload]
     try:
@@ -742,16 +800,20 @@ def _rule_card(row: Sequence[object]) -> Step:
     except (TypeError, ValueError):
         loaded = []
     sample = loaded if isinstance(loaded, list) else []
-    line = f"{learned.rule_words(str(row[1] or ''), sample)}. {RULE_LINE}"
+    words = learned.rule_phrase(str(row[1] or ""))
+    title = RULE_TITLE_WORDS.format(words=words) if words else RULE_TITLE_ONE
+    passed = _rule_passed(sample, row[4] if len(row) > 4 else None)
     buttons: tuple[Action, ...]
     if row[3] == 0:
+        line = f"{passed} {RULE_EFFECT}"
         buttons = (
             Action(HIDE_THEM, f"{RULES_URL}{pid}/apply", "primary", method="post", fields=IN_PLACE),
             Action(SKIP, f"{RULES_URL}{pid}/skip", "", method="post", fields=IN_PLACE),
         )
     else:
+        line = f"{passed} {RULE_LOOK_FIRST}"
         buttons = (Action(HAVE_A_LOOK, RULES_URL, "primary"),)
-    return _step(RULE, str(pid), RULE_TITLE_ONE, line, *buttons)
+    return _step(RULE, str(pid), title, line, *buttons)
 
 
 def rule_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
@@ -767,7 +829,7 @@ def rule_steps(db: sqlite3.Connection) -> tuple[Step, ...]:
     if n > PER_KIND_MAX:
         return (_step(RULE, "rules", RULE_TITLE.format(n=n), RULE_LINE, Action(HAVE_A_LOOK, RULES_URL)),)
     rows = db.execute(
-        "SELECT id, pattern, support_sample, preview_danger_count FROM filter_proposals "
+        "SELECT id, pattern, support_sample, preview_danger_count, support_count FROM filter_proposals "
         "WHERE status = 'pending' ORDER BY created_at DESC, id DESC LIMIT ?",
         (PER_KIND_MAX,),
     ).fetchall()

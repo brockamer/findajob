@@ -589,8 +589,8 @@ def test_a_rule_card_hides_or_skips_in_place_with_no_pattern_in_the_page(base: P
     pid = _proposal_id(base)
     html = _page(client)
     assert _forms_to(html, f"/board/filter-proposals/{pid}/apply") == [({"next": "next"}, ["Hide them"])]
-    assert _forms_to(html, f"/board/filter-proposals/{pid}/skip") == [({"next": "next"}, ["Skip"])]
-    assert "Hides titles with \u201cwarehouse associate1\u201d." in visible_text(html)
+    assert _forms_to(html, f"/board/filter-proposals/{pid}/skip") == [({"next": "next"}, ["No, keep showing them"])]
+    assert "Hide jobs with \u201cwarehouse associate1\u201d in the title?" in visible_text(html)
     assert "\\b" not in html
     assert "/board/filter-proposals/" not in [a.get("href") for t, a in _tags(html) if t == "a"]
 
@@ -601,7 +601,7 @@ def test_the_hide_them_form_applies_the_stored_pattern_and_the_card_leaves(base:
     stored = str(_one(base, "SELECT pattern FROM filter_proposals WHERE id = ?", pid))
     [(fields, _)] = _forms_to(_page(client), f"/board/filter-proposals/{pid}/apply")
     response = _post(client, f"/board/filter-proposals/{pid}/apply", fields)
-    assert _where(response) == "/next/"
+    assert _where(response) == f"/next/?done=rule_hidden&rule={pid}"
     assert _status(base, pid) == "applied"
     assert str(_one(base, "SELECT pattern FROM filter_proposals WHERE id = ?", pid)) == stored
     assert "findajob suggests" not in visible_text(_page(client))
@@ -611,7 +611,7 @@ def test_the_skip_form_skips_and_the_card_leaves(base: Path, client: TestClient)
     _proposal(base, 1)
     pid = _proposal_id(base)
     [(fields, _)] = _forms_to(_page(client), f"/board/filter-proposals/{pid}/skip")
-    assert _where(_post(client, f"/board/filter-proposals/{pid}/skip", fields)) == "/next/"
+    assert _where(_post(client, f"/board/filter-proposals/{pid}/skip", fields)) == "/next/?done=rule_skipped"
     assert _status(base, pid) == "skipped"
     assert "findajob suggests" not in visible_text(_page(client))
 
@@ -624,8 +624,7 @@ def test_a_rule_card_with_danger_shows_have_a_look_and_no_hide_them(base: Path, 
     assert _forms_to(html, f"/board/filter-proposals/{pid}/apply") == []
     assert _forms_to(html, f"/board/filter-proposals/{pid}/skip") == []
     text = visible_text(html)
-    assert "Hide them" not in text
-    assert "Skip" not in text
+    assert "No, keep showing them" not in text  # the line still says what Hide them does; only the button is gone
     look = [a for a, label in _anchors(html) if label == "Have a look"]
     assert [a["href"] for a in look] == ["/board/filter-proposals/"]
 
@@ -655,7 +654,7 @@ def test_apply_in_place_goes_back_to_next_steps_with_the_stored_pattern(base: Pa
     stored = str(_one(base, "SELECT pattern FROM filter_proposals WHERE id = ?", pid))
     response = _post(client, f"/board/filter-proposals/{pid}/apply", NEXT)
     assert response.status_code == 303  # type: ignore[attr-defined]
-    assert _where(response) == "/next/"
+    assert _where(response) == f"/next/?done=rule_hidden&rule={pid}"
     assert _status(base, pid) == "applied"
     assert str(_one(base, "SELECT pattern FROM filter_proposals WHERE id = ?", pid)) == stored
 
@@ -696,7 +695,7 @@ def test_skip_in_place(base: Path, client: TestClient) -> None:
     pid = _proposal_id(base)
     response = _post(client, f"/board/filter-proposals/{pid}/skip", NEXT)
     assert response.status_code == 303  # type: ignore[attr-defined]
-    assert _where(response) == "/next/"
+    assert _where(response) == "/next/?done=rule_skipped"
     assert _status(base, pid) == "skipped"
 
 
@@ -822,3 +821,82 @@ def test_the_poll_waits_while_a_sheet_is_open(base: Path, client: TestClient) ->
 def test_no_route_is_added_under_next(client: TestClient) -> None:
     routes = {(m, r.path) for r in client.app.routes for m in getattr(r, "methods", ()) if r.path.startswith("/next")}  # type: ignore[attr-defined]
     assert routes == {("GET", "/next/"), ("GET", "/next/steps")}
+
+
+# ── the confirmation after Hide them, and the skip and undo notices (#1559) ───
+
+HIDDEN = "Done. findajob hides jobs with \u201cwarehouse associate1\u201d in the title now and any new ones it finds."
+SKIPPED = "OK, findajob will keep showing them. It will ask again only if you pass on more jobs like these."
+UNDONE = "Rule undone. Those jobs are back."
+
+
+def _hide(base: Path, client: TestClient) -> int:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    [(fields, _)] = _forms_to(_page(client), f"/board/filter-proposals/{pid}/apply")
+    _post(client, f"/board/filter-proposals/{pid}/apply", fields)
+    assert _status(base, pid) == "applied"
+    return pid
+
+
+def test_next_url_keeps_a_rule_id_only_with_done_and_only_a_positive_int() -> None:
+    assert return_to.next_url(done="rule_hidden", rule=7) == "/next/?done=rule_hidden&rule=7"
+    assert return_to.next_url(rule=7) == "/next/"
+    assert return_to.next_url(done="rule_hidden", rule=0) == "/next/?done=rule_hidden"
+    assert return_to.next_url(done="rule_hidden", rule=-3) == "/next/?done=rule_hidden"
+    assert return_to.next_url(done="rule_hidden", rule=return_to.MAX_RULE_ID + 1) == "/next/?done=rule_hidden"
+
+
+def test_the_notice_after_hide_them_has_the_words_and_an_undo_form(base: Path, client: TestClient) -> None:
+    pid = _hide(base, client)
+    html = client.get(f"/next/?done=rule_hidden&rule={pid}").text
+    assert HIDDEN in " ".join(visible_text(html).split())
+    assert _forms_to(html, f"/board/filter-proposals/{pid}/revert") == [({"next": "next"}, ["Undo"])]
+    assert "\\b" not in html
+
+
+def test_undo_in_the_notice_comes_back_to_next_steps_and_a_reload_shows_nothing(base: Path, client: TestClient) -> None:
+    pid = _hide(base, client)
+    response = _post(client, f"/board/filter-proposals/{pid}/revert", {"next": "next"})
+    assert _where(response) == "/next/?done=rule_undone"
+    assert _status(base, pid) == "reverted"
+    assert UNDONE in visible_text(client.get("/next/?done=rule_undone").text)
+    assert HIDDEN not in " ".join(visible_text(client.get(f"/next/?done=rule_hidden&rule={pid}").text).split())
+
+
+def test_undo_of_a_rule_that_is_gone_says_so_on_next_steps(base: Path, client: TestClient) -> None:
+    pid = _hide(base, client)
+    _post(client, f"/board/filter-proposals/{pid}/revert", {"next": "next"})
+    again = _post(client, f"/board/filter-proposals/{pid}/revert", {"next": "next"})
+    assert _where(again) == "/next/?action_error=rule_gone"
+    assert "That rule was already undone." in visible_text(client.get(_where(again)).text)
+
+
+def test_the_skip_notice_says_when_it_will_ask_again(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    _post(client, f"/board/filter-proposals/{pid}/skip", {"next": "next"})
+    assert SKIPPED in visible_text(client.get("/next/?done=rule_skipped").text)
+
+
+@pytest.mark.parametrize("rule", ["", "abc", "0", "-1", "99999", "1.5", "1 OR 1", "99999999999"])
+def test_a_missing_bad_or_unapplied_rule_id_shows_no_confirmation(base: Path, client: TestClient, rule: str) -> None:
+    _proposal(base, 1)  # pending, never applied
+    assert "Undo" not in visible_text(client.get(f"/next/?done=rule_hidden&rule={rule}").text)
+
+
+def test_a_pending_rule_id_does_not_confirm_a_hide(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    assert "Undo" not in visible_text(client.get(f"/next/?done=rule_hidden&rule={pid}").text)
+
+
+def test_apply_from_the_page_without_a_next_name_keeps_the_old_answer(base: Path, client: TestClient) -> None:
+    _proposal(base, 1)
+    pid = _proposal_id(base)
+    assert _where(_post(client, f"/board/filter-proposals/{pid}/apply")) == "/board/filter-proposals/"
+
+
+def test_a_second_hide_them_on_a_decided_rule_goes_to_plain_next_steps(base: Path, client: TestClient) -> None:
+    pid = _hide(base, client)
+    assert _where(_post(client, f"/board/filter-proposals/{pid}/apply", {"next": "next"})) == "/next/"

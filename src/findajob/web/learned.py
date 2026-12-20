@@ -159,12 +159,19 @@ _JOIN_SPLIT = re.compile(_JOIN)
 _ESCAPE = re.compile(r"\\(.)")
 
 
+def rule_phrase(pattern: str) -> str | None:
+    """The bare words of a generated pattern (``program manager``), or ``None`` for any other pattern."""
+    match = _GENERATED.fullmatch(pattern or "")
+    if not match:
+        return None
+    tokens = _JOIN_SPLIT.split(match.group(1))
+    return " ".join(_ESCAPE.sub(r"\1", t) for t in tokens)
+
+
 def rule_words(pattern: str, support_sample: Sequence[str]) -> str:
     """A rule in plain words. The pattern itself is never returned."""
-    match = _GENERATED.fullmatch(pattern or "")
-    if match:
-        tokens = _JOIN_SPLIT.split(match.group(1))
-        words = " ".join(_ESCAPE.sub(r"\1", t) for t in tokens)
+    words = rule_phrase(pattern)
+    if words is not None:
         return f"Hides titles with “{words}”"
     example = next((s.strip() for s in support_sample if isinstance(s, str) and s.strip()), "")
     if example:

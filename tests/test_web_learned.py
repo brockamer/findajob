@@ -225,7 +225,7 @@ def test_a_rule_in_use_shows_its_words_and_an_undo_form(base: Path, client: Test
     assert f'action="/board/filter-proposals/{pid}/revert"' in html
     assert re.search(r'<input[^>]*name="next"[^>]*value="learned"|<input[^>]*value="learned"[^>]*name="next"', html)
     assert "Undo this rule?" in text
-    assert "Jobs it hid come back as they were. findajob won't suggest this rule again." in text
+    assert "Jobs this rule hid when you turned it on come back. findajob won't suggest this rule again." in text
     assert "Undo rule" in text
     assert "fleet\\s+" not in html and "\\bfleet" not in html  # the pattern is never shown
     assert "No rules hide jobs yet." not in text
