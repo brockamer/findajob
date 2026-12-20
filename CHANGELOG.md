@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.1] — 2026-12-20
+
 ### Added
 
 - **A rejection email for a job you applied to outside findajob can now be cleared.** Each rejection email on the Rejection emails page and on Next steps has a new answer, **Applied outside findajob**: one click removes the email from the list and changes no job. It is not counted as "No" (not a rejection), and it is not counted in Learned's "rejections recorded from your inbox". Like "No", it has no undo. No migration is required. (#1558)
@@ -2162,7 +2164,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.0...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.1...HEAD
+[0.48.1]: https://github.com/brockamer/findajob/releases/tag/v0.48.1
 [0.48.0]: https://github.com/brockamer/findajob/releases/tag/v0.48.0
 [0.47.0]: https://github.com/brockamer/findajob/releases/tag/v0.47.0
 [0.46.0]: https://github.com/brockamer/findajob/releases/tag/v0.46.0
