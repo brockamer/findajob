@@ -105,8 +105,33 @@ def generate_proposals(conn: sqlite3.Connection, profile_text: str | None = None
         profile_text = _read_profile_text()
     target_text = target_role_text(profile_text)
     jobs = _active_jobs(conn)
-    became_pending = 0
     qualifying: set[str] = set()
+    events: list[tuple[str, dict[str, object]]] = []
+    # Read and write the queue under the write lock, and write each row only if its status is still the one
+    # read: an Apply that lands between the read and the write must never be set back to pending or retired.
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        became_pending = _sync_queue(conn, candidates, target_text, jobs, qualifying, events)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    for name, fields in events:
+        log_event(name, **fields)
+    return became_pending
+
+
+def _sync_queue(
+    conn: sqlite3.Connection,
+    candidates: list[dict],
+    target_text: str,
+    jobs: list[sqlite3.Row],
+    qualifying: set[str],
+    events: list[tuple[str, dict[str, object]]],
+) -> int:
+    """The body of :func:`generate_proposals`, run inside its transaction. Events are collected, not logged."""
+    became_pending = 0
     for c in candidates:
         regex = c["proposed_regex"]
         if target_text:
@@ -115,7 +140,7 @@ def generate_proposals(conn: sqlite3.Connection, profile_text: str | None = None
             except re.error:
                 targets_own_role = False
             if targets_own_role:
-                log_event("filter_proposal_skipped_target_role", pattern=regex)
+                events.append(("filter_proposal_skipped_target_role", {"pattern": regex}))
                 continue
         qualifying.add(regex)
         match_count, danger_count, sample = _preview(regex, jobs)
@@ -142,22 +167,22 @@ def generate_proposals(conn: sqlite3.Connection, profile_text: str | None = None
             continue
         if status not in ("pending", "retired", "skipped"):
             continue  # applied / reverted: never touched
-        conn.execute(
+        cur = conn.execute(
             "UPDATE filter_proposals SET source_reason=?, support_count=?, support_sample=?, preview_count=?, "
-            "preview_sample=?, preview_danger_count=?, status='pending', decided_at=NULL WHERE id=?",
-            (*fields, existing["id"]),
+            "preview_sample=?, preview_danger_count=?, status='pending', decided_at=NULL WHERE id=? AND status=?",
+            (*fields, existing["id"], status),
         )
-        if status != "pending":
+        if cur.rowcount and status != "pending":
             became_pending += 1
-            log_event("filter_proposal_resurfaced", proposal_id=existing["id"], previous=status)
+            events.append(("filter_proposal_resurfaced", {"proposal_id": existing["id"], "previous": status}))
     for row in conn.execute("SELECT id, pattern_norm FROM filter_proposals WHERE status = 'pending'").fetchall():
         if row["pattern_norm"] not in qualifying:
-            conn.execute(
-                "UPDATE filter_proposals SET status='retired', decided_at=? WHERE id=?",
+            cur = conn.execute(
+                "UPDATE filter_proposals SET status='retired', decided_at=? WHERE id=? AND status='pending'",
                 (datetime.now(UTC).isoformat(), row["id"]),
             )
-            log_event("filter_proposal_retired", proposal_id=row["id"])
-    conn.commit()
+            if cur.rowcount:
+                events.append(("filter_proposal_retired", {"proposal_id": row["id"]}))
     return became_pending
 
 

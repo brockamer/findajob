@@ -781,7 +781,7 @@ def _rule_passed(sample: Sequence[object], count: object) -> str:
 
 
 def _rule_card(row: Sequence[object]) -> Step:
-    """One suggested rule as a card: its words, and "Hide them" and "Skip" when hiding is safe.
+    """One suggested rule as a card: its words, and "Hide them" and "No, keep showing them" when hiding is safe.
 
     ``row`` is ``(id, pattern, support_sample, preview_danger_count, support_count)``. The title names the
     rule's words (``learned.rule_phrase``); the line says how many passes it is based on, with up to three

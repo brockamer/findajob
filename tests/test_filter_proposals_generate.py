@@ -165,3 +165,47 @@ def test_applied_and_reverted_rows_are_never_touched(conn, final):
     conn.commit()
     filter_proposals.generate_proposals(conn, profile_text="")
     assert _status(conn) == final
+
+
+def test_generate_holds_the_write_lock_while_it_reads_and_writes_the_queue(conn, tmp_path, monkeypatch):
+    """#1559: an Apply from the web cannot land between the queue read and its write (it would be undone)."""
+    for t in ("Fleet Readiness Manager", "Fleet Readiness Lead", "SFBA Fleet Readiness"):
+        _seed_rejection(conn, t)
+    conn.commit()
+    real_preview = filter_proposals._preview
+    seen: list[str] = []
+
+    def preview_while_another_writer_tries(regex, jobs):
+        other = sqlite3.connect(tmp_path / "p.db", timeout=0)
+        try:
+            other.execute("UPDATE filter_proposals SET status = status")
+            other.commit()
+            seen.append("wrote")
+        except sqlite3.OperationalError as exc:
+            seen.append(str(exc))
+        finally:
+            other.close()
+        return real_preview(regex, jobs)
+
+    monkeypatch.setattr(filter_proposals, "_preview", preview_while_another_writer_tries)
+    filter_proposals.generate_proposals(conn)
+    assert seen and all(s == "database is locked" for s in seen)
+    assert not conn.in_transaction
+
+
+def test_generate_rolls_back_and_logs_nothing_when_the_sync_fails(conn, monkeypatch):
+    for t in ("Fleet Readiness Manager", "Fleet Readiness Lead", "SFBA Fleet Readiness"):
+        _seed_rejection(conn, t)
+    conn.commit()
+    logged: list[str] = []
+    monkeypatch.setattr(filter_proposals, "log_event", lambda name, **_: logged.append(name))
+
+    def boom(regex, jobs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(filter_proposals, "_preview", boom)
+    with pytest.raises(RuntimeError):
+        filter_proposals.generate_proposals(conn)
+    assert conn.execute("SELECT COUNT(*) FROM filter_proposals").fetchone()[0] == 0
+    assert logged == []
+    assert not conn.in_transaction

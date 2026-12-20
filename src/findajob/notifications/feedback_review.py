@@ -15,7 +15,7 @@ from findajob.web.all_jobs import view_url
 
 
 def refresh_filter_proposals(db_path: str) -> int:
-    """Mine new prefilter proposals into the queue. Returns count inserted."""
+    """Bring the rule-suggestion queue in step with the passes (#1559). Returns the rows that became pending."""
     from findajob import filter_proposals
 
     conn = connect(db_path)
