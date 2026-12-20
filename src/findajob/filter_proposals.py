@@ -100,18 +100,19 @@ def generate_proposals(conn: sqlite3.Connection, profile_text: str | None = None
     hard-reject the candidate's own target role is never useful. ``profile_text``
     defaults to reading the candidate profile file; pass it explicitly in tests.
     """
-    candidates = analyze(conn).get("prefilter_candidates", [])
     if profile_text is None:
         profile_text = _read_profile_text()
     target_text = target_role_text(profile_text)
-    jobs = _active_jobs(conn)
     qualifying: set[str] = set()
     events: list[tuple[str, dict[str, object]]] = []
-    # Read and write the queue under the write lock, and write each row only if its status is still the one
-    # read: an Apply that lands between the read and the write must never be set back to pending or retired.
+    # Mine, read and write the queue under the write lock: an Apply that lands between the read and the
+    # write must never be set back to pending or retired. Each write also names the status it read; under the
+    # lock that is redundant, and it is kept so the rule still holds if the lock is ever moved.
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
     try:
+        candidates = analyze(conn).get("prefilter_candidates", [])
+        jobs = _active_jobs(conn)
         became_pending = _sync_queue(conn, candidates, target_text, jobs, qualifying, events)
         conn.commit()
     except BaseException:
@@ -256,11 +257,15 @@ def apply_proposal(conn: sqlite3.Connection, proposal_id: int, final_pattern: st
         ("prefilter_rules", _AUTO_TUNER, f"auto_added prefilter rule: {pattern}"),
     )
     config_change_id = cur.lastrowid
-    conn.execute(
+    marked = conn.execute(
         "UPDATE filter_proposals SET status='applied', decided_at=?, "
-        "config_change_id=?, affected_jobs=?, pattern=? WHERE id=?",
+        "config_change_id=?, affected_jobs=?, pattern=? WHERE id=? AND status='pending'",
         (now, config_change_id, json.dumps(affected), pattern, proposal_id),
     )
+    if marked.rowcount == 0:
+        # Decided elsewhere since the read (a Skip in another tab): write no rule, change no score.
+        conn.rollback()
+        return {"result": "noop"}
 
     # Write the live rule LAST — if it raises (e.g. duplicate/invalid), roll back so
     # we never leave a DB-recorded apply without the rule.
@@ -280,11 +285,13 @@ def skip_proposal(conn: sqlite3.Connection, proposal_id: int) -> bool:
     if prop is None or prop["status"] != "pending":
         return False
     now = datetime.now(UTC).isoformat()
-    conn.execute(
-        "UPDATE filter_proposals SET status='skipped', decided_at=? WHERE id=?",
+    cur = conn.execute(
+        "UPDATE filter_proposals SET status='skipped', decided_at=? WHERE id=? AND status='pending'",
         (now, proposal_id),
     )
     conn.commit()
+    if cur.rowcount == 0:
+        return False  # decided elsewhere since the read (a Hide them in another tab)
     log_event("filter_proposal_skipped", proposal_id=proposal_id)
     return True
 
