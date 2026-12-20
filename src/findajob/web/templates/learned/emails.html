@@ -37,6 +37,10 @@
               hx-target="#suggestion-{{ item.id }}"
               hx-swap="outerHTML">{{ t.NO }}</button>
       {{ sheet_trigger("reattribute-" ~ item.id, t.DIFFERENT_JOB, "ghost") }}
+      <button class="btn ghost" type="button"
+              hx-post="/board/rejections-review/{{ item.id }}/elsewhere"
+              hx-target="#suggestion-{{ item.id }}"
+              hx-swap="outerHTML">{{ t.ELSEWHERE }}</button>
     </div>
     {% call sheet("reattribute-" ~ item.id, t.DIFFERENT_TITLE) %}
     {% if reattribute_targets %}

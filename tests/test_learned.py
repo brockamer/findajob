@@ -437,6 +437,7 @@ def test_emails_confirmed_counts_this_month_only(monkeypatch, tmp_path):
     _suggestion(base, 2, "reassigned", "2026-03-09 10:00:00")
     _suggestion(base, 3, "confirmed", "2026-02-27 10:00:00")  # last month
     _suggestion(base, 4, "dismissed", "2026-03-05 10:00:00")
+    _suggestion(base, 7, "elsewhere", "2026-03-06 10:00:00")  # #1558: a rejection for no tracked job
     _suggestion(base, 5, "pending", None)
     _suggestion(base, 6, "pending", None)
     conn = _conn(base)

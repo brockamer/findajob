@@ -9,6 +9,8 @@ from __future__ import annotations
 YES = "Yes, it's a rejection"
 NO = "No"
 DIFFERENT_JOB = "Different job…"
+# A real rejection for a job findajob does not track (#1558): the email leaves, no job changes.
+ELSEWHERE = "Applied outside findajob"
 DIFFERENT_TITLE = "Which job is this about?"
 JOB_LABEL = "Job"
 CHOOSE = "Choose…"

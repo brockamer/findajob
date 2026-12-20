@@ -362,10 +362,12 @@ def test_reattribute_unknown_suggestion_is_404(tmp_path):
 # ── dismiss ──────────────────────────────────────────────────────────────────
 
 
-def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path):
+def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path, monkeypatch):
     conn, client = _make_client(tmp_path)
     _seed_job(conn, job_id="job-1", stage="applied")
     _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    events: list[str] = []
+    monkeypatch.setattr(rejections_review, "log_event", lambda name, **kw: events.append(name))
 
     resp = client.post("/board/rejections-review/1/dismiss", headers={"HX-Request": "true"})
     assert resp.status_code == 200
@@ -380,6 +382,7 @@ def test_dismiss_marks_user_action_and_leaves_job_alone(tmp_path):
     # No audit rows from a dismiss.
     audits = conn.execute("SELECT COUNT(*) FROM audit_log WHERE job_id='job-1'").fetchone()[0]
     assert audits == 0
+    assert events == ["rejection_suggestion_dismissed"]
 
 
 def test_dismiss_after_a_confirm_committed_keeps_the_confirm(tmp_path, monkeypatch):
@@ -401,6 +404,98 @@ def test_dismiss_after_a_confirm_committed_keeps_the_confirm(tmp_path, monkeypat
     sug = conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()
     assert sug["user_action"] == "confirmed"
     assert sug["user_action"] != "dismissed"
+
+
+# ── elsewhere (#1558) ───────────────────────────────────────────────────────
+
+
+def _no_writes_for(conn: sqlite3.Connection, job_id: str) -> None:
+    assert conn.execute("SELECT stage FROM jobs WHERE id=?", (job_id,)).fetchone()["stage"] == "applied"
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE job_id=?", (job_id,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM feedback_log WHERE job_id=?", (job_id,)).fetchone()[0] == 0
+
+
+def test_elsewhere_clears_a_matched_email_without_touching_the_job(tmp_path, monkeypatch):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(rejections_review, "log_event", lambda name, **kw: events.append((name, kw)))
+
+    resp = client.post("/board/rejections-review/1/elsewhere", headers={"HX-Request": "true"})
+    assert resp.status_code == 200
+    assert resp.text == ""
+
+    sug = conn.execute("SELECT user_action, user_action_at, user_chose_job_id FROM rejection_suggestions WHERE id=1")
+    row = sug.fetchone()
+    # Its own answer, never "No": nothing that reads 'dismissed' sees it.
+    assert row["user_action"] == "elsewhere"
+    assert row["user_action"] != "dismissed"
+    assert row["user_action_at"]
+    assert row["user_chose_job_id"] is None
+    _no_writes_for(conn, "job-1")
+    assert events == [("rejection_suggestion_elsewhere", {"suggestion_id": 1})]
+    # The email leaves the list.
+    assert 'id="suggestion-1"' not in client.get("/board/rejections-review/").text
+
+
+def test_elsewhere_clears_an_unmatched_email(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, match_status="unmatched")
+    resp = client.post("/board/rejections-review/1/elsewhere", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/board/rejections-review/"
+    assert conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()[0] == "elsewhere"
+    _no_writes_for(conn, "job-1")
+
+
+def test_elsewhere_after_another_answer_keeps_that_answer(tmp_path, monkeypatch):
+    # The row was read as pending, then a Confirm committed first: this answer writes nothing.
+    conn, client = _make_client(tmp_path)
+    _seed_job(conn, job_id="job-1", stage="applied")
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id="job-1")
+    real_load = rejections_review._load_suggestion
+
+    def load_then_lose_the_race(db, suggestion_id):
+        row = dict(real_load(db, suggestion_id))
+        db.execute("UPDATE rejection_suggestions SET user_action = 'confirmed' WHERE id = ?", (suggestion_id,))
+        db.commit()
+        return row
+
+    events: list[str] = []
+    monkeypatch.setattr(rejections_review, "_load_suggestion", load_then_lose_the_race)
+    monkeypatch.setattr(rejections_review, "log_event", lambda name, **kw: events.append(name))
+    resp = client.post("/board/rejections-review/1/elsewhere", headers={"HX-Request": "true"})
+    assert resp.status_code == 200
+    assert conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()[0] == "confirmed"
+    assert events == []
+
+
+def test_elsewhere_on_an_answered_email_is_a_no_op(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_suggestion(conn, suggestion_id=1, matched_job_id=None, user_action="dismissed")
+    resp = client.post("/board/rejections-review/1/elsewhere", headers={"HX-Request": "true"})
+    assert resp.status_code == 200
+    assert conn.execute("SELECT user_action FROM rejection_suggestions WHERE id=1").fetchone()[0] == "dismissed"
+
+
+def test_elsewhere_unknown_suggestion_is_404(tmp_path):
+    _conn, client = _make_client(tmp_path)
+    assert client.post("/board/rejections-review/999/elsewhere", headers={"HX-Request": "true"}).status_code == 404
+
+
+def test_every_card_offers_applied_outside_findajob(tmp_path):
+    conn, client = _make_client(tmp_path)
+    _seed_page(conn)
+    html = client.get("/board/rejections-review/").text
+    for sid in (1, 2):  # matched and unmatched alike
+        assert re.search(
+            rf'hx-post="/board/rejections-review/{sid}/elsewhere"\s+hx-target="#suggestion-{sid}"\s+'
+            rf'hx-swap="outerHTML">Applied outside findajob</button>',
+            html,
+        )
+    assert visible_text(html).count("Applied outside findajob") == 2
 
 
 # ── reattribute ──────────────────────────────────────────────────────────────
