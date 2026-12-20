@@ -277,3 +277,32 @@ def test_analyze_counts_lowered_rejected_job_by_base_score(conn):
     assert result["n_rejected_high_score"] == 1
     assert result["fp_by_source"] == [("test", 1)]
     assert result["source_fp_rates"][0]["total_scored_7plus"] == 1
+
+
+def _scope_rows(reason):
+    return [{"title": t, "reject_reason": reason} for t in ("Junior Widget Lead", "Junior Widget Analyst")]
+
+
+def _stub_scopes(monkeypatch, explicit):
+    import findajob.analyze_feedback as af
+
+    monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Geography", "Not a good fit"], frozenset({"Geography"})))
+    monkeypatch.setattr(af, "explicit_scorer_scopes", lambda: explicit)
+
+
+@pytest.mark.parametrize(
+    ("explicit", "expect_candidate"),
+    [({"Geography": "none"}, False), ({"Geography": "company"}, False), ({}, True), ({"Geography": "role"}, True)],
+)
+def test_ticked_reason_answered_not_about_the_job_kind_feeds_no_rule(monkeypatch, explicit, expect_candidate):
+    _stub_scopes(monkeypatch, explicit)
+    out = _prefilter_candidates(_scope_rows("Geography"), [], min_recurrences=2)
+    assert bool(out) is expect_candidate
+
+
+def test_legacy_label_follows_its_new_labels_scope(monkeypatch):
+    import findajob.analyze_feedback as af
+
+    monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Not a good fit"], frozenset({"Low Fit Score"})))
+    monkeypatch.setattr(af, "explicit_scorer_scopes", lambda: {"Not a good fit": "none"})
+    assert _prefilter_candidates(_scope_rows("Low Fit Score"), [], min_recurrences=2) == []

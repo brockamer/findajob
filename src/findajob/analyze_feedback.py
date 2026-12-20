@@ -31,7 +31,12 @@ from collections import Counter
 from datetime import datetime
 from typing import Any
 
-from findajob.config_loader import load_reject_reasons, load_title_signal_keywords
+from findajob.config_loader import (
+    REJECT_REASON_ALIASES,
+    explicit_scorer_scopes,
+    load_reject_reasons,
+    load_title_signal_keywords,
+)
 from findajob.db import connect
 from findajob.paths import BASE
 from findajob.score_basis import BASE_SCORE_SQL
@@ -243,9 +248,17 @@ def _prefilter_candidates(
     The title-signal-reasons subset is loaded per-call (single source of
     truth: ``config/reject_reasons.yaml``). Pre-#558 this lived at module
     scope as ``_TITLE_SIGNAL_REASONS``; moving it into the function keeps
-    this module import-safe.
+    this module import-safe. A ticked reason whose explicit ``scorer_scope`` is
+    ``company`` or ``none`` is dropped (#1559).
     """
-    _, title_signal_reasons = load_reject_reasons()
+    _, ticked_reasons = load_reject_reasons()
+    # A reason the operator explicitly answered "about the company" or "just this
+    # posting" (#1559) never teaches a title rule, even when ticked. An unanswered
+    # reason is unchanged. A legacy label follows the scope of its new label.
+    explicit = explicit_scorer_scopes()
+    title_signal_reasons = {
+        r for r in ticked_reasons if explicit.get(REJECT_REASON_ALIASES.get(r, r)) not in ("company", "none")
+    }
 
     # Build applied n-gram set for negative filtering — anything the user
     # actively applied to should never be hard-rejected.

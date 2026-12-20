@@ -533,7 +533,7 @@ _DEFAULT_SCORER_SCOPE: dict[str, str] = {
 }
 
 
-def _explicit_scorer_scope() -> dict[str, str]:
+def explicit_scorer_scopes() -> dict[str, str]:
     """The `scorer_scope:` entries written in `config/reject_reasons.yaml`.
 
     Empty when the file or the key is absent. Raises `ConfigError` when the key
@@ -557,6 +557,9 @@ def _explicit_scorer_scope() -> dict[str, str]:
             )
         out[label] = scope
     return out
+
+
+_explicit_scorer_scope = explicit_scorer_scopes  # old private name, kept for existing callers
 
 
 def load_scorer_scopes() -> dict[str, str]:

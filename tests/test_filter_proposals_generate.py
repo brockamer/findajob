@@ -74,3 +74,94 @@ def test_preview_counts_active_matches_and_danger(conn):
     ).fetchone()
     assert row["preview_count"] >= 1
     assert row["preview_danger_count"] >= 1
+
+
+# ── lifecycle (#1559) ────────────────────────────────────────────────────────
+
+_REGEX = r"\bfleet\s+readiness\b"
+
+
+def _status(c, regex=_REGEX):
+    return c.execute("SELECT status FROM filter_proposals WHERE pattern_norm=?", (regex,)).fetchone()["status"]
+
+
+def _seed_three(c, extra=()):
+    for t in ("Fleet Readiness Manager", "Fleet Readiness Lead", "SFBA Fleet Readiness", *extra):
+        _seed_rejection(c, t)
+    c.commit()
+
+
+def _count(c):
+    return c.execute("SELECT support_count FROM filter_proposals WHERE pattern_norm=?", (_REGEX,)).fetchone()[0]
+
+
+def test_pending_row_is_refreshed_with_the_new_count(conn):
+    _seed_three(conn)
+    filter_proposals.generate_proposals(conn, profile_text="")
+    before = _count(conn)
+    _seed_rejection(conn, "Fleet Readiness Director")
+    conn.commit()
+    assert filter_proposals.generate_proposals(conn, profile_text="") == 0
+    assert _count(conn) == before + 1 and _status(conn) == "pending"
+
+
+def test_pending_row_that_is_no_longer_a_candidate_is_retired(conn):
+    _seed_three(conn)
+    filter_proposals.generate_proposals(conn, profile_text="")
+    conn.execute("DELETE FROM feedback_log")  # empty candidates case
+    conn.commit()
+    filter_proposals.generate_proposals(conn, profile_text="")
+    assert _status(conn) == "retired"
+
+
+def test_pending_row_is_retired_by_the_target_role_guard(conn):
+    _seed_three(conn)
+    filter_proposals.generate_proposals(conn, profile_text="")
+    filter_proposals.generate_proposals(conn, profile_text="## Target Roles\n- Fleet Readiness Manager\n")
+    assert _status(conn) == "retired"
+
+
+def test_retired_row_returns_when_it_qualifies_again(conn):
+    _seed_three(conn)
+    filter_proposals.generate_proposals(conn, profile_text="")
+    filter_proposals.generate_proposals(conn, profile_text="## Target Roles\n- Fleet Readiness Manager\n")
+    assert filter_proposals.generate_proposals(conn, profile_text="") >= 1
+    assert _status(conn) == "pending"
+
+
+def test_skipped_row_stays_skipped_on_an_equal_count(conn):
+    _seed_three(conn)
+    filter_proposals.generate_proposals(conn, profile_text="")
+    pid = conn.execute("SELECT id FROM filter_proposals WHERE pattern_norm=?", (_REGEX,)).fetchone()[0]
+    assert filter_proposals.skip_proposal(conn, pid)
+    assert filter_proposals.generate_proposals(conn, profile_text="") == 0
+    assert _status(conn) == "skipped"
+
+
+def test_skipped_row_returns_only_on_a_higher_count(conn):
+    _seed_three(conn)
+    filter_proposals.generate_proposals(conn, profile_text="")
+    pid = conn.execute("SELECT id FROM filter_proposals WHERE pattern_norm=?", (_REGEX,)).fetchone()[0]
+    filter_proposals.skip_proposal(conn, pid)
+    skipped_at = _count(conn)
+    _seed_rejection(conn, "Fleet Readiness Director")
+    conn.commit()
+    assert filter_proposals.generate_proposals(conn, profile_text="") == 1
+    assert _status(conn) == "pending" and _count(conn) == skipped_at + 1
+
+
+@pytest.mark.parametrize("final", ["applied", "reverted"])
+def test_applied_and_reverted_rows_are_never_touched(conn, final):
+    _seed_three(conn)
+    filter_proposals.generate_proposals(conn, profile_text="")
+    conn.execute("UPDATE filter_proposals SET status=? WHERE pattern_norm=?", (final, _REGEX))
+    conn.commit()
+    before = tuple(conn.execute("SELECT * FROM filter_proposals WHERE pattern_norm=?", (_REGEX,)).fetchone())
+    _seed_rejection(conn, "Fleet Readiness Director")
+    conn.commit()
+    filter_proposals.generate_proposals(conn, profile_text="")
+    assert tuple(conn.execute("SELECT * FROM filter_proposals WHERE pattern_norm=?", (_REGEX,)).fetchone()) == before
+    conn.execute("DELETE FROM feedback_log")
+    conn.commit()
+    filter_proposals.generate_proposals(conn, profile_text="")
+    assert _status(conn) == final

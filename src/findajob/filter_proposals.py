@@ -25,8 +25,9 @@ from findajob.paths import BASE
 from findajob.profile import target_role_text
 from findajob.score_basis import base_score
 
-# Stages a job sits in while still surfaced and un-actioned by the operator.
-_ACTIVE_STAGES = ("scored", "manual_review")
+# Stages a rule re-scores: jobs still surfaced and un-actioned by the operator.
+# Jobs waiting in Check (manual_review) are left for the operator to decide (#1559).
+_ACTIVE_STAGES = ("scored",)
 _DANGER_SCORE_MIN = 7
 _PREVIEW_SAMPLE_MAX = 8
 _AUTO_TUNER = "auto_tuner"
@@ -82,11 +83,15 @@ def _read_profile_text(profile_path: str | None = None) -> str:
 
 
 def generate_proposals(conn: sqlite3.Connection, profile_text: str | None = None) -> int:
-    """Mine candidates, compute previews, queue new pending proposals.
+    """Mine candidates and bring the suggestion queue in step with them.
 
-    Idempotent: INSERT OR IGNORE on the UNIQUE pattern_norm index means an
-    already-queued/decided pattern is never re-proposed. Returns the number of
-    rows newly inserted.
+    Per run (#1559): a new candidate is queued ``pending``; a ``pending`` row that is
+    still a candidate gets its count, sample, reason and preview refreshed; a ``pending``
+    row that is no longer a candidate becomes ``retired``; a ``retired`` row that
+    qualifies again returns to ``pending``; a ``skipped`` row returns to ``pending`` only
+    when its pass count is higher than the count stored when it was skipped. ``applied``
+    and ``reverted`` rows are never touched (Undo promises a reverted rule is not
+    suggested again). Returns the number of rows that became pending (new + resurfaced).
 
     Guard: a candidate whose regex also matches the candidate's own stated
     Target Role(s) (``## Target Role`` / ``## Target Roles``, excluding its
@@ -96,13 +101,12 @@ def generate_proposals(conn: sqlite3.Connection, profile_text: str | None = None
     defaults to reading the candidate profile file; pass it explicitly in tests.
     """
     candidates = analyze(conn).get("prefilter_candidates", [])
-    if not candidates:
-        return 0
     if profile_text is None:
         profile_text = _read_profile_text()
     target_text = target_role_text(profile_text)
     jobs = _active_jobs(conn)
-    inserted = 0
+    became_pending = 0
+    qualifying: set[str] = set()
     for c in candidates:
         regex = c["proposed_regex"]
         if target_text:
@@ -113,29 +117,48 @@ def generate_proposals(conn: sqlite3.Connection, profile_text: str | None = None
             if targets_own_role:
                 log_event("filter_proposal_skipped_target_role", pattern=regex)
                 continue
+        qualifying.add(regex)
         match_count, danger_count, sample = _preview(regex, jobs)
         support_sample = json.dumps(c.get("examples", [])[:3])
-        cur = conn.execute(
-            """
-            INSERT OR IGNORE INTO filter_proposals
-                (pattern, pattern_norm, category, source_reason, support_count,
-                 support_sample, preview_count, preview_sample, preview_danger_count, status)
-            VALUES (?, ?, 'auto_added', ?, ?, ?, ?, ?, ?, 'pending')
-            """,
-            (
-                regex,
-                regex,
-                c.get("dominant_reason"),
-                c.get("count", 0),
-                support_sample,
-                match_count,
-                json.dumps(sample),
-                danger_count,
-            ),
+        count = c.get("count", 0)
+        fields = (c.get("dominant_reason"), count, support_sample, match_count, json.dumps(sample), danger_count)
+        existing = conn.execute(
+            "SELECT id, status, support_count FROM filter_proposals WHERE pattern_norm = ?", (regex,)
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                """
+                INSERT INTO filter_proposals
+                    (pattern, pattern_norm, category, source_reason, support_count,
+                     support_sample, preview_count, preview_sample, preview_danger_count, status)
+                VALUES (?, ?, 'auto_added', ?, ?, ?, ?, ?, ?, 'pending')
+                """,
+                (regex, regex, *fields),
+            )
+            became_pending += 1
+            continue
+        status = existing["status"]
+        if status == "skipped" and count <= (existing["support_count"] or 0):
+            continue
+        if status not in ("pending", "retired", "skipped"):
+            continue  # applied / reverted: never touched
+        conn.execute(
+            "UPDATE filter_proposals SET source_reason=?, support_count=?, support_sample=?, preview_count=?, "
+            "preview_sample=?, preview_danger_count=?, status='pending', decided_at=NULL WHERE id=?",
+            (*fields, existing["id"]),
         )
-        inserted += cur.rowcount
+        if status != "pending":
+            became_pending += 1
+            log_event("filter_proposal_resurfaced", proposal_id=existing["id"], previous=status)
+    for row in conn.execute("SELECT id, pattern_norm FROM filter_proposals WHERE status = 'pending'").fetchall():
+        if row["pattern_norm"] not in qualifying:
+            conn.execute(
+                "UPDATE filter_proposals SET status='retired', decided_at=? WHERE id=?",
+                (datetime.now(UTC).isoformat(), row["id"]),
+            )
+            log_event("filter_proposal_retired", proposal_id=row["id"])
     conn.commit()
-    return inserted
+    return became_pending
 
 
 def _load_pending(conn: sqlite3.Connection, proposal_id: int) -> sqlite3.Row | None:
