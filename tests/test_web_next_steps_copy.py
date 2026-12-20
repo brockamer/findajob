@@ -642,11 +642,11 @@ VARIANTS: tuple[Variant, ...] = (
         _kinds("rule", "empty"),
         (
             _OFFICE_TITLE,
-            _EFFECT,
+            "Some of these look like good matches, so have a look before you decide.",
             "Have a look",
             "Also",
         ),
-        ("No, keep showing them",),
+        ("No, keep showing them", "Hide them"),
         (r"\b", r"\s+"),
     ),
     Variant(

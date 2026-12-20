@@ -157,6 +157,8 @@ RULE_EFFECT = (
     "Hide them and findajob hides these in your list now, and new ones it finds. "
     "You can still see them under Weak matches on All jobs, and undo this any time on Learned."
 )
+# Sentence 2 of a card that would also hide good matches: it has no Hide them button, so it names none.
+RULE_LOOK_FIRST = "Some of these look like good matches, so have a look before you decide."
 HAVE_A_LOOK = "Have a look"
 RULE_CHECK_TITLE = "A rule may be hiding jobs you'd want"
 RULE_CHECK_LINE = "{words}. findajob checked a few jobs this rule hid, and {n} looked like good matches."
@@ -789,7 +791,8 @@ def _rule_card(row: Sequence[object]) -> Step:
     itself is never shown, and the
     "Hide them" form carries only ``next=next``, so the rules route applies the stored pattern. A rule that
     would hide a job the user has not acted on and may want (a danger count above zero, or one that
-    cannot be read) keeps one "Have a look" button to the rules page, where the confirm lives.
+    cannot be read) keeps one "Have a look" button to the rules page, where the confirm lives, and its
+    second sentence (``RULE_LOOK_FIRST``) names no button it does not have.
     """
     pid = int(row[0])  # type: ignore[call-overload]
     try:
@@ -799,14 +802,16 @@ def _rule_card(row: Sequence[object]) -> Step:
     sample = loaded if isinstance(loaded, list) else []
     words = learned.rule_phrase(str(row[1] or ""))
     title = RULE_TITLE_WORDS.format(words=words) if words else RULE_TITLE_ONE
-    line = f"{_rule_passed(sample, row[4] if len(row) > 4 else None)} {RULE_EFFECT}"
+    passed = _rule_passed(sample, row[4] if len(row) > 4 else None)
     buttons: tuple[Action, ...]
     if row[3] == 0:
+        line = f"{passed} {RULE_EFFECT}"
         buttons = (
             Action(HIDE_THEM, f"{RULES_URL}{pid}/apply", "primary", method="post", fields=IN_PLACE),
             Action(SKIP, f"{RULES_URL}{pid}/skip", "", method="post", fields=IN_PLACE),
         )
     else:
+        line = f"{passed} {RULE_LOOK_FIRST}"
         buttons = (Action(HAVE_A_LOOK, RULES_URL, "primary"),)
     return _step(RULE, str(pid), title, line, *buttons)
 

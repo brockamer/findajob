@@ -819,6 +819,9 @@ def test_a_rule_with_danger_keeps_have_a_look_and_no_hide_them(base: Path, db: s
     assert pid  # the card is still that rule's
     assert step.key == str(pid)
     assert "Hide them" not in [a.label for a in step.actions]
+    # #1559: the line names no button the card does not have.
+    assert step.line.endswith(" Some of these look like good matches, so have a look before you decide.")
+    assert "Hide them" not in step.line
 
 
 def test_a_rule_whose_danger_is_unknown_is_not_offered_for_hiding(base: Path, db: sqlite3.Connection) -> None:
