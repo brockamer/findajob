@@ -342,3 +342,12 @@ def test_post_success_re_ranks_learned_scores_once(client: TestClient, monkeypat
     assert calls == []
     client.post("/settings/reject-reasons/", data={"row_count": "1", "reason_0": "Geography"})
     assert calls == [1]
+
+
+def test_get_says_what_the_title_checkbox_means_and_what_it_is_not_for(client: TestClient) -> None:
+    """#1559: the checkbox label and the hint under the intro, word for word, with no jargon left."""
+    text = re.sub(r"\s+", " ", client.get("/settings/reject-reasons/").text)
+    assert "The title itself was the problem. findajob learns to hide titles like it." in text
+    assert "Not for location, pay or company." in text
+    assert "title-signal" not in text
+    assert "Title looked right, job wasn't" not in text
