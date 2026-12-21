@@ -5,13 +5,15 @@
    .pill) because no page loads this file next to Tailwind.
 
    Every text/background token pair used below is at least 4.5:1, in both
-   themes (checked with a script; the numbers are in the #1399 PR).
+   themes. tests/test_web_ui_dark_mode.py checks the pairs.
 
-   Dark values are defined for :root[data-theme="dark"] only. Nothing sets
-   that attribute yet, and there is no prefers-color-scheme rule: #1408 adds
-   the switch. */
+   The pages follow the device's light or dark setting (#1408): the dark
+   values sit in the prefers-color-scheme media rule below, so no script runs
+   and a page never shows light before it turns dark. A new colour token needs
+   a dark value there too. */
 
 :root {
+  color-scheme: light dark;
   --canvas: #f5f4f0;
   --surface: #ffffff;
   --sunk: #efede8;
@@ -40,28 +42,30 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-:root[data-theme="dark"] {
-  --canvas: #14171b;
-  --surface: #1c2026;
-  --sunk: #252a32;
-  --line: #2e343d;
-  --line-strong: #434a55;
-  --ink: #e8e9ec;
-  --ink-2: #b6bcc6;
-  --ink-3: #9aa2ae;
-  --accent: #4fb8ab;
-  --accent-ink: #0d1f1c;
-  --accent-soft: #17332f;
-  --good: #6fcf8c;
-  --good-soft: #1b3324;
-  --warn: #e5a24a;
-  --warn-soft: #3a2a12;
-  --bad: #f08a85;
-  --bad-soft: #3b1d1d;
-  --violet: #a99cf0;
-  --violet-soft: #2a2550;
-  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --sh-2: 0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4);
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #14171b;
+    --surface: #1c2026;
+    --sunk: #252a32;
+    --line: #2e343d;
+    --line-strong: #434a55;
+    --ink: #e8e9ec;
+    --ink-2: #b6bcc6;
+    --ink-3: #9aa2ae;
+    --accent: #4fb8ab;
+    --accent-ink: #0d1f1c;
+    --accent-soft: #17332f;
+    --good: #6fcf8c;
+    --good-soft: #1b3324;
+    --warn: #e5a24a;
+    --warn-soft: #3a2a12;
+    --bad: #f08a85;
+    --bad-soft: #3b1d1d;
+    --violet: #a99cf0;
+    --violet-soft: #2a2550;
+    --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --sh-2: 0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4);
+  }
 }
 
 /* --- base --- */
