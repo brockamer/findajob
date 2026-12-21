@@ -325,3 +325,26 @@ def test_backup_carries_floor_with_gmail_state(tmp_path):
         (restored / "gmail_alert_floor.json").write_bytes(member.read())
     assert "state/config/gmail_state.json" in names
     assert gmail_alert_floor.read_floor(restored.parent, address=ADDRESS) == FLOOR
+
+
+@pytest.fixture
+def los_angeles_tz(monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_floor_comparison_is_zone_independent(cfg, state_path, los_angeles_tz):
+    """Internaldate2tuple returns local time; the comparison must still be exact in UTC."""
+    dates = {
+        101: _imap_date(FLOOR - timedelta(hours=1)),
+        102: _imap_date(FLOOR + timedelta(hours=1)),
+    }
+    box = FakeMailbox(uids=[101, 102], dates=dates)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), skip_before=FLOOR)
+    assert box.body_fetches == [102]
+    assert out.new_uid == 102

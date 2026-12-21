@@ -9,12 +9,12 @@ assertions in tests/test_transparency_invariants.py.
 
 from __future__ import annotations
 
-import calendar
 import imaplib
 import json
 import re
 import socket
 import ssl
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -361,7 +361,7 @@ def _internaldates(client: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, date
             parsed = imaplib.Internaldate2tuple(raw)
             if parsed is None:
                 continue
-            found[int(m.group(1))] = datetime.fromtimestamp(calendar.timegm(parsed), UTC)
+            found[int(m.group(1))] = datetime.fromtimestamp(time.mktime(parsed), UTC)
         except (ValueError, OverflowError, OSError):
             continue
     return found
