@@ -12,7 +12,7 @@
   {% if end.kind == "skipped" %}
   <p><a class="btn primary" href="{{ decide_path }}">{{ labels.GO_BACK }}</a></p>
   {% elif end.kind == "paused" %}
-  {{ resume_form("decide", "Resume search") }}
+  {{ resume_form("decide", "Resume search", skip_label) }}
   {% elif end.search_now %}
   <form class="inline-form" method="post" action="{{ search_url }}"><input type="hidden" name="next" value="decide"><button class="btn primary" type="submit">{{ labels.SEARCH_NOW }}</button></form>
   {% endif %}

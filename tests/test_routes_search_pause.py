@@ -421,3 +421,246 @@ def test_decide_resume_failed_notice_has_the_resume_form_with_and_without_a_card
     assert FAILED in visible_text(html)
     assert html.count('action="/settings/pause/resume"') == 1
     assert 'name="next" value="decide"' in html
+
+
+# ── skip the job-alert emails from the pause (#1469) ───────────────────────────
+
+BOX_LABEL = "Skip the job-alert emails that came in while paused"
+BOX_EXPLAIN = (
+    "Leave this ticked to start fresh from now. Untick it if you want findajob to also look at the alerts "
+    "that came in while you were paused."
+)
+ALERTS_FAILED = "Search resumed, but the alerts from the pause could not be skipped. The next search will read them."
+ADDRESS = "user@example.com"
+
+
+@pytest.fixture()
+def gmail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    from findajob import gmail_imap
+
+    cfg = tmp_path / "gmail_cfg.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "_schema": 1,
+                "address": ADDRESS,
+                "app_password": "abcdabcdabcdabcd",
+                "sender_allowlist": ["jobs@example.com"],
+                "configured_at": "2026-01-01T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(gmail_imap, "GMAIL_CONFIG_PATH", str(cfg))
+    return ADDRESS
+
+
+@pytest.fixture(autouse=True)
+def _floor_signature(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    """Record each ``write_floor`` call, then run the real writer so the file is the real format."""
+    calls: list[dict[str, object]] = []
+    real = pause_route.gmail_alert_floor.write_floor
+
+    def spy(base: Path, *, now: datetime, address: str, paused_since: datetime) -> None:
+        calls.append({"address": address, "paused_since": paused_since, "now": now})
+        real(base, now=now, address=address, paused_since=paused_since)
+
+    monkeypatch.setattr(pause_route.gmail_alert_floor, "write_floor", spy)
+    return calls
+
+
+@pytest.fixture()
+def no_gmail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob import gmail_imap
+
+    monkeypatch.setattr(gmail_imap, "GMAIL_CONFIG_PATH", str(tmp_path / "absent.json"))
+
+
+def _floor(base: Path) -> Path:
+    return base / "config" / "gmail_alert_floor.json"
+
+
+def _ticked(client: TestClient, **extra: str) -> dict[str, str]:
+    return {"next": "settings", "skip_alerts_asked": "1", "skip_alerts": "1", **extra}
+
+
+def test_ticked_resume_writes_the_floor_for_this_mailbox(
+    client: TestClient, base: Path, gmail: str, _floor_signature: list[dict[str, object]]
+) -> None:
+    _pause(base)
+    r = client.post("/settings/pause/resume", data=_ticked(client))
+    assert r.status_code == 303 and r.headers["location"] == "/settings/pause/"
+    assert not search_pause.is_paused(base)
+    assert _floor(base).exists()
+    assert _floor_signature[0]["address"] == gmail
+    assert _floor_signature[0]["paused_since"] == datetime.fromisoformat(SINCE)
+    from findajob import gmail_alert_floor
+
+    windows = gmail_alert_floor.read_floor(base, address=gmail)
+    assert len(windows) == 1
+    assert windows[0].skip_from == datetime.fromisoformat(SINCE)
+    now = _floor_signature[0]["now"]
+    assert isinstance(now, datetime)
+    assert windows[0].skip_before == now.replace(microsecond=0)  # rounded down to INTERNALDATE's seconds
+
+
+def test_resume_without_a_pause_date_writes_no_floor_and_shows_the_sentence(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(pause_route, "log_event", lambda name, **kw: events.append((name, kw)))
+    _pause(base, raw="{not json")
+    r = client.post("/settings/pause/resume", data=_ticked(client, next="next"))
+    assert r.headers["location"] == "/next/?done=alerts_not_skipped"
+    assert not search_pause.is_paused(base) and not _floor(base).exists()
+    assert ("gmail_alert_floor_failed", {"reason": "no_pause_date"}) in events
+    assert ALERTS_FAILED in visible_text(client.get(r.headers["location"]).text)
+
+
+def test_floor_value_error_keeps_the_search_resumed(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def bad(*a: object, **k: object) -> None:
+        raise ValueError("naive")
+
+    monkeypatch.setattr(pause_route.gmail_alert_floor, "write_floor", bad)
+    _pause(base)
+    r = client.post("/settings/pause/resume", data=_ticked(client))
+    assert r.headers["location"] == "/settings/pause/?done=alerts_not_skipped"
+    assert not search_pause.is_paused(base)
+
+
+def test_unticked_resume_writes_nothing_and_keeps_an_old_floor(client: TestClient, base: Path, gmail: str) -> None:
+    _pause(base)
+    r = client.post("/settings/pause/resume", data={"next": "settings", "skip_alerts_asked": "1"})
+    assert r.status_code == 303 and not _floor(base).exists()
+    _floor(base).write_text('{"skip_before": "2026-01-01T00:00:00+00:00", "mailbox": "x"}\n', encoding="utf-8")
+    _pause(base)
+    client.post("/settings/pause/resume", data={"next": "settings", "skip_alerts_asked": "1"})
+    assert _floor(base).read_text(encoding="utf-8").startswith('{"skip_before": "2026-01-01')
+
+
+def test_a_post_without_the_asked_field_writes_nothing(client: TestClient, base: Path, gmail: str) -> None:
+    _pause(base)
+    client.post("/settings/pause/resume", data={"next": "settings", "skip_alerts": "1"})
+    assert not _floor(base).exists()
+
+
+def test_not_paused_and_failed_resume_write_nothing(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = client.post("/settings/pause/resume", data=_ticked(client))  # not paused
+    assert not _floor(base).exists()
+    assert r.headers["location"] == "/settings/pause/"  # the plain answer, never the failure sentence
+    _pause(base)
+    monkeypatch.setattr(pause_route.search_pause, "resume", lambda b=None: search_pause.ResumeResult("failed"))
+    r = client.post("/settings/pause/resume", data=_ticked(client))
+    assert "resume_failed" in r.headers["location"] and not _floor(base).exists()
+
+
+def test_no_gmail_config_writes_nothing_and_shows_no_box(client: TestClient, base: Path, no_gmail: None) -> None:
+    _pause(base)
+    assert BOX_LABEL not in visible_text(client.get("/settings/pause/").text)
+    client.post("/settings/pause/resume", data=_ticked(client))
+    assert not search_pause.is_paused(base) and not _floor(base).exists()
+
+
+def test_floor_write_failure_keeps_the_search_resumed_and_shows_the_sentence_on_each_page(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*a: object, **k: object) -> None:
+        raise PermissionError("denied")
+
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(pause_route, "log_event", lambda name, **kw: events.append((name, kw)))
+    monkeypatch.setattr(pause_route.gmail_alert_floor, "write_floor", boom)
+    for where, prefix in (("settings", "/settings/pause/"), ("next", "/next/"), ("decide", "/decide/")):
+        _pause(base)
+        r = client.post("/settings/pause/resume", data=_ticked(client, next=where))
+        assert r.status_code == 303 and not search_pause.is_paused(base)
+        assert r.headers["location"] == f"{prefix}?done=alerts_not_skipped"
+        assert ALERTS_FAILED in visible_text(client.get(r.headers["location"]).text)
+    assert ("gmail_alert_floor_failed", {"reason": "PermissionError"}) in events
+    assert all("error" not in kw for _, kw in events)
+    # Shown only while the search is running.
+    _pause(base)
+    for url in ("/settings/pause/", "/next/", "/decide/"):
+        assert ALERTS_FAILED not in visible_text(client.get(f"{url}?done=alerts_not_skipped").text)
+
+
+def test_the_box_renders_ticked_on_every_resume_page_with_gmail(client: TestClient, base: Path, gmail: str) -> None:
+    _pause(base)
+    pages = ("/settings/pause/", "/next/", "/decide/")  # decide: no job, so the paused first run
+    for url in pages:
+        html = client.get(url).text
+        form = _form(html, "/settings/pause/resume")
+        assert form is not None, url
+        assert BOX_LABEL in visible_text(form)
+        assert re.search(r'<input[^>]*type="checkbox"[^>]*name="skip_alerts"[^>]*checked', form), url
+        assert re.search(r'<input[^>]*name="skip_alerts_asked"[^>]*value="1"', form), url
+        assert (BOX_EXPLAIN in visible_text(html)) == (url == "/settings/pause/"), url
+    html = client.get("/decide/?action_error=search_paused").text  # the refused-deck notice's Resume
+    assert BOX_LABEL in visible_text(_form(html, "/settings/pause/resume") or "")
+
+
+def test_the_box_is_absent_on_every_resume_page_without_gmail(client: TestClient, base: Path, no_gmail: None) -> None:
+    _pause(base)
+    for url in ("/settings/pause/", "/next/", "/decide/", "/decide/?action_error=search_paused"):
+        form = _form(client.get(url).text, "/settings/pause/resume")
+        assert form is not None and "skip_alerts" not in form and BOX_LABEL not in form, url
+
+
+@pytest.mark.parametrize("value", ["0", "on", "yes"])
+def test_only_the_value_1_counts_as_ticked(client: TestClient, base: Path, gmail: str, value: str) -> None:
+    _pause(base)
+    client.post("/settings/pause/resume", data=_ticked(client, skip_alerts=value))
+    assert not search_pause.is_paused(base) and not _floor(base).exists()
+
+
+@pytest.mark.parametrize("body", ["[]", '"x"', "not json"])
+def test_a_damaged_gmail_config_shows_no_box_and_never_breaks_a_page(
+    client: TestClient, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    from findajob import gmail_imap
+
+    cfg = tmp_path / "damaged_gmail.json"
+    cfg.write_text(body, encoding="utf-8")
+    monkeypatch.setattr(gmail_imap, "GMAIL_CONFIG_PATH", str(cfg))
+    _pause(base)
+    for url in ("/next/", "/decide/", "/settings/pause/"):
+        r = client.get(url)
+        assert r.status_code == 200, url
+        assert BOX_LABEL not in visible_text(r.text), url
+    r = client.post("/settings/pause/resume", data=_ticked(client))
+    assert r.status_code == 303
+    assert not search_pause.is_paused(base) and not _floor(base).exists()
+
+
+def test_a_running_search_never_asks_for_the_skip_box(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[int] = []
+
+    def counting() -> str:
+        reads.append(1)
+        return gmail
+
+    monkeypatch.setattr(pause_route, "_gmail_address", counting)
+    for url in ("/next/", "/decide/", "/settings/pause/"):
+        assert client.get(url).status_code == 200, url
+    assert reads == []
+
+
+def test_a_failed_log_line_after_a_written_window_is_not_reported_as_a_failure(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob import gmail_alert_floor
+
+    def boom(*a: object, **k: object) -> None:
+        raise OSError("log disk full")
+
+    monkeypatch.setattr(gmail_alert_floor, "log_event", boom)
+    _pause(base)
+    r = client.post("/settings/pause/resume", data=_ticked(client))
+    assert r.headers["location"] == "/settings/pause/"
+    assert len(gmail_alert_floor.read_floor(base, address=gmail)) == 1

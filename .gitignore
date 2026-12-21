@@ -74,6 +74,7 @@ config/company_aliases.yaml
 # Gmail integration credentials and state (#330)
 config/gmail.json
 config/gmail_state.json
+config/gmail_alert_floor.json
 
 # Per-stack pipeline config — gitignored, .example tracked
 config/rapidapi_feeds.yaml

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from findajob import gmail_imap
+from findajob import gmail_alert_floor, gmail_imap, paths
 from findajob.audit import log_event
 
 from .base import LiveTestResult, QueryResult
@@ -70,7 +70,10 @@ class GmailLinkedInAdapter:
             return []
 
         state = gmail_imap.load_state()
-        outcome = gmail_imap.fetch_new_messages(config, state, since_days=self._since_days)
+        # The pause window (#1469): alerts dated inside it are skipped. Read before the IMAP call;
+        # an explicit since_days backfill ignores it inside fetch_new_messages.
+        floor = gmail_alert_floor.read_floor(paths.BASE, address=config.address)
+        outcome = gmail_imap.fetch_new_messages(config, state, since_days=self._since_days, floor=floor)
 
         if outcome.result == gmail_imap.TestResult.AUTH_FAILED:
             new_streak = state.auth_failure_streak + 1

@@ -436,6 +436,8 @@ def page_notice(
         if paused:
             return ""  # "back on" would contradict a search that is paused again
         return pause_words.resumed_notice(when)  # ``when`` is read at request time, so it is not in DONE_NOTICES
+    if done == "alerts_not_skipped":
+        return "" if paused else pause_words.ALERTS_NOT_SKIPPED  # a search paused again makes it moot
     return DONE_NOTICES.get(done or "", "")
 
 

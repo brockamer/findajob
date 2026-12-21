@@ -11,7 +11,7 @@
 {% block title %}Next steps - findajob{% endblock %}
 {% block content %}
 {% if pause_banner %}<div class="job-notice" role="status">{{ pause_banner }}
-  {{ resume_form("next", "Resume search") }}</div>{% endif %}
+  {{ resume_form("next", "Resume search", skip_label) }}</div>{% endif %}
 {% if result %}{{ result_line(result) }}{% endif %}
 {% if rule_result %}<div class="job-notice" role="status">{{ rule_result[0] }}
   <form class="inline-form" method="post" action="{{ rule_result[1].href }}">{% for name, value in rule_result[1].fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<button class="btn sm" type="submit">{{ rule_result[1].label }}</button></form></div>{% endif %}

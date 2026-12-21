@@ -15,13 +15,16 @@
     {% if failed %}
     <aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800" role="alert">{{ words.RESUME_FAILED }}</aside>
     {% endif %}
+    {% if alerts_not_skipped %}
+    <aside class="mb-4 border border-amber-300 bg-amber-50 rounded px-4 py-3 text-sm text-amber-900" role="status">{{ words.ALERTS_NOT_SKIPPED }}</aside>
+    {% endif %}
     {% if pause_failed %}
     <aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800" role="alert">{{ words.PAUSE_FAILED }}</aside>
     {% endif %}
     {% if paused %}
     <p class="text-sm text-slate-800 mb-2">{{ status }}</p>
     <p class="text-sm text-slate-600 mb-4">{{ second_line }}</p>
-    {{ resume_form("settings", words.RESUME_BUTTON) }}
+    {{ resume_form("settings", words.RESUME_BUTTON, skip_label, words.SKIP_ALERTS_EXPLAIN if skip_label else "") }}
     {% else %}
     <p class="text-sm text-slate-600 mb-2">{{ words.INTRO_1 }}</p>
     <p class="text-sm text-slate-600 mb-2">{{ words.INTRO_2 }}</p>

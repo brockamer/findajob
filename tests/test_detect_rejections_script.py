@@ -265,6 +265,40 @@ def test_steady_state_advances_uid_checkpoint(harness):
     assert state_after.rejection_backlog_scan_complete is True
 
 
+def test_floor_present_leaves_rejection_checkpoint_and_alert_checkpoint_alone(harness, monkeypatch):
+    """#1469: detect_rejections never reads the alert floor; only rejection_* moves."""
+    from datetime import UTC, datetime
+
+    from findajob import gmail_alert_floor
+
+    _write_config(harness)
+    _make_db(harness)
+    gmail_alert_floor.write_floor(
+        harness,
+        now=datetime(2026, 12, 1, tzinfo=UTC),
+        address="user@gmail.com",
+        paused_since=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+
+    gmail_imap.save_state(
+        gmail_imap.GmailState(
+            rejection_backlog_scan_complete=True, rejection_last_uid=100, last_uid=42, last_uidvalidity=99
+        )
+    )
+
+    def boom(*a, **k):
+        raise AssertionError("detect_rejections must never read the alert floor")
+
+    monkeypatch.setattr(gmail_alert_floor, "read_floor", boom)
+
+    outcome = FetchOutcome(result=_RESULT_SUCCESS, messages=[], new_uid=125, new_uidvalidity=99)
+    with patch.object(detect_rejections, "fetch_new_messages_for_rejection_scan", return_value=outcome):
+        assert detect_rejections.main() == 0
+    after = gmail_imap.load_state()
+    assert after.rejection_last_uid == 125
+    assert (after.last_uid, after.last_uidvalidity) == (42, 99)
+
+
 def test_imap_failure_logs_and_returns_zero(harness):
     """fetch_new_messages_for_rejection_scan returning non-SUCCESS → no crash, logged."""
     _write_config(harness)
