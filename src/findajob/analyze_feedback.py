@@ -33,7 +33,7 @@ from typing import Any
 
 from findajob.config_loader import (
     REJECT_REASON_ALIASES,
-    explicit_scorer_scopes,
+    answered_scorer_scopes,
     load_reject_reasons,
     load_title_signal_keywords,
 )
@@ -248,16 +248,19 @@ def _prefilter_candidates(
     The title-signal-reasons subset is loaded per-call (single source of
     truth: ``config/reject_reasons.yaml``). Pre-#558 this lived at module
     scope as ``_TITLE_SIGNAL_REASONS``; moving it into the function keeps
-    this module import-safe. A ticked reason whose explicit ``scorer_scope`` is
-    ``company`` or ``none`` is dropped (#1559).
+    this module import-safe. A ticked reason whose answer (the saved
+    ``scorer_scope`` entry, else the shipped default) is ``company`` or ``none``
+    is dropped (#1559).
     """
     _, ticked_reasons = load_reject_reasons()
-    # A reason the operator explicitly answered "about the company" or "just this
-    # posting" (#1559) never teaches a title rule, even when ticked. An unanswered
-    # reason is unchanged. A legacy label follows the scope of its new label.
-    explicit = explicit_scorer_scopes()
+    # A reason answered "about the company" or "just this posting" (#1559) never
+    # teaches a title rule, even when ticked. The shipped default counts as an
+    # answer: the settings page shows it as chosen and does not save it. Only a
+    # custom reason with no answer at all keeps feeding. A legacy label follows
+    # the answer of its new label.
+    answered = answered_scorer_scopes()
     title_signal_reasons = {
-        r for r in ticked_reasons if explicit.get(REJECT_REASON_ALIASES.get(r, r)) not in ("company", "none")
+        r for r in ticked_reasons if answered.get(REJECT_REASON_ALIASES.get(r, r)) not in ("company", "none")
     }
 
     # Build applied n-gram set for negative filtering — anything the user

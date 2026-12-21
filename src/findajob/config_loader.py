@@ -562,6 +562,17 @@ def explicit_scorer_scopes() -> dict[str, str]:
 _explicit_scorer_scope = explicit_scorer_scopes  # old private name, kept for existing callers
 
 
+def answered_scorer_scopes() -> dict[str, str]:
+    """`{label: scope}` for every label that has an answer: the explicit entry, else the shipped default.
+
+    Unlike `load_scorer_scopes`, a label with neither is absent (not `"none"`), so a
+    caller can tell an answered reason from an unanswered custom one. The settings
+    page shows the shipped default as the chosen answer and saves only answers that
+    differ from it, so a default is as much the user's answer as a saved entry (#1559).
+    """
+    return {**_DEFAULT_SCORER_SCOPE, **_explicit_scorer_scope()}
+
+
 def load_scorer_scopes() -> dict[str, str]:
     """`{label: scope}` for every reject reason in `load_reject_reasons()`.
 

@@ -14,6 +14,7 @@ import sqlite3
 
 import pytest
 
+from findajob import config_loader
 from findajob.analyze_feedback import _prefilter_candidates, analyze, format_report, main
 
 
@@ -287,12 +288,17 @@ def _stub_scopes(monkeypatch, explicit):
     import findajob.analyze_feedback as af
 
     monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Geography", "Not a good fit"], frozenset({"Geography"})))
-    monkeypatch.setattr(af, "explicit_scorer_scopes", lambda: explicit)
+    monkeypatch.setattr(config_loader, "_explicit_scorer_scope", lambda: explicit)
 
 
 @pytest.mark.parametrize(
     ("explicit", "expect_candidate"),
-    [({"Geography": "none"}, False), ({"Geography": "company"}, False), ({}, True), ({"Geography": "role"}, True)],
+    [
+        ({"Geography": "none"}, False),
+        ({"Geography": "company"}, False),
+        ({}, False),  # no saved answer: the shipped default (Just this posting) is the answer
+        ({"Geography": "role"}, True),
+    ],
 )
 def test_ticked_reason_answered_not_about_the_job_kind_feeds_no_rule(monkeypatch, explicit, expect_candidate):
     _stub_scopes(monkeypatch, explicit)
@@ -300,9 +306,25 @@ def test_ticked_reason_answered_not_about_the_job_kind_feeds_no_rule(monkeypatch
     assert bool(out) is expect_candidate
 
 
+def test_ticked_custom_reason_with_no_answer_still_feeds(monkeypatch):
+    import findajob.analyze_feedback as af
+
+    monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Wrong Widget"], frozenset({"Wrong Widget"})))
+    monkeypatch.setattr(config_loader, "_explicit_scorer_scope", lambda: {})
+    assert _prefilter_candidates(_scope_rows("Wrong Widget"), [], min_recurrences=2)
+
+
+def test_ticked_shipped_role_reason_with_no_answer_still_feeds(monkeypatch):
+    import findajob.analyze_feedback as af
+
+    monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Skills Mismatch"], frozenset({"Skills Mismatch"})))
+    monkeypatch.setattr(config_loader, "_explicit_scorer_scope", lambda: {})
+    assert _prefilter_candidates(_scope_rows("Skills Mismatch"), [], min_recurrences=2)
+
+
 def test_legacy_label_follows_its_new_labels_scope(monkeypatch):
     import findajob.analyze_feedback as af
 
     monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Not a good fit"], frozenset({"Low Fit Score"})))
-    monkeypatch.setattr(af, "explicit_scorer_scopes", lambda: {"Not a good fit": "none"})
+    monkeypatch.setattr(config_loader, "_explicit_scorer_scope", lambda: {"Not a good fit": "none"})
     assert _prefilter_candidates(_scope_rows("Low Fit Score"), [], min_recurrences=2) == []
