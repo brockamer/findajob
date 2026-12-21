@@ -236,6 +236,10 @@
   <div class="mb-3 border border-amber-300 bg-amber-50 text-amber-900 rounded px-3 py-2 text-sm">
     Interview prep blocked — monthly spend ceiling reached.
   </div>
+  {% elif interview_rerun_error == 'posting_missing' %}
+  <div class="mb-3 border border-amber-300 bg-amber-50 text-amber-900 rounded px-3 py-2 text-sm">
+    {{ interview_posting_missing }}
+  </div>
   {% elif interview_rerun_error == 'free_mode_refused' %}
   <div class="mb-3 border border-amber-300 bg-amber-50 text-amber-900 rounded px-3 py-2 text-sm">
     {{ free_mode_notice }}
@@ -592,6 +596,7 @@ function flashcardViewer(cards) {
     {% elif study_materials_error == 'spend_ceiling' %}Generation blocked — monthly spend ceiling reached.
     {% elif study_materials_error == 'free_mode_refused' %}{{ free_mode_notice }}
     {% elif study_materials_error == 'generation_failed' %}Generation failed. Check logs for details.
+    {% elif study_materials_error == 'posting_missing' %}This needs the job description, and the saved one is missing or too short.
     {% elif study_materials_error == 'missing_artifacts' %}The briefing and interview-prep materials aren't ready yet — if interview prep is still generating, try again in a minute.
     {% else %}{{ study_materials_error }}{% endif %}
   </div>
@@ -655,6 +660,7 @@ function flashcardViewer(cards) {
     {% elif podcast_error == 'free_mode_refused' %}{{ free_mode_notice }}
     {% elif podcast_error == 'generation_failed' %}Podcast generation failed. Check logs for details.
     {% elif podcast_error == 'podcasts_unavailable' %}Podcasts aren't available right now.
+    {% elif podcast_error == 'posting_missing' %}This needs the job description, and the saved one is missing or too short.
     {% elif podcast_error == 'missing_artifacts' %}The briefing and interview-prep materials aren't ready yet — if interview prep is still generating, try again in a minute.
     {% else %}{{ podcast_error }}{% endif %}
   </div>

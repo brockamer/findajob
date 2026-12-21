@@ -65,7 +65,7 @@ def folder_client(tmp_path: Path, monkeypatch):
         conn.execute(
             "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, raw_jd_text) "
             "VALUES ('jid', 'fp', 'https://x.test', 'Ops Coordinator', 'Lakeside Supply', 'test', 'interview', ?, "
-            "'JD body.')",
+            "'JD body. Run the operations floor and own the plan. Run the operations floor and own the plan. ')",
             (str(folder),),
         )
         conn.commit()

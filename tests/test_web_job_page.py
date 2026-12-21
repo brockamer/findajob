@@ -876,6 +876,7 @@ def test_no_forms_when_the_job_is_past_interviewing(base: Path) -> None:
         ("already_generating", "This is already being made. Give it a minute."),
         ("spend_ceiling", "Your monthly budget is used up."),
         ("generation_failed", "That didn't work. Try again later."),
+        ("posting_missing", "This needs the job description, and the saved one is missing or too short."),
         (
             "missing_artifacts",
             "Your briefing and interview notes need to be ready first. If the notes are still being written, "

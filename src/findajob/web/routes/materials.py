@@ -30,6 +30,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
 from findajob import actions
+from findajob.classification import posting_missing
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
 from findajob.llm.openrouter import FreeModelsPaused
@@ -422,6 +423,9 @@ def _fetch_briefing_ready_rows(db: sqlite3.Connection) -> list[sqlite3.Row]:
 # the page say anything else.
 _FREE_REFUSED = "free_mode_refused"
 
+# The code a refusal carries when the saved posting is a stand-in or too short (#1570).
+_POSTING_MISSING = "posting_missing"
+
 # Which launch kinds each error parameter on the folder page can come from.
 _FOLDER_ERROR_KINDS: dict[str, tuple[str, ...]] = {
     "interview_rerun_error": ("interview_prep",),
@@ -680,6 +684,7 @@ def folder_view(
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,
             "free_mode_notice": free_mode_notice,
+            "interview_posting_missing": actions.INTERVIEW_POSTING_MISSING,
             "interview_rerun_error": _folder_error(request, "interview_rerun_error", free_mode_notice),
             "continue_prep_error": _folder_error(request, "continue_prep_error", free_mode_notice),
             "flashcards_data": flashcards_data,
@@ -803,7 +808,7 @@ def generate_podcast_from_materials(
         raise HTTPException(status_code=400, detail=f"Unknown podcast format: {podcast_format}")
 
     job = db.execute(
-        "SELECT id, title, company, raw_jd_text, prep_folder_path FROM jobs WHERE fingerprint=?",
+        "SELECT id, title, company, raw_jd_text, prep_folder_path, synthetic FROM jobs WHERE fingerprint=?",
         (fingerprint,),
     ).fetchone()
     if job is None:
@@ -812,6 +817,13 @@ def generate_podcast_from_materials(
     if find_active_for_subject(db, job["id"], "podcast"):
         return RedirectResponse(
             url=_back(fingerprint, next, param="podcast_error", code="already_generating", job_anchor="listen"),
+            status_code=303,
+        )
+
+    # The script is written from the posting; with none saved, nothing is recorded or sent (#1570).
+    if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
+        return RedirectResponse(
+            url=_back(fingerprint, next, param="podcast_error", code=_POSTING_MISSING, job_anchor="listen"),
             status_code=303,
         )
 
@@ -976,7 +988,7 @@ def _launch_study_artifact(
     from findajob.spend_ceiling import check_launch_gate
 
     job = db.execute(
-        "SELECT id, title, company, raw_jd_text, prep_folder_path, stage FROM jobs WHERE fingerprint=?",
+        "SELECT id, title, company, raw_jd_text, prep_folder_path, stage, synthetic FROM jobs WHERE fingerprint=?",
         (fingerprint,),
     ).fetchone()
     if job is None:
@@ -992,6 +1004,15 @@ def _launch_study_artifact(
         return RedirectResponse(
             url=_back(
                 fingerprint, next_name, param="study_materials_error", code="already_generating", job_anchor="interview"
+            ),
+            status_code=303,
+        )
+
+    # The materials are written from the posting; with none saved, nothing is recorded or sent (#1570).
+    if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
+        return RedirectResponse(
+            url=_back(
+                fingerprint, next_name, param="study_materials_error", code=_POSTING_MISSING, job_anchor="interview"
             ),
             status_code=303,
         )
@@ -1195,7 +1216,7 @@ def rerun_interview_prep_from_materials(
     from findajob.web.routes.board_actions import _launch_interview_prep_subprocess
 
     job = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage FROM jobs WHERE fingerprint=?",
+        "SELECT id, fingerprint, title, company, url, stage, raw_jd_text, synthetic FROM jobs WHERE fingerprint=?",
         (fingerprint,),
     ).fetchone()
     if job is None:
@@ -1210,6 +1231,12 @@ def rerun_interview_prep_from_materials(
     if find_active_for_subject(db, job["id"], "interview_prep"):
         return RedirectResponse(
             url=f"/materials/{fingerprint}?interview_rerun_error=already_running",
+            status_code=303,
+        )
+
+    if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
+        return RedirectResponse(
+            url=f"/materials/{fingerprint}?interview_rerun_error={_POSTING_MISSING}",
             status_code=303,
         )
 

@@ -340,9 +340,16 @@ def _build_db(db_path: Path) -> None:
 
 def _insert_job(conn, fp: str, stage: str, *, folder: str | None = None) -> None:
     conn.execute(
-        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, prep_folder_path) "
-        "VALUES (?, ?, 'https://example.com/j', 'Senior Ops', 'Acme Corp', 'test', ?, 8, ?)",
-        (fp.replace("fp_", "id_"), fp, stage, folder),
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, "
+        "prep_folder_path, raw_jd_text) "
+        "VALUES (?, ?, 'https://example.com/j', 'Senior Ops', 'Acme Corp', 'test', ?, 8, ?, ?)",
+        (
+            fp.replace("fp_", "id_"),
+            fp,
+            stage,
+            folder,
+            "Coordinate weekly deliveries across two warehouses and lead the team.",
+        ),
     )
 
 

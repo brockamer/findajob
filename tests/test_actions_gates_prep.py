@@ -20,9 +20,11 @@ from findajob import actions, audit
 from findajob.actions import ActionResult
 from findajob.spend_ceiling import LaunchGateRefusal
 from tests.conftest import init_test_db
+from tests.fetch_stand_ins import FETCH_STAND_INS
 
 SPEND = LaunchGateRefusal(ceiling_usd=50.0, current_sum_usd=51.23)
 FREE_SENTENCE = "The free limit is used up for today."
+REAL_POSTING = "Coordinate weekly deliveries across two warehouses and lead the operations team."
 
 
 @pytest.fixture()
@@ -80,15 +82,17 @@ def _job(
     fp: str = "fp",
     folder: Path | None = None,
     briefing: bool = False,
+    jd: str | None = REAL_POSTING,
+    synthetic: int = 0,
 ) -> str:
     if folder is not None:
         folder.mkdir(parents=True, exist_ok=True)
         if briefing:
             (folder / "Tester Briefing - Acme - Sr Ops - 20260513-120000.md").write_text("# Briefing\n\nBody.")
     db.execute(
-        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path) "
-        "VALUES (?, ?, 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?)",
-        (f"id_{fp}", fp, stage, str(folder) if folder is not None else None),
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, "
+        "raw_jd_text, synthetic) VALUES (?, ?, 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?, ?, ?)",
+        (f"id_{fp}", fp, stage, str(folder) if folder is not None else None, jd, synthetic),
     )
     db.commit()
     _AS_INSERTED[(id(db), fp)] = _flag_and_folder(db, fp)
@@ -644,6 +648,38 @@ class TestRequestInterview:
         assert (r.stage_changed, r.launch_note) == (False, "free_refused")
         assert _stage(db) == "interview"
         assert popen_calls == []
+
+    @pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", "", None])
+    @pytest.mark.parametrize("stage", ["applied", "interview"])
+    def test_missing_posting_records_the_stage_but_launches_nothing(self, db, popen_calls, jd, stage):
+        _job(db, stage, jd=jd)
+        r = actions.request_interview(db, "fp")
+        assert (r.outcome, r.stage, r.stage_changed, r.launch_note, r.sentence) == (
+            "done",
+            "interview",
+            stage == "applied",
+            "posting_missing",
+            actions.INTERVIEW_POSTING_MISSING,
+        )
+        assert _stage(db) == "interview"
+        assert _tasks(db) == []
+        assert popen_calls == []
+
+    def test_missing_posting_comes_before_the_free_refusal(self, db, popen_calls, free_refuses):
+        _job(db, "applied", jd="[No description available]")
+        r = actions.request_interview(db, "fp")
+        assert r.launch_note == "posting_missing"
+        assert free_refuses == []
+
+    def test_synthetic_job_with_a_short_posting_still_launches(self, db, popen_calls):
+        _job(db, "applied", jd="short", synthetic=1)
+        r = actions.request_interview(db, "fp")
+        assert (r.outcome, r.launch_note) == ("done", None)
+        assert len(_interview_popens(popen_calls)) == 1
+
+    def test_free_refusal_still_applies_to_a_real_posting(self, db, popen_calls, free_refuses):
+        _job(db, "applied")
+        assert actions.request_interview(db, "fp").launch_note == "free_refused"
 
     def test_default_order_unknown_fingerprint_before_spend(self, db, spend_refuses):
         assert actions.request_interview(db, "nope").outcome == "not_found"

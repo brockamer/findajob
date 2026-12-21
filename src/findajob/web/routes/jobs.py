@@ -79,6 +79,7 @@ _COMMON_ERRORS = {
     "already_generating": "This is already being made. Give it a minute.",
     "spend_ceiling": job_actions.BUDGET_USED_UP,
     "generation_failed": "That didn't work. Try again later.",
+    "posting_missing": "This needs the job description, and the saved one is missing or too short.",
     "missing_artifacts": (
         "Your briefing and interview notes need to be ready first. "
         "If the notes are still being written, try again in a minute."
@@ -720,6 +721,8 @@ def interview(
     error = _error_code(result)
     if error is None and result.launch_note == "free_refused":
         error = "free_interview"  # "already_running" needs no notice: the page says it is writing the notes
+    elif error is None and result.launch_note == "posting_missing":
+        error = "interview_no_posting_moved" if result.stage_changed else "interview_no_posting"
     return _back(fingerprint, error=error, origin=origin)
 
 
