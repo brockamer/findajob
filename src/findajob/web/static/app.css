@@ -102,3 +102,8 @@ tr[data-row-outcome].htmx-swapping {
     opacity: 1;
   }
 }
+
+/* Alpine hides an x-cloak element until it starts; the classic pages need the rule too (#1146). */
+[x-cloak] {
+  display: none !important;
+}

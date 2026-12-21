@@ -19,7 +19,7 @@
   <div class="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
     <form method="post" action="/onboarding/timezone/{{ session_id }}/" class="space-y-4">
       {% if voice_redact_failed %}
-      <input type="hidden" name="voice_redact_failed" value="1">
+      <input type="hidden" name="voice_redact_failed" value="{{ voice_redact_failed }}">
       {% endif %}
 
       <div class="space-y-1">

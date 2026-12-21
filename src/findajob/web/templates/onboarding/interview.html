@@ -120,14 +120,20 @@
       To change it, use the <a class="underline" href="/onboarding/">Change keys</a> link on the onboarding page.
     </p>
     {% endif %}
+    {# Finalize can take minutes when writing samples were pasted (#1146): one click only, and say so. #}
     <form action="/onboarding/interview/{{ session_id }}/finalize"
           method="post"
           hx-boost="false"
-          class="space-y-2">
+          class="space-y-2"
+          x-data="{ saving: false }" @submit="saving = true">
       <button type="submit"
-              class="px-4 py-2 bg-green-700 text-white rounded hover:bg-green-800">
+              class="px-4 py-2 bg-green-700 text-white rounded hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed"
+              :disabled="saving">
         Finalize
       </button>
+      <p x-show="saving" x-cloak class="text-sm text-slate-700" role="status" data-finalize-saving>
+        Saving your setup. If you pasted writing samples, this can take a few minutes. Keep this page open.
+      </p>
     </form>
     {% endif %}
   </section>

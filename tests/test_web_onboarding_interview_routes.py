@@ -1096,3 +1096,180 @@ def test_resume_renders_banner_when_error_state_set_and_omits_when_cleared(
     # Empty slot is still rendered — the OOB swap target needs to exist on
     # the page even when there's no error to show.
     assert 'id="error-slot"' in resp_cleared.text
+
+
+@pytest.mark.parametrize(
+    ("redact_failed", "too_long", "suffix"),
+    [(False, False, ""), (True, False, "?voice_redact_failed=1"), (True, True, "?voice_redact_failed=2")],
+)
+def test_finalize_names_why_the_writing_samples_were_not_saved(
+    client_with_key: TestClient,
+    base_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    redact_failed: bool,
+    too_long: bool,
+    suffix: str,
+) -> None:
+    """#1146: a cut-off redaction sends the too-long flag (2), any other failure 1."""
+    from findajob.onboarding.injector import DiscoveryStatus, InjectResult
+    from findajob.onboarding.parser import parse_emission
+    from findajob.onboarding.session_store import update_captured_blocks
+
+    sid = _create_session_directly(base_root)
+    conn = sqlite3.connect(base_root / "data" / "pipeline.db")
+    try:
+        update_captured_blocks(conn, sid, parse_emission(_build_emission_blob()).found)
+    finally:
+        conn.close()
+
+    def _fake_inject(*_args: Any, **_kwargs: Any) -> InjectResult:
+        return InjectResult(
+            backup_dir=Path("/tmp/fake-backup"),
+            discovery=DiscoveryStatus(success=True, count=3, error=None),
+            voice_samples_redact_failed=redact_failed,
+            voice_samples_too_long=too_long,
+        )
+
+    monkeypatch.setattr("findajob.web.routes.onboarding_interview.inject", _fake_inject)
+    _set_credentials_on_session(base_root, sid, openrouter=_USER_KEY)
+
+    resp = client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"/onboarding/feed-check/{sid}/{suffix}"
+
+
+# ── one finalize per session (#1146) ─────────────────────────────────────────
+
+
+def _captured_session(base_root: Path) -> str:
+    from findajob.onboarding.parser import parse_emission
+    from findajob.onboarding.session_store import update_captured_blocks
+
+    sid = _create_session_directly(base_root)
+    conn = sqlite3.connect(base_root / "data" / "pipeline.db")
+    try:
+        update_captured_blocks(conn, sid, parse_emission(_build_emission_blob()).found)
+    finally:
+        conn.close()
+    _set_credentials_on_session(base_root, sid, openrouter=_USER_KEY)
+    return sid
+
+
+class _CountingInject:
+    def __init__(self, raises: BaseException | None = None) -> None:
+        self.calls = 0
+        self.raises = raises
+
+    def __call__(self, *_args: Any, **_kwargs: Any) -> Any:
+        from findajob.onboarding.injector import DiscoveryStatus, InjectResult
+
+        self.calls += 1
+        if self.raises is not None:
+            raise self.raises
+        return InjectResult(
+            backup_dir=Path("/tmp/fake-backup"), discovery=DiscoveryStatus(success=True, count=1, error=None)
+        )
+
+
+def test_a_second_finalize_while_one_runs_does_not_save_again(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import onboarding_interview as oi
+
+    sid = _captured_session(base_root)
+    fake = _CountingInject()
+    monkeypatch.setattr(oi, "inject", fake)
+    assert oi._claim_finalize(sid)  # a run of this session is in progress
+    try:
+        resp = client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+    finally:
+        oi._release_finalize(sid)
+
+    assert fake.calls == 0
+    assert resp.status_code == 409
+    assert "Your setup is still being saved. Wait a few minutes, then reload this page." in resp.text
+    # The page it renders still carries the one-click Finalize form and its saving line.
+    assert "data-finalize-saving" in resp.text
+    assert "If you pasted writing samples, this can take a few minutes. Keep this page open." in resp.text
+
+
+def test_a_finalize_after_completion_does_not_save_again(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import onboarding_interview as oi
+
+    sid = _captured_session(base_root)
+    fake = _CountingInject()
+    monkeypatch.setattr(oi, "inject", fake)
+
+    first = client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+    second = client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+
+    assert fake.calls == 1
+    assert first.status_code == second.status_code == 303
+    assert second.headers["location"] == f"/onboarding/feed-check/{sid}/"
+
+
+def test_a_run_that_finished_before_the_claim_is_not_repeated(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session is re-read under the claim: the first read saw it open, the second sees it saved."""
+    from dataclasses import replace
+
+    from findajob.web.routes import onboarding_interview as oi
+
+    sid = _captured_session(base_root)
+    fake = _CountingInject()
+    monkeypatch.setattr(oi, "inject", fake)
+    real_get = oi.get_session
+    reads = {"n": 0}
+
+    def _get(conn: sqlite3.Connection, session_id: str) -> Any:
+        reads["n"] += 1
+        sess = real_get(conn, session_id)
+        if reads["n"] >= 2 and sess is not None:
+            return replace(sess, completed_at="2026-12-21T00:00:00Z")
+        return sess
+
+    monkeypatch.setattr(oi, "get_session", _get)
+    resp = client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+    assert fake.calls == 0
+    assert resp.status_code == 303
+    assert sid not in oi._FINALIZING
+
+
+def test_a_failed_finalize_releases_its_claim_so_a_retry_runs(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.onboarding.openrouter_smoke import OnboardingSmokeCheckFailed
+    from findajob.web.routes import onboarding_interview as oi
+
+    sid = _captured_session(base_root)
+    failing = _CountingInject(raises=OnboardingSmokeCheckFailed("OpenRouter rejected the key (401)."))
+    monkeypatch.setattr(oi, "inject", failing)
+    assert client_with_key.post(f"/onboarding/interview/{sid}/finalize").status_code == 400
+    assert sid not in oi._FINALIZING
+
+    ok = _CountingInject()
+    monkeypatch.setattr(oi, "inject", ok)
+    assert client_with_key.post(f"/onboarding/interview/{sid}/finalize").status_code == 303
+    assert ok.calls == 1
+    assert sid not in oi._FINALIZING
+
+
+def test_an_unexpected_error_in_finalize_still_releases_its_claim(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import onboarding_interview as oi
+
+    sid = _captured_session(base_root)
+    monkeypatch.setattr(oi, "inject", _CountingInject(raises=RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+    assert sid not in oi._FINALIZING
+
+
+def test_the_classic_stylesheet_hides_x_cloak(client: TestClient) -> None:
+    """The Finalize saving line uses x-cloak on a classic page, which loads only app.css (#1146)."""
+    css = client.get("/static/app.css").text
+    assert "[x-cloak]" in css

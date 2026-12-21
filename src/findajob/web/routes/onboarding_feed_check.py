@@ -19,6 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from findajob.fetchers.feed_probe import probe_feed_urls
+from findajob.web import voice_redact_flag
 
 router = APIRouter(prefix="/onboarding/feed-check", tags=["onboarding"])
 
@@ -36,7 +37,7 @@ def get_feed_check_step(
         name="onboarding/feed_check.html",
         context={
             "session_id": session_id,
-            "voice_redact_failed": bool(voice_redact_failed),
+            "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
         },
     )
 

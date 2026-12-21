@@ -42,7 +42,7 @@ from findajob.onboarding.openrouter_smoke import (
     verify_openrouter_key,
 )
 from findajob.onboarding.parser import ALLOWED_FILENAMES
-from findajob.onboarding.voice_processor import process_voice_samples
+from findajob.onboarding.voice_processor import VoiceSamplesTooLong, process_voice_samples
 
 # Maps emission filename -> destination relative path (relative to base_root).
 # Plain-file destinations: emission body is written verbatim to this file.
@@ -129,6 +129,9 @@ class InjectResult(NamedTuple):
     discovery: DiscoveryStatus
     decision: InjectionDecision = InjectionDecision(gate_to_feed_config=False, pending_adapter=None)
     voice_samples_redact_failed: bool = False
+    # The redaction reply was cut off at its token limit (#1146); implies
+    # voice_samples_redact_failed. The banner then asks for a shorter paste.
+    voice_samples_too_long: bool = False
 
 
 def is_complete(base_root: Path) -> bool:
@@ -430,6 +433,7 @@ def inject(
 
     decision: InjectionDecision = InjectionDecision(gate_to_feed_config=False, pending_adapter=None)
     voice_samples_redact_failed = False
+    voice_samples_too_long = False
     tempfiles: list[tuple[str, Path]] = []  # (tmp_name, final_dest)
     env_tmp_name: str | None = None
     try:
@@ -452,7 +456,15 @@ def inject(
                 continue
             body = found[opt_name]
             if opt_name == "voice-samples.md":
-                processed, redaction_ok = process_voice_samples(body, redact=redact_voice_samples, conn=conn)
+                try:
+                    processed, redaction_ok = process_voice_samples(body, redact=redact_voice_samples, conn=conn)
+                except VoiceSamplesTooLong:
+                    # The reply was cut off (#1146): the partial text is never
+                    # written, and the banner asks for a shorter paste.
+                    log_event("onboarding_voice_samples_dropped", base_root=str(base_root), reason="too_long")
+                    voice_samples_redact_failed = True
+                    voice_samples_too_long = True
+                    continue
                 if not redaction_ok:
                     # LLM redaction failed (#634): the structurally-cleaned body still
                     # contains every PII string the user pasted. Skip the write entirely
@@ -626,6 +638,7 @@ def inject(
         discovery=discovery,
         decision=decision,
         voice_samples_redact_failed=voice_samples_redact_failed,
+        voice_samples_too_long=voice_samples_too_long,
     )
 
 

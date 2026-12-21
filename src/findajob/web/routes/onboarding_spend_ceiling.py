@@ -20,6 +20,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob.onboarding.injector import decide_post_interview_redirect
+from findajob.web import voice_redact_flag
 from findajob.web.routes.settings_spend_ceiling import (
     _APPLIES_PER_WEEK_OPTIONS,
     _DEFAULT_APPLIES_PER_WEEK,
@@ -53,13 +54,13 @@ def _write_ceiling(path: Path, content: str) -> None:
         raise
 
 
-def _post_spend_ceiling_redirect(session_id: str, base_root: Path, voice_redact_failed: bool) -> str:
+def _post_spend_ceiling_redirect(session_id: str, base_root: Path, voice_redact_failed: int) -> str:
     """Derive the next-step URL after the spend-ceiling onboarding step.
 
     Mirrors the logic from ``finalize_interview`` — re-derives the feed-config
     vs gmail-config gate from disk state via ``decide_post_interview_redirect``.
     """
-    redact_param = "?voice_redact_failed=1" if voice_redact_failed else ""
+    redact_param = voice_redact_flag.query(voice_redact_failed)
     decision = decide_post_interview_redirect(base_root)
     if decision.gate_to_feed_config:
         return f"/onboarding/feed-config/{session_id}{redact_param}"
@@ -87,7 +88,7 @@ def get_spend_ceiling_step(
             "recommendations": recommendations,
             "scoring_floor_usd": SCORING_FLOOR_USD,
             "per_prep_usd": PER_PREP_USD,
-            "voice_redact_failed": bool(voice_redact_failed),
+            "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
         },
     )
 
@@ -109,7 +110,7 @@ async def post_spend_ceiling_step(
         # Skip: do not write the file so load_spend_ceiling() returns None and
         # the dashboard banner appears pointing operators to the settings page.
         return RedirectResponse(
-            f"/onboarding/spend-ceiling/{session_id}/finish?voice_redact_failed={voice_redact_failed}",
+            f"/onboarding/spend-ceiling/{session_id}/finish?voice_redact_failed={voice_redact_flag.level(voice_redact_failed)}",
             status_code=303,
         )
 
@@ -133,7 +134,7 @@ async def post_spend_ceiling_step(
                     "recommendations": {n: _recommended_ceiling(n) for n in _APPLIES_PER_WEEK_OPTIONS},
                     "scoring_floor_usd": SCORING_FLOOR_USD,
                     "per_prep_usd": PER_PREP_USD,
-                    "voice_redact_failed": bool(voice_redact_failed),
+                    "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
                     "error": f"Invalid ceiling: {ceiling_override!r}. Enter a positive number (e.g. 50).",
                 },
                 status_code=400,
@@ -145,7 +146,7 @@ async def post_spend_ceiling_step(
 
     _write_ceiling(path, f"{value:.2f}\n")
     return RedirectResponse(
-        f"/onboarding/spend-ceiling/{session_id}/finish?voice_redact_failed={voice_redact_failed}",
+        f"/onboarding/spend-ceiling/{session_id}/finish?voice_redact_failed={voice_redact_flag.level(voice_redact_failed)}",
         status_code=303,
     )
 
@@ -158,5 +159,5 @@ def get_finish(
 ) -> Response:
     """Perform the feed-config vs gmail-config decision and redirect."""
     base_root = Path(request.app.state.base_root)
-    next_url = _post_spend_ceiling_redirect(session_id, base_root, bool(voice_redact_failed))
+    next_url = _post_spend_ceiling_redirect(session_id, base_root, voice_redact_failed)
     return RedirectResponse(next_url, status_code=303)

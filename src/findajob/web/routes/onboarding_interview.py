@@ -62,6 +62,7 @@ from findajob.onboarding.session_store import (
     upsert_turn_pair,
 )
 from findajob.spend_ceiling import check_call_gate
+from findajob.web import voice_redact_flag
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
 from findajob.web.markdown import render_chat_assistant_html
@@ -73,6 +74,29 @@ router = APIRouter()
 _HTMX = [Depends(require_htmx)]
 
 _KICKOFF_USER_MESSAGE = "Begin the interview."
+
+# Finalize runs inject() inside the request, and the voice redaction alone can
+# take minutes (#1146). A session id is held here while its finalize runs, so a
+# second click or a reload does not start a second, paid run. In-process is
+# enough: the container runs one uvicorn process (ops/entrypoint.sh passes no
+# --workers). Running several workers (e.g. WEB_CONCURRENCY) would bypass it.
+_FINALIZING: set[str] = set()
+_FINALIZING_LOCK = threading.Lock()
+FINALIZE_RUNNING_MESSAGE = "Your setup is still being saved. Wait a few minutes, then reload this page."
+
+
+def _claim_finalize(session_id: str) -> bool:
+    """Hold ``session_id`` for one finalize run; ``False`` when one is already running."""
+    with _FINALIZING_LOCK:
+        if session_id in _FINALIZING:
+            return False
+        _FINALIZING.add(session_id)
+        return True
+
+
+def _release_finalize(session_id: str) -> None:
+    with _FINALIZING_LOCK:
+        _FINALIZING.discard(session_id)
 
 
 def _resolved_chat_key() -> str:
@@ -981,20 +1005,8 @@ def finalize_interview(
             )
 
         base_root: Path = request.app.state.base_root
-        try:
-            inject_result = inject(
-                base_root,
-                sess.captured_blocks,
-                openrouter_api_key=openrouter_key,
-                rapidapi_key=rapidapi_key,
-                gemini_api_key=gemini_key,
-                conn=conn,
-            )
-        except FreeModelsPaused as e:
-            # #1355: voice redaction inside inject() was paused by free mode. inject()
-            # rolled back every staged file; the session stays open and nothing is
-            # recorded as failed. Same response path as the smoke-check failure below.
-            log_event("onboarding_finalize_paused", session_id=session_id, reason=e.reason, role=e.role)
+        if not _claim_finalize(session_id):
+            log_event("onboarding_finalize_already_running", session_id=session_id)
             return _render_chat(
                 request,
                 session_id=session_id,
@@ -1003,39 +1015,75 @@ def finalize_interview(
                 keys_collected=keys_collected,
                 openrouter_last4=openrouter_last4,
                 cumulative_cost_usd=cumulative_cost,
-                error=free_mode.message_for(e),
+                error=FINALIZE_RUNNING_MESSAGE,
                 error_is_notice=True,
-                status_code=402,
+                status_code=409,
             )
-        except OnboardingSmokeCheckFailed as e:
-            # #631: 402 PaymentRequired gets its own status code + recovery
-            # copy. Every other auth/throttle failure keeps the legacy 400 +
-            # "change your key" framing.
-            if e.status_code == 402:
-                error_msg = (
-                    f"{e.user_message} Once credits land, return here and "
-                    "click Finalize again — no config files were written, "
-                    "so the retry runs from a clean state."
+        try:
+            # Already saved (#1146): a reload or a second click after a run that
+            # finished moves on instead of saving again. Read under the claim, so a
+            # run that finished after the read above is seen too.
+            fresh = get_session(conn, session_id)
+            if fresh is not None and fresh.completed_at is not None:
+                log_event("onboarding_finalize_already_complete", session_id=session_id)
+                return RedirectResponse(f"/onboarding/feed-check/{session_id}/", status_code=303)
+            try:
+                inject_result = inject(
+                    base_root,
+                    sess.captured_blocks,
+                    openrouter_api_key=openrouter_key,
+                    rapidapi_key=rapidapi_key,
+                    gemini_api_key=gemini_key,
+                    conn=conn,
                 )
-            else:
-                error_msg = (
-                    "OpenRouter rejected the key when we tried to verify it. "
-                    f"{e.user_message} Use 'Change keys' on /onboarding/ to "
-                    "supply a different key, then return here and click Finalize."
+            except FreeModelsPaused as e:
+                # #1355: voice redaction inside inject() was paused by free mode. inject()
+                # rolled back every staged file; the session stays open and nothing is
+                # recorded as failed. Same response path as the smoke-check failure below.
+                log_event("onboarding_finalize_paused", session_id=session_id, reason=e.reason, role=e.role)
+                return _render_chat(
+                    request,
+                    session_id=session_id,
+                    history=sess.history,
+                    captured=sess.captured_blocks,
+                    keys_collected=keys_collected,
+                    openrouter_last4=openrouter_last4,
+                    cumulative_cost_usd=cumulative_cost,
+                    error=free_mode.message_for(e),
+                    error_is_notice=True,
+                    status_code=402,
                 )
-            return _render_chat(
-                request,
-                session_id=session_id,
-                history=sess.history,
-                captured=sess.captured_blocks,
-                keys_collected=keys_collected,
-                openrouter_last4=openrouter_last4,
-                cumulative_cost_usd=cumulative_cost,
-                error=error_msg,
-                status_code=e.status_code,
-            )
+            except OnboardingSmokeCheckFailed as e:
+                # #631: 402 PaymentRequired gets its own status code + recovery
+                # copy. Every other auth/throttle failure keeps the legacy 400 +
+                # "change your key" framing.
+                if e.status_code == 402:
+                    error_msg = (
+                        f"{e.user_message} Once credits land, return here and "
+                        "click Finalize again — no config files were written, "
+                        "so the retry runs from a clean state."
+                    )
+                else:
+                    error_msg = (
+                        "OpenRouter rejected the key when we tried to verify it. "
+                        f"{e.user_message} Use 'Change keys' on /onboarding/ to "
+                        "supply a different key, then return here and click Finalize."
+                    )
+                return _render_chat(
+                    request,
+                    session_id=session_id,
+                    history=sess.history,
+                    captured=sess.captured_blocks,
+                    keys_collected=keys_collected,
+                    openrouter_last4=openrouter_last4,
+                    cumulative_cost_usd=cumulative_cost,
+                    error=error_msg,
+                    status_code=e.status_code,
+                )
 
-        mark_complete(conn, session_id)
+            mark_complete(conn, session_id)
+        finally:
+            _release_finalize(session_id)
     finally:
         conn.close()
 
@@ -1045,16 +1093,22 @@ def finalize_interview(
     # connections gate (#571), which is the terminal step that writes the
     # sentinel.
     #
-    # When voice-samples LLM redaction failed during inject() (#634), append
-    # ?voice_redact_failed=1 to the immediate redirect target. Both feed-config
-    # and gmail-config GET handlers accept the param and render an amber warning
-    # banner; the param is not propagated through /finish hops — one-shot
-    # display on the page the user lands on immediately after Finalize.
+    # When the writing samples were not saved during inject() (#634), append
+    # ?voice_redact_failed=1 to the immediate redirect target, or =2 when the
+    # redaction reply was cut off because the samples were too long (#1146;
+    # findajob.web.voice_redact_flag). Every later step, /finish included,
+    # passes the value on unchanged, and each page that shows the banner
+    # renders the text for that value.
     # Redirect to the feed-check step (#984), which probes the emitted
     # feed_urls.txt ATS slugs for liveness (non-blocking) before the
     # timezone-confirmation step (#989), the spend-ceiling step (#671), and the
     # feed-config vs gmail-config decision. voice_redact_failed is propagated
     # transparently through feed-check and timezone so it reaches the immediate
     # next page after the gate decision.
-    redact_param = "?voice_redact_failed=1" if inject_result.voice_samples_redact_failed else ""
+    if inject_result.voice_samples_too_long:
+        redact_param = voice_redact_flag.query(voice_redact_flag.TOO_LONG)
+    elif inject_result.voice_samples_redact_failed:
+        redact_param = voice_redact_flag.query(voice_redact_flag.FAILED)
+    else:
+        redact_param = ""
     return RedirectResponse(f"/onboarding/feed-check/{session_id}/{redact_param}", status_code=303)
