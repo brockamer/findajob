@@ -187,3 +187,25 @@ def test_rerun_of_a_synthetic_job_with_a_short_posting_still_launches(folder_cli
         resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
     assert resp.headers["location"] == "/materials/fp"
     launch.assert_called_once()
+
+
+def _refusing_gate():
+    from findajob.spend_ceiling import LaunchGateRefusal
+
+    return LaunchGateRefusal(current_sum_usd=50.0, ceiling_usd=50.0)
+
+
+def test_rerun_with_a_missing_posting_off_stage_keeps_its_409(folder_client):
+    client = folder_client(stage="applied", jd="short")
+    with patch(_LAUNCH) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.status_code == 409
+    launch.assert_not_called()
+
+
+def test_rerun_missing_posting_is_named_before_the_spend_ceiling(folder_client):
+    client = folder_client(jd="short")
+    with patch("findajob.spend_ceiling.check_launch_gate", return_value=_refusing_gate()), patch(_LAUNCH) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.headers["location"] == "/materials/fp?interview_rerun_error=posting_missing"
+    launch.assert_not_called()

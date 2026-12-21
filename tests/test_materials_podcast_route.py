@@ -375,7 +375,7 @@ def test_podcast_with_a_missing_posting_is_refused_and_records_nothing(mock_gen,
 
 
 @patch("findajob.interview.orchestrator.generate_podcast_for_job")
-def test_podcast_with_a_missing_posting_at_the_wrong_stage_is_unchanged(mock_gen, folder_client):
+def test_podcast_with_a_missing_posting_for_an_unknown_job_still_404s(mock_gen, folder_client):
     """The posting check comes after the not-found check, so a missing job still 404s."""
     client = folder_client(jd="short")
     assert client.post("/materials/nope/podcast/brief", follow_redirects=False).status_code == 404
@@ -397,3 +397,19 @@ def test_podcast_posting_missing_banner_renders(folder_client, monkeypatch):
     resp = client.get("/materials/fp?podcast_error=posting_missing")
     assert _POSTING_SENTENCE in resp.text
     assert "aren't ready yet" not in resp.text
+
+
+def _refusing_gate():
+    from findajob.spend_ceiling import LaunchGateRefusal
+
+    return LaunchGateRefusal(current_sum_usd=50.0, ceiling_usd=50.0)
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_missing_posting_is_named_before_the_spend_ceiling(mock_gen, folder_client):
+    client = folder_client(jd="short")
+    with patch("findajob.spend_ceiling.check_launch_gate", return_value=_refusing_gate()):
+        resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert "podcast_error=posting_missing" in resp.headers["location"]
+    assert "spend_ceiling" not in resp.headers["location"]
+    mock_gen.assert_not_called()

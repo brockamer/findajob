@@ -321,3 +321,19 @@ def test_study_posting_missing_banner_renders(folder_client):
     resp = client.get("/materials/fp?study_materials_error=posting_missing")
     assert _POSTING_SENTENCE in resp.text
     assert "aren't ready yet" not in resp.text
+
+
+def _refusing_gate():
+    from findajob.spend_ceiling import LaunchGateRefusal
+
+    return LaunchGateRefusal(current_sum_usd=50.0, ceiling_usd=50.0)
+
+
+@pytest.mark.parametrize("route", ["study-guide", "flashcards"])
+def test_study_missing_posting_is_named_before_the_spend_ceiling(route, folder_client):
+    client = folder_client(jd="short")
+    with patch("findajob.spend_ceiling.check_launch_gate", return_value=_refusing_gate()), patch(_GEN[route]) as gen:
+        resp = client.post(f"/materials/fp/{route}", follow_redirects=False)
+    assert "study_materials_error=posting_missing" in resp.headers["location"]
+    assert "spend_ceiling" not in resp.headers["location"]
+    gen.assert_not_called()
