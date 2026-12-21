@@ -236,7 +236,7 @@ def _set_jd(run: _Run, jd: str, synthetic: int = 0) -> None:
     db.close()
 
 
-@pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short"])
+@pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", "", None])
 def test_a_missing_posting_makes_no_llm_call_and_sends_one_notice(run, jd):
     _set_jd(run, jd)
     run.run(pause_at="none", exc=_paused())
