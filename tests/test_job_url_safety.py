@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from findajob import urlcheck
+from tests.fetch_stand_ins import FETCH_STAND_INS
 
 _REAL_GETADDRINFO = socket.getaddrinfo  # saved before any test fakes DNS
 
@@ -502,6 +503,67 @@ def test_phase_b_short_jd_fails_with_event_and_no_fetch(prep_env, tmp_path) -> N
     assert "prep_jd_unavailable" in [name for name, _ in events]
     assert not any(cmd and cmd[0] == "curl" for cmd in subprocess_calls)
     assert _stage(db_path) == "briefing_ready"
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_phase_a_fetch_stand_in_fails_with_event_and_no_llm(prep_env, stand_in) -> None:
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
+    db_path, events, ntfy, subprocess_calls = prep_env
+    _seed(db_path, url="https://jobs.example.com/1", jd=stand_in, stage="prep_in_progress")
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_a("Acme", "Widget Engineer", "https://jobs.example.com/1", JOB_ID)
+
+    assert excinfo.value.code == 1
+    assert "prep_jd_unavailable" in [name for name, _ in events]
+    assert _stage(db_path) == "scored"
+    assert ntfy, "operator must be told the prep failed"
+
+
+@pytest.mark.parametrize("stand_in", FETCH_STAND_INS)
+def test_phase_b_fetch_stand_in_fails_with_event_and_no_llm(prep_env, tmp_path, stand_in) -> None:
+    from findajob.prep.orchestrator import _run_prep_phase_b
+
+    db_path, events, ntfy, subprocess_calls = prep_env
+    folder = tmp_path / "companies" / "acme"
+    folder.mkdir()
+    _seed(
+        db_path,
+        url="https://jobs.example.com/1",
+        jd=stand_in,
+        stage="prep_in_progress",
+        prep_folder=str(folder),
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prep_phase_b("Acme", "Widget Engineer", "https://jobs.example.com/1", JOB_ID)
+
+    assert excinfo.value.code == 1
+    assert "prep_jd_unavailable" in [name for name, _ in events]
+    assert _stage(db_path) == "briefing_ready"
+    assert ntfy, "operator must be told the drafts stopped"
+
+
+def test_posting_missing_floor_keeps_real_postings() -> None:
+    from findajob.prep.orchestrator import _posting_missing
+
+    assert not _posting_missing("We build widgets and need an engineer to lead the widget line. " * 2)
+    assert _posting_missing("too short")
+    assert all(_posting_missing(s) for s in FETCH_STAND_INS)
+
+
+def test_phase_a_synthetic_job_with_stand_in_text_is_not_stopped_by_the_floor(prep_env) -> None:
+    from findajob.prep.orchestrator import _run_prep_phase_a
+
+    db_path, events, ntfy, subprocess_calls = prep_env
+    _seed(db_path, url="", jd=FETCH_STAND_INS[4], stage="prep_in_progress", synthetic=1)
+
+    # The harness's LLM stub raises on any call, so reaching it proves the job passed the floor.
+    with pytest.raises(AssertionError, match="LLM call"):
+        _run_prep_phase_a("Acme", "[SPEC] Widget Engineer", "", JOB_ID)
+
+    assert "prep_jd_unavailable" not in [name for name, _ in events]
 
 
 # ── `--` before job fields in subprocess launches ──
