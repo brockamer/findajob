@@ -941,25 +941,21 @@ class TestRestoreSearchPauseNote:
     _PAUSED = b'{"paused_since": "2026-12-01T00:00:00+00:00"}'
 
     def test_paused_then_backup_running_says_resumed(self, tmp_path: Path) -> None:
-        from findajob.web import pause_words
-
         base = self._base(tmp_path, paused=True)
         result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
         assert result.success is True
-        assert result.pause_note == pause_words.RESTORE_RESUMED
+        assert result.pause_done == "restore_resumed"
         ev = [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]
         assert len(ev) == 1
         assert ev[0]["paused_before"] is True and ev[0]["paused_after"] is False
         assert not {"error", "exception", "failed"} & ev[0].keys()
 
     def test_running_then_backup_paused_says_paused(self, tmp_path: Path) -> None:
-        from findajob.web import pause_words
-
         base = self._base(tmp_path, paused=False)
         tar = _make_tarball(**{"state/config/search_pause.json": self._PAUSED})
         result = restore_from_tarball(io.BytesIO(tar), base)
         assert result.success is True
-        assert result.pause_note == pause_words.RESTORE_PAUSED
+        assert result.pause_done == "restore_paused"
         ev = [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]
         assert ev[0]["paused_before"] is False and ev[0]["paused_after"] is True
 
@@ -969,7 +965,7 @@ class TestRestoreSearchPauseNote:
         overrides = {"state/config/search_pause.json": self._PAUSED} if paused else {}
         result = restore_from_tarball(io.BytesIO(_make_tarball(**overrides)), base)
         assert result.success is True
-        assert result.pause_note is None
+        assert result.pause_done is None
         assert not [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]
 
     def test_failed_restore_has_no_note(self, tmp_path: Path, monkeypatch) -> None:
@@ -979,5 +975,5 @@ class TestRestoreSearchPauseNote:
         monkeypatch.setattr(restore_mod, "_run_schema_migration", lambda _p: "schema migration failed")
         result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
         assert result.success is False
-        assert result.pause_note is None
+        assert result.pause_done is None
         assert not [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]

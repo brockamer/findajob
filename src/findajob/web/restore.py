@@ -162,7 +162,7 @@ RESTORE_WORKDIR_PREFIXES = (_STAGING_PREFIX, _ROLLBACK_PREFIX, LOCK_NAME)
 class RestoreResult:
     success: bool
     error: str | None = None
-    pause_note: str | None = None  # set when the restore paused or resumed the search (#1467)
+    pause_done: str | None = None  # `restore_paused` / `restore_resumed` when the restore changed the pause (#1467)
 
 
 def _upload_size(fileobj: BinaryIO) -> int:
@@ -388,10 +388,7 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
         if paused_after == paused_before:
             return RestoreResult(success=True)
         log_event("restore_changed_search_pause", paused_before=paused_before, paused_after=paused_after)
-        from findajob.web import pause_words
-
-        note = pause_words.RESTORE_PAUSED if paused_after else pause_words.RESTORE_RESUMED
-        return RestoreResult(success=True, pause_note=note)
+        return RestoreResult(success=True, pause_done="restore_paused" if paused_after else "restore_resumed")
 
     except Exception as exc:
         _attempt_rollback(base, rollback)

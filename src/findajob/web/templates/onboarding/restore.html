@@ -18,14 +18,6 @@
   </div>
   {% endif %}
 
-  {% if restored_pause_note %}
-  <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
-    <p class="text-sm font-semibold text-emerald-800">Restore finished</p>
-    <p class="text-sm text-emerald-800 mt-1">{{ restored_pause_note }}</p>
-    <p class="text-sm mt-2"><a href="/next/" class="underline">Continue</a></p>
-  </div>
-  {% endif %}
-
   {% if restore_error %}
   <div class="rounded-lg border border-rose-200 bg-rose-50 p-4">
     <p class="text-sm font-semibold text-rose-800">Restore failed</p>
@@ -37,8 +29,7 @@
   </div>
   {% endif %}
 
-  {% if restored_pause_note %}
-  {% elif needs_confirm %}
+  {% if needs_confirm %}
   <div class="rounded-lg border-2 border-amber-300 bg-amber-50 p-4 space-y-3">
     <p class="text-sm font-semibold text-amber-900">
       This instance is already set up.

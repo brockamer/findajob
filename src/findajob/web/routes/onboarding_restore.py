@@ -23,6 +23,7 @@ from findajob import restore_lock
 from findajob.onboarding import is_complete
 from findajob.web.auth import refresh_auth_from_state
 from findajob.web.restore import MAX_UPLOAD_BYTES, RestoreResult, restore_from_tarball, validate_tarball
+from findajob.web.return_to import next_url
 
 router = APIRouter(prefix="/onboarding/restore", tags=["onboarding"])
 
@@ -194,8 +195,4 @@ async def post_restore(
     # The archive may carry a data/.env with a sign-in pair; enforce it now.
     refresh_auth_from_state(request.app.state, base)
 
-    if result.pause_note:
-        return templates.TemplateResponse(
-            request=request, name="onboarding/restore.html", context={"restored_pause_note": result.pause_note}
-        )
-    return RedirectResponse("/next/", status_code=303)
+    return RedirectResponse(next_url(done=result.pause_done), status_code=303)

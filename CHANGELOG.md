@@ -12,7 +12,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Added
 
-- **Pause your search.** Under Setup → Settings → Pause search you can stop findajob's scheduled work when you want a break or have found a job. While it is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. It still checks your email for rejections, and you can still research a job or prepare for an interview. Next steps shows a banner with a Resume search button, and Search now says the search is paused instead of running. A restore from backup brings back the pause setting of the backup and tells you when that changes it. No migration is required. (#1467)
+- **Pause your search.** Under Setup → Settings → Pause search you can stop findajob's scheduled work when you want a break or have found a job. While it is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. It still checks your email for rejections, and you can still research a job or prepare for an interview. Next steps shows a banner with a Resume search button, and Search now says the search is paused instead of running. A restore from backup brings back the pause setting of the backup, and Next steps tells you when that changes it. No migration is required. (#1467)
 - **Dark mode.** Next steps, All jobs, the job page and the documents you open from it, Decide, Learned (with its score check, rules and rejection emails), Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
 
 ### Fixed

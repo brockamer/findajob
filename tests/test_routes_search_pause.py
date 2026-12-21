@@ -299,3 +299,31 @@ def test_decide_resumed_and_failed_notices(client: TestClient, base: Path) -> No
 def test_decide_unpaused_end_has_no_resume_form(client: TestClient, base: Path) -> None:
     seed_job(base, fingerprint="rj", stage="rejected")
     assert _form(client.get("/decide/").text, "/settings/pause/resume") is None
+
+
+# ── The restore notice on Next steps ───────────────────────────────────────────
+
+
+def test_restore_paused_notice_shows_only_while_paused(client: TestClient, base: Path) -> None:
+    from findajob.web import pause_words
+
+    assert pause_words.RESTORE_PAUSED not in visible_text(client.get("/next/?done=restore_paused").text)
+    _pause(base)
+    assert pause_words.RESTORE_PAUSED in visible_text(client.get("/next/?done=restore_paused").text)
+    assert pause_words.RESTORE_RESUMED not in visible_text(client.get("/next/?done=restore_paused").text)
+
+
+def test_restore_resumed_notice_shows_only_while_running(client: TestClient, base: Path) -> None:
+    from findajob.web import pause_words
+
+    assert pause_words.RESTORE_RESUMED in visible_text(client.get("/next/?done=restore_resumed").text)
+    _pause(base)
+    assert pause_words.RESTORE_RESUMED not in visible_text(client.get("/next/?done=restore_resumed").text)
+
+
+def test_unknown_restore_token_shows_nothing(client: TestClient) -> None:
+    from findajob.web import pause_words
+
+    text = visible_text(client.get("/next/?done=restore_bogus").text)
+    assert pause_words.RESTORE_PAUSED not in text and pause_words.RESTORE_RESUMED not in text
+    assert "restore_bogus" not in client.get("/next/?done=restore_bogus").text

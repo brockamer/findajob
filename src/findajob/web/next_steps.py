@@ -407,7 +407,9 @@ def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: s
 # ── The notice after an action (#1406c) ────────────────────────────────────────
 
 
-def page_notice(done: str | None, error: str | None, n: int | None = None, when: str | None = None) -> str:
+def page_notice(
+    done: str | None, error: str | None, n: int | None = None, when: str | None = None, *, paused: bool = False
+) -> str:
     """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
 
     An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows
@@ -422,6 +424,11 @@ def page_notice(done: str | None, error: str | None, n: int | None = None, when:
             return sentence
     if done in ("rule_shown", "rule_kept"):
         return learned.rule_notice(done, n)
+    if done in ("restore_paused", "restore_resumed"):
+        # Shown only while it is still true: a reload or bookmark after the pause changed again shows nothing.
+        if (done == "restore_paused") == paused:
+            return pause_words.RESTORE_PAUSED if paused else pause_words.RESTORE_RESUMED
+        return ""
     if done == "search_resumed":
         return pause_words.resumed_notice(when)  # ``when`` is read at request time, so it is not in DONE_NOTICES
     return DONE_NOTICES.get(done or "", "")

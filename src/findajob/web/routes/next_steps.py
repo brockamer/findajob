@@ -153,6 +153,7 @@ def next_page(
             action_error,
             parse_n(n),
             decide.next_search_words(_now()) if done == "search_resumed" else None,
+            paused=search_pause.is_paused(request.app.state.base_root),
         ),
         "result": job_actions.list_result(db, done, job, NEXT_ORIGIN),
         "rule_result": next_steps.rule_result(db, done, rule),

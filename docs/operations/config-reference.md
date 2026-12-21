@@ -355,7 +355,7 @@ A file that is present means the search is paused; **Resume search** deletes it.
 
 - **Written only by the web.** Pause writes a temporary file and renames it over the real one, mode `0600`; the config directory must be writable by the container's user.
 - **Gitignored and not in the image.** A container start or an image upgrade never changes it.
-- **Travels in backups.** A restore replaces `config/` with the backup's, so a backup taken while paused restores paused and one with no file restores running; the restore page says which when a restore changes it.
+- **Travels in backups.** A restore replaces `config/` with the backup's, so a backup taken while paused restores paused and one with no file restores running; Next steps says which right after a restore that changes it.
 
 ## config/model_pricing.yaml
 
