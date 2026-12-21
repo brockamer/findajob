@@ -323,6 +323,12 @@ def test_ticked_shipped_role_reason_with_no_answer_still_feeds(monkeypatch, tmp_
     assert _feeds("Skills Mismatch")
 
 
+def test_ticked_label_that_is_not_a_listed_reason_still_feeds(monkeypatch, tmp_path):
+    """Hand-edited yaml can tick a label it does not list; it has no answer, so it feeds."""
+    _reasons_file(monkeypatch, tmp_path, ["Skills Mismatch"], ["Geography"])
+    assert _feeds("Geography")
+
+
 def test_legacy_label_follows_its_new_labels_scope(monkeypatch, tmp_path):
     _reasons_file(monkeypatch, tmp_path, ["Not a good fit"], ["Not a good fit"], {"Not a good fit": "none"})
     assert not _feeds("Low Fit Score")
