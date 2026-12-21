@@ -29,13 +29,77 @@ def test_the_two_sets_do_not_overlap():
     assert not search_pause.PAUSED_JOBS & set(search_pause.KEEPS_RUNNING)
 
 
+def _jobs() -> dict:
+    return yaml.safe_load((REPO_ROOT / "ops" / "scheduled-jobs.yaml").read_text())["jobs"]
+
+
+def _callers() -> set[str]:
+    return {p.name for p in SCRIPTS.glob("*.py") if "exit_if_paused" in p.read_text()}
+
+
+def _script_and_args(command: str) -> tuple[str, list[str]]:
+    m = re.search(r"/scripts/(\w+\.py)((?:\s+\S+)*)\s*$", command)
+    assert m, f"cannot find a script in command {command!r}"
+    return m.group(1), m.group(2).split()
+
+
+def _gate_problems(jobs: dict, callers: set[str], subcmds: dict[str, str]) -> list[str]:
+    problems = []
+    for slug in sorted(search_pause.PAUSED_JOBS):
+        if slug not in jobs:
+            continue  # reported by the classification test
+        script, args = _script_and_args(jobs[slug]["command"])
+        if script not in callers:
+            problems.append(
+                f'scheduled job "{slug}" is paused but {script} does not call '
+                f'search_pause.exit_if_paused("{slug}") first inside its state_job block (before cron_event_span)'
+            )
+        elif script == "notify.py" and subcmds.get(args[0] if args else "") != slug:
+            problems.append(
+                f'scheduled job "{slug}" runs notify.py {" ".join(args)} but _SUBCMD_TO_CRON_SLUG in '
+                f'scripts/notify.py does not map that subcommand to "{slug}"'
+            )
+    return problems
+
+
+def _notify_subcmds() -> dict[str, str]:
+    import ast
+
+    tree = ast.parse((SCRIPTS / "notify.py").read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "_SUBCMD_TO_CRON_SLUG":
+            return ast.literal_eval(node.value)
+    raise AssertionError("_SUBCMD_TO_CRON_SLUG not found in scripts/notify.py")
+
+
 def test_every_scheduled_job_is_classified_exactly_once():
-    jobs = yaml.safe_load((REPO_ROOT / "ops" / "scheduled-jobs.yaml").read_text())["jobs"]
+    jobs = _jobs()
     for slug in jobs:
         assert _classified(slug), _message(slug)
-    known = set(jobs)
-    assert search_pause.PAUSED_JOBS <= known
-    assert set(search_pause.KEEPS_RUNNING) <= known
+    for slug in sorted(search_pause.PAUSED_JOBS | set(search_pause.KEEPS_RUNNING)):
+        assert slug in jobs, (
+            f'"{slug}" is in PAUSED_JOBS/KEEPS_RUNNING but not in ops/scheduled-jobs.yaml; '
+            "remove it from src/findajob/search_pause.py"
+        )
+
+
+def test_every_paused_job_runs_a_script_that_gates_it():
+    assert _gate_problems(_jobs(), _callers(), _notify_subcmds()) == []
+
+
+def test_the_gate_check_names_an_ungated_script():
+    jobs = {**_jobs(), "triage": {"command": "python3 /app/scripts/watchdog.py"}}
+    problems = _gate_problems(jobs, _callers(), _notify_subcmds())
+    assert problems == [
+        'scheduled job "triage" is paused but watchdog.py does not call search_pause.exit_if_paused("triage") '
+        "first inside its state_job block (before cron_event_span)"
+    ]
+
+
+def test_the_gate_check_catches_a_wrong_notify_subcommand():
+    jobs = {**_jobs(), "notify-stats": {"command": "python3 /app/scripts/notify.py health-check"}}
+    problems = _gate_problems(jobs, _callers(), _notify_subcmds())
+    assert len(problems) == 1 and 'does not map that subcommand to "notify-stats"' in problems[0]
 
 
 def test_every_cron_tile_is_classified():

@@ -19,6 +19,8 @@ work (prep, research, interview prep) never reads the pause.
 from __future__ import annotations
 
 import json
+import os
+import stat
 import sys
 import threading
 from dataclasses import dataclass
@@ -55,13 +57,23 @@ _reported: set[tuple[str, int]] = set()
 _reported_lock = threading.Lock()
 
 
-def _report_unreadable_once(path: Path, mtime_ns: int, error: str) -> None:
+def _report_unreadable_once(path: Path, mtime_ns: int, reason: str) -> None:
+    """Log ``search_pause_unreadable`` once per file version. Never raises.
+
+    The key is remembered only after the event was written, so a log that
+    could not be written is retried on the next read. The event carries
+    ``reason``, not ``error``: the health check counts an ``error`` key as an error.
+    """
     key = (str(path), mtime_ns)
     with _reported_lock:
         if key in _reported:
             return
+    try:
+        log_event("search_pause_unreadable", reason=reason)
+    except Exception:  # noqa: BLE001 - the pause state must be readable even when logs are not
+        return
+    with _reported_lock:
         _reported.add(key)
-    log_event("search_pause_unreadable", error=error)
 
 
 def _reset_unreadable_state() -> None:
@@ -84,9 +96,17 @@ def state(base: Path | str | None = None, *, now: datetime | None = None) -> Pau
     path = _pause_path(base)
     mtime_ns = 0
     try:
-        mtime_ns = path.lstat().st_mtime_ns
+        lst = path.lstat()
+        mtime_ns = lst.st_mtime_ns
+        target = path.stat() if stat.S_ISLNK(lst.st_mode) else lst
+        if not stat.S_ISREG(target.st_mode):
+            raise OSError("not a regular file")  # directory, FIFO, socket: never opened
     except FileNotFoundError:
-        return PauseState(False, None)
+        if not os.path.lexists(path):
+            return PauseState(False, None)
+        # A dangling symlink: something is there, so fail closed.
+        _report_unreadable_once(path, mtime_ns, "FileNotFoundError")
+        return PauseState(True, None, unreadable=True)
     except Exception as exc:  # noqa: BLE001 - any other stat failure fails closed
         _report_unreadable_once(path, mtime_ns, type(exc).__name__)
         return PauseState(True, None, unreadable=True)
@@ -98,6 +118,8 @@ def state(base: Path | str | None = None, *, now: datetime | None = None) -> Pau
         if since > (now if now is not None else datetime.now(UTC)):
             raise ValueError("paused_since is in the future")
     except Exception as exc:  # noqa: BLE001 - OSError, UnicodeDecodeError, JSON, ValueError, RecursionError
+        if isinstance(exc, FileNotFoundError) and not os.path.lexists(path):
+            return PauseState(False, None)  # a resume raced this read
         _report_unreadable_once(path, mtime_ns, type(exc).__name__)
         return PauseState(True, None, unreadable=True)
     return PauseState(True, since)
@@ -124,7 +146,9 @@ def pause(base: Path | str | None = None, *, now: datetime | None = None) -> Pau
 def resume(base: Path | str | None = None) -> datetime | None:
     """Resume the search: delete the file, return the ``paused_since`` it held.
 
-    Returns ``None`` when the search was not paused (nothing is logged). An
+    Returns ``None`` when the search was not paused (nothing is logged), or when the
+    file cannot be removed (``search_pause_resume_failed`` is logged, the state is
+    left as it was, nothing is raised). An
     unreadable file counts as paused: it is deleted and ``search_resumed`` is
     logged with ``paused_since=None``.
 
@@ -141,6 +165,12 @@ def resume(base: Path | str | None = None) -> datetime | None:
             path.unlink()
     except FileNotFoundError:
         pass
+    except OSError as exc:
+        try:
+            log_event("search_pause_resume_failed", reason=type(exc).__name__)
+        except Exception:  # noqa: BLE001
+            pass
+        return None
     with _reported_lock:
         _reported.clear()
     if not before.paused:

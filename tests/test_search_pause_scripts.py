@@ -25,7 +25,8 @@ def base(tmp_path: Path) -> Path:
 
 
 def _run(base: Path, script: str, *args: str) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
+    # A minimal allowlist, not os.environ: a regressed gate must not reach real keys.
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "VIRTUAL_ENV") if k in os.environ}
     env["PYTHONPATH"] = str(REPO_ROOT / "src")
     env["JSP_BASE"] = str(base)
     return subprocess.run(
@@ -101,7 +102,9 @@ def notify_module(monkeypatch):
 @pytest.fixture
 def paused_here(tmp_path, monkeypatch):
     """Pause under the default base (the autouse fixture points it at tmp_path)."""
-    from findajob import search_pause
+    from findajob import audit, search_pause
+
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
 
     search_pause.pause()
     assert search_pause.is_paused()
@@ -120,3 +123,15 @@ def test_a_paused_reminder_never_reaches_the_inner_main(notify_module, paused_he
         notify_module.main()
     assert exc.value.code == 0
     assert notify_module.reached == []
+
+
+def test_the_pause_check_sits_inside_the_restore_lock(base):
+    """A restore in progress wins: the script says so and logs no skip (the check is inside state_job)."""
+    from findajob import restore_lock
+
+    with restore_lock.restoring(base):
+        proc = _run(base, "triage.py")
+    assert proc.returncode == 0, proc.stderr
+    assert "triage: skipped, a restore from backup is in progress" in proc.stdout
+    assert "skipped, the search is paused" not in proc.stdout
+    assert not any(e["event"] == "triage_skipped_paused" for e in _events(base))

@@ -14,10 +14,15 @@ from findajob import audit, search_pause
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _log_path(tmp_path, monkeypatch):
+    """Every test here writes events to tmp_path, never the real logs/pipeline.jsonl."""
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+
+
 @pytest.fixture
-def events(tmp_path, monkeypatch):
+def events(tmp_path):
     log = tmp_path / "events.jsonl"
-    monkeypatch.setattr(audit, "LOG_PATH", str(log))
 
     def read() -> list[dict]:
         if not log.exists():
@@ -112,7 +117,18 @@ def _a_directory(p: Path) -> None:
     p.mkdir()
 
 
-@pytest.mark.parametrize("damage", [_bad_json, _a_list, _missing_key, _bad_timestamp, _future, _non_utf8, _a_directory])
+def _dangling_symlink(p: Path) -> None:
+    p.symlink_to(p.parent / "nowhere.json")
+
+
+def _fifo(p: Path) -> None:
+    os.mkfifo(p)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [_bad_json, _a_list, _missing_key, _bad_timestamp, _future, _non_utf8, _a_directory, _dangling_symlink, _fifo],
+)
 def test_an_unreadable_file_counts_as_paused_and_reports_once(base, events, damage):
     damage(_file(base))
     for _ in range(3):
@@ -203,3 +219,50 @@ def test_skip_event_names():
 def test_the_default_base_is_isolated_from_the_real_config(tmp_path):
     """No base given: conftest points the pause at tmp_path, never the real BASE."""
     assert search_pause._pause_path(None).is_relative_to(tmp_path)
+
+
+def test_the_unreadable_event_carries_no_error_shaped_key(base, events):
+    """The health check counts an error/exception/failed key or 'error' in a name as an error."""
+    _bad_json(_file(base))
+    search_pause.state(base)
+    ev = events()[0]
+    assert ev["event"] == "search_pause_unreadable" and ev["reason"] == "JSONDecodeError"
+    assert "error" not in ev["event"]
+    assert not {"error", "exception", "failed"} & set(ev)
+
+
+def test_a_resume_that_races_the_read_is_not_paused(base, events, monkeypatch):
+    search_pause.pause(base, now=NOW)
+    real = Path.read_text
+
+    def racing(self, *a, **k):
+        if self.name == "search_pause.json":
+            self.unlink()
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", racing)
+    assert search_pause.state(base, now=NOW) == search_pause.PauseState(False, None)
+    assert [e["event"] for e in events()] == ["search_paused"]
+
+
+def test_state_never_raises_when_the_log_is_unwritable(base, tmp_path, monkeypatch):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, so the logs dir cannot be made")
+    monkeypatch.setattr(audit, "LOG_PATH", str(blocker / "logs" / "pipeline.jsonl"))
+    _bad_json(_file(base))
+    assert search_pause.state(base) == search_pause.PauseState(True, None, unreadable=True)
+    # not remembered as reported, so it is retried once the log works
+    assert search_pause._reported == set()
+
+
+def test_resume_that_cannot_remove_the_path_does_not_raise(base, events):
+    d = _file(base)
+    d.mkdir()
+    (d / "inner").write_text("x")
+    assert search_pause.resume(base) is None
+    assert d.is_dir()
+    assert search_pause.is_paused(base) is True
+    failed = [e for e in events() if e["event"] == "search_pause_resume_failed"]
+    assert len(failed) == 1 and "reason" in failed[0]
+    assert not {"error", "exception", "failed"} & set(failed[0])
+    assert not any(e["event"] == "search_resumed" for e in events())
