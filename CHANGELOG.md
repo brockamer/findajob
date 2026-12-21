@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.3] — 2026-12-20
+
 ### Added
 
 - **Mark several jobs as applied at once.** On All jobs, **I applied** is now one of the actions for ticked jobs in **Ready for you** and **All**. Each job is marked as applied today, exactly as **I applied** on its own page does. On **All**, a ticked job that cannot be marked as applied yet (not researched, or past applying) is skipped and named in the result. No migration is required. (#1560)
@@ -2174,7 +2176,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.2...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.3...HEAD
+[0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
 [0.48.2]: https://github.com/brockamer/findajob/releases/tag/v0.48.2
 [0.48.1]: https://github.com/brockamer/findajob/releases/tag/v0.48.1
 [0.48.0]: https://github.com/brockamer/findajob/releases/tag/v0.48.0
