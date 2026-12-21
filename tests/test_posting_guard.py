@@ -387,6 +387,10 @@ def test_renumbering_that_restores_the_source_lists_own_sequence_is_accepted() -
     assert reason_of(restart, restart.replace("\n1. Sign", "\n3. Sign").replace("2. Close", "4. Close")) == (
         "number_changed"
     )
+    same_then_up = "Steps\n1. Open the door for the driver\n1. Check the load\n2. Sign the sheet\n"
+    assert reason_of(same_then_up, same_then_up.replace("1. Check", "2. Check").replace("2. Sign", "3. Sign")) == (
+        "number_changed"
+    )
     back_down = "Steps\n1. Open the door for the driver\n2. Check the load\n1. Sign the sheet\n"
     assert reason_of(back_down, back_down.replace("1. Sign", "3. Sign")) == "number_changed"
     assert reason_of(two, md_two.replace("1. Close", "4. Close").replace("2. Lock", "5. Lock")) == "number_changed"

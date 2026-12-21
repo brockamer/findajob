@@ -393,31 +393,38 @@ def _list_sequence(src: list[_Line], src_raw: list[int]) -> list[int | None]:
     """For each numbered source line, the number its place in its list would give it.
 
     A list is a run of numbered lines on consecutive source lines (no blank or text line between
-    them) whose numbers go up, or that all carry the same number ("1. 1. 1."); a number that goes
-    back down starts a new list. Its count starts at the number of its first item. ``None`` for a
-    line without a number marker.
+    them) whose numbers go up, or that all carry the same number ("1. 1. 1."). A number that goes
+    back down, or rises after two or more equal numbers, starts a new list. Its count starts at the
+    number of its first item. ``None`` for a line without a number marker.
     """
     out: list[int | None] = []
     expected: int | None = None
     prev: int | None = None  # the previous numbered line's own number, within the run
     all_same = True
+    run_len = 0
     for k, line in enumerate(src):
         number = line.number
         if number is None:
             expected = prev = None
+            run_len = 0
             out.append(None)
             continue
         adjacent = k > 0 and src_raw[k] == src_raw[k - 1] + 1
-        continues = (
-            expected is not None and prev is not None and adjacent and (number > prev or (all_same and number == prev))
-        )
+        if expected is None or prev is None or not adjacent:
+            continues = False
+        elif all_same and run_len > 1:
+            continues = number == prev  # "1. 1. 1." stays one list only while every number is the same
+        else:
+            continues = number > prev or (all_same and number == prev)
         if continues:
             assert expected is not None and prev is not None
             all_same = all_same and number == prev
             expected += 1
+            run_len += 1
         else:
             expected = number
             all_same = True
+            run_len = 1
         prev = number
         out.append(expected)
     return out
