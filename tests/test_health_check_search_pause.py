@@ -214,7 +214,7 @@ def test_the_morning_after_resuming_from_a_two_week_pause_sends_no_push(monkeypa
     assert _run(monkeypatch, tmp_path, events, week=list(events)) == ""
 
 
-def test_a_bad_tz_does_not_kill_the_push_and_stays_quiet_with_a_resume_in_the_window(monkeypatch, tmp_path, _schedule):
+def test_a_bad_tz_does_not_kill_the_push_and_any_resume_in_the_last_25h_stays_quiet(monkeypatch, tmp_path, _schedule):
     import findajob.timeutil as timeutil
 
     def bad_zone():
@@ -225,7 +225,7 @@ def test_a_bad_tz_does_not_kill_the_push_and_stays_quiet_with_a_resume_in_the_wi
     assert _TRIAGE_WARN not in body
 
 
-def test_a_bad_tz_with_no_resume_still_warns_and_paused_stays_quiet(monkeypatch, tmp_path, _schedule):
+def test_a_bad_tz_with_no_resume_still_warns(monkeypatch, tmp_path, _schedule):
     import findajob.timeutil as timeutil
 
     def bad_zone():
