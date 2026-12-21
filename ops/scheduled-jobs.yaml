@@ -17,6 +17,13 @@
 # Disable temporarily: set `enabled: false` (cleaner than deletion, since
 # the YAML still records the canonical schedule for re-enable).
 #
+# Runtime pause (#1467): the search can be paused from the web (Settings -> Pause
+# search), which writes config/search_pause.json. While it exists, triage, discover,
+# notify-apply, notify-stats and notify-feedback skip their runs (the entry script
+# exits 0 and logs <job>_skipped_paused). watchdog, detect-rejections and
+# notify-health keep running. Classify every new job in src/findajob/search_pause.py
+# (PAUSED_JOBS or KEEPS_RUNNING); tests/test_search_pause_inventory.py fails otherwise.
+#
 # All times evaluate against the container's TZ env var (compose `TZ:` slot).
 
 jobs:

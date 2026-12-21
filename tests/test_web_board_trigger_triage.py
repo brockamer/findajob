@@ -95,3 +95,43 @@ def test_decide_search_now_while_running_goes_back_to_the_deck(client: TestClien
     assert second.headers["location"] == "/decide/"
     assert "action_error" not in second.headers["location"]
     assert popen.call_count == 1
+
+
+# ── the search pause (#1467) ───────────────────────────────────────────────────
+
+
+def _pause(base: Path) -> None:
+    (base / "config").mkdir(exist_ok=True)
+    (base / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}\n')
+
+
+def test_paused_decide_search_now_answers_with_the_pause_notice(client: TestClient, tmp_path: Path) -> None:
+    _pause(tmp_path)
+    with patch("subprocess.Popen") as popen:
+        resp = client.post("/board/trigger-triage", data={"next": "decide"})
+    popen.assert_not_called()
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/decide/?action_error=search_paused"
+    log = tmp_path / "logs" / "pipeline.jsonl"
+    assert '"cron_started"' not in (log.read_text() if log.exists() else "")
+
+
+def test_paused_search_now_without_next_is_a_toast_409(client: TestClient, tmp_path: Path) -> None:
+    from findajob.web import pause_words
+    from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+    _pause(tmp_path)
+    with patch("subprocess.Popen") as popen:
+        resp = client.post("/board/trigger-triage")
+    popen.assert_not_called()
+    assert resp.status_code == 409
+    assert resp.headers[TOAST_DETAIL_HEADER] == "1"
+    assert resp.json()["detail"] == pause_words.REFUSED_TOAST
+
+
+def test_resumed_search_now_launches_again(client: TestClient, tmp_path: Path) -> None:
+    """Control: with no pause file the same request launches."""
+    with patch("subprocess.Popen") as popen:
+        resp = client.post("/board/trigger-triage", data={"next": "decide"})
+    popen.assert_called_once()
+    assert resp.headers["location"] == "/decide/"

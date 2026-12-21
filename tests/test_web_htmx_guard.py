@@ -36,6 +36,8 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/board/trigger-triage"),
         ("POST", "/settings/free-mode/on"),
         ("POST", "/settings/free-mode/off"),
+        ("POST", "/settings/pause/pause"),
+        ("POST", "/settings/pause/resume"),
         ("POST", "/board/{tab}/reset-view"),
         ("POST", "/board/{tab}/reset-filter/{name}"),
         ("POST", "/ingest/speculative"),

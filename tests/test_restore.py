@@ -911,3 +911,82 @@ def test_the_entrypoint_seeds_from_the_path_findajob_paths_names() -> None:
         check=True,
     ).stdout.strip()
     assert default == cp.group(1) == cp.group(2) == copy.group(1)
+
+
+class TestRestoreSearchPauseNote:
+    """A restore swaps config/ whole, so it can pause or resume the search (#1467); the result says so."""
+
+    @pytest.fixture(autouse=True)
+    def _events(self, tmp_path, monkeypatch):
+        from findajob import audit
+
+        self.log = tmp_path / "events.jsonl"
+        monkeypatch.setattr(audit, "LOG_PATH", str(self.log))
+
+    def _logged(self) -> list[dict]:
+        import json
+
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def _base(self, tmp_path: Path, *, paused: bool) -> Path:
+        base = tmp_path / "base"
+        (base / "data").mkdir(parents=True)
+        (base / "config").mkdir()
+        if paused:
+            (base / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}')
+        return base
+
+    _PAUSED = b'{"paused_since": "2026-12-01T00:00:00+00:00"}'
+
+    def test_paused_then_backup_running_says_resumed(self, tmp_path: Path) -> None:
+        base = self._base(tmp_path, paused=True)
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
+        assert result.success is True
+        assert result.pause_done == "restore_resumed"
+        ev = [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]
+        assert len(ev) == 1
+        assert ev[0]["paused_before"] is True and ev[0]["paused_after"] is False
+        assert not {"error", "exception", "failed"} & ev[0].keys()
+
+    def test_a_failed_log_write_does_not_fail_a_finished_restore(self, tmp_path: Path, monkeypatch) -> None:
+        """The note's log line is best-effort: a full disk after the swap must not report a done restore as failed."""
+        import findajob.web.restore as restore_mod
+
+        def _boom(*a, **kw):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(restore_mod, "log_event", _boom)
+        base = self._base(tmp_path, paused=True)
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
+        assert result.success is True
+        assert result.pause_done == "restore_resumed"
+
+    def test_running_then_backup_paused_says_paused(self, tmp_path: Path) -> None:
+        base = self._base(tmp_path, paused=False)
+        tar = _make_tarball(**{"state/config/search_pause.json": self._PAUSED})
+        result = restore_from_tarball(io.BytesIO(tar), base)
+        assert result.success is True
+        assert result.pause_done == "restore_paused"
+        ev = [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]
+        assert ev[0]["paused_before"] is False and ev[0]["paused_after"] is True
+
+    @pytest.mark.parametrize("paused", [False, True])
+    def test_unchanged_has_no_note_and_no_event(self, tmp_path: Path, paused: bool) -> None:
+        base = self._base(tmp_path, paused=paused)
+        overrides = {"state/config/search_pause.json": self._PAUSED} if paused else {}
+        result = restore_from_tarball(io.BytesIO(_make_tarball(**overrides)), base)
+        assert result.success is True
+        assert result.pause_done is None
+        assert not [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]
+
+    def test_failed_restore_has_no_note(self, tmp_path: Path, monkeypatch) -> None:
+        from findajob.web import restore as restore_mod
+
+        base = self._base(tmp_path, paused=True)
+        monkeypatch.setattr(restore_mod, "_run_schema_migration", lambda _p: "schema migration failed")
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
+        assert result.success is False
+        assert result.pause_done is None
+        assert not [e for e in self._logged() if e["event"] == "restore_changed_search_pause"]

@@ -22,6 +22,11 @@
             class="px-3 py-1.5 text-sm rounded bg-slate-200 text-slate-400 cursor-not-allowed">
       Disabled in scheduled-jobs.yaml
     </button>
+  {% elif trigger.paused %}
+    <button type="button" disabled
+            class="px-3 py-1.5 text-sm rounded bg-slate-200 text-slate-400 cursor-not-allowed">
+      {{ trigger.paused_text }}
+    </button>
   {% else %}
     <form method="post" action="/tools/trigger-cron/{{ trigger.slug }}"
           {% if trigger.confirm_required %}

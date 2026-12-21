@@ -167,9 +167,10 @@ def is_currently_running(slug: str, base_root: Path) -> bool:
 
 def last_run_at(slug: str, base_root: Path) -> str | None:
     """Timestamp of the most recent `cron_finished` event for `slug`,
-    or None when the cron has never finished.
+    or None when the cron has never finished. A `cron_finished` with
+    `status="skipped_paused"` is a skip, not a run, and is ignored (#1467).
     """
     for ev in tail_events(_log_path(base_root)):
-        if ev.get("event") == "cron_finished" and ev.get("cron") == slug:
+        if ev.get("event") == "cron_finished" and ev.get("cron") == slug and ev.get("status") != "skipped_paused":
             return ev.get("ts")
     return None

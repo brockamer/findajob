@@ -548,3 +548,30 @@ def test_failed_revoke_rolls_the_restore_back(onboarded_base: Path, monkeypatch:
     assert r.status_code != 303  # type: ignore[attr-defined]
     assert "Schema migration failed after restore" in r.text  # type: ignore[attr-defined]
     assert (onboarded_base / "data" / "pipeline.db").read_bytes() == before
+
+
+class TestRestorePauseRedirect:
+    @pytest.fixture(autouse=True)
+    def _isolated_log(self, tmp_path, monkeypatch):
+        from findajob import audit
+
+        monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+
+    def _post(self, base: Path) -> str:
+        client = _client(base)
+        r = client.post(
+            "/onboarding/restore/upload",
+            data={"setup_token": _setup_token(client)},
+            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        return r.headers["location"]
+
+    def test_paused_then_backup_running_redirects_with_resumed(self, fresh_base: Path) -> None:
+        (fresh_base / "config").mkdir()
+        (fresh_base / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}')
+        assert self._post(fresh_base) == "/next/?done=restore_resumed"
+
+    def test_unchanged_redirects_plain(self, fresh_base: Path) -> None:
+        assert self._post(fresh_base) == "/next/"

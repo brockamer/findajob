@@ -149,3 +149,32 @@ def test_last_run_at_returns_most_recent_finished(tmp_path: Path) -> None:
 
 def test_last_run_at_none_when_never_run(tmp_path: Path) -> None:
     assert last_run_at("triage", tmp_path) is None
+
+
+def _write_events(base: Path, events: list[dict]) -> None:
+    log = base / "logs" / "pipeline.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(json.dumps(e) + "\n" for e in events))
+
+
+def test_a_paused_skip_is_not_a_run(tmp_path: Path) -> None:
+    """A cron_finished with status skipped_paused (#1467) closes a started run
+    without counting as one: last_run_at keeps the prior real run."""
+    _write_events(
+        tmp_path,
+        [
+            {"ts": "2026-12-01T00:00:00+00:00", "event": "cron_finished", "cron": "triage", "status": "succeeded"},
+            {"ts": "2026-12-02T00:00:00+00:00", "event": "cron_started", "cron": "triage"},
+            {"ts": "2026-12-02T00:00:01+00:00", "event": "cron_finished", "cron": "triage", "status": "skipped_paused"},
+        ],
+    )
+    assert last_run_at("triage", tmp_path) == "2026-12-01T00:00:00+00:00"
+    assert is_currently_running("triage", tmp_path) is False
+
+
+def test_last_run_at_is_none_when_only_skips_exist(tmp_path: Path) -> None:
+    _write_events(
+        tmp_path,
+        [{"ts": "2026-12-02T00:00:01+00:00", "event": "cron_finished", "cron": "triage", "status": "skipped_paused"}],
+    )
+    assert last_run_at("triage", tmp_path) is None

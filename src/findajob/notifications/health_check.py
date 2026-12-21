@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from findajob import paths, search_pause
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
 from findajob.fetchers import dead_boards_store
 from findajob.fetchers.adapters.registry import SkippedSource
@@ -433,8 +434,68 @@ def _low_scoring_rows(conn: sqlite3.Connection, cutoff: str) -> list[sqlite3.Row
     ).fetchall()
 
 
+UNREADABLE_PAUSE_LINE = (
+    "WARN: findajob couldn't read config/search_pause.json, so it treats your search as paused. "
+    "Resume it under Settings \u2192 Pause search to fix this."
+)
+
+
+def _pause_state() -> search_pause.PauseState:
+    """The pause, read once. The real BASE goes in as ``None`` so a test's isolation of it holds."""
+    return search_pause.state(None if BASE == paths.BASE else BASE)
+
+
+def _now_utc() -> datetime:
+    """The clock the resume rule reads. Tests patch this."""
+    return datetime.now(UTC)
+
+
+def _resume_quiets_triage_warning(events: list[dict]) -> bool:
+    """True while the first scheduled triage after the newest Resume in ``events`` has had no chance yet (#1467).
+
+    ``events`` are the last 25 hours, oldest first. The newest resume (a ``search_resumed``, or a
+    ``restore_changed_search_pause`` with ``paused_after`` False) is at time R, and T is the
+    first scheduled triage after R. The warning stays quiet while now is before T plus the triage tile's
+    maximum runtime; after that the normal "triage has not run" warning applies. An unreadable schedule (T
+    unknown) or a ``search_resumed`` with no readable time stays quiet: the 25-hour window bounds it.
+
+    Log and clock times are UTC; ``next_triage_time`` takes naive local time in the scheduler's zone, so
+    R and now are both converted to that zone first (the way ``decide.next_search_words`` gets its "now").
+    """
+    from findajob.timeutil import local_zoneinfo, parse_utc
+    from findajob.triage.schedule import next_triage_time
+    from findajob.web.cron_registry import CRON_TILES_BY_SLUG
+
+    # A restore that resumed the search (#1467 A8) counts as a resume.
+    resumed = [
+        parse_utc(e.get("ts"))
+        for e in events
+        if e.get("event") == "search_resumed"
+        or (e.get("event") == "restore_changed_search_pause" and e.get("paused_after") is False)
+    ]
+    if not resumed:
+        return False
+    newest = max((r for r in resumed if r is not None), default=None)
+    if newest is None:
+        return True
+    try:
+        zone = local_zoneinfo()
+        first_run = next_triage_time(now=newest.astimezone(zone).replace(tzinfo=None))
+    except Exception:  # noqa: BLE001 - a bad TZ must not kill the push; treat the window as unknown (quiet)
+        return True
+    tile = CRON_TILES_BY_SLUG.get("triage")
+    if first_run is None or tile is None:
+        return True
+    try:
+        now_local = _now_utc().astimezone(zone).replace(tzinfo=None)
+    except Exception:  # noqa: BLE001
+        return True
+    return now_local < first_run + timedelta(minutes=tile.max_runtime_minutes)
+
+
 def cmd_health_check() -> None:
     events = recent_log_events(hours=25)
+    pause = _pause_state()
 
     # Check triage ran (triage.py logs 'pipeline_complete')
     triage_events = [e for e in events if e.get("event") == "pipeline_complete"]
@@ -461,7 +522,7 @@ def cmd_health_check() -> None:
         )
         for e in triage_terminated[:2]:
             issues.append(f"  • {e.get('ts', '?')}: {e.get('note', '?')}")
-    elif not triage_ok:
+    elif not triage_ok and not (pause.paused or _resume_quiets_triage_warning(events)):
         issues.append("WARN: pipeline_complete not seen in last 25h")
     if not poll_ok:
         issues.append("WARN: watchdog_run not seen in last 25h")
@@ -585,10 +646,13 @@ def cmd_health_check() -> None:
             f"WARN: {null_score_count} null-score jobs in manual_review "
             "(scorer failure — check OpenRouter / pipeline.jsonl)"
         )
-    if real_review_count > REVIEW_BACKLOG_WARN:
+    if real_review_count > REVIEW_BACKLOG_WARN and not pause.paused:
         issues.append(
             f"WARN: {real_review_count} real-flag jobs in manual_review backlog (threshold: {REVIEW_BACKLOG_WARN})"
         )
+
+    if pause.unreadable:
+        issues.append(UNREADABLE_PAUSE_LINE)
 
     # Target company jobs scored 3-6 in the last N days (potential mis-scores worth reviewing).
     # Score 1-2 are excluded — prefilter hard rejects or clear mismatches, not actionable.

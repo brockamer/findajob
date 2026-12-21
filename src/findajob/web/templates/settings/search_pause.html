@@ -1,0 +1,35 @@
+{#
+  Pause your search (#1467). Plain forms, classic layout. Context: paused, words (findajob.web.pause_words),
+  status and second_line (the paused sentences, "" when running), failed (the Resume failed notice), pause_failed.
+#}
+{% extends "base.html" %}
+{% from "settings/_search_pause_macros.html" import resume_form %}
+{% block title %}{{ words.PAGE_TITLE }} — Settings{% endblock %}
+{% block content %}
+<div class="max-w-2xl">
+  {% include "settings/_settings_nav.html" %}
+  <section data-testid="search-pause">
+    <header class="mb-4">
+      <h1 class="text-2xl font-semibold text-slate-900">{{ words.PAGE_TITLE }}</h1>
+    </header>
+    {% if failed %}
+    <aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800" role="alert">{{ words.RESUME_FAILED }}</aside>
+    {% endif %}
+    {% if pause_failed %}
+    <aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800" role="alert">{{ words.PAUSE_FAILED }}</aside>
+    {% endif %}
+    {% if paused %}
+    <p class="text-sm text-slate-800 mb-2">{{ status }}</p>
+    <p class="text-sm text-slate-600 mb-4">{{ second_line }}</p>
+    {{ resume_form("settings", words.RESUME_BUTTON) }}
+    {% else %}
+    <p class="text-sm text-slate-600 mb-2">{{ words.INTRO_1 }}</p>
+    <p class="text-sm text-slate-600 mb-2">{{ words.INTRO_2 }}</p>
+    <p class="text-sm text-slate-600 mb-4">{{ words.INTRO_3 }}</p>
+    <form method="post" action="/settings/pause/pause">
+      <button type="submit" class="border border-slate-300 bg-white text-slate-800 px-3 py-1 rounded text-sm hover:bg-slate-50">{{ words.PAUSE_BUTTON }}</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

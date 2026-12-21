@@ -18,6 +18,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import RedirectResponse
 
+from findajob import search_pause
 from findajob.audit import log_event
 from findajob.llm.free_mode import launch_refusal
 from findajob.paths import IMAGE_ROOT
@@ -26,7 +27,7 @@ from findajob.web.cron_registry import (
     CRON_TILES_BY_SLUG,
     is_currently_running,
 )
-from findajob.web.launch_refusal import free_mode_refusal
+from findajob.web.launch_refusal import free_mode_refusal, search_paused_refusal
 
 # The launch kind (``free_mode.KIND_ROLES``) of each spend-gated cron that calls
 # models. A slug with no entry has nothing for free mode to refuse.
@@ -41,7 +42,11 @@ def dispatch_cron(
     source: str = "tools_panel",
     redirect_url: str | None = None,
 ) -> RedirectResponse:
-    """Launch a cron by slug. See spec §4.4."""
+    """Launch a cron by slug. See spec §4.4.
+
+    While the search is paused (#1467), a slug in ``search_pause.PAUSED_JOBS`` is refused with
+    ``SearchPausedRefusal`` before ``cron_started`` is logged, so nothing launches.
+    """
     tile = CRON_TILES_BY_SLUG.get(slug)
     if tile is None:
         raise HTTPException(status_code=404, detail=f"Unknown cron slug: {slug}")
@@ -50,6 +55,8 @@ def dispatch_cron(
             status_code=409,
             detail=f"Cron '{slug}' is disabled in scheduled-jobs.yaml",
         )
+    if slug in search_pause.PAUSED_JOBS and search_pause.is_paused(base_root):
+        raise search_paused_refusal()  # before cron_started, so nothing is logged or launched
     if is_currently_running(slug, base_root):
         raise HTTPException(
             status_code=409,

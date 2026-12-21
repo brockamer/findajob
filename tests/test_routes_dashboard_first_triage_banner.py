@@ -12,6 +12,7 @@ to capture invocations without actually firing triage.
 
 from __future__ import annotations
 
+import html
 import os
 import sqlite3
 import time
@@ -246,3 +247,34 @@ def test_triage_launched_renders_confirmation_copy(client: TestClient) -> None:
     assert "Triage started" in resp.text
     # And the trigger button is NOT shown again in the confirmation state
     assert resp.text.count("Trigger triage now") == 0
+
+
+# ── the search pause (#1467) ─────────────────────────────────────────────────
+
+NOT_UPDATING = "Your search is paused, so this won't update until you resume it."
+
+
+def _pause(tmp_path: Path) -> None:
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "search_pause.json").write_text('{"paused_since": "2026-03-01T00:00:00+00:00"}\n')
+
+
+@pytest.mark.classic_pages
+def test_banner_while_paused_says_it_will_not_update_and_hides_the_trigger(client: TestClient, tmp_path: Path) -> None:
+    _pause(tmp_path)
+    resp = client.get("/board/dashboard")
+    assert resp.status_code == 200
+    assert "Your first triage hasn't run yet" in resp.text
+    assert NOT_UPDATING in html.unescape(resp.text)
+    assert "Nightly run scheduled for" not in resp.text
+    assert "Scheduled run not configured" not in resp.text
+    assert "Trigger triage now" not in resp.text
+    assert "/board/trigger-triage" not in resp.text
+
+
+@pytest.mark.classic_pages
+def test_banner_when_not_paused_keeps_the_schedule_line_and_the_trigger(client: TestClient) -> None:
+    resp = client.get("/board/dashboard")
+    assert NOT_UPDATING not in resp.text
+    assert "Trigger triage now" in resp.text
+    assert "Nightly run scheduled for" in resp.text or "Scheduled run not configured" in resp.text

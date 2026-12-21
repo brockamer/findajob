@@ -123,6 +123,19 @@ def test_research_starts_phase_a(client: TestClient, base: Path, popen_calls: li
     assert "job_page_prep_dispatched" in _events(base)
 
 
+def test_research_still_starts_while_the_search_is_paused(
+    client: TestClient, base: Path, popen_calls: list[list[str]]
+) -> None:
+    """#1467: the pause stops scheduled work only. On-demand research is untouched."""
+    (base / "config").mkdir(exist_ok=True)
+    (base / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}\n')
+    seed_job(base, stage="scored")
+    r = _post(client, "research")
+    assert (r.status_code, r.headers["location"]) == (303, BACK)
+    assert _stage(base) == "prep_in_progress"
+    assert len(popen_calls) == 1 and "--phase=a" in popen_calls[0]
+
+
 def test_research_on_a_job_already_researching_changes_nothing(
     client: TestClient, base: Path, popen_calls: list[list[str]]
 ) -> None:

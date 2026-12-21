@@ -76,3 +76,33 @@ def test_tools_page_still_renders_legacy_prompt_tiles(client: tuple[TestClient, 
     resp = c.get("/tools/")
     assert resp.status_code == 200
     assert "Refresh your profile" in resp.text or "profile_refresh" in resp.text
+
+
+def _tile(html: str, slug: str) -> str:
+    start = html.index(f'data-cron-slug="{slug}"')
+    nxt = html.find("data-cron-slug=", start + 10)
+    return html[start : nxt if nxt != -1 else len(html)]
+
+
+def test_paused_tools_page_disables_the_paused_jobs_and_keeps_the_others(client: tuple[TestClient, Path]) -> None:
+    from findajob.web import pause_words
+
+    c, tmp_path = client
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}\n')
+    html = c.get("/tools/").text
+    for slug in ("triage", "discover", "notify-stats"):
+        tile = _tile(html, slug)
+        assert pause_words.TOOLS_PAUSED in tile
+        assert f'action="/tools/trigger-cron/{slug}"' not in tile
+    for slug in ("watchdog", "detect-rejections", "notify-health"):
+        tile = _tile(html, slug)
+        assert pause_words.TOOLS_PAUSED not in tile
+        assert f'action="/tools/trigger-cron/{slug}"' in tile
+
+
+def test_running_tools_page_has_no_paused_button(client: tuple[TestClient, Path]) -> None:
+    from findajob.web import pause_words
+
+    c, _ = client
+    assert pause_words.TOOLS_PAUSED not in c.get("/tools/").text

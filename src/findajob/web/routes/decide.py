@@ -12,10 +12,10 @@ live in the query string only. Skip is a plain link to ``?n=<n+1>&skip=…&skip=
 Only the fixed codes in ``decide.NOTICE_CODES`` and ``done=hidden`` turn into a notice; any other
 value shows nothing and is never echoed.
 
-With no card left the page shows one of four ends (``_end``): the skipped end ("You skipped N
-jobs." and "Go back to them"), the searching line while a search runs, the first run (no job at
-all yet) and the plain end. The first run and the plain end say when the next search runs and
-offer Search now, a plain form to ``/board/trigger-triage`` with ``next=decide``.
+With no card left the page shows one of five ends (``_end``): the skipped end ("You skipped N
+jobs." and "Go back to them"), the searching line while a search runs, the paused end (#1467, no
+Search now), the first run (no job at all yet) and the plain end. The first run and the plain end
+say when the next search runs and offer Search now, a plain form to ``/board/trigger-triage`` with ``next=decide``.
 
 Next steps (``/next/``) links to the deck with "Start deciding", and the deck's "← Done for now" returns
 there. Both pages stay out of the main nav until #1406.
@@ -32,11 +32,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 
-from findajob import actions, config_loader
+from findajob import actions, config_loader, search_pause
 from findajob.config_loader import ConfigError, load_reject_reasons
 from findajob.score_basis import is_lowered
 from findajob.timeutil import local_zoneinfo
-from findajob.web import decide, job_actions, job_story, new_matches, posting_view
+from findajob.web import decide, job_actions, job_story, new_matches, pause_words, posting_view
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.return_to import DECIDE, DECIDE_PATH, Origin, decide_url, parse_n, parse_skips
 from findajob.web.routes.materials import _free_mode_notice, get_db
@@ -73,14 +73,21 @@ def _end(db: sqlite3.Connection, queued: int, base_root: Path) -> dict[str, Any]
     """What the deck shows with no card left. ``queued`` is how many queue jobs the user skipped.
 
     The skipped end comes first, so "Go back to them" stays reachable while a search runs. Then the
-    searching line, then the first run (no job at all yet), then the plain end. Search now shows on
-    the last two only, and only while the search's tile is turned on (the check ``dispatch_cron``
-    makes first).
+    searching line, then the paused end (``paused``, no Search now, #1467), then the first run (no
+    job at all yet), then the plain end. Search now shows on the last two only, and only while the
+    search's tile is turned on (the check ``dispatch_cron`` makes first).
     """
     if queued:
         return {"kind": "skipped", "text": decide.skipped_text(queued), "search_now": False}
     if is_currently_running("triage", base_root):
         return {"kind": "searching", "text": decide.SEARCHING, "search_now": False}
+    if search_pause.is_paused(base_root):
+        first = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+        return {
+            "kind": "paused",
+            "text": pause_words.FIRST_RUN if first else pause_words.DECK_END,
+            "search_now": False,
+        }
     when = decide.next_search_words(_now())
     first_run = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     tile = CRON_TILES_BY_SLUG.get("triage")
@@ -91,11 +98,21 @@ def _end(db: sqlite3.Connection, queued: int, base_root: Path) -> dict[str, Any]
     }
 
 
-def _notice(error: str, done: str) -> str:
+def _notice(error: str, done: str, base_root: Path) -> str:
     """The sentence for a fixed ``action_error`` or ``done`` code, or "" for anything else."""
+    if error == decide.SEARCH_PAUSED_CODE:
+        # A live sentence, like free mode's: "" once the search is running again.
+        return pause_words.REFUSED_DECK if search_pause.is_paused(base_root) else ""
     if error in decide.FREE_KINDS:
         # The live sentence, read now: it is "" once the refusal has lifted.
         return _free_mode_notice("free_mode_refused", decide.FREE_KINDS[error])
+    if error == "resume_failed":
+        # Live like search_paused: "" once the search is running again.
+        return decide.error_notice(error) if search_pause.is_paused(base_root) else ""
+    if not error and done == "search_resumed":
+        if search_pause.is_paused(base_root):
+            return ""
+        return pause_words.resumed_notice(decide.next_search_words(_now()))
     return decide.error_notice(error) or decide.done_notice(done)
 
 
@@ -168,12 +185,15 @@ def decide_page(
     position, total = decide.progress(passed, len(unskipped))
     current_n = passed or 0
     query = request.query_params
+    notice = _notice(query.get("action_error", ""), query.get("done", ""), request.app.state.base_root)
     context: dict[str, Any] = {
         "labels": decide,
         "job_labels": job_actions,
         "home_url": HOME_URL,
         "all_jobs_url": ALL_JOBS_URL,
-        "notice": _notice(query.get("action_error", ""), query.get("done", "")),
+        "notice": notice,
+        # The refusal notice offers Resume, like the budget notice offers Spending (#1467).
+        "notice_resume": bool(notice) and query.get("action_error", "") in (decide.SEARCH_PAUSED_CODE, "resume_failed"),
         "card": card,
         "progress": decide.progress_text(position, total) if card else "",
         "position": position,

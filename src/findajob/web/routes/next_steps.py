@@ -37,7 +37,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import openrouter_credits
+from findajob import openrouter_credits, search_pause
 from findajob.config_loader import load_spend_ceiling
 from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
@@ -48,6 +48,7 @@ from findajob.web.routes.decide import SEARCH_NOW_URL, reject_reasons
 from findajob.web.routes.learned import title_rule_patterns
 from findajob.web.routes.materials import get_db
 from findajob.web.routes.rejections_review import legal_reattribute_targets
+from findajob.web.routes.settings_search_pause import pause_banner
 
 router = APIRouter()
 
@@ -94,6 +95,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     reasons = reject_reasons()
     title_rules = title_rule_patterns()
+    paused = search_pause.is_paused(base_root)  # a file read, before the snapshot
     # Configured and sendable: a token that cannot go in a header would only make the button fail.
     can_update = watchtower.watchtower_token_usable()
     with read_snapshot(db):
@@ -118,6 +120,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
             can_update=can_update,
             sources_empty=sources_empty,
             title_rules=title_rules,
+            paused=paused,
         )
 
 
@@ -144,7 +147,14 @@ def next_page(
     home = _home(request, background_tasks, db)
     context = {
         **_context(home),
-        "notice": next_steps.page_notice(done, action_error, parse_n(n)),
+        "pause_banner": pause_banner(request.app.state.base_root),
+        "notice": next_steps.page_notice(
+            done,
+            action_error,
+            parse_n(n),
+            decide.next_search_words(_now()) if done == "search_resumed" else None,
+            paused=search_pause.is_paused(request.app.state.base_root),
+        ),
         "result": job_actions.list_result(db, done, job, NEXT_ORIGIN),
         "rule_result": next_steps.rule_result(db, done, rule),
     }

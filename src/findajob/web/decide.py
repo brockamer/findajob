@@ -23,7 +23,7 @@ from findajob import actions
 from findajob.classification import MIN_USABLE_JD_CHARS
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 from findajob.triage.schedule import next_triage_time
-from findajob.web import job_actions, job_story
+from findajob.web import job_actions, job_story, pause_words
 from findajob.web.company_history import fetch_company_history, history_for_row
 
 # ── labels (the approved strings; see the plan's "New user-visible strings") ───
@@ -74,6 +74,7 @@ DECIDE_CODE_MAP = {"stale": "moved", "prep_running": "moved"}
 _ERROR_NOTICES: dict[str, str] = {
     "moved": MOVED,
     "search_failed": SEARCH_FAILED,
+    "resume_failed": pause_words.RESUME_FAILED,
     **{
         code: job_actions.NOTICES[code]
         for code in ("queue_full", "spend_ceiling", "hide_empty", "hide_pattern", "hide_failed", "hide_no_section")
@@ -85,7 +86,9 @@ FREE_KINDS: dict[str, tuple[str, ...]] = {
     "free_prep": job_actions.FREE_KINDS["free_prep"],
     "free_search": ("triage",),  # Search now refused by free mode (Open question 1, A)
 }
-NOTICE_CODES: frozenset[str] = frozenset({*_ERROR_NOTICES, *FREE_KINDS})
+# A live sentence like the free-mode ones: the route shows it only while the search is paused (#1467).
+SEARCH_PAUSED_CODE = "search_paused"
+NOTICE_CODES: frozenset[str] = frozenset({*_ERROR_NOTICES, *FREE_KINDS, SEARCH_PAUSED_CODE})
 _DONE_NOTICES: dict[str, str] = {"hidden": job_actions.DONE_NOTICES["hidden"]}
 
 
@@ -141,7 +144,7 @@ def next_search_words(now: datetime) -> str | None:
     run = next_triage_time(now=now)
     if run is None:
         return None
-    clock = run.strftime("%-I:%M %p")
+    clock = "midnight" if (run.hour, run.minute) == (0, 0) else run.strftime("%-I:%M %p")
     days = (run.date() - now.date()).days
     night = run.hour >= _TONIGHT_FROM_HOUR or run.hour < _TONIGHT_BEFORE_HOUR
     if days <= 0:

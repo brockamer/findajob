@@ -17,6 +17,7 @@ from findajob.discoverer import run as run_discovery
 from findajob.onboarding import is_complete as _onboarding_is_complete
 from findajob.paths import BASE, load_env
 from findajob.restore_lock import state_job
+from findajob.search_pause import exit_if_paused
 
 
 def main() -> int:
@@ -55,4 +56,5 @@ def main() -> int:
 if __name__ == "__main__":
     # Hold off while a restore swaps state (findajob.restore_lock).
     with state_job("discover-companies"):
+        exit_if_paused("discover")  # before main() opens the cron span
         sys.exit(main())
