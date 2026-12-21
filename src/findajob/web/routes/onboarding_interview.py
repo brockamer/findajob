@@ -78,7 +78,8 @@ _KICKOFF_USER_MESSAGE = "Begin the interview."
 # Finalize runs inject() inside the request, and the voice redaction alone can
 # take minutes (#1146). A session id is held here while its finalize runs, so a
 # second click or a reload does not start a second, paid run. In-process is
-# enough: the container runs one uvicorn process.
+# enough: the container runs one uvicorn process (ops/entrypoint.sh passes no
+# --workers). Running several workers (e.g. WEB_CONCURRENCY) would bypass it.
 _FINALIZING: set[str] = set()
 _FINALIZING_LOCK = threading.Lock()
 FINALIZE_RUNNING_MESSAGE = "Your setup is still being saved. Wait a few minutes, then reload this page."

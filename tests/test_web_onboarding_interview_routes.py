@@ -1255,3 +1255,21 @@ def test_a_failed_finalize_releases_its_claim_so_a_retry_runs(
     assert client_with_key.post(f"/onboarding/interview/{sid}/finalize").status_code == 303
     assert ok.calls == 1
     assert sid not in oi._FINALIZING
+
+
+def test_an_unexpected_error_in_finalize_still_releases_its_claim(
+    client_with_key: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import onboarding_interview as oi
+
+    sid = _captured_session(base_root)
+    monkeypatch.setattr(oi, "inject", _CountingInject(raises=RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+    assert sid not in oi._FINALIZING
+
+
+def test_the_classic_stylesheet_hides_x_cloak(client: TestClient) -> None:
+    """The Finalize saving line uses x-cloak on a classic page, which loads only app.css (#1146)."""
+    css = client.get("/static/app.css").text
+    assert "[x-cloak]" in css
