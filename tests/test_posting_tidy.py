@@ -380,6 +380,20 @@ def test_a_timeout_or_dropped_connection_keeps_the_claim_so_a_reopen_does_not_ca
     assert [n for n, _ in events] == ["posting_tidy_failed"]
 
 
+@pytest.mark.parametrize("kind", ["network", "unknown"])
+def test_a_failure_that_may_have_reached_the_provider_keeps_the_claim(
+    conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, events: list, kind: str
+) -> None:
+    # #1519: a connection dropped while the answer was read reaches the tidier as ``unknown``.
+    _job(conn, _POSTING)
+    fake = _fake(monkeypatch, OpenRouterError("dropped", kind=kind))
+    out = posting_tidy.tidy_posting(conn, "j1")
+    assert (out.status, out.reason) == ("rejected", kind)
+    assert posting_tidy.has_attempt(_row(conn)) is True
+    assert posting_tidy.tidy_posting(conn, "j1").status == "skipped"
+    assert len(fake.calls) == 1
+
+
 def test_a_connection_that_never_reached_the_provider_releases_the_claim(
     conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, events: list
 ) -> None:

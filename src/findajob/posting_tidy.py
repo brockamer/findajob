@@ -182,6 +182,13 @@ def _log_cost(
         log_event("cost_log_failed", operation=ROLE, error=type(e).__name__)
 
 
+# Unbilled error kinds where the request may have reached the provider: a timeout or a dropped
+# connection (``network``), or an unexpected transport error such as the connection closing while
+# the answer was read (``unknown``). ``upstream``, ``rate_limit`` and the rest are answers from
+# OpenRouter that billed nothing.
+_MAYBE_REACHED_KINDS = frozenset({"network", "unknown"})
+
+
 def _release(conn: sqlite3.Connection, job_id: str, key: str, reason: str) -> TidyOutcome:
     release(conn, job_id, key)
     log_event("posting_tidy_released", job_id=job_id, reason=reason)
@@ -245,9 +252,10 @@ def tidy_posting(conn: sqlite3.Connection, job_id: str) -> TidyOutcome:
         return _release(conn, job_id, key, "spend_ceiling")
     except OpenRouterError as e:
         if e.cost_usd is None:
-            if e.kind == "network" and e.request_sent:
+            if e.kind in _MAYBE_REACHED_KINDS and e.request_sent:
                 # A timeout or a dropped connection may still have been billed and may happen again:
-                # keep the claim, so reopening the page cannot start the call over and over. A name
+                # keep the claim, so reopening the page cannot start the call over and over. A
+                # connection dropped while the answer was read reaches us as ``unknown``. A name
                 # that did not resolve or a refused connection sent nothing: give the claim back.
                 log_event("posting_tidy_failed", job_id=job_id, kind=e.kind)
                 return TidyOutcome("rejected", reason=e.kind)

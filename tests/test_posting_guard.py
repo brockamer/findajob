@@ -382,4 +382,18 @@ def test_renumbering_that_restores_the_source_lists_own_sequence_is_accepted() -
     md_two = md + "\nThen\n\n1. Close the door behind you\n2. Lock the gate on the way out\n"
     assert check_tidy(two, md_two).ok
     # Continuing the first list's count into the second is not the source's sequence.
+    restart = "Steps\n1. Open the door for the driver\n2. Check the load\n\n1. Sign the sheet\n2. Close up\n"
+    assert check_tidy(restart, restart).ok
+    assert reason_of(restart, restart.replace("\n1. Sign", "\n3. Sign").replace("2. Close", "4. Close")) == (
+        "number_changed"
+    )
+    back_down = "Steps\n1. Open the door for the driver\n2. Check the load\n1. Sign the sheet\n"
+    assert reason_of(back_down, back_down.replace("1. Sign", "3. Sign")) == "number_changed"
     assert reason_of(two, md_two.replace("1. Close", "4. Close").replace("2. Lock", "5. Lock")) == "number_changed"
+
+
+def test_an_output_word_cannot_pose_as_a_bullet() -> None:
+    source = "Salary 80,000 - 100,000 per year - Remote work from anywhere in the country, paid twice a month.\n"
+    md = "Salary 80,000 \x00 100,000 per year\n- Remote work from anywhere in the country, paid twice a month.\n"
+    assert check_tidy(source, source.replace(" - Remote", "\n- Remote")).ok
+    assert not check_tidy(source, md).ok

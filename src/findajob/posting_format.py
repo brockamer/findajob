@@ -359,8 +359,8 @@ _NUMBER_RE = re.compile(r"^\s*\(?(\d{1,3})[.)]\s+")
 # must come through unchanged. It may also be a list marker a flattened page left inline ("What
 # you will do - Answer ..."): an output line that starts with a bullet marker may stand for it.
 _BARE_MARKS = frozenset("-•·▪◦●‣–—")
-# Put into the output's word list where an output line starts with a bullet marker. It can be no
-# real word: words are split on whitespace and this one is a control character.
+# Put into the output's word list where an output line starts with a bullet marker. Code tells a
+# bullet by its place (the ``bullets`` set), never by this value, so an output word cannot pose as one.
 _OUT_BULLET = "\x00"
 
 
@@ -389,25 +389,41 @@ def _norm_line(line: str, *, output: bool) -> _Line:
     return _Line(words, marked, number, len(_WORD_RE.findall(" ".join(words).casefold())))
 
 
-def _list_sequence(src: list[_Line]) -> list[int | None]:
+def _list_sequence(src: list[_Line], src_raw: list[int]) -> list[int | None]:
     """For each numbered source line, the number its place in its list would give it.
 
-    A list is a run of numbered lines with no other text line between them; its count starts at
-    the number of its first item. ``None`` for a line without a number marker.
+    A list is a run of numbered lines on consecutive source lines (no blank or text line between
+    them) whose numbers go up, or that all carry the same number ("1. 1. 1."); a number that goes
+    back down starts a new list. Its count starts at the number of its first item. ``None`` for a
+    line without a number marker.
     """
     out: list[int | None] = []
     expected: int | None = None
-    for line in src:
-        if line.number is None:
-            expected = None
+    prev: int | None = None  # the previous numbered line's own number, within the run
+    all_same = True
+    for k, line in enumerate(src):
+        number = line.number
+        if number is None:
+            expected = prev = None
             out.append(None)
             continue
-        expected = line.number if expected is None else expected + 1
+        adjacent = k > 0 and src_raw[k] == src_raw[k - 1] + 1
+        continues = (
+            expected is not None and prev is not None and adjacent and (number > prev or (all_same and number == prev))
+        )
+        if continues:
+            assert expected is not None and prev is not None
+            all_same = all_same and number == prev
+            expected += 1
+        else:
+            expected = number
+            all_same = True
+        prev = number
         out.append(expected)
     return out
 
 
-def _match_line(words: tuple[str, ...], flat: list[str], q: int) -> int:
+def _match_line(words: tuple[str, ...], flat: list[str], q: int, bullet_at: frozenset[int]) -> int:
     """Match source ``words`` against ``flat`` from ``q`` where ``flat`` holds output bullets.
 
     An output bullet stands for a source bare mark at the same place, or is layout (a line cut and
@@ -419,7 +435,7 @@ def _match_line(words: tuple[str, ...], flat: list[str], q: int) -> int:
     while i < len(words):
         if j >= len(flat):
             return -2
-        if flat[j] == _OUT_BULLET:
+        if j in bullet_at:
             j += 1
             if words[i] in _BARE_MARKS:
                 i += 1
@@ -487,6 +503,7 @@ def check_tidy(source: str, md: str) -> TidyCheck:
         flat.extend(line.words)
     if not flat:
         return _reject("empty")
+    bullet_at = frozenset(bullets)
 
     by_first: dict[str, list[int]] = {}
     for i, line in enumerate(src):
@@ -498,7 +515,7 @@ def check_tidy(source: str, md: str) -> TidyCheck:
     pointer = 0
     q = 0
     while q < len(flat):
-        if flat[q] == _OUT_BULLET:
+        if q in bullet_at:
             q += 1  # a marker between source lines is layout
             continue
         candidates = by_first.get(flat[q], [])
@@ -509,12 +526,12 @@ def check_tidy(source: str, md: str) -> TidyCheck:
             steps += len(line.words)
             if steps > _MAX_WALK_STEPS:
                 return _reject("too_complex")
-            used = _match_at(line.words, flat, q, bullets)
+            used = _match_at(line.words, flat, q, bullets, bullet_at)
             if used > 0:
                 found = candidates[c]
                 break
         if found < 0:
-            reason = _why_unmatched(src, candidates, pointer, flat, q, bullets)
+            reason = _why_unmatched(src, candidates, pointer, flat, q, bullets, bullet_at)
             return _reject(reason, _kept_share(src, kept, total_words))
         kept[found] = True
         starts[q] = found
@@ -522,7 +539,7 @@ def check_tidy(source: str, md: str) -> TidyCheck:
         q += used
 
     kept_share = _kept_share(src, kept, total_words)
-    sequence = _list_sequence(src)
+    sequence = _list_sequence(src, src_raw)
     for at, number in number_marks:
         k = starts.get(at)
         if k is None or not src[k].marked:
@@ -549,7 +566,7 @@ def _stands_alone(raw_lines: list[str], n: int) -> bool:
     return before and after
 
 
-def _match_at(words: tuple[str, ...], flat: list[str], q: int, bullets: list[int]) -> int:
+def _match_at(words: tuple[str, ...], flat: list[str], q: int, bullets: list[int], bullet_at: frozenset[int]) -> int:
     """The output words source ``words`` use from ``flat[q]``, or ``-1``/``-2`` as :func:`_match_line`.
 
     Where no output bullet falls in the span, one slice compare does it; a posting with no bullets
@@ -561,15 +578,21 @@ def _match_at(words: tuple[str, ...], flat: list[str], q: int, bullets: list[int
             rest = tuple(flat[q:])
             return -2 if words[: len(rest)] == rest else -1
         return len(words) if tuple(flat[q:end]) == words else -1
-    return _match_line(words, flat, q)
+    return _match_line(words, flat, q, bullet_at)
 
 
 def _why_unmatched(
-    src: list[_Line], candidates: list[int], pointer: int, flat: list[str], q: int, bullets: list[int]
+    src: list[_Line],
+    candidates: list[int],
+    pointer: int,
+    flat: list[str],
+    q: int,
+    bullets: list[int],
+    bullet_at: frozenset[int],
 ) -> str:
     """``partial_line`` when the output ends part way through a source line, otherwise ``added_or_moved``."""
     start = bisect.bisect_left(candidates, pointer)
     for i in candidates[start : start + _PARTIAL_PROBES]:
-        if _match_at(src[i].words, flat, q, bullets) == -2:
+        if _match_at(src[i].words, flat, q, bullets, bullet_at) == -2:
             return "partial_line"
     return "added_or_moved"

@@ -939,5 +939,23 @@ def test_a_failure_that_may_have_reached_the_provider_is_marked_sent(monkeypatch
     assert exc.value.request_sent is True
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        __import__("http.client").client.RemoteDisconnected("Remote end closed connection without response"),
+        ConnectionResetError(104, "Connection reset by peer"),
+    ],
+)
+def test_a_connection_dropped_while_reading_is_sent(monkeypatch, tmp_path, exc):
+    # Raised by getresponse(), after the request went out: urllib does not wrap it in URLError.
+    roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=exc):
+        with pytest.raises(OpenRouterError) as exc_info:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    assert exc_info.value.kind == "unknown"
+    assert exc_info.value.request_sent is True
+
+
 def test_an_error_built_elsewhere_counts_as_sent() -> None:
     assert OpenRouterError("x", kind="network").request_sent is True
