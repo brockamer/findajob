@@ -25,6 +25,9 @@ from findajob import audit
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
+from tests.fetch_stand_ins import FETCH_STAND_INS
+
+GOOD_JD = "Run the operations floor and own the plan for the site. " * 3
 
 
 @pytest.fixture()
@@ -36,6 +39,8 @@ def folder_client(tmp_path: Path, monkeypatch):
         stage: str = "interview",
         with_briefing: bool = True,
         with_interview_prep: bool = True,
+        jd: str | None = GOOD_JD,
+        synthetic: int = 0,
     ) -> TestClient:
         companies = tmp_path / "companies"
         companies.mkdir(exist_ok=True)
@@ -52,9 +57,10 @@ def folder_client(tmp_path: Path, monkeypatch):
             init_test_db(db_path)
         conn = sqlite3.connect(db_path)
         conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, raw_jd_text) "
-            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?, 'JD body.')",
-            (stage, str(folder)),
+            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, "
+            "raw_jd_text, synthetic) "
+            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?, ?, ?)",
+            (stage, str(folder), jd, synthetic),
         )
         conn.commit()
         conn.close()
@@ -342,3 +348,52 @@ def test_a_podcast_pause_records_paused_and_says_why_not_failed(mock_gen, reason
     assert page.status_code == 200
     assert free_mode.message_for(exc).replace("'", "&#39;") in page.text or free_mode.message_for(exc) in page.text
     assert "Podcast generation failed" not in page.text
+
+
+# ── A missing posting (#1570) ────────────────────────────────────────────
+
+_POSTING_SENTENCE = "This needs the job description, and the saved one is missing or too short."
+
+
+def _task_count(tmp_path: Path) -> int:
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    try:
+        return conn.execute("SELECT COUNT(*) FROM background_tasks").fetchone()[0]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", None])
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_with_a_missing_posting_is_refused_and_records_nothing(mock_gen, folder_client, tmp_path, jd):
+    client = folder_client(jd=jd)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "podcast_error=posting_missing" in resp.headers["location"]
+    mock_gen.assert_not_called()
+    assert _task_count(tmp_path) == 0
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_with_a_missing_posting_at_the_wrong_stage_is_unchanged(mock_gen, folder_client):
+    """The posting check comes after the not-found check, so a missing job still 404s."""
+    client = folder_client(jd="short")
+    assert client.post("/materials/nope/podcast/brief", follow_redirects=False).status_code == 404
+    mock_gen.assert_not_called()
+
+
+@patch("findajob.interview.orchestrator.generate_podcast_for_job")
+def test_podcast_for_a_synthetic_job_with_a_short_posting_still_generates(mock_gen, folder_client):
+    client = folder_client(jd="short", synthetic=1)
+    resp = client.post("/materials/fp/podcast/brief", follow_redirects=False)
+    assert "podcast_error" not in resp.headers["location"]
+    mock_gen.assert_called_once()
+
+
+@pytest.mark.classic_pages
+def test_podcast_posting_missing_banner_renders(folder_client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    client = folder_client()
+    resp = client.get("/materials/fp?podcast_error=posting_missing")
+    assert _POSTING_SENTENCE in resp.text
+    assert "aren't ready yet" not in resp.text

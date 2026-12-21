@@ -63,8 +63,9 @@ PREP_MIN_JD_CHARS = 50
 def posting_missing(text: str | None) -> bool:
     """True when the stored posting is too short for prep to use or is a stand-in line the JD fetch stored.
 
-    The one floor for every step that sends the posting to a model on a paid run (prep and
-    interview prep). Synthetic (speculative) jobs are exempt: the callers skip this check for them.
+    The one floor for every step that sends the posting to a model on a paid run: prep, interview
+    prep (the board action and its subprocess), and the study guide, flashcards, podcast and the
+    materials-page interview re-run. Synthetic (speculative) jobs are exempt: the callers skip it for them.
     Not the scorer's floor, :data:`MIN_USABLE_JD_CHARS`.
     """
     stripped = (text or "").strip()

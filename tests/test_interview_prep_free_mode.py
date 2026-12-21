@@ -241,6 +241,7 @@ def test_a_missing_posting_makes_no_llm_call_and_sends_one_notice(run, jd):
     _set_jd(run, jd)
     run.run(pause_at="none", exc=_paused())
     assert run.roles == []
+    assert run.task_row()["status"] == "succeeded"
     assert [kw["kind"] for _a, kw in run.sent] == ["interview_prep_failed"]
     (args, _kw) = run.sent[0]
     assert args == ("Interview prep failed: Acme — Sr Ops", NO_POSTING_BODY)

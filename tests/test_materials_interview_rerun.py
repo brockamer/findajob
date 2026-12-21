@@ -22,13 +22,16 @@ from findajob import audit
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
+from tests.fetch_stand_ins import FETCH_STAND_INS
+
+GOOD_JD = "Run the operations floor and own the plan for the site. " * 3
 
 
 @pytest.fixture()
 def folder_client(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
 
-    def _make(*, stage: str = "interview") -> TestClient:
+    def _make(*, stage: str = "interview", jd: str | None = GOOD_JD, synthetic: int = 0) -> TestClient:
         companies = tmp_path / "companies"
         companies.mkdir(exist_ok=True)
         folder = companies / "Acme_Eng_2026-05-20_120000"
@@ -41,9 +44,10 @@ def folder_client(tmp_path: Path, monkeypatch):
             init_test_db(db_path)
         conn = sqlite3.connect(db_path)
         conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path) "
-            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?)",
-            (stage, str(folder)),
+            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, "
+            "raw_jd_text, synthetic) "
+            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?, ?, ?)",
+            (stage, str(folder), jd, synthetic),
         )
         conn.commit()
         conn.close()
@@ -139,3 +143,47 @@ def test_rerun_redirects_already_running_when_launcher_gate_refuses(folder_clien
     assert resp.status_code == 303
     assert resp.headers["location"].endswith("interview_rerun_error=already_running")
     assert launch.call_count == 1
+
+
+_LAUNCH = "findajob.web.routes.board_actions._launch_interview_prep_subprocess"
+
+
+@pytest.mark.classic_pages
+@pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", None])
+def test_rerun_with_a_missing_posting_launches_nothing_and_shows_the_sentence(folder_client, jd):
+    from findajob.actions import INTERVIEW_POSTING_MISSING
+
+    client = folder_client(jd=jd)
+    with patch(_LAUNCH) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/materials/fp?interview_rerun_error=posting_missing"
+    launch.assert_not_called()
+    page = client.get(resp.headers["location"])
+    assert INTERVIEW_POSTING_MISSING.replace("'", "&#39;") in page.text
+    assert "Marked as interviewing" not in page.text
+
+
+@pytest.mark.classic_pages
+def test_rerun_page_shows_nothing_for_an_unknown_code(folder_client):
+    from findajob.actions import INTERVIEW_POSTING_MISSING
+
+    client = folder_client()
+    page = client.get("/materials/fp?interview_rerun_error=posting_missing_x")
+    assert INTERVIEW_POSTING_MISSING.replace("'", "&#39;") not in page.text
+
+
+def test_rerun_with_a_real_posting_still_launches(folder_client):
+    client = folder_client()
+    with patch(_LAUNCH, return_value=7) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.headers["location"] == "/materials/fp"
+    launch.assert_called_once()
+
+
+def test_rerun_of_a_synthetic_job_with_a_short_posting_still_launches(folder_client):
+    client = folder_client(jd="short", synthetic=1)
+    with patch(_LAUNCH, return_value=7) as launch:
+        resp = client.post("/materials/fp/rerun-interview-prep", follow_redirects=False)
+    assert resp.headers["location"] == "/materials/fp"
+    launch.assert_called_once()
