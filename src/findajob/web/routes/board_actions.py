@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
 from findajob import search_pause
+from findajob.actions import INTERVIEW_MARKED, INTERVIEW_POSTING_MISSING
 from findajob.background_tasks import running_prep_sql
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
@@ -515,11 +516,13 @@ def interview(
     # Re-clicking "Interviewing" regenerates the interview-prep artifact,
     # unless a run is already in flight (#1171); the toast then says so.
     refused: str | None = None
+    message: str | None = None
     if result.launch_note == "free_refused":
         refused = result.sentence
+    elif result.launch_note == "posting_missing":
+        message = INTERVIEW_MARKED + INTERVIEW_POSTING_MISSING if result.stage_changed else INTERVIEW_POSTING_MISSING
     elif result.launch_note == "already_running":
         refused = "Interview prep is already running; no new run started."
-    message = None
     if refused is not None:
         message = f"Stage changed to Interviewing. {refused}" if result.stage_changed else refused
     updated = _fetch_applied_row(db, fingerprint)

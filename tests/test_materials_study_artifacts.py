@@ -29,6 +29,9 @@ from findajob import audit
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
+from tests.fetch_stand_ins import FETCH_STAND_INS
+
+GOOD_JD = "Run the operations floor and own the plan for the site. " * 3
 
 
 @pytest.fixture()
@@ -40,6 +43,8 @@ def folder_client(tmp_path: Path, monkeypatch):
         stage: str = "interview",
         with_briefing: bool = True,
         with_interview_prep: bool = True,
+        jd: str | None = GOOD_JD,
+        synthetic: int = 0,
     ) -> TestClient:
         companies = tmp_path / "companies"
         companies.mkdir(exist_ok=True)
@@ -56,9 +61,10 @@ def folder_client(tmp_path: Path, monkeypatch):
             init_test_db(db_path)
         conn = sqlite3.connect(db_path)
         conn.execute(
-            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, raw_jd_text) "
-            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?, 'JD body.')",
-            (stage, str(folder)),
+            "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, "
+            "raw_jd_text, synthetic) "
+            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', ?, ?, ?, ?)",
+            (stage, str(folder), jd, synthetic),
         )
         conn.commit()
         conn.close()
@@ -259,3 +265,75 @@ def test_a_study_material_pause_records_paused_and_says_why_not_failed(
     assert page.status_code == 200
     assert free_mode.message_for(exc).replace("'", "&#39;") in page.text or free_mode.message_for(exc) in page.text
     assert "Generation failed" not in page.text
+
+
+# ── A missing posting (#1570) ────────────────────────────────────────────
+
+_POSTING_SENTENCE = "This needs the job description, and the saved one is missing or too short."
+_GEN = {
+    "study-guide": "findajob.interview.orchestrator.generate_study_guide_for_job",
+    "flashcards": "findajob.interview.orchestrator.generate_flashcards_for_job",
+}
+
+
+def _task_count(tmp_path: Path) -> int:
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    try:
+        return conn.execute("SELECT COUNT(*) FROM background_tasks").fetchone()[0]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("route", ["study-guide", "flashcards"])
+@pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", None])
+def test_study_with_a_missing_posting_is_refused_and_records_nothing(route, jd, folder_client, tmp_path):
+    client = folder_client(jd=jd)
+    with patch(_GEN[route]) as gen:
+        resp = client.post(f"/materials/fp/{route}", follow_redirects=False)
+    assert resp.status_code == 303
+    assert "study_materials_error=posting_missing" in resp.headers["location"]
+    gen.assert_not_called()
+    assert _task_count(tmp_path) == 0
+
+
+@pytest.mark.parametrize("route", ["study-guide", "flashcards"])
+def test_study_with_a_missing_posting_off_stage_keeps_its_409(route, folder_client):
+    client = folder_client(stage="applied", jd="short")
+    with patch(_GEN[route]) as gen:
+        resp = client.post(f"/materials/fp/{route}", follow_redirects=False)
+    assert resp.status_code == 409
+    gen.assert_not_called()
+
+
+@pytest.mark.parametrize("route", ["study-guide", "flashcards"])
+@pytest.mark.parametrize(("jd", "synthetic"), [("short", 1), (GOOD_JD, 0)])
+def test_study_with_a_usable_or_synthetic_posting_reaches_the_generator(route, jd, synthetic, folder_client):
+    client = folder_client(jd=jd, synthetic=synthetic)
+    with patch(_GEN[route]) as gen:
+        resp = client.post(f"/materials/fp/{route}", follow_redirects=False)
+    assert "study_materials_error" not in resp.headers["location"]
+    gen.assert_called_once()
+
+
+@pytest.mark.classic_pages
+def test_study_posting_missing_banner_renders(folder_client):
+    client = folder_client()
+    resp = client.get("/materials/fp?study_materials_error=posting_missing")
+    assert _POSTING_SENTENCE in resp.text
+    assert "aren't ready yet" not in resp.text
+
+
+def _refusing_gate():
+    from findajob.spend_ceiling import LaunchGateRefusal
+
+    return LaunchGateRefusal(current_sum_usd=50.0, ceiling_usd=50.0)
+
+
+@pytest.mark.parametrize("route", ["study-guide", "flashcards"])
+def test_study_missing_posting_is_named_before_the_spend_ceiling(route, folder_client):
+    client = folder_client(jd="short")
+    with patch("findajob.spend_ceiling.check_launch_gate", return_value=_refusing_gate()), patch(_GEN[route]) as gen:
+        resp = client.post(f"/materials/fp/{route}", follow_redirects=False)
+    assert "study_materials_error=posting_missing" in resp.headers["location"]
+    assert "spend_ceiling" not in resp.headers["location"]
+    gen.assert_not_called()

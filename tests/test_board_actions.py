@@ -45,12 +45,13 @@ def _insert_job(
     title: str = "Senior Ops",
     url: str = "https://example.com/job",
     score: int = 8,
+    raw_jd_text: str = "Coordinate weekly deliveries across two warehouses and lead the operations team.",
 ) -> str:
     job_id = job_id or fingerprint.replace("fp", "id")
     conn.execute(
-        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score) "
-        "VALUES (?, ?, ?, ?, ?, 'test', ?, ?)",
-        (job_id, fingerprint, url, title, company, stage, score),
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, raw_jd_text) "
+        "VALUES (?, ?, ?, ?, ?, 'test', ?, ?, ?)",
+        (job_id, fingerprint, url, title, company, stage, score, raw_jd_text),
     )
     conn.commit()
     return job_id
@@ -1612,6 +1613,25 @@ class TestInterview:
         assert "interview_prep.py" in args[1]
         # Subprocess receives company, title, job_id (no URL — JD comes from DB).
         assert args[2:] == ["--", "Acme Corp", "Senior Ops", "id_applied"]
+
+    @pytest.mark.parametrize(("fp", "lead"), [("fp_applied", True), ("fp_interview", False)])
+    def test_stand_in_posting_says_so_and_launches_nothing(self, client: TestClient, popen_calls, fp, lead):
+        conn = sqlite3.connect(client._db_path)
+        conn.execute("UPDATE jobs SET raw_jd_text='[No description available]' WHERE fingerprint=?", (fp,))
+        conn.commit()
+        conn.close()
+        response = client.post(f"/board/jobs/{fp}/interview")
+        assert response.status_code == 200
+        assert _fetch_stage(client, fp) == "interview"
+        assert popen_calls == []
+        body = response.text.replace("&#39;", "'")
+        sentence = (
+            "We couldn't make your interview notes because the saved job description is missing or too short. "
+            "Prepare from the job posting on the company's site."
+        )
+        assert sentence in body
+        assert ("Marked as interviewing. " + sentence in body) is lead
+        assert "Stage changed to Interviewing" not in body
 
     def test_reclick_regenerates(self, client: TestClient, popen_calls):
         """Re-clicking 'Interviewing' on an already-interview job re-launches

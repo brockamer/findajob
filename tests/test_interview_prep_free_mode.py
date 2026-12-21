@@ -22,7 +22,9 @@ from findajob.interview import orchestrator
 from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
 from tests.conftest import init_test_db
+from tests.fetch_stand_ins import FETCH_STAND_INS
 
+REAL_POSTING = "Coordinate weekly deliveries across two warehouses and lead the operations team."
 FAILURE_KINDS = {"interview_prep_failed", "study_guide_failed", "flashcard_failed", "podcast_failed"}
 
 
@@ -44,8 +46,8 @@ class _Run:
         db = sqlite3.connect(self.db_path)
         db.execute(
             "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, raw_jd_text) "
-            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'interview', ?, 'JD body.')",
-            (str(self.folder),),
+            "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'interview', ?, ?)",
+            (str(self.folder), REAL_POSTING),
         )
         db.commit()
         self.task_id = record_start(db, job_id="jid", kind="interview_prep")
@@ -217,3 +219,47 @@ def test_generate_podcast_for_job_lets_a_pause_in_the_script_step_through(tmp_pa
     assert raised.value is exc
     generate_podcast.assert_not_called()
     assert sent == []
+
+
+# ── a missing posting (#1570) ─────────────────────────────────────────────────
+
+NO_POSTING_BODY = (
+    "Your interview notes couldn't be made because the saved job description is missing or too short. "
+    "Prepare from the job posting on the company's site."
+)
+
+
+def _set_jd(run: _Run, jd: str, synthetic: int = 0) -> None:
+    db = sqlite3.connect(run.db_path)
+    db.execute("UPDATE jobs SET raw_jd_text=?, synthetic=? WHERE id='jid'", (jd, synthetic))
+    db.commit()
+    db.close()
+
+
+@pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", "", None])
+def test_a_missing_posting_makes_no_llm_call_and_sends_one_notice(run, jd):
+    _set_jd(run, jd)
+    run.run(pause_at="none", exc=_paused())
+    assert run.roles == []
+    assert run.task_row()["status"] == "succeeded"
+    assert [kw["kind"] for _a, kw in run.sent] == ["interview_prep_failed"]
+    (args, _kw) = run.sent[0]
+    assert args == ("Interview prep failed: Acme — Sr Ops", NO_POSTING_BODY)
+    assert (
+        "interview_prep_error",
+        {"job_id": "jid", "company": "Acme", "title": "Sr Ops", "reason": "posting_missing"},
+    ) in run.events
+
+
+def test_a_synthetic_job_with_a_short_posting_still_reaches_the_model(run):
+    _set_jd(run, "short", synthetic=1)
+    with pytest.raises(FreeModelsPaused):
+        run.run(pause_at="interview_prep", exc=_paused())
+    assert run.roles == ["interview_prep"]
+
+
+def test_a_real_posting_reaches_the_model(run):
+    _set_jd(run, "Coordinate weekly deliveries across two warehouses and lead the operations team.")
+    with pytest.raises(FreeModelsPaused):
+        run.run(pause_at="interview_prep", exc=_paused())
+    assert run.roles == ["interview_prep"]

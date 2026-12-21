@@ -664,6 +664,36 @@ def test_free_mode_refusal_on_interview_moves_the_job_but_not_the_notes(
     assert _stage(base) == "interview" and popen_calls == []
 
 
+_NO_NOTES = "We couldn't make your interview notes because the saved job description is missing or too short."
+
+
+@pytest.mark.parametrize(("stage", "moved"), [("applied", True), ("interview", False)])
+def test_interview_with_a_stand_in_posting_says_so_and_launches_nothing(
+    client: TestClient, base: Path, popen_calls: list[list[str]], stage: str, moved: bool
+) -> None:
+    seed_job(base, stage=stage, raw_jd_text="[ERROR fetching JD: URL not allowed]")
+    r = _post(client, "interview")
+    code = "interview_no_posting_moved" if moved else "interview_no_posting"
+    assert r.headers["location"] == f"/jobs/fp/?action_error={code}#actions"
+    assert _stage(base) == "interview" and popen_calls == []
+    page = client.get(r.headers["location"]).text
+    text = visible_text(page)
+    assert _NO_NOTES in text
+    assert "Prepare from the job posting on the company's site." in text
+    assert ("Marked as interviewing. " + _NO_NOTES in text) is moved
+    assert "free limit" not in text
+
+
+def test_interview_with_a_real_posting_has_no_missing_posting_notice(
+    client: TestClient, base: Path, popen_calls: list[list[str]]
+) -> None:
+    seed_job(base, stage="applied")
+    r = _post(client, "interview")
+    assert "action_error" not in r.headers["location"]
+    assert len(popen_calls) == 1
+    assert _NO_NOTES not in visible_text(client.get(r.headers["location"]).text)
+
+
 @pytest.mark.parametrize("route", ["research", "write", "redo-drafts", "bring-back-research"])
 def test_queue_full(client: TestClient, base: Path, popen_calls: list[list[str]], route: str) -> None:
     stage = {"research": "scored", "write": "briefing_ready", "redo-drafts": "materials_drafted"}.get(
@@ -1150,6 +1180,7 @@ def test_every_code_a_route_can_send_has_a_sentence(monkeypatch: pytest.MonkeyPa
                 if code:
                     codes.add(code)
     codes |= set(job_actions.FREE_KINDS)  # the interview route's own free code
+    codes |= {"interview_no_posting", "interview_no_posting_moved"}  # the interview route's own codes
     assert {"stale", "prep_running", "queue_full", "spend_ceiling", "undo_expired", "pick_job"} <= codes
     assert {"missing_target", "free_prep", "free_drafts", "free_interview"} <= codes
     for code in sorted(codes):
