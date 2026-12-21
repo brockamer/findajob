@@ -457,18 +457,15 @@ def gmail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
 @pytest.fixture(autouse=True)
 def _floor_signature(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
-    """Code against ``write_floor(base, *, now, address, paused_since)``; record the calls and write the file."""
+    """Record each ``write_floor`` call, then run the real writer so the file is the real format."""
     calls: list[dict[str, object]] = []
+    real = pause_route.gmail_alert_floor.write_floor
 
-    def fake(base: Path, *, now: datetime, address: str, paused_since: datetime) -> None:
-        if paused_since.tzinfo is None:
-            raise ValueError("paused_since must be aware")
-        calls.append({"address": address, "paused_since": paused_since})
-        (Path(base) / "config" / "gmail_alert_floor.json").write_text(
-            json.dumps({"skip_before": now.isoformat(), "mailbox": "x"}) + "\n", encoding="utf-8"
-        )
+    def spy(base: Path, *, now: datetime, address: str, paused_since: datetime) -> None:
+        calls.append({"address": address, "paused_since": paused_since, "now": now})
+        real(base, now=now, address=address, paused_since=paused_since)
 
-    monkeypatch.setattr(pause_route.gmail_alert_floor, "write_floor", fake)
+    monkeypatch.setattr(pause_route.gmail_alert_floor, "write_floor", spy)
     return calls
 
 
@@ -497,6 +494,12 @@ def test_ticked_resume_writes_the_floor_for_this_mailbox(
     assert _floor(base).exists()
     assert _floor_signature[0]["address"] == gmail
     assert _floor_signature[0]["paused_since"] == datetime.fromisoformat(SINCE)
+    from findajob import gmail_alert_floor
+
+    windows = gmail_alert_floor.read_floor(base, address=gmail)
+    assert len(windows) == 1
+    assert windows[0].skip_from == datetime.fromisoformat(SINCE)
+    assert windows[0].skip_before == _floor_signature[0]["now"]
 
 
 def test_resume_without_a_pause_date_writes_no_floor_and_shows_the_sentence(
