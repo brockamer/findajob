@@ -16,6 +16,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **A cut-off draft is retried within what the model can write.** When a résumé, cover letter, critique or outreach draft stops before it finishes, findajob asks for a longer answer once. It no longer asks for more than the chosen model can write, so a model you picked with a lower limit is asked for no more than it allows, and there is no retry when there is no room for a longer answer. No migration is required. (#1502)
 - **Prep no longer runs on an error message.** When findajob could not fetch a job's posting and saved an error line in its place, prep could treat a long error line as the real posting and pay to write from it. Prep now stops and tells you the description is missing, as it does for a posting that is too short. No migration is required. (#1551)
 
 ## [0.48.3] — 2026-12-20
