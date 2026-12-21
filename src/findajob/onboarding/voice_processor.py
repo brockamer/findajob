@@ -224,6 +224,7 @@ def redact_voice_samples(
 
     latency_ms = int((time.time() - start) * 1000)
     cut_off = result.finish_reason == "length"
+    redacted = result.text.strip()
 
     if conn is not None:
         _log_cost(
@@ -235,8 +236,8 @@ def redact_voice_samples(
             cost_usd=result.cost_usd,
             input_tokens=result.prompt_tokens,
             output_tokens=result.completion_tokens,
-            success=not cut_off,
-            error_message="cut off at the token limit" if cut_off else None,
+            success=bool(redacted) and not cut_off,
+            error_message="cut off at the token limit" if cut_off else (None if redacted else "empty reply"),
         )
 
     if cut_off:
@@ -249,7 +250,6 @@ def redact_voice_samples(
         )
         raise VoiceSamplesTooLong()
 
-    redacted = result.text.strip()
     if not redacted:
         return cleaned, False
     return redacted, True

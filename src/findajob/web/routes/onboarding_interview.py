@@ -1046,11 +1046,12 @@ def finalize_interview(
     # connections gate (#571), which is the terminal step that writes the
     # sentinel.
     #
-    # When voice-samples LLM redaction failed during inject() (#634), append
-    # ?voice_redact_failed=1 to the immediate redirect target. Both feed-config
-    # and gmail-config GET handlers accept the param and render an amber warning
-    # banner; the param is not propagated through /finish hops — one-shot
-    # display on the page the user lands on immediately after Finalize.
+    # When the writing samples were not saved during inject() (#634), append
+    # ?voice_redact_failed=1 to the immediate redirect target, or =2 when the
+    # redaction reply was cut off because the samples were too long (#1146;
+    # findajob.web.voice_redact_flag). Every later step, /finish included,
+    # passes the value on unchanged, and each page that shows the banner
+    # renders the text for that value.
     # Redirect to the feed-check step (#984), which probes the emitted
     # feed_urls.txt ATS slugs for liveness (non-blocking) before the
     # timezone-confirmation step (#989), the spend-ceiling step (#671), and the

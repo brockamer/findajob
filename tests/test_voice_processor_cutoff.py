@@ -223,3 +223,10 @@ def test_inject_reports_an_outage_as_not_too_long(tmp_path: Path) -> None:
         result = inject(tmp_path, files, skip_smoke_check=True)
     assert result.voice_samples_redact_failed is True
     assert result.voice_samples_too_long is False
+
+
+def test_an_empty_reply_logs_its_cost_as_a_failure() -> None:
+    conn = _cost_conn()
+    with patch.object(vp, "complete", return_value=_result("   ", "stop")):
+        assert redact_voice_samples(_PROSE, conn=conn) == (_PROSE, False)
+    assert [r["success"] for r in conn.execute("SELECT success FROM cost_log")] == [0]

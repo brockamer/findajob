@@ -164,12 +164,32 @@ def test_post_finish_advances_to_connections_gate_when_test_passed(client: TestC
     assert not (base_root / "data" / ".onboarding-complete").exists()
 
 
+# The banner sentences as ruled (#1146); a test fails if a word changes.
+_GENERAL_BANNER = (
+    "Your writing samples weren't saved. Everything else from the interview was saved. "
+    "Cover letters will still work, but they won't sound as much like you. "
+    "To add your samples, run the interview again and paste them when asked."
+)
+_TOO_LONG_BANNER = (
+    "Your writing samples weren't saved because there was too much text to process at once. "
+    "Everything else from the interview was saved. "
+    "Run the interview again and paste fewer words, up to about 8,000."
+)
+
+
+def _banner_text(html: str) -> str:
+    """The page's text with tags dropped and whitespace collapsed, to match the ruled sentences (#1146)."""
+    import re
+
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split()).replace(" .", ".").replace(" ,", ",")
+
+
 def test_get_surfaces_voice_redact_warning_when_query_param_set(client: TestClient) -> None:
     """?voice_redact_failed=1 → amber banner with retry guidance renders inline (#634)."""
     response = client.get(f"/onboarding/gmail-config/{SID}/?voice_redact_failed=1")
     assert response.status_code == 200
     body = response.text
-    assert "Your writing samples weren't saved." in body
+    assert _GENERAL_BANNER in _banner_text(body)
     assert "paste them when asked" in body
     assert "too much text" not in body
     assert "/onboarding/?mode=rerun" in body
@@ -180,7 +200,7 @@ def test_get_surfaces_the_too_long_banner_when_the_flag_is_2(client: TestClient)
     response = client.get(f"/onboarding/gmail-config/{SID}/?voice_redact_failed=2")
     assert response.status_code == 200
     body = response.text
-    assert "because there was too much text to process at once" in body
+    assert _TOO_LONG_BANNER in _banner_text(body)
     assert "paste fewer words, up to about 8,000" in body
     assert "/onboarding/?mode=rerun" in body
     assert "paste them when asked" not in body
