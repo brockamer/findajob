@@ -26,11 +26,13 @@ silently ignore it.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
 import random
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -162,6 +164,12 @@ class OpenRouterError(Exception):
     ``X-RateLimit-Remaining`` and ``X-RateLimit-Reset`` headers as sent (the
     reset is epoch milliseconds), or ``None``. The free-mode cap check reads
     them (#1355).
+
+    ``request_sent`` is False only when :func:`complete` failed on every attempt
+    before the request could leave this machine: the name did not resolve, the
+    connection was refused, or no route led to the host. Every other error,
+    including a timeout and any error built outside that path, counts as sent,
+    because the provider may have received the request and billed it (#1519).
     """
 
     def __init__(
@@ -179,6 +187,7 @@ class OpenRouterError(Exception):
         data_policy: bool = False,
         rate_limit_remaining: str | None = None,
         rate_limit_reset: str | None = None,
+        request_sent: bool = True,
     ) -> None:
         super().__init__(message)
         self.kind = kind
@@ -192,6 +201,7 @@ class OpenRouterError(Exception):
         self.data_policy = data_policy
         self.rate_limit_remaining = rate_limit_remaining
         self.rate_limit_reset = rate_limit_reset
+        self.request_sent = request_sent
 
 
 class LLMSpendCeilingExceeded(Exception):
@@ -452,6 +462,19 @@ def _require_sendable_key(key: str) -> None:
         )
 
 
+# Connect failures that mean the request never left this machine. A connect *timeout* is not here:
+# urllib reports it the same way as a timeout while sending, so it may have gone out.
+_UNSENT_ERRNOS = frozenset({errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH})
+
+
+def _never_sent(e: urllib.error.URLError) -> bool:
+    """Whether a ``URLError`` from ``urlopen`` failed before any byte of the request went out."""
+    reason = e.reason
+    if isinstance(reason, (socket.gaierror, ConnectionRefusedError)):
+        return True
+    return isinstance(reason, OSError) and not isinstance(reason, TimeoutError) and reason.errno in _UNSENT_ERRNOS
+
+
 def _transport_error(e: Exception, *, model: str | None) -> OpenRouterError:
     """An ``unknown`` error for an unexpected transport exception: its type name only, never its text.
 
@@ -486,6 +509,7 @@ def _complete_attempts(
 ) -> CompletionResult:
     """Send ``req`` with :func:`complete`'s retries; return the result or raise the final OpenRouterError."""
     last_err: OpenRouterError | None = None
+    sent = False  # whether any attempt may have reached the provider (#1519)
     for attempt in range(DEFAULT_MAX_ATTEMPTS):
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
@@ -514,6 +538,7 @@ def _complete_attempts(
                 f"Could not reach OpenRouter ({e.reason}).",
                 kind="network",
                 model=model_log_id,
+                request_sent=not _never_sent(e),
             )
         except OpenRouterError as oe:
             # _parse_response can raise OpenRouterError directly (malformed/etc).
@@ -546,6 +571,8 @@ def _complete_attempts(
             raise _transport_error(e, model=model_log_id) from None
 
         assert last_err is not None  # set in every except branch above
+        sent = sent or last_err.request_sent
+        last_err.request_sent = sent
         if last_err.kind not in RETRY_KINDS:
             _note_model_unavailable(role, last_err, roles_dir=roles_dir)
             raise last_err

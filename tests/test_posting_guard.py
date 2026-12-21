@@ -120,9 +120,7 @@ def test_a_changed_character_is_rejected(old: str, new: str) -> None:
     assert reason_of(source, source.replace(old, new)) == "added_or_moved"
 
 
-def test_an_added_number_prefix_is_rejected_and_a_renumbered_one_is_accepted() -> None:
-    source = "Steps\n1. Open the door for the driver\n2. Check the load against the sheet\n"
-    assert check_tidy(source, "Steps\n\n7. Open the door for the driver\n8. Check the load against the sheet\n").ok
+def test_an_added_number_prefix_is_rejected() -> None:
     plain = "Open the door for the driver\nCheck the load against the sheet\n"
     assert reason_of(plain, "99. Open the door for the driver\nCheck the load against the sheet\n") == "added_or_moved"
 
@@ -322,3 +320,66 @@ def test_a_long_run_of_blank_lines_is_judged_quickly() -> None:
         start = time.perf_counter()
         check_tidy(source, md)
         assert time.perf_counter() - start < 0.5
+
+
+# --------------------------------------------------------------------------- #1519
+
+
+SALARY = "Pay\n\nThe salary is 80,000 - 100,000 a year for this planner role, paid every two weeks.\n"
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        "80,000 100,000",  # the dash dropped
+        "80,000 — 100,000",  # an em dash swapped in
+        "80,000 - - 100,000",  # an extra dash added
+    ],
+)
+def test_a_dash_inside_a_line_is_a_word(new: str) -> None:
+    assert check_tidy(SALARY, SALARY).ok
+    assert reason_of(SALARY, SALARY.replace("80,000 - 100,000", new)) == "added_or_moved"
+
+
+def test_an_added_dash_between_words_is_rejected() -> None:
+    source = "Pay\n\nThe salary is 80,000 to 100,000 a year for this planner role, paid every two weeks.\n"
+    assert reason_of(source, source.replace("80,000 to", "80,000 - to")) == "added_or_moved"
+
+
+def test_an_inline_dash_turned_into_a_list_marker_is_layout_but_not_dropped() -> None:
+    source = "What you will do - Answer the questions by email and chat - Find the cause of it\n"
+    md = "## What you will do\n\nAnswer the questions by email and chat\n- Find the cause of it\n"
+    assert reason_of(source, md) == "added_or_moved"
+
+
+def test_a_leading_marker_on_its_own_line_is_still_layout() -> None:
+    source = "Steps\n– Open the door for the driver\n• Check the load against the sheet\n"
+    md = "## Steps\n\n- Open the door for the driver\n- Check the load against the sheet\n"
+    assert check_tidy(source, md).ok
+
+
+def test_a_bullet_may_not_become_a_numbered_item() -> None:
+    source = "Steps\n- Open the door for the driver\n- Check the load against the sheet\n"
+    md = "Steps\n\n1. Open the door for the driver\n2. Check the load against the sheet\n"
+    assert reason_of(source, md) == "number_changed"
+
+
+def test_a_numbered_item_may_not_change_its_number() -> None:
+    source = "Steps\n1. Open the door for the driver\n2. Check the load against the sheet\n"
+    assert check_tidy(source, source).ok
+    assert check_tidy(source, source.replace("1. ", "1) ")).ok
+    md = "Steps\n\n7. Open the door for the driver\n8. Check the load against the sheet\n"
+    assert reason_of(source, md) == "number_changed"
+    assert reason_of(source, source.replace("2. Check", "3. Check")) == "number_changed"
+
+
+def test_renumbering_that_restores_the_source_lists_own_sequence_is_accepted() -> None:
+    source = "Steps\n1. Open the door for the driver\n1. Check the load against the sheet\n1. Sign the sheet\n"
+    md = "Steps\n\n1. Open the door for the driver\n2. Check the load against the sheet\n3. Sign the sheet\n"
+    assert check_tidy(source, md).ok
+    # A second list in the source starts its own sequence.
+    two = source + "\nThen\n\n1. Close the door behind you\n1. Lock the gate on the way out\n"
+    md_two = md + "\nThen\n\n1. Close the door behind you\n2. Lock the gate on the way out\n"
+    assert check_tidy(two, md_two).ok
+    # Continuing the first list's count into the second is not the source's sequence.
+    assert reason_of(two, md_two.replace("1. Close", "4. Close").replace("2. Lock", "5. Lock")) == "number_changed"

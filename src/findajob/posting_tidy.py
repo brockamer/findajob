@@ -121,7 +121,7 @@ def posting_eligible(raw: str | None, synthetic: bool, *, source: str | None = N
 
     ``source`` is ``source_text(raw)`` when the caller already has it.
     """
-    if synthetic or not raw or posting_format.is_placeholder(raw) or not jd_is_usable(raw):
+    if synthetic or not raw or not jd_is_usable(raw):  # jd_is_usable refuses a fetch stand-in
         return False
     if source is None:
         source = posting_format.source_text(raw)
@@ -214,9 +214,10 @@ def tidy_posting(conn: sqlite3.Connection, job_id: str) -> TidyOutcome:
 
     The attempt is claimed (and committed) before the call, so a second caller makes none. A call
     that was made and gave nothing usable (cut off, empty, a guard reject, a billed error) keeps the
-    claim and is never retried for that text; so is a timeout or dropped connection. A pause, the spend
-    ceiling, any other unbilled error or an unexpected exception gives the claim back. Nothing here is
-    a failure of the page: the plain layout stays whatever the outcome.
+    claim and is never retried for that text; so is a timeout or dropped connection, which may have
+    reached the provider. A pause, the spend ceiling, a connection that never left this machine (a name
+    that did not resolve, a refused connection), any other unbilled error or an unexpected exception
+    gives the claim back. Nothing here is a failure of the page: the plain layout stays whatever the outcome.
     """
     row = conn.execute(
         "SELECT raw_jd_text, jd_clean_md, jd_clean_key, synthetic FROM jobs WHERE id = ?", (job_id,)
@@ -244,9 +245,10 @@ def tidy_posting(conn: sqlite3.Connection, job_id: str) -> TidyOutcome:
         return _release(conn, job_id, key, "spend_ceiling")
     except OpenRouterError as e:
         if e.cost_usd is None:
-            if e.kind == "network":
+            if e.kind == "network" and e.request_sent:
                 # A timeout or a dropped connection may still have been billed and may happen again:
-                # keep the claim, so reopening the page cannot start the call over and over.
+                # keep the claim, so reopening the page cannot start the call over and over. A name
+                # that did not resolve or a refused connection sent nothing: give the claim back.
                 log_event("posting_tidy_failed", job_id=job_id, kind=e.kind)
                 return TidyOutcome("rejected", reason=e.kind)
             return _release(conn, job_id, key, "unbilled_error")

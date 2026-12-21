@@ -380,6 +380,21 @@ def test_a_timeout_or_dropped_connection_keeps_the_claim_so_a_reopen_does_not_ca
     assert [n for n, _ in events] == ["posting_tidy_failed"]
 
 
+def test_a_connection_that_never_reached_the_provider_releases_the_claim(
+    conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, events: list
+) -> None:
+    # #1519: a DNS failure or a refused connection sent nothing, so a later open may try again.
+    _job(conn, _POSTING)
+    fake = _fake(monkeypatch, OpenRouterError("refused", kind="network", request_sent=False))
+    out = posting_tidy.tidy_posting(conn, "j1")
+    assert (out.status, out.reason) == ("released", "unbilled_error")
+    assert posting_tidy.has_attempt(_row(conn)) is False
+    assert _cost_rows(conn) == []
+    fake.outcome = _result(_GOOD_MD)
+    assert posting_tidy.tidy_posting(conn, "j1").status == "tidied"
+    assert len(fake.calls) == 2
+
+
 @pytest.mark.parametrize("exc", [RuntimeError("boom"), KeyboardInterrupt()])
 def test_an_unexpected_exception_releases_the_claim_and_propagates(
     conn: sqlite3.Connection, base: Path, monkeypatch: pytest.MonkeyPatch, exc: BaseException
@@ -465,6 +480,7 @@ def test_a_role_without_a_model_makes_the_clean_up_unavailable(base: Path) -> No
     [
         (_POSTING, 1),  # a synthetic (speculative) job
         ("[No description available]", 0),  # a placeholder
+        ("[ERROR fetching JD: HTTP 500\n" + "upstream said no. " * 40 + "]", 0),  # a long stand-in (#1519)
         ("Short posting. " * 5, 0),  # under 400 characters
         ("403 forbidden " + _POSTING, 0),  # not a usable posting
         ("", 0),
