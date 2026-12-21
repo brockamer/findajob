@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.2] — 2026-12-20
+
 ### Fixed
 
 - A reason ticked as "The title itself was the problem" no longer counts against job titles when its answer on Settings → Reject reasons is "The company" or "Just this posting". That now includes a reason left on the answer findajob chose for it, such as Geography or Compensation. Only reasons answered "The kind of job", and your own reasons with no answer yet, still teach title rules. A pending "Hide jobs with … in the title?" suggestion built on those passes shrinks or goes away at the next weekly refresh. There is nothing to do on upgrade (#1559).
@@ -2168,7 +2170,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.1...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.2...HEAD
+[0.48.2]: https://github.com/brockamer/findajob/releases/tag/v0.48.2
 [0.48.1]: https://github.com/brockamer/findajob/releases/tag/v0.48.1
 [0.48.0]: https://github.com/brockamer/findajob/releases/tag/v0.48.0
 [0.47.0]: https://github.com/brockamer/findajob/releases/tag/v0.47.0
