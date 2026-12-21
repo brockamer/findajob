@@ -161,6 +161,11 @@ def _discoveries(generated: str, names: list[str]) -> Setup:
     return setup
 
 
+def _paused(base: Path, _mp: pytest.MonkeyPatch) -> None:
+    (base / "config").mkdir(exist_ok=True)
+    (base / "config" / "search_pause.json").write_text('{"paused_since": "2026-03-01T00:00:00+00:00"}\n')
+
+
 def _emails(confirmed: int, pending: int, *, reassigned: int = 0) -> Setup:
     def setup(base: Path, _mp: pytest.MonkeyPatch) -> None:
         n = 0
@@ -399,6 +404,16 @@ LEARNED_CASES = [
             "Including Lakeside Supply, Riverbend Goods and Lakeside Freight.",
         ),
         absent=(NEVER_RUN, "No companies in the last search", "2 days ago"),
+    ),
+    _learned(
+        "companies-stale-while-paused",
+        _discoveries("2026-03-05T04:00:00+00:00", ["Lakeside Supply", "Riverbend Goods", "Lakeside Freight"]),
+        _paused,
+        expect=(
+            "3 companies, updated 13 days ago.",
+            "Including Lakeside Supply, Riverbend Goods and Lakeside Freight.",
+        ),
+        absent=(NEVER_RUN, "No companies in the last search", "2 days ago", STALE_NOTE),
     ),
     # Emails you confirmed: none, one, several with one waiting, none with several waiting.
     _learned(

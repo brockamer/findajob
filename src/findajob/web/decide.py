@@ -83,7 +83,9 @@ FREE_KINDS: dict[str, tuple[str, ...]] = {
     "free_prep": job_actions.FREE_KINDS["free_prep"],
     "free_search": ("triage",),  # Search now refused by free mode (Open question 1, A)
 }
-NOTICE_CODES: frozenset[str] = frozenset({*_ERROR_NOTICES, *FREE_KINDS})
+# A live sentence like the free-mode ones: the route shows it only while the search is paused (#1467).
+SEARCH_PAUSED_CODE = "search_paused"
+NOTICE_CODES: frozenset[str] = frozenset({*_ERROR_NOTICES, *FREE_KINDS, SEARCH_PAUSED_CODE})
 _DONE_NOTICES: dict[str, str] = {"hidden": job_actions.DONE_NOTICES["hidden"]}
 
 
@@ -139,7 +141,7 @@ def next_search_words(now: datetime) -> str | None:
     run = next_triage_time(now=now)
     if run is None:
         return None
-    clock = run.strftime("%-I:%M %p")
+    clock = "midnight" if (run.hour, run.minute) == (0, 0) else run.strftime("%-I:%M %p")
     days = (run.date() - now.date()).days
     night = run.hour >= _TONIGHT_FROM_HOUR or run.hour < _TONIGHT_BEFORE_HOUR
     if days <= 0:

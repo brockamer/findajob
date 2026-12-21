@@ -198,3 +198,61 @@ def test_dispatch_subprocess_failure_releases_slug_via_cron_finished(
     assert '"status": "failed"' in finished_lines[0]
     failed_lines = [line for line in log_text.splitlines() if '"event": "web_cron_dispatch_failed"' in line]
     assert len(failed_lines) == 1
+
+
+# ── the search pause (#1467) ───────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def tools_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from fastapi.testclient import TestClient
+
+    from findajob.onboarding import mark_complete
+    from findajob.web.app import create_app
+    from tests.conftest import init_test_db
+
+    init_test_db(tmp_path / "pipeline.db")
+    (tmp_path / "companies").mkdir()
+    (tmp_path / "logs").mkdir()
+    monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "logs" / "pipeline.jsonl"))
+    monkeypatch.setattr("findajob.web.cron_dispatch.check_launch_gate", lambda conn: None)
+    mark_complete(tmp_path)
+    app = create_app(companies_root=tmp_path / "companies", db_path=tmp_path / "pipeline.db", base_root=tmp_path)
+    return TestClient(app, follow_redirects=False)
+
+
+def _write_pause(base: Path) -> None:
+    (base / "config").mkdir(exist_ok=True)
+    (base / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}\n')
+
+
+@pytest.mark.parametrize("slug", ["triage", "discover", "notify-stats"])
+def test_paused_tools_run_now_refuses_a_paused_job(tools_client, tmp_path: Path, slug: str) -> None:
+    from findajob.web import pause_words
+    from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
+
+    _write_pause(tmp_path)
+    with patch("subprocess.Popen") as popen:
+        resp = tools_client.post(f"/tools/trigger-cron/{slug}")
+    popen.assert_not_called()
+    assert resp.status_code == 409
+    assert resp.headers[TOAST_DETAIL_HEADER] == "1"
+    assert resp.json()["detail"] == pause_words.REFUSED_TOAST
+    log = tmp_path / "logs" / "pipeline.jsonl"
+    assert not log.exists() or log.read_text() == ""
+
+
+@pytest.mark.parametrize("slug", ["detect-rejections", "watchdog", "notify-health"])
+def test_paused_tools_run_now_still_launches_a_job_that_keeps_running(tools_client, tmp_path: Path, slug: str) -> None:
+    _write_pause(tmp_path)
+    with patch("subprocess.Popen") as popen:
+        resp = tools_client.post(f"/tools/trigger-cron/{slug}")
+    popen.assert_called_once()
+    assert resp.status_code == 303
+
+
+def test_pause_refusal_wins_over_free_mode_in_the_search_refusal_code(tmp_path: Path, free_mode_on) -> None:
+    from findajob.web.launch_refusal import search_paused_refusal
+    from findajob.web.routes.board_actions import _search_refusal_code
+
+    assert _search_refusal_code(search_paused_refusal(), tmp_path) == "search_paused"

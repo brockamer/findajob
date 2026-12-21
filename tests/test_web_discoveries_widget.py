@@ -223,3 +223,21 @@ def test_dashboard_widget_link_target(client: TestClient, tmp_path: Path) -> Non
     )
     r = client.get("/board/dashboard")
     assert "/config/files/candidate_context/discovered_companies.md" in r.text
+
+
+@pytest.mark.classic_pages
+def test_dashboard_widget_stale_while_paused_shows_the_plain_form(client: TestClient, tmp_path: Path) -> None:
+    """#1467: a run the pause skipped is not reported as one the cron may have skipped."""
+    from datetime import timedelta
+
+    stale_date = (date.today() - timedelta(days=STALE_THRESHOLD_DAYS + 5)).isoformat()
+    _write_json(
+        tmp_path,
+        {"generated_at": stale_date, "companies": [{"name": "Old Co"}]},
+    )
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}\n')
+    r = client.get("/board/dashboard")
+    assert r.status_code == 200
+    assert "weekly cron may have skipped" not in r.text
+    assert f"(updated {stale_date})" in r.text

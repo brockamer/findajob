@@ -37,7 +37,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import openrouter_credits
+from findajob import openrouter_credits, search_pause
 from findajob.config_loader import load_spend_ceiling
 from findajob.db import read_snapshot
 from findajob.timeutil import local_zoneinfo
@@ -94,6 +94,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
     budget = setup_reminders.budget_reminder(request.cookies, ceiling_set=ceiling is not None)
     reasons = reject_reasons()
     title_rules = title_rule_patterns()
+    paused = search_pause.is_paused(base_root)  # a file read, before the snapshot
     # Configured and sendable: a token that cannot go in a header would only make the button fail.
     can_update = watchtower.watchtower_token_usable()
     with read_snapshot(db):
@@ -118,6 +119,7 @@ def _home(request: Request, background_tasks: BackgroundTasks, db: sqlite3.Conne
             can_update=can_update,
             sources_empty=sources_empty,
             title_rules=title_rules,
+            paused=paused,
         )
 
 

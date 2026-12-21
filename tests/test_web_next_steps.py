@@ -1108,3 +1108,48 @@ def test_one_request_reads_the_budget_exactly_once(
     monkeypatch.setattr(setup_reminders, "load_spend_ceiling", counted)
     assert client.get(url, headers=HX).status_code == 200
     assert reads == [ceiling]
+
+
+# ── the search pause (#1467) ───────────────────────────────────────────────────
+
+
+def _pause(base: Path) -> None:
+    (base / "config").mkdir(exist_ok=True)
+    (base / "config" / "search_pause.json").write_text('{"paused_since": "2026-03-01T00:00:00+00:00"}\n')
+
+
+def test_paused_all_done_says_so_and_offers_no_search_now(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _pause(base)
+    html = _page(client)
+    text = visible_text(html)
+    assert "All done for today. Your search is paused, so no new jobs come in until you resume it." in text
+    assert "The next search runs" not in text
+    assert _search_form(html) is None and "Search now" not in text
+
+
+def test_paused_first_run_says_it_waits_for_resume(client: TestClient, base: Path) -> None:
+    _pause(base)
+    html = _page(client)
+    text = visible_text(html)
+    assert "Your first search hasn't run yet. Your search is paused, so it won't run until you resume it." in text
+    assert _search_form(html) is None and "Search now" not in text
+
+
+def test_a_running_search_wins_over_the_paused_empty_state(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    _pause(base)
+    monkeypatch.setattr(next_route, "is_currently_running", lambda slug, root: slug == "triage")
+    assert decide.SEARCHING in visible_text(_page(client))
+
+
+def test_pausing_changes_the_poll_digest(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="rj", stage="rejected")
+    before = (
+        client.get("/next/steps", headers=HX).headers.get("HX-Digest") or client.get("/next/steps", headers=HX).text
+    )
+    _pause(base)
+    after = client.get("/next/steps", headers=HX).headers.get("HX-Digest") or client.get("/next/steps", headers=HX).text
+    assert before != after

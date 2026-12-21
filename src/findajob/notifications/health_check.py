@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from findajob import paths, search_pause
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
 from findajob.fetchers import dead_boards_store
 from findajob.fetchers.adapters.registry import SkippedSource
@@ -433,8 +434,20 @@ def _low_scoring_rows(conn: sqlite3.Connection, cutoff: str) -> list[sqlite3.Row
     ).fetchall()
 
 
+UNREADABLE_PAUSE_LINE = (
+    "WARN: findajob couldn't read config/search_pause.json, so it treats your search as paused. "
+    "Resume it under Settings \u2192 Pause search to fix this."
+)
+
+
+def _pause_state() -> search_pause.PauseState:
+    """The pause, read once. The real BASE goes in as ``None`` so a test's isolation of it holds."""
+    return search_pause.state(None if BASE == paths.BASE else BASE)
+
+
 def cmd_health_check() -> None:
     events = recent_log_events(hours=25)
+    pause = _pause_state()
 
     # Check triage ran (triage.py logs 'pipeline_complete')
     triage_events = [e for e in events if e.get("event") == "pipeline_complete"]
@@ -461,7 +474,9 @@ def cmd_health_check() -> None:
         )
         for e in triage_terminated[:2]:
             issues.append(f"  • {e.get('ts', '?')}: {e.get('note', '?')}")
-    elif not triage_ok:
+    elif not triage_ok and not (
+        pause.paused or any(e.get("event") in ("search_resumed", "triage_skipped_paused") for e in events)
+    ):
         issues.append("WARN: pipeline_complete not seen in last 25h")
     if not poll_ok:
         issues.append("WARN: watchdog_run not seen in last 25h")
@@ -585,10 +600,13 @@ def cmd_health_check() -> None:
             f"WARN: {null_score_count} null-score jobs in manual_review "
             "(scorer failure — check OpenRouter / pipeline.jsonl)"
         )
-    if real_review_count > REVIEW_BACKLOG_WARN:
+    if real_review_count > REVIEW_BACKLOG_WARN and not pause.paused:
         issues.append(
             f"WARN: {real_review_count} real-flag jobs in manual_review backlog (threshold: {REVIEW_BACKLOG_WARN})"
         )
+
+    if pause.unreadable:
+        issues.append(UNREADABLE_PAUSE_LINE)
 
     # Target company jobs scored 3-6 in the last N days (potential mis-scores worth reviewing).
     # Score 1-2 are excluded — prefilter hard rejects or clear mismatches, not actionable.

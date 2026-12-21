@@ -1,5 +1,6 @@
 {# Discoveries widget — #288 Section B.
-   `discoveries` is a DiscoveriesSummary or None. None renders the never-run state. #}
+   `discoveries` is a DiscoveriesSummary or None. None renders the never-run state.
+   `search_paused` (#1467): a paused search skips the weekly run on purpose, so no stale warning. #}
 <div class="mb-3 px-3 py-2 rounded-sm bg-slate-50 border border-slate-200 text-sm text-slate-700 flex flex-wrap items-center gap-x-2">
   <span aria-hidden="true">🔍</span>
   <span class="font-medium">Discoveries:</span>
@@ -9,7 +10,7 @@
     <span>0 companies this run</span>
     <span class="text-slate-500">(updated {{ discoveries.generated_at_date }})</span>
     <a href="/config/files/candidate_context/discovered_companies.md" class="text-blue-700 hover:underline">view</a>
-  {% elif discoveries.is_stale %}
+  {% elif discoveries.is_stale and not search_paused %}
     <span>{{ discoveries.count }} companies</span>
     <span class="text-amber-700">— last run {{ discoveries.generated_at_date }} ({{ discoveries.days_since }}d ago, weekly cron may have skipped)</span>
     <a href="/config/files/candidate_context/discovered_companies.md" class="text-blue-700 hover:underline">view</a>

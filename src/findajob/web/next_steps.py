@@ -54,6 +54,7 @@ from findajob.web import (
     job_story,
     learned,
     new_matches,
+    pause_words,
     rejection_words,
     rule_button_words,
     spending,
@@ -1005,7 +1006,7 @@ def in_flight(db: sqlite3.Connection) -> bool:
 class Empty:
     """What the page says when it has nothing to ask.
 
-    ``kind`` is ``first_run``, ``all_done`` or ``searching``. ``search_now`` is true when the page
+    ``kind`` is ``first_run``, ``all_done``, ``searching`` or ``paused``. ``search_now`` is true when the page
     offers the Search now button.
     """
 
@@ -1051,13 +1052,20 @@ def _empty(
     search_enabled: Callable[[], bool],
     searching: Callable[[], bool],
     has_researching: bool,
+    paused: bool = False,
 ) -> Empty | None:
-    """The empty state. Each search fact is read here, only when the state needs it."""
+    """The empty state. Each search fact is read here, only when the state needs it.
+
+    While the search is paused (#1467) the state says so and offers no Search now. A running search
+    still comes first.
+    """
     first_run = not db.execute("SELECT EXISTS (SELECT 1 FROM jobs)").fetchone()[0]
     if has_researching and not first_run:
         return None  # something is still being worked on, so the day is not done
     if searching():
         return Empty("searching", decide.SEARCHING, False)
+    if paused:
+        return Empty("paused", pause_words.FIRST_RUN if first_run else pause_words.NEXT_ALL_DONE, False)
     next_search = when()
     if first_run:
         return Empty("first_run", decide.first_run_text(next_search), search_enabled())
@@ -1087,6 +1095,7 @@ def build(
     can_update: bool = False,
     sources_empty: bool = False,
     title_rules: Sequence[tuple[str, str]] = (),
+    paused: bool = False,
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
@@ -1107,6 +1116,7 @@ def build(
     ``title_rules`` is the ``(category, pattern)`` pairs of the rules file, read by the route before the
     snapshot; the rules that keep hiding good matches get a card (:func:`rule_check_steps`), right after the
     suggested-rule cards. The main cards come in the order of D2, and ``count`` is how many there are.
+    ``paused`` is ``search_pause.is_paused(base_root)``, read by the route before the snapshot (#1467).
     """
     ready = ready_steps(db, kept, reasons)
     decide_card = decide_step(db, kept)
@@ -1154,7 +1164,12 @@ def build(
         empty=None
         if n
         else _empty(
-            db, when=when, search_enabled=search_enabled, searching=searching, has_researching=bool(researching)
+            db,
+            when=when,
+            search_enabled=search_enabled,
+            searching=searching,
+            has_researching=bool(researching),
+            paused=paused,
         ),
         in_flight=in_flight(db),
         digest="",

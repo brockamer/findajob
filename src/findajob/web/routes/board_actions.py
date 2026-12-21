@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
+from findajob import search_pause
 from findajob.background_tasks import running_prep_sql
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
@@ -31,7 +32,7 @@ from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.job_actions import NOTICES, SENT_KEPT
-from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, free_mode_refusal
+from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, SearchPausedRefusal, free_mode_refusal
 from findajob.web.return_to import DECIDE_PATH, decide_url, wants_decide
 from findajob.web.routes.materials import get_db
 
@@ -1163,6 +1164,8 @@ def trigger_triage(
             source="dashboard_banner",
             redirect_url="/board/dashboard?triage_launched=1",
         )
+    if search_pause.is_paused(base_root):
+        return RedirectResponse(decide_url(n=None, skip=(), error="search_paused"), status_code=303)
     try:
         dispatch_cron("triage", db, base_root, source="decide", redirect_url=DECIDE_PATH)
     except HTTPException as exc:
@@ -1176,17 +1179,22 @@ def _search_refusal_code(exc: HTTPException, base_root: Path) -> str | None:
     """The decide deck's notice for a refused Search now (Open question 1, A).
 
     Calls no gate. It reads the refusal itself, and for a 409 re-reads the state that caused it.
-    ``dispatch_cron`` checks the tile, then a running search, then the budget, then free mode.
+    ``dispatch_cron`` checks the tile, then the pause, then a running search, then the budget, then
+    free mode.
 
+    - A ``SearchPausedRefusal`` (#1467): ``search_paused``, checked first, so a pause that began
+      mid-request still reads as a pause.
     - 402, the budget used up: ``spend_ceiling``.
-    - A 409 that carries ``TOAST_DETAIL_HEADER``: ``free_search``. Only ``free_mode_refusal`` sets
-      it on this path, so the refusal itself says free mode refused; the deck reads the live
+    - A 409 that carries ``TOAST_DETAIL_HEADER``: ``free_search``. Past the pause check above, only
+      ``free_mode_refusal`` sets it on this path, so the refusal itself says free mode refused; the deck reads the live
       sentence. This comes before any re-read, so a state that changed after the refusal cannot
       turn it into another notice.
     - Any other 409: the tile turned off (``search_failed``) or a search already running (no
       code; the deck shows its searching line).
     - Anything else (the launch failing): ``search_failed``.
     """
+    if isinstance(exc, SearchPausedRefusal):
+        return "search_paused"
     if exc.status_code == 402:
         return "spend_ceiling"
     if exc.status_code == 409:

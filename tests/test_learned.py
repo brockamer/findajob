@@ -521,3 +521,12 @@ def test_match_summary_uses_a_given_check_and_does_not_recompute(monkeypatch, tm
         conn.close()
     assert s.verdict == "opposite"
     assert s.jobs == 9
+
+
+def test_companies_stale_note_is_left_out_while_paused(tmp_path):
+    """#1467: a skipped weekly search is expected while the search is paused."""
+    _discovered(tmp_path, "2026-03-08T06:00:00Z", ["Lakeside Supply", "Riverbend Goods"])
+    c = learned.companies(tmp_path, today=date(2026, 3, 20), paused=True)
+    assert c.line == "2 companies, updated 12 days ago."
+    assert "may have been skipped" not in c.line
+    assert c.names_line == "Including Lakeside Supply and Riverbend Goods."

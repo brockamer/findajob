@@ -1114,3 +1114,55 @@ def test_a_free_mode_refusal_wins_over_a_search_that_started_since(
     assert r.status_code == 303
     assert r.headers["location"] == "/decide/?action_error=free_search"
     assert seen == ["triage"]
+
+
+# ── the search pause (#1467) ───────────────────────────────────────────────────
+
+
+def _pause(base: Path) -> Path:
+    path = base / "config" / "search_pause.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('{"paused_since": "2026-03-01T00:00:00+00:00"}\n', encoding="utf-8")
+    return path
+
+
+def test_a_paused_end_says_so_and_offers_no_search_now(client: TestClient, base: Path, schedule: None) -> None:
+    from findajob.web import pause_words
+
+    _seed_out_of_queue(base)
+    _pause(base)
+    html = _page(client)
+    text = _text(html)
+    assert pause_words.DECK_END in text
+    assert _search_form(html) is None and "Search now" not in text
+    assert "The next search runs" not in text
+
+
+def test_a_paused_first_run_says_it_waits_for_resume(client: TestClient, base: Path, schedule: None) -> None:
+    from findajob.web import pause_words
+
+    _pause(base)
+    html = _page(client)
+    text = _text(html)
+    assert pause_words.FIRST_RUN in text
+    assert _search_form(html) is None and "Search now" not in text
+
+
+def test_the_pause_notice_shows_while_paused_and_not_after_resume(client: TestClient, base: Path) -> None:
+    from findajob.web import pause_words
+
+    path = _pause(base)
+    assert pause_words.REFUSED_DECK in _text(_page(client, "?action_error=search_paused"))
+    path.unlink()
+    assert pause_words.REFUSED_DECK not in _page(client, "?action_error=search_paused")
+
+
+def test_a_running_search_still_wins_over_the_paused_end(
+    client: TestClient, base: Path, schedule: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob.web.routes import decide as decide_route
+
+    _seed_out_of_queue(base)
+    _pause(base)
+    monkeypatch.setattr(decide_route, "is_currently_running", lambda slug, root: slug == "triage")
+    assert decide.SEARCHING in _text(_page(client))

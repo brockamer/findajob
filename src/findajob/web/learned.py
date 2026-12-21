@@ -329,8 +329,12 @@ class Companies:
     stale: bool
 
 
-def companies(base_root: Path, *, today: date | None = None, tz: str | None = None) -> Companies:
-    """The weekly company search, from its JSON sidecar (a file read, so call it outside the snapshot)."""
+def companies(base_root: Path, *, today: date | None = None, tz: str | None = None, paused: bool = False) -> Companies:
+    """The weekly company search, from its JSON sidecar (a file read, so call it outside the snapshot).
+
+    While the search is paused (#1467) the weekly run is skipped on purpose, so the line leaves out
+    the "may have been skipped" note.
+    """
     current = today if today is not None else today_local(tz)
     summary = load_discoveries_summary(base_root, today=current, tz=tz)
     if summary is None:
@@ -343,7 +347,7 @@ def companies(base_root: Path, *, today: date | None = None, tz: str | None = No
     if n == 0:
         return Companies(f"No companies in the last search, updated {when}.", "", summary.is_stale)
     line = f"{n} {_plural(n, 'company', 'companies')}, updated {when}."
-    if summary.is_stale:
+    if summary.is_stale and not paused:
         line += COMPANIES_STALE_NOTE
     # A trailing "." would double up with the sentence's own full stop ("Acme Inc..").
     names = [name for name in (raw.rstrip(".") for raw in summary.top_names[:NAMES_MAX]) if name]
