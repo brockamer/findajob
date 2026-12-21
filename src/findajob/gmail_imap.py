@@ -476,6 +476,13 @@ def fetch_new_messages(
                             max_uid = uid
                         break
 
+        if cold_start:
+            end_uid = _mailbox_end_uid(client)
+            if end_uid is not None:
+                # After a bounded cold-start scan the position is the mailbox end, as the rejection
+                # reader does (#1435): a 0 (nothing matched in 30 days) would make the next run
+                # search the mailbox's whole history with UID 1:*.
+                max_uid = max(max_uid, end_uid)
         if skipped:
             log_event("gmail_alerts_skipped", count=skipped)
         return FetchOutcome(

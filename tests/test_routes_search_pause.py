@@ -649,3 +649,18 @@ def test_a_running_search_never_asks_for_the_skip_box(
     for url in ("/next/", "/decide/", "/settings/pause/"):
         assert client.get(url).status_code == 200, url
     assert reads == []
+
+
+def test_a_failed_log_line_after_a_written_window_is_not_reported_as_a_failure(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob import gmail_alert_floor
+
+    def boom(*a: object, **k: object) -> None:
+        raise OSError("log disk full")
+
+    monkeypatch.setattr(gmail_alert_floor, "log_event", boom)
+    _pause(base)
+    r = client.post("/settings/pause/resume", data=_ticked(client))
+    assert r.headers["location"] == "/settings/pause/"
+    assert len(gmail_alert_floor.read_floor(base, address=gmail)) == 1

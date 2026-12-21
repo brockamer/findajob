@@ -82,7 +82,7 @@ def write_floor(base: Path | str | None, *, now: datetime, address: str, paused_
         start = start.replace(microsecond=0) + timedelta(seconds=1)
     new = AlertFloor(skip_from=start, skip_before=now.astimezone(UTC).replace(microsecond=0))
     if new.skip_from >= new.skip_before:
-        return  # a pause shorter than a second: nothing to skip
+        return  # the rounded edges meet (a pause under two seconds): nothing to skip
     windows = list(read_floor(base, address=address, now=datetime.max.replace(tzinfo=UTC)))
     windows.append(new)
     windows = windows[-MAX_WINDOWS:]

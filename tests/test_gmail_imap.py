@@ -293,7 +293,9 @@ def _select_response(uidvalidity: int):
     return ("OK", [b"1234"]), {"UIDVALIDITY": [str(uidvalidity).encode()]}
 
 
-def _make_fake_imap_client(*, uidvalidity: int, search_results: dict[str, list[int]], messages: dict[int, bytes]):
+def _make_fake_imap_client(
+    *, uidvalidity: int, search_results: dict[str, list[int]], messages: dict[int, bytes], uidnext: int | None = None
+):
     """Build a MagicMock IMAP client that simulates SELECT/SEARCH/FETCH.
 
     ``search_results`` maps sender → list of UIDs. ``messages`` maps UID → raw bytes.
@@ -304,6 +306,8 @@ def _make_fake_imap_client(*, uidvalidity: int, search_results: dict[str, list[i
 
     def select_side_effect(mailbox, **kwargs):
         client.untagged_responses = {"UIDVALIDITY": [str(uidvalidity).encode()]}
+        if uidnext is not None:
+            client.untagged_responses["UIDNEXT"] = [str(uidnext).encode()]
         return ("OK", [b"1234"])
 
     client.select = MagicMock(side_effect=select_side_effect)
@@ -419,6 +423,31 @@ def test_fetch_uidvalidity_change_triggers_cold_restart(fake_config, state_path)
     # The renumbered mailbox is read from its own start: both messages, and the new
     # position is the new mailbox's, never the old 12345 (#1469 re-look).
     assert len(outcome.messages) == 2
+    assert outcome.new_uid == 51
+
+
+def test_cold_start_with_no_recent_alert_moves_to_the_mailbox_end_not_zero(fake_config, state_path):
+    """A renumbered mailbox with no alert in the 30-day window must not save position 0: the
+    next run would search ``UID 1:*``, the mailbox's whole history (#370, #1469 re-look)."""
+    state = gmail_imap.GmailState(last_uid=12345, last_uidvalidity=11111)
+    fake_client = _make_fake_imap_client(
+        uidvalidity=22222, search_results={"jobalerts-noreply@linkedin.com": []}, messages={}, uidnext=900
+    )
+    with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", return_value=fake_client):
+        outcome = gmail_imap.fetch_new_messages(fake_config, state)
+    assert outcome.messages == []
+    assert outcome.new_uid == 899
+
+
+def test_cold_start_without_uidnext_keeps_the_highest_match(fake_config, state_path):
+    state = gmail_imap.GmailState(last_uid=12345, last_uidvalidity=11111)
+    fake_client = _make_fake_imap_client(
+        uidvalidity=22222,
+        search_results={"jobalerts-noreply@linkedin.com": [50, 51]},
+        messages={50: b"From: a@example.com\r\n\r\n", 51: b"From: a@example.com\r\n\r\n"},
+    )
+    with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", return_value=fake_client):
+        outcome = gmail_imap.fetch_new_messages(fake_config, state)
     assert outcome.new_uid == 51
 
 
