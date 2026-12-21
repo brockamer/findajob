@@ -24,12 +24,12 @@ from dataclasses import dataclass
 
 import nh3
 
-from findajob.classification import MIN_USABLE_JD_CHARS
+from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder
 
 # Bump when the role prompt or the guard changes, in a release: every posting then misses its cache
 # and may be tidied once more. The role file is deliberately not hashed. It is editable, and a
 # hash of it would quietly re-bill every posting after an edit.
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: the guard keeps in-line dashes and list numbers (#1519)
 
 
 def cache_key(raw: str | None) -> str:
@@ -82,16 +82,6 @@ _BLOCK_TAG_RE = re.compile(r"<(?:p|div|li|ul|ol|br|h[1-6])\b", re.IGNORECASE)
 _BLOCK_TAG_SUB_RE = re.compile(r"</?(?:p|div|li|ul|ol|br|h[1-6])\b[^<>]{0,500}>", re.IGNORECASE)
 _LIST_ITEM_TAG_RE = re.compile(r"<li\b[^<>]{0,500}>", re.IGNORECASE)
 _LOOKS_LIKE_HTML_MIN = 3
-_PLACEHOLDER_RE = re.compile(
-    r"^\[(?:No description available|No URL available|ERROR fetching JD|LinkedIn JD unavailable)", re.IGNORECASE
-)
-_PLACEHOLDER_MAX_CHARS = 300
-
-
-def is_placeholder(text: str | None) -> bool:
-    """True for the bracketed stand-ins findajob stores when it had no posting to save."""
-    stripped = (text or "").strip()
-    return bool(_PLACEHOLDER_RE.match(stripped)) and stripped.endswith("]") and len(stripped) <= _PLACEHOLDER_MAX_CHARS
 
 
 def _strip_html(text: str) -> str:
@@ -280,7 +270,7 @@ def format_plain(source: str | None) -> list[Block]:
 
     ``source`` is the output of :func:`source_text`. Placeholders and empty text give ``[]``.
     """
-    if not source or not source.strip() or is_placeholder(source):
+    if not source or not source.strip() or is_fetch_placeholder(source):
         return []
     raw_blocks: list[list[str]] = []
     current: list[str] = []
@@ -364,19 +354,23 @@ def _reject(reason: str, kept_share: float = 0.0) -> TidyCheck:
 
 
 _BULLET_RE = re.compile(r"^\s*[-*+•·▪◦●‣–—]\s+")
-_NUMBER_RE = re.compile(r"^\s*\(?\d{1,3}[.)]\s+")
-# A bare dash or bullet sign between words is a list marker a flattened page left inline
-# ("What you will do - Answer ..."). It is not a word on either side of the comparison.
+_NUMBER_RE = re.compile(r"^\s*\(?(\d{1,3})[.)]\s+")
+# A bare dash or bullet sign between words. Inside a line it is a word ("80,000 - 100,000"), so it
+# must come through unchanged. It may also be a list marker a flattened page left inline ("What
+# you will do - Answer ..."): an output line that starts with a bullet marker may stand for it.
 _BARE_MARKS = frozenset("-•·▪◦●‣–—")
+# Put into the output's word list where an output line starts with a bullet marker. Code tells a
+# bullet by its place (the ``bullets`` set), never by this value, so an output word cannot pose as one.
+_OUT_BULLET = "\x00"
 
 
 @dataclass(frozen=True)
 class _Line:
-    """One line, normalised: NFKC, its leading list marker and bare dashes removed, split on whitespace."""
+    """One line, normalised: NFKC, its leading list marker removed, split on whitespace."""
 
     words: tuple[str, ...]
     marked: bool  # it began with a list marker
-    numbered: bool  # ... a number marker
+    number: int | None  # the number of its number marker, if it began with one
     alnum: int  # the words that count for the kept share
 
 
@@ -384,12 +378,80 @@ def _norm_line(line: str, *, output: bool) -> _Line:
     line = unicodedata.normalize("NFKC", line)
     if output:
         line = _HEADING_MARK_RE.sub("", line, count=1)
-    numbered = _NUMBER_RE.match(line) is not None
-    marked = numbered or _BULLET_RE.match(line) is not None
+    number_match = _NUMBER_RE.match(line)
+    marked = number_match is not None or _BULLET_RE.match(line) is not None
     if marked:
-        line = (_NUMBER_RE if numbered else _BULLET_RE).sub("", line, count=1)
-    words = tuple(w for w in line.split() if w not in _BARE_MARKS)
-    return _Line(words, marked, numbered, len(_WORD_RE.findall(" ".join(words).casefold())))
+        line = (_NUMBER_RE if number_match else _BULLET_RE).sub("", line, count=1)
+    words = tuple(line.split())
+    if all(w in _BARE_MARKS for w in words):
+        words = ()  # a line of only dashes is a separator, not text
+    number = int(number_match.group(1)) if number_match else None
+    return _Line(words, marked, number, len(_WORD_RE.findall(" ".join(words).casefold())))
+
+
+def _list_sequence(src: list[_Line], src_raw: list[int]) -> list[int | None]:
+    """For each numbered source line, the number its place in its list would give it.
+
+    A list is a run of numbered lines on consecutive source lines (no blank or text line between
+    them) whose numbers go up, or that all carry the same number ("1. 1. 1."). A number that goes
+    back down, or rises after two or more equal numbers, starts a new list. Its count starts at the
+    number of its first item. ``None`` for a line without a number marker.
+    """
+    out: list[int | None] = []
+    expected: int | None = None
+    prev: int | None = None  # the previous numbered line's own number, within the run
+    all_same = True
+    run_len = 0
+    for k, line in enumerate(src):
+        number = line.number
+        if number is None:
+            expected = prev = None
+            run_len = 0
+            out.append(None)
+            continue
+        adjacent = k > 0 and src_raw[k] == src_raw[k - 1] + 1
+        if expected is None or prev is None or not adjacent:
+            continues = False
+        elif all_same and run_len > 1:
+            continues = number == prev  # "1. 1. 1." stays one list only while every number is the same
+        else:
+            continues = number > prev or (all_same and number == prev)
+        if continues:
+            assert expected is not None and prev is not None
+            all_same = all_same and number == prev
+            expected += 1
+            run_len += 1
+        else:
+            expected = number
+            all_same = True
+            run_len = 1
+        prev = number
+        out.append(expected)
+    return out
+
+
+def _match_line(words: tuple[str, ...], flat: list[str], q: int, bullet_at: frozenset[int]) -> int:
+    """Match source ``words`` against ``flat`` from ``q`` where ``flat`` holds output bullets.
+
+    An output bullet stands for a source bare mark at the same place, or is layout (a line cut and
+    given a marker). Returns the output words used, ``-1`` when a word differs, and ``-2`` when the
+    output ends first (a partial line).
+    """
+    i = 0
+    j = q
+    while i < len(words):
+        if j >= len(flat):
+            return -2
+        if j in bullet_at:
+            j += 1
+            if words[i] in _BARE_MARKS:
+                i += 1
+            continue
+        if flat[j] != words[i]:
+            return -1
+        i += 1
+        j += 1
+    return j - q
 
 
 def check_tidy(source: str, md: str) -> TidyCheck:
@@ -397,16 +459,20 @@ def check_tidy(source: str, md: str) -> TidyCheck:
 
     ``source`` is :func:`source_text` of the stored posting; ``md`` is a model's output. Both are cut
     into lines and normalised: NFKC, the leading list marker removed (on the output a heading ``#``
-    run too), bare dashes and bullet signs removed, whitespace split. The output's words must then
-    be the words of some of the source's lines, whole, in order, character for character and case
-    included. Where the output breaks its lines is layout and is free: a line may be joined to the
-    next or cut at a word. Source lines left out before the first kept line and after the last are
-    page chrome. A line left out between kept lines must be short and stand alone in the source (a
-    button, not the tail of a wrapped paragraph). A number marker the output puts on text that did
-    not start a numbered source line is a changed word. The walk looks at each source line a bounded
-    number of times, so the time does not depend on the text. A rejection reason is one of
-    ``empty_source``, ``empty``, ``too_short``, ``markup``, ``too_complex``, ``added_or_moved``,
-    ``partial_line``, ``long_middle_deletion`` and ``too_much_removed``.
+    run too), whitespace split. The output's words must then be the words of some of the source's
+    lines, whole, in order, character for character and case included. A dash inside a line is a
+    word; an output line that starts with a bullet marker may take the place of a source dash
+    between words (a list the page flattened into one line). Where the output breaks its lines is
+    layout and is free: a line may be joined to the next or cut at a word. Source lines left out
+    before the first kept line and after the last are page chrome. A line left out between kept
+    lines must be short and stand alone in the source (a button, not the tail of a wrapped
+    paragraph). A number marker the output puts on text that did not start a marked source line is
+    a changed word. On a source line that had a bullet, or with a number other than its own or the
+    one its place in its source list gives it, the reason is ``number_changed``. The walk looks at
+    each source line a bounded number of times, so the time does not depend on the text. A
+    rejection reason is one of ``empty_source``, ``empty``, ``too_short``, ``markup``,
+    ``too_complex``, ``added_or_moved``, ``number_changed``, ``partial_line``,
+    ``long_middle_deletion`` and ``too_much_removed``.
     """
     raw_lines = _lines(source)
     src: list[_Line] = []
@@ -430,14 +496,21 @@ def check_tidy(source: str, md: str) -> TidyCheck:
     if len(src) > _MAX_LINES or len(out_lines) > _MAX_LINES:
         return _reject("too_complex")
     flat: list[str] = []
-    number_marks: list[int] = []  # where in ``flat`` an output line began with a number marker
+    number_marks: list[tuple[int, int]] = []  # (where in ``flat``, the number) for each numbered output line
+    bullets: list[int] = []  # where in ``flat`` an output bullet stands
     for raw in out_lines:
         line = _norm_line(raw, output=True)
-        if line.numbered and line.words:
-            number_marks.append(len(flat))
+        if not line.words:
+            continue
+        if line.number is not None:
+            number_marks.append((len(flat), line.number))
+        elif line.marked:
+            bullets.append(len(flat))
+            flat.append(_OUT_BULLET)
         flat.extend(line.words)
     if not flat:
         return _reject("empty")
+    bullet_at = frozenset(bullets)
 
     by_first: dict[str, list[int]] = {}
     for i, line in enumerate(src):
@@ -445,31 +518,41 @@ def check_tidy(source: str, md: str) -> TidyCheck:
 
     steps = 0
     kept = [False] * len(src)
-    starts: dict[int, bool] = {}  # output word index where a source line starts -> that line had a marker
+    starts: dict[int, int] = {}  # output word index where a source line starts -> that source line
     pointer = 0
     q = 0
     while q < len(flat):
+        if q in bullet_at:
+            q += 1  # a marker between source lines is layout
+            continue
         candidates = by_first.get(flat[q], [])
         found = -1
+        used = 0
         for c in range(bisect.bisect_left(candidates, pointer), len(candidates)):
             line = src[candidates[c]]
             steps += len(line.words)
             if steps > _MAX_WALK_STEPS:
                 return _reject("too_complex")
-            if tuple(flat[q : q + len(line.words)]) == line.words:
+            used = _match_at(line.words, flat, q, bullets, bullet_at)
+            if used > 0:
                 found = candidates[c]
                 break
         if found < 0:
-            reason = _why_unmatched(src, candidates, pointer, flat[q:])
+            reason = _why_unmatched(src, candidates, pointer, flat, q, bullets, bullet_at)
             return _reject(reason, _kept_share(src, kept, total_words))
         kept[found] = True
-        starts[q] = src[found].marked
+        starts[q] = found
         pointer = found + 1
-        q += len(src[found].words)
+        q += used
 
     kept_share = _kept_share(src, kept, total_words)
-    if any(not starts.get(at, False) for at in number_marks):
-        return _reject("added_or_moved", kept_share)
+    sequence = _list_sequence(src, src_raw)
+    for at, number in number_marks:
+        k = starts.get(at)
+        if k is None or not src[k].marked:
+            return _reject("added_or_moved", kept_share)
+        if number not in (src[k].number, sequence[k]):
+            return _reject("number_changed", kept_share)
     kept_at = [k for k, flag in enumerate(kept) if flag]
     for k in range(kept_at[0] + 1, kept_at[-1]):
         if not kept[k] and (src[k].alnum > MAX_MIDDLE_DROP_TOKENS or not _stands_alone(raw_lines, src_raw[k])):
@@ -490,11 +573,33 @@ def _stands_alone(raw_lines: list[str], n: int) -> bool:
     return before and after
 
 
-def _why_unmatched(src: list[_Line], candidates: list[int], pointer: int, rest: list[str]) -> str:
+def _match_at(words: tuple[str, ...], flat: list[str], q: int, bullets: list[int], bullet_at: frozenset[int]) -> int:
+    """The output words source ``words`` use from ``flat[q]``, or ``-1``/``-2`` as :func:`_match_line`.
+
+    Where no output bullet falls in the span, one slice compare does it; a posting with no bullets
+    never takes the slow path.
+    """
+    end = q + len(words)
+    if bisect.bisect_left(bullets, q) == bisect.bisect_left(bullets, end):
+        if end > len(flat):
+            rest = tuple(flat[q:])
+            return -2 if words[: len(rest)] == rest else -1
+        return len(words) if tuple(flat[q:end]) == words else -1
+    return _match_line(words, flat, q, bullet_at)
+
+
+def _why_unmatched(
+    src: list[_Line],
+    candidates: list[int],
+    pointer: int,
+    flat: list[str],
+    q: int,
+    bullets: list[int],
+    bullet_at: frozenset[int],
+) -> str:
     """``partial_line`` when the output ends part way through a source line, otherwise ``added_or_moved``."""
     start = bisect.bisect_left(candidates, pointer)
     for i in candidates[start : start + _PARTIAL_PROBES]:
-        words = src[i].words
-        if len(words) > len(rest) and words[: len(rest)] == tuple(rest):
+        if _match_at(src[i].words, flat, q, bullets, bullet_at) == -2:
             return "partial_line"
     return "added_or_moved"
