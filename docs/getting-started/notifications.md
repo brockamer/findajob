@@ -24,5 +24,7 @@ With no topic set, nothing is sent to ntfy: every notification still shows
 on `/notifications/` in the app. The placeholder values `your-ntfy-topic` and
 `your-topic-name` count as no topic.
 
+While the search is paused (Settings → Pause search), the apply reminder, the daily stats and the weekly feedback review are not sent. The health check keeps running and stays quiet about the search it isn't running.
+
 For the list of notification types, schedules, and how to add new ones, see
 [`../operations/README.md#notifications`](../operations/README.md#notifications).

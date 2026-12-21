@@ -3,7 +3,8 @@
    first_triage_banner_dismissed cookie is set. Self-suppresses once
    jobs land in the table (no logic needed beyond the state helper).
    When the operator just clicked "Trigger triage now" (303 → ?triage_launched=1),
-   the banner switches to a confirmation state. #}
+   the banner switches to a confirmation state.
+   `search_paused` (#1467): the scheduled-run promise gives way to `not_updating` and the trigger button is hidden. #}
 {% if first_triage_banner %}
 <div class="bg-sky-50 border border-sky-200 rounded p-4 mb-4 flex items-start gap-4">
   <div class="flex-1 text-sm text-sky-900">
@@ -19,7 +20,9 @@
       <p class="mt-2">
         Triage scans LinkedIn, Greenhouse, and other sources for jobs, then scores
         them against your profile.
-        {% if next_triage_fire %}
+        {% if search_paused %}
+          {{ not_updating }}
+        {% elif next_triage_fire %}
           Nightly run scheduled for
           <strong>{{ next_triage_fire.strftime("%a %b %-d at %-I:%M %p") }}</strong>.
         {% else %}
@@ -32,7 +35,7 @@
     {% endif %}
   </div>
   <div class="flex flex-col items-end gap-2 whitespace-nowrap">
-    {% if not triage_launched %}
+    {% if not triage_launched and not search_paused %}
       <form method="post" action="/board/trigger-triage">
         <button type="submit"
                 class="bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium px-3 py-1.5 rounded">

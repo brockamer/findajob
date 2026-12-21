@@ -145,6 +145,31 @@ def _free(base: Path, mp: pytest.MonkeyPatch) -> None:
     mp.setattr("findajob.web.routes.materials.launch_refusal", lambda kind, **_kw: sentences.get(kind))
 
 
+def _write_pause(base: Path) -> None:
+    (base / "config").mkdir(exist_ok=True)
+    (base / "config" / "search_pause.json").write_text('{"paused_since": "2026-03-01T00:00:00+00:00"}\n')
+
+
+def _paused_three(base: Path, _mp: pytest.MonkeyPatch) -> None:
+    _seed_three(base)
+    _write_pause(base)
+
+
+def _paused_end(base: Path, mp: pytest.MonkeyPatch) -> None:
+    _out_of_queue(base, mp)
+    _write_pause(base)
+
+
+def _paused_first_run(base: Path, _mp: pytest.MonkeyPatch) -> None:
+    _write_pause(base)
+
+
+RESUME_FAILED = (
+    "findajob couldn't resume your search. Try again in a minute. If it still doesn't work, "
+    "tell whoever runs findajob for you."
+)
+
+
 def _notice(code: str, words: str, setup: Setup = _three, *, kind: str = "action_error") -> Variant:
     others = tuple(w for w in (MOVED, BUDGET, SEARCH_FAILED, FREE_PREP, FREE_SEARCH) if w != words)
     return Variant(f"notice {code}", setup, f"?{kind}={code}", expect=(words, "Dock Lead"), absent=others)
@@ -212,6 +237,12 @@ VARIANTS = [
     _notice("hide_failed", "findajob couldn't save that. Try again."),
     _notice("hide_no_section", "findajob couldn't save this to your profile. Add it in Setup instead."),
     _notice("search_failed", SEARCH_FAILED),
+    _notice(
+        "search_paused",
+        "Your search is paused, so findajob can't search now. Resume it to search again.",
+        _paused_three,
+    ),
+    _notice("resume_failed", RESUME_FAILED, _paused_three),
     _notice("hidden", "findajob will hide jobs like this from now on.", kind="done"),
     _notice("free_prep", FREE_PREP, _free),
     _notice("free_search", FREE_SEARCH, _free),
@@ -238,6 +269,18 @@ VARIANTS = [
         _no_schedule_first_run,
         expect=("Your first search hasn't run yet.",),
         absent=("It runs", "That's everything", SEARCHING, "None"),
+    ),
+    Variant(
+        "paused end",
+        _paused_end,
+        expect=("That's everything for now. Your search is paused, so no new jobs come in until you resume it.",),
+        absent=("Search now", "The next search", "Your first search", SEARCHING),
+    ),
+    Variant(
+        "paused first run",
+        _paused_first_run,
+        expect=("Your first search hasn't run yet. Your search is paused, so it won't run until you resume it.",),
+        absent=("Search now", "It runs", "That's everything", SEARCHING),
     ),
     Variant(
         "searching",

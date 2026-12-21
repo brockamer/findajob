@@ -17,6 +17,7 @@ subcommands (`send-raw`) run without a span.
 
 import sys
 
+from findajob import search_pause
 from findajob.audit import cron_event_span
 from findajob.notifications.cli import main as _inner_main
 from findajob.restore_lock import state_job
@@ -37,6 +38,8 @@ def main() -> None:
     if slug is None:
         _inner_main()
         return
+    if slug in search_pause.PAUSED_JOBS:
+        search_pause.exit_if_paused(slug)  # before the span: SystemExit inside it logs failed
     with cron_event_span(slug):
         _inner_main()
 

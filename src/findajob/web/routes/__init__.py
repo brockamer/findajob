@@ -45,6 +45,7 @@ from findajob.web.routes import (
     settings_gemini,
     settings_models,
     settings_reject_reasons,
+    settings_search_pause,
     settings_spend_ceiling,
     settings_timezone,
     speculative,
@@ -98,6 +99,8 @@ router.include_router(settings_feed_urls.router, dependencies=_guard + _htmx)
 router.include_router(settings_free_mode.router)
 router.include_router(settings_gemini.router, dependencies=_guard)
 router.include_router(settings_models.router, dependencies=_guard + _htmx)
+# Plain forms, so no _htmx: both POSTs are in PLAIN_FORM_ROUTES.
+router.include_router(settings_search_pause.router, dependencies=_guard)
 router.include_router(settings_spend_ceiling.router, dependencies=_guard + _htmx)
 router.include_router(settings_timezone.router, dependencies=_guard + _htmx)
 router.include_router(rejections_review.router, dependencies=_guard + _full_page)

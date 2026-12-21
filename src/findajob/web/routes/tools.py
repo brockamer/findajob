@@ -14,6 +14,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
+from findajob import search_pause
+from findajob.web import pause_words
 from findajob.web.cron_registry import (
     CRON_TILES,
     is_currently_running,
@@ -39,6 +41,8 @@ def _build_trigger_panel(base_root: Path, db: sqlite3.Connection) -> list[dict]:
                 "confirm_required": tile.confirm_required,
                 "cost_label": cost_label,
                 "running": is_currently_running(tile.slug, base_root),
+                "paused": tile.slug in search_pause.PAUSED_JOBS and search_pause.is_paused(base_root),
+                "paused_text": pause_words.TOOLS_PAUSED,
                 "last_run": last_run_at(tile.slug, base_root),
             }
         )

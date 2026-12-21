@@ -10,11 +10,12 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from findajob import search_pause
 from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.audit import log_event
 from findajob.background_tasks import running_prep_sql
 from findajob.triage.schedule import next_triage_time
-from findajob.web import all_jobs, new_matches, setup_reminders, update_check, view_prefs
+from findajob.web import all_jobs, new_matches, pause_words, setup_reminders, update_check, view_prefs
 from findajob.web.company_history import build_history_by_fp, fetch_company_history
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.filters import (
@@ -281,6 +282,8 @@ def dashboard(
             "tab": "dashboard",
             "materials_base_url": materials_base_url,
             "discoveries": discoveries,
+            "search_paused": search_pause.is_paused(request.app.state.base_root),
+            "not_updating": pause_words.NOT_UPDATING,
             "rejections_pending": rejections_pending,
             "filter_proposals_pending": filter_proposals_pending,
             "active_sources_banner": show_banner,

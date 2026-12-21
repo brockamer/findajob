@@ -213,6 +213,31 @@ def _free_mode_absent(monkeypatch, tmp_path):
     monkeypatch.setattr(free_mode, "_pause_path", _pause_path)
 
 
+@pytest.fixture(autouse=True)
+def _search_pause_isolated(monkeypatch, tmp_path):
+    """Keep a developer's own ``config/search_pause.json`` out of every test (#1467).
+
+    A call that reads the pause with no explicit ``base`` while ``paths.BASE`` is
+    the real BASE looks under ``tmp_path`` instead. A test that sets
+    ``findajob.paths.BASE`` itself, or passes ``base``, keeps its own location.
+    """
+    import findajob.paths
+    from findajob import search_pause
+
+    real_base = findajob.paths.BASE
+    real_pause_path = search_pause._pause_path
+
+    def _pause_path(base):
+        if base is None and findajob.paths.BASE == real_base:
+            base = tmp_path
+        return real_pause_path(base)
+
+    monkeypatch.setattr(search_pause, "_pause_path", _pause_path)
+    search_pause._reset_unreadable_state()
+    yield
+    search_pause._reset_unreadable_state()
+
+
 @pytest.fixture
 def free_mode_on(tmp_path, monkeypatch):
     """A tmp ``config/`` dir with free mode on: roles, a free list and the flag file.

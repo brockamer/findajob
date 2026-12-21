@@ -343,6 +343,20 @@ enabled: false
 
 ---
 
+## config/search_pause.json
+
+The search pause. `/settings/pause/` writes it; do not edit it by hand, and it is not in the raw `/config/` editor. The file does not exist while the search runs.
+
+```json
+{"paused_since": "2026-12-05T18:30:00+00:00"}
+```
+
+A file that is present means the search is paused; **Resume search** deletes it. While it is present the scheduled search, company discovery and the reminders and summaries skip their runs (`triage_skipped_paused` and the like in `logs/pipeline.jsonl`); the watchdog, rejection-email scanning and the health check keep running. A file that exists but cannot be read (bad JSON, a missing or future date, not a regular file) counts as paused with no date, and the morning health check WARNs about it, naming the file, each day until it is fixed. Remove it as the app user, or press Pause and then Resume on the page, to clear it.
+
+- **Written only by the web.** Pause writes a temporary file and renames it over the real one, mode `0600`; the config directory must be writable by the container's user.
+- **Gitignored and not in the image.** A container start or an image upgrade never changes it.
+- **Travels in backups.** A restore replaces `config/` with the backup's, so a backup taken while paused restores paused and one with no file restores running; Next steps says which right after a restore that changes it.
+
 ## config/model_pricing.yaml
 
 Shipped config: the rates of the models findajob calls outside OpenRouter. Today that is one, podcast audio (`findajob.llm.tts`, which calls Gemini directly). OpenRouter models have no entry: their prices come from OpenRouter's response and its public model list. The image carries the file, and the entrypoint re-seeds it on every start and an in-app restore re-seeds it after the restore, so a local edit does not last and a backup's older copy does not outlive the restore.

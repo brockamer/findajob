@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 import findajob.paths
+from findajob import search_pause
+from findajob.audit import log_event
 from findajob.env_file import SECRET_STATE_FILES, write_private
 from findajob.restore_lock import LOCK_NAME
 
@@ -160,6 +162,7 @@ RESTORE_WORKDIR_PREFIXES = (_STAGING_PREFIX, _ROLLBACK_PREFIX, LOCK_NAME)
 class RestoreResult:
     success: bool
     error: str | None = None
+    pause_done: str | None = None  # `restore_paused` / `restore_resumed` when the restore changed the pause (#1467)
 
 
 def _upload_size(fileobj: BinaryIO) -> int:
@@ -257,6 +260,7 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
     staging = work_root / f"{_STAGING_PREFIX}{ts}"
     rollback = work_root / f"{_ROLLBACK_PREFIX}{ts}"
 
+    paused_before = search_pause.is_paused(base)
     try:
         staging.mkdir(parents=True, exist_ok=True)
 
@@ -380,7 +384,14 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
         _cleanup(staging)
         _cleanup(rollback)
 
-        return RestoreResult(success=True)
+        paused_after = search_pause.is_paused(base)
+        if paused_after == paused_before:
+            return RestoreResult(success=True)
+        try:  # best-effort: the restore is done, so a failed log write (a full disk) must not report it as failed
+            log_event("restore_changed_search_pause", paused_before=paused_before, paused_after=paused_after)
+        except Exception:  # noqa: BLE001
+            pass
+        return RestoreResult(success=True, pause_done="restore_paused" if paused_after else "restore_resumed")
 
     except Exception as exc:
         _attempt_rollback(base, rollback)

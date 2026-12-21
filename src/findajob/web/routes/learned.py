@@ -25,7 +25,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import user_rules
+from findajob import search_pause, user_rules
 from findajob.config_loader import ConfigError, load_hard_reject_patterns
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, local_zoneinfo, today_local
@@ -100,7 +100,12 @@ def learned_page(
     now = _now()
     tz = local_tz()
     today = today_local(tz, now)
-    companies = learned.companies(request.app.state.base_root, today=today, tz=tz)
+    companies = learned.companies(
+        request.app.state.base_root,
+        today=today,
+        tz=tz,
+        paused=search_pause.is_paused(request.app.state.base_root),
+    )
     patterns = title_rule_patterns()
     mine = user_rules_for_card()
     with read_snapshot(db):
