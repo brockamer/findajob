@@ -280,7 +280,11 @@ def applied_days(db: sqlite3.Connection, tz: str | None = None) -> dict[str, dat
         return {}
     zone = local_zoneinfo(tz)
     days: dict[str, date] = {}
-    for job_id, fingerprint in db.execute("SELECT id, fingerprint FROM jobs").fetchall():
+    rows = db.execute(
+        "SELECT id, fingerprint FROM jobs WHERE id IN "
+        "(SELECT job_id FROM audit_log WHERE field_changed = 'stage' AND new_value = 'applied')"
+    ).fetchall()
+    for job_id, fingerprint in rows:
         day = _local_day(entered.get(job_id), zone)
         if day is not None:
             days[fingerprint] = day
@@ -301,7 +305,7 @@ def applied_before_line(
     Names the company's newest entry (``company_history``). With no ``applied`` audit row (an old
     import) the line drops the date. A list passes ``company_history`` (one ``fetch_company_history``
     for the request); with none, the line fetches it. A list also passes ``applied_days`` (one
-    ``applied_days`` call), so the line runs no query; with none, it reads one audit row per entry.
+    ``applied_days`` call), so the line runs no query; with none, it runs :func:`_applied_day` per entry.
     """
     history = company_history if company_history is not None else fetch_company_history(db)
     entries = history_for_row(row, history)["entries"]

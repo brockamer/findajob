@@ -116,7 +116,7 @@ def test_apply_unapply_apply_moves_the_day_to_the_second_apply(base: Path, db: s
     db.execute("UPDATE audit_log SET changed_at=? WHERE field_changed='stage' AND new_value='applied'", (_at(15),))
     db.commit()
     assert actions.request_apply(db, "re").stage == "applied"
-    _assert_day(db, "re", TODAY)
+    _assert_day(db, "re", datetime.now(UTC).date())  # the re-apply is written "now"
 
 
 def test_reject_unreject_apply_restarts_the_day(base: Path, db: sqlite3.Connection) -> None:
@@ -124,7 +124,7 @@ def test_reject_unreject_apply_restarts_the_day(base: Path, db: sqlite3.Connecti
     _seed(base, "rj", "rejected", [("materials_drafted", "applied", 15), ("applied", "rejected", 10)])
     assert actions.request_un_reject(db, "rj").stage == "scored"
     assert actions.request_apply(db, "rj").stage == "applied"
-    _assert_day(db, "rj", TODAY)
+    _assert_day(db, "rj", datetime.now(UTC).date())  # the re-apply is written "now"
 
 
 def test_bulk_equals_per_job_across_a_mixed_set(base: Path, db: sqlite3.Connection) -> None:
@@ -155,6 +155,16 @@ def test_a_job_with_an_applied_row_but_an_odd_path_still_gets_a_day(base: Path, 
     job_id = _seed(base, "odd", "scored", [("scored", "applied", 12), ("applied", "scored", 11)])
     assert decide.applied_days(db)["odd"] == TODAY - timedelta(days=12)
     assert actions.applied_entry_times(db, [job_id]) == {job_id: _at(12)}
+
+
+def test_an_applied_step_with_no_time_falls_back_to_the_newest_row_into_applied(
+    base: Path, db: sqlite3.Connection
+) -> None:
+    # No row into applied before the interview (an old import): the path starts at applied with
+    # no time, so the day is the newest row into applied, here the undo's. No better date exists.
+    job_id = _seed(base, "legacy", "applied", [("applied", "interview", 20), ("interview", "applied", 3)])
+    assert actions.applied_entry_times(db, [job_id]) == {job_id: _at(3)}
+    assert actions.applied_entry_times(db, []) == {}
 
 
 def test_applied_days_runs_a_bounded_number_of_statements(base: Path, db: sqlite3.Connection) -> None:

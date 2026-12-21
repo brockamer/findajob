@@ -1191,7 +1191,9 @@ def applied_entry_times(conn: sqlite3.Connection, job_ids: Iterable[str] | None 
     One query reads the stage rows of every job that has a row into ``applied`` (or of ``job_ids``
     only); the replay runs in Python. When the path holds no ``applied`` step, or that step has no
     time, the job falls back to the newest ``changed_at`` of its rows into ``applied``, so a job
-    with such a row never drops out of the result.
+    with such a row never drops out of the result. A job with no row into ``applied`` before an
+    undo (an old import) has no better date, so its day is the undo's. ``job_ids`` is meant for a
+    few ids: it is not chunked against SQLite's variable limit.
     """
     sql = "SELECT job_id, old_value, new_value, changed_at FROM audit_log WHERE field_changed='stage' AND job_id IN "
     params: list[str] = []
