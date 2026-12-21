@@ -17,11 +17,13 @@ import traceback
 
 from findajob.audit import cron_event_span, log_event
 from findajob.restore_lock import state_job
+from findajob.search_pause import exit_if_paused
 from findajob.triage.orchestrator import _on_sigterm, main
 
 if __name__ == "__main__":
     # Hold off while a restore swaps state (findajob.restore_lock).
     with state_job("triage"):
+        exit_if_paused("triage")  # before cron_event_span: a SystemExit inside it would log failed
         signal.signal(signal.SIGTERM, _on_sigterm)
         parser = argparse.ArgumentParser()
         parser.add_argument(

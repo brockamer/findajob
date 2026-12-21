@@ -17,6 +17,7 @@ config/model_overrides.yaml
 # Free-mode flag written by the Connect step / Models page (#1355); the vetted list
 # config/free_models.yaml is tracked and ships in the image.
 config/free_mode.yaml
+config/search_pause.json
 candidate_context/profile.md
 candidate_context/master_resume.md
 candidate_context/discovered_companies.md
