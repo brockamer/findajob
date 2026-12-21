@@ -1,9 +1,13 @@
 """The job-alert floor (#1469): skip the alert emails that came in while the search was paused.
 
-``config/gmail_alert_floor.json`` holds ``{"skip_before": "<ISO 8601 UTC>", "mailbox": "<hash>"}``.
+``config/gmail_alert_floor.json`` holds
+``{"windows": [{"skip_from": "<ISO 8601 UTC>", "skip_before": "<ISO 8601 UTC>"}], "mailbox": "<hash>"}``:
+the pause windows (newest 20). ``skip_from`` is when the pause began, ``skip_before`` is when Resume ran.
 Resume writes it (when the operator keeps the box ticked). The job-alert reader
-(:func:`findajob.gmail_imap.fetch_new_messages`) drops every alert whose INTERNALDATE is
-before ``skip_before`` without fetching its body, and moves its UID checkpoint past it
+(:func:`findajob.gmail_imap.fetch_new_messages`) drops every alert whose INTERNALDATE is in
+``[skip_from, skip_before)`` without fetching its body; alerts from before the pause were
+never read and stay readable. An email moved back into the inbox keeps its old date, so it is
+skipped if that date falls inside the window, and moves its UID checkpoint past it
 through its own single ``save_state``. Nothing outside the reader writes ``gmail_state.json``.
 
 ``mailbox`` is the SHA-256 of the stripped, lower-cased address, so a floor written for one
@@ -20,6 +24,7 @@ import json
 import os
 import stat
 import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,6 +38,17 @@ _reported: set[tuple[str, int]] = set()
 _reported_lock = threading.Lock()
 
 
+@dataclass(frozen=True)
+class AlertFloor:
+    """The pause window: alerts dated ``skip_from <= date < skip_before`` are skipped."""
+
+    skip_from: datetime
+    skip_before: datetime
+
+    def covers(self, when: datetime) -> bool:
+        return self.skip_from <= when < self.skip_before
+
+
 def _floor_path(base: Path | str | None) -> Path:
     return Path(base if base is not None else paths.BASE) / FLOOR_RELPATH
 
@@ -41,12 +57,30 @@ def mailbox_hash(address: str) -> str:
     return hashlib.sha256(address.strip().lower().encode("utf-8")).hexdigest()
 
 
-def write_floor(base: Path | str | None, *, now: datetime, address: str) -> None:
-    """Write the floor for ``address``. Raises OSError on failure; the caller handles it."""
-    skip_before = now.astimezone(UTC).isoformat()
-    body = json.dumps({"skip_before": skip_before, "mailbox": mailbox_hash(address)}) + "\n"
+MAX_WINDOWS = 20
+
+
+def _window_json(w: AlertFloor) -> dict[str, str]:
+    return {"skip_from": w.skip_from.isoformat(), "skip_before": w.skip_before.isoformat()}
+
+
+def write_floor(base: Path | str | None, *, now: datetime, address: str, paused_since: datetime) -> None:
+    """Append the pause window ``[paused_since, now)`` for ``address``. Raises OSError on failure.
+
+    The file keeps a list of windows (the newest ``MAX_WINDOWS``), so two ticked resumes with
+    no search between them both stay skipped. A file for another mailbox, or one that cannot
+    be read, starts a new list. Only the web writes this file; the search never writes or
+    deletes a window. Raises ValueError when ``now`` or ``paused_since`` has no time zone.
+    """
+    if now.tzinfo is None or paused_since.tzinfo is None:
+        raise ValueError("write_floor needs timezone-aware datetimes")
+    new = AlertFloor(skip_from=paused_since.astimezone(UTC), skip_before=now.astimezone(UTC))
+    windows = list(read_floor(base, address=address, now=datetime.max.replace(tzinfo=UTC)))
+    windows.append(new)
+    windows = windows[-MAX_WINDOWS:]
+    body = json.dumps({"windows": [_window_json(w) for w in windows], "mailbox": mailbox_hash(address)}) + "\n"
     write_private(_floor_path(base), body)
-    log_event("gmail_alert_floor_set", skip_before=skip_before)
+    log_event("gmail_alert_floor_set", skip_from=new.skip_from.isoformat(), skip_before=new.skip_before.isoformat())
 
 
 def _report_unreadable_once(path: Path, mtime_ns: int, reason: str) -> None:
@@ -72,8 +106,23 @@ def _reset_unreadable_state() -> None:
         _reported.clear()
 
 
-def read_floor(base: Path | str | None, *, address: str, now: datetime | None = None) -> datetime | None:
-    """The floor for this mailbox, or ``None``. Never raises."""
+def _parse_utc(raw: object, name: str) -> datetime:
+    if not isinstance(raw, str):
+        raise ValueError(f"{name} is not a string")
+    dt = datetime.fromisoformat(raw)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def read_floor(base: Path | str | None, *, address: str, now: datetime | None = None) -> tuple[AlertFloor, ...]:
+    """The valid pause windows for this mailbox. Never raises; empty means no windows.
+
+    A missing or unreadable file, or another mailbox's file, gives ``()``. An entry with a bad
+    or missing time, ``skip_from`` after ``skip_before``, or ``skip_before`` in the future is
+    skipped (and logged with ``reason=``); the valid entries still count. An email moved back
+    into the inbox keeps its old date and is skipped if that date falls inside a window.
+    """
     path = _floor_path(base)
     mtime_ns = 0
     try:
@@ -85,25 +134,35 @@ def read_floor(base: Path | str | None, *, address: str, now: datetime | None = 
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("not an object")
-        raw = data.get("skip_before")
-        if not isinstance(raw, str):
-            raise ValueError("skip_before is not a string")
-        floor = datetime.fromisoformat(raw)
-        if floor.tzinfo is None:
-            floor = floor.replace(tzinfo=UTC)
-        floor = floor.astimezone(UTC)
         mailbox = data.get("mailbox")
         if not isinstance(mailbox, str):
             raise ValueError("mailbox is not a string")
-        if floor > (now if now is not None else datetime.now(UTC)):
-            raise ValueError("skip_before is in the future")
+        entries = data.get("windows")
+        if not isinstance(entries, list):
+            raise ValueError("windows is not a list")
     except FileNotFoundError:
         if os.path.lexists(path):
             _report_unreadable_once(path, mtime_ns, "FileNotFoundError")
-        return None
+        return ()
     except Exception as exc:  # noqa: BLE001 - OSError, UnicodeDecodeError, JSON, ValueError, RecursionError
         _report_unreadable_once(path, mtime_ns, type(exc).__name__)
-        return None
+        return ()
     if mailbox != mailbox_hash(address):
-        return None
-    return floor
+        return ()
+    limit = now if now is not None else datetime.now(UTC)
+    out: list[AlertFloor] = []
+    for entry in entries:
+        try:
+            if not isinstance(entry, dict):
+                raise ValueError("window is not an object")
+            start = _parse_utc(entry.get("skip_from"), "skip_from")
+            end = _parse_utc(entry.get("skip_before"), "skip_before")
+            if start > end:
+                raise ValueError("skip_from is after skip_before")
+            if end > limit:
+                raise ValueError("skip_before is in the future")
+        except Exception as exc:  # noqa: BLE001 - one bad entry must not drop the others
+            _report_unreadable_once(path, mtime_ns, type(exc).__name__)
+            continue
+        out.append(AlertFloor(skip_from=start, skip_before=end))
+    return tuple(out)

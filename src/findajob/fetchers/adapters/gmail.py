@@ -70,10 +70,10 @@ class GmailLinkedInAdapter:
             return []
 
         state = gmail_imap.load_state()
-        # The pause floor (#1469): alerts older than it are skipped. Read before the IMAP call;
+        # The pause window (#1469): alerts dated inside it are skipped. Read before the IMAP call;
         # an explicit since_days backfill ignores it inside fetch_new_messages.
         floor = gmail_alert_floor.read_floor(paths.BASE, address=config.address)
-        outcome = gmail_imap.fetch_new_messages(config, state, since_days=self._since_days, skip_before=floor)
+        outcome = gmail_imap.fetch_new_messages(config, state, since_days=self._since_days, floor=floor)
 
         if outcome.result == gmail_imap.TestResult.AUTH_FAILED:
             new_streak = state.auth_failure_streak + 1

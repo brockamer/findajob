@@ -15,6 +15,7 @@ import re
 import socket
 import ssl
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -22,6 +23,7 @@ from pathlib import Path
 
 from findajob.audit import log_event
 from findajob.env_file import write_private
+from findajob.gmail_alert_floor import AlertFloor
 from findajob.paths import BASE
 
 GMAIL_CONFIG_PATH = f"{BASE}/config/gmail.json"
@@ -334,36 +336,43 @@ _COLDSTART_WINDOW_DAYS = 30
 _UID_IN_FETCH_RE = re.compile(rb"\bUID (\d+)")
 
 
+_DATE_CHUNK = 200
+
+
 def _internaldates(client: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, datetime]:
-    """INTERNALDATE (UTC) for each UID, from one ``UID FETCH a,b,c (UID INTERNALDATE)``.
+    """INTERNALDATE (UTC) for each UID, from ``UID FETCH a,b,c (UID INTERNALDATE)`` in chunks of 200.
 
     imaplib returns one bytes item per message (no literal, so no tuples), e.g.
     ``b'3 (UID 101 INTERNALDATE "01-Dec-2026 10:00:00 +0000")'``, in any order. A UID
-    the server did not answer, or whose date cannot be parsed, is absent from the result.
+    the server did not answer, or whose date cannot be parsed, is absent from the result,
+    so the caller keeps it. A failed chunk logs ``gmail_alert_dates_unavailable``.
     """
     found: dict[int, datetime] = {}
-    if not uids:
-        return found
-    try:
-        typ, resp = client.uid("FETCH", ",".join(str(u) for u in uids), "(UID INTERNALDATE)")
-    except imaplib.IMAP4.error:
-        return found
-    if typ != "OK":
-        return found
-    for entry in resp or []:
-        raw = entry[0] if isinstance(entry, tuple) else entry
-        if not isinstance(raw, bytes):
-            continue
-        m = _UID_IN_FETCH_RE.search(raw)
-        if m is None:
-            continue
+    for i in range(0, len(uids), _DATE_CHUNK):
+        chunk = uids[i : i + _DATE_CHUNK]
         try:
-            parsed = imaplib.Internaldate2tuple(raw)
-            if parsed is None:
-                continue
-            found[int(m.group(1))] = datetime.fromtimestamp(time.mktime(parsed), UTC)
-        except (ValueError, OverflowError, OSError):
+            typ, resp = client.uid("FETCH", ",".join(str(u) for u in chunk), "(UID INTERNALDATE)")
+        except imaplib.IMAP4.error as exc:
+            log_event("gmail_alert_dates_unavailable", reason=type(exc).__name__, count=len(chunk))
             continue
+        if typ != "OK":
+            log_event("gmail_alert_dates_unavailable", reason=f"response_{typ}", count=len(chunk))
+            continue
+        for entry in resp or []:
+            raw = entry[0] if isinstance(entry, tuple) else entry
+            if not isinstance(raw, bytes):
+                continue
+            m = _UID_IN_FETCH_RE.search(raw)
+            if m is None:
+                continue
+            try:
+                parsed = imaplib.Internaldate2tuple(raw)
+                if parsed is None:
+                    continue
+                # Internaldate2tuple returns LOCAL time; mktime is its inverse.
+                found[int(m.group(1))] = datetime.fromtimestamp(time.mktime(parsed), UTC)
+            except Exception:  # noqa: BLE001 - an unknown month raises KeyError; keep that UID
+                continue
     return found
 
 
@@ -372,7 +381,7 @@ def fetch_new_messages(
     state: GmailState,
     since_days: int | None = None,
     *,
-    skip_before: datetime | None = None,
+    floor: Sequence[AlertFloor] | None = None,
 ) -> FetchOutcome:
     """Fetch unread-by-us messages from Gmail via incremental UID tracking.
 
@@ -388,11 +397,13 @@ def fetch_new_messages(
         per sender (diagnostic/backfill use). Logs ``gmail_since_override``.
         State is still advanced to the highest UID found so the next
         incremental run picks up only new messages.
-      - ``skip_before`` (#1469, the pause floor) drops, on the incremental and cold-start
-        paths, every found alert whose INTERNALDATE is before it, without fetching its body;
+      - ``floor`` (#1469, the pause windows) drops, on the incremental and cold-start
+        paths, every found alert whose INTERNALDATE is in any ``[skip_from, skip_before)``,
+        without fetching its body (an email moved back into the inbox keeps its old date
+        and is skipped if that date is inside the window);
         ``new_uid`` still covers the dropped UIDs so the checkpoint moves past them. One
         batched INTERNALDATE fetch per sender. A UID whose date cannot be read is kept.
-        ``since_days`` (an explicit backfill) ignores ``skip_before``.
+        ``since_days`` (an explicit backfill) ignores ``floor``.
       - Fetches via ``BODY.PEEK[]`` so the \\Seen flag is never set.
       - Logs out in finally.
     """
@@ -426,7 +437,7 @@ def fetch_new_messages(
         all_messages: list[tuple[str, bytes]] = []
         seen_uids: set[int] = set()
         max_uid = state.last_uid
-        floor = skip_before if override_since_date is None else None
+        windows = tuple(floor or ()) if override_since_date is None else ()
         skipped = 0
 
         for sender in config.sender_allowlist:
@@ -440,12 +451,15 @@ def fetch_new_messages(
             if typ != "OK":
                 continue
             uids = [u for u in _parse_search_uids(search_resp) if u not in seen_uids]
-            dates = _internaldates(client, uids) if floor is not None else {}
+            if not override_since_date and not cold_start:
+                # RFC 3501: ``n:*`` always returns the top message, even below n.
+                uids = [u for u in uids if u > state.last_uid]
+            dates = _internaldates(client, uids) if windows else {}
             for uid in uids:
                 if uid in seen_uids:
                     continue
                 seen_uids.add(uid)
-                if floor is not None and uid in dates and dates[uid] < floor:
+                if windows and uid in dates and any(w.covers(dates[uid]) for w in windows):
                     skipped += 1
                     if uid > max_uid:
                         max_uid = uid

@@ -221,7 +221,7 @@ def test_fetch_passes_since_days_constructor_arg_through_to_imap(cfg_path, state
 
     captured: dict = {}
 
-    def _fake_fetch(config, state, since_days=None, *, skip_before=None):
+    def _fake_fetch(config, state, since_days=None, *, floor=None):
         captured["since_days"] = since_days
         return gmail_imap.FetchOutcome(result=gmail_imap.TestResult.SUCCESS, messages=[], new_uid=1, new_uidvalidity=1)
 

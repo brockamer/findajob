@@ -7,18 +7,20 @@ import json
 import tarfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from findajob import gmail_alert_floor, gmail_imap, paths
 from findajob.fetchers.adapters.gmail import GmailLinkedInAdapter
+from findajob.gmail_alert_floor import AlertFloor
 from findajob.web.backup import stream_backup_tarball
 
 SENDER = "jobalerts-noreply@linkedin.com"
 ADDRESS = "user@example.com"
 FLOOR = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+START = FLOOR - timedelta(days=10)
+WINDOW = (AlertFloor(skip_from=START, skip_before=FLOOR),)
 
 
 @pytest.fixture
@@ -89,7 +91,7 @@ class FakeMailbox:
                 self.on_search()
             if "UID " in crit and ":*" in crit:
                 lo = int(crit.split("UID ")[1].split(":")[0])
-                found = [u for u in self.uids if u >= lo]
+                found = [u for u in self.uids if u >= lo] or [max(self.uids)]  # RFC 3501: n:* returns the top
             else:
                 found = list(self.uids)
             return ("OK", [b" ".join(str(u).encode() for u in found)])
@@ -129,20 +131,20 @@ def test_floor_drops_old_alerts_without_fetching_bodies_and_moves_checkpoint(cfg
     dates = _pause_dates(range(101, 104), before=True) | _pause_dates(range(104, 106), before=False)
     box = FakeMailbox(uids=range(101, 106), dates=dates)
     state = gmail_imap.GmailState(last_uid=100, last_uidvalidity=7)
-    out = box.run(cfg, state, skip_before=FLOOR)
+    out = box.run(cfg, state, floor=WINDOW)
     assert box.body_fetches == [104, 105]
     assert len(out.messages) == 2
     assert out.new_uid == 105
     assert len(box.date_fetches) == 1  # one batched fetch per sender
     # the next run searches from past the dropped UIDs
     box2 = FakeMailbox(uids=range(101, 108), dates=dates)
-    box2.run(cfg, replace(state, last_uid=out.new_uid), skip_before=FLOOR)
+    box2.run(cfg, replace(state, last_uid=out.new_uid), floor=WINDOW)
     assert "106:*" in box2.searches[0]
 
 
 def test_all_dropped_still_moves_checkpoint(cfg, state_path):
     box = FakeMailbox(uids=range(101, 104), dates=_pause_dates(range(101, 104), before=True))
-    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), skip_before=FLOOR)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
     assert out.messages == []
     assert out.new_uid == 103
     assert box.body_fetches == []
@@ -152,7 +154,7 @@ def test_skipped_event_carries_count(cfg, state_path, monkeypatch):
     events = []
     monkeypatch.setattr(gmail_imap, "log_event", lambda e, **kw: events.append((e, kw)))
     box = FakeMailbox(uids=[101, 102], dates=_pause_dates([101, 102], before=True))
-    box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), skip_before=FLOOR)
+    box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
     assert ("gmail_alerts_skipped", {"count": 2}) in events
 
 
@@ -160,12 +162,12 @@ def test_skipped_event_carries_count(cfg, state_path, monkeypatch):
 def test_cold_start_honours_floor_and_since_days_ignores_it(cfg, state_path):
     dates = _pause_dates([50], before=True) | _pause_dates([51], before=False)
     box = FakeMailbox(uidvalidity=99, uids=[50, 51], dates=dates)
-    out = box.run(cfg, gmail_imap.GmailState(last_uid=0, last_uidvalidity=1), skip_before=FLOOR)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=0, last_uidvalidity=1), floor=WINDOW)
     assert "SINCE" in box.searches[0]
     assert box.body_fetches == [51]
     assert out.new_uid == 51
     box2 = FakeMailbox(uids=[50, 51], dates=dates)
-    box2.run(cfg, gmail_imap.GmailState(last_uid=0, last_uidvalidity=7), since_days=30, skip_before=FLOOR)
+    box2.run(cfg, gmail_imap.GmailState(last_uid=0, last_uidvalidity=7), since_days=30, floor=WINDOW)
     assert box2.body_fetches == [50, 51]
     assert box2.date_fetches == []
 
@@ -174,7 +176,7 @@ def test_cold_start_honours_floor_and_since_days_ignores_it(cfg, state_path):
 def test_unparseable_or_missing_internaldate_is_kept(cfg, state_path):
     dates = {101: "not a date", 103: _imap_date(FLOOR - timedelta(days=1))}  # 102: no answer
     box = FakeMailbox(uids=[101, 102, 103], dates=dates)
-    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), skip_before=FLOOR)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
     assert box.body_fetches == [101, 102]
     assert out.new_uid == 103
 
@@ -189,7 +191,7 @@ def test_date_fetch_failure_keeps_everything(cfg, state_path):
         return orig(verb, *a)
 
     box.client.uid = MagicMock(side_effect=boom)
-    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), skip_before=FLOOR)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
     assert len(out.messages) == 2
 
 
@@ -204,7 +206,9 @@ def test_floor_written_while_run_in_flight(cfg, cfg_path, state_path, tmp_path, 
     def write_now():
         if not wrote:
             wrote.append(1)
-            gmail_alert_floor.write_floor(tmp_path, now=datetime.now(UTC) - timedelta(seconds=1), address=ADDRESS)
+            gmail_alert_floor.write_floor(
+                tmp_path, now=datetime.now(UTC) - timedelta(seconds=1), address=ADDRESS, paused_since=START
+            )
 
     box.on_search = write_now
     with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", return_value=box.client):
@@ -223,21 +227,30 @@ def test_floor_written_while_run_in_flight(cfg, cfg_path, state_path, tmp_path, 
 def test_adapter_passes_floor_and_since_days_ignores_it(cfg, cfg_path, state_path, tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "BASE", tmp_path)
     gmail_imap.save_config(cfg)
-    gmail_alert_floor.write_floor(tmp_path, now=datetime.now(UTC) - timedelta(hours=1), address=ADDRESS)
+    gmail_alert_floor.write_floor(
+        tmp_path, now=datetime.now(UTC) - timedelta(hours=1), address=ADDRESS, paused_since=START
+    )
     seen = {}
 
-    def fake(config, state, since_days=None, *, skip_before=None):
-        seen.update(since_days=since_days, skip_before=skip_before)
+    def fake(config, state, since_days=None, *, floor=None):
+        seen.update(since_days=since_days, floor=floor)
         return gmail_imap.FetchOutcome(result=gmail_imap.TestResult.CONNECTION_ERROR)
 
     monkeypatch.setattr(gmail_imap, "fetch_new_messages", fake)
     GmailLinkedInAdapter().fetch([])
-    assert seen["skip_before"] is not None and seen["since_days"] is None
+    assert seen["floor"] and seen["since_days"] is None
 
 
 # 5
-def test_rejection_scan_ignores_floor_and_leaves_alert_checkpoint(cfg, state_path, tmp_path):
-    gmail_alert_floor.write_floor(tmp_path, now=datetime.now(UTC) - timedelta(hours=1), address=ADDRESS)
+def test_rejection_scan_ignores_floor_and_leaves_alert_checkpoint(cfg, state_path, tmp_path, monkeypatch):
+    gmail_alert_floor.write_floor(
+        tmp_path, now=datetime.now(UTC) - timedelta(hours=1), address=ADDRESS, paused_since=START
+    )
+
+    def boom(*a, **k):
+        raise AssertionError("the rejection scan must never read the floor")
+
+    monkeypatch.setattr(gmail_alert_floor, "read_floor", boom)
     rcfg = replace(cfg, rejection_sender_allowlist=["no-reply@us.greenhouse-mail.io"])
     state = gmail_imap.GmailState(last_uid=100, last_uidvalidity=7, rejection_last_uid=500)
     box = FakeMailbox(uids=[501, 502], dates=_pause_dates([501, 502], before=True))
@@ -248,49 +261,144 @@ def test_rejection_scan_ignores_floor_and_leaves_alert_checkpoint(cfg, state_pat
     assert (state.last_uid, state.last_uidvalidity) == (100, 7)
 
 
-# 8
-def test_old_floor_does_not_hide_a_later_pause(cfg, state_path):
-    old_floor = FLOOR - timedelta(days=30)
-    # alerts from a later pause arrived after the old floor
-    box = FakeMailbox(uids=[101, 102], dates=_pause_dates([101, 102], before=False))
-    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), skip_before=old_floor)
+# 8 (I1): the window has a lower bound; later pauses are read
+def test_window_bounds_are_start_inclusive_end_exclusive(cfg, state_path):
+    dates = {
+        101: _imap_date(START - timedelta(hours=1)),  # before the pause: never read, KEPT
+        102: _imap_date(START),  # exactly skip_from: skipped
+        103: _imap_date(FLOOR - timedelta(seconds=1)),  # skipped
+        104: _imap_date(FLOOR),  # exactly skip_before: KEPT
+    }
+    box = FakeMailbox(uids=[101, 102, 103, 104], dates=dates)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
+    assert box.body_fetches == [101, 104]
+    assert out.new_uid == 104
+
+
+def test_later_unticked_pause_is_read_with_an_old_window_present(cfg, state_path):
+    old = (AlertFloor(skip_from=START - timedelta(days=30), skip_before=START - timedelta(days=20)),)
+    dates = {101: _imap_date(FLOOR - timedelta(days=2)), 102: _imap_date(FLOOR - timedelta(days=1))}
+    box = FakeMailbox(uids=[101, 102], dates=dates)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=old)
     assert len(out.messages) == 2
 
 
-# 7 (read_floor)
-class TestReadFloor:
-    def _write(self, tmp_path, body):
-        p = tmp_path / gmail_alert_floor.FLOOR_RELPATH
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(body if isinstance(body, str) else json.dumps(body))
+def test_unknown_month_in_internaldate_is_kept_not_fatal(cfg, state_path):
+    dates = {101: "01-Xyz-2026 10:00:00 +0000", 102: _imap_date(FLOOR - timedelta(days=1))}
+    box = FakeMailbox(uids=[101, 102], dates=dates)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
+    assert out.result == gmail_imap.TestResult.SUCCESS
+    assert box.body_fetches == [101]
 
+
+# M1
+def test_top_uid_below_checkpoint_is_neither_skipped_nor_refetched(cfg, state_path):
+    box = FakeMailbox(uids=[90, 95], dates={95: _imap_date(FLOOR - timedelta(days=1))})
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
+    assert box.body_fetches == [] and box.date_fetches == []
+    assert out.messages == [] and out.new_uid == 100
+
+
+# M2
+def test_date_fetch_is_chunked_and_failure_is_logged_and_kept(cfg, state_path, monkeypatch):
+    import imaplib
+
+    events = []
+    monkeypatch.setattr(gmail_imap, "log_event", lambda e, **kw: events.append((e, kw)))
+    uids = list(range(101, 101 + 450))
+    box = FakeMailbox(uids=uids, dates=_pause_dates(uids, before=True))
+    box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
+    assert [len(c.split(",")) for c in box.date_fetches] == [200, 200, 50]
+    box2 = FakeMailbox(uids=[101, 102], dates=_pause_dates([101, 102], before=True))
+    orig = box2._uid
+
+    def boom(verb, *a):
+        if verb == "FETCH" and "INTERNALDATE" in a[1]:
+            raise imaplib.IMAP4.error("boom")
+        return orig(verb, *a)
+
+    box2.client.uid = MagicMock(side_effect=boom)
+    out = box2.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
+    assert len(out.messages) == 2
+    ev = [kw for e, kw in events if e == "gmail_alert_dates_unavailable"]
+    assert ev and "reason" in ev[0]
+    assert not {"error", "exception", "failed"} & set(ev[0])
+
+
+# M5: one UID matched by two senders
+def test_uid_found_for_two_senders_is_handled_once(state_path):
+    cfg2 = gmail_imap.GmailConfig(
+        address=ADDRESS,
+        app_password="abcdefghijklmnop",
+        sender_allowlist=[SENDER, "other-alerts@example.com"],
+        configured_at="2026-04-30T00:00:00Z",
+    )
+    box = FakeMailbox(uids=[101], dates=_pause_dates([101], before=True))
+    out = box.run(cfg2, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
+    assert out.messages == [] and out.new_uid == 101
+    assert len(box.date_fetches) == 1
+
+
+def _write(tmp_path, body):
+    p = tmp_path / gmail_alert_floor.FLOOR_RELPATH
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(body if isinstance(body, str) else json.dumps(body))
+
+
+def _w(a, b):
+    return {"skip_from": a.isoformat(), "skip_before": b.isoformat()}
+
+
+# 7 (read_floor / write_floor)
+class TestFloorFile:
     def test_round_trip_and_no_plain_address(self, tmp_path):
-        now = datetime(2026, 12, 11, tzinfo=UTC)
-        gmail_alert_floor.write_floor(tmp_path, now=now, address=" User@Example.com ")
+        gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address=" User@Example.com ", paused_since=START)
         text = (tmp_path / gmail_alert_floor.FLOOR_RELPATH).read_text()
         assert "example.com" not in text.lower()
-        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) == now
+        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) == (AlertFloor(START, FLOOR),)
 
-    def test_missing_is_none(self, tmp_path):
-        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) is None
+    def test_missing_is_empty(self, tmp_path):
+        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) == ()
 
-    @pytest.mark.parametrize("body", ["{not json", "[]", '"x"', "{}", '{"skip_before": 5}'])
-    def test_bad_file_is_none(self, tmp_path, body):
-        self._write(tmp_path, body)
-        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) is None
+    @pytest.mark.parametrize("body", ["{not json", "[]", '"x"', "{}", '{"mailbox": "x", "windows": 5}'])
+    def test_bad_file_is_empty(self, tmp_path, body):
+        _write(tmp_path, body)
+        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) == ()
 
-    def test_future_is_none(self, tmp_path):
-        gmail_alert_floor.write_floor(tmp_path, now=datetime.now(UTC) + timedelta(days=2), address=ADDRESS)
-        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) is None
+    def test_future_end_and_inverted_and_missing_start_are_dropped(self, tmp_path):
+        future = datetime.now(UTC) + timedelta(days=2)
+        good = _w(START, FLOOR)
+        _write(
+            tmp_path,
+            {
+                "mailbox": gmail_alert_floor.mailbox_hash(ADDRESS),
+                "windows": [
+                    _w(START, future),
+                    _w(FLOOR, START),
+                    {"skip_before": FLOOR.isoformat()},
+                    "junk",
+                    good,
+                ],
+            },
+        )
+        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) == (AlertFloor(START, FLOOR),)
 
-    def test_other_mailbox_is_none(self, tmp_path):
-        gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address="other@example.com")
-        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) is None
+    def test_other_mailbox_is_empty_and_replaced_not_merged(self, tmp_path):
+        gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address="other@example.com", paused_since=START)
+        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) == ()
+        gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address=ADDRESS, paused_since=START)
+        assert gmail_alert_floor.read_floor(tmp_path, address="other@example.com") == ()
+        assert len(gmail_alert_floor.read_floor(tmp_path, address=ADDRESS)) == 1
+
+    def test_unreadable_file_starts_a_new_list(self, tmp_path):
+        _write(tmp_path, "{bad")
+        gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address=ADDRESS, paused_since=START)
+        assert gmail_alert_floor.read_floor(tmp_path, address=ADDRESS) == (AlertFloor(START, FLOOR),)
 
     def test_unreadable_logs_once_with_reason_not_error(self, tmp_path, monkeypatch):
         events = []
         monkeypatch.setattr(gmail_alert_floor, "log_event", lambda e, **kw: events.append((e, kw)))
-        self._write(tmp_path, "{bad")
+        _write(tmp_path, "{bad")
         for _ in range(3):
             gmail_alert_floor.read_floor(tmp_path, address=ADDRESS)
         assert len(events) == 1
@@ -300,31 +408,67 @@ class TestReadFloor:
     def test_write_failure_raises_oserror(self, tmp_path):
         (tmp_path / "config").write_text("a file, not a directory")
         with pytest.raises(OSError):
-            gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address=ADDRESS)
+            gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address=ADDRESS, paused_since=START)
+
+    def test_naive_datetimes_raise_valueerror(self, tmp_path):
+        with pytest.raises(ValueError):
+            gmail_alert_floor.write_floor(tmp_path, now=FLOOR.replace(tzinfo=None), address=ADDRESS, paused_since=START)
+        with pytest.raises(ValueError):
+            gmail_alert_floor.write_floor(tmp_path, now=FLOOR, address=ADDRESS, paused_since=START.replace(tzinfo=None))
+
+    def test_cap_keeps_the_newest(self, tmp_path):
+        n = gmail_alert_floor.MAX_WINDOWS + 5
+        for i in range(n):
+            s0 = START + timedelta(hours=2 * i)
+            gmail_alert_floor.write_floor(tmp_path, now=s0 + timedelta(hours=1), address=ADDRESS, paused_since=s0)
+        got = gmail_alert_floor.read_floor(tmp_path, address=ADDRESS)
+        assert len(got) == gmail_alert_floor.MAX_WINDOWS
+        assert got[-1].skip_from == START + timedelta(hours=2 * (n - 1))
+        assert got[0].skip_from == START + timedelta(hours=2 * (n - gmail_alert_floor.MAX_WINDOWS))
 
 
-# 9
-def test_backup_carries_floor_with_gmail_state(tmp_path):
-    base = tmp_path / "root"
-    (base / "data").mkdir(parents=True)
+def test_two_ticked_resumes_with_no_search_between_keep_both_windows(cfg, state_path, tmp_path):
+    p1, r1 = START, START + timedelta(days=2)
+    p2, r2 = START + timedelta(days=4), START + timedelta(days=6)
+    gmail_alert_floor.write_floor(tmp_path, now=r1, address=ADDRESS, paused_since=p1)
+    gmail_alert_floor.write_floor(tmp_path, now=r2, address=ADDRESS, paused_since=p2)
+    windows = gmail_alert_floor.read_floor(tmp_path, address=ADDRESS)
+    dates = {
+        101: _imap_date(p1 + timedelta(hours=5)),  # pause 1: skipped
+        102: _imap_date(r1 + timedelta(days=1)),  # between the pauses: KEPT
+        103: _imap_date(p2 + timedelta(hours=5)),  # pause 2: skipped
+    }
+    box = FakeMailbox(uids=[101, 102, 103], dates=dates)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=windows)
+    assert box.body_fetches == [102]
+    assert out.new_uid == 103
+
+
+# 9: through the real backup and the real restore
+def test_backup_and_restore_carry_the_floor_with_gmail_state(tmp_path):
     import sqlite3
 
+    from findajob.web.restore import restore_from_tarball
+    from tests.conftest import init_test_db
+
+    base = tmp_path / "root"
+    (base / "data").mkdir(parents=True)
     db = base / "data" / "pipeline.db"
+    init_test_db(db)
     sqlite3.connect(db).close()
+    (base / "data" / ".onboarding-complete").write_text("2026-05-24T00:00:00Z\n")
     (base / "config").mkdir()
-    (base / "config" / "gmail_state.json").write_text("{}")
-    gmail_alert_floor.write_floor(base, now=FLOOR, address=ADDRESS)
+    (base / "config" / "gmail_state.json").write_text('{"last_uid": 5}')
+    gmail_alert_floor.write_floor(base, now=FLOOR, address=ADDRESS, paused_since=START)
     raw = b"".join(stream_backup_tarball(base, db))
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
-        names = tar.getnames()
-        member = tar.extractfile("state/config/gmail_alert_floor.json")
-        assert member is not None
-        (base / "config" / "gmail_alert_floor.json").unlink()
-        restored = Path(tmp_path / "restored" / "config")
-        restored.mkdir(parents=True)
-        (restored / "gmail_alert_floor.json").write_bytes(member.read())
-    assert "state/config/gmail_state.json" in names
-    assert gmail_alert_floor.read_floor(restored.parent, address=ADDRESS) == FLOOR
+        assert "state/config/gmail_alert_floor.json" in tar.getnames()
+    target = tmp_path / "target"
+    target.mkdir()
+    result = restore_from_tarball(io.BytesIO(raw), target)
+    assert result.success is True
+    assert (target / "config" / "gmail_state.json").exists()
+    assert gmail_alert_floor.read_floor(target, address=ADDRESS) == (AlertFloor(START, FLOOR),)
 
 
 @pytest.fixture
@@ -341,10 +485,11 @@ def los_angeles_tz(monkeypatch):
 def test_floor_comparison_is_zone_independent(cfg, state_path, los_angeles_tz):
     """Internaldate2tuple returns local time; the comparison must still be exact in UTC."""
     dates = {
-        101: _imap_date(FLOOR - timedelta(hours=1)),
-        102: _imap_date(FLOOR + timedelta(hours=1)),
+        101: _imap_date(START - timedelta(hours=1)),
+        102: _imap_date(START + timedelta(hours=1)),
+        103: _imap_date(FLOOR + timedelta(hours=1)),
     }
-    box = FakeMailbox(uids=[101, 102], dates=dates)
-    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), skip_before=FLOOR)
-    assert box.body_fetches == [102]
-    assert out.new_uid == 102
+    box = FakeMailbox(uids=[101, 102, 103], dates=dates)
+    out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
+    assert box.body_fetches == [101, 103]
+    assert out.new_uid == 103
