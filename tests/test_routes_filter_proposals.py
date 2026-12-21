@@ -557,3 +557,13 @@ def test_a_support_sample_that_is_not_a_list_reads_as_empty(tmp_path, monkeypatc
         assert "Based on 4 jobs you passed on as “Skills Mismatch”." in visible_text(page.text), bad
         assert "such as" not in visible_text(page.text), bad
         assert client.get(f"/board/filter-proposals/{pid}/card").status_code == 200
+
+
+def test_no_suggestions_line_while_paused_does_not_promise_a_weekly_run(tmp_path, monkeypatch):
+    """#1467: the empty suggested-rules section says it will not update while the search is paused."""
+    _conn, client = _make_client(tmp_path, monkeypatch)
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "search_pause.json").write_text('{"paused_since": "2026-03-01T00:00:00+00:00"}\n')
+    text = visible_text(client.get("/board/filter-proposals/").text)
+    assert "Your search is paused, so this won't update until you resume it." in text
+    assert "once a week" not in text

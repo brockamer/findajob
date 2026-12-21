@@ -61,3 +61,12 @@ def banner(date: str | None) -> str:
 
 def resumed_notice(when: str | None) -> str:
     return f"Your search is back on. The next search runs {when}." if when else "Your search is back on."
+
+
+# The notice after a Resume that did not work (``action_error=resume_failed``), on Settings, Next steps and decide.
+RESUME_FAILED = (
+    "findajob couldn't resume your search. Try again in a minute. If it still doesn't work, "
+    "tell whoever runs findajob for you."
+)
+# Shown in place of a promise of a scheduled run, on the surfaces that would otherwise say one is coming.
+NOT_UPDATING = "Your search is paused, so this won't update until you resume it."

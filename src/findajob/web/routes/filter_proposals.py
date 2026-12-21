@@ -20,11 +20,11 @@ import sys
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from findajob import filter_proposals
+from findajob import filter_proposals, search_pause
 from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, today_local
-from findajob.web import learned, rule_button_words
+from findajob.web import learned, pause_words, rule_button_words
 from findajob.web.return_to import (
     RULES_PATH,
     learned_url,
@@ -176,6 +176,10 @@ def index(
         name="learned/rules.html",
         context={
             "t": _words(),
+            # The empty suggestions line promises a weekly run; a paused search gives no such promise (#1467).
+            "no_suggestions": pause_words.NOT_UPDATING
+            if search_pause.is_paused(request.app.state.base_root)
+            else NO_SUGGESTIONS,
             "items": items,
             "pending_count": len(items),
             "rules": card.rules,

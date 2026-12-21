@@ -241,3 +241,15 @@ def test_dashboard_widget_stale_while_paused_shows_the_plain_form(client: TestCl
     assert r.status_code == 200
     assert "weekly cron may have skipped" not in r.text
     assert f"(updated {stale_date})" in r.text
+
+
+@pytest.mark.classic_pages
+def test_dashboard_widget_never_run_while_paused_says_it_will_not_update(client: TestClient, tmp_path: Path) -> None:
+    """#1467: no promise of a weekly run while the search is paused."""
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}\n')
+    r = client.get("/board/dashboard")
+    assert "Your search is paused, so this won&#39;t update until you resume it." in r.text or (
+        "Your search is paused, so this won't update until you resume it." in r.text
+    )
+    assert "cron runs weekly Sundays" not in r.text

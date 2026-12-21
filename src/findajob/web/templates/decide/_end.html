@@ -6,10 +6,13 @@
   search's time, and Search now when the search's tile is on). Search now is a plain form with
   next=decide and no count, so the deck restarts after it.
 #}
+{% from "settings/_search_pause_macros.html" import resume_form %}
 <section class="card pad deck-end" id="decide-end">
   <p>{{ end.text }}</p>
   {% if end.kind == "skipped" %}
   <p><a class="btn primary" href="{{ decide_path }}">{{ labels.GO_BACK }}</a></p>
+  {% elif end.kind == "paused" %}
+  {{ resume_form("decide", "Resume search") }}
   {% elif end.search_now %}
   <form class="inline-form" method="post" action="{{ search_url }}"><input type="hidden" name="next" value="decide"><button class="btn primary" type="submit">{{ labels.SEARCH_NOW }}</button></form>
   {% endif %}

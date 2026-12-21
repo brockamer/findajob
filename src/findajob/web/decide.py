@@ -21,7 +21,7 @@ from datetime import date, datetime
 from findajob.classification import MIN_USABLE_JD_CHARS
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 from findajob.triage.schedule import next_triage_time
-from findajob.web import job_actions, job_story
+from findajob.web import job_actions, job_story, pause_words
 from findajob.web.company_history import fetch_company_history, history_for_row
 
 # ── labels (the approved strings; see the plan's "New user-visible strings") ───
@@ -72,6 +72,7 @@ DECIDE_CODE_MAP = {"stale": "moved", "prep_running": "moved"}
 _ERROR_NOTICES: dict[str, str] = {
     "moved": MOVED,
     "search_failed": SEARCH_FAILED,
+    "resume_failed": pause_words.RESUME_FAILED,
     **{
         code: job_actions.NOTICES[code]
         for code in ("queue_full", "spend_ceiling", "hide_empty", "hide_pattern", "hide_failed", "hide_no_section")

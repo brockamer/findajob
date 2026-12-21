@@ -2,7 +2,7 @@
   Rules that hide jobs (#1405, Task 7): the suggested rules, the rules in use and the jobs you passed on.
   Context: t (the route's words), items (suggested), rules (findajob.web.learned.RuleInUse, every one), passed
   (line + titles), no_passed, my_rules (findajob.web.learned.UserRuleInUse, the rules the user added), notice
-  (the fixed sentence for ?done= or ?action_error=), top_notice (the sentence for ?action_error=needs_confirm, above the suggested rules). Undo is the Learned page's sheet with next=rules, so both undo
+  (the fixed sentence for ?done= or ?action_error=), no_suggestions (the empty suggested-rules line), top_notice (the sentence for ?action_error=needs_confirm, above the suggested rules). Undo is the Learned page's sheet with next=rules, so both undo
   routes send the answer back to the In use section. The notice sits in that section so it is in view at #in-use.
   The old filter_proposals.html stays in the tree for rollback.
 #}
@@ -21,7 +21,7 @@
   {% if items %}
     {% for it in items %}{% include "learned/_rule_card.html" %}{% endfor %}
   {% else %}
-    <div class="card pad"><p>{{ t.NO_SUGGESTIONS }}</p></div>
+    <div class="card pad"><p>{{ no_suggestions }}</p></div>
   {% endif %}
 </section>
 

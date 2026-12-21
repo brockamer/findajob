@@ -530,3 +530,9 @@ def test_companies_stale_note_is_left_out_while_paused(tmp_path):
     assert c.line == "2 companies, updated 12 days ago."
     assert "may have been skipped" not in c.line
     assert c.names_line == "Including Lakeside Supply and Riverbend Goods."
+
+
+def test_companies_never_run_while_paused_says_it_will_not_update(tmp_path):
+    c = learned.companies(tmp_path, today=date(2026, 3, 20), paused=True)
+    assert c.line == "Your search is paused, so this won't update until you resume it."
+    assert c.names_line == "" and c.stale is False

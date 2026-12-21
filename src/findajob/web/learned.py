@@ -26,6 +26,7 @@ from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, t
 from findajob.title_rule_audit import Rule, flagged_rules, pending_good_counts
 from findajob.user_rules import CATEGORY as USER_CATEGORY
 from findajob.user_rules import UserRule, rule_id
+from findajob.web import pause_words
 from findajob.web.discoveries import load_discoveries_summary
 from findajob.web.job_story import days_ago, format_day
 from findajob.web.title_drafting import TOKEN_JOIN
@@ -333,12 +334,12 @@ def companies(base_root: Path, *, today: date | None = None, tz: str | None = No
     """The weekly company search, from its JSON sidecar (a file read, so call it outside the snapshot).
 
     While the search is paused (#1467) the weekly run is skipped on purpose, so the line leaves out
-    the "may have been skipped" note.
+    the "may have been skipped" note, and a company search that never ran says the page will not update.
     """
     current = today if today is not None else today_local(tz)
     summary = load_discoveries_summary(base_root, today=current, tz=tz)
     if summary is None:
-        return Companies(COMPANIES_NEVER_RUN, "", False)
+        return Companies(pause_words.NOT_UPDATING if paused else COMPANIES_NEVER_RUN, "", False)
     # generated_at_date is already the run's day in this zone: put it at local noon so days_ago
     # counts the same days as summary.days_since (which drives the stale flag).
     stamp_day = date.fromisoformat(summary.generated_at_date)

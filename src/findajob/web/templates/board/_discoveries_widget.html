@@ -5,7 +5,7 @@
   <span aria-hidden="true">🔍</span>
   <span class="font-medium">Discoveries:</span>
   {% if discoveries is none %}
-    <span class="text-slate-600">cron runs weekly Sundays — first results will appear here</span>
+    <span class="text-slate-600">{% if search_paused %}{{ not_updating }}{% else %}cron runs weekly Sundays — first results will appear here{% endif %}</span>
   {% elif discoveries.count == 0 %}
     <span>0 companies this run</span>
     <span class="text-slate-500">(updated {{ discoveries.generated_at_date }})</span>

@@ -185,6 +185,7 @@ NOTICES: dict[str, str] = {
     "stale": STALE,
     "update_failed": UPDATE_FAILED,
     "rule_gone": learned.NOTICES["rule_gone"],
+    "resume_failed": pause_words.RESUME_FAILED,
 }
 RULE_SKIPPED = "OK, findajob will keep showing them. It will ask again only if you pass on more jobs like these."
 RULE_HIDDEN = "Done. findajob hides jobs with “{words}” in the title now and any new ones it finds."
@@ -406,12 +407,13 @@ def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: s
 # ── The notice after an action (#1406c) ────────────────────────────────────────
 
 
-def page_notice(done: str | None, error: str | None, n: int | None = None) -> str:
+def page_notice(done: str | None, error: str | None, n: int | None = None, when: str | None = None) -> str:
     """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
 
     An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows
-    ``update_started`` and the two title-rule answers (``learned.rule_notice``, worded by ``n``, the
-    validated count of good matches that came back). A code in the wrong parameter and any unknown value
+    ``update_started``, ``search_resumed`` (worded by ``when``, the next search's time or ``None``) and the
+    two title-rule answers (``learned.rule_notice``, worded by ``n``, the validated count of good matches
+    that came back). A code in the wrong parameter and any unknown value
     show nothing and are never echoed. An error wins over ``done``.
     """
     if error:
@@ -420,6 +422,8 @@ def page_notice(done: str | None, error: str | None, n: int | None = None) -> st
             return sentence
     if done in ("rule_shown", "rule_kept"):
         return learned.rule_notice(done, n)
+    if done == "search_resumed":
+        return pause_words.resumed_notice(when)  # ``when`` is read at request time, so it is not in DONE_NOTICES
     return DONE_NOTICES.get(done or "", "")
 
 
