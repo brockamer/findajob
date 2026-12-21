@@ -29,6 +29,7 @@ from findajob.cost_tracking import billed_error_model, log_call
 from findajob.db import connect
 from findajob.llm.model_resolver import role_max_tokens
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS, FreeModelsPaused, OpenRouterError, complete
+from findajob.llm.role_runner import retry_max_tokens
 from findajob.paths import BASE, load_env
 from findajob.prep_naming import build_outreach_filename
 from findajob.profile import load_voice_samples, read_candidate_name, read_file_prefix
@@ -121,6 +122,11 @@ def rank_contacts(contacts: list[dict[str, str]], boost_terms: Collection[str] =
     return sorted(contacts, key=score, reverse=True)
 
 
+def _outreach_retry_limit() -> int | None:
+    """The outreach cut-off retry's ``max_tokens``, or ``None`` when it cannot ask for more (#1502)."""
+    return retry_max_tokens("outreach_drafter", role_max_tokens("outreach_drafter") or DEFAULT_MAX_TOKENS)
+
+
 def generate_outreach(
     contact: dict[str, str],
     company: str,
@@ -157,9 +163,10 @@ def generate_outreach(
         f"JD:\n{jd_text}"
     )
 
-    # #1495: an answer cut off at max_tokens is retried once at twice the limit; one
-    # still cut off writes no draft, because half a message is worse than none.
-    limit = 2 * (role_max_tokens("outreach_drafter") or DEFAULT_MAX_TOKENS)
+    # #1495: an answer cut off at max_tokens is retried once at twice the limit,
+    # capped at the model's completion limit (#1502); one still cut off, or one with
+    # no room for a longer retry, writes no draft: half a message is worse than none.
+    limit: int | None = None
     draft = ""
     for attempt in (1, 2):
         overrides: dict[str, Any] = {"max_tokens": limit} if attempt == 2 else {}
@@ -205,8 +212,10 @@ def generate_outreach(
                         "cost_log_failed", operation="outreach_drafter", error=f"{type(log_err).__name__}: {log_err}"
                     )
             if e.finish_reason == "length" and attempt == 1:
-                log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
-                continue
+                limit = _outreach_retry_limit()
+                if limit is not None:
+                    log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
+                    continue
             if e.finish_reason == "length":
                 log_event("role_output_incomplete", role="outreach_drafter", job_id=job_id, reason="truncated")
             return None
@@ -234,8 +243,10 @@ def generate_outreach(
         if result.finish_reason != "length":
             break
         if attempt == 1:
-            log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
-            continue
+            limit = _outreach_retry_limit()
+            if limit is not None:
+                log_event("role_output_truncated_retry", role="outreach_drafter", job_id=job_id, max_tokens=limit)
+                continue
         log_event("role_output_incomplete", role="outreach_drafter", job_id=job_id, reason="truncated")
         return None
     if not draft:

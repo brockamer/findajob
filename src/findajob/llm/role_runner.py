@@ -20,7 +20,7 @@ from typing import Any
 
 from findajob.audit import log_event
 from findajob.cost_tracking import billed_error_model, log_call
-from findajob.llm.model_resolver import role_max_tokens
+from findajob.llm.model_resolver import ModelConfigError, resolve, role_max_tokens
 from findajob.llm.openrouter import (
     DEFAULT_MAX_TOKENS,
     FreeModelsPaused,
@@ -28,6 +28,7 @@ from findajob.llm.openrouter import (
     OpenRouterError,
     complete,
 )
+from findajob.openrouter_models import fetch_models
 
 
 class RoleOutputIncomplete(Exception):
@@ -41,6 +42,28 @@ class RoleOutputIncomplete(Exception):
         super().__init__(f"{role}: output {reason}")
         self.role = role
         self.reason = reason
+
+
+def retry_max_tokens(role: str, first: int) -> int | None:
+    """The ``max_tokens`` for the cut-off retry, or ``None`` when a retry cannot ask for more (#1502).
+
+    Twice ``first`` (the first attempt's limit), capped at the advertised
+    completion limit of the model ``role`` resolves to now: the id the retry
+    sends. With no limit to read (the model list unavailable, the model not in
+    it, no limit listed, or the role has no model), the retry asks for twice
+    ``first``. Called only once an answer was cut off, so a normal call never
+    reads the model list.
+    """
+    limit = 2 * first
+    try:
+        api_id = resolve(role).api_id
+    except ModelConfigError:
+        return limit
+    models = fetch_models()
+    info = models.get(api_id) if models is not None else None
+    if info is not None and info.max_completion_tokens is not None:
+        limit = min(limit, info.max_completion_tokens)
+    return limit if limit > first else None
 
 
 def run_role(
@@ -65,8 +88,9 @@ def run_role(
     By default a cut-off answer (``finish_reason == "length"``) is returned
     as it is and an error returns ``""``. With ``retry_truncated=True`` (#1495)
     a cut-off answer is discarded and the call is made once more at twice the
-    role's ``max_tokens``, with twice the timeout; an answer still cut off, or
-    an empty one, raises :class:`RoleOutputIncomplete` instead of returning
+    role's ``max_tokens`` (capped at the model's completion limit, see
+    :func:`retry_max_tokens`), with twice the timeout; an answer still cut off,
+    one with no room for a longer retry, or an empty one, raises :class:`RoleOutputIncomplete` instead of returning
     text the caller would save. Every attempt writes its own cost row.
     """
     text, cut = _call_once(
@@ -74,8 +98,8 @@ def run_role(
     )
     if not retry_truncated:
         return text
-    if cut:
-        limit = 2 * (role_max_tokens(role) or DEFAULT_MAX_TOKENS)
+    limit = retry_max_tokens(role, role_max_tokens(role) or DEFAULT_MAX_TOKENS) if cut else None
+    if limit is not None:
         log_event("role_output_truncated_retry", role=role, job_id=job_id, max_tokens=limit)
         text, cut = _call_once(
             role,
