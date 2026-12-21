@@ -224,8 +224,9 @@ def test_interview_prep_runs_in_the_resolved_folder(tmp_path: Path, monkeypatch:
     conn = sqlite3.connect(db_path)
     conn.execute(
         "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, prep_folder_path, raw_jd_text) "
-        "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'interview', ?, 'jd')",
-        (_stale(tmp_path, FOLDER_NAME),),
+        "VALUES ('jid', 'fp', 'https://x.test', 'Sr Ops', 'Acme', 'test', 'interview', ?, ?)",
+        # A real posting: a short one is refused before generation (#1570).
+        (_stale(tmp_path, FOLDER_NAME), "We run the operations team and need a senior lead for it. " * 2),
     )
     conn.commit()
     conn.close()
