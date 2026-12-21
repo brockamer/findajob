@@ -206,13 +206,16 @@ Every list except **Researching** has a tick box on each row. Tick the jobs you 
 
 | List | Actions in the bar |
 |---|---|
-| All, New, Ready for you, Check this one, Fair matches, Weak matches | **Later**, **Pass ▾**, **Archive** |
+| All, Ready for you | **I applied**, **Later**, **Pass ▾**, **Archive** |
+| New, Check this one, Fair matches, Weak matches | **Later**, **Pass ▾**, **Archive** |
 | Later, Backup | **Pass ▾**, **Archive** |
 | Applied, Interviewing, Offer | **I withdrew**, **Archive** |
 | You passed, They passed, Withdrew | **Archive** |
 | Archived | **Bring back** |
 
 **Pass ▾** takes one reason for the whole batch, from the same reasons as passing on a single job. findajob learns from each job you pass on, as it does for a single pass.
+
+**I applied** marks each selected job as applied today, as **I applied** on the job's own page does. On **All**, a selected job whose own page has no **I applied** (one findajob has not researched yet, or one you are already past applying for) is skipped and named in the result; the others are still marked.
 
 findajob asks first before it changes more than 10 jobs, and before it passes on 2 or more. You can change up to 500 jobs at a time.
 

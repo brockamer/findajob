@@ -86,7 +86,7 @@ def _seed_many(base: Path, n: int, prefix: str = "w") -> None:
 
 
 def spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record every fingerprint that reaches one of the five gates."""
+    """Record every fingerprint that reaches one of the six gates."""
     calls: list[str] = []
 
     def wrap(name: str) -> None:
@@ -98,7 +98,14 @@ def spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
         monkeypatch.setattr(actions, name, inner)
 
-    for gate in ("request_waitlist", "request_reject", "request_withdraw", "request_archive", "request_unarchive"):
+    for gate in (
+        "request_waitlist",
+        "request_reject",
+        "request_withdraw",
+        "request_archive",
+        "request_unarchive",
+        "request_apply",
+    ):
         wrap(gate)
     return calls
 
@@ -452,7 +459,7 @@ def test_the_bar_follows_the_views_action_order(base: Path, client: TestClient) 
         if t == "button" and "data-confirm" in a:
             order.append("pass" if a.get("name") == "reason" else a.get("value"))
     seen = [x for i, x in enumerate(order) if x not in order[:i]]
-    assert seen == ["later", "pass", "archive"]
+    assert seen == ["applied", "later", "pass", "archive"]
 
 
 def _feedback_rows(base: Path) -> int:
@@ -499,3 +506,72 @@ def test_the_bar_starts_hidden_until_the_script_shows_it(base: Path, client: Tes
     seed_job(base, fingerprint="a", title="Role A")
     tags = _tags(client.get("/jobs/?view=all&show=").text)
     assert any(t == "div" and "data-bulk-bar" in a and "hidden" in a for t, a in tags)
+
+
+# ── "I applied" (#1560) ─────────────────────────────────────────────────────────
+
+
+def _stage_of(base: Path, fp: str) -> str:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        return str(conn.execute("SELECT stage FROM jobs WHERE fingerprint=?", (fp,)).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def test_applied_on_all_marks_only_jobs_whose_page_offers_i_applied(
+    base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drafted job and a scored job with a kept briefing go through; a new job (no briefing) and an
+    interviewing job are skipped and named; an applied job is "already there". The new job never reaches
+    the gate, which would accept a scored job."""
+    from findajob.web.routes import all_jobs as route
+
+    monkeypatch.setattr(route, "kept_briefing_fingerprints", lambda db: frozenset({"kb"}))
+    seed_job(base, fingerprint="md", title="Drafted Role", stage="materials_drafted")
+    seed_job(base, fingerprint="kb", title="Kept Role", stage="scored")
+    seed_job(base, fingerprint="nw", title="New Role", stage="scored")
+    seed_job(base, fingerprint="iv", title="Interview Role", stage="interview")
+    seed_job(base, fingerprint="ap", title="Applied Role", stage="applied")
+    calls = spy(monkeypatch)
+    r = _post(client, view="all", do="applied", fp=["md", "kb", "nw", "iv", "ap"])
+    assert r.status_code == 303
+    assert "nw" not in calls
+    assert [_stage_of(base, f) for f in ("md", "kb", "nw", "iv", "ap")] == [
+        "applied",
+        "applied",
+        "scored",
+        "interview",
+        "applied",
+    ]
+    assert _count(base, "fingerprint IN ('md','kb') AND stage='applied'") == 2
+    monkeypatch.undo()
+    page = visible_text(client.get(r.headers["location"]).text)
+    assert "Marked 2 jobs as applied. 1 was already there. 2 skipped because they can't be marked as applied" in page
+    assert "New Role" in page.split("right now:")[1] and "Interview Role" in page.split("right now:")[1]
+
+
+def test_applied_on_ready_marks_the_ticked_jobs_with_todays_date(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="a", title="Role A", stage="briefing_ready")
+    seed_job(base, fingerprint="b", title="Role B", stage="materials_drafted")
+    r = _post(client, view="ready", do="applied", fp=["a", "b"])
+    assert r.headers["location"] == "/jobs/?view=ready&bulk=applied&bulk_n=2"
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        rows = conn.execute(
+            "SELECT job_id, date(changed_at) = date('now') FROM audit_log "
+            "WHERE field_changed='stage' AND new_value='applied' ORDER BY job_id"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert rows == [("id-a", 1), ("id-b", 1)]
+    page = client.get(r.headers["location"]).text
+    assert_plain(page)
+    assert "Marked 2 jobs as applied." in visible_text(page)
+
+
+@pytest.mark.parametrize("view", ["new", "fair", "weak", "check", "later", "applied", "archived"])
+def test_applied_is_refused_where_the_view_does_not_offer_it(base: Path, client: TestClient, view: str) -> None:
+    seed_job(base, fingerprint="a", title="Role A", stage="materials_drafted")
+    assert _post(client, view=view, do="applied", fp=["a"]).status_code == 400
+    assert _stage_of(base, "a") == "materials_drafted"

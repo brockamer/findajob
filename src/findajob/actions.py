@@ -3194,6 +3194,7 @@ _BULK_GATES: dict[str, Callable[[sqlite3.Connection, str, str | None], ActionRes
     "withdrew": lambda db, fp, reason: request_withdraw(db, fp, notify=False),
     "archive": lambda db, fp, reason: request_archive(db, fp),
     "unarchive": lambda db, fp, reason: request_unarchive(db, fp),
+    "applied": lambda db, fp, reason: request_apply(db, fp),
 }
 BULK_ACTIONS: tuple[str, ...] = tuple(_BULK_GATES)
 
@@ -3239,7 +3240,8 @@ def request_bulk(
 
     Holds no stage logic: every write is the gate's (``later`` -> :func:`request_waitlist`,
     ``pass`` -> :func:`request_reject`, ``withdrew`` -> :func:`request_withdraw`, ``archive`` ->
-    :func:`request_archive`, ``unarchive`` -> :func:`request_unarchive`). A gate commits its own
+    :func:`request_archive`, ``unarchive`` -> :func:`request_unarchive`, ``applied`` ->
+    :func:`request_apply`, #1560). A gate commits its own
     job, so a batch is per-job commits, not one transaction. Fingerprints are deduplicated in
     order; more than :data:`BULK_CAP` raises ``ValueError`` and tries nothing. An unknown action,
     a blank ``pass`` reason, a ``str``/``bytes`` for ``fingerprints`` (``TypeError``) and a

@@ -41,6 +41,7 @@ LABELS: dict[str, str] = {
     "withdrew": "I withdrew",
     "archive": "Archive",
     "unarchive": BRING_BACK_FROM_ARCHIVE,
+    "applied": "I applied",
 }
 
 CONFIRM: dict[str, str] = {
@@ -49,6 +50,7 @@ CONFIRM: dict[str, str] = {
     "archive": "Archive {n} jobs? You can bring them back from Archived.",
     "withdrew": "Mark {n} jobs as withdrawn?",
     "unarchive": "Bring back {n} jobs to your lists?",
+    "applied": "Mark {n} jobs as applied?",
 }
 
 YES = "Yes, do it"
@@ -64,12 +66,17 @@ RESULT: dict[str, tuple[str, str]] = {
     "archive": ("Archived 1 job.", "Archived {n} jobs."),
     "withdrew": ("Marked 1 job as withdrawn.", "Marked {n} jobs as withdrawn."),
     "unarchive": ("Brought back 1 job.", "Brought back {n} jobs."),
+    "applied": ("Marked 1 job as applied.", "Marked {n} jobs as applied."),
 }
 NO_CHANGE = "No jobs changed."
 LIST_CHANGED = "Nothing was done. The list has changed since you opened it. Check it and try again."
 OVER_CAP = "You can change up to 500 jobs at once. Narrow the view and try again."
 SKIPPED_ONE = "1 skipped because it changed or findajob is working on it: {title}."
 SKIPPED_MANY = "{n} skipped because they changed or findajob is working on them: {titles}"
+# "I applied" skips a job whose own page offers no "I applied" (not researched yet, or past applying), so it
+# says that instead (#1560). Every other action keeps the line above.
+SKIPPED_APPLIED_ONE = "1 skipped because it can't be marked as applied right now: {title}."
+SKIPPED_APPLIED_MANY = "{n} skipped because they can't be marked as applied right now: {titles}"
 BUSY: tuple[str, str] = (
     "1 not changed because findajob is busy right now. Try again in a minute.",
     "{n} not changed because findajob is busy right now. Try again in a minute.",
@@ -77,8 +84,10 @@ BUSY: tuple[str, str] = (
 ALREADY: tuple[str, str] = ("1 was already there.", "{n} were already there.")
 
 _LATER_PASS_ARCHIVE = ("later", "pass", "archive")
+# "I applied" sits on Ready for you and All only (#1560); on All the route skips a job with no briefing.
 VIEW_ACTIONS: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(("all", "new", "ready", "check", "fair", "weak"), _LATER_PASS_ARCHIVE),
+    **dict.fromkeys(("all", "ready"), ("applied", *_LATER_PASS_ARCHIVE)),
+    **dict.fromkeys(("new", "check", "fair", "weak"), _LATER_PASS_ARCHIVE),
     **dict.fromkeys(("later", "backup"), ("pass", "archive")),
     **dict.fromkeys(("applied", "interviewing", "offer"), ("withdrew", "archive")),
     **dict.fromkeys(("you-passed", "they-passed", "withdrew"), ("archive",)),
@@ -201,15 +210,18 @@ def _titles(db: sqlite3.Connection, names: Sequence[str]) -> list[str]:
 
 def _skipped_sentence(db: sqlite3.Connection, outcome: BulkOutcome) -> str:
     titles = _titles(db, outcome.named)
+    one, many = (
+        (SKIPPED_APPLIED_ONE, SKIPPED_APPLIED_MANY) if outcome.code == "applied" else (SKIPPED_ONE, SKIPPED_MANY)
+    )
     if outcome.skipped == 1:
         if titles:
-            return SKIPPED_ONE.format(title=titles[0])
-        return SKIPPED_ONE.split(": {title}")[0] + "."
+            return one.format(title=titles[0])
+        return one.split(": {title}")[0] + "."
     if not titles:
-        return SKIPPED_MANY.split(": {titles}")[0].format(n=outcome.skipped) + "."
+        return many.split(": {titles}")[0].format(n=outcome.skipped) + "."
     more = outcome.skipped - len(titles)
     tail = f"… and {more} more." if more > 0 else "."
-    return SKIPPED_MANY.format(n=outcome.skipped, titles=", ".join(titles) + tail)
+    return many.format(n=outcome.skipped, titles=", ".join(titles) + tail)
 
 
 def bulk_line(db: sqlite3.Connection, outcome: BulkOutcome) -> str:

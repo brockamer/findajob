@@ -25,6 +25,7 @@ def db():
         (B.RESULT["archive"], "Archived 1 job.", "Archived 3 jobs."),
         (B.RESULT["withdrew"], "Marked 1 job as withdrawn.", "Marked 3 jobs as withdrawn."),
         (B.RESULT["unarchive"], "Brought back 1 job.", "Brought back 3 jobs."),
+        (B.RESULT["applied"], "Marked 1 job as applied.", "Marked 3 jobs as applied."),
         (B.ALREADY, "1 was already there.", "3 were already there."),
         (
             B.BUSY,
@@ -45,7 +46,8 @@ def test_no_count_reads_1_jobs():
 
 def test_the_view_table_is_the_spec_table_for_all_sixteen_views():
     assert B.VIEW_ACTIONS == {
-        **dict.fromkeys(("all", "new", "ready", "check", "fair", "weak"), ("later", "pass", "archive")),
+        **dict.fromkeys(("all", "ready"), ("applied", "later", "pass", "archive")),
+        **dict.fromkeys(("new", "check", "fair", "weak"), ("later", "pass", "archive")),
         **dict.fromkeys(("later", "backup"), ("pass", "archive")),
         **dict.fromkeys(("applied", "interviewing", "offer"), ("withdrew", "archive")),
         **dict.fromkeys(("you-passed", "they-passed", "withdrew"), ("archive",)),
@@ -62,6 +64,7 @@ def test_labels_and_confirms():
         "withdrew": "I withdrew",
         "archive": "Archive",
         "unarchive": "Bring back",
+        "applied": "I applied",
     }
     assert B.CONFIRM == {
         "pass": 'Pass on {n} jobs as "{reason}"? findajob learns from each one.',
@@ -69,6 +72,7 @@ def test_labels_and_confirms():
         "archive": "Archive {n} jobs? You can bring them back from Archived.",
         "withdrew": "Mark {n} jobs as withdrawn?",
         "unarchive": "Bring back {n} jobs to your lists?",
+        "applied": "Mark {n} jobs as applied?",
     }
     assert (B.YES, B.CANCEL, B.CLEAR, B.SELECT_SHOWN) == ("Yes, do it", "Cancel", "Clear", "Select all shown")
     assert B.select_all_in_view(60) == "Select all 60 in this view"
@@ -184,3 +188,20 @@ def test_the_list_digest_ignores_order_and_sees_a_new_job() -> None:
     assert B.list_digest(["b", "a"]) == B.list_digest(["a", "b"])
     assert B.list_digest(["a", "b"]) != B.list_digest(["a", "b", "c"])
     assert len(B.list_digest([])) == 16
+
+
+def test_an_applied_batch_has_its_own_skip_sentence(db):
+    """#1560: only "I applied" says "can't be marked as applied right now"; the other actions keep theirs."""
+    one = B.BulkOutcome("applied", changed=1, skipped=1, named=("a",))
+    assert B.bulk_line(db, one) == (
+        "Marked 1 job as applied. 1 skipped because it can't be marked as applied right now: Role A."
+    )
+    many = B.BulkOutcome("applied", changed=1, skipped=7, named=tuple("abcde"))
+    assert B.bulk_line(db, many) == (
+        "Marked 1 job as applied. 7 skipped because they can't be marked as applied right now: "
+        "Role A, Role B, Role C, Role D, Role E… and 2 more."
+    )
+    unnamed = B.BulkOutcome("applied", changed=0, skipped=2)
+    assert B.bulk_line(db, unnamed) == "No jobs changed. 2 skipped because they can't be marked as applied right now."
+    later = B.BulkOutcome("later", changed=1, skipped=1, named=("a",))
+    assert "changed or findajob is working on it" in B.bulk_line(db, later)
