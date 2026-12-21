@@ -24,6 +24,7 @@ from findajob.timeutil import (
     read_timezone_file,
     write_timezone_file,
 )
+from findajob.web import voice_redact_flag
 
 router = APIRouter(prefix="/onboarding/timezone", tags=["onboarding"])
 
@@ -33,9 +34,9 @@ def _sorted_zones() -> list[str]:
     return sorted(available_timezones())
 
 
-def _next_url(session_id: str, voice_redact_failed: bool) -> str:
+def _next_url(session_id: str, voice_redact_failed: int) -> str:
     """The spend-ceiling step is next; propagate the one-shot redact flag."""
-    redact = "?voice_redact_failed=1" if voice_redact_failed else ""
+    redact = voice_redact_flag.query(voice_redact_failed)
     return f"/onboarding/spend-ceiling/{session_id}/{redact}"
 
 
@@ -56,7 +57,7 @@ def get_timezone_step(
             "session_id": session_id,
             "default_tz": default_tz,
             "zones": _sorted_zones(),
-            "voice_redact_failed": bool(voice_redact_failed),
+            "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
         },
     )
 
@@ -78,4 +79,4 @@ async def post_timezone_step(
     candidate = timezone.strip()
     if is_valid_timezone(candidate):
         write_timezone_file(base, candidate)
-    return RedirectResponse(_next_url(session_id, bool(voice_redact_failed)), status_code=303)
+    return RedirectResponse(_next_url(session_id, voice_redact_failed), status_code=303)

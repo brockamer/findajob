@@ -169,16 +169,28 @@ def test_get_surfaces_voice_redact_warning_when_query_param_set(client: TestClie
     response = client.get(f"/onboarding/gmail-config/{SID}/?voice_redact_failed=1")
     assert response.status_code == 200
     body = response.text
-    assert "Voice samples were dropped" in body
-    assert "LLM redaction failed" in body
+    assert "Your writing samples weren't saved." in body
+    assert "paste them when asked" in body
+    assert "too much text" not in body
     assert "/onboarding/?mode=rerun" in body
+
+
+def test_get_surfaces_the_too_long_banner_when_the_flag_is_2(client: TestClient) -> None:
+    """?voice_redact_failed=2 → the banner asks for a shorter paste (#1146)."""
+    response = client.get(f"/onboarding/gmail-config/{SID}/?voice_redact_failed=2")
+    assert response.status_code == 200
+    body = response.text
+    assert "because there was too much text to process at once" in body
+    assert "paste fewer words, up to about 8,000" in body
+    assert "/onboarding/?mode=rerun" in body
+    assert "paste them when asked" not in body
 
 
 def test_get_omits_voice_redact_warning_when_query_param_absent(client: TestClient) -> None:
     """Default page render does NOT include the warning banner."""
     response = client.get(f"/onboarding/gmail-config/{SID}/")
     assert response.status_code == 200
-    assert "Voice samples were dropped" not in response.text
+    assert "writing samples weren" not in response.text
 
 
 def test_gate_renders_link_panel(base_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

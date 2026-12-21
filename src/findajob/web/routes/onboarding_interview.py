@@ -62,6 +62,7 @@ from findajob.onboarding.session_store import (
     upsert_turn_pair,
 )
 from findajob.spend_ceiling import check_call_gate
+from findajob.web import voice_redact_flag
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER
 from findajob.web.markdown import render_chat_assistant_html
@@ -1056,5 +1057,10 @@ def finalize_interview(
     # feed-config vs gmail-config decision. voice_redact_failed is propagated
     # transparently through feed-check and timezone so it reaches the immediate
     # next page after the gate decision.
-    redact_param = "?voice_redact_failed=1" if inject_result.voice_samples_redact_failed else ""
+    if inject_result.voice_samples_too_long:
+        redact_param = voice_redact_flag.query(voice_redact_flag.TOO_LONG)
+    elif inject_result.voice_samples_redact_failed:
+        redact_param = voice_redact_flag.query(voice_redact_flag.FAILED)
+    else:
+        redact_param = ""
     return RedirectResponse(f"/onboarding/feed-check/{session_id}/{redact_param}", status_code=303)

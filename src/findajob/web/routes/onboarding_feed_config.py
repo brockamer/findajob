@@ -21,6 +21,7 @@ from findajob.fetchers.adapters.curation import (
 )
 from findajob.fetchers.adapters.registry import REGISTERED_ADAPTERS, _read_active_sources
 from findajob.fetchers.rapidapi_quota import paused_search_test_message
+from findajob.web import voice_redact_flag
 
 router = APIRouter(prefix="/onboarding/feed-config", tags=["onboarding"])
 
@@ -78,7 +79,7 @@ def get_feed_config_form(session_id: str, request: Request, voice_redact_failed:
         context={
             "session_id": session_id,
             "adapter": meta,
-            "voice_redact_failed": bool(voice_redact_failed),
+            "voice_redact_failed": voice_redact_flag.level(voice_redact_failed),
         },
     )
 

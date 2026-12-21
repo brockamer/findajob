@@ -32,7 +32,7 @@
 
     <form method="post" action="/onboarding/spend-ceiling/{{ session_id }}/" class="space-y-4">
       <input type="hidden" name="action" value="save" />
-      <input type="hidden" name="voice_redact_failed" value="{% if voice_redact_failed %}1{% else %}0{% endif %}" />
+      <input type="hidden" name="voice_redact_failed" value="{{ voice_redact_failed or 0 }}" />
 
       <div class="flex items-center gap-3">
         <label for="applies_per_week" class="text-sm font-medium text-slate-700 whitespace-nowrap">
@@ -104,7 +104,7 @@
     </p>
     <form method="post" action="/onboarding/spend-ceiling/{{ session_id }}/">
       <input type="hidden" name="action" value="skip" />
-      <input type="hidden" name="voice_redact_failed" value="{% if voice_redact_failed %}1{% else %}0{% endif %}" />
+      <input type="hidden" name="voice_redact_failed" value="{{ voice_redact_failed or 0 }}" />
       <button
         type="submit"
         class="inline-flex items-center px-4 py-2 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200"

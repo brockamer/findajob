@@ -1096,3 +1096,43 @@ def test_resume_renders_banner_when_error_state_set_and_omits_when_cleared(
     # Empty slot is still rendered — the OOB swap target needs to exist on
     # the page even when there's no error to show.
     assert 'id="error-slot"' in resp_cleared.text
+
+
+@pytest.mark.parametrize(
+    ("redact_failed", "too_long", "suffix"),
+    [(False, False, ""), (True, False, "?voice_redact_failed=1"), (True, True, "?voice_redact_failed=2")],
+)
+def test_finalize_names_why_the_writing_samples_were_not_saved(
+    client_with_key: TestClient,
+    base_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    redact_failed: bool,
+    too_long: bool,
+    suffix: str,
+) -> None:
+    """#1146: a cut-off redaction sends the too-long flag (2), any other failure 1."""
+    from findajob.onboarding.injector import DiscoveryStatus, InjectResult
+    from findajob.onboarding.parser import parse_emission
+    from findajob.onboarding.session_store import update_captured_blocks
+
+    sid = _create_session_directly(base_root)
+    conn = sqlite3.connect(base_root / "data" / "pipeline.db")
+    try:
+        update_captured_blocks(conn, sid, parse_emission(_build_emission_blob()).found)
+    finally:
+        conn.close()
+
+    def _fake_inject(*_args: Any, **_kwargs: Any) -> InjectResult:
+        return InjectResult(
+            backup_dir=Path("/tmp/fake-backup"),
+            discovery=DiscoveryStatus(success=True, count=3, error=None),
+            voice_samples_redact_failed=redact_failed,
+            voice_samples_too_long=too_long,
+        )
+
+    monkeypatch.setattr("findajob.web.routes.onboarding_interview.inject", _fake_inject)
+    _set_credentials_on_session(base_root, sid, openrouter=_USER_KEY)
+
+    resp = client_with_key.post(f"/onboarding/interview/{sid}/finalize")
+    assert resp.status_code == 303
+    assert resp.headers["location"] == f"/onboarding/feed-check/{sid}/{suffix}"

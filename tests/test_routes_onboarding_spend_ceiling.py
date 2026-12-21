@@ -208,3 +208,20 @@ def test_get_says_every_ai_call_stops_at_the_ceiling(client: TestClient) -> None
     assert "<title>Monthly AI spending cap — findajob onboarding</title>" in text
     assert "/settings/spend-ceiling/</code>" not in text
     assert "new LLM calls" not in text
+
+
+def test_the_too_long_flag_survives_the_spend_ceiling_step(client: TestClient) -> None:
+    """#1146: the value 2 passes through the form, both POST actions and /finish unchanged."""
+    resp = client.get(f"/onboarding/spend-ceiling/{SID}/?voice_redact_failed=2")
+    assert resp.text.count('name="voice_redact_failed" value="2"') == 2
+    assert "too much text to process at once" in resp.text
+    for action in ("save", "skip"):
+        resp = client.post(f"/onboarding/spend-ceiling/{SID}/", data={"action": action, "voice_redact_failed": "2"})
+        assert resp.headers["location"].endswith("/finish?voice_redact_failed=2"), action
+    resp = client.get(f"/onboarding/spend-ceiling/{SID}/finish?voice_redact_failed=2")
+    assert resp.headers["location"].endswith("?voice_redact_failed=2")
+
+
+def test_an_unknown_flag_value_reads_as_the_general_failure(client: TestClient) -> None:
+    resp = client.get(f"/onboarding/spend-ceiling/{SID}/finish?voice_redact_failed=7")
+    assert resp.headers["location"].endswith("?voice_redact_failed=1")
