@@ -106,7 +106,12 @@ def _notice(error: str, done: str, base_root: Path) -> str:
     if error in decide.FREE_KINDS:
         # The live sentence, read now: it is "" once the refusal has lifted.
         return _free_mode_notice("free_mode_refused", decide.FREE_KINDS[error])
+    if error == "resume_failed":
+        # Live like search_paused: "" once the search is running again.
+        return decide.error_notice(error) if search_pause.is_paused(base_root) else ""
     if not error and done == "search_resumed":
+        if search_pause.is_paused(base_root):
+            return ""
         return pause_words.resumed_notice(decide.next_search_words(_now()))
     return decide.error_notice(error) or decide.done_notice(done)
 
@@ -188,7 +193,7 @@ def decide_page(
         "all_jobs_url": ALL_JOBS_URL,
         "notice": notice,
         # The refusal notice offers Resume, like the budget notice offers Spending (#1467).
-        "notice_resume": bool(notice) and query.get("action_error", "") == decide.SEARCH_PAUSED_CODE,
+        "notice_resume": bool(notice) and query.get("action_error", "") in (decide.SEARCH_PAUSED_CODE, "resume_failed"),
         "card": card,
         "progress": decide.progress_text(position, total) if card else "",
         "position": position,

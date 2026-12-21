@@ -418,6 +418,8 @@ def page_notice(
     that came back). A code in the wrong parameter and any unknown value
     show nothing and are never echoed. An error wins over ``done``.
     """
+    if error == "resume_failed" and paused is False:
+        return ""  # shown only while the search is still paused
     if error:
         sentence = NOTICES.get(error) or job_actions.notice(error)
         if sentence:
@@ -431,6 +433,8 @@ def page_notice(
             return pause_words.RESTORE_PAUSED if paused else pause_words.RESTORE_RESUMED
         return ""
     if done == "search_resumed":
+        if paused:
+            return ""  # "back on" would contradict a search that is paused again
         return pause_words.resumed_notice(when)  # ``when`` is read at request time, so it is not in DONE_NOTICES
     return DONE_NOTICES.get(done or "", "")
 

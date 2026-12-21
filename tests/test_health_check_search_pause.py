@@ -212,3 +212,24 @@ def test_the_morning_after_resuming_from_a_two_week_pause_sends_no_push(monkeypa
         {"event": "pipeline_complete"},
     ]
     assert _run(monkeypatch, tmp_path, events, week=list(events)) == ""
+
+
+def test_a_bad_tz_does_not_kill_the_push_and_stays_quiet_with_a_resume_in_the_window(monkeypatch, tmp_path, _schedule):
+    import findajob.timeutil as timeutil
+
+    def bad_zone():
+        raise ValueError("no such zone")
+
+    monkeypatch.setattr(timeutil, "local_zoneinfo", bad_zone)
+    body = _check_at(monkeypatch, tmp_path, _at(7, day=21), [_WATCHDOG, _resumed(_at(8))])
+    assert _TRIAGE_WARN not in body
+
+
+def test_a_bad_tz_with_no_resume_still_warns_and_paused_stays_quiet(monkeypatch, tmp_path, _schedule):
+    import findajob.timeutil as timeutil
+
+    def bad_zone():
+        raise ValueError("no such zone")
+
+    monkeypatch.setattr(timeutil, "local_zoneinfo", bad_zone)
+    assert _TRIAGE_WARN in _check_at(monkeypatch, tmp_path, _at(7, day=21), [_WATCHDOG])

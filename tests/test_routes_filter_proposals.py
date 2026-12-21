@@ -565,5 +565,5 @@ def test_no_suggestions_line_while_paused_does_not_promise_a_weekly_run(tmp_path
     (tmp_path / "config").mkdir(exist_ok=True)
     (tmp_path / "config" / "search_pause.json").write_text('{"paused_since": "2026-03-01T00:00:00+00:00"}\n')
     text = visible_text(client.get("/board/filter-proposals/").text)
-    assert "Your search is paused, so this won't update until you resume it." in text
+    assert "No suggestions right now. Your search is paused, so this won't update until you resume it." in text
     assert "once a week" not in text

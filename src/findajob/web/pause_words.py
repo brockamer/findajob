@@ -68,8 +68,15 @@ RESUME_FAILED = (
     "findajob couldn't resume your search. Try again in a minute. If it still doesn't work, "
     "tell whoever runs findajob for you."
 )
+# The notice after a Pause that did not work (``action_error=pause_failed``), on the Settings page.
+PAUSE_FAILED = (
+    "findajob couldn't pause your search. Try again in a minute. If it still doesn't work, "
+    "tell whoever runs findajob for you."
+)
 # Shown in place of a promise of a scheduled run, on the surfaces that would otherwise say one is coming.
 NOT_UPDATING = "Your search is paused, so this won't update until you resume it."
+# The suggested rules page's empty line while paused: the first sentence stays, the weekly promise goes.
+NO_SUGGESTIONS_PAUSED = "No suggestions right now. " + NOT_UPDATING
 
 # The restore result, when a restore turned the search back on or paused it (named after the real button labels).
 RESTORE_RESUMED = (

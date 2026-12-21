@@ -177,7 +177,7 @@ def index(
         context={
             "t": _words(),
             # The empty suggestions line promises a weekly run; a paused search gives no such promise (#1467).
-            "no_suggestions": pause_words.NOT_UPDATING
+            "no_suggestions": pause_words.NO_SUGGESTIONS_PAUSED
             if search_pause.is_paused(request.app.state.base_root)
             else NO_SUGGESTIONS,
             "items": items,

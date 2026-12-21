@@ -6,7 +6,8 @@ the next search runs. ``POST /pause`` calls :func:`findajob.search_pause.pause` 
 ``POST /resume`` calls :func:`findajob.search_pause.resume` and answers 303 to the place the button was
 pressed: the form field ``next`` is a name looked up in :data:`NEXT_TARGETS`, never a URL, and anything
 else goes to this page. A failed Resume answers with ``action_error=resume_failed`` and the search stays
-paused. Neither POST echoes request input.
+paused; a failed Pause (an ``OSError``, logged as ``search_pause_failed``) answers with
+``action_error=pause_failed`` to this page. Neither POST echoes request input.
 
 The seam for #1469: :func:`post_resume` is the one place that will ask its skip-alerts question before
 calling ``search_pause.resume()``. The pause window is ``[result.since, now]``.
@@ -21,6 +22,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import search_pause
+from findajob.audit import log_event
 from findajob.timeutil import local_zoneinfo
 from findajob.web import decide, job_story, pause_words
 from findajob.web.return_to import decide_url, next_url
@@ -65,7 +67,9 @@ def page(request: Request) -> Response:
         "words": pause_words,
         "status": pause_words.page_status(date) if state.paused else "",
         "second_line": pause_words.page_second_line(decide.next_search_words(_now())) if state.paused else "",
-        "failed": request.query_params.get("action_error") == "resume_failed",
+        # Each failure sentence shows only while it is still true: a reload after the state changed shows nothing.
+        "failed": request.query_params.get("action_error") == "resume_failed" and state.paused,
+        "pause_failed": request.query_params.get("action_error") == "pause_failed" and not state.paused,
     }
     return request.app.state.templates.TemplateResponse(
         request=request, name="settings/search_pause.html", context=context
@@ -74,7 +78,15 @@ def page(request: Request) -> Response:
 
 @router.post("/pause")
 def post_pause(request: Request) -> RedirectResponse:
-    search_pause.pause(request.app.state.base_root)
+    try:
+        search_pause.pause(request.app.state.base_root)
+    except OSError as exc:
+        try:
+            # ``reason`` only: the health check counts log lines with an error, exception or failed key.
+            log_event("search_pause_failed", reason=type(exc).__name__)
+        except Exception:  # noqa: BLE001 - a log that cannot be written must not turn this into a 500
+            pass
+        return RedirectResponse(f"{PAGE_URL}?action_error=pause_failed", status_code=303)
     return RedirectResponse(PAGE_URL, status_code=303)
 
 

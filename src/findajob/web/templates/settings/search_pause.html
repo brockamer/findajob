@@ -1,6 +1,6 @@
 {#
   Pause your search (#1467). Plain forms, classic layout. Context: paused, words (findajob.web.pause_words),
-  status and second_line (the paused sentences, "" when running), failed (the Resume failed notice).
+  status and second_line (the paused sentences, "" when running), failed (the Resume failed notice), pause_failed.
 #}
 {% extends "base.html" %}
 {% from "settings/_search_pause_macros.html" import resume_form %}
@@ -14,6 +14,9 @@
     </header>
     {% if failed %}
     <aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800" role="alert">{{ words.RESUME_FAILED }}</aside>
+    {% endif %}
+    {% if pause_failed %}
+    <aside class="mb-4 border border-red-300 bg-red-50 rounded px-4 py-3 text-sm text-red-800" role="alert">{{ words.PAUSE_FAILED }}</aside>
     {% endif %}
     {% if paused %}
     <p class="text-sm text-slate-800 mb-2">{{ status }}</p>

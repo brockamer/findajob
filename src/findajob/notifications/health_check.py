@@ -471,12 +471,18 @@ def _resume_quiets_triage_warning(events: list[dict]) -> bool:
     newest = max((r for r in resumed if r is not None), default=None)
     if newest is None:
         return True
-    zone = local_zoneinfo()
-    first_run = next_triage_time(now=newest.astimezone(zone).replace(tzinfo=None))
+    try:
+        zone = local_zoneinfo()
+        first_run = next_triage_time(now=newest.astimezone(zone).replace(tzinfo=None))
+    except Exception:  # noqa: BLE001 - a bad TZ must not kill the push; treat the window as unknown (quiet)
+        return True
     tile = CRON_TILES_BY_SLUG.get("triage")
     if first_run is None or tile is None:
         return True
-    now_local = _now_utc().astimezone(zone).replace(tzinfo=None)
+    try:
+        now_local = _now_utc().astimezone(zone).replace(tzinfo=None)
+    except Exception:  # noqa: BLE001
+        return True
     return now_local < first_run + timedelta(minutes=tile.max_runtime_minutes)
 
 

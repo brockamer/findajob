@@ -335,3 +335,89 @@ def test_page_notice_shows_no_restore_sentence_without_the_live_pause_state() ->
     assert next_steps.page_notice("restore_resumed", None) == ""
     assert next_steps.page_notice("restore_paused", None) == ""
     assert next_steps.page_notice("restore_resumed", None, paused=False) == pause_words.RESTORE_RESUMED
+
+
+# ── Task 3 review follow-ups ───────────────────────────────────────────────────
+
+PAUSE_FAILED = (
+    "findajob couldn't pause your search. Try again in a minute. If it still doesn't work, "
+    "tell whoever runs findajob for you."
+)
+
+
+@pytest.fixture()
+def logged(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+    calls: list[tuple[str, dict]] = []
+    monkeypatch.setattr(pause_route, "log_event", lambda name, **kw: calls.append((name, kw)))
+    return calls
+
+
+def test_pause_failing_on_a_directory_redirects_with_the_error(
+    client: TestClient, base: Path, logged: list[tuple[str, dict]]
+) -> None:
+    _file(base).mkdir()
+    r = client.post("/settings/pause/pause")
+    assert r.status_code == 303 and r.headers["location"] == "/settings/pause/?action_error=pause_failed"
+    assert logged == [("search_pause_failed", {"reason": "IsADirectoryError"})]
+
+
+def test_pause_failing_on_an_unwritable_config_dir_shows_the_sentence(
+    client: TestClient, base: Path, logged: list[tuple[str, dict]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*a: object, **k: object) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(search_pause, "write_private", boom)
+    r = client.post("/settings/pause/pause")
+    assert r.status_code == 303 and r.headers["location"] == "/settings/pause/?action_error=pause_failed"
+    assert logged == [("search_pause_failed", {"reason": "PermissionError"})]
+    assert not _file(base).exists()
+    assert PAUSE_FAILED in visible_text(client.get("/settings/pause/?action_error=pause_failed").text)
+
+
+def test_a_failing_log_call_does_not_fail_the_pause_answer(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def bad(*a: object, **k: object) -> None:
+        raise OSError("log unwritable")
+
+    monkeypatch.setattr(pause_route, "log_event", bad)
+    _file(base).mkdir()
+    r = client.post("/settings/pause/pause")
+    assert r.status_code == 303 and r.headers["location"].endswith("action_error=pause_failed")
+
+
+def test_pause_failed_shows_only_while_not_paused(client: TestClient, base: Path) -> None:
+    assert PAUSE_FAILED in visible_text(client.get("/settings/pause/?action_error=pause_failed").text)
+    _pause(base)
+    assert PAUSE_FAILED not in visible_text(client.get("/settings/pause/?action_error=pause_failed").text)
+
+
+def test_resume_failed_shows_only_while_paused_on_every_page(client: TestClient, base: Path) -> None:
+    for url in ("/settings/pause/", "/next/", "/decide/"):
+        assert FAILED not in visible_text(client.get(f"{url}?action_error=resume_failed").text), url
+    _pause(base)
+    for url in ("/settings/pause/", "/next/", "/decide/"):
+        assert FAILED in visible_text(client.get(f"{url}?action_error=resume_failed").text), url
+
+
+def test_search_resumed_shows_only_while_not_paused(client: TestClient, base: Path) -> None:
+    for url in ("/next/", "/decide/"):
+        assert "Your search is back on." in visible_text(client.get(f"{url}?done=search_resumed").text), url
+    _pause(base)
+    for url in ("/next/", "/decide/"):
+        assert "Your search is back on." not in visible_text(client.get(f"{url}?done=search_resumed").text), url
+
+
+def test_decide_resume_failed_notice_has_the_resume_form_with_and_without_a_card(
+    client: TestClient, base: Path
+) -> None:
+    _pause(base)
+    html = client.get("/decide/?action_error=resume_failed").text  # no card: the paused first run
+    form = _form(html, "/settings/pause/resume")
+    assert form is not None and re.search(r'name="next" value="decide"', form)
+    seed_job(base, fingerprint="g1", stage="scored", relevance_score=8)
+    html = client.get("/decide/?action_error=resume_failed").text
+    assert FAILED in visible_text(html)
+    assert html.count('action="/settings/pause/resume"') == 1
+    assert 'name="next" value="decide"' in html

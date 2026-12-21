@@ -164,6 +164,12 @@ def _paused_first_run(base: Path, _mp: pytest.MonkeyPatch) -> None:
     _write_pause(base)
 
 
+RESUME_FAILED = (
+    "findajob couldn't resume your search. Try again in a minute. If it still doesn't work, "
+    "tell whoever runs findajob for you."
+)
+
+
 def _notice(code: str, words: str, setup: Setup = _three, *, kind: str = "action_error") -> Variant:
     others = tuple(w for w in (MOVED, BUDGET, SEARCH_FAILED, FREE_PREP, FREE_SEARCH) if w != words)
     return Variant(f"notice {code}", setup, f"?{kind}={code}", expect=(words, "Dock Lead"), absent=others)
@@ -236,6 +242,7 @@ VARIANTS = [
         "Your search is paused, so findajob can't search now. Resume it to search again.",
         _paused_three,
     ),
+    _notice("resume_failed", RESUME_FAILED, _paused_three),
     _notice("hidden", "findajob will hide jobs like this from now on.", kind="done"),
     _notice("free_prep", FREE_PREP, _free),
     _notice("free_search", FREE_SEARCH, _free),
