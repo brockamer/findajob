@@ -82,6 +82,8 @@ One reverse proxy and one perimeter can front several instances. Give each insta
 
    The onboarding interview streams its replies, and one reply can run for several minutes. While a reply streams, findajob sends a keepalive line every 15 seconds, so a proxy read timeout of 30 seconds or more keeps the connection open (nginx's `proxy_read_timeout` and many proxy UIs default to 60 seconds). The proxy must also pass the stream through as it arrives: findajob sends `X-Accel-Buffering: no` and `Cache-Control: no-cache`, and a proxy that buffers the whole response anyway shows nothing until the reply ends. If a reply is cut off, the files it completed before the cut are kept; send "continue" to get the rest.
 
+   Finalize, the last step of the interview, does not stream: it answers only when your setup is saved, and when writing samples were pasted that can take several minutes (#1146). Set the proxy read timeout for `/onboarding/interview/<session>/finalize` (or the whole site) to at least 10 minutes, or the browser gets a timeout error while the save goes on. A second Finalize for the same session while one runs gets a "still being saved" page, and one after it finished goes straight on, so reloading never saves twice.
+
 ### Setting the pair at `/onboarding/`
 
 While no pair is set, `/onboarding/` shows a form for a username and a password. It also asks for a one-time setup token, which the container writes to its log at start-up (`docker logs <container-name> 2>&1 | grep FINDAJOB_SETUP_TOKEN`). The token stops anyone who finds the URL first from setting the password.
