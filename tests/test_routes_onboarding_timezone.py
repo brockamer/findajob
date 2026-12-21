@@ -150,3 +150,12 @@ def test_post_invalid_preserves_llm_value_and_proceeds(client: TestClient, base_
     resp = client.post(f"/onboarding/timezone/{SID}/", data={"timezone": "Not/AZone"})
     assert resp.status_code == 303
     assert read_timezone_file(base_root) == "Asia/Tokyo"
+
+
+def test_the_too_long_flag_survives_the_timezone_step(client: TestClient) -> None:
+    """#1146: the value 2 picks the too-long banner, so neither side may flatten it to 1."""
+    resp = client.get(f"/onboarding/timezone/{SID}/?voice_redact_failed=2")
+    assert '<input type="hidden" name="voice_redact_failed" value="2">' in resp.text
+    assert "too much text to process at once" in resp.text
+    resp = client.post(f"/onboarding/timezone/{SID}/", data={"timezone": "Europe/Berlin", "voice_redact_failed": "2"})
+    assert resp.headers["location"].endswith("?voice_redact_failed=2")

@@ -266,3 +266,9 @@ def test_results_clean_live_feeds_have_no_label_warning(base_root: Path, client:
 
     assert resp.status_code == 200
     assert "show as your company name" not in resp.text.lower()
+
+
+def test_the_too_long_flag_survives_the_feed_check_page(client: TestClient) -> None:
+    """#1146: the link onward keeps the value 2 that picks the too-long banner."""
+    resp = client.get("/onboarding/feed-check/sess123/?voice_redact_failed=2")
+    assert "/onboarding/timezone/sess123/?voice_redact_failed=2" in resp.text

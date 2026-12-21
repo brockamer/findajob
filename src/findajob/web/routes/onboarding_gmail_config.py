@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from findajob import gmail_imap
-from findajob.web import constants
+from findajob.web import constants, voice_redact_flag
 from findajob.web.routes.gmail_config import link_panel_context
 from findajob.web.routes.materials import get_db
 
@@ -49,7 +49,7 @@ def _ctx(
     session_id: str,
     status: str,
     validation_error: str | None = None,
-    voice_redact_failed: bool = False,
+    voice_redact_failed: int = 0,
 ) -> dict:
     return {
         "session_id": session_id,
@@ -78,7 +78,7 @@ def get_gmail_gate(
                 request,
                 session_id=session_id,
                 status=_derive_status(),
-                voice_redact_failed=bool(voice_redact_failed),
+                voice_redact_failed=voice_redact_flag.level(voice_redact_failed),
             ),
             **link_panel_context(request, db),
         },

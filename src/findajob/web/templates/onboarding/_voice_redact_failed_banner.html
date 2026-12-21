@@ -1,18 +1,22 @@
-{# Rendered after onboarding finalize when the voice-samples LLM redact call failed (#634). #}
-{# Cleaned-but-not-redacted voice samples were NOT written to disk; the operator can retry. #}
+{# Rendered on the step after onboarding finalize when the writing samples were not saved (#634). #}
+{# voice_redact_failed is findajob.web.voice_redact_flag.level(): 1 = any failure, 2 = the samples were too long (#1146). #}
+{# Unredacted samples are never written to disk; a rerun of the interview is the way back. #}
 {% if voice_redact_failed %}
-<div class="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 space-y-1">
-  <p class="font-medium">Voice samples were dropped — LLM redaction failed.</p>
+<div class="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900" data-voice-redact-failed="{{ voice_redact_failed }}">
+  {% if voice_redact_failed == 2 %}
   <p>
-    The conversational-tone voice samples you pasted during the interview could not be
-    redacted (OpenRouter was unreachable or returned an error). To avoid writing unredacted
-    personal detail to disk, that file was skipped entirely. Every other onboarding output
-    was committed normally.
+    Your writing samples weren't saved because there was too much text to process at once.
+    Everything else from the interview was saved.
+    <a class="underline" href="/onboarding/?mode=rerun">Run the interview again</a>
+    and paste fewer words, up to about 8,000.
   </p>
+  {% else %}
   <p>
-    To restore voice samples, rerun the onboarding interview after the LLM outage clears:
-    <code class="px-1 py-0.5 bg-amber-100 rounded">/onboarding/?mode=rerun</code>. Materials
-    generation will still work without them — it just loses the voice-calibration signal.
+    Your writing samples weren't saved. Everything else from the interview was saved.
+    Cover letters will still work, but they won't sound as much like you.
+    To add your samples, <a class="underline" href="/onboarding/?mode=rerun">run the interview again</a>
+    and paste them when asked.
   </p>
+  {% endif %}
 </div>
 {% endif %}

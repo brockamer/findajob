@@ -1,6 +1,6 @@
 ---
 model: openrouter:anthropic/claude-opus-5.5
-max_tokens: 4096
+max_tokens: 32768
 label: Writing style
 summary: Learns how you write from your samples.
 group: other

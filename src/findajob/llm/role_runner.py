@@ -55,15 +55,28 @@ def retry_max_tokens(role: str, first: int) -> int | None:
     reads the model list.
     """
     limit = 2 * first
+    cap = model_output_limit(role)
+    if cap is not None:
+        limit = min(limit, cap)
+    return limit if limit > first else None
+
+
+def model_output_limit(role: str) -> int | None:
+    """The advertised completion limit of the model ``role`` resolves to now, or ``None``.
+
+    ``None`` when there is no limit to read: the role has no model, the model
+    list is unavailable, the model is not in it, or it lists no positive limit.
+    Shared by :func:`retry_max_tokens` and the voice processor (#1146).
+    """
     try:
         api_id = resolve(role).api_id
     except ModelConfigError:
-        return limit
+        return None
     models = fetch_models()
     info = models.get(api_id) if models is not None else None
     if info is not None and info.max_completion_tokens is not None and info.max_completion_tokens > 0:
-        limit = min(limit, info.max_completion_tokens)
-    return limit if limit > first else None
+        return info.max_completion_tokens
+    return None
 
 
 def run_role(
