@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import pytest
 
+from findajob.classification import is_fetch_placeholder
 from findajob.posting_format import (
     Heading,
     ListBlock,
     Para,
     format_plain,
-    is_placeholder,
     source_text,
     tokens,
 )
@@ -167,11 +167,17 @@ def test_empty_text_and_placeholders_give_no_blocks(text: str) -> None:
     assert format_plain(source_text(text)) == []
 
 
-def test_is_placeholder_only_matches_the_stored_placeholders() -> None:
-    assert is_placeholder("[No description available]")
-    assert is_placeholder("  [ERROR fetching JD: HTTP 403]\n")
-    assert not is_placeholder("[Remote] Inventory Planner wanted for a busy warehouse team.")
-    assert not is_placeholder("")
+def test_the_posting_layout_uses_the_one_fetch_stand_in_detector() -> None:
+    # #1519: the same answer as the scorer, the job page and prep. No length cap: a long,
+    # multi-line fetch error is still a stand-in, not a posting.
+    long_error = "[ERROR fetching JD: HTTP 500\n" + "upstream said no. " * 40 + "]"
+    assert len(long_error) > 300
+    for text in ("[No description available]", "  [ERROR fetching JD: HTTP 403]\n", long_error):
+        assert is_fetch_placeholder(text)
+        assert format_plain(source_text(text)) == []
+    real = "[Remote] Inventory Planner wanted for a busy warehouse team."
+    assert not is_fetch_placeholder(real)
+    assert format_plain(real) != []
 
 
 def test_a_short_location_line_alone_is_not_a_heading() -> None:

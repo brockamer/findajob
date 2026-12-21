@@ -888,3 +888,74 @@ def test_malformed_response_error_carries_model(monkeypatch, tmp_path):
             complete(role="r", prompt="hi", roles_dir=roles)
     assert exc.value.kind == "malformed"
     assert exc.value.model == "openrouter:foo/bar"
+
+
+# --- #1519: whether the request may have reached the provider ---------------------------
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        __import__("socket").gaierror(-2, "Name or service not known"),
+        ConnectionRefusedError(111, "Connection refused"),
+        OSError(__import__("errno").EHOSTUNREACH, "No route to host"),
+        OSError(__import__("errno").ENETUNREACH, "Network is unreachable"),
+    ],
+)
+def test_a_connect_failure_on_every_attempt_is_marked_not_sent(monkeypatch, tmp_path, reason):
+    roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=URLError(reason)):
+        with pytest.raises(OpenRouterError) as exc:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    assert exc.value.kind == "network"
+    assert exc.value.request_sent is False
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        TimeoutError("The read operation timed out"),
+        URLError(TimeoutError("timed out")),  # a timeout while sending: the request may be out
+        URLError("something else"),
+    ],
+)
+def test_a_failure_that_may_have_reached_the_provider_is_marked_sent(monkeypatch, tmp_path, first):
+    roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
+    calls: list[int] = []
+
+    def _attempt(req, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise first
+        raise URLError(ConnectionRefusedError(111, "Connection refused"))
+
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=_attempt):
+        with pytest.raises(OpenRouterError) as exc:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    # The last attempt was refused, but an earlier one may have been billed.
+    assert exc.value.kind == "network"
+    assert exc.value.request_sent is True
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        __import__("http.client").client.RemoteDisconnected("Remote end closed connection without response"),
+        ConnectionResetError(104, "Connection reset by peer"),
+    ],
+)
+def test_a_connection_dropped_while_reading_is_sent(monkeypatch, tmp_path, exc):
+    # Raised by getresponse(), after the request went out: urllib does not wrap it in URLError.
+    roles = _timeout_role(tmp_path, monkeypatch)
+    _capture_timeout_events(monkeypatch)
+    with patch("findajob.llm.openrouter.urllib.request.urlopen", side_effect=exc):
+        with pytest.raises(OpenRouterError) as exc_info:
+            complete(role="r", prompt="hi", roles_dir=roles)
+    assert exc_info.value.kind == "unknown"
+    assert exc_info.value.request_sent is True
+
+
+def test_an_error_built_elsewhere_counts_as_sent() -> None:
+    assert OpenRouterError("x", kind="network").request_sent is True
