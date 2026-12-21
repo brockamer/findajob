@@ -24,7 +24,7 @@
   {% if notice %}
   <p class="card pad deck-notice job-notice" role="status">{{ notice }}</p>
   {% if job_labels.is_budget_notice(notice) %}<p>{{ button(job_labels.SEE_SPENDING, "ghost", href=job_labels.SPENDING_URL, size="sm") }}</p>{% endif %}
-  {% if notice_resume %}<p>{{ resume_form("decide", "Resume search") }}</p>{% endif %}
+  {% if notice_resume %}<p>{{ resume_form("decide", "Resume search", skip_label) }}</p>{% endif %}
   {% endif %}
   {% if card %}
   {% include "decide/_card.html" %}

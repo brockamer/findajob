@@ -48,7 +48,7 @@ from findajob.web.routes.decide import SEARCH_NOW_URL, reject_reasons
 from findajob.web.routes.learned import title_rule_patterns
 from findajob.web.routes.materials import get_db
 from findajob.web.routes.rejections_review import legal_reattribute_targets
-from findajob.web.routes.settings_search_pause import pause_banner
+from findajob.web.routes.settings_search_pause import pause_banner, skip_label
 
 router = APIRouter()
 
@@ -148,6 +148,7 @@ def next_page(
     context = {
         **_context(home),
         "pause_banner": pause_banner(request.app.state.base_root),
+        "skip_label": skip_label(),
         "notice": next_steps.page_notice(
             done,
             action_error,

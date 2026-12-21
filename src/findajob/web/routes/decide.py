@@ -40,6 +40,7 @@ from findajob.web import decide, job_actions, job_story, new_matches, pause_word
 from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.return_to import DECIDE, DECIDE_PATH, Origin, decide_url, parse_n, parse_skips
 from findajob.web.routes.materials import _free_mode_notice, get_db
+from findajob.web.routes.settings_search_pause import skip_label
 from findajob.web.title_drafting import draft_title_pattern
 
 router = APIRouter()
@@ -113,6 +114,8 @@ def _notice(error: str, done: str, base_root: Path) -> str:
         if search_pause.is_paused(base_root):
             return ""
         return pause_words.resumed_notice(decide.next_search_words(_now()))
+    if not error and done == "alerts_not_skipped":
+        return "" if search_pause.is_paused(base_root) else pause_words.ALERTS_NOT_SKIPPED
     return decide.error_notice(error) or decide.done_notice(done)
 
 
@@ -192,6 +195,7 @@ def decide_page(
         "home_url": HOME_URL,
         "all_jobs_url": ALL_JOBS_URL,
         "notice": notice,
+        "skip_label": skip_label(),
         # The refusal notice offers Resume, like the budget notice offers Spending (#1467).
         "notice_resume": bool(notice) and query.get("action_error", "") in (decide.SEARCH_PAUSED_CODE, "resume_failed"),
         "card": card,

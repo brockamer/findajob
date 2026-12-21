@@ -87,3 +87,14 @@ RESTORE_PAUSED = (
     "This backup was made while your search was paused, so your search is paused now. "
     "To resume it, go to Settings → Pause search and choose Resume search."
 )
+
+# The Resume form's tick box (#1469), shown only while Gmail is set up. The line under it is on the Settings page only.
+SKIP_ALERTS_LABEL = "Skip the job-alert emails that came in while paused"
+SKIP_ALERTS_EXPLAIN = (
+    "Leave this ticked to start fresh from now. Untick it if you want findajob to also look at the alerts "
+    "that came in while you were paused."
+)
+# The notice (``done=alerts_not_skipped``) when Resume worked but the skip could not be saved.
+ALERTS_NOT_SKIPPED = (
+    "Search resumed, but the alerts from the pause could not be skipped. The next search will read them."
+)
