@@ -3,8 +3,8 @@
 ``ui.css`` holds the light tokens on ``:root`` and the dark tokens on ``:root`` inside
 ``@media (prefers-color-scheme: dark)``, so the pages follow the device setting with no
 script. These tests pin that switch, check that every colour token has a dark value, and
-check every text/background pair the pages use at 4.5:1 or more in both themes (the same
-pairs #1399 checked when the tokens were chosen).
+check the text/background token pairs the pages' styles combine at 4.5:1 or more in both
+themes (the #1399 pairs, plus text on the tinted notes and the inverted chip and toast).
 """
 
 from __future__ import annotations
@@ -69,13 +69,17 @@ def _contrast(fg: str, bg: str) -> float:
 
 _TEXT = ["ink", "ink-2", "ink-3", "accent", "good", "warn", "bad", "violet"]
 _SURFACES = ["canvas", "surface", "sunk"]
-# Warn text sits on warn-soft or on a card, never on sunk: the light pair is 4.43:1, so a
-# style that puts it there needs a darker light --warn first.
+_SOFTS = ["accent-soft", "good-soft", "warn-soft", "bad-soft", "violet-soft"]
+# Warn text sits on warn-soft or on a card, never on sunk or another tone's -soft: in light
+# mode it is 4.43:1 on sunk and 4.18-4.42:1 on the other -soft colours, so a style that puts
+# it there needs a darker light --warn first.
 _UNUSED = {("warn", "sunk")}
 _PAIRS = (
     [(fg, bg) for fg in _TEXT for bg in _SURFACES if (fg, bg) not in _UNUSED]
     + [(tone, f"{tone}-soft") for tone in ("accent", "good", "warn", "bad", "violet")]
-    + [("accent-ink", "accent")]
+    # Body and muted text on the tinted notes (.why, .job-alert, .doc-flag, .step .ic).
+    + [(fg, soft) for fg in ("ink", "ink-2", "ink-3") for soft in _SOFTS]
+    + [("accent-ink", "accent"), ("surface", "ink")]  # the main button; a selected chip and a toast
 )
 
 
