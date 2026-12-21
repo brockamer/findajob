@@ -48,7 +48,7 @@ _OFFSET_RE = re.compile(r"^\d{1,4}$")
 # MAX_OFFSET + PAGE_SIZE = 5,050 rows, so this admits a full page of ticks and leaves 100 for the rest.
 _BULK_MAX_FIELDS = MAX_OFFSET + PAGE_SIZE + 100
 # Pass arrives only as a ``reason=`` submit button, so ``do`` never names it.
-_DO_CODES = frozenset({"later", "withdrew", "archive", "unarchive"})
+_DO_CODES = frozenset({"applied", "later", "withdrew", "archive", "unarchive"})
 
 
 def _collapse(items: list[tuple[str, str]]) -> dict[str, str]:
@@ -330,14 +330,43 @@ def _run_bulk(
     # Select all covers the list the user saw: a job that joined the view since the page loaded is not theirs.
     if select_all and seen != all_jobs_bulk.list_digest(targets):
         return all_jobs_bulk.result_pairs("changed")
+    in_view = targets
+    unready: list[str] = []
+    if action == "applied":
+        targets, unready = _split_appliable(db, targets, kept)
     result = actions.request_bulk(db, action, targets, reason=reason) if targets else actions.BulkResult()
+    refused = set(result.skipped) | set(unready)
+    in_view_order = [fp for fp in in_view if fp in refused] if unready else list(result.skipped)
     return all_jobs_bulk.result_pairs(
         action,
         changed=len(result.changed),
         already=len(result.already),
-        skipped=[*result.skipped, *gone],
+        skipped=[*in_view_order, *gone],
         busy=len(result.not_tried),
     )
+
+
+def _split_appliable(db: sqlite3.Connection, targets: list[str], kept: frozenset[str]) -> tuple[list[str], list[str]]:
+    """Split a bulk "I applied" batch into the jobs to try and the jobs to skip (#1560).
+
+    A job is tried when its own page offers "I applied", which is exactly the Ready for you view's set
+    (a briefing or drafts), or when it is already applied, so the gate counts it as already there. The
+    rest (not researched yet, or past applying) never reach :func:`actions.request_apply`, which would
+    accept a ``scored`` job with no briefing. This only filters; every write is still the gate's.
+    """
+    if not targets:
+        return [], []
+    ready = set(all_jobs.view_fingerprints(db, ListState(view="ready"), kept, limit=len(targets), only=targets))
+    marks = ",".join("?" for _ in targets)
+    applied = {
+        r[0]
+        for r in db.execute(
+            f"SELECT fingerprint FROM jobs WHERE stage = 'applied' AND fingerprint IN ({marks})",  # noqa: S608
+            tuple(targets),
+        )
+    }
+    keep = ready | applied
+    return [fp for fp in targets if fp in keep], [fp for fp in targets if fp not in keep]
 
 
 @router.post("/jobs/bulk")

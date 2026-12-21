@@ -94,6 +94,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch, name: str, outcome: str = "done") 
         ("withdrew", "request_withdraw"),
         ("archive", "request_archive"),
         ("unarchive", "request_unarchive"),
+        ("applied", "request_apply"),
     ],
 )
 def test_each_action_calls_its_own_gate_once_per_job(monkeypatch, db, action, gate):
@@ -269,5 +270,20 @@ def test_a_notice_lookup_failure_is_logged_with_the_error_type_only(root):
 
 
 def test_the_listed_actions_are_exactly_the_gate_map():
-    assert actions.BULK_ACTIONS == ("later", "pass", "withdrew", "archive", "unarchive")
+    assert actions.BULK_ACTIONS == ("later", "pass", "withdrew", "archive", "unarchive", "applied")
     assert set(actions.BULK_ACTIONS) == set(actions._BULK_GATES)
+
+
+def test_a_bulk_applied_marks_the_eligible_jobs_and_skips_the_refused_one(db):
+    """#1560: each job goes through ``request_apply``; a stage it refuses is skipped, the rest go through."""
+    _job(db, "materials_drafted", fp="a")
+    _job(db, "interview", fp="b")
+    _job(db, "applied", fp="c")
+    result = actions.request_bulk(db, "applied", ["a", "b", "c"])
+    assert result == BulkResult(changed=("a",), already=("c",), skipped=("b",))
+    assert [_stage(db, f) for f in "abc"] == ["applied", "interview", "applied"]
+    row = db.execute(
+        "SELECT changed_by, date(changed_at) = date('now') FROM audit_log "
+        "WHERE job_id='id_a' AND field_changed='stage' AND new_value='applied'"
+    ).fetchone()
+    assert row is not None and row[0] == "user" and row[1] == 1

@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Added
+
+- **Mark several jobs as applied at once.** On All jobs, **I applied** is now one of the actions for ticked jobs in **Ready for you** and **All**. Each job is marked as applied today, exactly as **I applied** on its own page does. On **All**, a ticked job that cannot be marked as applied yet (not researched, or past applying) is skipped and named in the result. No migration is required. (#1560)
+
 ## [0.48.2] — 2026-12-20
 
 ### Fixed
