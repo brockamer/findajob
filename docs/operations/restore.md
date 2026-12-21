@@ -26,6 +26,7 @@ It carries no credentials: each instance keeps its own API keys and sign-in
    [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)),
    so no link from before the restore keeps working. If that fails, the whole
    restore rolls back.
+   A restore also restores the search pause: a backup taken while the search was paused restores it paused, and one with no pause restores it running. When a restore changes that, the page says so in one line.
 4. On a new instance, set its credentials (next section).
 5. Verify Next steps renders, job counts match the source, and the cron
    schedule is active.

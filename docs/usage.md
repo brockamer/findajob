@@ -423,6 +423,14 @@ Spending shows what findajob's AI work has cost, each figure as your AI provider
 
 ---
 
+## Pausing your search
+
+**Setup → Settings → Pause search** (`/settings/pause/`) stops findajob's scheduled work when you want a break or have found a job. While the search is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. A search already running finishes first.
+
+Some work keeps going. findajob still checks your email for rejections, and you can still research a job or prepare for an interview; those still count toward your monthly budget. **Search now** is not available while paused: the Decide page says the search is paused and offers **Resume search**.
+
+Next steps shows **Search paused since <date>.** with a **Resume search** button. **Resume search** turns the scheduled search back on, and the page says when the next search runs. If findajob can't resume, it says so; try again in a minute, and if it still fails, ask whoever runs findajob for you to check [troubleshooting](troubleshooting.md).
+
 ## The Setup menu
 
 **Setup** in the top bar holds everything that isn't a daily page: **Add a job** (`/ingest/`), **Your profile and search files** (`/config/`), **Settings**, **Archive old jobs**, **Spending**, **Tools**, **Help** (these docs) and **About**, which shows the version you run, what is new in it and a link to Help. The bell next to it lists notifications.

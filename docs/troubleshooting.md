@@ -54,6 +54,8 @@ Triage runs at 00:00 local time and writes a `pipeline_complete` event on succes
 jq -c 'select(.event == "pipeline_complete")' state/logs/pipeline.jsonl | tail -3
 ```
 
+**Paused?** Check Settings → Pause search. While the search is paused the scheduled triage skips its run; look for `triage_skipped_paused` in the log.
+
 **No recent events?** Scheduler isn't firing — check `docker compose logs scheduler` for supercronic output, verify the compose service is up.
 
 **Events present but no new jobs?** A source is silent. The health check's "silent feed failure" alert tells you which one. Causes by source:
@@ -62,6 +64,16 @@ jq -c 'select(.event == "pipeline_complete")' state/logs/pipeline.jsonl | tail -
 - **A source you listed never runs**: the name in `config/active_sources.txt` is a retired source or a typo, and `logs/pipeline.jsonl` has an `adapter_unknown` event (`Skipped <name>: findajob no longer supports this source.` or `Skipped <name>: findajob has no source with this name.`). A retired source that has a successor (`jsearch` → `jobs-api14`) is swapped at the start of the next triage run when the stack has a RapidAPI key that passes the Jobs API check; the swap writes an `adapter_replaced` event and a `config_changes` row (lever `active_sources`, `changed_by='retired_source_upgrade'`), and the Active sources page tells the user once, with nothing for them to do. Without a working key, or when the key check can't run (searches paused), the file is left alone, triage logs `adapter_replace_skipped` with the reason, and the daily health check tells the operator. Any other skipped name is ignored and reported in the health check only. To undo a swap, untick Jobs API at `/settings/active-sources/`.
 - **Gmail**: IMAP login failing → the Google app password was revoked or your 2FA settings changed. Generate a new app password and re-save it at `/config/gmail/` (see [`getting-started/gmail.md`](getting-started/gmail.md)).
 - **Greenhouse / Lever / Ashby / Workday / Gem**: a `config/feed_urls.txt` line goes dead when a company removes its careers board, silently dropping that one company from the funnel while the rest of the source keeps working. A Greenhouse, Lever or Ashby slug answers 404. A Workday tenant or site answers 404 or 422 when it is gone or has moved to another server (the `wdN` part of the address). A Gem board that no longer exists is reported as not found. When a Greenhouse, Lever or Ashby board answers 404, triage looks for the company's new board and switches the line itself when exactly one live board carries the company's own name; the next daily health check sends one **NOTE: findajob moved {company}'s job board to its new address** (to undo it, put the old line back in `config/feed_urls.txt`; findajob does not repeat a move you undid). A board it cannot repair, and every Workday or Gem board, gets one **WARN: {company}'s job board at {address} was not found, and findajob couldn't find a new address for it** (see the alert reference below), once, not every day; correct or remove the line in `/config/` → `feed_urls.txt`. Re-confirm the fix at `/settings/feed-urls/` → **Verify feed URLs**, which checks every Greenhouse, Lever, Ashby, Workday and Gem line.
+
+### "findajob couldn't resume your search"
+
+The user pressed **Resume search** and saw "findajob couldn't resume your search. Try again in a minute. If it still doesn't work, tell whoever runs findajob for you." The search is still paused.
+
+```bash
+jq -c 'select(.event == "search_pause_resume_failed")' state/logs/pipeline.jsonl | tail -3
+```
+
+The event's `reason` is the error that stopped the delete. The usual cause is `config/search_pause.json` being a folder, or a file the app user can't delete (wrong owner or a read-only `config/`). Remove it as the app user (for example `docker compose exec -u 1000 scheduler rm /app/config/search_pause.json`, with your PUID for 1000), or have the user press **Pause search** and then **Resume search** again after fixing the owner.
 
 ### "Jobs are scoring 0 or not scoring at all"
 
@@ -168,6 +180,7 @@ Typical failures on first boot:
 |---|---|---|
 | **ERROR: triage was terminated (SIGTERM)** | A `pipeline_terminated` event: the nightly triage run was stopped, usually by the `timeout` wrapper in the schedule (`FINDAJOB_TRIAGE_TIMEOUT`, default 7200 seconds) | Find out what made the run slow; raise `FINDAJOB_TRIAGE_TIMEOUT` in the stack `.env` and run `docker compose up -d` |
 | **WARN: pipeline_complete not seen in last 25h** | Triage didn't complete overnight | Check scheduler logs; verify supercronic is running |
+| **WARN: findajob couldn't read config/search_pause.json, so it treats your search as paused. Resume it under Settings → Pause search to fix this.** | `config/search_pause.json` exists but can't be read (bad JSON, a missing or future date, a folder), so the scheduled search, discovery and reminders skip (`search_pause_unreadable` in the log). While the search is paused the health check does not warn about triage or the review backlog | Press **Resume search** at `/settings/pause/`; if that fails, see "findajob couldn't resume your search" above |
 | **WARN: watchdog_run not seen in last 25h** | The 10-min watchdog cron never fired | Same as above |
 | **ERRORS: N error events in log** | An event in the last 25 hours has `error` in its name or an `error`, `exception` or `failed` field | Read the first three in the alert; grep `pipeline.jsonl` for more |
 | **WARN: N source(s) returned 0 jobs across all runs in the last 25h despite producing jobs in the last 7d** | A feed silently broke. A RapidAPI source the quota guard has paused is not flagged, but a guard fault (`rapidapi_quota_guard_fault`) is | Check the named source: API key, quota, config file |
