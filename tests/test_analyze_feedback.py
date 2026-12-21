@@ -13,7 +13,9 @@ from __future__ import annotations
 import sqlite3
 
 import pytest
+import yaml
 
+from findajob import config_loader
 from findajob.analyze_feedback import _prefilter_candidates, analyze, format_report, main
 
 
@@ -283,26 +285,60 @@ def _scope_rows(reason):
     return [{"title": t, "reject_reason": reason} for t in ("Junior Widget Lead", "Junior Widget Analyst")]
 
 
-def _stub_scopes(monkeypatch, explicit):
-    import findajob.analyze_feedback as af
+def _reasons_file(monkeypatch, tmp_path, reasons, ticked, scopes=None):
+    """A real reject_reasons.yaml, read by the real loaders."""
+    path = tmp_path / "reject_reasons.yaml"
+    data = {"reasons": reasons, "title_signal_reasons": ticked}
+    if scopes:
+        data["scorer_scope"] = scopes
+    path.write_text(yaml.safe_dump(data))
+    monkeypatch.setattr(config_loader, "_REJECT_REASONS_PATH", path)
 
-    monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Geography", "Not a good fit"], frozenset({"Geography"})))
-    monkeypatch.setattr(af, "explicit_scorer_scopes", lambda: explicit)
+
+def _feeds(reason):
+    return bool(_prefilter_candidates(_scope_rows(reason), [], min_recurrences=2))
 
 
 @pytest.mark.parametrize(
-    ("explicit", "expect_candidate"),
-    [({"Geography": "none"}, False), ({"Geography": "company"}, False), ({}, True), ({"Geography": "role"}, True)],
+    ("scopes", "expect_candidate"),
+    [
+        ({"Geography": "none"}, False),
+        ({"Geography": "company"}, False),
+        (None, False),  # no saved answer: the shipped default (Just this posting) is the answer
+        ({"Geography": "role"}, True),
+    ],
 )
-def test_ticked_reason_answered_not_about_the_job_kind_feeds_no_rule(monkeypatch, explicit, expect_candidate):
-    _stub_scopes(monkeypatch, explicit)
-    out = _prefilter_candidates(_scope_rows("Geography"), [], min_recurrences=2)
-    assert bool(out) is expect_candidate
+def test_ticked_reason_answered_not_about_the_job_kind_feeds_no_rule(monkeypatch, tmp_path, scopes, expect_candidate):
+    _reasons_file(monkeypatch, tmp_path, ["Geography", "Not a good fit"], ["Geography"], scopes)
+    assert _feeds("Geography") is expect_candidate
 
 
-def test_legacy_label_follows_its_new_labels_scope(monkeypatch):
-    import findajob.analyze_feedback as af
+def test_ticked_custom_reason_with_no_answer_still_feeds(monkeypatch, tmp_path):
+    _reasons_file(monkeypatch, tmp_path, ["Wrong Widget"], ["Wrong Widget"])
+    assert _feeds("Wrong Widget")
 
-    monkeypatch.setattr(af, "load_reject_reasons", lambda: (["Not a good fit"], frozenset({"Low Fit Score"})))
-    monkeypatch.setattr(af, "explicit_scorer_scopes", lambda: {"Not a good fit": "none"})
-    assert _prefilter_candidates(_scope_rows("Low Fit Score"), [], min_recurrences=2) == []
+
+def test_ticked_shipped_role_reason_with_no_answer_still_feeds(monkeypatch, tmp_path):
+    _reasons_file(monkeypatch, tmp_path, ["Skills Mismatch"], ["Skills Mismatch"])
+    assert _feeds("Skills Mismatch")
+
+
+def test_ticked_label_that_is_not_a_listed_reason_still_feeds(monkeypatch, tmp_path):
+    """Hand-edited yaml can tick a label it does not list; it has no answer, so it feeds."""
+    _reasons_file(monkeypatch, tmp_path, ["Skills Mismatch"], ["Geography"])
+    assert _feeds("Geography")
+
+
+def test_legacy_label_follows_its_new_labels_scope(monkeypatch, tmp_path):
+    _reasons_file(monkeypatch, tmp_path, ["Not a good fit"], ["Not a good fit"], {"Not a good fit": "none"})
+    assert not _feeds("Low Fit Score")
+
+
+def test_legacy_label_listed_itself_follows_its_own_answer(monkeypatch, tmp_path):
+    """A file that lists "Low Fit Score" is read as written, as the scorer reads it (#1559)."""
+    _reasons_file(monkeypatch, tmp_path, ["Low Fit Score"], ["Low Fit Score"], {"Low Fit Score": "none"})
+    assert not _feeds("Low Fit Score")
+    _reasons_file(
+        monkeypatch, tmp_path, ["Low Fit Score", "Not a good fit"], ["Low Fit Score"], {"Low Fit Score": "none"}
+    )
+    assert not _feeds("Low Fit Score")

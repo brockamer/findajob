@@ -355,3 +355,20 @@ def test_get_says_what_the_title_checkbox_means_and_what_it_is_not_for(client: T
     ) in text
     assert "title-signal" not in text
     assert "Title looked right, job wasn't" not in text
+
+
+@pytest.mark.parametrize(("reason", "answer"), [("Geography", "none"), ("Company Not a Fit", "company")])
+def test_a_ticked_reason_saved_with_its_default_answer_feeds_no_title_rule(
+    client: TestClient, yaml_path: Path, reason: str, answer: str
+) -> None:
+    """Save then mine, with no stubs: an answer equal to the shipped default still counts (#1559)."""
+    from findajob.analyze_feedback import _prefilter_candidates
+
+    r = client.post(
+        "/settings/reject-reasons/",
+        data={"row_count": "1", "reason_0": reason, "title_signal_0": "on", "answer_0": answer},
+    )
+    assert r.status_code == 200 and "error" not in r.text.lower()
+
+    rows = [{"title": t, "reject_reason": reason} for t in ("Junior Widget Lead", "Junior Widget Analyst")]
+    assert _prefilter_candidates(rows, [], min_recurrences=2) == []

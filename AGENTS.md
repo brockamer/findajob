@@ -150,8 +150,10 @@ explicit confirm when the rule would hard-reject unactioned score-7+ jobs. The d
 without the operator click — Stage-1 hard rejects skip the LLM, so a bad rule silently kills
 good jobs. Each refresh (`generate_proposals`) updates pending suggestions, retires ones that no longer qualify
 (`status='retired'`), brings a skipped one back only when its pass count is higher than when it was skipped, and never
-touches applied or reverted rows. A reason the operator explicitly answered company or just-this-posting never feeds a
-rule, even when ticked; an unanswered one is unchanged. A rule re-scores only `scored` jobs, never one waiting in Check.
+touches applied or reverted rows. A reason whose answer is company or just-this-posting never feeds a rule, even when
+ticked; the answer is read as the scorer reads it (`config_loader.load_scorer_scopes`, so the shipped default counts),
+and only a custom reason with no answer, or a ticked label that is not a listed reason, keeps feeding. A rule
+re-scores only `scored` jobs, never one waiting in Check.
 
 ### Synthetic Jobs Convention (Speculative Cold-Outreach)
 

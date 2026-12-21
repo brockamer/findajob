@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Fixed
+
+- A reason ticked as "The title itself was the problem" no longer counts against job titles when its answer on Settings → Reject reasons is "The company" or "Just this posting". That now includes a reason left on the answer findajob chose for it, such as Geography or Compensation. Only reasons answered "The kind of job", and your own reasons with no answer yet, still teach title rules. A pending "Hide jobs with … in the title?" suggestion built on those passes shrinks or goes away at the next weekly refresh. There is nothing to do on upgrade (#1559).
+
 ## [0.48.1] — 2026-12-20
 
 ### Added

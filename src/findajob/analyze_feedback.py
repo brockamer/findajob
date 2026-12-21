@@ -32,10 +32,10 @@ from datetime import datetime
 from typing import Any
 
 from findajob.config_loader import (
-    REJECT_REASON_ALIASES,
-    explicit_scorer_scopes,
     load_reject_reasons,
+    load_scorer_scopes,
     load_title_signal_keywords,
+    unscoped_reject_reasons,
 )
 from findajob.db import connect
 from findajob.paths import BASE
@@ -248,17 +248,20 @@ def _prefilter_candidates(
     The title-signal-reasons subset is loaded per-call (single source of
     truth: ``config/reject_reasons.yaml``). Pre-#558 this lived at module
     scope as ``_TITLE_SIGNAL_REASONS``; moving it into the function keeps
-    this module import-safe. A ticked reason whose explicit ``scorer_scope`` is
-    ``company`` or ``none`` is dropped (#1559).
+    this module import-safe. A ticked reason whose answer is ``company`` or
+    ``none`` is dropped (#1559). The answer is read as the scorer reads it
+    (``load_scorer_scopes``): the saved entry, else the shipped default, with a
+    legacy label following its new label only when the file does not list it.
     """
     _, ticked_reasons = load_reject_reasons()
-    # A reason the operator explicitly answered "about the company" or "just this
-    # posting" (#1559) never teaches a title rule, even when ticked. An unanswered
-    # reason is unchanged. A legacy label follows the scope of its new label.
-    explicit = explicit_scorer_scopes()
-    title_signal_reasons = {
-        r for r in ticked_reasons if explicit.get(REJECT_REASON_ALIASES.get(r, r)) not in ("company", "none")
-    }
+    # A reason answered "about the company" or "just this posting" (#1559) never
+    # teaches a title rule, even when ticked. The shipped default counts as an
+    # answer: the settings page shows it as chosen and does not save it. A custom
+    # reason with no answer at all, and a ticked label that is not a listed
+    # reason, keep feeding.
+    scopes = load_scorer_scopes()
+    unanswered = set(unscoped_reject_reasons())
+    title_signal_reasons = {r for r in ticked_reasons if r in unanswered or scopes.get(r) not in ("company", "none")}
 
     # Build applied n-gram set for negative filtering — anything the user
     # actively applied to should never be hard-rejected.
