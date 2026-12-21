@@ -88,6 +88,7 @@ def _run(monkeypatch: pytest.MonkeyPatch, *outcomes: object) -> list[dict[str, A
         ({_MODEL: _info(1500)}, 1500),  # limit below twice the role's: capped
         ({_MODEL: _info(5000)}, 2000),  # limit above twice the role's: twice
         ({_MODEL: _info(None)}, 2000),  # no limit listed: twice
+        ({_MODEL: _info(0)}, 2000),  # a zero limit is no limit: twice
         ({}, 2000),  # model not in the list: twice
         (None, 2000),  # list unavailable: twice
         ({_MODEL: _info(1000)}, None),  # cap equals the first attempt: no retry
@@ -186,10 +187,13 @@ _CONTACT = {
 }
 
 
-def _outreach(tmp_path: Any, outcomes: list[object]) -> tuple[str | None, list[dict[str, Any]]]:
+def _outreach(
+    tmp_path: Any, outcomes: list[object], events: list[tuple[str, dict[str, Any]]] | None = None
+) -> tuple[str | None, list[dict[str, Any]]]:
     from findajob.find_contacts import generate_outreach
 
     calls: list[dict[str, Any]] = []
+    seen = events if events is not None else []
 
     def _fake(**kwargs: Any) -> CompletionResult:
         calls.append(kwargs)
@@ -202,6 +206,7 @@ def _outreach(tmp_path: Any, outcomes: list[object]) -> tuple[str | None, list[d
     with (
         patch("findajob.find_contacts.complete", _fake),
         patch("findajob.find_contacts.role_max_tokens", lambda role: 1000),
+        patch("findajob.find_contacts.log_event", lambda name, **kw: seen.append((name, kw))),
     ):
         path = generate_outreach(
             _CONTACT, "Acme", "JD", str(tmp_path / "o"), "P", "PR", "20260505-120000", "C", "", conn=None
@@ -248,9 +253,13 @@ def test_outreach_no_room_to_retry_writes_no_file_and_makes_one_call(
         if first == "text"
         else OpenRouterError("Content not a string", kind="malformed", finish_reason="length", completion_tokens=1000)
     )
-    path, calls = _outreach(tmp_path, [cut])
+    events: list[tuple[str, dict[str, Any]]] = []
+    path, calls = _outreach(tmp_path, [cut], events)
     assert path is None
     assert len(calls) == 1
+    names = [n for n, _ in events]
+    assert "role_output_truncated_retry" not in names
+    assert ("role_output_incomplete", {"role": "outreach_drafter", "job_id": None, "reason": "truncated"}) in events
 
 
 def test_outreach_reads_no_model_list_without_a_cut_off(models: _Models, tmp_path: Any) -> None:

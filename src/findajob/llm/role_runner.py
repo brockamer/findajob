@@ -50,7 +50,7 @@ def retry_max_tokens(role: str, first: int) -> int | None:
     Twice ``first`` (the first attempt's limit), capped at the advertised
     completion limit of the model ``role`` resolves to now: the id the retry
     sends. With no limit to read (the model list unavailable, the model not in
-    it, no limit listed, or the role has no model), the retry asks for twice
+    it, no positive limit listed, or the role has no model), the retry asks for twice
     ``first``. Called only once an answer was cut off, so a normal call never
     reads the model list.
     """
@@ -61,7 +61,7 @@ def retry_max_tokens(role: str, first: int) -> int | None:
         return limit
     models = fetch_models()
     info = models.get(api_id) if models is not None else None
-    if info is not None and info.max_completion_tokens is not None:
+    if info is not None and info.max_completion_tokens is not None and info.max_completion_tokens > 0:
         limit = min(limit, info.max_completion_tokens)
     return limit if limit > first else None
 

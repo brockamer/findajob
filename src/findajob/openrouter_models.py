@@ -1,4 +1,4 @@
-"""OpenRouter's public model list: id validation and prices for the Models page (#1169).
+"""OpenRouter's public model list: ids, prices and completion limits (#1169, #1502).
 
 Fetches ``GET /api/v1/models`` (no key needed) and returns the models a role
 could call, with per-million-token prices. Nothing on the spend-gate path
