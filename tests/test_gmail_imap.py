@@ -416,6 +416,10 @@ def test_fetch_uidvalidity_change_triggers_cold_restart(fake_config, state_path)
     args = " ".join(a.decode() if isinstance(a, bytes) else a for a in search_calls[0].args[1:])
     assert "SINCE" in args  # cold-start fallback uses SINCE
     assert outcome.new_uidvalidity == 22222
+    # The renumbered mailbox is read from its own start: both messages, and the new
+    # position is the new mailbox's, never the old 12345 (#1469 re-look).
+    assert len(outcome.messages) == 2
+    assert outcome.new_uid == 51
 
 
 def test_fetch_coldstart_uses_30_day_window(fake_config, state_path):

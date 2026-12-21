@@ -436,7 +436,8 @@ def fetch_new_messages(
 
         all_messages: list[tuple[str, bytes]] = []
         seen_uids: set[int] = set()
-        max_uid = state.last_uid
+        # A renumbered mailbox is read from its own start: the old position means nothing there.
+        max_uid = 0 if cold_start else state.last_uid
         windows = tuple(floor or ()) if override_since_date is None else ()
         skipped = 0
 

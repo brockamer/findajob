@@ -499,7 +499,9 @@ def test_ticked_resume_writes_the_floor_for_this_mailbox(
     windows = gmail_alert_floor.read_floor(base, address=gmail)
     assert len(windows) == 1
     assert windows[0].skip_from == datetime.fromisoformat(SINCE)
-    assert windows[0].skip_before == _floor_signature[0]["now"]
+    now = _floor_signature[0]["now"]
+    assert isinstance(now, datetime)
+    assert windows[0].skip_before == now.replace(microsecond=0)  # rounded down to INTERNALDATE's seconds
 
 
 def test_resume_without_a_pause_date_writes_no_floor_and_shows_the_sentence(
@@ -547,8 +549,9 @@ def test_a_post_without_the_asked_field_writes_nothing(client: TestClient, base:
 def test_not_paused_and_failed_resume_write_nothing(
     client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client.post("/settings/pause/resume", data=_ticked(client))  # not paused
+    r = client.post("/settings/pause/resume", data=_ticked(client))  # not paused
     assert not _floor(base).exists()
+    assert r.headers["location"] == "/settings/pause/"  # the plain answer, never the failure sentence
     _pause(base)
     monkeypatch.setattr(pause_route.search_pause, "resume", lambda b=None: search_pause.ResumeResult("failed"))
     r = client.post("/settings/pause/resume", data=_ticked(client))
@@ -605,3 +608,44 @@ def test_the_box_is_absent_on_every_resume_page_without_gmail(client: TestClient
     for url in ("/settings/pause/", "/next/", "/decide/", "/decide/?action_error=search_paused"):
         form = _form(client.get(url).text, "/settings/pause/resume")
         assert form is not None and "skip_alerts" not in form and BOX_LABEL not in form, url
+
+
+@pytest.mark.parametrize("value", ["0", "on", "yes"])
+def test_only_the_value_1_counts_as_ticked(client: TestClient, base: Path, gmail: str, value: str) -> None:
+    _pause(base)
+    client.post("/settings/pause/resume", data=_ticked(client, skip_alerts=value))
+    assert not search_pause.is_paused(base) and not _floor(base).exists()
+
+
+@pytest.mark.parametrize("body", ["[]", '"x"', "not json"])
+def test_a_damaged_gmail_config_shows_no_box_and_never_breaks_a_page(
+    client: TestClient, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    from findajob import gmail_imap
+
+    cfg = tmp_path / "damaged_gmail.json"
+    cfg.write_text(body, encoding="utf-8")
+    monkeypatch.setattr(gmail_imap, "GMAIL_CONFIG_PATH", str(cfg))
+    _pause(base)
+    for url in ("/next/", "/decide/", "/settings/pause/"):
+        r = client.get(url)
+        assert r.status_code == 200, url
+        assert BOX_LABEL not in visible_text(r.text), url
+    r = client.post("/settings/pause/resume", data=_ticked(client))
+    assert r.status_code == 303
+    assert not search_pause.is_paused(base) and not _floor(base).exists()
+
+
+def test_a_running_search_never_asks_for_the_skip_box(
+    client: TestClient, base: Path, gmail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[int] = []
+
+    def counting() -> str:
+        reads.append(1)
+        return gmail
+
+    monkeypatch.setattr(pause_route, "_gmail_address", counting)
+    for url in ("/next/", "/decide/", "/settings/pause/"):
+        assert client.get(url).status_code == 200, url
+    assert reads == []

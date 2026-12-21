@@ -5,10 +5,11 @@
 the pause windows (newest 20). ``skip_from`` is when the pause began, ``skip_before`` is when Resume ran.
 Resume writes it (when the operator keeps the box ticked). The job-alert reader
 (:func:`findajob.gmail_imap.fetch_new_messages`) drops every alert whose INTERNALDATE is in
-``[skip_from, skip_before)`` without fetching its body; alerts from before the pause were
-never read and stay readable. An email moved back into the inbox keeps its old date, so it is
-skipped if that date falls inside the window, and moves its UID checkpoint past it
-through its own single ``save_state``. Nothing outside the reader writes ``gmail_state.json``.
+``[skip_from, skip_before)`` without fetching its body, and still moves its UID checkpoint past
+it through its own single ``save_state``. Nothing outside the reader writes ``gmail_state.json``.
+Alerts from before the pause are not in any window, so the reader still reads them. An email
+moved back into the inbox keeps its old date, so it is skipped if that date falls inside a window.
+Both edges are rounded to whole seconds toward reading (INTERNALDATE has no fractions).
 
 ``mailbox`` is the SHA-256 of the stripped, lower-cased address, so a floor written for one
 mailbox never applies to another and the file holds no plain address.
@@ -25,7 +26,7 @@ import os
 import stat
 import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from findajob import paths
@@ -74,13 +75,23 @@ def write_floor(base: Path | str | None, *, now: datetime, address: str, paused_
     """
     if now.tzinfo is None or paused_since.tzinfo is None:
         raise ValueError("write_floor needs timezone-aware datetimes")
-    new = AlertFloor(skip_from=paused_since.astimezone(UTC), skip_before=now.astimezone(UTC))
+    # INTERNALDATE has whole-second resolution: round both edges toward reading, the start up
+    # and the end down, so an alert in the same second as Pause or Resume is never hidden.
+    start = paused_since.astimezone(UTC)
+    if start.microsecond:
+        start = start.replace(microsecond=0) + timedelta(seconds=1)
+    new = AlertFloor(skip_from=start, skip_before=now.astimezone(UTC).replace(microsecond=0))
+    if new.skip_from >= new.skip_before:
+        return  # a pause shorter than a second: nothing to skip
     windows = list(read_floor(base, address=address, now=datetime.max.replace(tzinfo=UTC)))
     windows.append(new)
     windows = windows[-MAX_WINDOWS:]
     body = json.dumps({"windows": [_window_json(w) for w in windows], "mailbox": mailbox_hash(address)}) + "\n"
     write_private(_floor_path(base), body)
-    log_event("gmail_alert_floor_set", skip_from=new.skip_from.isoformat(), skip_before=new.skip_before.isoformat())
+    try:
+        log_event("gmail_alert_floor_set", skip_from=new.skip_from.isoformat(), skip_before=new.skip_before.isoformat())
+    except Exception:  # noqa: BLE001 - the window is written; a log that fails must not report it as not written
+        pass
 
 
 def _report_unreadable_once(path: Path, mtime_ns: int, reason: str) -> None:

@@ -493,3 +493,17 @@ def test_floor_comparison_is_zone_independent(cfg, state_path, los_angeles_tz):
     out = box.run(cfg, gmail_imap.GmailState(last_uid=100, last_uidvalidity=7), floor=WINDOW)
     assert box.body_fetches == [101, 103]
     assert out.new_uid == 103
+
+
+def test_window_edges_round_to_whole_seconds_toward_reading(tmp_path):
+    """INTERNALDATE has whole-second resolution (#1469 re-look). A Resume at 12:00:00.700 must
+    not hide an alert dated 12:00:00 that may have arrived after it, and a pause that began at
+    11:00:00.300 must not hide an alert dated 11:00:00 that may have arrived before it."""
+    start = datetime(2026, 12, 1, 11, 0, 0, 300000, tzinfo=UTC)
+    resume = datetime(2026, 12, 1, 12, 0, 0, 700000, tzinfo=UTC)
+    gmail_alert_floor.write_floor(tmp_path, now=resume, address=ADDRESS, paused_since=start)
+    (window,) = gmail_alert_floor.read_floor(tmp_path, address=ADDRESS)
+    assert window.skip_from == datetime(2026, 12, 1, 11, 0, 1, tzinfo=UTC)
+    assert window.skip_before == datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
+    assert not window.covers(datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC))
+    assert not window.covers(datetime(2026, 12, 1, 11, 0, 0, tzinfo=UTC))

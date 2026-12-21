@@ -148,7 +148,7 @@ def next_page(
     context = {
         **_context(home),
         "pause_banner": pause_banner(request.app.state.base_root),
-        "skip_label": skip_label(),
+        "skip_label": skip_label(request.app.state.base_root),
         "notice": next_steps.page_notice(
             done,
             action_error,

@@ -195,7 +195,7 @@ def decide_page(
         "home_url": HOME_URL,
         "all_jobs_url": ALL_JOBS_URL,
         "notice": notice,
-        "skip_label": skip_label(),
+        "skip_label": skip_label(request.app.state.base_root),
         # The refusal notice offers Resume, like the budget notice offers Spending (#1467).
         "notice_resume": bool(notice) and query.get("action_error", "") in (decide.SEARCH_PAUSED_CODE, "resume_failed"),
         "card": card,

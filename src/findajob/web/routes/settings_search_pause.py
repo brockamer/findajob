@@ -11,7 +11,8 @@ paused; a failed Pause (an ``OSError``, logged as ``search_pause_failed``) answe
 
 #1469: when Gmail is set up, the Resume form offers a tick box, ticked by default, to skip the job-alert
 emails that came in during the pause. After a Resume that worked and a ticked box, :func:`post_resume` writes
-the alert floor (:mod:`findajob.gmail_alert_floor`); the reader skips what is older. A floor that cannot be
+a pause window to the alert floor (:mod:`findajob.gmail_alert_floor`); the reader skips the alerts dated
+inside it. A window that cannot be
 written leaves the search resumed and answers with ``done=alerts_not_skipped``, a notice on each page.
 """
 
@@ -36,9 +37,23 @@ PAGE_URL = "/settings/pause/"
 NEXT_TARGETS = frozenset({"settings", "next", "decide"})
 
 
-def skip_label() -> str:
-    """The tick box's label while Gmail is set up, else ``""`` (so the Resume form shows no box)."""
-    return pause_words.SKIP_ALERTS_LABEL if gmail_imap.load_config() is not None else ""
+def _gmail_address() -> str | None:
+    """The configured Gmail address, or ``None``. Never raises: a damaged ``gmail.json`` means no box, no skip."""
+    try:
+        config = gmail_imap.load_config()
+    except Exception:  # noqa: BLE001 - load_config raises on some malformed files; never 500 a page for it
+        return None
+    return config.address if config is not None else None
+
+
+def skip_label(base_root: Path) -> str:
+    """The tick box's label while the search is paused and Gmail is set up, else ``""`` (no box).
+
+    Reads ``gmail.json`` only while paused, so a running search's pages never touch it.
+    """
+    if not search_pause.is_paused(base_root):
+        return ""
+    return pause_words.SKIP_ALERTS_LABEL if _gmail_address() is not None else ""
 
 
 def _now() -> datetime:
@@ -74,7 +89,7 @@ def page(request: Request) -> Response:
     context = {
         "paused": state.paused,
         "words": pause_words,
-        "skip_label": skip_label(),
+        "skip_label": skip_label(base_root),
         "alerts_not_skipped": request.query_params.get("done") == "alerts_not_skipped" and not state.paused,
         "status": pause_words.page_status(date) if state.paused else "",
         "second_line": pause_words.page_second_line(decide.next_search_words(_now())) if state.paused else "",
@@ -118,16 +133,16 @@ def post_resume(
     result = search_pause.resume(base_root)
     if result.outcome == "failed":
         return RedirectResponse(_target(where, error="resume_failed"), status_code=303)
-    if result.outcome == "resumed" and skip_alerts_asked and skip_alerts:
-        config = gmail_imap.load_config()
-        if config is not None:
+    if result.outcome == "resumed" and skip_alerts_asked == "1" and skip_alerts == "1":
+        address = _gmail_address()
+        if address is not None:
             reason: str | None = None
             if result.since is None:
                 reason = "no_pause_date"  # no lower bound for the floor: write nothing
             else:
                 try:
                     gmail_alert_floor.write_floor(
-                        base_root, now=datetime.now(UTC), address=config.address, paused_since=result.since
+                        base_root, now=datetime.now(UTC), address=address, paused_since=result.since
                     )
                 except (OSError, ValueError) as exc:
                     reason = type(exc).__name__
