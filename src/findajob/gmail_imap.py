@@ -9,8 +9,10 @@ assertions in tests/test_transparency_invariants.py.
 
 from __future__ import annotations
 
+import calendar
 import imaplib
 import json
+import re
 import socket
 import ssl
 from dataclasses import asdict, dataclass, field
@@ -329,7 +331,49 @@ def _parse_search_uids(response: list) -> list[int]:
 _COLDSTART_WINDOW_DAYS = 30
 
 
-def fetch_new_messages(config: GmailConfig, state: GmailState, since_days: int | None = None) -> FetchOutcome:
+_UID_IN_FETCH_RE = re.compile(rb"\bUID (\d+)")
+
+
+def _internaldates(client: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, datetime]:
+    """INTERNALDATE (UTC) for each UID, from one ``UID FETCH a,b,c (UID INTERNALDATE)``.
+
+    imaplib returns one bytes item per message (no literal, so no tuples), e.g.
+    ``b'3 (UID 101 INTERNALDATE "01-Dec-2026 10:00:00 +0000")'``, in any order. A UID
+    the server did not answer, or whose date cannot be parsed, is absent from the result.
+    """
+    found: dict[int, datetime] = {}
+    if not uids:
+        return found
+    try:
+        typ, resp = client.uid("FETCH", ",".join(str(u) for u in uids), "(UID INTERNALDATE)")
+    except imaplib.IMAP4.error:
+        return found
+    if typ != "OK":
+        return found
+    for entry in resp or []:
+        raw = entry[0] if isinstance(entry, tuple) else entry
+        if not isinstance(raw, bytes):
+            continue
+        m = _UID_IN_FETCH_RE.search(raw)
+        if m is None:
+            continue
+        try:
+            parsed = imaplib.Internaldate2tuple(raw)
+            if parsed is None:
+                continue
+            found[int(m.group(1))] = datetime.fromtimestamp(calendar.timegm(parsed), UTC)
+        except (ValueError, OverflowError, OSError):
+            continue
+    return found
+
+
+def fetch_new_messages(
+    config: GmailConfig,
+    state: GmailState,
+    since_days: int | None = None,
+    *,
+    skip_before: datetime | None = None,
+) -> FetchOutcome:
     """Fetch unread-by-us messages from Gmail via incremental UID tracking.
 
     Behavior:
@@ -344,6 +388,11 @@ def fetch_new_messages(config: GmailConfig, state: GmailState, since_days: int |
         per sender (diagnostic/backfill use). Logs ``gmail_since_override``.
         State is still advanced to the highest UID found so the next
         incremental run picks up only new messages.
+      - ``skip_before`` (#1469, the pause floor) drops, on the incremental and cold-start
+        paths, every found alert whose INTERNALDATE is before it, without fetching its body;
+        ``new_uid`` still covers the dropped UIDs so the checkpoint moves past them. One
+        batched INTERNALDATE fetch per sender. A UID whose date cannot be read is kept.
+        ``since_days`` (an explicit backfill) ignores ``skip_before``.
       - Fetches via ``BODY.PEEK[]`` so the \\Seen flag is never set.
       - Logs out in finally.
     """
@@ -377,6 +426,8 @@ def fetch_new_messages(config: GmailConfig, state: GmailState, since_days: int |
         all_messages: list[tuple[str, bytes]] = []
         seen_uids: set[int] = set()
         max_uid = state.last_uid
+        floor = skip_before if override_since_date is None else None
+        skipped = 0
 
         for sender in config.sender_allowlist:
             if override_since_date:
@@ -388,11 +439,17 @@ def fetch_new_messages(config: GmailConfig, state: GmailState, since_days: int |
             typ, search_resp = client.uid("SEARCH", criteria)
             if typ != "OK":
                 continue
-            uids = _parse_search_uids(search_resp)
+            uids = [u for u in _parse_search_uids(search_resp) if u not in seen_uids]
+            dates = _internaldates(client, uids) if floor is not None else {}
             for uid in uids:
                 if uid in seen_uids:
                     continue
                 seen_uids.add(uid)
+                if floor is not None and uid in dates and dates[uid] < floor:
+                    skipped += 1
+                    if uid > max_uid:
+                        max_uid = uid
+                    continue
                 fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
                 if fetch_typ != "OK":
                     continue
@@ -404,6 +461,8 @@ def fetch_new_messages(config: GmailConfig, state: GmailState, since_days: int |
                             max_uid = uid
                         break
 
+        if skipped:
+            log_event("gmail_alerts_skipped", count=skipped)
         return FetchOutcome(
             result=TestResult.SUCCESS,
             messages=all_messages,
