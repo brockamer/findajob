@@ -51,6 +51,7 @@ from findajob.background_tasks import (
     record_start_if_idle,
     running_prep_sql,
 )
+from findajob.classification import posting_missing
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
@@ -2218,7 +2219,7 @@ class ActionResult:
     """The free-mode sentence on ``free_refused`` (and on an interview ``launch_note``)."""
     stage_changed: bool = False
     """``request_interview`` only: the call moved the job into ``interview``."""
-    launch_note: Literal["free_refused", "already_running"] | None = None
+    launch_note: Literal["free_refused", "already_running", "posting_missing"] | None = None
     """``request_interview`` only: why no interview-prep run was started."""
     missing: Literal["source", "target"] | None = None
     """``request_reattribute`` and ``request_record_rejection_email``: what a ``not_found`` is about.
@@ -2536,6 +2537,15 @@ def request_reactivate_and_prep(
     return ActionResult("done", stage="prep_in_progress")
 
 
+INTERVIEW_POSTING_MISSING = (
+    "We couldn't make your interview notes because the saved job description is missing or too short. "
+    "Prepare from the job posting on the company's site."
+)
+"""Said when interview prep is not started: the stored posting is a fetch stand-in or under the prep floor (#1570)."""
+INTERVIEW_MARKED = "Marked as interviewing. "
+"""The lead sentence of the notice when the stage moved on the same click."""
+
+
 def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_first: bool = False) -> ActionResult:
     """Mark a job as Interviewing and start (or refresh) its interview prep.
 
@@ -2546,12 +2556,16 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
     :data:`INTERVIEW_FROM` (``wrong_stage``) -> spend ceiling (refuses everything, so
     nothing changes) -> the stage moves to ``interview`` when it is not there already
     (a record, not LLM work; the write needs the stage read here, and a miss is named
-    by :func:`_missed_write`) -> free mode (``interview_prep``) -> the launch, which is
+    by :func:`_missed_write`) -> a missing posting (a non-synthetic job whose stored posting is a
+    fetch stand-in or under the prep floor; ``launch_note='posting_missing'``, no spend) -> free
+    mode (``interview_prep``) -> the launch, which is
     atomic on the running task row (#1171). With ``refusals_first=True`` (the board's
     order) the spend ceiling comes before the lookup.
 
     The result is ``done`` with ``stage_changed`` set when the stage moved. A
-    free-mode refusal stops only the launch (``launch_note='free_refused'``, with
+    missing posting stops only the launch (``launch_note='posting_missing'``, with
+    :data:`INTERVIEW_POSTING_MISSING` as ``sentence``). A free-mode refusal stops only the launch
+    (``launch_note='free_refused'``, with
     ``sentence``), and a run already in flight starts nothing
     (``launch_note='already_running'``): a re-click regenerates the artifact
     unless a run is live.
@@ -2562,7 +2576,8 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
             return refused
 
     job = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, synthetic FROM jobs WHERE fingerprint=?", (fingerprint,)
+        "SELECT id, fingerprint, title, company, url, stage, synthetic, raw_jd_text FROM jobs WHERE fingerprint=?",
+        (fingerprint,),
     ).fetchone()
     if job is None:
         return ActionResult("not_found")
@@ -2581,6 +2596,14 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
         except StageMoved:
             return _missed_write(db, job["id"], "interview")
 
+    if not job["synthetic"] and posting_missing(job["raw_jd_text"]):
+        return ActionResult(
+            "done",
+            stage="interview",
+            stage_changed=stage_changed,
+            launch_note="posting_missing",
+            sentence=INTERVIEW_POSTING_MISSING,
+        )
     free = _free_refusal("interview_prep")
     if free is not None:
         return ActionResult(

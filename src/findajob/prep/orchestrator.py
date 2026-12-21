@@ -23,7 +23,7 @@ from pathlib import Path
 from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import PAUSED_EXIT_CODE, pause_reason_from_stderr, prep_run_guard, writeback_subprocess
-from findajob.classification import is_fetch_placeholder
+from findajob.classification import posting_missing
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.llm import free_mode
@@ -47,15 +47,6 @@ from findajob.profile import load_voice_samples, read_file_prefix
 DB_PATH = f"{BASE}/data/pipeline.db"
 PROFILE_PATH = f"{BASE}/candidate_context/profile.md"
 MASTER_RESUME_PATH = f"{BASE}/candidate_context/master_resume.md"
-
-# A stored JD shorter than this, or a fetch stand-in line (#1551), is treated as missing; prep never fetches one.
-_MIN_JD_CHARS = 50
-
-
-def _posting_missing(jd_text: str) -> bool:
-    """True when the stored posting is too short to use or is a stand-in the JD fetch stored."""
-    return len(jd_text) < _MIN_JD_CHARS or is_fetch_placeholder(jd_text)
-
 
 _PROBABILITY_HEADING_RE = re.compile(r"##\s*🎯\s*Probability Assessment")
 _PERCENT_SCORE_RE = re.compile(r":\s*\d{1,3}%")
@@ -179,7 +170,7 @@ def _recover_from_unhandled_exception(
 # text points at All jobs, where every job is.
 _RESEARCH_TAIL = "Open the job from All jobs and choose Research it to try again."
 _DRAFTS_UNFINISHED_TAIL = "Your research is kept. Open the job and choose Finish my drafts to try again."
-# ``jd_unavailable`` means under ``_MIN_JD_CHARS`` or a fetch stand-in line, not only empty.
+# ``jd_unavailable`` means under ``PREP_MIN_JD_CHARS`` or a fetch stand-in line, not only empty.
 _DESCRIPTION_UNUSABLE = "the saved job description is missing or too short"
 _ADD_THE_JOB_AGAIN = "Add the job again on the Add a job page with the full description pasted in"
 
@@ -509,7 +500,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             row["speculative_briefing_folder"] if row and "speculative_briefing_folder" in row.keys() else None
         )
 
-        if not is_synthetic and _posting_missing(jd_text):
+        if not is_synthetic and posting_missing(jd_text):
             log_event(
                 "prep_jd_unavailable", phase="a", company=company, title=title, job_id=job_id, jd_chars=len(jd_text)
             )
@@ -914,7 +905,7 @@ def _run_prep_phase_b(company: str, title: str, url: str, job_id: str, *, task_i
             _handle_phase_b_missing_folder(conn, job_id, company, title, entry_stage, task_id)
             raise SystemExit(1)
 
-        if not is_synthetic and _posting_missing(jd_text):
+        if not is_synthetic and posting_missing(jd_text):
             log_event(
                 "prep_jd_unavailable", phase="b", company=company, title=title, job_id=job_id, jd_chars=len(jd_text)
             )

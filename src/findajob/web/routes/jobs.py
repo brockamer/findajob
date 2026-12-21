@@ -720,6 +720,8 @@ def interview(
     error = _error_code(result)
     if error is None and result.launch_note == "free_refused":
         error = "free_interview"  # "already_running" needs no notice: the page says it is writing the notes
+    elif error is None and result.launch_note == "posting_missing":
+        error = "interview_no_posting_moved" if result.stage_changed else "interview_no_posting"
     return _back(fingerprint, error=error, origin=origin)
 
 

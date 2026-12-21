@@ -746,6 +746,8 @@ EXPECTED_CODES = {
     "hide_pattern",
     "hide_failed",
     "hide_no_section",
+    "interview_no_posting",
+    "interview_no_posting_moved",
 }
 
 

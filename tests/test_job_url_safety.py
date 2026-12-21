@@ -546,7 +546,7 @@ def test_phase_b_fetch_stand_in_fails_with_event_and_no_llm(prep_env, tmp_path, 
 
 
 def test_posting_missing_floor_keeps_real_postings() -> None:
-    from findajob.prep.orchestrator import _posting_missing
+    from findajob.classification import posting_missing as _posting_missing
 
     assert not _posting_missing("We build widgets and need an engineer to lead the widget line. " * 2)
     assert _posting_missing("too short")
@@ -810,3 +810,14 @@ def test_fetch_jd_does_not_retry_a_certificate_failure_on_another_address(monkey
 
     assert out.startswith("[ERROR fetching JD")
     assert tried == ["93.184.216.34"]
+
+
+def test_shared_posting_floor_is_the_one_prep_uses() -> None:
+    from findajob import classification
+    from findajob.prep import orchestrator
+
+    assert classification.PREP_MIN_JD_CHARS == 50
+    assert orchestrator.posting_missing is classification.posting_missing
+    assert classification.posting_missing(None) and classification.posting_missing("   ")
+    assert classification.posting_missing("x" * 49) and not classification.posting_missing("x" * 50)
+    assert classification.posting_missing("  " + "x" * 49 + "  ")

@@ -23,6 +23,7 @@ from datetime import datetime
 
 from findajob.audit import log_event
 from findajob.background_tasks import writeback_subprocess
+from findajob.classification import posting_missing
 from findajob.cliargs import positional_argv
 from findajob.db import connect
 from findajob.interview.flashcards import build_all as build_flashcards
@@ -86,7 +87,7 @@ def _run_interview_prep() -> None:
     conn = connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     row = conn.execute(
-        "SELECT prep_folder_path, raw_jd_text, stage FROM jobs WHERE id=?",
+        "SELECT prep_folder_path, raw_jd_text, stage, synthetic FROM jobs WHERE id=?",
         (job_id,),
     ).fetchone()
 
@@ -109,6 +110,23 @@ def _run_interview_prep() -> None:
             ntfy_send(
                 f"Interview prep failed: {company} — {title}",
                 "no_prep_folder\nNo prep folder; apply was likely manual.",
+                kind="interview_prep_failed",
+            )
+            return
+
+        # #1570: a stand-in line or a too-short posting is not a posting. No LLM call reads it.
+        if not row["synthetic"] and posting_missing(row["raw_jd_text"]):
+            log_event(
+                "interview_prep_error",
+                job_id=job_id,
+                company=company,
+                title=title,
+                reason="posting_missing",
+            )
+            ntfy_send(
+                f"Interview prep failed: {company} — {title}",
+                "Your interview notes couldn't be made because the saved job description is missing or too short. "
+                "Prepare from the job posting on the company's site.",
                 kind="interview_prep_failed",
             )
             return

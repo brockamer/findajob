@@ -56,6 +56,21 @@ def is_fetch_placeholder(text: str | None) -> bool:
     return text is not None and _FETCH_PLACEHOLDER_RE.match(text.strip()) is not None
 
 
+PREP_MIN_JD_CHARS = 50
+"""A stored posting shorter than this (after stripping), or a fetch stand-in line, is missing (#1551, #1570)."""
+
+
+def posting_missing(text: str | None) -> bool:
+    """True when the stored posting is too short for prep to use or is a stand-in line the JD fetch stored.
+
+    The one floor for every step that sends the posting to a model on a paid run (prep and
+    interview prep). Synthetic (speculative) jobs are exempt: the callers skip this check for them.
+    Not the scorer's floor, :data:`MIN_USABLE_JD_CHARS`.
+    """
+    stripped = (text or "").strip()
+    return len(stripped) < PREP_MIN_JD_CHARS or is_fetch_placeholder(stripped)
+
+
 def jd_is_usable(jd_text: str | None) -> bool:
     """True when the stored posting is worth sending to the scorer.
 
