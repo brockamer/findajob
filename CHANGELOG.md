@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Added
+
+- **Dark mode.** Next steps, All jobs, the job page, Decide, Learned, Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
+
 ## [0.48.3] — 2026-12-20
 
 ### Added
