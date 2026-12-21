@@ -14,6 +14,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 - **Dark mode.** Next steps, All jobs, the job page and the documents you open from it, Decide, Learned (with its score check, rules and rejection emails), Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
 
+### Fixed
+
+- **Prep no longer runs on an error message.** When findajob could not fetch a job's posting and saved an error line in its place, prep could treat a long error line as the real posting and pay to write from it. Prep now stops and tells you the description is missing, as it does for a posting that is too short. No migration is required. (#1551)
+
 ## [0.48.3] — 2026-12-20
 
 ### Added
