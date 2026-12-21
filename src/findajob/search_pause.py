@@ -26,6 +26,7 @@ import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from findajob import paths
 from findajob.audit import log_event
@@ -47,6 +48,18 @@ class PauseState:
     paused: bool
     since: datetime | None
     unreadable: bool = False
+
+
+@dataclass(frozen=True)
+class ResumeResult:
+    """What :func:`resume` did. ``outcome`` is ``"resumed"``, ``"not_paused"`` or ``"failed"``.
+
+    ``since`` is the ``paused_since`` the file held (``None`` when it had no readable date),
+    set only for ``"resumed"``.
+    """
+
+    outcome: Literal["resumed", "not_paused", "failed"]
+    since: datetime | None = None
 
 
 def _pause_path(base: Path | str | None) -> Path:
@@ -143,18 +156,18 @@ def pause(base: Path | str | None = None, *, now: datetime | None = None) -> Pau
     return PauseState(True, since)
 
 
-def resume(base: Path | str | None = None) -> datetime | None:
-    """Resume the search: delete the file, return the ``paused_since`` it held.
+def resume(base: Path | str | None = None) -> ResumeResult:
+    """Resume the search: delete the file. Never raises.
 
-    Returns ``None`` when the search was not paused (nothing is logged), or when the
-    file cannot be removed (``search_pause_resume_failed`` is logged, the state is
-    left as it was, nothing is raised). An
-    unreadable file counts as paused: it is deleted and ``search_resumed`` is
-    logged with ``paused_since=None``.
+    - ``"resumed"``: the file is gone; ``since`` is the ``paused_since`` it held
+      (``None`` for an unreadable file, which counts as paused). Logs ``search_resumed``.
+    - ``"not_paused"``: there was no file. Logs nothing.
+    - ``"failed"``: the file could not be removed. Logs ``search_pause_resume_failed``;
+      the search stays paused.
 
     This is the seam for #1469: the Resume handler
     ``settings_search_pause.post_resume`` asks its skip-alerts question before
-    calling this. The pause window is ``[returned paused_since, now]``.
+    calling this. The pause window is ``[result.since, now]``.
     """
     path = _pause_path(base)
     before = state(base)
@@ -170,13 +183,13 @@ def resume(base: Path | str | None = None) -> datetime | None:
             log_event("search_pause_resume_failed", reason=type(exc).__name__)
         except Exception:  # noqa: BLE001
             pass
-        return None
+        return ResumeResult("failed")
     with _reported_lock:
         _reported.clear()
     if not before.paused:
-        return None
+        return ResumeResult("not_paused")
     log_event("search_resumed", paused_since=before.since.isoformat() if before.since else None)
-    return before.since
+    return ResumeResult("resumed", before.since)
 
 
 def skip_event(slug: str) -> str:

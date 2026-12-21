@@ -33,8 +33,29 @@ def _jobs() -> dict:
     return yaml.safe_load((REPO_ROOT / "ops" / "scheduled-jobs.yaml").read_text())["jobs"]
 
 
-def _callers() -> set[str]:
-    return {p.name for p in SCRIPTS.glob("*.py") if "exit_if_paused" in p.read_text()}
+_DYNAMIC = "<variable>"
+
+
+def _gated_slugs(source: str) -> set[str]:
+    """The slugs a script passes to ``exit_if_paused``: string literals, or ``_DYNAMIC`` for a variable."""
+    import ast
+
+    out: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        if name != "exit_if_paused" or not node.args:
+            continue
+        arg = node.args[0]
+        out.add(arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else _DYNAMIC)
+    return out
+
+
+def _callers() -> dict[str, set[str]]:
+    """Each script that calls ``exit_if_paused``, with the slugs it passes."""
+    found = {p.name: _gated_slugs(p.read_text()) for p in SCRIPTS.glob("*.py")}
+    return {name: slugs for name, slugs in found.items() if slugs}
 
 
 def _script_and_args(command: str) -> tuple[str, list[str]]:
@@ -43,13 +64,15 @@ def _script_and_args(command: str) -> tuple[str, list[str]]:
     return m.group(1), m.group(2).split()
 
 
-def _gate_problems(jobs: dict, callers: set[str], subcmds: dict[str, str]) -> list[str]:
+def _gate_problems(jobs: dict, callers: dict[str, set[str]], subcmds: dict[str, str]) -> list[str]:
     problems = []
     for slug in sorted(search_pause.PAUSED_JOBS):
         if slug not in jobs:
             continue  # reported by the classification test
         script, args = _script_and_args(jobs[slug]["command"])
-        if script not in callers:
+        gated = callers.get(script, set())
+        # A literal slug must match; a variable is accepted only in notify.py, whose subcommand map is checked below.
+        if slug not in gated and not (script == "notify.py" and _DYNAMIC in gated):
             problems.append(
                 f'scheduled job "{slug}" is paused but {script} does not call '
                 f'search_pause.exit_if_paused("{slug}") first inside its state_job block (before cron_event_span)'
@@ -96,6 +119,19 @@ def test_the_gate_check_names_an_ungated_script():
     ]
 
 
+def test_the_gate_check_catches_a_wrong_slug():
+    callers = {**_callers(), "triage.py": {"discover"}}
+    problems = _gate_problems(_jobs(), callers, _notify_subcmds())
+    assert problems == [
+        'scheduled job "triage" is paused but triage.py does not call search_pause.exit_if_paused("triage") '
+        "first inside its state_job block (before cron_event_span)"
+    ]
+
+
+def test_the_gate_check_ignores_an_import_without_a_call():
+    assert _gated_slugs("from findajob.search_pause import exit_if_paused\n") == set()
+
+
 def test_the_gate_check_catches_a_wrong_notify_subcommand():
     jobs = {**_jobs(), "notify-stats": {"command": "python3 /app/scripts/notify.py health-check"}}
     problems = _gate_problems(jobs, _callers(), _notify_subcmds())
@@ -108,8 +144,11 @@ def test_every_cron_tile_is_classified():
 
 
 def test_only_the_three_scheduled_entry_scripts_call_exit_if_paused():
-    callers = {p.name for p in SCRIPTS.glob("*.py") if "exit_if_paused" in p.read_text()}
-    assert callers == {"triage.py", "discover_companies.py", "notify.py"}
+    callers = set(_callers())
+    assert callers == {"triage.py", "discover_companies.py", "notify.py"}, (
+        f"exit_if_paused is called from {sorted(callers)}; only the scheduled search, discovery and reminder "
+        "scripts may call it, and on-demand work must never read the pause"
+    )
 
 
 def test_on_demand_and_keep_running_scripts_never_mention_the_pause():

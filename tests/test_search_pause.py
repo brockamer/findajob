@@ -77,15 +77,15 @@ def test_a_naive_timestamp_reads_as_utc(base):
 
 def test_resume_returns_the_old_since_and_removes_the_file(base, events):
     search_pause.pause(base, now=NOW)
-    assert search_pause.resume(base) == NOW
+    assert search_pause.resume(base) == search_pause.ResumeResult("resumed", NOW)
     assert not _file(base).exists()
     assert search_pause.is_paused(base) is False
     assert [e["event"] for e in events()] == ["search_paused", "search_resumed"]
     assert events()[-1]["paused_since"] == NOW.isoformat()
 
 
-def test_resume_when_not_paused_returns_none_and_logs_nothing(base, events):
-    assert search_pause.resume(base) is None
+def test_resume_when_not_paused_says_so_and_logs_nothing(base, events):
+    assert search_pause.resume(base) == search_pause.ResumeResult("not_paused")
     assert events() == []
 
 
@@ -125,9 +125,31 @@ def _fifo(p: Path) -> None:
     os.mkfifo(p)
 
 
+def _symlink_to_fifo(p: Path) -> None:
+    os.mkfifo(p.parent / "pipe")
+    p.symlink_to(p.parent / "pipe")
+
+
+def _symlink_to_directory(p: Path) -> None:
+    (p.parent / "adir").mkdir()
+    p.symlink_to(p.parent / "adir")
+
+
 @pytest.mark.parametrize(
     "damage",
-    [_bad_json, _a_list, _missing_key, _bad_timestamp, _future, _non_utf8, _a_directory, _dangling_symlink, _fifo],
+    [
+        _bad_json,
+        _a_list,
+        _missing_key,
+        _bad_timestamp,
+        _future,
+        _non_utf8,
+        _a_directory,
+        _dangling_symlink,
+        _fifo,
+        _symlink_to_fifo,
+        _symlink_to_directory,
+    ],
 )
 def test_an_unreadable_file_counts_as_paused_and_reports_once(base, events, damage):
     damage(_file(base))
@@ -135,6 +157,29 @@ def test_an_unreadable_file_counts_as_paused_and_reports_once(base, events, dama
         st = search_pause.state(base)
         assert st == search_pause.PauseState(True, None, unreadable=True)
     assert [e["event"] for e in events()] == ["search_pause_unreadable"]
+
+
+def test_a_valid_symlinked_file_reads_with_its_date(base):
+    real = _file(base).parent / "real.json"
+    real.write_text(json.dumps({"paused_since": NOW.isoformat()}))
+    _file(base).symlink_to(real)
+    assert search_pause.state(base, now=NOW) == search_pause.PauseState(True, NOW)
+
+
+def test_a_symlink_target_deleted_mid_read_stays_paused(base, events, monkeypatch):
+    """The link is still there, so something is there: fail closed (not the resume race)."""
+    real = _file(base).parent / "real.json"
+    real.write_text(json.dumps({"paused_since": NOW.isoformat()}))
+    _file(base).symlink_to(real)
+    original = Path.read_text
+
+    def _vanish(self: Path, *a, **kw):
+        if self == _file(base):
+            real.unlink()
+        return original(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", _vanish)
+    assert search_pause.state(base, now=NOW) == search_pause.PauseState(True, None, unreadable=True)
 
 
 def test_the_unreadable_event_repeats_after_the_file_changes(base, events):
@@ -148,7 +193,7 @@ def test_the_unreadable_event_repeats_after_the_file_changes(base, events):
 
 def test_resume_clears_an_unreadable_file(base, events):
     _bad_json(_file(base))
-    assert search_pause.resume(base) is None
+    assert search_pause.resume(base) == search_pause.ResumeResult("resumed", None)
     assert not _file(base).exists()
     assert search_pause.is_paused(base) is False
     assert events()[-1] == {**events()[-1], "event": "search_resumed", "paused_since": None}
@@ -259,7 +304,7 @@ def test_resume_that_cannot_remove_the_path_does_not_raise(base, events):
     d = _file(base)
     d.mkdir()
     (d / "inner").write_text("x")
-    assert search_pause.resume(base) is None
+    assert search_pause.resume(base) == search_pause.ResumeResult("failed")
     assert d.is_dir()
     assert search_pause.is_paused(base) is True
     failed = [e for e in events() if e["event"] == "search_pause_resume_failed"]
