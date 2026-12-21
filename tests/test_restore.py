@@ -950,6 +950,19 @@ class TestRestoreSearchPauseNote:
         assert ev[0]["paused_before"] is True and ev[0]["paused_after"] is False
         assert not {"error", "exception", "failed"} & ev[0].keys()
 
+    def test_a_failed_log_write_does_not_fail_a_finished_restore(self, tmp_path: Path, monkeypatch) -> None:
+        """The note's log line is best-effort: a full disk after the swap must not report a done restore as failed."""
+        import findajob.web.restore as restore_mod
+
+        def _boom(*a, **kw):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(restore_mod, "log_event", _boom)
+        base = self._base(tmp_path, paused=True)
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
+        assert result.success is True
+        assert result.pause_done == "restore_resumed"
+
     def test_running_then_backup_paused_says_paused(self, tmp_path: Path) -> None:
         base = self._base(tmp_path, paused=False)
         tar = _make_tarball(**{"state/config/search_pause.json": self._PAUSED})

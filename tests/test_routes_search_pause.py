@@ -327,3 +327,11 @@ def test_unknown_restore_token_shows_nothing(client: TestClient) -> None:
     text = visible_text(client.get("/next/?done=restore_bogus").text)
     assert pause_words.RESTORE_PAUSED not in text and pause_words.RESTORE_RESUMED not in text
     assert "restore_bogus" not in client.get("/next/?done=restore_bogus").text
+
+
+def test_page_notice_shows_no_restore_sentence_without_the_live_pause_state() -> None:
+    from findajob.web import next_steps
+
+    assert next_steps.page_notice("restore_resumed", None) == ""
+    assert next_steps.page_notice("restore_paused", None) == ""
+    assert next_steps.page_notice("restore_resumed", None, paused=False) == pause_words.RESTORE_RESUMED

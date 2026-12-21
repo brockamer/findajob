@@ -408,7 +408,7 @@ def _jobs(db: sqlite3.Connection, where: all_jobs.Where, order_by: str, extra: s
 
 
 def page_notice(
-    done: str | None, error: str | None, n: int | None = None, when: str | None = None, *, paused: bool = False
+    done: str | None, error: str | None, n: int | None = None, when: str | None = None, *, paused: bool | None = None
 ) -> str:
     """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
 
@@ -426,7 +426,8 @@ def page_notice(
         return learned.rule_notice(done, n)
     if done in ("restore_paused", "restore_resumed"):
         # Shown only while it is still true: a reload or bookmark after the pause changed again shows nothing.
-        if (done == "restore_paused") == paused:
+        # ``paused`` is the live pause state; a caller that does not pass it gets no restore sentence.
+        if paused is not None and (done == "restore_paused") == paused:
             return pause_words.RESTORE_PAUSED if paused else pause_words.RESTORE_RESUMED
         return ""
     if done == "search_resumed":

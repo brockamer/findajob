@@ -551,6 +551,12 @@ def test_failed_revoke_rolls_the_restore_back(onboarded_base: Path, monkeypatch:
 
 
 class TestRestorePauseRedirect:
+    @pytest.fixture(autouse=True)
+    def _isolated_log(self, tmp_path, monkeypatch):
+        from findajob import audit
+
+        monkeypatch.setattr(audit, "LOG_PATH", str(tmp_path / "events.jsonl"))
+
     def _post(self, base: Path) -> str:
         client = _client(base)
         r = client.post(

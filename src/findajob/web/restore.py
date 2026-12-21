@@ -387,7 +387,10 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
         paused_after = search_pause.is_paused(base)
         if paused_after == paused_before:
             return RestoreResult(success=True)
-        log_event("restore_changed_search_pause", paused_before=paused_before, paused_after=paused_after)
+        try:  # best-effort: the restore is done, so a failed log write (a full disk) must not report it as failed
+            log_event("restore_changed_search_pause", paused_before=paused_before, paused_after=paused_after)
+        except Exception:  # noqa: BLE001
+            pass
         return RestoreResult(success=True, pause_done="restore_paused" if paused_after else "restore_resumed")
 
     except Exception as exc:
