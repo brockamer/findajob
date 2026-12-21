@@ -151,8 +151,8 @@ without the operator click — Stage-1 hard rejects skip the LLM, so a bad rule 
 good jobs. Each refresh (`generate_proposals`) updates pending suggestions, retires ones that no longer qualify
 (`status='retired'`), brings a skipped one back only when its pass count is higher than when it was skipped, and never
 touches applied or reverted rows. A reason whose answer is company or just-this-posting never feeds a rule, even when
-ticked; the shipped default counts as the answer (`config_loader.answered_scorer_scopes`), so only a custom reason
-with no answer at all keeps feeding. A rule re-scores only `scored` jobs, never one waiting in Check.
+ticked; the answer is read as the scorer reads it (`config_loader.load_scorer_scopes`, so the shipped default counts),
+and only a custom reason with no answer at all keeps feeding. A rule re-scores only `scored` jobs, never one waiting in Check.
 
 ### Synthetic Jobs Convention (Speculative Cold-Outreach)
 
