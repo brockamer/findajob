@@ -188,7 +188,10 @@ def resume(base: Path | str | None = None) -> ResumeResult:
         _reported.clear()
     if not before.paused:
         return ResumeResult("not_paused")
-    log_event("search_resumed", paused_since=before.since.isoformat() if before.since else None)
+    try:  # the search is already resumed: a failed log write (a full disk) must not turn that into an error
+        log_event("search_resumed", paused_since=before.since.isoformat() if before.since else None)
+    except Exception:  # noqa: BLE001
+        pass
     return ResumeResult("resumed", before.since)
 
 

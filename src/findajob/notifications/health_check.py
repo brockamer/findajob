@@ -465,7 +465,13 @@ def _resume_quiets_triage_warning(events: list[dict]) -> bool:
     from findajob.triage.schedule import next_triage_time
     from findajob.web.cron_registry import CRON_TILES_BY_SLUG
 
-    resumed = [parse_utc(e.get("ts")) for e in events if e.get("event") == "search_resumed"]
+    # A restore that resumed the search (#1467 A8) counts as a resume.
+    resumed = [
+        parse_utc(e.get("ts"))
+        for e in events
+        if e.get("event") == "search_resumed"
+        or (e.get("event") == "restore_changed_search_pause" and e.get("paused_after") is False)
+    ]
     if not resumed:
         return False
     newest = max((r for r in resumed if r is not None), default=None)

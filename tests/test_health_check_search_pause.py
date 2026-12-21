@@ -94,6 +94,28 @@ def test_a_resume_whose_first_run_is_still_inside_its_runtime_does_not_warn(monk
     assert _TRIAGE_WARN not in body
 
 
+def test_a_restore_that_resumes_counts_as_a_resume(monkeypatch, tmp_path, _schedule):
+    restored = {
+        "event": "restore_changed_search_pause",
+        "ts": _at(23).isoformat(),
+        "paused_before": True,
+        "paused_after": False,
+    }
+    body = _check_at(monkeypatch, tmp_path, _at(1, 30, day=21), [_WATCHDOG, restored])
+    assert _TRIAGE_WARN not in body
+
+
+def test_a_restore_that_pauses_is_not_a_resume(monkeypatch, tmp_path, _schedule):
+    restored = {
+        "event": "restore_changed_search_pause",
+        "ts": _at(23).isoformat(),
+        "paused_before": False,
+        "paused_after": True,
+    }
+    body = _check_at(monkeypatch, tmp_path, _at(1, 30, day=21), [_WATCHDOG, restored])
+    assert _TRIAGE_WARN in body
+
+
 def test_a_resume_with_no_triage_since_warns_the_next_morning(monkeypatch, tmp_path, _schedule):
     # Resumed at 08:00; the 00:30 run never finished; checked at 07:00 the next morning.
     body = _check_at(monkeypatch, tmp_path, _at(7, day=21), [_WATCHDOG, _resumed(_at(8))])

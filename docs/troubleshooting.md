@@ -73,7 +73,7 @@ The user pressed **Resume search** and saw "findajob couldn't resume your search
 jq -c 'select(.event == "search_pause_resume_failed")' state/logs/pipeline.jsonl | tail -3
 ```
 
-The event's `reason` is the error that stopped the delete. The usual cause is `config/search_pause.json` being a folder, or a file the app user can't delete (wrong owner or a read-only `config/`). Remove it as the app user (for example `docker compose exec -u 1000 scheduler rm /app/config/search_pause.json`, with your PUID for 1000), or have the user press **Pause search** and then **Resume search** again after fixing the owner.
+The event's `reason` is the error that stopped the delete. The usual cause is `config/search_pause.json` being a folder, or a file the app user can't delete (wrong owner or a read-only `config/`). Remove it as the app user (for example `docker compose exec -u 1000 scheduler rm /app/config/search_pause.json`, with your PUID for 1000), or have the user press **Pause search** and then **Resume search** again after fixing the owner. A file removed by hand logs no `search_resumed`, so the next morning's health check may warn once that triage hasn't run.
 
 If **Pause search** shows "findajob couldn't pause your search", look for the `search_pause_failed` event:
 

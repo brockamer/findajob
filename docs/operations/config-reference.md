@@ -351,7 +351,7 @@ The search pause. `/settings/pause/` writes it; do not edit it by hand, and it i
 {"paused_since": "2026-12-05T18:30:00+00:00"}
 ```
 
-A file that is present means the search is paused; **Resume search** deletes it. While it is present the scheduled search, company discovery and the reminders and summaries skip their runs (`triage_skipped_paused` and the like in `logs/pipeline.jsonl`); the watchdog, rejection-email scanning and the health check keep running. A file that exists but cannot be read (bad JSON, a missing or future date, not a regular file) counts as paused with no date, and the health check sends one WARN naming it. Remove it as the app user, or press Pause and then Resume on the page, to clear it.
+A file that is present means the search is paused; **Resume search** deletes it. While it is present the scheduled search, company discovery and the reminders and summaries skip their runs (`triage_skipped_paused` and the like in `logs/pipeline.jsonl`); the watchdog, rejection-email scanning and the health check keep running. A file that exists but cannot be read (bad JSON, a missing or future date, not a regular file) counts as paused with no date, and the morning health check WARNs about it, naming the file, each day until it is fixed. Remove it as the app user, or press Pause and then Resume on the page, to clear it.
 
 - **Written only by the web.** Pause writes a temporary file and renames it over the real one, mode `0600`; the config directory must be writable by the container's user.
 - **Gitignored and not in the image.** A container start or an image upgrade never changes it.

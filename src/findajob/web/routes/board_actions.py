@@ -1154,6 +1154,9 @@ def trigger_triage(
     303 back to ``/decide/`` with no count, and a refusal becomes a fixed notice
     code (``_search_refusal_code``) instead of an error page. Any other ``next``
     keeps the banner's answers exactly.
+
+    While the search is paused (#1467) nothing launches: decide gets the
+    ``search_paused`` notice, and the banner path gets the dispatcher's refusal.
     """
     base_root = request.app.state.base_root
     if not wants_decide(next):

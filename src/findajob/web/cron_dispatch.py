@@ -42,7 +42,11 @@ def dispatch_cron(
     source: str = "tools_panel",
     redirect_url: str | None = None,
 ) -> RedirectResponse:
-    """Launch a cron by slug. See spec §4.4."""
+    """Launch a cron by slug. See spec §4.4.
+
+    While the search is paused (#1467), a slug in ``search_pause.PAUSED_JOBS`` is refused with
+    ``SearchPausedRefusal`` before ``cron_started`` is logged, so nothing launches.
+    """
     tile = CRON_TILES_BY_SLUG.get(slug)
     if tile is None:
         raise HTTPException(status_code=404, detail=f"Unknown cron slug: {slug}")

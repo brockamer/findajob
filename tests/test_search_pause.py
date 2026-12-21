@@ -311,3 +311,14 @@ def test_resume_that_cannot_remove_the_path_does_not_raise(base, events):
     assert len(failed) == 1 and "reason" in failed[0]
     assert not {"error", "exception", "failed"} & set(failed[0])
     assert not any(e["event"] == "search_resumed" for e in events())
+
+
+def test_resume_does_not_raise_when_the_log_write_fails(base, events, monkeypatch):
+    _file(base).write_text(json.dumps({"paused_since": "2026-12-01T00:00:00+00:00"}))
+
+    def _boom(*a, **kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(search_pause, "log_event", _boom)
+    assert search_pause.resume(base).outcome == "resumed"
+    assert search_pause.is_paused(base) is False
