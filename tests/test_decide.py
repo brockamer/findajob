@@ -81,6 +81,9 @@ _THURSDAY_10AM = datetime(2026, 3, 12, 10, 0)  # a Thursday
         ("0 0 * * *", _THURSDAY_10AM, "tonight at midnight"),  # 00:00 reads "midnight", never "12:00 AM"
         ("0 0 * * 2", _THURSDAY_10AM, "on Tuesday at midnight"),
         ("30 0 * * *", _THURSDAY_10AM, "tonight at 12:30 AM"),  # control: only exactly 00:00 is "midnight"
+        # A 00:00 run a day away, and on a named date: the two branches that build the words from the date.
+        ("0 0 * * 3", datetime(2026, 3, 10, 1, 0), "tomorrow at midnight"),  # Tuesday 01:00, run Wednesday 00:00
+        ("0 0 5 1 *", datetime(2026, 12, 1, 10, 0), "on Jan 5 at midnight"),
         ("0 8 * * *", _THURSDAY_10AM, "tomorrow at 8:00 AM"),
         ("0 2 * * 2", _THURSDAY_10AM, "on Tuesday at 2:00 AM"),
         ("30 4 * * *", datetime(2026, 3, 12, 1, 0), "tonight at 4:30 AM"),  # before 5 AM, the same day

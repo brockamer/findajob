@@ -1145,11 +1145,29 @@ def test_a_running_search_wins_over_the_paused_empty_state(
     assert decide.SEARCHING in visible_text(_page(client))
 
 
-def test_pausing_changes_the_poll_digest(base: Path, client: TestClient) -> None:
+def test_pausing_changes_the_poll_digest(base: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The digest the poll compares moves when only the empty state's kind moves (all done, then paused)."""
     seed_job(base, fingerprint="rj", stage="rejected")
-    before = (
-        client.get("/next/steps", headers=HX).headers.get("HX-Digest") or client.get("/next/steps", headers=HX).text
-    )
+    homes: list[next_steps.Home] = []
+    real_build = next_steps.build
+
+    def spy(*args: object, **kwargs: object) -> next_steps.Home:
+        home = real_build(*args, **kwargs)  # type: ignore[arg-type]
+        homes.append(home)
+        return home
+
+    monkeypatch.setattr(next_route.next_steps, "build", spy)
+    assert client.get("/next/", headers=HX).status_code == 200
     _pause(base)
-    after = client.get("/next/steps", headers=HX).headers.get("HX-Digest") or client.get("/next/steps", headers=HX).text
-    assert before != after
+    assert client.get("/next/", headers=HX).status_code == 200
+    before, after = homes
+    assert before.empty is not None and before.empty.kind == "all_done"
+    assert after.empty is not None and after.empty.kind == "paused"
+    # Nothing but the empty state differs, so a digest that left it out would not change.
+    assert (before.strip, before.steps, before.researching, before.also) == (
+        after.strip,
+        after.steps,
+        after.researching,
+        after.also,
+    )
+    assert before.digest == next_steps.digest(before) != after.digest == next_steps.digest(after)

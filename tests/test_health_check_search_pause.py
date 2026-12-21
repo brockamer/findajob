@@ -61,14 +61,74 @@ def test_paused_search_does_not_warn_that_triage_has_not_run(monkeypatch, tmp_pa
     assert _TRIAGE_WARN not in _run(monkeypatch, tmp_path, [_WATCHDOG])
 
 
-def test_a_resume_in_the_window_does_not_warn(monkeypatch, tmp_path):
-    body = _run(monkeypatch, tmp_path, [_WATCHDOG, {"event": "search_resumed"}])
+def _at(hour: int, minute: int = 0, day: int = 20) -> datetime:
+    return datetime(2026, 12, day, hour, minute, tzinfo=UTC)
+
+
+@pytest.fixture()
+def _schedule(monkeypatch):
+    """A nightly triage at 00:30 in UTC, so a Resume at 23:00 has its first run 90 minutes later."""
+    monkeypatch.setenv("TZ", "UTC")
+    monkeypatch.setenv("FINDAJOB_TRIAGE_SCHEDULE", "30 0 * * *")
+    monkeypatch.setenv("FINDAJOB_TRIAGE_ENABLED", "true")
+
+
+def _resumed(at: datetime) -> dict:
+    return {"event": "search_resumed", "ts": at.isoformat(), "paused_since": "2026-12-01T00:00:00+00:00"}
+
+
+def _check_at(monkeypatch, tmp_path, now: datetime, events: list[dict]) -> str:
+    monkeypatch.setattr(health_check, "_now_utc", lambda: now)
+    return _run(monkeypatch, tmp_path, events)
+
+
+def test_a_resume_before_its_first_run_does_not_warn(monkeypatch, tmp_path, _schedule):
+    # Resumed at 23:00; the first run is 00:30; checked at 23:30, before that run.
+    body = _check_at(monkeypatch, tmp_path, _at(23, 30), [_WATCHDOG, _resumed(_at(23))])
     assert _TRIAGE_WARN not in body
 
 
-def test_a_skipped_triage_in_the_window_does_not_warn(monkeypatch, tmp_path):
+def test_a_resume_whose_first_run_is_still_inside_its_runtime_does_not_warn(monkeypatch, tmp_path, _schedule):
+    # First run 00:30 plus the tile's 120 minutes is 02:30; checked at 01:30.
+    body = _check_at(monkeypatch, tmp_path, _at(1, 30, day=21), [_WATCHDOG, _resumed(_at(23))])
+    assert _TRIAGE_WARN not in body
+
+
+def test_a_resume_with_no_triage_since_warns_the_next_morning(monkeypatch, tmp_path, _schedule):
+    # Resumed at 08:00; the 00:30 run never finished; checked at 07:00 the next morning.
+    body = _check_at(monkeypatch, tmp_path, _at(7, day=21), [_WATCHDOG, _resumed(_at(8))])
+    assert _TRIAGE_WARN in body
+
+
+def test_the_newest_resume_in_the_window_decides(monkeypatch, tmp_path, _schedule):
+    events = [_WATCHDOG, _resumed(_at(8)), _resumed(_at(23))]
+    assert _TRIAGE_WARN not in _check_at(monkeypatch, tmp_path, _at(23, 30), events)
+
+
+def test_a_resume_with_no_readable_schedule_does_not_warn(monkeypatch, tmp_path, _schedule):
+    monkeypatch.setenv("FINDAJOB_TRIAGE_SCHEDULE", "*/30 * * * *")  # a form the reader does not parse
+    body = _check_at(monkeypatch, tmp_path, _at(7, day=21), [_WATCHDOG, _resumed(_at(8))])
+    assert _TRIAGE_WARN not in body
+
+
+def test_the_schedule_is_read_in_the_stack_zone_not_utc(monkeypatch, tmp_path, _schedule):
+    # 00:30 in Los Angeles is 08:30 UTC. Resumed at 06:00 UTC (22:00 the night before in LA), the first run is
+    # 08:30 UTC and its runtime ends at 10:30 UTC. Read as UTC, the first run would be a day later and both
+    # checks would be quiet, so the second one tells the two readings apart.
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    events = [_WATCHDOG, _resumed(_at(6))]
+    assert _TRIAGE_WARN not in _check_at(monkeypatch, tmp_path, _at(10), events)
+    assert _TRIAGE_WARN in _check_at(monkeypatch, tmp_path, _at(10, 31), events)
+
+
+def test_a_resume_with_no_timestamp_does_not_warn(monkeypatch, tmp_path, _schedule):
+    body = _check_at(monkeypatch, tmp_path, _at(7, day=21), [_WATCHDOG, {"event": "search_resumed"}])
+    assert _TRIAGE_WARN not in body
+
+
+def test_a_skipped_triage_alone_no_longer_quiets_the_warning(monkeypatch, tmp_path):
     body = _run(monkeypatch, tmp_path, [_WATCHDOG, {"event": "triage_skipped_paused"}])
-    assert _TRIAGE_WARN not in body
+    assert _TRIAGE_WARN in body
 
 
 def test_not_paused_and_no_such_events_warns(monkeypatch, tmp_path):

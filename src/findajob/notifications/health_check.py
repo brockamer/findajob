@@ -445,6 +445,41 @@ def _pause_state() -> search_pause.PauseState:
     return search_pause.state(None if BASE == paths.BASE else BASE)
 
 
+def _now_utc() -> datetime:
+    """The clock the resume rule reads. Tests patch this."""
+    return datetime.now(UTC)
+
+
+def _resume_quiets_triage_warning(events: list[dict]) -> bool:
+    """True while the first scheduled triage after the newest Resume in ``events`` has had no chance yet (#1467).
+
+    ``events`` are the last 25 hours, oldest first. The newest ``search_resumed`` is at time R, and T is the
+    first scheduled triage after R. The warning stays quiet while now is before T plus the triage tile's
+    maximum runtime; after that the normal "triage has not run" warning applies. An unreadable schedule (T
+    unknown) or a ``search_resumed`` with no readable time stays quiet: the 25-hour window bounds it.
+
+    Log and clock times are UTC; ``next_triage_time`` takes naive local time in the scheduler's zone, so
+    R and now are both converted to that zone first (the way ``decide.next_search_words`` gets its "now").
+    """
+    from findajob.timeutil import local_zoneinfo, parse_utc
+    from findajob.triage.schedule import next_triage_time
+    from findajob.web.cron_registry import CRON_TILES_BY_SLUG
+
+    resumed = [parse_utc(e.get("ts")) for e in events if e.get("event") == "search_resumed"]
+    if not resumed:
+        return False
+    newest = max((r for r in resumed if r is not None), default=None)
+    if newest is None:
+        return True
+    zone = local_zoneinfo()
+    first_run = next_triage_time(now=newest.astimezone(zone).replace(tzinfo=None))
+    tile = CRON_TILES_BY_SLUG.get("triage")
+    if first_run is None or tile is None:
+        return True
+    now_local = _now_utc().astimezone(zone).replace(tzinfo=None)
+    return now_local < first_run + timedelta(minutes=tile.max_runtime_minutes)
+
+
 def cmd_health_check() -> None:
     events = recent_log_events(hours=25)
     pause = _pause_state()
@@ -474,9 +509,7 @@ def cmd_health_check() -> None:
         )
         for e in triage_terminated[:2]:
             issues.append(f"  • {e.get('ts', '?')}: {e.get('note', '?')}")
-    elif not triage_ok and not (
-        pause.paused or any(e.get("event") in ("search_resumed", "triage_skipped_paused") for e in events)
-    ):
+    elif not triage_ok and not (pause.paused or _resume_quiets_triage_warning(events)):
         issues.append("WARN: pipeline_complete not seen in last 25h")
     if not poll_ok:
         issues.append("WARN: watchdog_run not seen in last 25h")
