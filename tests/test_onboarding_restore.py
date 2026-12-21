@@ -548,3 +548,21 @@ def test_failed_revoke_rolls_the_restore_back(onboarded_base: Path, monkeypatch:
     assert r.status_code != 303  # type: ignore[attr-defined]
     assert "Schema migration failed after restore" in r.text  # type: ignore[attr-defined]
     assert (onboarded_base / "data" / "pipeline.db").read_bytes() == before
+
+
+class TestRestorePauseNotePage:
+    def test_note_shown_when_restore_changes_the_pause(self, fresh_base: Path) -> None:
+        from findajob.web import pause_words
+
+        (fresh_base / "config").mkdir()
+        (fresh_base / "config" / "search_pause.json").write_text('{"paused_since": "2026-12-01T00:00:00+00:00"}')
+        client = _client(fresh_base)
+        r = client.post(
+            "/onboarding/restore/upload",
+            data={"setup_token": _setup_token(client)},
+            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
+            follow_redirects=False,
+        )
+        assert r.status_code == 200
+        assert pause_words.RESTORE_RESUMED in r.text
+        assert 'href="/next/"' in r.text

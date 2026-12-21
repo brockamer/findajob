@@ -194,4 +194,8 @@ async def post_restore(
     # The archive may carry a data/.env with a sign-in pair; enforce it now.
     refresh_auth_from_state(request.app.state, base)
 
+    if result.pause_note:
+        return templates.TemplateResponse(
+            request=request, name="onboarding/restore.html", context={"restored_pause_note": result.pause_note}
+        )
     return RedirectResponse("/next/", status_code=303)

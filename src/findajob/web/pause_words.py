@@ -70,3 +70,13 @@ RESUME_FAILED = (
 )
 # Shown in place of a promise of a scheduled run, on the surfaces that would otherwise say one is coming.
 NOT_UPDATING = "Your search is paused, so this won't update until you resume it."
+
+# The restore result, when a restore turned the search back on or paused it (named after the real button labels).
+RESTORE_RESUMED = (
+    "This backup was made while your search was running, so your search is running again. "
+    "To pause it, go to Settings → Pause search and choose Pause search."
+)
+RESTORE_PAUSED = (
+    "This backup was made while your search was paused, so your search is paused now. "
+    "To resume it, go to Settings → Pause search and choose Resume search."
+)
