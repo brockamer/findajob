@@ -36,7 +36,7 @@ import sqlite3
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1122,6 +1122,16 @@ class _StageEntry:
 
 
 def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
+    """Replay a job's ``audit_log`` stage rows into its path; see :func:`_replay_stage_rows`."""
+    rows = conn.execute(
+        "SELECT old_value, new_value, changed_at FROM audit_log "
+        "WHERE job_id=? AND field_changed='stage' ORDER BY changed_at, id",
+        (job_id,),
+    ).fetchall()
+    return _replay_stage_rows(rows)
+
+
+def _replay_stage_rows(rows: Iterable[tuple[Any, Any, Any]]) -> list[_StageEntry]:
     """Replay a job's ``audit_log`` stage rows, oldest first, into the path that led to its stage (#1481).
 
     A row that leaves a stage in :data:`_UNDOABLE_STAGES` for a stage already on the path is a
@@ -1137,12 +1147,9 @@ def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
 
     Every undo reads this path, never the newest row: the newest row into a stage may be one an
     earlier undo wrote, and restoring its old value would send the job back where it came from.
+
+    ``rows`` are ``(old_value, new_value, changed_at)`` tuples, already ordered by ``changed_at, id``.
     """
-    rows = conn.execute(
-        "SELECT old_value, new_value, changed_at FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' ORDER BY changed_at, id",
-        (job_id,),
-    ).fetchall()
     path: list[_StageEntry] = []
 
     def _cut_to(stage: str, *, this_application: bool = False) -> bool:
@@ -1173,6 +1180,43 @@ def _stage_run(conn: sqlite3.Connection, job_id: str) -> list[_StageEntry]:
                 continue
         path.append(_StageEntry(new, changed_at))
     return path
+
+
+def applied_entry_times(conn: sqlite3.Connection, job_ids: Iterable[str] | None = None) -> dict[str, str]:
+    """When each job entered ``applied`` in its current application, by job id (#1544). Read only.
+
+    The time is the ``entered_at`` of the last ``applied`` step on the job's replayed path
+    (:func:`_replay_stage_rows`), so an undo back to ``applied`` (Un-interview, Un-withdraw,
+    Un-not-selected, Promote from Fallback) keeps the original day and a real re-apply moves it.
+    One query reads the stage rows of every job that has a row into ``applied`` (or of ``job_ids``
+    only); the replay runs in Python. When the path holds no ``applied`` step, or that step has no
+    time, the job falls back to the newest ``changed_at`` of its rows into ``applied``, so a job
+    with such a row never drops out of the result. A job with no row into ``applied`` before an
+    undo (an old import) has no better date, so its day is the undo's. ``job_ids`` is meant for a
+    few ids: it is not chunked against SQLite's variable limit.
+    """
+    sql = "SELECT job_id, old_value, new_value, changed_at FROM audit_log WHERE field_changed='stage' AND job_id IN "
+    params: list[str] = []
+    if job_ids is None:
+        sql += "(SELECT job_id FROM audit_log WHERE field_changed='stage' AND new_value='applied')"
+    else:
+        params = list(job_ids)
+        if not params:
+            return {}
+        sql += "(" + ",".join("?" * len(params)) + ")"
+    sql += " ORDER BY job_id, changed_at, id"
+    by_job: dict[str, list[tuple[Any, Any, Any]]] = {}
+    for job_id, old, new, changed_at in conn.execute(sql, params).fetchall():
+        by_job.setdefault(job_id, []).append((old, new, changed_at))
+    result: dict[str, str] = {}
+    for job_id, rows in by_job.items():
+        entered = next((e.entered_at for e in reversed(_replay_stage_rows(rows)) if e.stage == "applied"), None)
+        if not entered:
+            into = [r[2] for r in rows if r[1] == "applied" and r[2]]
+            entered = max(into) if into else None
+        if entered:
+            result[job_id] = entered
+    return result
 
 
 def _stage_before(
