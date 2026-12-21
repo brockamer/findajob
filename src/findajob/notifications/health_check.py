@@ -453,7 +453,8 @@ def _now_utc() -> datetime:
 def _resume_quiets_triage_warning(events: list[dict]) -> bool:
     """True while the first scheduled triage after the newest Resume in ``events`` has had no chance yet (#1467).
 
-    ``events`` are the last 25 hours, oldest first. The newest ``search_resumed`` is at time R, and T is the
+    ``events`` are the last 25 hours, oldest first. The newest resume (a ``search_resumed``, or a
+    ``restore_changed_search_pause`` with ``paused_after`` False) is at time R, and T is the
     first scheduled triage after R. The warning stays quiet while now is before T plus the triage tile's
     maximum runtime; after that the normal "triage has not run" warning applies. An unreadable schedule (T
     unknown) or a ``search_resumed`` with no readable time stays quiet: the 25-hour window bounds it.
