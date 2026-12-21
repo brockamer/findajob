@@ -650,8 +650,9 @@ def no_reply_steps(
     """Applications with no answer for 14 to 21 days, most days first.
 
     A job qualifies when it is in the Applied chip and still ``applied`` (a reply moves it to
-    ``response_received``, which ends the wait). The clock starts at the newest ``applied`` audit
-    day in the stack's zone, so a re-apply restarts it. With no audit row it starts at the day of
+    ``response_received``, which ends the wait). The clock starts on the day the job entered ``applied``
+    in its current application, in the stack's zone: an undo back to ``applied`` does not move it, a
+    re-apply does (#1544). With no audit row it starts at the day of
     ``stage_updated``; with neither the job has no step. Outreach (``synthetic``) counts like any other.
     """
     jobs = _jobs(db, all_jobs.view_where("applied", kept), "jobs.id ASC", " AND jobs.stage = 'applied'")

@@ -17,7 +17,9 @@ import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
+from findajob import actions
 from findajob.classification import MIN_USABLE_JD_CHARS
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
 from findajob.triage.schedule import next_triage_time
@@ -249,29 +251,39 @@ class CardFacts:
     applied_before: str
 
 
+def _local_day(changed_at: str | None, zone: ZoneInfo) -> date | None:
+    moment = parse_utc(changed_at) if changed_at else None
+    return moment.astimezone(zone).date() if moment else None
+
+
 def _applied_day(db: sqlite3.Connection, fingerprint: str, tz: str | None) -> date | None:
-    """The day of the newest ``applied`` stage change for a job, in the stack's zone."""
-    row = db.execute(
-        "SELECT MAX(a.changed_at) FROM audit_log a JOIN jobs j ON j.id = a.job_id "
-        "WHERE j.fingerprint = ? AND a.field_changed = 'stage' AND a.new_value = 'applied'",
-        (fingerprint,),
-    ).fetchone()
-    moment = parse_utc(row[0]) if row and row[0] else None
-    return moment.astimezone(local_zoneinfo(tz)).date() if moment else None
+    """The day a job entered ``applied`` in its current application, in the stack's zone.
+
+    An undo back to ``applied`` (Un-interview, Un-withdraw, Un-not-selected, Promote from
+    Fallback) does not move it; a real re-apply does (#1544). Same rule as :func:`applied_days`.
+    """
+    row = db.execute("SELECT id FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+    if row is None:
+        return None
+    entered = actions.applied_entry_times(db, [row[0]]).get(row[0])
+    return _local_day(entered, local_zoneinfo(tz))
 
 
 def applied_days(db: sqlite3.Connection, tz: str | None = None) -> dict[str, date]:
-    """The newest ``applied`` day of every job that has one, by fingerprint: one query for a whole list."""
-    rows = db.execute(
-        "SELECT j.fingerprint, MAX(a.changed_at) FROM audit_log a JOIN jobs j ON j.id = a.job_id "
-        "WHERE a.field_changed = 'stage' AND a.new_value = 'applied' GROUP BY j.fingerprint"
-    ).fetchall()
+    """The day each job entered ``applied`` in its current application, by fingerprint (#1544).
+
+    An undo back to ``applied`` does not move the day; a re-apply does. Two queries for a whole
+    list, whatever its size: the stage rows (``actions.applied_entry_times``) and the id-to-fingerprint map.
+    """
+    entered = actions.applied_entry_times(db)
+    if not entered:
+        return {}
     zone = local_zoneinfo(tz)
     days: dict[str, date] = {}
-    for fingerprint, changed_at in rows:
-        moment = parse_utc(changed_at) if changed_at else None
-        if moment is not None:
-            days[fingerprint] = moment.astimezone(zone).date()
+    for job_id, fingerprint in db.execute("SELECT id, fingerprint FROM jobs").fetchall():
+        day = _local_day(entered.get(job_id), zone)
+        if day is not None:
+            days[fingerprint] = day
     return days
 
 
