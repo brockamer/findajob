@@ -92,7 +92,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/web/tools_registry.py   # tile data, prompt loader, claude.ai/new?q= URL builder (#150)
 <repo>/config/tool_prompts/*.md             # prompt source files loaded by the tools registry (#150)
 <repo>/src/findajob/web/routes/docs.py       # GET /docs/ index + GET /docs/{slug} — user docs viewer
-<repo>/src/findajob/web/markdown.py          # render_markdown() / render_chat_assistant_html() — shared MD→HTML helpers for materials, docs, briefings and the interview; output passes an nh3 allowlist sanitizer last; non-docs rendering normalizes list indentation and adds `sane_lists` (#1494); `drop_repeated_title()` for the read view
+<repo>/src/findajob/web/markdown.py          # render_markdown() / render_chat_assistant_html() — shared MD→HTML helpers for materials, docs, briefings and the interview; output passes an nh3 allowlist sanitizer last; non-docs rendering normalizes list indentation and adds `sane_lists` (#1494); `drop_repeated_title()` for the read view; images only on docs pages
 <repo>/src/findajob/web/posting_view.py     # `PostingView` for the decide card and the job page (#1512): cleaned HTML from the tidied copy or the plain layout, the stored text for Show original, and whether a tidy is offered; never calls the model
 <repo>/src/findajob/markdown_lists.py        # normalize_llm_markdown() — what the web view and pandoc render: normalize_centered_blocks() rewrites any `::: centered` / `:::centered` block, one-line or multi-line, to the multi-line fenced div (#1500); normalize_list_indent() re-indents LLM-written 2-/3-space lists to 4 per level (#1494)
 <repo>/src/findajob/web/config_files.py      # allowlist + resolve_editable() for /config/ editor
@@ -188,6 +188,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_import_order.py     # each page module (`next_steps`, `spending`, `learned`, `decide`, `all_jobs`, `routes.about`) imports on its own in a fresh process (#1406)
 <repo>/tests/plain_copy.py                   # `assert_plain(html)` / `visible_text(html)` — rejects jargon, model ids, signed numbers and marks out of ten in a page's visible text; reused by the redesign page tests (#1399)
 <repo>/tests/test_centered_blocks.py        # every centered-block shape normalizes, centers in the web view and in pandoc, never prints its markers (#1500)
+<repo>/tests/test_text_only_documents.py    # Word files have no images or raw formatting; job-page text conversion runs in pandoc's safe mode
 <repo>/tests/test_markdown_lists.py         # list indentation normalized for both renderers (2-/3-/4-space nesting, numbered items with sub-bullets, fences untouched, docs unchanged, pandoc) and drop_repeated_title (#1494)
 <repo>/tests/test_markdown_links.py         # every relative link and image in tracked Markdown resolves to a file (#1156); fenced code and code spans are skipped, anchors are not checked
 <repo>/tests/job_page_seed.py                # seeding helpers for the job page tests (#1400): app on a temp base, fictional jobs, stage history, prep folders, cost rows
@@ -310,7 +311,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/src/findajob/onboarding/voice_processor.py         # Voice sample cleaning + redaction for onboarding (#262)
 <repo>/src/findajob/prep/cost_projection.py               # Per-prep cost projection at `_run_prep_phase_a` start (#713)
 <repo>/src/findajob/prep/docx_postprocess.py              # Cosmetic post-processing for prep output documents
-<repo>/src/findajob/prep/docx_render.py                   # Pandoc wrapper for rendering prep markdown into the reference-doc-themed .docx
+<repo>/src/findajob/prep/docx_render.py                   # Pandoc wrapper for rendering prep markdown into the reference-doc-themed .docx; made in two steps, with no images or raw formatting in the .docx
+<repo>/src/findajob/prep/text_only.lua                    # Lua filter run before the Word step (prep and interview notes): an image becomes its caption text, raw formatting is dropped
 <repo>/src/findajob/prep/quarantine.py                    # Quarantine stale prep folders before a new prep run
 <repo>/src/findajob/prep_naming.py                        # Filename construction for prep folders and outreach drafts
 <repo>/src/findajob/profile.py                            # Candidate profile / voice-sample readers

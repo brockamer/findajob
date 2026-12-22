@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from findajob.web.app import create_app
-from findajob.web.markdown import render_markdown
+from findajob.web.markdown import render_chat_assistant_html, render_markdown
 
 USAGE_MD = textwrap.dedent(
     """\
@@ -348,11 +348,27 @@ def test_markdown_source_is_not_served_as_an_asset(client: TestClient) -> None:
     assert r.status_code == 404
 
 
-def test_materials_render_leaves_img_src_untouched() -> None:
-    # The materials viewer calls render_markdown with no source.
-    html = render_markdown("![shot](shot.png)\n")
-    assert 'src="shot.png"' in html
-    assert "/docs/" not in html
+IMAGE_FORMS = (
+    "Before ![shot](shot.png) after.",
+    "Before ![shot](https://example.com/shot.png) after.",
+    'Before <img src="https://example.com/shot.png" alt="shot"> after.',
+    'Before\n\n<div markdown="1">\n![shot](shot.png)\n</div>\n\nafter.',
+)
+
+
+@pytest.mark.parametrize("text", IMAGE_FORMS)
+@pytest.mark.parametrize("render", [render_markdown, render_chat_assistant_html])
+def test_generated_text_renders_without_images(render, text: str) -> None:
+    # Materials and the setup chat.
+    html = render(text)
+    assert "<img" not in html
+    assert "shot.png" not in html
+    assert "Before" in html and "after" in html
+
+
+@pytest.mark.parametrize("text", IMAGE_FORMS)
+def test_docs_render_keeps_images(text: str) -> None:
+    assert "<img" in render_markdown(text, source="usage/README.md")
 
 
 def test_served_docs_render_markdown_inside_collapsible_sections() -> None:

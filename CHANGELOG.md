@@ -25,6 +25,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Long writing samples are no longer saved cut short.** The setup interview asks for up to 8,000 words of your own writing, and the step that removes personal details from it could stop partway and save only the first part as if it had finished. It now has room for the full sample, and when a sample is still too long it saves nothing and tells you to run the interview again with fewer words, instead of a message about the service being unreachable. Everything else from the interview is saved either way. Because saving can now take a few minutes, the Finalize button says so after one click and greys out, and a second click or a reload never saves twice. Behind a reverse proxy, set its read timeout to at least 10 minutes for this step (see the internet exposure guide). No migration is required. (#1146)
 - **A tidied job posting keeps every dash and list number.** The AI layout of a job posting could drop the dash in a range such as "80,000 - 100,000", swap it for a different dash, or turn a bulleted list into a numbered one or change a list's numbers. findajob now shows the plain layout instead whenever that happens. Postings tidied before this change are tidied once more the next time you open them, which costs one small call each. A tidy that failed because findajob could not connect at all (no network, or the address could not be found) is now tried again the next time you open the posting. Error lines saved in place of a posting are recognised the same way everywhere, so the tidier never runs on a long one. No migration is required. (#1519)
 
+## [0.48.4] — 2026-12-22
+
+### Fixed
+
+- **Word files are made without images or raw formatting from the generated text, and job-page text conversion runs in pandoc's safe mode.** Generated documents and the setup chat are shown without images. No migration is required.
+
 ## [0.48.3] — 2026-12-20
 
 ### Added
@@ -2191,7 +2197,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.3...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.4...HEAD
+[0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
 [0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
 [0.48.2]: https://github.com/brockamer/findajob/releases/tag/v0.48.2
 [0.48.1]: https://github.com/brockamer/findajob/releases/tag/v0.48.1

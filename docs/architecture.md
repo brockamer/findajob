@@ -251,6 +251,10 @@ Phase B: pandoc converts the resume and cover letter .md → .docx
 Materials viewer reflects new folder immediately (no sync required)
 ```
 
+Word files are made without images or raw formatting from the generated text
+in two steps (`src/findajob/prep/docx_render.py`, `text_only.lua`): an image
+appears as its caption text.
+
 ### Failure handling
 
 `scripts/watchdog.py` (runs every 10 min): reaps any prep run older than 60 min.

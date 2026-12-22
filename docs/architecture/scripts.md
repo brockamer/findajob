@@ -146,7 +146,7 @@ Runs the `company_discoverer` role through `findajob.discoverer.run` and writes 
 
 **Run by:** the board and job-page Interviewing action and the materials page's re-run button, as a detached subprocess. Args: `company title job_id`.
 
-Writes the interview-prep notes, then the study guide and flashcard deck, and a podcast when `GEMINI_API_KEY` is set. A non-synthetic job whose stored posting is a fetch stand-in line or under 50 characters (`findajob.classification.posting_missing`) makes no model call: the run logs `interview_prep_error` (`reason=posting_missing`), sends one `interview_prep_failed` ntfy and returns (#1570). A free-model pause exits 4.
+Writes the interview-prep notes, then the study guide and flashcard deck, and a podcast when `GEMINI_API_KEY` is set. A non-synthetic job whose stored posting is a fetch stand-in line or under 50 characters (`findajob.classification.posting_missing`) makes no model call: the run logs `interview_prep_error` (`reason=posting_missing`), sends one `interview_prep_failed` ntfy and returns (#1570). A failed Word step logs `interview_docx_failed` and the run carries on. A free-model pause exits 4.
 
 ### `run_speculative_research.py`
 **Run by:** `POST /ingest/speculative` and `POST /speculative/regenerate/{id}`, as a detached subprocess. Arg: the `speculative_requests` id.

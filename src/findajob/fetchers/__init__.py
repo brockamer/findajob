@@ -69,7 +69,7 @@ def fetch_jd_http(url):
                 resp.close()
             raw = body.decode(resp.encoding or "utf-8", errors="replace")
             text = subprocess.run(
-                [PANDOC, "-f", "html", "-t", "plain"], input=raw, capture_output=True, text=True
+                [PANDOC, "--sandbox", "-f", "html", "-t", "plain"], input=raw, capture_output=True, text=True
             ).stdout
             return strip_jd_boilerplate(text)[:JD_MAX_CHARS]
         return "[ERROR fetching JD: too many redirects]"
@@ -293,7 +293,11 @@ def fetch_jd(job):
         if desc and len(desc.strip()) > 30:
             try:
                 plain = subprocess.run(
-                    [PANDOC, "-f", "html", "-t", "plain"], input=desc, capture_output=True, text=True, timeout=10
+                    [PANDOC, "--sandbox", "-f", "html", "-t", "plain"],
+                    input=desc,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
                 ).stdout
                 plain = strip_jd_boilerplate(plain)[:JD_MAX_CHARS]
                 return plain if plain.strip() else "[No description available]"
@@ -306,7 +310,11 @@ def fetch_jd(job):
         if desc and len(desc.strip()) > 30:
             try:
                 plain = subprocess.run(
-                    [PANDOC, "-f", "html", "-t", "plain"], input=desc, capture_output=True, text=True, timeout=10
+                    [PANDOC, "--sandbox", "-f", "html", "-t", "plain"],
+                    input=desc,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
                 ).stdout
                 plain = strip_jd_boilerplate(plain)[:JD_MAX_CHARS]
                 return plain if plain.strip() else "[No description available]"
