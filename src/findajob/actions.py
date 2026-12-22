@@ -2210,6 +2210,8 @@ class ActionResult:
         "bad_target",
         "sent_kept",
         "busy",
+        "posting_exists",
+        "posting_too_short",
     ]
     stage: str | None = None
     """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
@@ -2539,7 +2541,7 @@ def request_reactivate_and_prep(
 
 INTERVIEW_POSTING_MISSING = (
     "We couldn't make your interview notes because the saved job description is missing or too short. "
-    "Prepare from the job posting on the company's site."
+    "Paste the job description on the job's page, then try again."
 )
 """Said when interview prep is not started: the stored posting is a fetch stand-in or under the prep floor (#1570)."""
 INTERVIEW_MARKED = "Marked as interviewing. "
@@ -2612,6 +2614,72 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
     if _launch_interview_prep_subprocess(db, job) is None:
         return ActionResult("done", stage="interview", stage_changed=stage_changed, launch_note="already_running")
     return ActionResult("done", stage="interview", stage_changed=stage_changed)
+
+
+# ── the pasted posting (#1575) ──
+
+
+def _posting_may_be_pasted(job: Any) -> bool:
+    """The job part of :func:`can_paste_posting`: a real, unarchived job at an interview-prep source stage."""
+    return not job["synthetic"] and job["archived_at"] is None and job["stage"] in INTERVIEW_FROM
+
+
+def can_paste_posting(job: Any) -> bool:
+    """True when the job page offers the paste box and :func:`request_save_posting` accepts a posting.
+
+    ``job`` needs ``stage``, ``synthetic``, ``archived_at`` and ``raw_jd_text``.
+    """
+    return _posting_may_be_pasted(job) and posting_missing(job["raw_jd_text"])
+
+
+_POSTING_JOB_SQL = "SELECT id, stage, synthetic, archived_at, raw_jd_text FROM jobs WHERE fingerprint=?"
+
+
+def request_save_posting(db: sqlite3.Connection, fingerprint: str, text: str) -> ActionResult:
+    """Save a pasted posting on a job whose stored one is missing (#1575). Job page ``/jobs/{fp}/posting``.
+
+    Gate order: unknown fingerprint (``not_found``) -> synthetic, archived or a stage outside
+    :data:`INTERVIEW_FROM` (``wrong_stage``) -> the stored posting is usable (``posting_exists``) ->
+    the pasted text, stripped, is itself missing by ``posting_missing`` (``posting_too_short``) ->
+    one conditional ``UPDATE`` of ``raw_jd_text`` that needs the stage and the text read here. A write
+    that matched no row is named from a fresh read (``not_found``, ``posting_exists``, else
+    ``wrong_stage``).
+
+    The ``audit_log`` row (field ``raw_jd_text``, lengths only, never the text) commits with the
+    ``UPDATE``. No stage change, no ``feedback_log`` row, no re-score and no LLM call.
+    """
+    job = db.execute(_POSTING_JOB_SQL, (fingerprint,)).fetchone()
+    if job is None:
+        return ActionResult("not_found")
+    if not _posting_may_be_pasted(job):
+        return ActionResult("wrong_stage", stage=job["stage"])
+    if not posting_missing(job["raw_jd_text"]):
+        return ActionResult("posting_exists", stage=job["stage"])
+    pasted = text.strip()
+    if posting_missing(pasted):
+        return ActionResult("posting_too_short", stage=job["stage"])
+    cur = db.execute(
+        "UPDATE jobs SET raw_jd_text=?, updated_at=? "
+        "WHERE id=? AND stage=? AND synthetic=0 AND archived_at IS NULL AND raw_jd_text IS ?",
+        (pasted, datetime.now(UTC).isoformat(), job["id"], job["stage"], job["raw_jd_text"]),
+    )
+    if cur.rowcount == 0:
+        db.commit()  # release the no-op transaction
+        now = db.execute(_POSTING_JOB_SQL, (fingerprint,)).fetchone()
+        if now is None:
+            return ActionResult("not_found")
+        if _posting_may_be_pasted(now) and not posting_missing(now["raw_jd_text"]):
+            return ActionResult("posting_exists", stage=now["stage"])
+        return ActionResult("wrong_stage", stage=now["stage"])
+    write_audit(
+        db,
+        job["id"],
+        "raw_jd_text",
+        f"{len(job['raw_jd_text'] or '')} chars",
+        f"{len(pasted)} chars",
+        changed_by="user",
+    )
+    return ActionResult("done", stage=job["stage"])
 
 
 # ── gate functions: the board transitions (#1401) ──

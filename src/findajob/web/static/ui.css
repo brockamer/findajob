@@ -836,6 +836,10 @@ button.chip:hover {
   flex: 1 1 100%;
   order: 3;
 }
+.doc-row .paste-posting {
+  flex: 1 1 100%;
+  order: 4;
+}
 .doc-flag {
   flex: 1 1 100%;
   order: 2;

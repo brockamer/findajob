@@ -679,7 +679,7 @@ def test_interview_with_a_stand_in_posting_says_so_and_launches_nothing(
     page = client.get(r.headers["location"]).text
     text = visible_text(page)
     assert _NO_NOTES in text
-    assert "Prepare from the job posting on the company's site." in text
+    assert "Paste the job description on the job's page, then try again." in text
     assert ("Marked as interviewing. " + _NO_NOTES in text) is moved
     assert "free limit" not in text
 

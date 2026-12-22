@@ -226,7 +226,7 @@ def test_generate_podcast_for_job_lets_a_pause_in_the_script_step_through(tmp_pa
 
 NO_POSTING_BODY = (
     "Your interview notes couldn't be made because the saved job description is missing or too short. "
-    "Prepare from the job posting on the company's site."
+    "Paste the job description on the job's page, then try again."
 )
 
 

@@ -78,6 +78,20 @@ BUDGET_USED_UP = "Your monthly budget is used up."
 SEE_SPENDING = "See spending"
 SPENDING_URL = "/spending/"
 
+# The paste box for a missing posting (#1575) and what saving it answers.
+PASTE_BOX_NO_TEXT = (
+    "No job description saved. Paste it here to use interview prep, the study guide, flashcards and the podcast."
+)
+# A short text is saved, or the folder has a posting document.
+PASTE_BOX_SHORT_TEXT = (
+    "The saved job description is missing or too short. Paste the full one here to use interview prep, "
+    "the study guide, flashcards and the podcast."
+)
+POSTING_TOO_SHORT = (
+    "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
+)
+POSTING_EXISTS = "This job already has a description, so nothing was changed."
+
 NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
     "spend_ceiling": BUDGET_USED_UP,
@@ -90,6 +104,8 @@ NOTICES: dict[str, str] = {
     "missing_target": "Choose the job this rejection was for.",
     "interview_no_posting": INTERVIEW_POSTING_MISSING,
     "interview_no_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_MISSING,
+    "posting_too_short": POSTING_TOO_SHORT,
+    "posting_exists": POSTING_EXISTS,
     "hide_empty": "Write what to hide first.",
     "hide_pattern": "findajob couldn't read that pattern.",
     "hide_failed": "findajob couldn't save that. Try again.",
@@ -102,6 +118,7 @@ DONE_NOTICES: dict[str, str] = {
     "notes_saved": "Notes saved.",
     "score_restored": "Back to how findajob first ranked it.",
     "brought_back": "Brought back. This job is in your lists again.",
+    "posting_saved": "Job description saved. You can now make your interview notes.",
 }
 
 # The task kinds each free-mode refusal code speaks for (``materials._free_mode_notice``).

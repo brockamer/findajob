@@ -128,7 +128,7 @@ def _run_interview_prep() -> None:
             ntfy_send(
                 f"Interview prep failed: {company} — {title}",
                 "Your interview notes couldn't be made because the saved job description is missing or too short. "
-                "Prepare from the job posting on the company's site.",
+                "Paste the job description on the job's page, then try again.",
                 kind="interview_prep_failed",
             )
             return

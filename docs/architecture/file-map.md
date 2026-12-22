@@ -216,6 +216,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_rapidapi_gate_inventory.py # every RapidAPI request in src/ and scripts/ goes through `rapidapi_get` (#1094)
 <repo>/tests/test_job_story.py, test_job_documents.py # the job page's pure modules (#1400): history replay, labels, steps, document grouping
 <repo>/tests/test_web_job_page.py, test_web_job_page_copy.py # the job page route (#1400): sections, no-folder jobs, documents, the interview pack and Listen; plain copy and no money across every job state
+<repo>/tests/test_paste_posting.py            # the pasted posting (#1575): the gate, the box, the route and the four steps after a save
 <repo>/tests/test_web_job_actions.py, test_job_actions.py, test_title_drafting.py # the job page's actions (#1401): every route, refusal code, notice, sheet and Hide check; the pure action model; title drafting
 <repo>/tests/test_web_job_return.py # the job page's way back to its list (#1461): the origin in the address, the back link, every form carrying it, crafted values, the return to All jobs or Next steps with the one-line result and Undo, and the `return_to` units
 <repo>/tests/test_web_job_return_decide.py # a job opened from the new-matches deck (#1461): the card's link carries the deck's place, Back to new matches, Pass and Later return to the deck one card on, crafted values dropped
