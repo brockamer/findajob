@@ -10,6 +10,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.4] — 2026-12-22
+
+### Fixed
+
+- **Word files are made without images or raw formatting from the generated text, and job-page text conversion runs in pandoc's safe mode.** Generated documents and the setup chat are shown without images. No migration is required.
+
 ## [0.48.3] — 2026-12-20
 
 ### Added
@@ -2176,7 +2182,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.3...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.4...HEAD
+[0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
 [0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
 [0.48.2]: https://github.com/brockamer/findajob/releases/tag/v0.48.2
 [0.48.1]: https://github.com/brockamer/findajob/releases/tag/v0.48.1

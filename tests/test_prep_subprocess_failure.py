@@ -175,14 +175,14 @@ def test_handler_sentinel_best_effort_when_outdir_missing(db, tmp_path, isolate_
 def test_subprocess_check_true_at_must_succeed_sites():
     # Mechanical guard: the must-succeed subprocess.run sites use check=True.
     # After #210 extracted the 3 pandoc invocations into findajob.prep.docx_render
-    # (one helper, three call sites), the count across the prep package is 2:
+    # (one helper, three call sites), the count across the prep package is 3:
     #   - 1× find_contacts in orchestrator.py
-    #   - 1× pandoc in docx_render.py (called 3× from orchestrator)
+    #   - 2× pandoc in docx_render.py (a Word file is made in two steps)
     # The advisory curl/pandoc-fallback at L141-149 and the validate_resume.py
     # informational call are excluded by their surrounding try/except.
     import re
 
     prep_dir = Path(os.path.dirname(__file__)).parent / "src/findajob/prep"
-    pattern = re.compile(r"check=True,\s*\n\s*capture_output=True,")
-    total = sum(len(pattern.findall((prep_dir / fname).read_text())) for fname in ("orchestrator.py", "docx_render.py"))
-    assert total == 2, f"expected 2 must-succeed sites with check=True, found {total}"
+    pattern = re.compile(r"check=True,\s*capture_output=True\b")
+    found = {f: len(pattern.findall((prep_dir / f).read_text())) for f in ("orchestrator.py", "docx_render.py")}
+    assert found == {"orchestrator.py": 1, "docx_render.py": 2}

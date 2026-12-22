@@ -47,7 +47,7 @@ _pandoc_available = Path(PANDOC).exists()
 def pandoc_text(html: str) -> str:
     """What ``fetch_jd`` / ``fetch_jd_http`` store for ``html``."""
     plain = subprocess.run(
-        [PANDOC, "-f", "html", "-t", "plain"], input=html, capture_output=True, text=True, timeout=30
+        [PANDOC, "--sandbox", "-f", "html", "-t", "plain"], input=html, capture_output=True, text=True, timeout=30
     ).stdout
     return strip_jd_boilerplate(plain)[:JD_MAX_CHARS]
 
