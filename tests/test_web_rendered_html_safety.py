@@ -193,10 +193,9 @@ def test_safe_markdown_formatting_survives() -> None:
         "<details>",
         "<summary>More</summary>",
         "<hr>",
-        'src="https://example.com/pic.png"',
-        'alt="alt text"',
     ):
         assert fragment in out, f"{fragment!r} missing from {out!r}"
+    assert "<img" not in out
     _assert_inert(out)
 
 

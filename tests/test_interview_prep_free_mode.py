@@ -88,6 +88,7 @@ class _Run:
             patch.object(orchestrator, "build_flashcards", return_value={"apkg": "d.apkg"}),
             patch.object(orchestrator, "generate_podcast_for_job", side_effect=fake_podcast),
             patch.object(orchestrator.subprocess, "run"),
+            patch.object(orchestrator, "markdown_to_docx"),
             patch.object(orchestrator, "log_event", side_effect=lambda name, **kw: self.events.append((name, kw))),
             patch.object(orchestrator, "ntfy_send", side_effect=lambda *a, **kw: self.sent.append((a, kw))),
         ):

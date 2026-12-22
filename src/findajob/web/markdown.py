@@ -49,18 +49,23 @@ _BADGE_CLASSES = (
 )
 
 
-def _build_cleaner(*, heading_ids: bool) -> nh3.Cleaner:
+def _build_cleaner(*, heading_ids: bool, images: bool) -> nh3.Cleaner:
     """Allowlist sanitizer for rendered Markdown.
 
     Tags: nh3's default set, which already excludes script, style, iframe,
-    svg, math, object, embed, form, input, base, meta and link. Attributes:
+    svg, math, object, embed, form, input, base, meta and link; ``img`` is
+    kept only when ``images`` is true. Attributes:
     nh3's defaults (no event handlers, no ``style``, no ``class``) plus the few
     that findajob's own output needs. URLs: http, https, mailto and relative
     only, so ``javascript:`` and ``data:`` are dropped wherever they appear.
     Every link gets ``rel="noopener noreferrer"``, so input cannot pair
     ``target="_blank"`` with an opener.
     """
+    tags = set(nh3.ALLOWED_TAGS)
     attributes = {tag: set(attrs) for tag, attrs in nh3.ALLOWED_ATTRIBUTES.items()}
+    if not images:
+        tags.discard("img")
+        attributes.pop("img", None)
     # Python-Markdown's `tables` extension writes column alignment as inline
     # style; `filter_style_properties` keeps text-align and nothing else.
     attributes.setdefault("th", set()).add("style")
@@ -73,6 +78,7 @@ def _build_cleaner(*, heading_ids: bool) -> nh3.Cleaner:
         for level in range(1, 7):
             attributes.setdefault(f"h{level}", set()).add("id")
     return nh3.Cleaner(
+        tags=tags,
         attributes=attributes,
         url_schemes={"http", "https", "mailto"},
         link_rel="noopener noreferrer",
@@ -82,8 +88,10 @@ def _build_cleaner(*, heading_ids: bool) -> nh3.Cleaner:
     )
 
 
-_CONTENT_CLEANER = _build_cleaner(heading_ids=False)
-_DOCS_CLEANER = _build_cleaner(heading_ids=True)
+# Generated documents and the setup chat are shown without images. The docs
+# pages show their own screenshots.
+_CONTENT_CLEANER = _build_cleaner(heading_ids=False, images=False)
+_DOCS_CLEANER = _build_cleaner(heading_ids=True, images=True)
 
 # A job posting is scraped from the web and, after the clean-up, written by a model. Its
 # renderers allow headings, paragraphs, lists and bold/italic, and nothing else: no links,
@@ -129,7 +137,8 @@ def render_markdown(text: str, *, source: str = "") -> str:
     - Language class attributes stripped from fenced code (``` blocks).
     - The result is sanitized last (see the module docstring): anything
       outside the allowlist, including every event handler and every
-      `javascript:` / `data:` URL, is removed.
+      `javascript:` / `data:` URL, is removed. Images are kept only for docs
+      pages (``source`` set).
     - External links (http/https/mailto) get `target="_blank" rel="noopener noreferrer"`.
     - `.md` links are rewritten to `/docs/<slug>` when `source` is a
       docs-relative path (e.g., "setup/README.md"); when `source` is empty
