@@ -351,7 +351,8 @@ def build_panel(
 ) -> ActionPanel:
     """The actions for one job, from its stage and a few facts about it.
 
-    ``has_briefing`` is true for a ``scored`` job that kept its briefing. ``interrupted`` comes
+    ``has_briefing`` is true for a ``scored`` job that kept its briefing
+    (``prep.briefing.has_kept_briefing``). ``interrupted`` comes
     from :func:`interrupted_prep`, ``set_aside`` from :func:`set_aside_by_findajob`, and
     ``prep_running`` from ``actions.prep_is_running``. ``reasons`` is the user's reason list
     (``config_loader.load_reject_reasons()[0]``); ``current_reason`` is the stored reason of
@@ -376,7 +377,9 @@ def build_panel(
         if stage == "scored" and not has_briefing:
             if interrupted == "research":
                 panel.line = LINE_RESEARCH_STOPPED
-            panel.buttons = [Button("Research it", "research", "primary"), *keep, Button("Later", "later")]
+            # An outreach job can be sent from its speculative briefing alone (#1548).
+            sent = [_applied_button(synthetic)] if synthetic else []
+            panel.buttons = [Button("Research it", "research", "primary"), *sent, *keep, Button("Later", "later")]
         elif stage in ("scored", "briefing_ready"):
             if interrupted == "drafts":
                 panel.line = LINE_DRAFTS_STOPPED

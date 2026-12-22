@@ -1027,10 +1027,10 @@ def resurface_briefing(
     row moved; False (and no write) when there is no briefing or the row
     changed underneath.
     """
-    from findajob.prep.briefing import find_briefing
+    from findajob.prep.briefing import has_kept_briefing
 
     row = conn.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
-    if row is None or row[0] != from_stage or not row[1] or find_briefing(row[1]) is None:
+    if row is None or row[0] != from_stage or not has_kept_briefing(row[1]):
         return False
     folder = row[1]
     now = datetime.now(UTC).isoformat()

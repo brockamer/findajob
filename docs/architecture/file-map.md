@@ -186,6 +186,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_about.py          # the About page (#1406): version line, What's new URL (`update_check.release_notes_url`), Help, plain copy
 <repo>/tests/test_web_switch_over.py     # the old pages' redirects (#1406): every `TARGETS` entry's 302 and location, anonymous 401 before any redirect, a fresh stack to `/onboarding/`, POSTs and fragments untouched, nothing reflected from the query, `FINDAJOB_CLASSIC_PAGES` read per request, the boosted-reload answer (`HX-Redirect`, encoded path, no switch dependence)
 <repo>/tests/test_web_import_order.py     # each page module (`next_steps`, `spending`, `learned`, `decide`, `all_jobs`, `routes.about`) imports on its own in a fresh process (#1406)
+<repo>/tests/test_job_page_main_button.py   # the job page's buttons are ones the server accepts (#1548): the form address is read from the rendered page and posted; outreach jobs new, researched, failed and folder-missing, ordinary jobs, a Word-only briefing
 <repo>/tests/plain_copy.py                   # `assert_plain(html)` / `visible_text(html)` — rejects jargon, model ids, signed numbers and marks out of ten in a page's visible text; reused by the redesign page tests (#1399)
 <repo>/tests/test_centered_blocks.py        # every centered-block shape normalizes, centers in the web view and in pandoc, never prints its markers (#1500)
 <repo>/tests/test_text_only_documents.py    # Word files have no images or raw formatting; job-page text conversion runs in pandoc's safe mode

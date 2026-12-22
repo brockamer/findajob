@@ -239,6 +239,20 @@ def test_an_outreach_job_says_i_sent_it(stage, kw):
     assert "I applied" not in [b.label for b in panel.buttons]
 
 
+@pytest.mark.parametrize(
+    ("kw", "buttons"),
+    [
+        ({}, [("Research it", "research"), ("I sent it", "applied"), LATER, PASS]),
+        ({"weak_match": True}, [("Research it", "research"), ("I sent it", "applied"), KEEP, LATER, PASS]),
+    ],
+)
+def test_an_outreach_job_with_no_kept_briefing_is_researched_and_can_still_be_sent(kw, buttons):
+    panel = _panel("scored", synthetic=True, **kw)
+    assert _buttons(panel) == buttons
+    assert [b.kind for b in panel.buttons if b.kind == "primary"] == ["primary"]
+    assert panel.buttons[0].kind == "primary"
+
+
 def test_a_normal_job_never_says_i_sent_it():
     for stage in ("briefing_ready", "materials_drafted"):
         assert "I sent it" not in [b.label for b in _panel(stage).buttons]
