@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from findajob.audit import log_event
 from findajob.background_tasks import writeback_subprocess
@@ -32,8 +33,9 @@ from findajob.llm import free_mode
 from findajob.llm.openrouter import FreeModelsPaused
 from findajob.llm.role_runner import run_role
 from findajob.notifications.ntfy import send as ntfy_send
-from findajob.paths import BASE, PANDOC, load_env, resolve_prep_folder
+from findajob.paths import BASE, load_env, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
+from findajob.prep.docx_render import markdown_to_docx
 from findajob.prep_naming import safe_filename_part
 from findajob.profile import read_file_prefix
 
@@ -278,19 +280,12 @@ def _generate(
     with open(md_path, "w") as f:
         f.write(output_md)
 
-    subprocess.run(
-        [
-            PANDOC,
-            md_path,
-            "--lua-filter",
-            f"{BASE}/config/strip-bookmarks.lua",
-            "--reference-doc",
-            f"{BASE}/config/reference.docx",
-            "-o",
-            docx_path,
-        ],
-        check=False,
-    )
+    try:
+        markdown_to_docx(Path(md_path).read_bytes(), docx_path)
+    except subprocess.CalledProcessError as exc:
+        # The notes are already saved as .md, so the run carries on without the Word file.
+        sys.stderr.write((exc.stderr or b"").decode("utf-8", errors="replace"))
+        log_event("interview_docx_failed", job_id=job_id, company=company, title=title, returncode=exc.returncode)
 
     log_event(
         "interview_prep_complete",

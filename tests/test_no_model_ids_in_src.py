@@ -23,7 +23,7 @@ SRC = REPO / "src"
 # Every extension present under src/ today. A new extension fails
 # test_every_tracked_extension_is_scanned until it is added here (or the
 # file is judged not to be text), so nothing is skipped silently.
-SCANNED_EXTENSIONS = frozenset({"py", "html", "js", "css", "md", "sql", "svg"})
+SCANNED_EXTENSIONS = frozenset({"py", "html", "js", "css", "md", "sql", "svg", "lua"})
 
 # Third-party code is not ours to edit and may mention anything.
 EXCLUDED_DIR_PARTS = ("src/findajob/web/static/vendor/",)

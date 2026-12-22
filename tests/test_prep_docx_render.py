@@ -17,21 +17,22 @@ def test_default_invocation_passes_lua_filter_and_reference_doc(tmp_path):
     docx = tmp_path / "out.docx"
 
     with patch("findajob.prep.docx_render.subprocess.run") as mock_run:
-        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout=b"{}")
         render_md_to_docx(md, docx)
 
-    cmd = mock_run.call_args.args[0]
-    kwargs = mock_run.call_args.kwargs
+    read, write = mock_run.call_args_list
+    assert read.args[0][0] == PANDOC
+    assert read.kwargs.get("input") == b"# Hello\n"
+    assert read.kwargs.get("check") is True
+    assert "-f" not in read.args[0]
+    cmd = write.args[0]
+    kwargs = write.kwargs
     assert cmd[0] == PANDOC
-    assert kwargs.get("input") == b"# Hello\n"
-    assert cmd[cmd.index("--resource-path") + 1] == str(tmp_path)
     assert str(docx) in cmd
-    assert "--lua-filter" in cmd
     assert f"{BASE}/config/strip-bookmarks.lua" in cmd
     assert "--reference-doc" in cmd
     assert f"{BASE}/config/reference.docx" in cmd
     assert cmd[-2:] == ["-o", str(docx)]
-    assert "-f" not in cmd
     assert kwargs.get("check") is True
     assert kwargs.get("capture_output") is True
 
@@ -42,10 +43,10 @@ def test_yaml_frontmatter_mode_prepends_format_flag(tmp_path):
     docx = tmp_path / "briefing.docx"
 
     with patch("findajob.prep.docx_render.subprocess.run") as mock_run:
-        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout=b"{}")
         render_md_to_docx(md, docx, has_yaml_frontmatter=True)
 
-    cmd = mock_run.call_args.args[0]
+    cmd = mock_run.call_args_list[0].args[0]
     f_idx = cmd.index("-f")
     assert cmd[f_idx + 1] == "markdown-yaml_metadata_block"
 
@@ -56,10 +57,10 @@ def test_list_indentation_is_normalized_before_pandoc(tmp_path):
     docx = tmp_path / "briefing.docx"
 
     with patch("findajob.prep.docx_render.subprocess.run") as mock_run:
-        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout=b"{}")
         render_md_to_docx(md, docx)
 
-    assert mock_run.call_args.kwargs["input"] == b"- **Panel:**\n    - Hiring manager\n"
+    assert mock_run.call_args_list[0].kwargs["input"] == b"- **Panel:**\n    - Hiring manager\n"
     assert md.read_text() == "- **Panel:**\n  - Hiring manager\n"  # the file on disk is unchanged
 
 
@@ -81,7 +82,7 @@ def test_accepts_str_or_path(tmp_path):
     docx_str = str(tmp_path / "out.docx")
 
     with patch("findajob.prep.docx_render.subprocess.run") as mock_run:
-        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout=b"{}")
         render_md_to_docx(str(md), docx_str)
         render_md_to_docx(md, tmp_path / "also.docx")
 
