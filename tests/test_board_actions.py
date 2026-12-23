@@ -1627,7 +1627,7 @@ class TestInterview:
         body = response.text.replace("&#39;", "'")
         sentence = (
             "We couldn't make your interview notes because the saved job description is missing or too short. "
-            "Paste the job description on the job's page, then try again."
+            "Prepare from the job posting on the company's site."
         )
         assert sentence in body
         assert ("Marked as interviewing. " + sentence in body) is lead

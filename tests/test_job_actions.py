@@ -750,6 +750,8 @@ EXPECTED_CODES = {
     "hide_no_section",
     "interview_no_posting",
     "interview_no_posting_moved",
+    "interview_paste_posting",
+    "interview_paste_posting_moved",
 }
 
 

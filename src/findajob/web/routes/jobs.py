@@ -729,7 +729,10 @@ def interview(
     if error is None and result.launch_note == "free_refused":
         error = "free_interview"  # "already_running" needs no notice: the page says it is writing the notes
     elif error is None and result.launch_note == "posting_missing":
-        error = "interview_no_posting_moved" if result.stage_changed else "interview_no_posting"
+        paste = result.sentence == actions.INTERVIEW_POSTING_PASTE
+        error = "interview_paste_posting" if paste else "interview_no_posting"
+        if result.stage_changed:
+            error += "_moved"
     return _back(fingerprint, error=error, origin=origin)
 
 

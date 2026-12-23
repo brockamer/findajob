@@ -20,7 +20,12 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal
 
-from findajob.actions import INTERVIEW_MARKED, INTERVIEW_POSTING_MISSING, POST_APPLICATION_STAGES
+from findajob.actions import (
+    INTERVIEW_MARKED,
+    INTERVIEW_POSTING_MISSING,
+    INTERVIEW_POSTING_PASTE,
+    POST_APPLICATION_STAGES,
+)
 from findajob.background_tasks import PREP_TASK_KINDS
 from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, title_pattern_matches
@@ -102,6 +107,8 @@ NOTICES: dict[str, str] = {
     "missing_target": "Choose the job this rejection was for.",
     "interview_no_posting": INTERVIEW_POSTING_MISSING,
     "interview_no_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_MISSING,
+    "interview_paste_posting": INTERVIEW_POSTING_PASTE,
+    "interview_paste_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_PASTE,
     "posting_too_short": POSTING_TOO_SHORT,
     "posting_exists": POSTING_EXISTS,
     "hide_empty": "Write what to hide first.",

@@ -53,6 +53,7 @@ from findajob.background_tasks import (
 )
 from findajob.classification import posting_missing
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
+from findajob.prep.briefing import read_briefing
 from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
 
@@ -2539,11 +2540,15 @@ def request_reactivate_and_prep(
     return ActionResult("done", stage="prep_in_progress")
 
 
-INTERVIEW_POSTING_MISSING = (
+_INTERVIEW_NO_NOTES = (
     "We couldn't make your interview notes because the saved job description is missing or too short. "
-    "Paste the job description on the job's page, then try again."
 )
+_NEXT_PASTE = "Paste the job description on the job's page, then try again."
+_NEXT_COMPANY_SITE = "Prepare from the job posting on the company's site."
+INTERVIEW_POSTING_MISSING = _INTERVIEW_NO_NOTES + _NEXT_COMPANY_SITE
 """Said when interview prep is not started: the stored posting is a fetch stand-in or under the prep floor (#1570)."""
+INTERVIEW_POSTING_PASTE = _INTERVIEW_NO_NOTES + _NEXT_PASTE
+"""The same, for a job whose page offers the paste box (#1575)."""
 INTERVIEW_MARKED = "Marked as interviewing. "
 """The lead sentence of the notice when the stage moved on the same click."""
 
@@ -2566,7 +2571,7 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
 
     The result is ``done`` with ``stage_changed`` set when the stage moved. A
     missing posting stops only the launch (``launch_note='posting_missing'``, with
-    :data:`INTERVIEW_POSTING_MISSING` as ``sentence``). A free-mode refusal stops only the launch
+    :func:`interview_posting_sentence` as ``sentence``). A free-mode refusal stops only the launch
     (``launch_note='free_refused'``, with
     ``sentence``), and a run already in flight starts nothing
     (``launch_note='already_running'``): a re-click regenerates the artifact
@@ -2578,7 +2583,8 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
             return refused
 
     job = db.execute(
-        "SELECT id, fingerprint, title, company, url, stage, synthetic, raw_jd_text FROM jobs WHERE fingerprint=?",
+        "SELECT id, fingerprint, title, company, url, stage, synthetic, raw_jd_text, archived_at, prep_folder_path "
+        "FROM jobs WHERE fingerprint=?",
         (fingerprint,),
     ).fetchone()
     if job is None:
@@ -2604,7 +2610,7 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
             stage="interview",
             stage_changed=stage_changed,
             launch_note="posting_missing",
-            sentence=INTERVIEW_POSTING_MISSING,
+            sentence=interview_posting_sentence(job),
         )
     free = _free_refusal("interview_prep")
     if free is not None:
@@ -2619,43 +2625,101 @@ def request_interview(db: sqlite3.Connection, fingerprint: str, *, refusals_firs
 # ── the pasted posting (#1575) ──
 
 
+def _run_can_read_briefing(prep_folder_path: str | None) -> bool:
+    """True when the interview-prep run gets past its folder and briefing checks.
+
+    The same rule as ``interview.orchestrator``: the resolved ``prep_folder_path`` is a directory and
+    :func:`findajob.prep.briefing.read_briefing` returns text from it. A folder or file that cannot be
+    read counts as no briefing, so no page fails on it.
+    """
+    try:
+        folder = _prep_folder(prep_folder_path)
+        if not folder or not os.path.isdir(folder):
+            return False
+        return bool(read_briefing(folder))
+    except (OSError, ValueError):  # ValueError: a briefing that is not UTF-8 text
+        return False
+
+
 def _posting_may_be_pasted(job: Any) -> bool:
-    """The job part of :func:`can_paste_posting`: a real, unarchived job at an interview-prep source stage."""
-    return not job["synthetic"] and job["archived_at"] is None and job["stage"] in INTERVIEW_FROM
+    """The job part of :func:`can_paste_posting`: everything but the stored posting.
+
+    A real, unarchived job at an interview-prep source stage whose research briefing is kept, because
+    interview prep, the study guide, flashcards and the podcast all need that briefing.
+    """
+    return (
+        not job["synthetic"]
+        and job["archived_at"] is None
+        and job["stage"] in INTERVIEW_FROM
+        and _run_can_read_briefing(job["prep_folder_path"])
+    )
 
 
 def can_paste_posting(job: Any) -> bool:
     """True when the job page offers the paste box and :func:`request_save_posting` accepts a posting.
 
-    ``job`` needs ``stage``, ``synthetic``, ``archived_at`` and ``raw_jd_text``.
+    ``job`` needs ``stage``, ``synthetic``, ``archived_at``, ``raw_jd_text`` and ``prep_folder_path``.
+    The posting is checked first, so a job with a good one touches no file.
     """
-    return _posting_may_be_pasted(job) and posting_missing(job["raw_jd_text"])
+    return posting_missing(job["raw_jd_text"]) and _posting_may_be_pasted(job)
 
 
-_POSTING_JOB_SQL = "SELECT id, stage, synthetic, archived_at, raw_jd_text FROM jobs WHERE fingerprint=?"
+def interview_posting_next(job: Any) -> str:
+    """The last sentence of a missing-posting notice: the paste box when the job page shows it."""
+    return _NEXT_PASTE if can_paste_posting(job) else _NEXT_COMPANY_SITE
+
+
+def interview_posting_sentence(job: Any) -> str:
+    """:data:`INTERVIEW_POSTING_PASTE` or :data:`INTERVIEW_POSTING_MISSING` for this job."""
+    return _INTERVIEW_NO_NOTES + interview_posting_next(job)
+
+
+_POSTING_JOB_SQL = (
+    "SELECT id, stage, synthetic, archived_at, raw_jd_text, prep_folder_path FROM jobs WHERE fingerprint=?"
+)
 
 
 def request_save_posting(db: sqlite3.Connection, fingerprint: str, text: str) -> ActionResult:
     """Save a pasted posting on a job whose stored one is missing (#1575). Job page ``/jobs/{fp}/posting``.
 
-    Gate order: unknown fingerprint (``not_found``) -> synthetic, archived or a stage outside
-    :data:`INTERVIEW_FROM` (``wrong_stage``) -> the stored posting is usable (``posting_exists``) ->
-    the pasted text, stripped, is itself missing by ``posting_missing`` (``posting_too_short``) ->
-    one conditional ``UPDATE`` of ``raw_jd_text`` that needs the stage and the text read here. A write
-    that matched no row is named from a fresh read (``not_found``, ``posting_exists``, else
-    ``wrong_stage``).
+    Gate order: unknown fingerprint (``not_found``) -> a job the paste box is never offered for
+    (synthetic, archived, a stage outside :data:`INTERVIEW_FROM`, or no readable research briefing:
+    ``wrong_stage``) -> the stored posting is usable (``done`` when the pasted text equals it, so a
+    second submit writes nothing; else ``posting_exists``) -> the pasted text, stripped, is itself
+    missing by ``posting_missing`` (``posting_too_short``) -> one conditional ``UPDATE`` of
+    ``raw_jd_text`` that needs the stage and the text read here. A write that matched no row is named
+    from a fresh read.
 
     The ``audit_log`` row (field ``raw_jd_text``, lengths only, never the text) commits with the
-    ``UPDATE``. No stage change, no ``feedback_log`` row, no re-score and no LLM call.
+    ``UPDATE``. A locked database is ``busy``; any failure rolls back, so nothing is half-written.
+    No stage change, no ``feedback_log`` row, no re-score and no LLM call.
     """
+    try:
+        return _save_posting(db, fingerprint, text.strip())
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not _locked(exc):
+            raise
+        return ActionResult("busy")
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _posting_saved_already(job: Any, pasted: str) -> ActionResult:
+    """The answer when the stored posting is usable: ``done`` for the same text, else ``posting_exists``."""
+    same = (job["raw_jd_text"] or "").strip() == pasted
+    return ActionResult("done" if same else "posting_exists", stage=job["stage"])
+
+
+def _save_posting(db: sqlite3.Connection, fingerprint: str, pasted: str) -> ActionResult:
     job = db.execute(_POSTING_JOB_SQL, (fingerprint,)).fetchone()
     if job is None:
         return ActionResult("not_found")
     if not _posting_may_be_pasted(job):
         return ActionResult("wrong_stage", stage=job["stage"])
     if not posting_missing(job["raw_jd_text"]):
-        return ActionResult("posting_exists", stage=job["stage"])
-    pasted = text.strip()
+        return _posting_saved_already(job, pasted)
     if posting_missing(pasted):
         return ActionResult("posting_too_short", stage=job["stage"])
     cur = db.execute(
@@ -2669,7 +2733,7 @@ def request_save_posting(db: sqlite3.Connection, fingerprint: str, text: str) ->
         if now is None:
             return ActionResult("not_found")
         if _posting_may_be_pasted(now) and not posting_missing(now["raw_jd_text"]):
-            return ActionResult("posting_exists", stage=now["stage"])
+            return _posting_saved_already(now, pasted)
         return ActionResult("wrong_stage", stage=now["stage"])
     write_audit(
         db,

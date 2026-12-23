@@ -22,6 +22,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from findajob.actions import interview_posting_next
 from findajob.audit import log_event
 from findajob.background_tasks import writeback_subprocess
 from findajob.classification import posting_missing
@@ -89,7 +90,7 @@ def _run_interview_prep() -> None:
     conn = connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     row = conn.execute(
-        "SELECT prep_folder_path, raw_jd_text, stage, synthetic FROM jobs WHERE id=?",
+        "SELECT prep_folder_path, raw_jd_text, stage, synthetic, archived_at FROM jobs WHERE id=?",
         (job_id,),
     ).fetchone()
 
@@ -128,7 +129,7 @@ def _run_interview_prep() -> None:
             ntfy_send(
                 f"Interview prep failed: {company} — {title}",
                 "Your interview notes couldn't be made because the saved job description is missing or too short. "
-                "Paste the job description on the job's page, then try again.",
+                f"{interview_posting_next(row)}",
                 kind="interview_prep_failed",
             )
             return
