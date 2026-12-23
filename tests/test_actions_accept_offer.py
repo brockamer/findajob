@@ -8,12 +8,15 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import actions, audit, outcomes
+from findajob import actions, audit, outcomes, search_pause
 from findajob.list_digest import list_digest
 from tests.conftest import init_test_db
 
@@ -410,3 +413,471 @@ def test_accept_result_starts_empty() -> None:
     assert (result.pause, result.sweep, result.sweep_failed, result.still_working) == ("off", None, False, 0)
     assert result.withdrew == actions.BulkResult()
     assert result.withdraw_error is False
+
+
+# ── the gate ─────────────────────────────────────────────────────────────────
+
+
+def _board(db: sqlite3.Connection) -> None:
+    """An offer to accept, two other open applications (one that reached interview) and two waiting jobs."""
+    _job(db, "offer", fp="win")
+    _job(db, "applied", fp="a1", company="Globex", title="Secret Title")
+    _job(db, "applied", fp="a2", company="Initech")
+    actions._transition_stage(db, actions._transition_job(db, "a2"), "interview", event_name="seed")
+    _job(db, "scored", fp="w1")
+    _job(db, "briefing_ready", fp="w2", created_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"))
+
+
+def _seen(db: sqlite3.Connection) -> str:
+    return actions.applications_digest(actions.open_applications(db, "id_win"))
+
+
+def _accept(
+    db: sqlite3.Connection,
+    root: Path,
+    *,
+    pause_search: bool = True,
+    withdraw: bool = True,
+    archive_waiting: bool = True,
+    seen: str | None = None,
+    fingerprint: str = "win",
+) -> actions.AcceptResult:
+    return actions.request_accept_offer(
+        db,
+        fingerprint,
+        pause_search=pause_search,
+        withdraw=withdraw,
+        seen=_seen(db) if seen is None else seen,
+        archive_waiting=archive_waiting,
+        base=root,
+    )
+
+
+def _stages(db: sqlite3.Connection) -> dict[str, str]:
+    return {r[0]: r[1] for r in db.execute("SELECT fingerprint, stage FROM jobs")}
+
+
+def _archived(db: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in db.execute("SELECT fingerprint FROM jobs WHERE archived_at IS NOT NULL")}
+
+
+def _run_task(db: sqlite3.Connection, job_id: str) -> None:
+    db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep', 'running')", (job_id,))
+    db.commit()
+
+
+def test_everything_ticked_does_each_step_and_marks(root: Path, db: sqlite3.Connection, popen_calls, notices) -> None:
+    _board(db)
+    result = _accept(db, root)
+    assert (result.outcome, result.pause, result.withdraw_error, result.sweep_failed) == ("done", "done", False, False)
+    assert sorted(result.withdrew.changed) == ["a1", "a2"]
+    assert result.withdrew.skipped == result.withdrew.not_tried == result.withdrew.already == ()
+    assert result.sweep is not None and (result.sweep.outcome, result.sweep.count) == ("done", 2)
+    assert result.still_working == 0
+    assert _stages(db) == {"win": "offer", "a1": "withdrawn", "a2": "withdrawn", "w1": "scored", "w2": "briefing_ready"}
+    assert _archived(db) == {"w1", "w2"}
+    assert search_pause.state(root).paused
+    assert actions.offer_accepted(db, "id_win")
+    assert notices == [] and popen_calls == []
+    assert not db.in_transaction
+    [event] = _events(root, "offer_accepted")
+    assert (event["withdrew"], event["archived"]) == (2, 2)
+    assert not {"title", "company", "error", "exception", "failed"} & event.keys()
+
+
+@pytest.mark.parametrize("step", ["pause_search", "withdraw", "archive_waiting", None])
+def test_each_step_runs_alone_and_none_ticked_writes_only_the_mark(
+    root: Path, db: sqlite3.Connection, step: str | None
+) -> None:
+    _board(db)
+    before = _dump(db)
+    ticked = {name: name == step for name in ("pause_search", "withdraw", "archive_waiting")}
+    assert _accept(db, root, **ticked).outcome == "done"
+    assert search_pause.state(root).paused is (step == "pause_search")
+    assert (_stages(db)["a1"] == "withdrawn") is (step == "withdraw")
+    assert _archived(db) == ({"w1", "w2"} if step == "archive_waiting" else set())
+    assert actions.offer_accepted(db, "id_win")
+    if step is None:
+        after = _dump(db)
+        assert after["jobs"] == before["jobs"]
+        assert len(after["audit_log"]) == len(before["audit_log"]) + 1
+
+
+def test_the_steps_run_in_order_and_the_mark_is_last(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    calls: list[str] = []
+
+    def spy(owner, name: str) -> None:
+        real = getattr(owner, name)
+
+        def wrapped(*args, **kwargs):
+            calls.append(name)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapped)
+
+    spy(actions, "open_applications")
+    spy(search_pause, "pause")
+    spy(actions, "request_bulk")
+    spy(actions, "request_archive_sweep")
+    spy(actions, "_write_accept_mark")
+    seen = _seen(db)
+    calls.clear()
+    _accept(db, root, seen=seen)
+    assert calls == ["open_applications", "pause", "request_bulk", "request_archive_sweep", "_write_accept_mark"]
+
+
+def _nothing_done(root: Path, db: sqlite3.Connection, before: dict) -> None:
+    assert _dump(db) == before
+    assert not search_pause.state(root).paused
+    assert _events(root, "bulk_action") == [] and _events(root, "archive_sweep") == []
+    assert not db.in_transaction
+
+
+@pytest.mark.parametrize("case", ["already", "wrong_stage", "not_found", "changed", "busy"])
+def test_a_refusal_before_the_steps_writes_nothing(root: Path, db: sqlite3.Connection, case: str) -> None:
+    _board(db)
+    seen = _seen(db)
+    fingerprint = "win"
+    if case == "already":
+        actions._write_accept_mark(db, "id_win")
+    elif case == "wrong_stage":
+        fingerprint = "a1"
+    elif case == "not_found":
+        fingerprint = "nope"
+    elif case == "changed":
+        seen = "0" * 16
+    before = _dump(db)
+    other = _connect(root)
+    try:
+        if case == "busy":
+            other.execute("BEGIN IMMEDIATE")
+        result = _accept(db, root, seen=seen, fingerprint=fingerprint)
+    finally:
+        other.rollback()
+        other.close()
+    assert result == actions.AcceptResult(case)  # type: ignore[arg-type]
+    _nothing_done(root, db, before)
+
+
+@pytest.mark.parametrize(
+    "move",
+    [
+        "UPDATE jobs SET archived_at='2026-02-01' WHERE fingerprint='a1'",
+        "UPDATE jobs SET stage='interview' WHERE fingerprint='a1'",
+        None,
+    ],
+    ids=["archived", "moved", "added"],
+)
+def test_a_list_that_moved_since_the_page_loaded_is_changed(
+    root: Path, db: sqlite3.Connection, move: str | None
+) -> None:
+    _board(db)
+    seen = _seen(db)
+    if move is None:
+        _job(db, "applied", fp="late")
+    else:
+        db.execute(move)
+        db.commit()
+    before = _dump(db)
+    assert _accept(db, root, seen=seen).outcome == "changed"
+    _nothing_done(root, db, before)
+
+
+def test_with_withdrew_unticked_any_seen_proceeds(root: Path, db: sqlite3.Connection) -> None:
+    _board(db)
+    result = _accept(db, root, withdraw=False, seen="garbage")
+    assert result.outcome == "done" and result.withdrew == actions.BulkResult()
+    assert (_stages(db)["a1"], _stages(db)["a2"]) == ("applied", "interview")
+
+
+def test_an_application_added_while_the_flow_runs_is_not_withdrawn(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    real = search_pause.pause
+
+    def pause_and_add(base):
+        _job(db, "applied", fp="late")
+        return real(base)
+
+    monkeypatch.setattr(search_pause, "pause", pause_and_add)
+    assert sorted(_accept(db, root).withdrew.changed) == ["a1", "a2"]
+    assert _stages(db)["late"] == "applied"
+
+
+def test_a_refused_withdrew_is_skipped_and_the_rest_go_on(root: Path, db: sqlite3.Connection) -> None:
+    _board(db)
+    _run_task(db, "id_a1")
+    result = _accept(db, root)
+    assert (result.withdrew.skipped, result.withdrew.changed) == (("a1",), ("a2",))
+    assert result.outcome == "done" and _stages(db)["a1"] == "applied"
+
+
+def test_one_that_passed_after_the_pre_check_is_skipped(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    real = search_pause.pause
+
+    def pause_and_pass(base):
+        actions.request_not_selected(db, "a1", "no")
+        return real(base)
+
+    monkeypatch.setattr(search_pause, "pause", pause_and_pass)
+    assert _accept(db, root).withdrew.skipped == ("a1",)
+    assert _stages(db)["a1"] == "not_selected"
+
+
+def test_one_withdrawn_by_someone_else_counts_as_changed(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    real = search_pause.pause
+
+    def pause_and_withdraw(base):
+        actions.request_withdraw(db, "a1", notify=False)
+        return real(base)
+
+    monkeypatch.setattr(search_pause, "pause", pause_and_withdraw)
+    withdrew = _accept(db, root).withdrew
+    assert sorted(withdrew.changed) == ["a1", "a2"] and withdrew.already == ()
+
+
+def test_running_prep_is_left_and_counted(root: Path, db: sqlite3.Connection) -> None:
+    _board(db)
+    _run_task(db, "id_w1")
+    _job(db, "prep_in_progress", fp="p")
+    result = _accept(db, root)
+    assert result.sweep is not None and result.sweep.count == 1
+    assert result.still_working == 2
+    assert _archived(db) == {"w2"}
+
+
+def test_more_than_one_chunk_is_withdrawn(root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    _board(db)
+    for i in range(3):
+        _job(db, "applied", fp=f"x{i}")
+    monkeypatch.setattr(actions, "BULK_CAP", 2)
+    result = _accept(db, root)
+    assert len(result.withdrew.changed) == 5 and result.withdrew.not_tried == ()
+    assert len(_events(root, "bulk_action")) == 3
+
+
+@pytest.mark.parametrize(
+    ("error", "is_error", "reason"),
+    [(sqlite3.OperationalError("database is locked"), False, "locked"), (RuntimeError("boom"), True, "RuntimeError")],
+    ids=["locked", "other"],
+)
+def test_a_failure_part_way_through_withdrawing_leaves_the_other_steps_done(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, error: Exception, is_error: bool, reason: str
+) -> None:
+    _board(db)
+    for i in range(3):
+        _job(db, "applied", fp=f"x{i}")
+    monkeypatch.setattr(actions, "BULK_CAP", 2)
+    real = actions.request_withdraw
+    seen_calls: list[str] = []
+
+    def fail_third(conn, fp, **kwargs):
+        seen_calls.append(fp)
+        if len(seen_calls) == 4:
+            raise error
+        return real(conn, fp, **kwargs)
+
+    monkeypatch.setattr(actions, "request_withdraw", fail_third)
+    result = _accept(db, root)
+    assert len(seen_calls) == 4  # no later chunk is tried
+    assert sorted(result.withdrew.changed) == sorted(seen_calls[:3])
+    assert len(result.withdrew.not_tried) == 2 and not set(result.withdrew.not_tried) & set(seen_calls[:3])
+    assert result.withdraw_error is is_error
+    assert (result.outcome, result.pause) == ("done", "done")
+    assert _archived(db) == {"w1", "w2"} and actions.offer_accepted(db, "id_win")
+    [event] = _events(root, "offer_accept_step_incomplete")
+    assert (event["step"], event["reason"]) == ("withdraw", reason)
+    assert not {"error", "exception", "failed"} & event.keys()
+
+
+def test_a_pause_that_cannot_be_written_leaves_the_other_steps_done(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+
+    def boom(base):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(search_pause, "pause", boom)
+    result = _accept(db, root)
+    assert (result.outcome, result.pause) == ("done", "failed")
+    assert len(result.withdrew.changed) == 2 and _archived(db) == {"w1", "w2"}
+    assert _events(root, "offer_accept_step_incomplete")[0]["step"] == "pause"
+
+
+def test_a_pause_that_raises_after_writing_is_not_reported_failed(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    real = search_pause.pause
+
+    def write_then_boom(base):
+        real(base)
+        raise OSError("log full")
+
+    monkeypatch.setattr(search_pause, "pause", write_then_boom)
+    assert _accept(db, root).pause == "done"
+
+
+def test_an_already_paused_search_is_already(root: Path, db: sqlite3.Connection) -> None:
+    _board(db)
+    since = search_pause.pause(root).since
+    assert _accept(db, root).pause == "already"
+    assert search_pause.state(root).since == since
+
+
+@pytest.mark.parametrize("how", ["raises", "locked"])
+def test_a_sweep_that_does_not_land_leaves_the_other_steps_done(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    _board(db)
+
+    def fake(*args, **kwargs):
+        if how == "raises":
+            raise RuntimeError("boom")
+        return actions.SweepResult("busy")
+
+    monkeypatch.setattr(actions, "request_archive_sweep", fake)
+    result = _accept(db, root)
+    assert result.outcome == "done" and actions.offer_accepted(db, "id_win")
+    assert len(result.withdrew.changed) == 2 and result.pause == "done"
+    assert result.sweep_failed is (how == "raises")
+    assert (result.sweep is None) is (how == "raises")
+    assert _events(root, "offer_accept_step_incomplete")[0]["step"] == "archive"
+
+
+def test_two_posts_at_once_make_one_mark_and_one_batch(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    seen = _seen(db)
+    both_past_the_pre_check = threading.Barrier(2, timeout=60)
+    real = actions.request_bulk
+
+    def together(*args, **kwargs):
+        both_past_the_pre_check.wait()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(actions, "request_bulk", together)
+
+    def post(_: int) -> actions.AcceptResult:
+        conn = _connect(root, timeout=60)
+        try:
+            return _accept(conn, root, seen=seen)
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(post, range(2)))
+
+    assert [r.outcome for r in results] == ["done", "done"]
+    assert [m[:2] for m in _marks(db, "id_win")] == [("0", "1")]
+    batches = db.execute("SELECT DISTINCT archive_batch FROM jobs WHERE archive_batch IS NOT NULL").fetchall()
+    assert len(batches) == 1
+    for job_id in ("id_a1", "id_a2"):
+        [n] = db.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE job_id=? AND field_changed='stage' AND new_value='withdrawn'",
+            (job_id,),
+        ).fetchone()
+        assert n == 1
+
+
+def test_a_crash_before_the_mark_is_completed_by_a_second_run(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    old_seen = _seen(db)
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(actions, "request_archive_sweep", crash)
+        with pytest.raises(KeyboardInterrupt):
+            _accept(db, root)
+    assert not actions.offer_accepted(db, "id_win")
+    assert _stages(db)["a1"] == "withdrawn" and _archived(db) == set()
+    assert _accept(db, root, seen=old_seen).outcome == "changed"  # the old form: the list has moved
+    result = _accept(db, root)  # the reloaded page
+    assert result.outcome == "done" and result.withdrew.changed == ()
+    assert _archived(db) == {"w1", "w2"} and actions.offer_accepted(db, "id_win")
+
+
+def test_a_locked_mark_is_busy_and_a_retry_completes(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    other = _connect(root)
+    real = actions.request_archive_sweep
+
+    def sweep_then_lock(*args, **kwargs):
+        result = real(*args, **kwargs)
+        other.execute("BEGIN IMMEDIATE")
+        return result
+
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(actions, "request_archive_sweep", sweep_then_lock)
+            result = _accept(db, root)
+    finally:
+        other.rollback()
+        other.close()
+    assert result.outcome == "busy" and not actions.offer_accepted(db, "id_win")
+    assert len(result.withdrew.changed) == 2 and result.sweep is not None and result.sweep.count == 2
+    assert _events(root, "offer_accept_step_incomplete")[0]["step"] == "mark"
+    assert _events(root, "offer_accepted") == []
+    assert _accept(db, root).outcome == "done"
+    assert actions.offer_accepted(db, "id_win")
+
+
+def test_a_job_that_left_offer_during_the_steps_gets_no_mark(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _board(db)
+    real = search_pause.pause
+
+    def pause_and_leave(base):
+        actions.request_not_selected(db, "win", "no")
+        return real(base)
+
+    monkeypatch.setattr(search_pause, "pause", pause_and_leave)
+    result = _accept(db, root)
+    assert result.outcome == "wrong_stage" and len(result.withdrew.changed) == 2
+    assert _marks(db, "id_win") == []
+
+
+def test_an_old_tab_cannot_pause_a_resumed_search(root: Path, db: sqlite3.Connection) -> None:
+    _board(db)
+    seen = _seen(db)
+    _accept(db, root)
+    search_pause.resume(root)
+    assert _accept(db, root, seen=seen).outcome == "already"
+    assert not search_pause.state(root).paused
+
+
+def test_accepting_changes_no_feedback_and_no_outcome(root: Path, db: sqlite3.Connection) -> None:
+    _board(db)
+    feedback = _dump(db)["feedback_log"]
+    before = outcomes.job_outcomes(db)
+    _accept(db, root)
+    assert _dump(db)["feedback_log"] == feedback
+    assert outcomes.job_outcomes(db) == before
+
+
+def test_an_open_transaction_is_refused(root: Path, db: sqlite3.Connection) -> None:
+    _board(db)
+    seen = _seen(db)
+    db.execute("BEGIN")
+    with pytest.raises(RuntimeError):
+        _accept(db, root, seen=seen)
+    db.rollback()
