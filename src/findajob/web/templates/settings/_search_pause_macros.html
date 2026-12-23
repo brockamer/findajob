@@ -1,7 +1,7 @@
 {# The Resume search form (#1467): a plain post, never a GET. ``next_name`` is a name in
    settings_search_pause.NEXT_TARGETS ("settings", "next" or "decide"), never a URL. #}
 {# ``skip_label`` is the tick box's label (#1469), or "" when Gmail is not set up, so no box shows. ``explain`` is the
-   line under it, given on the Settings page only. #}
-{% macro resume_form(next_name, label, skip_label="", explain="") -%}
-<form class="inline-form" method="post" action="/settings/pause/resume"><input type="hidden" name="next" value="{{ next_name }}">{% if skip_label %}<input type="hidden" name="skip_alerts_asked" value="1"><label><input type="checkbox" name="skip_alerts" value="1" checked> {{ skip_label }}</label>{% if explain %}<span class="block text-sm text-slate-600">{{ explain }}</span>{% endif %} {% endif %}<button class="btn sm" type="submit">{{ label }}</button></form>
+   line under it, given on the Settings page only, as is ``button_class``: the classic layout does not style "btn". #}
+{% macro resume_form(next_name, label, skip_label="", explain="", button_class="btn sm") -%}
+<form class="inline-form" method="post" action="/settings/pause/resume"><input type="hidden" name="next" value="{{ next_name }}">{% if skip_label %}<input type="hidden" name="skip_alerts_asked" value="1"><label><input type="checkbox" name="skip_alerts" value="1" checked> {{ skip_label }}</label>{% if explain %}<span class="block text-sm text-slate-600">{{ explain }}</span>{% endif %} {% endif %}<button class="{{ button_class }}" type="submit">{{ label }}</button></form>
 {%- endmacro %}

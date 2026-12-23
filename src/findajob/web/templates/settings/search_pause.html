@@ -24,7 +24,7 @@
     {% if paused %}
     <p class="text-sm text-slate-800 mb-2">{{ status }}</p>
     <p class="text-sm text-slate-600 mb-4">{{ second_line }}</p>
-    {{ resume_form("settings", words.RESUME_BUTTON, skip_label, words.SKIP_ALERTS_EXPLAIN if skip_label else "") }}
+    {{ resume_form("settings", words.RESUME_BUTTON, skip_label, words.SKIP_ALERTS_EXPLAIN if skip_label else "", "border border-slate-300 bg-white text-slate-800 px-3 py-1 rounded text-sm hover:bg-slate-50") }}
     {% else %}
     <p class="text-sm text-slate-600 mb-2">{{ words.INTRO_1 }}</p>
     <p class="text-sm text-slate-600 mb-2">{{ words.INTRO_2 }}</p>
