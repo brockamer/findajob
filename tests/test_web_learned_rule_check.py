@@ -449,6 +449,21 @@ def test_a_narrowed_rule_without_plain_words_is_described_by_a_title_it_still_hi
     assert "Hides titles like \u201cDevelopment Head, Events\u201d" in text and "A rule you edited" not in text
 
 
+def test_a_title_the_rule_now_lets_through_is_not_given_as_one_it_hides(
+    base: Path, client: TestClient, rules_path: Path
+) -> None:
+    pattern = r"development\s+(director|head)"
+    _rules(rules_path, "spam", pattern, COMMUNITY)
+    job_id = seed_job(base, fingerprint="low", url="https://example.org/low", title="Community Development Head")
+    conn = _connect(base)
+    try:
+        seed_check(conn, job_id, ("spam", pattern), 2, datetime.now(UTC) - timedelta(days=1))
+    finally:
+        conn.close()
+    text = visible_text(client.get("/learned/").text)
+    assert "A rule you edited" in text and "Community Development Head" not in text
+
+
 def test_undoing_from_the_page_takes_the_exceptions_away(base: Path, rules_path: Path) -> None:
     _rules(rules_path, CATEGORY, DESK, COMMUNITY)
     rid = user_rules.rule_id(CATEGORY, DESK)

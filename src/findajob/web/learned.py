@@ -22,7 +22,7 @@ from typing import Any
 
 from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.calibration import ScoreCheck, Verdict, score_check
-from findajob.config_loader import ConfigError
+from findajob.config_loader import ConfigError, compile_title_pattern
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
 from findajob.title_rule_audit import Rule, flagged_rules, latest_checks, pending_good_counts, rule_key
@@ -370,13 +370,21 @@ def rules_card(
         user.append(u)
     others = [key for key in dict.fromkeys((*flagged, *narrowed)) if key not in used]
     # A narrowed rule that is not flagged and has no words of its own is described by a title it still
-    # hides, so one of its low-rated ones.
+    # hides: a low-rated one that its exceptions do not let through.
     wordless = any(key not in flagged and rule_phrase(key[1]) is None for key in others)
     checked = latest_checks(db) if wordless else {}
     setup: list[SetupRuleInUse] = []
     for key in others:
         f = flagged.get(key)
-        titles = f.titles if f else [c.title for c in checked.get(key, ()) if c.score < DASHBOARD_SCORE_MIN]
+        if f:
+            titles = f.titles
+        else:
+            passes = [compile_title_pattern(e, "rule_exceptions") for e in excepted.get(key, ())]
+            titles = [
+                c.title
+                for c in checked.get(key, ())
+                if c.score < DASHBOARD_SCORE_MIN and not any(p.search(c.title) for p in passes)
+            ]
         flag = flag_line(f.good) if f else ""
         setup.append(SetupRuleInUse(rule_id(*key), rule_words(key[1], titles), flag, **note(key)))
     # A lone starting rule has no Undo of its own, so its line does not offer one.
