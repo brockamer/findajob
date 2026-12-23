@@ -148,6 +148,7 @@ class NarrowedRules:
 
 
 _EXCEPTION_ENTRY_KEYS = frozenset({"category", "pattern", "except"})
+_TITLE_RULES_TRIES = 3  # cached loads load_title_rules() tries before it reads the file itself
 
 # Every read-modify-write of prefilter_rules.yaml holds this, so two saves cannot drop each other's change.
 _RULES_WRITE_LOCK = threading.RLock()
@@ -331,13 +332,23 @@ def _log_unknown_entry_keys(data: dict) -> None:
 def load_title_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None, NarrowedRules | None]:
     """(reject_re, suppressor_re, narrowed), all from one read of the file.
 
-    ``narrowed`` is None when no rule has an exception. Loads again if the cache was reset between the two reads.
+    ``narrowed`` is None when no rule has an exception. Loads again if the cache was reset between the two
+    reads, at most ``_TITLE_RULES_TRIES`` times. After that it reads the file once itself, past the caches,
+    and returns all three from that one read: what the file on disk says, so no title is hidden that the
+    file would let through. A missing or empty file hides nothing; an unreadable one raises ``ConfigError``.
     """
-    while True:
+    for _ in range(_TITLE_RULES_TRIES):
         loaded = load_hard_reject_rules()
         narrowed = _narrowed_rules_cache
         if _hard_reject_cache is loaded:
             return loaded[0], loaded[1], narrowed
+
+    data = _safe_load_yaml(_RULES_PATH, "prefilter_rules.yaml")
+    if data is None:
+        return _NEVER_MATCH, None, None
+    reject_re, suppressor_re = _build_hard_reject_rules(data)
+    _log_unknown_entry_keys(data)
+    return reject_re, suppressor_re, _build_narrowed_rules(data)
 
 
 def load_rule_exceptions() -> dict[tuple[str, str], tuple[str, ...]]:

@@ -1561,6 +1561,47 @@ class TestRuleExceptionsThreadOrder:
         assert config_loader.load_title_rules()[2] is not None
 
 
+class TestLoadTitleRulesIsBounded:
+    """A cache that is reset on every read must end the retries, with exactly what the file says."""
+
+    @staticmethod
+    def _reset_after_every_load(monkeypatch):
+        real = config_loader.load_hard_reject_rules
+        calls: list[int] = []
+
+        def load_then_reset():
+            calls.append(1)
+            assert len(calls) < 50, "load_title_rules() does not stop retrying"
+            loaded = real()
+            config_loader._reset_cache()
+            return loaded
+
+        monkeypatch.setattr(config_loader, "load_hard_reject_rules", load_then_reset)
+        return calls
+
+    def test_it_stops_and_reads_the_file(self, rules_file, monkeypatch):
+        rules_file.write_text(_NARROWED)
+        config_loader._reset_cache()
+        calls = self._reset_after_every_load(monkeypatch)
+        reject_re, suppressor_re, narrowed = config_loader.load_title_rules()
+        assert len(calls) == 3
+        assert reject_re.pattern == f"(?:{_GRANT_RULE})|(?:{_OTHER_RULE})"
+        assert suppressor_re is None
+        assert narrowed is not None
+        assert [(r.pattern, [e.pattern for e in es]) for r, es in narrowed.excepted] == [
+            (f"(?:{_GRANT_RULE})", [f"(?:{_EXC})"])
+        ]
+
+    def test_a_missing_file_then_hides_nothing(self, rules_file, monkeypatch):
+        rules_file.unlink()
+        config_loader._reset_cache()
+        self._reset_after_every_load(monkeypatch)
+        with pytest.warns(UserWarning):
+            reject_re, suppressor_re, narrowed = config_loader.load_title_rules()
+        assert reject_re.search("Program Director") is None
+        assert (suppressor_re, narrowed) == (None, None)
+
+
 class TestRuleExceptionsWriters:
     def test_adding_and_removing_another_rule_keeps_them(self, rules_file):
         rules_file.write_text(_NARROWED)
