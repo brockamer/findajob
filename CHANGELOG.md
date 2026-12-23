@@ -10,6 +10,8 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.6] — 2026-12-23
+
 ### Fixed
 
 - **The sign-in check after a start no longer fails because the database is large.** `python -m findajob.web.verify_auth` now requests the About page, which needs the same sign-in but reads no job data, instead of Next steps. It checks the sign-in only, so it no longer notices when Next steps itself fails to load. When the app takes longer than 10 seconds to answer, the message says "too slow". Every failure still exits non-zero. No migration is required. (#1593)
@@ -2201,7 +2203,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.5...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.6...HEAD
+[0.48.6]: https://github.com/brockamer/findajob/releases/tag/v0.48.6
 [0.48.5]: https://github.com/brockamer/findajob/releases/tag/v0.48.5
 [0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
 [0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
