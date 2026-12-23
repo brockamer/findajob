@@ -1,12 +1,18 @@
 """The container smoke script's page check still matches the app (#1583).
 
 ``scripts/test_container_integration.sh`` needs Docker and live keys, so the suite does not run it.
-These tests read the address and text it checks from the script and request them from the real app.
+These tests read the address and text it checks from the script and request them from the real app,
+and run the script's page-check block with bash against a small local server.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -75,3 +81,71 @@ def test_stack_without_onboarding_does_not_pass(tmp_path: Path, monkeypatch: pyt
     assert PAGE_TEXT not in client.get(PAGE_PATH).text  # the onboarding page, redirect followed
     mark_complete(tmp_path)
     assert _passes(client_for(tmp_path), PAGE_PATH, PAGE_TEXT)
+
+
+# path -> (status, body, bytes promised in Content-Length beyond the body)
+REPLIES = {
+    "/healthy": (200, PAGE_TEXT, 0),
+    "/server-error": (500, PAGE_TEXT, 0),
+    "/redirect": (302, PAGE_TEXT, 0),
+    "/wrong-page": (200, "<h1>Next steps</h1>", 0),
+    "/cut-short": (200, PAGE_TEXT, 100),
+}
+
+
+class _Replies(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        status, body, missing = REPLIES[self.path]
+        self.send_response(status)
+        if status == 302:
+            self.send_header("Location", "/healthy")
+        self.send_header("Content-Length", str(len(body.encode()) + missing))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture(scope="module")
+def port() -> Iterator[int]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Replies)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def _run_block(port: int, path: str) -> subprocess.CompletedProcess[str]:
+    """The script's own page-check lines, under the script's shell options."""
+    script = SCRIPT.read_text(encoding="utf-8")
+    block = script.split("# [page-check]\n", 1)[1].split("# [/page-check]", 1)[0]
+    setup = f"VIEWER_PORT={port}\nPAGE_PATH='{path}'\nPAGE_TEXT='{PAGE_TEXT}'\n"
+    return subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", setup + block],
+        env={"PATH": os.environ["PATH"]},  # no proxy variables between curl and the local server
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_page_check_block_passes_a_healthy_page(port: int) -> None:
+    result = _run_block(port, "/healthy")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "reported"),
+    [
+        ("/server-error", "curl exit 0, answered '500 "),
+        ("/redirect", "curl exit 0, answered '302 http://localhost:"),
+        ("/wrong-page", "curl exit 0, answered '200 "),
+        ("/cut-short", "curl exit 18, answered '200 "),
+    ],
+)
+def test_page_check_block_fails(port: int, path: str, reported: str) -> None:
+    result = _run_block(port, path)
+    assert result.returncode == 1
+    assert reported in result.stderr

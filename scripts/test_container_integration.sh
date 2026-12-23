@@ -160,6 +160,11 @@ EOF
 # 5. Write compose.yaml — mirrors ops/compose.yaml.example, overrides image
 # ────────────────────────────────────────────────────────────────────────────
 
+# The user the app runs as inside the container: compose passes it as PUID/PGID,
+# and the process probe in step 15 execs as the same pair.
+APP_UID=$(id -u)
+APP_GID=$(id -g)
+
 cat > "$SCRATCH/compose.yaml" <<EOF
 services:
   scheduler:
@@ -167,8 +172,8 @@ services:
     # No env_file: the image loads state/data/.env itself (#1393); step 15 checks where the key lands.
     environment:
       TZ: America/Los_Angeles
-      PUID: $(id -u)
-      PGID: $(id -g)
+      PUID: ${APP_UID}
+      PGID: ${APP_GID}
       HOME: /app
       JSP_BASE: /app
       FINDAJOB_JOBSYNC_ENABLED: "false"
@@ -308,45 +313,55 @@ echo "[assert] OPENROUTER_API_KEY is in the app processes, not in the container 
 CID=$(cd "$SCRATCH" && docker compose ps -q scheduler)
 IN_CONFIG=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CID" | grep -c '^OPENROUTER_API_KEY=' || true)
 # Count the key in the environ of uvicorn and supercronic. The search strings are built
-# at run time so this probe's own command line never matches them.
-IN_PROCS=$($EXEC python3 -c "
+# at run time so this probe's own command line never matches them. It runs as the app's
+# user: a container's root has no CAP_SYS_PTRACE, so it cannot read another uid's environ.
+# Prints "<web> <cron>", then the processes it could not read. Never an environment value.
+PROBE=$(docker compose -f "$SCRATCH/compose.yaml" exec -T -u "$APP_UID:$APP_GID" scheduler python3 -c "
 import os
 web, cron = 'uvi' + 'corn', 'super' + 'cronic'
-found = {}
+found, unread = {}, []
 for pid in os.listdir('/proc'):
     if not pid.isdigit() or int(pid) == os.getpid():
         continue
+    name, kind = '?', None
     try:
         cmd = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')
+        name = os.path.basename(cmd[0].decode(errors='replace'))
+        kind = 'cron' if name == cron else 'web' if any(web.encode() in c for c in cmd) else None
         env = open(f'/proc/{pid}/environ', 'rb').read().split(b'\\0')
-    except OSError:
+    except OSError as exc:
+        unread.append(f'{kind or name}[pid {pid}] {type(exc).__name__}')
         continue
-    name = os.path.basename(cmd[0].decode(errors='replace'))
-    kind = 'cron' if name == cron else 'web' if any(web.encode() in c for c in cmd) else None
     if kind:
         found[kind] = found.get(kind, False) or any(e.startswith(b'OPENROUTER_API_KEY=') for e in env)
 print(int(found.get('web', False)), int(found.get('cron', False)))
+print(', '.join(unread) or 'none')
 ")
+IN_PROCS="${PROBE%%$'\n'*}"
+UNREAD="${PROBE#*$'\n'}"
 IN_EXEC=$($EXEC sh -c 'env | grep -c "^OPENROUTER_API_KEY=" || true')
 echo "  config=$IN_CONFIG web,cron=$IN_PROCS plain-exec=$IN_EXEC"
 if [ "$IN_CONFIG" != "0" ] || [ "$IN_PROCS" != "1 1" ] || [ "$IN_EXEC" != "0" ]; then
     echo "ERROR: expected config=0 web,cron=1 1 plain-exec=0" >&2
+    echo "  processes the probe could not read: $UNREAD" >&2
     exit 1
 fi
 
 # The page that replaced /materials/ (#1583): All jobs, on its "Ready for you"
 # chip. Redirects are not followed, so an onboarding or moved-page answer fails.
-# The heading is on that page even with no jobs, and on no other page.
+# The heading is on that page even with no jobs; the test below checks that it is
+# not on Next steps, a 404 or the onboarding page.
 # tests/test_container_smoke_page_check.py reads these two values.
 PAGE_PATH='/jobs/?view=ready'
 PAGE_TEXT='<h1>All jobs</h1>'
 # [page-check]
 PAGE_URL="http://localhost:${VIEWER_PORT}${PAGE_PATH}"
-PAGE_REPLY=$(curl -s -w '\n%{http_code} %{redirect_url}' "$PAGE_URL" || true)
+PAGE_CURL=0
+PAGE_REPLY=$(curl -s -w '\n%{http_code} %{redirect_url}' "$PAGE_URL") || PAGE_CURL=$?
 PAGE_STATUS="${PAGE_REPLY##*$'\n'}"
 PAGE_BODY="${PAGE_REPLY%$'\n'*}"
-if [ "${PAGE_STATUS%% *}" != "200" ] || [[ "$PAGE_BODY" != *"$PAGE_TEXT"* ]]; then
-    echo "ERROR: GET $PAGE_URL answered '$PAGE_STATUS'; expected 200 with '$PAGE_TEXT'. Body starts:" >&2
+if [ "$PAGE_CURL" -ne 0 ] || [ "${PAGE_STATUS%% *}" != "200" ] || [[ "$PAGE_BODY" != *"$PAGE_TEXT"* ]]; then
+    echo "ERROR: GET $PAGE_URL: curl exit $PAGE_CURL, answered '$PAGE_STATUS'; expected exit 0 and 200 with '$PAGE_TEXT'. Body starts:" >&2
     head -n 15 <<<"$PAGE_BODY" >&2
     exit 1
 fi
@@ -374,7 +389,7 @@ fi
 echo "  rclone absent from image"
 
 # ────────────────────────────────────────────────────────────────────────────
-# 15. Done — cleanup runs on EXIT
+# 16. Done — cleanup runs on EXIT
 # ────────────────────────────────────────────────────────────────────────────
 
 echo
