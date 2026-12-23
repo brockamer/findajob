@@ -92,16 +92,16 @@ If `state/data/.env` exists but cannot be read, and the container environment ho
 
 ## Verify after every start
 
-After every `docker compose up -d` (a first start, a rotation, an image upgrade, a rollback), wait a few seconds for the app to bind its port, then run the built-in check inside the container:
+After every `docker compose up -d` (a first start, a rotation, an image upgrade, a rollback), wait until the app answers a request, whatever the answer is. That can take over a minute on a slow machine; if there is no answer after two minutes, take the stack down. Then run the built-in check once inside the container:
 
     docker compose exec -u 1000 scheduler python -m findajob.web.verify_auth   # your PUID for 1000
 
-It reads the pair the way the web process does and probes the app on its internal port, once without a credential and once with it. Exit `0` means the gate is on and the credential works. Any other exit means the gate is not what it should be, so take the stack down (`docker compose down`) until it is fixed:
+It reads the pair the way the web process does and requests the About page (`/about/`) on the app's internal port, once without a credential and once with it. Exit `0` means the gate is on and the credential works. Any other exit means the gate is not what it should be, so take the stack down (`docker compose down`) until it is fixed:
 
 - `2`: no complete `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair is set.
 - `3`: an anonymous request did not get `401` with `WWW-Authenticate: Basic`.
 - `4`: a request with the credential did not get `200`, or the username contains `:`, which Basic Auth cannot carry.
-- `5`: the probe could not reach the app. Right after a start this is usually the port race: wait and run it again before taking the stack down.
+- `5`: the check got no usable answer, so the gate was not verified. Usually the app could not be reached, or it took longer than 10 seconds; the message then says "too slow".
 
 An instance that intentionally has no app-level auth exits `2`: configure auth, or record that exception for the instance.
 
