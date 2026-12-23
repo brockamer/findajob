@@ -498,6 +498,24 @@ def test_reap_briefing_ready_stale_resets_after_window(db, _patch_log):
     assert row["prep_folder_path"] == "/tmp/briefing_xyz", "the reaper must preserve the briefing folder"
 
 
+@pytest.mark.parametrize("hold_reason", [None, "budget"])
+def test_reap_briefing_ready_stale_skips_a_queued_job(db, _patch_log, hold_reason):
+    """A Write waiting in the prep queue keeps its briefing past the window (#1523)."""
+    queued = _insert_job_with_folder(db, stage="briefing_ready", prep_folder_path="/tmp/queued")
+    other = _insert_job_with_folder(db, stage="briefing_ready", prep_folder_path="/tmp/other")
+    for job_id in (queued, other):
+        _backdate_stage(db, job_id, hours_ago=_WINDOW_H + 1)
+    db.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'write', ?)", (queued, hold_reason))
+    db.commit()
+
+    count = watchdog.reap_briefing_ready_stale(db)
+
+    assert count == 1
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (queued,)).fetchone()["stage"] == "briefing_ready"
+    assert db.execute("SELECT stage FROM jobs WHERE id=?", (other,)).fetchone()["stage"] == "scored"
+    assert [r["job_id"] for r in db.execute("SELECT job_id FROM prep_queue")] == [queued]
+
+
 def test_reap_briefing_ready_stale_leaves_fresh_rows_alone(db, _patch_log):
     """A briefing_ready job inside the decision window is not reaped."""
     job_id = _insert_job_with_folder(db, stage="briefing_ready", prep_folder_path="/tmp/fresh")

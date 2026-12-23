@@ -128,6 +128,8 @@ def test_0012_drops_recall_audit_on_existing_stack(tmp_path: Path) -> None:
             DROP TABLE dead_boards;
             DROP TABLE title_rule_checks;
             DROP TABLE title_rule_decisions;
+            DROP TRIGGER prep_queue_leave;
+            DROP TABLE prep_queue;
             ALTER TABLE view_prefs DROP COLUMN cols_ordered;
             CREATE TABLE recall_audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

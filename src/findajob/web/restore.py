@@ -454,10 +454,10 @@ def _copy_over(src: Path, dst: Path) -> None:
 def _run_schema_migration(db_path: Path) -> str | None:
     """Run pending schema migrations on the restored DB. Returns error or None.
 
-    Also clears stored API keys and cancels every outstanding Gmail setup link, still
-    inside the restore gate; a failure of either rolls the restore back.
+    Also clears stored API keys, cancels every outstanding Gmail setup link and empties
+    the prep queue, still inside the restore gate; a failure of any rolls the restore back.
     """
-    from findajob import gmail_credential_links
+    from findajob import gmail_credential_links, prep_queue
     from findajob.db import connect as db_connect
     from findajob.db.migrate import apply_pending
     from findajob.onboarding.session_store import clear_stored_keys
@@ -471,6 +471,10 @@ def _run_schema_migration(db_path: Path) -> str | None:
         # sign-in pair: no link from before the restore may keep working. A failure here
         # returns the error below, so the caller rolls the whole restore back.
         gmail_credential_links.revoke_outstanding(conn, reason="restore")
+        # A backup can hold preps that were waiting when it was made; an old backup must not
+        # start paid work (#1523).
+        prep_queue.clear(conn)
+        conn.commit()
         return None
     except RuntimeError as exc:
         # The runner's own refusals (needs_info rows, a foreign_keys switch that

@@ -26,6 +26,9 @@ It carries no credentials: each instance keeps its own API keys and sign-in
    [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)),
    so no link from before the restore keeps working. If that fails, the whole
    restore rolls back.
+   An in-app restore also empties the prep queue, the jobs that were waiting for a free
+   prep slot when the backup was made, so an old backup starts no paid work. The jobs
+   themselves are restored as they were.
    A restore also restores the search pause: a backup taken while the search was paused restores it paused, and one with no pause restores it running. When a restore changes that, Next steps shows one line saying so, right after the restore.
 4. On a new instance, set its credentials (next section).
 5. Verify Next steps renders, job counts match the source, and the cron
@@ -169,6 +172,9 @@ Use this only if the web UI is unreachable (e.g., the instance won't boot).
 After `up -d`, open `/config/gmail/` and cancel any Gmail setup link the panel
 shows as unused: the restored database can hold one, and only the in-app
 restore cancels it for you. Create a new link if you still need one.
+
+A backup unpacked by hand also keeps its prep queue, and the jobs waiting in it
+start paid work. Only the in-app restore empties it.
 
 Delete `state.pre-restore/` once the verification below passes.
 

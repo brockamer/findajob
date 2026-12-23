@@ -1577,6 +1577,55 @@
         {
           "cid": 0,
           "dflt_value": null,
+          "name": "id",
+          "notnull": 0,
+          "pk": 1,
+          "type": "INTEGER"
+        },
+        {
+          "cid": 1,
+          "dflt_value": null,
+          "name": "job_id",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 2,
+          "dflt_value": null,
+          "name": "action",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 3,
+          "dflt_value": "datetime('now')",
+          "name": "queued_at",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 4,
+          "dflt_value": null,
+          "name": "hold_reason",
+          "notnull": 0,
+          "pk": 0,
+          "type": "TEXT"
+        }
+      ],
+      "foreign_keys": [],
+      "name": "prep_queue",
+      "sql": "CREATE TABLE prep_queue(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL UNIQUE,action TEXT NOT NULL CHECK(action IN('research','write','redo','bring_back')),queued_at TEXT NOT NULL DEFAULT(datetime('now')),hold_reason TEXT CHECK(hold_reason IN('budget','credit')))",
+      "tbl_name": "prep_queue",
+      "type": "table"
+    },
+    {
+      "columns": [
+        {
+          "cid": 0,
+          "dflt_value": null,
           "name": "host",
           "notnull": 1,
           "pk": 1,
@@ -2129,6 +2178,12 @@
       "sql": "CREATE TABLE \"view_prefs\"(tab TEXT PRIMARY KEY CHECK(tab IN('dashboard','applied','review','waitlist','fallback','rejected','not_selected','archive','jobs')),query_string TEXT NOT NULL,updated_at TEXT NOT NULL DEFAULT(datetime('now')),cols_ordered INTEGER NOT NULL DEFAULT 0)",
       "tbl_name": "view_prefs",
       "type": "table"
+    },
+    {
+      "name": "prep_queue_leave",
+      "sql": "CREATE TRIGGER prep_queue_leave AFTER UPDATE OF stage,archived_at ON jobs WHEN NEW.archived_at IS NOT NULL OR(NEW.stage IS NOT OLD.stage AND NOT(OLD.stage = 'manual_review' AND NEW.stage = 'scored'))BEGIN DELETE FROM prep_queue WHERE job_id = NEW.id;END",
+      "tbl_name": "jobs",
+      "type": "trigger"
     }
   ]
 }

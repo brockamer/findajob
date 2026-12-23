@@ -218,6 +218,29 @@ class TestRestoreFromTarball:
         c.close()
         assert rows == [(None, None, None)]
 
+    def test_a_backups_prep_queue_is_emptied(self, tmp_path: Path) -> None:
+        """An old backup must not start paid work: held rows and rows in line both go (#1523)."""
+        import sqlite3
+
+        with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+            init_test_db(Path(tmp.name))
+            c = sqlite3.connect(tmp.name)
+            c.execute("INSERT INTO prep_queue (job_id, action) VALUES ('a', 'research')")
+            c.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES ('b', 'redo', 'budget')")
+            c.commit()
+            c.close()
+            db_bytes = Path(tmp.name).read_bytes()
+
+        base = tmp_path / "base"
+        base.mkdir()
+        result = restore_from_tarball(io.BytesIO(_make_tarball(**{"state/data/pipeline.db": db_bytes})), base)
+
+        assert result.success is True
+        c = sqlite3.connect(base / "data" / "pipeline.db")
+        count = c.execute("SELECT COUNT(*) FROM prep_queue").fetchone()[0]
+        c.close()
+        assert count == 0
+
     def test_tarball_without_config_leaves_target_config_alone(self, tmp_path: Path) -> None:
         base = tmp_path / "base"
         (base / "config").mkdir(parents=True)
