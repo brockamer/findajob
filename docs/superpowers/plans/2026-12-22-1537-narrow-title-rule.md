@@ -1,7 +1,5 @@
 # #1537: Narrow a title rule instead of removing it
 
-Suggested file: `docs/superpowers/plans/2026-12-22-1537-narrow-title-rule.md`
-
 ## Goal + scope
 
 When findajob flags a title rule that hides good matches (#1474), the user can remove the rule or keep it. This plan adds a third answer: keep the rule, but let through titles like the good matches. The exception belongs to that rule only. The user sees plain words, never a pattern. The checked good matches come back, and the choice can be undone on Learned.
@@ -19,6 +17,9 @@ Not in scope:
 - `add_prefilter_title_pattern` and `remove_prefilter_title_pattern` rebuild the file from `hard_rejects` and `context_suppressors` only. Any other top-level key is dropped.
 - `scorer_prefilter._hard_reject_match` is the live check. The fallback in `scoring.py` calls it too.
 - `title_rule_audit.rules_hiding` and `health_check._prefilter_target_overlap_issues` each repeat the matching logic.
+- Scoring runs on a thread pool, and `load_hard_reject_rules` returns as soon as its cache global is set.
+- A rule with 6 or more checks and none good since its last decision is not checked again (`title_rule_audit.is_resting`).
+- `jobs` has no index on `created_at` or `scored_by`, and `/next/steps` rebuilds the whole page every 10 seconds while a task is in flight.
 - `title_rule_audit.after_rule_removed` resets the rules cache, restores the checked good matches, then records `removed`.
 - A starting rule is listed on Learned only while it is flagged.
 - The onboarding injector replaces the whole rules file after a backup. A re-run therefore replaces exceptions together with the rules, as it does today.
@@ -36,8 +37,9 @@ rule_exceptions:
 ```
 
 - The rule is identified by `(category, stripped pattern)`, the same key as `title_rule_audit.rule_key`. Two entries for one rule merge.
-- A wrong shape or a pattern that does not compile raises `ConfigError`, as a bad suppressor does.
-- An entry whose rule is not in the file is ignored, and the health check reports it.
+- A wrong shape (including an unknown key in an entry) or an exception that does not compile raises `ConfigError`, as a bad suppressor does. One validator does this for both loaders and for the writers' read-back, so an unreadable file shows no flagged card rather than a false reason.
+- An entry whose rule is not in the file is ignored. It does nothing.
+- Adding a rule drops any exceptions already stored for it, so a rule removed by hand in `/config/` and added again starts clean.
 - Rejected: turning a rule entry into a mapping inside `hard_rejects`. After a rollback, every job would log `score_error` and nothing would be scored.
 
 **D2. Rollback.**
@@ -47,54 +49,77 @@ rule_exceptions:
 - Jobs already restored keep their scores.
 
 **D3. Matching.**
-- Today's joined search and the suppressor check run first, unchanged.
-- Only when they say "reject" and the file has exceptions does a second step run. The job stays rejected if any rule without exceptions matches, or if a narrowed rule matches and none of its own exceptions do.
-- An exception can therefore only cancel its own rule's hit. A file without exceptions takes today's path.
+- Today's joined search and the suppressor check run first, unchanged. A file without exceptions takes exactly that path.
+- Only when they say "reject" and the file has exceptions does a second step run, with each rule compiled on its own.
+- A title passes only if at least one narrowed rule matched **and was cancelled by its own exception**, and no other rule matches. Anything else stays rejected, including a title that no rule matches when compiled on its own (a backreference can match in the joined regex and not singly).
+- The reject note names the text matched by a rule that still hides the job, never by a cancelled one.
+- Rules and exceptions compile through `_compile_patterns([p])`, the prefilter's own compile (`IGNORECASE`).
+- *Thread safety:* the narrowed-rules global is assigned **before** `_hard_reject_cache`. `_reset_cache` clears `_hard_reject_cache` **first**. A matcher loads the rules and then reads the narrowed value, and loads again if the cache changed in between.
 
 **D4. Deriving the words.** New module `findajob/title_rule_narrow.py`. For one flagged rule:
 
-1. *Good titles*: jobs whose latest check, newer than the rule's last decision, is at or above `DASHBOARD_SCORE_MIN`. This is the set the restore uses. Skip titles that already pass the rule's current exceptions.
-2. *Low titles*: jobs whose latest check for this rule is below that floor, at any date.
-3. *Hidden titles*: jobs from the last 90 days (`created_at`) with `scored_by='prefilter_stage1'`, score 1 and not a duplicate, whose title the rule matches and its current exceptions do not.
-4. Take whole words of two or more letters (`\b[^\W\d_]{2,}\b`, lowercased) from each good title. Drop:
-   - words inside a span the rule matched in any good, low or hidden title (the rule's own words);
+1. *Good titles*: jobs whose latest check, newer than the rule's last decision, is at or above `DASHBOARD_SCORE_MIN`. This is the set the restore uses. Titles that already pass the rule's current exceptions are skipped. If that skips every one, the answer is "already let through", not "no offer".
+2. *Low titles*: jobs whose latest check for this rule is below that floor, at any date. **With no low title there is no offer**: there is nothing to compare against.
+3. Take whole words of two or more letters (`\b[^\W\d_]{2,}\b`, lowercased) from each good title. Drop:
+   - the rule's own words: every word inside a span the rule matched in a good or low title, and every word written literally in the pattern text (with `\x` escapes removed first);
+   - a word that is one of those plus "s" or "es" (other overlaps stay: "international" under the rule `intern` is a real distinction);
    - words found in any low title;
    - words in that job's own company or location;
-   - a fixed field-neutral list: seniority, work type (remote, full, part, time, contract) and filler (of, and, the, role, position).
-5. The union of what is left is the offer. Each word becomes `\b<word>\b`.
+   - the always-drop list: `i ii iii iv v vi remote hybrid onsite full part time contract temporary temp permanent of and the for with in at to or an role position job opening hiring now urgent immediate new start non co op pre re us usa`;
+   - seniority words (`senior sr junior jr lead principal staff associate assistant chief head entry mid level`), **unless** the good title has no other word left.
+4. The union of what is left is the offer. Each word becomes a pattern with an optional final "s", so that "grants" also lets "Grant ..." through:
+   - a word without a final "s": `\bgrants?\b` ("grant" gives the same pattern);
+   - a word with one: `\bgrant(?:s)?\b` (the same matching, and the word can be read back as written);
+   - a word ending "ss", or a two-letter word ending "s": `\bword\b`.
+   Two words that give the same matching are kept once. A function in `title_rule_narrow.py` reads the plain word back from each of these three forms (`learned.rule_phrase` does not read them).
 
-The offer exists only if **all** of these hold, checked with the prefilter's own compile:
+The offer exists only if **all** of these hold, checked on the final patterns with the prefilter's own compile:
+- there is at least one low title and at least one good title still hidden;
 - every good title passes;
 - no low title passes;
-- there are 1 to 8 words;
-- fewer than half of the hidden jobs would pass.
+- among the hidden jobs **other than** the checked good ones there is at least one, and fewer than half of them would pass.
+
+*Hidden jobs* are those from the last 90 days (`created_at`) with `scored_by='prefilter_stage1'`, score 1 and not a duplicate, whose title the rule matches and its current exceptions do not. The scan runs **only when the words already pass every other test**, selects ids and titles only, and reads the newest 2,000 such jobs in one statement for all rules.
+
+There is no limit on the number of words. All are stored. The first 8 are shown, then "or 1 other word" or "or {k} other words".
 
 *Why it is not too narrow:* it matches a word anywhere in the title, not a whole title. It keeps every distinguishing word instead of guessing one, and every known good match must pass. The narrowed rule is still spot-checked, so a miss can flag it again and add words.
 
-*Why it is not too wide:* it cannot use the rule's own words or any word from a low-rated title, and the rule must keep hiding more than half of its recent jobs. A job let through by mistake is not lost: it goes to the scorer like any other job.
+*Why it is not too wide:* it cannot use the rule's own words or any word from a low-rated title, and the rule must keep hiding more than half of its other recent jobs. A job let through by mistake is not lost: it goes to the scorer like any other job.
 
-*Worked example (by hand):* the rule is "development director". The good titles are "Community Development Director" and "Community Housing Development Director". The low title is "Development Director, Annual Giving". The offer is "community" or "housing".
+*Worked example:* the rule is "development director". The good titles are "Community Development Director" and "Community Housing Development Director". The low title is "Development Director, Annual Giving". The offer is "community" or "housing".
 
-*Known limits:*
-- An abbreviation such as "NYC" that differs from the job's location text can survive as a word. The user sees it before choosing.
-- A word that is also in the job's company name is dropped, which can remove the offer.
-
-**D5. The user gets what they saw.** The form carries `seen`, a 16-hex hash of the offered patterns. The gate derives the offer again under the lock. If the hash differs, nothing changes and a notice says so. A second click also lands here, because the first click's decision clears the offer.
+**D5. The user gets what they saw.**
+- `Offer.id` is a 16-hex hash of the rule's **complete resulting** exception list (the current ones plus the new ones), order ignored. The form carries it as `seen`.
+- The gate takes the lock and compares `seen` with the hash of the rule's **current** exceptions first. If they are equal, this click was already applied (a double click): answer `done` with 0 restored.
+- Otherwise it derives the offer again. If there is none, or its id differs from `seen`, nothing changes and a notice says so.
+- Undo on a rule that has no exceptions answers `done`, not `gone`.
 
 **D6. One gate per action, in `user_rules.py`.**
 - `request_narrow_title_rule(conn, rule_id, seen) -> TitleRuleNarrowing(status, restored)`, with status `done`, `gone`, `changed` or `not_saved`.
-- `request_clear_title_rule_exceptions(conn, rule_id)` for undo, returning `done`, `gone` or `not_saved`.
+- `request_clear_title_rule_exceptions(conn, rule_id)` for undo, returning `done`, `gone` or `not_saved`. It records a `kept` decision, which restarts the check count: without it a well-narrowed rule would be resting, and after undo it would hide the good titles again with nothing left to flag it.
+- A locked database (`sqlite3.OperationalError`) answers `not_saved` from both, not a server error.
 - `request_remove_title_rule` stays the only removal gate. Removing a rule, including through `revert_proposal`, also drops its exceptions, so a re-added rule starts clean.
+- "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden.
 
-**D7. Order inside the narrow gate.**
+**D7. Order inside the gates.**
+
+Narrow:
 1. `BEGIN IMMEDIATE`.
-2. Derive the offer and compare `seen`.
+2. Compare `seen` (D5), then derive the offer and compare.
 3. Write the file.
 4. Reset the cache and restore the good matches.
 5. Record `kept`, then commit.
 6. Write the `config_changes` row.
 
-If step 4 or 5 fails, roll back the database, put the rule's previous exceptions back, log `title_rule_narrow_failed` and answer `not_saved`. If putting them back also fails, log that too.
+Undo:
+1. `BEGIN IMMEDIATE`.
+2. Clear the rule's exceptions.
+3. Reset the cache.
+4. Record `kept`, then commit.
+5. Write the `config_changes` row.
+
+If a step after the file write fails, before the commit: roll back the database, put the rule's previous exceptions back, **reset the cache again**, log `title_rule_narrow_failed` and answer `not_saved`. If putting them back also fails, log that too.
 
 **D8. Concurrency.**
 - *Rule writers:* a module-level `threading.RLock` in `config_loader` covers the read-modify-write in all three writers. Today the two "Hide" routes write without the database lock, so a parallel save could drop an exception. A process lock is enough: every structured writer runs in the single web process (`ops/entrypoint.sh` starts uvicorn without `--workers`). The order is always database lock, then file lock.
@@ -103,7 +128,7 @@ If step 4 or 5 fails, roll back the database, put the rule's previous exceptions
 
 **D9. Provenance.** One `config_changes` row on lever `prefilter_rules`, through `record_lever`:
 - `changed_by='user_rule_narrow'`, summary naming the rule and the words;
-- `changed_by='user_rule_narrow_undo'` for the undo.
+- `changed_by='user_rule_narrow_undo'` for the undo, summary listing every removed pattern, hand-written ones included, so they can be recovered.
 
 Restored jobs get the existing `audit_log` row (`title_rule_restore`).
 
@@ -115,7 +140,7 @@ Restored jobs get the existing `audit_log` row (`title_rule_restore`).
 | Unchecked jobs that contain the words | Stay hidden | Stay hidden |
 | The rest | Stay hidden | Stay hidden |
 
-For a suggested rule, the proposal stays `applied` and its own Undo keeps working.
+For a suggested rule, the proposal stays `applied` and its own Undo keeps working. Jobs hidden when it was applied keep their old score in the proposal's `affected_jobs`; those with the words stay hidden, and no extra restore is built.
 
 **D11. Undo lives on Learned and the rules page.** Every narrowed rule is listed there, including a starting rule that is no longer flagged. Undo clears all of that rule's exceptions.
 
@@ -123,27 +148,39 @@ For a suggested rule, the proposal stays `applied` and its own Undo keeps workin
 - `POST /learned/title-rules/{rule_id}/narrow`
 - `POST /learned/title-rules/{rule_id}/hide-all`
 
-## User-visible strings: ALL NEED APPROVAL
+## Known limits
 
-`{words}` is `“community”`, `“community” or “housing”`, or `“a”, “b” or “c”`.
+- An abbreviation such as "NYC" that differs from the job's location text ("New York") can survive as a word. The user sees it before choosing.
+- A word that is also in the job's company name is dropped, which can remove the offer.
+- Words with digits ("B2B") are never offered.
+- A decomposed accent splits a word.
+- A good match titled exactly like a low one removes the offer.
+- "on-site" reads as the words "on" and "site", which are not on the always-drop list.
+- Only a final "s" is made optional, not other plural forms.
+- After narrowing, a rule that hides good jobs at under 1 in 3 is never flagged, and 6 checks with none good rest it for up to 90 days, as for any rule today.
 
-| # | Where | Text |
+## User-visible strings
+
+These are approved. Use them word for word.
+
+`{words}` is `“community”`, `“community” or “housing”`, or `“a”, “b” or “c”`. With more than 8 words: the first 8, then `or 1 other word` or `or {k} other words`.
+
+| # | Where and when | Text |
 |---|---|---|
-| 1 | Button on the Next steps card, Learned and the rules page, between the two existing buttons | Show only jobs like the good matches |
-| 2 | Added to the end of the Next steps card line, only with string 1 | Or keep the rule and show only the ones with {words} in the title. |
-| 3 | Under the flag line on Learned and the rules page, only with string 1 | You can keep the rule and show only the ones with {words} in the title. |
-| 4 | Notice, none came back | Done. New jobs like the good matches will show again, and the rule still hides the rest. You can undo this on Learned. |
-| 5 | Notice, 1 came back | Done. New jobs like the good match will show again, and it is back on your list. The rule still hides the rest. You can undo this on Learned. |
-| 6 | Notice, n came back | Done. New jobs like the {n} good matches will show again, and those are back on your list. The rule still hides the rest. You can undo this on Learned. |
-| 7 | Notice, `rule_changed` | That rule, or the jobs it hid, changed since the page loaded, so findajob did nothing. What you see now is up to date. |
-| 8 | Notice, `rule_not_saved` | findajob couldn't save that change, so nothing changed. |
-| 9 | Under a narrowed rule | Still shows jobs with {words} in the title. |
-| 10 | Same, when an exception was written by hand and has no plain words | Still shows some jobs you chose to keep. |
-| 11 | Undo button on a narrowed rule | Hide all of them again |
-| 12 | Notice after undo | Done. The rule hides all jobs like these again. Jobs already on your list stay there. |
-| 13 | Rule already gone | Existing `rule_gone` text, unchanged |
-| 14 | Summary card for 4 or more flagged rules | Existing text, unchanged |
-| 15 | Daily health check (operator) | WARN: {n} exception(s) in prefilter_rules.yaml name a title rule that is not there, so they do nothing |
+| 1 | Button between the two existing ones, on the Next steps card, Learned and the rules page. Only when there is an offer. | Show only the ones like the good matches |
+| 2 | End of the Next steps card line, and under the flag line on Learned and the rules page. Only with button 1. | You can also keep the rule but stop it hiding new jobs with {words} in the title. |
+| 3 | Same places as 2, when the rule is flagged and there is no offer. Not on the summary card. | findajob can't show only the good ones, because no words in their titles clearly set them apart from the rest. |
+| 4 | Notice after button 1, no job came back (also a second click) | Done. The rule no longer hides new jobs like the good matches, and still hides the rest. You can undo this on Learned. |
+| 5 | Same, 1 job came back | Done. The rule no longer hides new jobs like the good matches, and still hides the rest. 1 good match is back on your list. You can undo this on Learned. |
+| 6 | Same, n jobs came back | Done. The rule no longer hides new jobs like the good matches, and still hides the rest. {n} good matches are back on your list. You can undo this on Learned. |
+| 7 | Notice, the rule or its jobs changed after the page opened (`rule_changed`) | That rule, or the jobs it hid, changed after you opened this page, so findajob left the rule as it was. This page is up to date now. |
+| 8 | Notice, narrowing or undo could not be saved (`rule_not_saved`) | findajob couldn't save that change. Please try again. |
+| 9 | Under a narrowed rule on Learned and the rules page, flagged or not. Also replaces 3 when the rule already lets every good match through. | This rule doesn't hide jobs with {words} in the title. |
+| 10 | Same place, when none of the exceptions is a plain word (added by hand) | This rule doesn't hide some jobs, because of a setting added by hand. |
+| 11 | Undo button beside 9 or 10, on Learned and the rules page | Hide those jobs too |
+| 12 | Notice after 11 | Done. The rule hides new jobs like those again. Jobs already on your list stay there. |
+| 13 | Notice, the rule is already gone | That rule was already undone. *(existing, unchanged)* |
+| 14 | Next steps, 4 or more flagged rules | {n} rules may be hiding jobs you'd want *(existing, unchanged; no new button or sentence)* |
 
 ## Tasks
 
@@ -154,18 +191,20 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 
 - [ ] Failing tests:
   - a file without the key gives the same `load_hard_reject_rules()` result and no narrowed rules;
-  - each wrong shape and a bad pattern raise `ConfigError`;
+  - each wrong shape and a bad pattern raise `ConfigError`, from both loaders;
   - an orphan entry loads;
+  - the narrowed value is already set whenever `_hard_reject_cache` is, at every step of a load and of a reset, and a reset landing between the two reads does not lose the exceptions;
   - adding or removing another rule keeps the exceptions; removing the narrowed rule drops them;
+  - adding a rule drops exceptions already stored for it;
   - set, replace and clear round-trip; an empty list removes the entry;
   - the setter refuses an unknown rule and an exception that matches an empty span;
   - a failed `os.replace` leaves the file intact;
   - two threads adding a rule and setting an exception lose neither.
 - [ ] Add `load_rule_exceptions() -> dict[tuple[str, str], tuple[str, ...]]`, uncached.
-- [ ] Add `load_narrowed_rules()`, returning `None` when there are no exceptions, else the compiled rules without exceptions plus `(rule_re, except_re)` pairs. Fill it in the same file read as `load_hard_reject_rules`, in its own global. Do not change the shape of `_hard_reject_cache`: `tests/test_scoring.py` sets it as a 2-tuple. Clear both in `_reset_cache`.
+- [ ] Add `load_title_rules()`, returning `(reject_re, suppressor_re, narrowed)` per D3. `narrowed` is `None` when there are no exceptions, else the rules compiled singly: those without exceptions, and `(rule_re, except_res)` pairs, matched to their entries by stripped pattern. It is filled in the same file read as `load_hard_reject_rules`, in its own global. The shape of `_hard_reject_cache` does not change: `tests/test_scoring.py` sets it as a 2-tuple. Both are cleared in `_reset_cache`.
 - [ ] Add `set_title_rule_exceptions(category, pattern, exceptions)`.
 - [ ] Move the duplicated emit, read-back and atomic-replace code of the two writers into one private helper that also writes and verifies `rule_exceptions`. All three writers take the lock.
-- [ ] Document the key in the example file with a field-neutral example. State that it applies to one rule and `context_suppressors` to all.
+- [ ] Document the key in the example file, commented out, with a field-neutral example. State that it applies to one rule and `context_suppressors` to all.
 
 **Verify:** `uv run pytest tests/test_config_loader.py tests/test_config_loader_remove_prefilter.py tests/test_filter_proposals_apply.py tests/test_user_rules.py -q` passes.
 **Commit:** `feat(rules): let a title rule carry its own exceptions (#1537)`
@@ -175,14 +214,14 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 
 - [ ] Failing tests:
   - an excepted title passes its own rule;
-  - another rule that matches still hides it, whether that rule is plain or narrowed;
+  - another rule that matches still hides it, whether that rule is plain or narrowed, and the reject note names that rule's matched text;
   - the same pattern in a second category still hides it;
   - `context_suppressors` still override every rule;
-  - the reject note still names the matched text;
+  - a title the joined regex rejects and no single rule matches stays rejected;
+  - a file without exceptions never reaches the second step;
   - `rules_hiding` leaves out a rule whose exception matches;
-  - the overlap warning is silent for an excepted phrase, with the same phrase scope as suppressors;
-  - an orphan exception gives string 15.
-- [ ] Implement D3 in `_hard_reject_match`. Pass exceptions to `rules_hiding` and `find_candidates` as an optional argument that defaults to none.
+  - the overlap warning is silent for an excepted phrase, with the same phrase scope as suppressors.
+- [ ] Implement D3 in `_hard_reject_match`. Pass exceptions to `rules_hiding` and `find_candidates` as an optional argument that defaults to none; `run_audit` reads them fresh.
 
 **Verify:** `uv run pytest tests/test_scorer_prefilter.py tests/test_scoring.py tests/test_title_rule_audit_pick.py tests/test_title_rule_audit_run.py tests/test_health_check_prefilter_target_overlap.py -q` passes.
 **Commit:** `feat(prefilter): apply a title rule's own exceptions before it rejects (#1537)`
@@ -192,32 +231,41 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 
 - [ ] Failing tests:
   - the worked example gives "community" and "housing";
-  - variants of a good title pass (prefix, suffix, punctuation, case);
-  - no offer when a good title is only the rule's words, or only adds a place, the company or a seniority word;
-  - a word from a low title is never offered;
-  - for a rule with alternatives (`sales|account executive`), a word from either branch is never offered;
-  - no offer at exactly half of the hidden jobs or above, or above 8 words;
+  - variants of a good title pass (prefix, suffix, punctuation, case, final "s");
+  - no offer when a good title is only the rule's words, or only adds a place or the company;
+  - a seniority word is offered only for a good title with no other word left;
+  - a word on the always-drop list is never offered;
+  - for a rule with alternatives (`sales|account executive`), a word from a branch no sampled title hit is never offered;
+  - a rule's word plus "s" or "es" is never offered;
+  - a word from a low title is never offered, and no offer when a final pattern lets a low title through;
+  - no offer without a low title;
+  - no offer when there is no other hidden job, or at exactly half of the other hidden jobs or above;
+  - more than 8 words still give an offer;
   - a job whose latest check is low is not a good title;
   - checks before the last decision do not count as good;
-  - an already narrowed rule offers only new words;
+  - an already narrowed rule offers only new words, and one that already lets every good title through says so;
+  - the hidden jobs are not read when the words already fail;
   - 3 and 60 flagged rules run the same number of statements.
-- [ ] `Offer(words, patterns, id)`, and `offers(conn, rules, exceptions, *, now) -> dict[Rule, Offer]`. No web imports, no writes. One statement for the checks and one for the hidden titles.
+- [ ] `Offer(words, patterns, id)` (`patterns` are the new ones; `id` per D5) and `NoOffer(already_let_through)`. `offers(conn, rules, exceptions, *, now) -> dict[Rule, Offer | NoOffer]`, one entry for each rule passed in. No web imports, no writes, no user-visible text. One statement for the checks and at most one for the hidden titles.
 
 **Verify:** `uv run pytest tests/test_title_rule_narrow.py tests/test_title_rule_audit_flag.py -q` passes.
 **Commit:** `feat(rules): work out which words set a rule's good matches apart (#1537)`
 
 ### Task 4: The gates (needs a deep review)
-**Files:** `src/findajob/user_rules.py`, `src/findajob/title_rule_audit.py`, new `tests/test_title_rule_narrow_gate.py`, `tests/test_title_rule_restore.py`
+**Files:** `src/findajob/user_rules.py`, `src/findajob/title_rule_audit.py`, `src/findajob/web/routes/jobs.py`, new `tests/test_title_rule_narrow_gate.py`, `tests/test_title_rule_restore.py`
 
 - [ ] Failing tests:
   - narrowing writes the exception, restores the good matches, records `kept` and writes one `config_changes` row;
   - a job another rule or an excluded employer hides stays hidden;
   - a job the user acted on is untouched, and `feedback_log` never changes;
-  - a stale `seen` and a second click change nothing;
-  - a locked database fails before the file changes;
-  - a restore error puts the old exceptions back;
+  - a stale `seen` answers `changed` and changes nothing;
+  - a second click answers `done` with 0 restored, and undo on a rule with no exceptions answers `done`;
+  - a locked database answers `not_saved` from both gates, with the file unchanged;
+  - a restore error puts the old exceptions back, and the loaded rules match the file again;
   - a write error answers `not_saved`;
-  - undo clears the exceptions, hides new matches again and leaves restored jobs alone;
+  - undo clears the exceptions, hides new matches again and leaves restored jobs alone, and lists the removed patterns in its history row;
+  - narrow, store 6 low checks, undo: the rule is picked for checks again;
+  - "Hide jobs like this" with the text of a narrowed rule clears its exceptions;
   - narrowing a suggested rule keeps its proposal `applied`, and a later revert removes both the rule and the exceptions.
 - [ ] Split the restore out of `after_rule_removed` into a shared helper. Add `after_rule_narrowed`, which records `kept`. The behaviour of `after_rule_removed` does not change.
 - [ ] Add the two gates per D6 to D9.
@@ -232,9 +280,9 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
   - each gate status redirects to the right notice, for `next=next` and for Learned;
   - a malformed id is a 404, and a malformed `seen` counts as changed;
   - a cross-site post is refused;
-  - the card has three buttons with an offer and the current two without;
-  - strings 1, 2, 4 to 8 and 12 match word for word, and no pattern appears in the HTML;
-  - the summary card is unchanged and derives nothing;
+  - the card has three buttons with an offer; without one it has two buttons **and** the reason sentence at the end of the line (string 3, or string 9 when the rule already lets every good match through);
+  - strings 1 to 9 and 12 match word for word, and no pattern appears in the HTML;
+  - the summary card is unchanged, shows neither new button nor sentence, and derives nothing;
   - an unreadable rules file still answers 200.
 - [ ] Add both POST routes. Add `rule_narrowed` and `rule_widened` to `DONE_CODES` and the two notice functions, and `rule_changed` and `rule_not_saved` to `ERROR_CODES` and the Next steps `NOTICES`.
 - [ ] Read the exceptions before the database snapshot. Derive offers only for flagged rules that get their own card; the page can poll every 10 seconds.
@@ -246,7 +294,8 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 **Files:** `src/findajob/web/learned.py` (`rules_card`), `src/findajob/web/routes/learned.py`, `src/findajob/web/routes/filter_proposals.py`, `src/findajob/web/templates/learned/_rule_check.html`, `learned.html`, `rules.html`, `tests/test_web_learned_rule_check.py`, `tests/test_web_user_rule_undo.py`
 
 - [ ] Failing tests:
-  - a flagged rule with an offer shows strings 1 and 3 on both pages;
+  - a flagged rule with an offer shows strings 1 and 2 under the flag line on both pages;
+  - a flagged rule without one shows string 3 there, or string 9 when it already lets every good match through;
   - a narrowed rule of each kind (suggested, user, starting) shows strings 9 and 11, also when not flagged;
   - a hand-written exception shows string 10;
   - an orphan exception shows nothing;
@@ -263,9 +312,7 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 **Commit:** `docs: per-rule title exceptions (#1537)`
 
 ### Order
-- Task 1 first.
-- Tasks 2 and 3 in parallel, in separate worktrees. Both add to `title_rule_audit.py`, in different places, so expect a small merge.
-- Then 4, 5, 6, 7 in order. Tasks 5 and 6 share files.
+- Tasks 1 to 7 in order. Tasks 2 and 3 are independent of each other. Tasks 5 and 6 share files.
 
 ## Documentation Impact
 
@@ -278,7 +325,7 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 - `docs/architecture/models-and-paths.md` and `find-prep-learn.md`: the pre-filter row and the title-rule check row.
 - `docs/architecture/data-ownership.md`: a `kept` decision also marks a narrowing.
 - `docs/usage.md`: the Next steps table row and the Learned "Rules in use" bullet.
-- `docs/troubleshooting.md`: the new health-check line, and exceptions in the overlap row.
+- `docs/troubleshooting.md`: exceptions in the overlap row.
 - `docs/superpowers/specs/2026-12-14-1474-title-rule-audit-design.md`: the Follow-ups line points to this plan.
 - `CHANGELOG.md`, `[Unreleased]` → `### Added`: the feature, "No migration is required", and what a rollback does.
 - Docstrings: `scorer_prefilter`, `config_loader`, `user_rules`, `title_rule_audit`.
@@ -300,29 +347,12 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 | Acceptance criterion | Tasks |
 |---|---|
 | A rule carries its own exceptions, for that rule only | 1, 2 |
-| The user can narrow a flagged rule in plain words | 3, 4, 5, 6 (limited by open question 2) |
+| The user can narrow a flagged rule in plain words, when a safe set of words exists | 3, 4, 5, 6 |
 | Exceptions apply before the reject; `context_suppressors` unchanged | 2 |
 | Shape documented; an existing file loads unchanged | 1, 7 |
 | Tests: passes its own rule, another rule still hides it | 2 |
 
-- [ ] Every string on screen is in the approved table.
+- [ ] Every string on screen is in the table above.
 - [ ] No placeholder text is left.
 - [ ] `Rule`, `Offer.id` and the status names agree across Tasks 1 to 6.
 - [ ] Examples are field-neutral and name no person, host or instance.
-
-## Open questions
-
-1. **What does an exception let through?**
-   - (a) Any title the rule matches that contains a distinguishing word. **Recommended**: variants of a good title get through, and the scorer still judges each one.
-   - (b) Only the exact good titles. It never lets through too much, but the next small variation is hidden again without anyone seeing it.
-2. **What if no safe exception exists?** For example, a good match is titled only "Development Director", which is the rule itself.
-   - (a) Show today's two buttons. **Recommended**: any exception there would either hide similar good jobs or amount to removing the rule.
-   - (b) Offer exact titles as a fallback. The button would always be there, with the weakness of 1(b).
-
-   The issue says the user "can choose" this when a rule is flagged, so (a) needs explicit approval and a line in the issue's Decisions.
-
-## Rulings (2026-12-22; these override the sections above)
-
-1. An exception lets through any title with one of the distinguishing words (1a).
-2. When no safe word exists, the third button is not shown (2a), and the page says in plain words why it is missing. That sentence is a new string and needs approval.
-3. Nothing is built until every string is approved, after the review of this plan.
