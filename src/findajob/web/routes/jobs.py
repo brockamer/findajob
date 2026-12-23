@@ -22,9 +22,10 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader, posting_tidy, urlcheck, user_rules
+from findajob import actions, config_loader, posting_tidy, search_pause, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
@@ -32,8 +33,9 @@ from findajob.prep.briefing import has_kept_briefing
 from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
-from findajob.web import decide, job_actions, job_documents, job_story, posting_view, return_to
-from findajob.web.all_jobs import origin_from
+from findajob.web import accept_offer, decide, job_actions, job_documents, job_story, posting_view, return_to
+from findajob.web.all_jobs import ListState, origin_from
+from findajob.web.all_jobs_bulk import LIST_CHANGED
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
@@ -371,8 +373,15 @@ def job_page(
         if listen is not None:
             next(s for s in steps if s.current).extra["listen"] = listen
 
+    accepted = actions.offer_accepted(db, row["id"])
     pill_label, pill_tone = job_story.status_pill(
-        stage, synthetic=synthetic, dupe=dupe, has_briefing=kept_briefing, drafting=drafting, set_aside=set_aside
+        stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        has_briefing=kept_briefing,
+        drafting=drafting,
+        set_aside=set_aside,
+        accepted=accepted,
     )
 
     learned = None
@@ -393,18 +402,32 @@ def job_page(
         current_reason=row["reject_reason"] or "",
         short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
         weak_match=actions.is_weak_match(row["relevance_score"]),
+        accepted=accepted,
     )
     if row["archived_at"] is not None:
         # An archived job offers only Bring back: no Research or Applied on a job the user's lists leave out (#1465).
         panel = job_actions.archived_panel()
+    # The sheet is read only when the panel offers the button: at Offer, not accepted, not archived.
+    accept_sheet = None
+    if any(b.sheet == job_actions.SHEET_ACCEPT for b in panel.buttons):
+        accept_sheet = accept_offer.sheet_view(db, row["id"], request.app.state.base_root)
     query = request.query_params
+    # What "I accepted this offer" just did; the card is absent when the job no longer fits it (#1468).
+    outcome = accept_offer.parse_result(query)
+    accept_card = None
+    if outcome:
+        paused = search_pause.state(request.app.state.base_root).paused
+        accept_card = accept_offer.result_lines(db, row["id"], outcome, paused=paused)
     action_notice = _action_notice(query.get("action_error", ""))
     notes_notice = ""
     if query.get("done") == "notes_saved":
         # "Notes saved." shows by the notes (the redirect lands there); an error notice stays in the actions block.
         notes_notice = job_actions.done_notice("notes_saved")
     else:
-        action_notice = action_notice or job_actions.done_notice(query.get("done", ""))
+        done = query.get("done", "")
+        action_notice = (
+            action_notice or job_actions.done_notice(done) or accept_offer.done_notice(done, stage, accepted)
+        )
     # "Marked as applied" shows only while the undo window is open, so a reload after it shows nothing.
     toast_message = (
         job_actions.applied_toast(synthetic)
@@ -443,6 +466,10 @@ def job_page(
         "voice_lines": job_documents.cover_voice_lines(folder, docs),
         "day_of": _saved_day,
         "panel": panel,
+        "accept_sheet": accept_sheet,
+        "accept_words": accept_offer,
+        "accept_card": accept_card,
+        "withdrawn_url": ListState(view="withdrew").url(),
         "action_notice": action_notice,
         "notes_notice": notes_notice,
         "toast_message": toast_message,
@@ -502,11 +529,18 @@ _OUTCOME_CODES = {
 }
 
 
+# The accept sheet's list of open applications went stale. Its words are the All jobs list's own,
+# which ``job_actions`` cannot import.
+_LIST_CHANGED_CODE = "list_changed"
+
+
 def _action_notice(code: str) -> str:
     """The sentence for a fixed ``?action_error=`` code, or "" for anything else (never echoed).
 
     A free-mode code carries the live sentence, and reads as nothing once the refusal has lifted.
     """
+    if code == _LIST_CHANGED_CODE:
+        return LIST_CHANGED
     if code in job_actions.FREE_KINDS:
         return _free_mode_notice("free_mode_refused", job_actions.FREE_KINDS[code])
     return job_actions.notice(code)
@@ -776,6 +810,57 @@ def offer(
     origin: Origin | None = Depends(_origin),  # noqa: B008
 ) -> RedirectResponse:
     return _back(fingerprint, error=_error_code(actions.request_offer(db, fingerprint)), origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/accepted")
+async def accept_job_offer(
+    request: Request,
+    fingerprint: str,
+    pause_search: str = Form(""),
+    withdraw: str = Form(""),
+    archive_waiting: str = Form(""),
+    seen: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """ "I accepted this offer" (#1468): one ``request_accept_offer`` call, off the event loop.
+
+    A checkbox is ticked when its field is present. Whenever steps ran, the answer carries the
+    result for the card (``accept_offer.result_pairs``), also when the offer itself could not be
+    marked, so that is checked before the refusals.
+    """
+    result = await run_in_threadpool(
+        actions.request_accept_offer,
+        db,
+        fingerprint,
+        pause_search=bool(pause_search),
+        withdraw=bool(withdraw),
+        seen=seen,
+        archive_waiting=bool(archive_waiting),
+        base=request.app.state.base_root,
+    )
+    if result.outcome == "not_found":
+        raise HTTPException(status_code=404, detail="job not found")
+    if pairs := accept_offer.result_pairs(result):
+        query = urlencode([*(origin.pairs() if origin else []), *pairs])
+        return RedirectResponse(f"{job_page_url(fingerprint)}?{query}{_ACTIONS_ANCHOR}", status_code=303)
+    if result.outcome == "already":
+        return _back(fingerprint, done=accept_offer.DONE_ALREADY, origin=origin)
+    error = _LIST_CHANGED_CODE if result.outcome == "changed" else _OUTCOME_CODES[result.outcome]
+    return _back(fingerprint, error=error, origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/not-accepted")
+def unaccept_job_offer(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """Take the accepted mark off; nothing else changes. A second click (``already``) says nothing."""
+    result = actions.request_unaccept_offer(db, fingerprint)
+    error = _error_code(result)
+    done = accept_offer.DONE_REMOVED if result.outcome == "done" else None
+    return _back(fingerprint, done=done, error=error, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/they-passed")

@@ -140,6 +140,26 @@ def _offer(base: Path) -> None:
     _job(base, "offer", _pack_files(), [("briefing_ready", R), ("interview", IV), ("offer", END)])
 
 
+def _offer_with_the_sheet(base: Path) -> None:
+    """An offer whose accept sheet lists another application and a waiting job (#1468)."""
+    _offer(base)
+    seed_job(base, fingerprint="app", stage="applied", title="Dock Supervisor")
+    seed_job(base, fingerprint="wait", stage="scored", title="Stock Clerk")
+
+
+def _offer_accepted(base: Path) -> None:
+    _offer(base)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_by) "
+            "VALUES ('id-fp', 'offer_accepted', '0', '1', 'user')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _outreach(base: Path) -> None:
     folder = make_folder(base, "spec", {"briefing.md": "# Briefing\nThey run a grants team."})
     job_id = seed_job(
@@ -245,6 +265,8 @@ VARIANTS: list[tuple[str, Callable[[Path], None], str]] = [
     ("applied-with-snapshot", _applied_with_snapshot, "Applied"),
     ("interviewing", _interviewing, "Interviewing"),
     ("offer", _offer, "Offer"),
+    ("offer-with-the-accept-sheet", _offer_with_the_sheet, "Offer"),
+    ("offer-accepted", _offer_accepted, "Offer accepted"),
     ("synthetic-outreach", _outreach, "Outreach"),
     ("rejected", _rejected, "You passed"),
     ("rejected-duplicate", _rejected_duplicate, "Already listed"),

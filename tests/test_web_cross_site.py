@@ -267,6 +267,8 @@ JOB_ROUTE_STAGES: dict[str, str] = {
     "hide-like-this": "scored",
     "notes": "scored",
     "posting": "applied",
+    "accepted": "offer",
+    "not-accepted": "offer",
 }
 EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -299,6 +301,8 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/hide-like-this"),
         ("POST", "/jobs/{fingerprint}/notes"),
         ("POST", "/jobs/{fingerprint}/posting"),
+        ("POST", "/jobs/{fingerprint}/accepted"),
+        ("POST", "/jobs/{fingerprint}/not-accepted"),
         # Not a stage action: it tidies the posting text. Its cross-site test is in test_web_posting_tidy_route.py.
         ("POST", "/jobs/{fingerprint}/posting/tidy"),
     }
@@ -364,6 +368,17 @@ def _seed_for_route(base: Path, route: str) -> None:
         cols = {"raw_jd_text": None, "prep_folder_path": str(folder)}
     job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route], **cols)
     seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
+    if route == "not-accepted":  # there is a mark to take back only if one is written first
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            conn.execute(
+                "INSERT INTO audit_log (job_id, field_changed, old_value, new_value, changed_by) "
+                "VALUES (?, 'offer_accepted', '0', '1', 'user')",
+                (job_id,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
     # The undo routes restore the stage the audit trail says came before.
     prior = {
         "undo-applied": "materials_drafted",
@@ -404,7 +419,7 @@ def test_every_job_page_post_rejects_cross_site(
     trail as they were, no feedback, no subprocess, and no rule written."""
     import sqlite3
 
-    from findajob import actions, config_loader
+    from findajob import actions, config_loader, search_pause
     from tests.job_page_seed import make_base
 
     base = make_base(tmp_path, monkeypatch)
@@ -426,9 +441,16 @@ def test_every_job_page_post_rejects_cross_site(
             rows = tuple(tuple(map(tuple, conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall())) for t in tables)
         finally:
             conn.close()
-        return (*rows, rules.read_bytes(), profile.read_bytes())
+        return (*rows, rules.read_bytes(), profile.read_bytes(), search_pause.state(base).paused)
 
     before = snapshot()
+    # The accept sheet's digest of the open applications, so a same-site post would succeed.
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        seen = actions.applications_digest(actions.open_applications(conn, "id-fp"))
+    finally:
+        conn.close()
     headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
     if route in _HTMX_JOB_ROUTES:
         headers["HX-Request"] = "true"  # so the 403 is the middleware's, not the HTMX gate's
@@ -439,6 +461,10 @@ def test_every_job_page_post_rejects_cross_site(
         "pattern": r"\bdock\s+supervisor\b",
         "sentence": "Night shifts",
         "notes": "Written by another site",
+        "pause_search": "1",
+        "withdraw": "1",
+        "archive_waiting": "1",
+        "seen": seen,
         "posting": "A posting written by another site, long enough to be saved as the job description.",
     }
     with patch("subprocess.Popen") as popen:

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import config_loader
+from findajob import actions, config_loader
 from findajob.web import all_jobs, job_story
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
@@ -949,3 +949,24 @@ def test_all_jobs_js_runs_the_bulk_bar_without_words_or_history() -> None:
     for sentence in ("Move ", "Archive ", "Pass on", "withdrawn", "selected", "Yes, do it"):
         assert sentence not in js, sentence
     assert "innerHTML" not in js and "pushState" not in js and "history." not in js
+
+
+@pytest.mark.parametrize("rows_param", ["", "&rows=compact"])
+def test_an_accepted_offer_wears_its_badge_in_full_and_compact_rows(
+    base: Path, client: TestClient, rows_param: str
+) -> None:
+    """#1468: the Offer and All lists say "Offer accepted"; a plain offer still says "Offer"."""
+    seed_job(base, fingerprint="acc", stage="offer", title="Dock Lead")
+    seed_job(base, fingerprint="plain", stage="offer", title="Route Planner", company="Northfield Depot")
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        result = actions.request_accept_offer(
+            conn, "acc", pause_search=False, withdraw=False, seen="", archive_waiting=False, base=base
+        )
+    finally:
+        conn.close()
+    assert result.outcome == "done"
+    for view in ("offer", "all"):
+        text = _list_text(_get(client, f"/jobs/?view={view}{rows_param}"))
+        assert text.count("Offer accepted") == 1, (view, text)

@@ -1016,6 +1016,74 @@ button.chip:hover {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* An accepted offer (#1468): the result card, and pieces that fall once when motion is allowed. */
+.accept-card {
+  position: relative;
+  overflow: hidden;
+  margin: 0 0 12px;
+}
+.accept-card h2 {
+  margin: 0 0 8px;
+}
+.accept-card p {
+  margin: 4px 0;
+}
+.accept-card .job-buttons {
+  margin-top: 10px;
+}
+.confetti {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .confetti {
+    display: block;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .confetti span {
+    position: absolute;
+    top: -14px;
+    width: 8px;
+    height: 12px;
+    background: var(--accent);
+    opacity: 0;
+    animation: confetti-fall 2s ease-in forwards;
+  }
+  .confetti span:nth-child(4n + 2) {
+    background: var(--good);
+  }
+  .confetti span:nth-child(4n + 3) {
+    background: var(--warn);
+  }
+  .confetti span:nth-child(4n) {
+    background: var(--violet);
+  }
+  .confetti span:nth-child(1) { left: 4%; }
+  .confetti span:nth-child(2) { left: 11%; animation-delay: 0.3s; }
+  .confetti span:nth-child(3) { left: 18%; animation-delay: 0.1s; }
+  .confetti span:nth-child(4) { left: 25%; animation-delay: 0.45s; }
+  .confetti span:nth-child(5) { left: 32%; animation-delay: 0.2s; }
+  .confetti span:nth-child(6) { left: 39%; animation-delay: 0.05s; }
+  .confetti span:nth-child(7) { left: 46%; animation-delay: 0.35s; }
+  .confetti span:nth-child(8) { left: 53%; animation-delay: 0.15s; }
+  .confetti span:nth-child(9) { left: 60%; animation-delay: 0.4s; }
+  .confetti span:nth-child(10) { left: 67%; }
+  .confetti span:nth-child(11) { left: 74%; animation-delay: 0.25s; }
+  .confetti span:nth-child(12) { left: 81%; animation-delay: 0.5s; }
+  .confetti span:nth-child(13) { left: 88%; animation-delay: 0.1s; }
+  .confetti span:nth-child(14) { left: 95%; animation-delay: 0.3s; }
+  @keyframes confetti-fall {
+    from {
+      transform: translateY(0) rotate(0);
+      opacity: 1;
+    }
+    to {
+      transform: translateY(220px) rotate(320deg);
+      opacity: 0;
+    }
+  }
+}
 .sheet-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1043,6 +1111,24 @@ button.chip:hover {
   list-style: none;
   margin: 8px 0;
   padding: 0;
+}
+.accept-offer[inert] {
+  opacity: 0.6;
+}
+.accept-step {
+  margin: 14px 0;
+}
+.accept-step label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 600;
+}
+.accept-step label input {
+  margin-top: 4px;
+}
+.accept-step p {
+  margin: 4px 0;
 }
 .doc-actions audio {
   max-width: 100%;
