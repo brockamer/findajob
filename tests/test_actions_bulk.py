@@ -301,3 +301,14 @@ def test_notices_false_sends_none_and_the_default_still_sends_one_per_company(mo
         _job(db, "applied", fp=fp, company=company)
     actions.request_bulk(db, "withdrew", ["d", "e", "f"])
     assert sent == ["Acme", "Globex", "Initech"]
+
+
+def test_a_given_gate_replaces_the_actions_own_gate_for_that_call_only(monkeypatch, db):
+    own = recorder(monkeypatch, "request_withdraw")
+    answers = {"d": "done", "e": "wrong_stage"}
+    result = actions.request_bulk(
+        db, "withdrew", ["d", "e"], notices=False, gate=lambda conn, fp, reason: ActionResult(answers[fp])
+    )
+    assert (result.changed, result.skipped, own) == (("d",), ("e",), [])
+    actions.request_bulk(db, "withdrew", ["d"], notices=False)
+    assert len(own) == 1

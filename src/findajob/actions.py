@@ -2014,21 +2014,28 @@ def _transition_stage(
     *,
     changed_by: str | None = None,
     expect_stage: str | None = None,
+    also_require: tuple[str, tuple[str, ...]] = ("", ()),
+    same_commit: Callable[[], None] | None = None,
 ) -> None:
     """Apply a plain stage transition: UPDATE, audit, log. No folder work.
 
     With ``expect_stage`` the ``UPDATE`` lands only while the row is still at that
     stage and no prep task of the job runs; otherwise :class:`StageMoved` is raised
-    and nothing is written.
+    and nothing is written. ``also_require`` (SQL starting with ``AND``, and its
+    parameters) adds conditions to that same ``UPDATE``; it needs ``expect_stage``.
+    ``same_commit`` runs once the ``UPDATE`` has landed, and what it writes commits with it.
     """
     now = datetime.now(UTC).isoformat()
     guard, guard_params = _stage_guard(expect_stage)
+    also, also_params = also_require
     cur = db.execute(
-        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=? WHERE id=?" + guard,
-        (new_stage, now, now, job["id"], *guard_params),
+        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=? WHERE id=?" + guard + also,
+        (new_stage, now, now, job["id"], *guard_params, *also_params),
     )
     if expect_stage is not None:
         _require_landed(db, cur)
+    if same_commit is not None:
+        same_commit()
     # Stage UPDATE + audit row commit as one transaction (#958): write_audit's
     # default commit flushes both, so the stage never lands without its audit row.
     write_audit(db, job["id"], "stage", job["stage"], new_stage, changed_by=changed_by)
@@ -2970,8 +2977,8 @@ def request_offer(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     the board re-renders the row either way; nothing is written) -> a stage outside
     :data:`OFFER_FROM` (``wrong_stage``) -> stage change, one conditional ``UPDATE``
     that needs the stage read here and no running prep task; a miss is named by
-    :func:`_missed_write`. Once the stage has landed, an ``offer_accepted`` mark left
-    from an earlier offer is cleared (#1468): a new offer has not been accepted.
+    :func:`_missed_write`. An ``offer_accepted`` mark left from an earlier offer is cleared
+    in the same transaction (#1468): a new offer has not been accepted.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
@@ -2981,10 +2988,16 @@ def request_offer(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     if job["stage"] not in OFFER_FROM:
         return ActionResult("wrong_stage", stage=job["stage"])
     try:
-        _transition_stage(db, job, "offer", event_name="web_offer", expect_stage=job["stage"])
+        _transition_stage(
+            db,
+            job,
+            "offer",
+            event_name="web_offer",
+            expect_stage=job["stage"],
+            same_commit=lambda: _clear_old_accept_mark(db, job["id"]),
+        )
     except StageMoved:
         return _missed_write(db, job["id"], "offer")
-    _clear_old_accept_mark(db, job["id"])
     return ActionResult("done", stage="offer")
 
 
@@ -3003,7 +3016,13 @@ def request_un_interview(db: sqlite3.Connection, fingerprint: str) -> ActionResu
     return ActionResult("done", stage=un_interview_job(db, job))
 
 
-def request_withdraw(db: sqlite3.Connection, fingerprint: str, *, notify: bool = True) -> ActionResult:
+def request_withdraw(
+    db: sqlite3.Connection,
+    fingerprint: str,
+    *,
+    notify: bool = True,
+    accepting: tuple[str, str] | None = None,
+) -> ActionResult:
     """Withdraw from an application. Board ``/withdraw``.
 
     ``notify=False`` (the All jobs batch, ``request_bulk``) skips the waitlist notice;
@@ -3013,6 +3032,10 @@ def request_withdraw(db: sqlite3.Connection, fingerprint: str, *, notify: bool =
     (``already``) -> a stage outside :data:`WITHDRAW_FROM` (``wrong_stage``) -> stage
     change, one conditional ``UPDATE`` that needs the stage read here and no running
     prep task (a miss is named by :func:`_missed_write`) -> the waitlist resurface notice.
+
+    ``accepting`` is ``(stage the page showed, id of the offer being accepted)`` (#1468). The same
+    ``UPDATE`` then also needs this job unarchived and at that stage, and the other job still an
+    offer that can be accepted. A miss is ``wrong_stage``.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
@@ -3021,8 +3044,21 @@ def request_withdraw(db: sqlite3.Connection, fingerprint: str, *, notify: bool =
         return ActionResult("already", stage="withdrawn")
     if job["stage"] not in WITHDRAW_FROM:
         return ActionResult("wrong_stage", stage=job["stage"])
+    also_require: tuple[str, tuple[str, ...]] = ("", ())
+    if accepting is not None:
+        shown_stage, offer_id = accepting
+        if job["stage"] != shown_stage:
+            return ActionResult("wrong_stage", stage=job["stage"])
+        also_require = (f" AND archived_at IS NULL AND EXISTS ({_OPEN_OFFER_SQL})", (offer_id,))
     try:
-        _transition_stage(db, job, "withdrawn", event_name="web_withdrawn", expect_stage=job["stage"])
+        _transition_stage(
+            db,
+            job,
+            "withdrawn",
+            event_name="web_withdrawn",
+            expect_stage=job["stage"],
+            also_require=also_require,
+        )
     except StageMoved:
         return _missed_write(db, job["id"], "withdrawn")
     if notify:
@@ -3461,6 +3497,7 @@ def request_bulk(
     *,
     reason: str | None = None,
     notices: bool = True,
+    gate: Callable[[sqlite3.Connection, str, str | None], ActionResult] | None = None,
 ) -> BulkResult:
     """Run one per-job gate over many jobs and sort the outcomes (#1463).
 
@@ -3479,7 +3516,8 @@ def request_bulk(
     or an event write failing) has still changed its job: the rollback covers only the open
     transaction. Pass and withdrew call their gate with ``notify=False``;
     one waitlist notice per company goes after the loop, unless ``notices=False`` (#1468), which
-    sends none. One ``bulk_action`` event logs the counts.
+    sends none. One ``bulk_action`` event logs the counts. ``gate`` replaces the action's own gate
+    (accepting an offer adds conditions to the withdrawal).
     """
     if action not in _BULK_GATES:
         raise ValueError(f"unknown bulk action {action!r}")
@@ -3492,7 +3530,7 @@ def request_bulk(
         raise ValueError(f"a batch is at most {BULK_CAP} jobs, got {len(fps)}")
     if db.in_transaction:
         raise RuntimeError("request_bulk needs a connection with no open transaction")
-    gate = _BULK_GATES[action]
+    gate = gate or _BULK_GATES[action]
     changed: list[str] = []
     already: list[str] = []
     skipped: list[str] = []
@@ -3545,6 +3583,12 @@ _ACCEPT_MARK_SQL = (
 OFFER_ACCEPTED_SQL = f"(jobs.stage = 'offer' AND {_ACCEPT_MARK_SQL})"
 """SQL boolean on a ``jobs`` row: the job is at Offer and marked as accepted."""
 
+_OPEN_OFFER_SQL = (
+    "SELECT 1 FROM jobs AS won WHERE won.id=? AND won.stage='offer' AND won.archived_at IS NULL "
+    "AND (won.dupe_of IS NULL OR won.dupe_of = '')"
+)
+"""One row while a job is an offer that can be accepted: the stage and flags :func:`_accept_refusal` needs."""
+
 
 @dataclass(frozen=True)
 class AcceptResult:
@@ -3576,13 +3620,17 @@ def _accept_mark_stands(db: sqlite3.Connection, job_id: str) -> bool:
 
 
 def _clear_old_accept_mark(db: sqlite3.Connection, job_id: str) -> None:
-    """Clear a mark from an earlier offer. Never raises: the offer itself is already recorded."""
+    """Clear a mark from an earlier offer, inside the transaction that records the new one.
+
+    A failure is logged and the offer still commits: SQLite undoes only the failed statement. If
+    the error ended the whole transaction, the offer is gone too, so it is raised.
+    """
     try:
         if _accept_mark_stands(db, job_id):
-            write_audit(db, job_id, OFFER_ACCEPTED_FIELD, "1", "0", changed_by="user")
+            write_audit(db, job_id, OFFER_ACCEPTED_FIELD, "1", "0", changed_by="user", commit=False)
     except Exception as exc:
-        if db.in_transaction:
-            db.rollback()
+        if not db.in_transaction:
+            raise
         _log_accept_step(job_id, "clear_mark", exc)
 
 
@@ -3697,19 +3745,33 @@ def _accept_pause(job_id: str, base: Path | str | None) -> Literal["done", "alre
     return "already" if before else "done"
 
 
-def _accept_withdraw(db: sqlite3.Connection, job_id: str, targets: Sequence[str]) -> tuple[BulkResult, bool]:
-    """Mark ``targets`` as Withdrew, :data:`BULK_CAP` at a time, with no notices.
+def _accept_withdraw(
+    db: sqlite3.Connection, job_id: str, applications: Sequence[tuple[str, str]]
+) -> tuple[BulkResult, bool]:
+    """Mark ``applications`` as Withdrew, :data:`BULK_CAP` at a time, with no notices.
 
+    Each is ``(fingerprint, stage the page showed)``. One that has moved or been archived since is
+    skipped, and so is every one left once ``job_id`` is no longer an offer that can be accepted.
     Returns the result and whether something other than a locked database stopped it. It stops at
     the first chunk that could not finish.
     """
+    shown = dict(applications)
+    targets = list(shown)
+    refused: set[str] = set()  # kept here: a chunk that raises returns no result
+
+    def gate(conn: sqlite3.Connection, fp: str, reason: str | None) -> ActionResult:
+        result = request_withdraw(conn, fp, notify=False, accepting=(shown[fp], job_id))
+        if result.outcome not in ("done", "already"):
+            refused.add(fp)
+        return result
+
     changed: list[str] = []
     skipped: list[str] = []
     not_tried: list[str] = []
     other_error = False
     for start in range(0, len(targets), BULK_CAP):
         try:
-            part = request_bulk(db, "withdrew", targets[start : start + BULK_CAP], notices=False)
+            part = request_bulk(db, "withdrew", targets[start : start + BULK_CAP], notices=False, gate=gate)
         except Exception as exc:
             if db.in_transaction:
                 db.rollback()
@@ -3724,7 +3786,8 @@ def _accept_withdraw(db: sqlite3.Connection, job_id: str, targets: Sequence[str]
             except sqlite3.Error as read_exc:
                 _log_accept_step(job_id, "withdraw_read", read_exc)
             changed += [fp for fp in rest if fp in withdrawn]
-            not_tried += [fp for fp in rest if fp not in withdrawn]
+            skipped += [fp for fp in rest if fp in refused - withdrawn]
+            not_tried += [fp for fp in rest if fp not in withdrawn | refused]
             other_error = not (isinstance(exc, sqlite3.OperationalError) and _locked(exc))
             break
         changed += [*part.changed, *part.already]
@@ -3771,7 +3834,10 @@ def request_accept_offer(
     now (``changed``). A locked database is ``busy``. None of these does anything.
 
     Then, each step ticked: pause; withdraw exactly the applications listed under that lock,
-    through :func:`request_withdraw`, with no notices; sweep the default lists at any age. The
+    through :func:`request_withdraw`, with no notices; sweep the default lists at any age. An
+    application is withdrawn only while it is as the page showed it and this job is still an offer
+    that can be accepted; otherwise it is ``skipped``. The sweep does not run once this job is not
+    (``sweep`` is ``None``). The
     mark is written LAST (:func:`_write_accept_mark`), so a run that dies part way leaves the job
     unmarked and a second run completes it. A step that fails is logged
     (``offer_accept_step_incomplete``) and the next one still runs; nothing is rolled back. If
@@ -3782,7 +3848,7 @@ def request_accept_offer(
     """
     if db.in_transaction:
         raise RuntimeError("request_accept_offer needs a connection with no open transaction")
-    targets: list[str] = []
+    targets: list[tuple[str, str]] = []
     moved = False
     try:
         db.execute("BEGIN IMMEDIATE")
@@ -3791,7 +3857,7 @@ def request_accept_offer(
         if job is not None and refused is None and withdraw:
             applications = open_applications(db, job["id"])
             moved = applications_digest(applications) != seen
-            targets = [row["fingerprint"] for row in applications]
+            targets = [(row["fingerprint"], row["stage"]) for row in applications]
         db.rollback()  # nothing was written; let the steps take their own locks
     except sqlite3.OperationalError as exc:
         db.rollback()
@@ -3813,9 +3879,12 @@ def request_accept_offer(
     sweep_failed = False
     if archive_waiting:
         try:
-            sweep = request_archive_sweep(db, SWEEP_DEFAULT_DAYS, SWEEP_DEFAULT_LISTS, any_age=True)
-            if sweep.outcome == "busy":
-                _log_accept_step(job_id, "archive")
+            if db.execute(_OPEN_OFFER_SQL, (job_id,)).fetchone() is None:
+                _log_accept_step(job_id, "archive", StageMoved())
+            else:
+                sweep = request_archive_sweep(db, SWEEP_DEFAULT_DAYS, SWEEP_DEFAULT_LISTS, any_age=True)
+                if sweep.outcome == "busy":
+                    _log_accept_step(job_id, "archive")
         except Exception as exc:
             if db.in_transaction:
                 db.rollback()
