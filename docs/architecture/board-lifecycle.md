@@ -64,7 +64,7 @@ The table lists the POST endpoints and where each is used. The tab names in the 
 | Undo your own rule | `POST /learned/my-rules/{rule_id}/undo` | Undo on Learned or the rules page; removes any title rule (`hard_rejects`, any category) through `user_rules.request_remove_title_rule` |
 | Show a flagged rule's jobs again | `POST /learned/title-rules/{rule_id}/show` | **Show these jobs again** on the Next steps card (`next=next`, else Learned); removes the rule through `user_rules.request_remove_title_rule`, restores its good matches and answers 303 with `done=rule_shown&n=<restored>` (#1474) |
 | Keep a flagged rule | `POST /learned/title-rules/{rule_id}/keep` | **Keep hiding them**; records the decision through `user_rules.request_keep_title_rule` and answers 303 with `done=rule_kept`. A rule no longer in the file answers `action_error=rule_gone` on both routes. Keep on a narrowed rule first brings back the good matches its exceptions let through, and answers `action_error=rule_not_saved` when that cannot be saved |
-| Narrow a flagged rule | `POST /learned/title-rules/{rule_id}/narrow` | **Show only the ones like the good matches**, on the same three surfaces; adds exceptions to the rule through `user_rules.request_narrow_title_rule`, restores its good matches and answers `done=rule_narrowed&n=<restored>`, or `action_error=rule_gone`, `rule_changed` or `rule_not_saved` (#1537) |
+| Narrow a flagged rule | `POST /learned/title-rules/{rule_id}/narrow` | **Show only the ones like the good matches**, on the Next steps card, Learned and the rules page; adds exceptions to the rule through `user_rules.request_narrow_title_rule`, restores its good matches and answers `done=rule_narrowed&n=<restored>`, or `action_error=rule_gone`, `rule_changed` or `rule_not_saved` (#1537) |
 | Hide a narrowed rule's titles again | `POST /learned/title-rules/{rule_id}/hide-all` | **Hide those jobs too** on Learned or the rules page; clears the rule's exceptions through `user_rules.request_clear_title_rule_exceptions` and answers `done=rule_widened`, or `action_error=rule_gone` or `rule_not_saved`. Restored jobs stay (#1537) |
 | Update now | `POST /update/now` | The Next steps update card, shown only when the Watchtower address and token are usable. Takes no `next`: always answers 303 to `/next/` with `?done=update_started` or `?action_error=update_failed`. Changes no job |
 
@@ -145,7 +145,7 @@ The decide deck (`GET /decide/`, #1402) posts to `research`, `later`, `pass` and
 | `keep` | `request_promote` | `/promote` |
 | `score-fine` | `request_keep_learned_score` (not a stage change; see Operator-set scores below) | none |
 | `unarchive` | `request_unarchive` (a flag, not a stage: see [Archive](#archive-a-flag-not-a-stage-1465); no board route) | none |
-| `hide-like-this` | `config_loader.add_prefilter_title_pattern` or `append_profile_excluded_category` | `/board/jobs/{fp}/exclude` |
+| `hide-like-this` | `config_loader.add_prefilter_title_pattern` or `append_profile_excluded_category`; a title pattern equal to one of your narrowed rules first clears that rule's exceptions (#1537) | `/board/jobs/{fp}/exclude` |
 | `posting` | `request_save_posting` (not a transition: no stage change; see [Pasting a missing posting](#pasting-a-missing-posting-1575)) | none |
 | `notes` | `save_notes(history=True)` (not a transition: no stage change; answers 303 to `/jobs/{fp}/?done=notes_saved#notes`) | `/board/jobs/{fp}/notes` |
 
