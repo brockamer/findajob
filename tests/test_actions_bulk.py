@@ -287,3 +287,17 @@ def test_a_bulk_applied_marks_the_eligible_jobs_and_skips_the_refused_one(db):
         "WHERE job_id='id_a' AND field_changed='stage' AND new_value='applied'"
     ).fetchone()
     assert row is not None and row[0] == "user" and row[1] == 1
+
+
+def test_notices_false_sends_none_and_the_default_still_sends_one_per_company(monkeypatch, db):
+    sent: list[str] = []
+    monkeypatch.setattr(actions, "notify_waitlist_resurface", lambda conn, company: sent.append(company))
+    for fp, company in [("d", "Acme"), ("e", "Globex"), ("f", "Initech")]:
+        _job(db, "applied", fp=fp, company=company)
+    assert actions.request_bulk(db, "withdrew", ["d", "e", "f"], notices=False).changed == ("d", "e", "f")
+    assert sent == []
+
+    for fp, company in [("d", "Acme"), ("e", "Globex"), ("f", "Initech")]:
+        _job(db, "applied", fp=fp, company=company)
+    actions.request_bulk(db, "withdrew", ["d", "e", "f"])
+    assert sent == ["Acme", "Globex", "Initech"]

@@ -685,3 +685,56 @@ def test_undo_refuses_an_open_transaction(db: sqlite3.Connection) -> None:
     with pytest.raises(RuntimeError):
         actions.request_undo_archive_sweep(db, "sweep-" + "a" * 32)
     db.rollback()
+
+
+# 13 ── any age (#1468) ─────────────────────────────────────────────────────────
+
+
+def test_any_age_archives_a_job_found_today_and_one_with_no_found_date(db: sqlite3.Connection, root: Path) -> None:
+    fresh = _job(db, "scored", fp="fresh", created_at=NOW.strftime("%Y-%m-%d %H:%M:%S"))
+    undated = _job(db, "briefing_ready", fp="undated", created_at=None)
+
+    counts = actions.archive_sweep_counts(db, 30, now=NOW, any_age=True)
+    assert counts == {"waiting": 1, "ready": 1, "later": 0}
+    result = actions.request_archive_sweep(db, 30, actions.SWEEP_DEFAULT_LISTS, now=NOW, any_age=True)
+
+    assert (result.outcome, result.count) == ("done", 2)
+    assert _archived(db) == {fresh, undated}
+    [event] = _events(root, "archive_sweep")
+    assert event["any_age"] is True
+
+
+def test_any_age_keeps_every_other_exclusion_and_undoes_as_one_batch(db: sqlite3.Connection) -> None:
+    swept = _job(db, "scored", fp="swept", created_at=RECENT)
+    old = _job(db, "scored", fp="old", archived_at=_STAMP, archive_batch="older")
+    _job(db, "waitlisted", fp="later")
+    _job(db, "discovered", fp="unscored")
+    for i, stage in enumerate(["applied", "response_received", "interview", "offer", "prep_in_progress"]):
+        _job(db, stage, fp=f"onward{i}")
+    _job(db, "scored", fp="dupe", dupe_of=swept)
+    busy = _job(db, "scored", fp="busy")
+    _task(db, busy, "prep", "running")
+
+    result = actions.request_archive_sweep(db, 30, actions.SWEEP_DEFAULT_LISTS, now=NOW, any_age=True)
+
+    assert result.count == 1
+    assert _archived(db) == {swept, old}
+    assert result.batch is not None
+    assert actions.request_undo_archive_sweep(db, result.batch).count == 1
+    assert _archived(db) == {old}
+
+
+def test_no_days_without_the_any_age_keyword_is_a_value_error(db: sqlite3.Connection) -> None:
+    _job(db, "scored", fp="a")
+    with pytest.raises(ValueError):
+        actions.request_archive_sweep(db, None, ALL, now=NOW)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        actions.archive_sweep_counts(db, None, now=NOW)  # type: ignore[arg-type]
+    assert _archived(db) == set()
+
+
+def test_an_ordinary_sweep_logs_that_it_was_not_any_age(db: sqlite3.Connection, root: Path) -> None:
+    _job(db, "scored", fp="a")
+    actions.request_archive_sweep(db, 30, ALL, now=NOW)
+    [event] = _events(root, "archive_sweep")
+    assert (event["any_age"], event["days"]) == (False, 30)

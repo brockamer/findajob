@@ -633,20 +633,23 @@ class SweepResult:
     count: int = 0
 
 
-def _sweep_where(stages: Sequence[str], cutoff: str) -> tuple[str, tuple[str, ...]]:
+def _sweep_where(stages: Sequence[str], cutoff: str, *, any_age: bool = False) -> tuple[str, tuple[str, ...]]:
     """The one filter for the preview counts and the confirm: ``(condition, params)`` on ``jobs``.
 
     A job matches when it is in one of ``stages``, is not archived, is not a duplicate, has no
     running prep task, and was found before ``cutoff`` (a naive-UTC string). ``datetime()`` reads
     both ``created_at`` formats in the table (``YYYY-MM-DD HH:MM:SS`` and ISO with ``T`` and an
     offset) as UTC; a NULL ``created_at`` gives NULL, which is never ``< ?``, so it is never swept.
+    ``any_age`` drops the age condition and ``cutoff`` is not read (#1468).
     """
     marks = ", ".join("?" for _ in stages)
     where = (
         f"jobs.stage IN ({marks}) AND jobs.archived_at IS NULL AND {_SWEEP_NOT_DUPLICATE_SQL} "
-        f"AND NOT {running_prep_sql('jobs.id')} AND datetime(jobs.created_at) < ?"
+        f"AND NOT {running_prep_sql('jobs.id')}"
     )
-    return where, (*stages, cutoff)
+    if any_age:
+        return where, tuple(stages)
+    return f"{where} AND datetime(jobs.created_at) < ?", (*stages, cutoff)
 
 
 def _sweep_cutoff(days: int, now: datetime | None) -> str:
@@ -656,16 +659,18 @@ def _sweep_cutoff(days: int, now: datetime | None) -> str:
     return day_window_start_utc(days, now=now)
 
 
-def archive_sweep_counts(db: sqlite3.Connection, days: int, *, now: datetime | None = None) -> dict[str, int]:
+def archive_sweep_counts(
+    db: sqlite3.Connection, days: int, *, now: datetime | None = None, any_age: bool = False
+) -> dict[str, int]:
     """How many jobs a sweep of ``days`` days would archive from each list (the preview).
 
     One ``SELECT ... GROUP BY CASE`` with the filter the confirm uses. Every list is a key, ``0``
     when empty. Read-only. ``now`` is a test seam. ``days`` outside ``1..SWEEP_MAX_DAYS`` raises
-    ``ValueError``.
+    ``ValueError``. ``any_age`` counts every age, as the sweep does, and ignores ``days``.
     """
-    cutoff = _sweep_cutoff(days, now)
+    cutoff = "" if any_age else _sweep_cutoff(days, now)
     all_stages = [stage for stages in SWEEP_LISTS.values() for stage in stages]
-    where, params = _sweep_where(all_stages, cutoff)
+    where, params = _sweep_where(all_stages, cutoff, any_age=any_age)
     case_params: list[str] = []
     branches = []
     for name, stages in SWEEP_LISTS.items():
@@ -686,7 +691,12 @@ def _locked(exc: sqlite3.OperationalError) -> bool:
 
 
 def request_archive_sweep(
-    db: sqlite3.Connection, days: int, lists: Sequence[str] | frozenset[str] | set[str], *, now: datetime | None = None
+    db: sqlite3.Connection,
+    days: int,
+    lists: Sequence[str] | frozenset[str] | set[str],
+    *,
+    now: datetime | None = None,
+    any_age: bool = False,
 ) -> SweepResult:
     """Archive every job in the ticked ``lists`` found ``days`` or more local days ago, as one batch (#1466).
 
@@ -704,15 +714,18 @@ def request_archive_sweep(
 
     Writes no ``feedback_log`` row and no ``stage`` audit row, moves no folder, and leaves
     ``stage``, ``stage_updated``, ``updated_at`` and ``prep_folder_path`` alone.
+
+    ``any_age=True`` (accepting an offer, #1468) archives the matching jobs whenever they were
+    found, including today and a job with no found date; ``days`` is then ignored.
     """
-    cutoff = _sweep_cutoff(days, now)
+    cutoff = "" if any_age else _sweep_cutoff(days, now)
     if db.in_transaction:
         # Not ours to join: the select would sit outside our lock and the commit would end the caller's work.
         raise RuntimeError("request_archive_sweep needs a connection with no open transaction")
     stages = [stage for name, stages in SWEEP_LISTS.items() if name in set(lists) for stage in stages]
     if not stages:
         return SweepResult("nothing")
-    where, params = _sweep_where(stages, cutoff)
+    where, params = _sweep_where(stages, cutoff, any_age=any_age)
     batch = "sweep-" + uuid.uuid4().hex
     try:
         db.execute("BEGIN IMMEDIATE")
@@ -731,7 +744,12 @@ def request_archive_sweep(
         return SweepResult("nothing")
     try:
         log_event(
-            "archive_sweep", batch=batch, count=len(landed), days=days, lists=sorted(set(lists) & SWEEP_LISTS.keys())
+            "archive_sweep",
+            batch=batch,
+            count=len(landed),
+            days=None if any_age else days,
+            any_age=any_age,
+            lists=sorted(set(lists) & SWEEP_LISTS.keys()),
         )
     except Exception:
         pass  # the writes are committed; a log failure must not hide that they landed
@@ -3304,7 +3322,12 @@ def _bulk_notices(db: sqlite3.Connection, changed: Sequence[str]) -> None:
 
 
 def request_bulk(
-    db: sqlite3.Connection, action: str, fingerprints: Sequence[str], *, reason: str | None = None
+    db: sqlite3.Connection,
+    action: str,
+    fingerprints: Sequence[str],
+    *,
+    reason: str | None = None,
+    notices: bool = True,
 ) -> BulkResult:
     """Run one per-job gate over many jobs and sort the outcomes (#1463).
 
@@ -3322,7 +3345,8 @@ def request_bulk(
     notices for the jobs already changed. A gate that raises after its own commit (a folder move
     or an event write failing) has still changed its job: the rollback covers only the open
     transaction. Pass and withdrew call their gate with ``notify=False``;
-    one waitlist notice per company goes after the loop. One ``bulk_action`` event logs the counts.
+    one waitlist notice per company goes after the loop, unless ``notices=False`` (#1468), which
+    sends none. One ``bulk_action`` event logs the counts.
     """
     if action not in _BULK_GATES:
         raise ValueError(f"unknown bulk action {action!r}")
@@ -3358,7 +3382,7 @@ def request_bulk(
             else:
                 skipped.append(fp)
     finally:
-        if action in ("pass", "withdrew"):
+        if notices and action in ("pass", "withdrew"):
             _bulk_notices(db, changed)
     try:
         log_event(
