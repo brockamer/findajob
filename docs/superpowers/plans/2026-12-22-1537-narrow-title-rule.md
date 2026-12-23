@@ -359,20 +359,24 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 
 ## Build state (2026-12-23 UTC)
 
-Tasks 1, 2 and 3 are built and committed. Tasks 4 to 7 are not started. No review of the code has run yet.
+Tasks 1, 2 and 3 are built and committed, with the four faults found after them fixed. Tasks 4 to 7 are not started. No review of the code has run yet.
 
-**Fix before Task 4**
+**Where the build differs from the text above**
 
-1. An unknown key in a `rule_exceptions` entry raises `ConfigError`, which stops all scoring, also after a rollback from a later version that adds a field. Ignore and log an unknown key instead; keep refusing a value that cannot be read.
-2. The optional final "s" also applies to words that are not plurals: "news" would let "new" through. After dropping the "s", the word must still pass the always-drop list; otherwise match it literally.
-3. The 2,000 newest hidden jobs are shared by all flagged rules, so a rule that seldom matches may never get an offer. Cap it per rule.
-4. `load_title_rules()` retries without a limit when the cache is reset between its two reads. Bound it.
+- D1, unknown keys: an unknown key in a `rule_exceptions` entry is ignored, not refused. The matcher logs `rule_exceptions_unknown_key` (key names only) once per load. The uncached readers do not log. The writers write the key back, also on an entry whose exceptions were cleared (`except: []`). Removing the rule, or adding it again, drops its whole entry. A missing key or an unreadable value is still refused.
+- D3, loading: `load_title_rules()` tries the cached load 3 times, then reads the file itself and returns all three values from that one read.
+- D4, the final "s": it stays when the word without it is on the always-drop list or is under two letters ("news" becomes `\bnews\b`, so "new" does not pass).
+- D4, hidden jobs: each flagged rule reads the newest 2,000 jobs it hides, its checked good ones aside. At most the newest 20,000 title rejects are looked at, in one statement. A rule that matches none of those gets no offer.
 
 **For Task 5:** `offers()` can raise `ConfigError`; the pages must catch it.
 
-**Tests to add or run**
+**Open questions**
 
-- Tasks 2 and 3: break-the-guard checks. Their tests were never seen failing.
-- `run_audit` reads the exceptions and passes them on.
-- The full focused set again on the final tree (last run: 620 passed, 1 failed on a wrong premise in the test, since rewritten and passing).
-- Not run yet: rule undo, restore, any-category, the filter-proposal routes, job actions and Learned.
+- A good word "leads" becomes `\blead(?:s)?\b`, which also lets the seniority word "lead" through. Only the always-drop list is checked when the "s" is dropped.
+- A good word "sale" under a rule that names "sales" becomes `\bsales?\b`, which lets the rule's own word through. D4 only drops a rule word plus "s" or "es", not the reverse.
+
+**Checks run**
+
+- Break-the-guard checks for Tasks 2 and 3, one guard at a time. Three guards had no test that failed (words the rule matched, jobs an exception already lets through, the offer id's order); each has one now. The `bool(others)` test in `_keeps_hiding_most` cannot be broken, because `0 < 0` is already false.
+- `run_audit` reads the exceptions and passes them on: covered, and the test fails when it does not.
+- Focused set on the final code: 1,372 passed, 0 failed (config loader, prefilter, scoring, overlap warning, title-rule audit and offer, user rules and their undo, restore, filter-proposal routes, job actions, Learned). `ruff check`, `ruff format --check` and `mypy src/findajob/` are clean. The full suite has not run.
