@@ -504,6 +504,7 @@ _SITE = "Prepare from the job posting on the company's site."
 _NTFY_LEAD = "Your interview notes couldn't be made because the saved job description is missing or too short. "
 
 
+@pytest.mark.classic_pages  # the old materials page redirects unless this is set
 @pytest.mark.parametrize(
     ("cols", "briefing", "words"),
     [
