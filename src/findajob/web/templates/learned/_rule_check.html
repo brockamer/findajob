@@ -3,7 +3,7 @@
   findajob.web.learned: flag, offer, seen, narrowed), rule_id (``user_rules.rule_id`` of the rule), t (a route's
   words: SHOW_URL, KEEP_URL, NARROW_URL, HIDE_ALL_URL, SHOW_AGAIN, KEEP_HIDING, NARROW, HIDE_THOSE). Every button
   is a plain form; ``next`` is a name, never a URL: "learned" answers on the Learned page, "next" on Next steps.
-  While flagged: the flag line, the sentence about the offer, and two buttons, three with an offer. While narrowed:
+  While flagged: the flag line, the sentence about the offer, and two buttons, three with ``seen``. While narrowed:
   what the rule lets through and its undo, under the flag line when there is no offer sentence.
   Import and call it: {{ rule_state(rule, rule.check_id or rule.id, t) }}.
 #}

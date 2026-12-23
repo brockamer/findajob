@@ -436,23 +436,26 @@ def test_the_card_with_an_offer_has_three_buttons_and_narrows(base: Path, client
 
 
 @pytest.mark.parametrize(
-    "exceptions,low,line",
+    "exceptions,low,line,button",
     [
-        ((), False, NO_OFFER_LINE),
-        ((COMMUNITY, HOUSING), True, LET_THROUGH_LINE),
-        ((BY_HAND,), True, BY_HAND_LINE),
+        ((), False, NO_OFFER_LINE, False),
+        ((HOUSING,), False, NO_OFFER_LINE, False),
+        ((COMMUNITY, HOUSING), True, LET_THROUGH_LINE, True),
+        ((BY_HAND,), True, BY_HAND_LINE, True),
     ],
 )
-def test_the_card_without_an_offer_has_two_buttons_and_says_why(
-    base: Path, client: TestClient, rules_path: Path, exceptions: tuple[str, ...], low: bool, line: str
+def test_the_card_without_an_offer_says_why(
+    base: Path, client: TestClient, rules_path: Path, exceptions: tuple[str, ...], low: bool, line: str, button: bool
 ) -> None:
+    """A rule that already lets every good match through keeps the button: a narrowing may have been cut off."""
     seed_narrowable(base, DIRECTOR, low=low)
     _narrowed_rules(rules_path, *exceptions)
     html = client.get("/next/").text
     text = visible_text(html)
     assert f"and 2 looked like good matches. {line}" in text
     assert "Show these jobs again" in text and "Keep hiding them" in text
-    assert NARROW not in text and "/narrow" not in html and "You can also keep the rule" not in text
+    assert (NARROW in text) is button and ("/narrow" in html) is button
+    assert "You can also keep the rule" not in text
     assert "\\b" not in html and "communitys" not in html
     assert_plain(html)
 

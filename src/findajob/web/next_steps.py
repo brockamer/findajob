@@ -874,7 +874,8 @@ def rule_check_steps(
     number of titles. A card's key is the rule's id, the summary's is ``rule_check:all``.
 
     ``offers`` and ``exceptions`` are by ``(category, pattern)``. A card with an offer has a third button
-    between the two and says which words it would let through; without one it says why (#1537). A rule
+    between the two and says which words it would let through; without one it says why (#1537), and keeps the
+    button only when the rule already lets every good match through (:func:`learned.offer_seen`). A rule
     missing from ``offers`` gets neither. The summary card has none of this.
     """
     if not flagged:
@@ -897,11 +898,12 @@ def rule_check_steps(
         key = (rule.category, rule.pattern)
         offer = (offers or {}).get(key)
         line = template.format(words=words, n=rule.good)
-        if note := learned.offer_note(offer, (exceptions or {}).get(key, ())):
+        current = (exceptions or {}).get(key, ())
+        if note := learned.offer_note(offer, current):
             line = f"{line} {note}"
         narrow: tuple[Action, ...] = ()
-        if isinstance(offer, Offer):
-            fields = (("next", "next"), ("seen", offer.id))
+        if seen := learned.offer_seen(offer, current):
+            fields = (("next", "next"), ("seen", seen))
             narrow = (Action(NARROW, NARROW_URL.format(id=rid), method="post", fields=fields),)
         cards.append(
             _step(

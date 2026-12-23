@@ -7,6 +7,7 @@ file, never through the loader's cache.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -358,11 +359,23 @@ def test_a_flagged_rule_with_an_offer_shows_the_button_under_the_flag_line(
 
 @pytest.mark.parametrize("page", PAGES)
 @pytest.mark.parametrize(
-    "exceptions,low,line",
-    [((), False, NO_OFFER_LINE), ((COMMUNITY, HOUSING), True, BOTH_NOTE), ((BY_HAND,), True, BY_HAND_NOTE)],
+    "exceptions,low,line,button",
+    [
+        ((), False, NO_OFFER_LINE, False),
+        ((HOUSING,), False, NO_OFFER_LINE, False),
+        ((COMMUNITY, HOUSING), True, BOTH_NOTE, True),
+        ((BY_HAND,), True, BY_HAND_NOTE, True),
+    ],
 )
 def test_a_flagged_rule_without_an_offer_says_why(
-    base: Path, client: TestClient, rules_path: Path, page: str, exceptions: tuple[str, ...], low: bool, line: str
+    base: Path,
+    client: TestClient,
+    rules_path: Path,
+    page: str,
+    exceptions: tuple[str, ...],
+    low: bool,
+    line: str,
+    button: bool,
 ) -> None:
     _rules(rules_path, CATEGORY, DIRECTOR, *exceptions)
     seed_narrowable(base, DIRECTOR, low=low)
@@ -370,10 +383,37 @@ def test_a_flagged_rule_without_an_offer_says_why(
     text = visible_text(html)
     assert f"2 looked like good matches. {line}" in text
     assert text.count(line) == 1
-    assert NARROW not in text and "/narrow" not in html
+    assert (NARROW in text) is button and ("/narrow" in html) is button
     assert (HIDE_THOSE in text) is bool(exceptions)
     assert "communitys" not in html
     assert_plain(html)
+
+
+@pytest.mark.parametrize("page", ["/next/", *PAGES])
+def test_a_narrowing_that_was_cut_off_can_be_finished_from_a_fresh_page(
+    base: Path, client: TestClient, rules_path: Path, page: str
+) -> None:
+    """The file has the exceptions, and nothing was restored or recorded."""
+    seed_narrowable(base, DIRECTOR)
+    _rules(rules_path, CATEGORY, DIRECTOR, COMMUNITY, HOUSING)
+    html = client.get(page).text
+    rid = user_rules.rule_id(CATEGORY, DIRECTOR)
+    form = re.search(rf'<form[^>]*action="/learned/title-rules/{rid}/narrow".*?</form>', html, re.S)
+    assert form is not None
+    data = dict(re.findall(r'name="(\w+)" value="([^"]*)"', form.group(0)))
+
+    r = _no_redirects(base).post(f"/learned/title-rules/{rid}/narrow", data=data)
+
+    assert r.status_code == 303 and "done=rule_narrowed&n=2" in r.headers["location"]
+    conn = _connect(base)
+    try:
+        scores = conn.execute(
+            "SELECT relevance_score FROM jobs WHERE fingerprint IN ('good1', 'good2') ORDER BY fingerprint"
+        ).fetchall()
+        assert [s[0] for s in scores] == [8, 8]
+        assert [d[0] for d in conn.execute("SELECT decision FROM title_rule_decisions")] == ["kept"]
+    finally:
+        conn.close()
 
 
 @pytest.mark.parametrize("page", PAGES)

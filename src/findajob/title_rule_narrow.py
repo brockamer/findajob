@@ -114,7 +114,8 @@ def let_through(conn: sqlite3.Connection, rule: Rule, exceptions: Sequence[str])
 
     A finished narrowing records a decision, and a title that passes is not checked for the rule again. So
     anything but "none" (also the answer without such a match) means that a narrowing was cut off after it
-    wrote the file, or that an exception was added by hand.
+    wrote the file, or that an exception was added by hand. A flagged rule in the "all" state keeps its narrow
+    button, so that the gate can finish such a narrowing.
     """
     current = tuple(config_loader.compile_title_pattern(e, "rule_exceptions") for e in exceptions)
     passes = [

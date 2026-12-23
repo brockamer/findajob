@@ -270,7 +270,8 @@ def _narrow(conn: sqlite3.Connection, rule_id: str, seen: str, now: datetime | N
                     return TitleRuleNarrowing("done")
                 if passing == "some":  # a decision now would retire the new good matches unseen
                     return TitleRuleNarrowing("changed")
-                # The file is as it should be, so a failure here has nothing to put back.
+                # A second click, or a fresh page finishing a cut-off narrowing. The file is as it should be, so a
+                # failure here has nothing to put back.
                 count = finish([title_rule_narrow.pattern_word(p) or p for p in current])
                 conn.commit()
                 return TitleRuleNarrowing("done", count)

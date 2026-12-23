@@ -26,7 +26,7 @@ from findajob.config_loader import ConfigError, compile_title_pattern
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
 from findajob.title_rule_audit import Rule, flagged_rules, latest_checks, pending_good_counts, rule_key
-from findajob.title_rule_narrow import NoOffer, Offer, page_offers, pattern_word
+from findajob.title_rule_narrow import NoOffer, Offer, exceptions_id, page_offers, pattern_word
 from findajob.user_rules import CATEGORY as USER_CATEGORY
 from findajob.user_rules import UserRule, rule_id
 from findajob.web import pause_words
@@ -217,7 +217,7 @@ class RuleInUse:
     check_id: str = ""  # ``user_rules.rule_id`` of the rule; "" when neither flagged nor narrowed
     pattern: str = field(default="", compare=False, repr=False)  # never rendered; matches a flagged rule
     offer: str = ""  # under the flag line: the offer, or why there is none (#1537)
-    seen: str = ""  # ``Offer.id``; "" without an offer, and then no third button
+    seen: str = ""  # :func:`offer_seen`; "" for no third button
     narrowed: str = ""  # what a narrowed rule lets through, flagged or not; "" when it has no exceptions
 
 
@@ -341,7 +341,7 @@ def rules_card(
         let_through = isinstance(offer, NoOffer) and offer.already_let_through
         return {
             "offer": "" if let_through else offer_note(offer, current),
-            "seen": offer.id if isinstance(offer, Offer) else "",
+            "seen": offer_seen(offer, current),
             "narrowed": narrowed_note(current),
         }
 
@@ -423,6 +423,19 @@ def offer_note(offer: Offer | NoOffer | None, exceptions: Sequence[str]) -> str:
     if offer is None:
         return ""
     return narrowed_note(exceptions) if offer.already_let_through else NO_OFFER
+
+
+def offer_seen(offer: Offer | NoOffer | None, exceptions: Sequence[str]) -> str:
+    """The ``seen`` of the narrow button on a flagged rule; "" for no button.
+
+    A flagged rule that already lets every good match through gets the button with its own exceptions: its
+    narrowing may have been cut off before anything came back, and this click finishes it.
+    """
+    if isinstance(offer, Offer):
+        return offer.id
+    if offer is not None and offer.already_let_through and exceptions:
+        return exceptions_id(exceptions)
+    return ""
 
 
 def offers_for(

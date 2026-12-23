@@ -102,7 +102,8 @@ There is no limit on the number of words. All are stored. The first 8 are shown,
 - The gate takes the lock and compares `seen` with the hash of the rule's **current** exceptions first. If the rule has exceptions and they are equal, the file already is what this click asked for. What the good matches checked since the rule's last decision say decides the answer:
   - none passes the exceptions: a double click, answer `done` with 0 restored;
   - all pass: the narrowing was cut off after it wrote the file. Finish it (restore, `kept`, history row) and answer `done` with the number restored;
-  - some pass and some do not: answer `changed`. Recording `kept` would retire the new good matches unseen, and the page shows a new offer or "Keep hiding them", which both bring the first ones back.
+  - some pass and some do not: answer `changed`. Recording `kept` would retire the new good matches unseen. A new offer, if the page has one, brings the first ones back.
+- A page loaded after a cut-off narrowing has no offer, because every good match already passes. A flagged rule in that state keeps button 1, with `seen` set to the hash of its current exceptions, so the click takes the path above.
 - Otherwise it derives the offer again. If there is none, or its id differs from `seen`, nothing changes and a notice says so.
 - Undo on a rule that has no exceptions answers `done`, not `gone`.
 
@@ -180,8 +181,9 @@ For a suggested rule, the proposal stays `applied` and its own Undo keeps workin
 - A rules file that is valid YAML of the wrong shape (`hard_rejects` as a list, say) lists no rules, so a button for a rule answers "gone" (string 13), not "not saved".
 - A page drawn while a rule was flagged can still narrow it after it stopped being flagged. The gate compares the offer, not the flag.
 - An undo that is cut off between the file write and the commit leaves the rule without exceptions and without the `kept` decision and the history row. Nothing in the file or the database tells that apart from exceptions removed by hand, so a retry answers `done` and records nothing. A rule that was resting then rests on until its checks are 90 days old. The removed exceptions are in the event log.
-- After a narrowing that was cut off (the process stopped between the file write and the commit), a fresh page has no narrow button. Keep or removing the rule brings the good jobs back. Once the rule stops being flagged, only removal does.
-- "Hide those jobs too" on a rule whose narrowing was cut off does not bring its good matches back, and its `kept` decision retires their checks.
+- After a narrowing that was cut off (the process stopped between the file write and the commit), the narrow button on a fresh page finishes it while the rule is flagged, and so does Keep. Once the rule stops being flagged, Keep has no button, and only removing the rule brings the good jobs back.
+- After a cut-off narrowing, if new good checks arrive that the exceptions do not cover and no new offer can be made, only removing the rule brings the first jobs back.
+- "Hide those jobs too" on a rule whose narrowing was cut off does not bring its good matches back, and its `kept` decision retires their checks. Button 1, shown beside it while the rule is flagged, finishes the narrowing instead.
 - After narrowing, a rule that hides good jobs at under 1 in 3 is never flagged, and 6 checks with none good rest it for up to 90 days, as for any rule today.
 
 ## User-visible strings
@@ -192,8 +194,8 @@ Use them word for word.
 
 | # | Where and when | Text |
 |---|---|---|
-| 1 | Button between the two existing ones, on the Next steps card, Learned and the rules page. Only when there is an offer. | Show only the ones like the good matches |
-| 2 | End of the Next steps card line, and under the flag line on Learned and the rules page. Only with button 1. | You can also keep the rule but stop it hiding new jobs with {words} in the title. |
+| 1 | Button between the two existing ones, on the Next steps card, Learned and the rules page. Only when there is an offer, or when a flagged rule already lets every good match through (D5). | Show only the ones like the good matches |
+| 2 | End of the Next steps card line, and under the flag line on Learned and the rules page. Only when there is an offer. | You can also keep the rule but stop it hiding new jobs with {words} in the title. |
 | 3 | Same places as 2, when the rule is flagged and there is no offer. Not on the summary card. | findajob can't show only the good ones, because no words in their titles clearly set them apart from the rest. |
 | 4 | Notice after button 1, no job came back (also a second click) | Done. The rule no longer hides new jobs like the good matches, and still hides the rest. You can undo this on Learned. |
 | 5 | Same, 1 job came back | Done. The rule no longer hides new jobs like the good matches, and still hides the rest. 1 good match is back on your list. You can undo this on Learned. |
@@ -306,7 +308,7 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
   - each gate status redirects to the right notice, for `next=next` and for Learned;
   - a malformed id is a 404, and a malformed `seen` counts as changed;
   - a cross-site post is refused;
-  - the card has three buttons with an offer; without one it has two buttons **and** the reason sentence at the end of the line (string 3, or string 9 when the rule already lets every good match through);
+  - the card has three buttons with an offer, and when the rule already lets every good match through; without either it has two buttons. Without an offer it also has the reason sentence at the end of the line (string 3, or string 9 when the rule already lets every good match through);
   - strings 1 to 9 and 12 match word for word, and no pattern appears in the HTML;
   - the summary card is unchanged, shows neither new button nor sentence, and derives nothing;
   - an unreadable rules file still answers 200.
