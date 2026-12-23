@@ -33,6 +33,7 @@ from findajob.config_loader import (
     append_profile_excluded_category,
     load_rule_exceptions,
 )
+from findajob.web import learned
 from findajob.web.routes.materials import get_db
 from findajob.web.title_drafting import draft_title_pattern
 
@@ -117,11 +118,14 @@ def exclude_apply(
     try:
         if locus == "title":
             # A rule with this text that was narrowed must hide them all again, as with "Hide jobs like this"
-            # (#1537). The add below still answers "duplicate"; a clear that cannot be saved changes nothing.
+            # (#1537). The add below still answers "duplicate"; a clear that cannot be saved changes nothing
+            # and says so.
             # Only a narrowed rule goes to the gate, so an ordinary "duplicate" takes no database lock.
             value = pattern.strip()
             if load_rule_exceptions().get((user_rules.CATEGORY, value)):
-                user_rules.request_clear_title_rule_exceptions(db, user_rules.rule_id(user_rules.CATEGORY, value))
+                rule_id = user_rules.rule_id(user_rules.CATEGORY, value)
+                if user_rules.request_clear_title_rule_exceptions(db, rule_id) == "not_saved":
+                    return _render_error(request, row, learned.NOTICES["rule_not_saved"])
             add_prefilter_title_pattern(pattern)
         else:
             append_profile_excluded_category(entry)
