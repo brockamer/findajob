@@ -11,9 +11,11 @@ degrades gracefully on a fresh install. Malformed files raise ConfigError.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import re
+import textwrap
 import threading
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -22,6 +24,7 @@ from pathlib import Path
 
 import yaml
 
+from findajob.audit import log_event
 from findajob.paths import BASE
 
 # Module-level paths (overridden in tests via conftest)
@@ -144,6 +147,8 @@ class NarrowedRules:
     excepted: tuple[tuple[re.Pattern[str], tuple[re.Pattern[str], ...]], ...]  # (rule, its own exceptions)
 
 
+_EXCEPTION_ENTRY_KEYS = frozenset({"category", "pattern", "except"})
+
 # Every read-modify-write of prefilter_rules.yaml holds this, so two saves cannot drop each other's change.
 _RULES_WRITE_LOCK = threading.RLock()
 
@@ -241,7 +246,9 @@ def compile_title_pattern(pattern: str, label: str = "hard_rejects") -> re.Patte
 def _parse_rule_exceptions(data: dict) -> dict[tuple[str, str], tuple[str, ...]]:
     """Validate ``rule_exceptions``: {(category, stripped rule pattern): its exception patterns}.
 
-    The one validator of the key. Two entries for one rule merge.
+    The one validator of the key. Two entries for one rule merge. An entry may hold other keys, so that
+    a file written by a later version still loads after a rollback: they are ignored here
+    (:func:`_unknown_entry_keys`). A missing key or a value that cannot be read is refused.
     """
     entries = data.get("rule_exceptions") or []
     if not isinstance(entries, list):
@@ -249,9 +256,9 @@ def _parse_rule_exceptions(data: dict) -> dict[tuple[str, str], tuple[str, ...]]
 
     merged: dict[tuple[str, str], list[str]] = {}
     for entry in entries:
-        if not isinstance(entry, dict) or set(entry) != {"category", "pattern", "except"}:
+        if not isinstance(entry, dict) or not _EXCEPTION_ENTRY_KEYS <= entry.keys():
             raise ConfigError(
-                f"prefilter_rules.yaml: a rule_exceptions entry needs exactly category, pattern and except: {entry!r}"
+                f"prefilter_rules.yaml: a rule_exceptions entry needs category, pattern and except: {entry!r}"
             )
         category, pattern, excepts = entry["category"], entry["pattern"], entry["except"]
         if not isinstance(category, str) or not isinstance(pattern, str) or not isinstance(excepts, list):
@@ -264,6 +271,16 @@ def _parse_rule_exceptions(data: dict) -> dict[tuple[str, str], tuple[str, ...]]
             if value not in kept:
                 kept.append(value)
     return {rule: tuple(values) for rule, values in merged.items() if values}
+
+
+def _unknown_entry_keys(data: dict) -> dict[tuple[str, str], list[dict]]:
+    """The keys this version does not know, of each entry that has any, by rule. ``data`` must be validated."""
+    out: dict[tuple[str, str], list[dict]] = {}
+    for entry in data.get("rule_exceptions") or []:
+        unknown = {k: v for k, v in entry.items() if k not in _EXCEPTION_ENTRY_KEYS}
+        if unknown:
+            out.setdefault((entry["category"], entry["pattern"].strip()), []).append(unknown)
+    return out
 
 
 def _build_narrowed_rules(data: dict) -> NarrowedRules | None:
@@ -298,8 +315,17 @@ def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
 
     reject_re, suppressor_re = _build_hard_reject_rules(data)
     _narrowed_rules_cache = _build_narrowed_rules(data)  # before the cache: see its declaration
-    _hard_reject_cache = (reject_re, suppressor_re)
-    return _hard_reject_cache
+    _hard_reject_cache = loaded = (reject_re, suppressor_re)
+    _log_unknown_entry_keys(data)
+    return loaded
+
+
+def _log_unknown_entry_keys(data: dict) -> None:
+    """One event per load naming the ignored keys (never their values). A failed log stops nothing."""
+    keys = sorted({str(k) for blocks in _unknown_entry_keys(data).values() for block in blocks for k in block})
+    if keys:
+        with contextlib.suppress(OSError):
+            log_event("rule_exceptions_unknown_key", keys=keys)
 
 
 def load_title_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None, NarrowedRules | None]:
@@ -1062,6 +1088,7 @@ def _write_rules(
     hard_rejects: dict,
     context_suppressors: list,
     exceptions: dict[tuple[str, str], tuple[str, ...]],
+    unknown: dict[tuple[str, str], list[dict]],
     *,
     change: str,
     error: type[ConfigError],
@@ -1071,7 +1098,9 @@ def _write_rules(
 
     The exact text is parsed back and run through the loader's own validation before the write, and it
     must hold exactly the rules intended: nothing dropped, merged, split or changed. This covers the
-    entries the file already held, which are written out again here. ``change`` ends the error message.
+    entries the file already held, which are written out again here. ``unknown`` holds the entry keys this
+    version does not know (:func:`_unknown_entry_keys`): each is written back, on an entry with an empty
+    ``except`` when its rule has no exception left. ``change`` ends the error message.
     """
     import os
     import tempfile
@@ -1090,14 +1119,21 @@ def _write_rules(
         lines.append("context_suppressors:")
         for p in context_suppressors:
             lines.append(f"  - {_yaml_scalar(p)}")
-    if exceptions:
+    if exceptions or unknown:
         lines.append("rule_exceptions:")
-        for (category, pattern), own in exceptions.items():
-            lines.append(f"  - category: {_yaml_scalar(category)}")
-            lines.append(f"    pattern: {_yaml_scalar(pattern)}")
-            lines.append("    except:")
-            for p in own:
-                lines.append(f"      - {_yaml_scalar(p)}")
+        for category, pattern in dict.fromkeys((*exceptions, *unknown)):
+            own = exceptions.get((category, pattern), ())
+            # One entry for each block of unknown keys, so two blocks cannot overwrite each other.
+            for i, block in enumerate(unknown.get((category, pattern)) or [{}]):
+                values = own if i == 0 else ()
+                lines.append(f"  - category: {_yaml_scalar(category)}")
+                lines.append(f"    pattern: {_yaml_scalar(pattern)}")
+                lines.append("    except:" if values else "    except: []")
+                for p in values:
+                    lines.append(f"      - {_yaml_scalar(p)}")
+                if block:
+                    dumped = yaml.safe_dump(block, sort_keys=False, default_flow_style=False)
+                    lines.append(textwrap.indent(dumped.rstrip("\n"), "    "))
     body = "\n".join(lines) + "\n"
 
     try:
@@ -1113,6 +1149,7 @@ def _write_rules(
         (reparsed.get("hard_rejects") or {}) != expected
         or (check_suppressors and (reparsed.get("context_suppressors") or []) != list(context_suppressors))
         or _parse_rule_exceptions(reparsed) != exceptions
+        or _unknown_entry_keys(reparsed) != unknown
     ):
         raise error(f"prefilter_rules: the rules file would not read back as written with {change}")
 
@@ -1202,10 +1239,19 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
         )
 
     exceptions = _parse_rule_exceptions(data)
+    unknown = _unknown_entry_keys(data)
     if not any(isinstance(p, str) and p.strip() == cleaned for p in cat_list):
         exceptions.pop((category, cleaned), None)  # a new rule starts without exceptions
+        unknown.pop((category, cleaned), None)
 
-    _write_rules(new_hard_rejects, context_suppressors, exceptions, change=f"{cleaned!r} added", error=PatternError)
+    _write_rules(
+        new_hard_rejects,
+        context_suppressors,
+        exceptions,
+        unknown,
+        change=f"{cleaned!r} added",
+        error=PatternError,
+    )
 
 
 @_rules_writer
@@ -1261,11 +1307,14 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
 
     exceptions = _parse_rule_exceptions(data)
     exceptions.pop((category, cleaned), None)
+    unknown = _unknown_entry_keys(data)
+    unknown.pop((category, cleaned), None)
 
     _write_rules(
         new_hard_rejects,
         context_suppressors,
         exceptions,
+        unknown,
         change=f"{cleaned!r} removed",
         error=ConfigError,
         check_suppressors=False,
@@ -1311,6 +1360,7 @@ def set_title_rule_exceptions(category: str, pattern: str, exceptions: Sequence[
         hard_rejects,
         data.get("context_suppressors") or [],
         current,
+        _unknown_entry_keys(data),
         change=f"new exceptions for {rule[1]!r}",
         error=PatternError,
     )

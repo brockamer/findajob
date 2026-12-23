@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
+import yaml
 
 from findajob import config_loader
 from findajob.config_loader import (
@@ -1485,7 +1488,6 @@ class TestRuleExceptionsLoad:
             "rule_exceptions: [text]",
             "rule_exceptions: [{category: a, pattern: b}]",
             "rule_exceptions: [{category: a, except: [c]}]",
-            "rule_exceptions: [{category: a, pattern: b, except: [c], extra: 1}]",
             "rule_exceptions: [{category: 1, pattern: b, except: [c]}]",
             "rule_exceptions: [{category: a, pattern: 1, except: [c]}]",
             "rule_exceptions: [{category: a, pattern: b, except: c}]",
@@ -1664,3 +1666,106 @@ class TestRuleExceptionsWriters:
             assert r"\bline\s+cook\b" in rules
         if "remove" in (first_name, second):
             assert _OTHER_RULE not in rules
+
+
+_EXTRA = (
+    _TWO_RULES
+    + f"""\
+rule_exceptions:
+  - category: 'operator_added'
+    pattern: '{_GRANT_RULE}'
+    except:
+      - '{_EXC}'
+    note: 'kept from a later version'
+    limits: {{since: 2026-01-02, words: [a, b]}}
+"""
+)
+_EXTRA_KEYS = {"note": "kept from a later version", "limits": {"since": date(2026, 1, 2), "words": ["a", "b"]}}
+
+
+def _entries(path):
+    return yaml.safe_load(path.read_text()).get("rule_exceptions", [])
+
+
+def _extra_of(entry):
+    return {k: v for k, v in entry.items() if k not in ("category", "pattern", "except")}
+
+
+@pytest.fixture
+def events(monkeypatch):
+    seen: list[tuple[str, dict]] = []
+    monkeypatch.setattr(config_loader, "log_event", lambda name, **kw: seen.append((name, kw)), raising=False)
+    return seen
+
+
+class TestUnknownKeyInAnException:
+    """A later version may add a key to an entry: scoring must go on, and a rewrite must keep it."""
+
+    def test_every_loader_ignores_it(self, rules_file, events):
+        rules_file.write_text(_EXTRA)
+        assert config_loader.load_title_rules()[2] is not None
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC,)}
+        assert len(config_loader.load_hard_reject_patterns()[0]) == 2
+
+    def test_it_is_logged_once_per_load(self, rules_file, events):
+        rules_file.write_text(_EXTRA)
+        for _ in range(3):
+            config_loader.load_title_rules()
+        assert events == [("rule_exceptions_unknown_key", {"keys": ["limits", "note"]})]
+        config_loader._reset_cache()
+        config_loader.load_title_rules()
+        assert len(events) == 2
+
+    def test_a_file_without_one_logs_nothing(self, rules_file, events):
+        rules_file.write_text(_NARROWED)
+        config_loader.load_title_rules()
+        assert events == []
+
+    def test_a_log_that_cannot_be_written_does_not_stop_the_load(self, rules_file, monkeypatch):
+        def boom(*_args, **_kwargs):
+            raise OSError("disk")
+
+        monkeypatch.setattr(config_loader, "log_event", boom, raising=False)
+        rules_file.write_text(_EXTRA)
+        assert config_loader.load_title_rules()[2] is not None
+
+    @pytest.mark.parametrize(
+        "write",
+        [
+            lambda: config_loader.add_prefilter_title_pattern(r"\bline\s+cook\b"),
+            lambda: config_loader.remove_prefilter_title_pattern(_OTHER_RULE),
+            lambda: config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [r"\bfood\b"]),
+            lambda: config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, []),
+            lambda: config_loader.set_title_rule_exceptions("operator_added", _OTHER_RULE, [r"\bfood\b"]),
+        ],
+        ids=["add", "remove-another", "replace", "clear", "set-another"],
+    )
+    def test_a_writer_keeps_it(self, rules_file, write):
+        rules_file.write_text(_EXTRA)
+        write()
+        [entry] = [e for e in _entries(rules_file) if e["pattern"] == _GRANT_RULE]
+        assert _extra_of(entry) == _EXTRA_KEYS
+
+    def test_clearing_keeps_it_on_an_entry_with_no_exception(self, rules_file):
+        rules_file.write_text(_EXTRA)
+        config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [])
+        assert config_loader.load_rule_exceptions() == {}
+        assert [e["except"] for e in _entries(rules_file)] == [[]]
+
+    def test_two_entries_for_one_rule_both_keep_theirs(self, rules_file):
+        rules_file.write_text(
+            _EXTRA + f"  - {{category: operator_added, pattern: '{_GRANT_RULE}', except: [z], note: second}}\n"
+        )
+        config_loader.add_prefilter_title_pattern(r"\bline\s+cook\b")
+        assert [_extra_of(e) for e in _entries(rules_file)] == [_EXTRA_KEYS, {"note": "second"}]
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC, "z")}
+
+    def test_removing_the_rule_drops_its_entry(self, rules_file):
+        rules_file.write_text(_EXTRA)
+        config_loader.remove_prefilter_title_pattern(_GRANT_RULE)
+        assert "rule_exceptions" not in rules_file.read_text()
+
+    def test_adding_a_rule_drops_a_left_over_entry(self, rules_file):
+        rules_file.write_text(_EXTRA.replace(f"    - '{_GRANT_RULE}'\n", "", 1))
+        config_loader.add_prefilter_title_pattern(_GRANT_RULE)
+        assert "rule_exceptions" not in rules_file.read_text()
