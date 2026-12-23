@@ -150,7 +150,13 @@ class RestoreGateMiddleware:
 
         is_upload = scope["method"] == "POST" and scope.get("path") == UPLOAD_PATH
         if is_upload:
-            if scope.get(restore_proof.SIGNED_IN_KEY) is not True and _from_another_address(Headers(scope=scope)):
+            headers = Headers(scope=scope)
+            if scope.get(restore_proof.SIGNED_IN_KEY) is not True and _from_another_address(headers):
+                logger.warning(
+                    "restore upload refused: sent from another address (origin=%r host=%r)",
+                    headers.get("origin"),
+                    headers.get("host"),
+                )
                 await _send_plain(send, 403, b"Cross-site request rejected.", [_CONNECTION_CLOSE])
                 return
             if not self._may_upload(scope):
