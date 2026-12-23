@@ -52,6 +52,7 @@ from findajob.background_tasks import (
     running_prep_sql,
 )
 from findajob.classification import posting_missing
+from findajob.list_digest import list_digest
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
@@ -2818,7 +2819,8 @@ def request_offer(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
     the board re-renders the row either way; nothing is written) -> a stage outside
     :data:`OFFER_FROM` (``wrong_stage``) -> stage change, one conditional ``UPDATE``
     that needs the stage read here and no running prep task; a miss is named by
-    :func:`_missed_write`.
+    :func:`_missed_write`. Once the stage has landed, an ``offer_accepted`` mark left
+    from an earlier offer is cleared (#1468): a new offer has not been accepted.
     """
     job = _transition_job(db, fingerprint)
     if job is None:
@@ -2831,6 +2833,7 @@ def request_offer(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
         _transition_stage(db, job, "offer", event_name="web_offer", expect_stage=job["stage"])
     except StageMoved:
         return _missed_write(db, job["id"], "offer")
+    _clear_old_accept_mark(db, job["id"])
     return ActionResult("done", stage="offer")
 
 
@@ -3369,6 +3372,160 @@ def request_bulk(
     except Exception:
         pass  # the writes are committed; a log failure must not hide that they landed
     return BulkResult(tuple(changed), tuple(already), tuple(skipped), tuple(not_tried))
+
+
+# ── accepting an offer (#1468) ──
+#
+# "Accepted" is not a stage. It is one ``audit_log`` row, so it needs no migration: a job is
+# accepted while it is at Offer and its newest ``offer_accepted`` row reads ``1``. Every reader
+# of stage history filters ``field_changed='stage'``, so the row changes no outcome.
+
+OFFER_ACCEPTED_FIELD = "offer_accepted"
+_ACCEPT_MARK_SQL = (
+    "COALESCE((SELECT a.new_value FROM audit_log a WHERE a.job_id = jobs.id "
+    f"AND a.field_changed = '{OFFER_ACCEPTED_FIELD}' ORDER BY a.id DESC LIMIT 1), '0') = '1'"
+)
+OFFER_ACCEPTED_SQL = f"(jobs.stage = 'offer' AND {_ACCEPT_MARK_SQL})"
+"""SQL boolean on a ``jobs`` row: the job is at Offer and marked as accepted."""
+
+
+@dataclass(frozen=True)
+class AcceptResult:
+    """Outcome of accepting an offer: what happened to each step.
+
+    ``changed``: the list of open applications is not the one the page showed. ``withdrew`` holds
+    fingerprints, and a job found already withdrawn counts as ``changed``. ``withdraw_error``: the
+    ``not_tried`` jobs were stopped by something other than a locked database. ``still_working``:
+    jobs findajob is still preparing, which the sweep leaves in the lists.
+    """
+
+    outcome: Literal["done", "already", "not_found", "wrong_stage", "busy", "changed"]
+    pause: Literal["off", "done", "already", "failed"] = "off"
+    withdrew: BulkResult = BulkResult()
+    withdraw_error: bool = False
+    sweep: SweepResult | None = None
+    sweep_failed: bool = False
+    still_working: int = 0
+
+
+def offer_accepted(db: sqlite3.Connection, job_id: str) -> bool:
+    """Whether this job is at Offer and marked as accepted."""
+    return db.execute(f"SELECT 1 FROM jobs WHERE id=? AND {OFFER_ACCEPTED_SQL}", (job_id,)).fetchone() is not None
+
+
+def _accept_mark_stands(db: sqlite3.Connection, job_id: str) -> bool:
+    """Whether the newest mark row reads ``1``, whatever the job's stage is now."""
+    return db.execute(f"SELECT 1 FROM jobs WHERE id=? AND {_ACCEPT_MARK_SQL}", (job_id,)).fetchone() is not None
+
+
+def _clear_old_accept_mark(db: sqlite3.Connection, job_id: str) -> None:
+    """Clear a mark from an earlier offer. Never raises: the offer itself is already recorded."""
+    try:
+        if _accept_mark_stands(db, job_id):
+            write_audit(db, job_id, OFFER_ACCEPTED_FIELD, "1", "0", changed_by="user")
+    except Exception as exc:
+        if db.in_transaction:
+            db.rollback()
+        _log_accept_step(job_id, "clear_mark", exc)
+
+
+def _log_accept_step(job_id: str, step: str, exc: BaseException | None = None) -> None:
+    """One ``offer_accept_step_incomplete`` event. No ``error`` key: the health check counts those."""
+    if exc is None or (isinstance(exc, sqlite3.OperationalError) and _locked(exc)):
+        reason = "locked"
+    else:
+        reason = type(exc).__name__
+    try:
+        log_event("offer_accept_step_incomplete", job_id=job_id, step=step, reason=reason)
+    except Exception:
+        pass  # a log failure must not stop the remaining steps
+
+
+def _accept_refusal(db: sqlite3.Connection, job_id: str) -> ActionResult | None:
+    """Why this job cannot take the mark now, or ``None``. Call it under the write lock."""
+    row = db.execute("SELECT stage, archived_at, dupe_of FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if row is None:
+        return ActionResult("not_found")
+    if row["stage"] != "offer" or row["archived_at"] is not None or row["dupe_of"]:
+        return ActionResult("wrong_stage", stage=row["stage"])
+    if _accept_mark_stands(db, job_id):
+        return ActionResult("already", stage="offer")
+    return None
+
+
+def _write_accept_mark(db: sqlite3.Connection, job_id: str) -> ActionResult:
+    """Write the accepted mark under ``BEGIN IMMEDIATE``: ``done``, ``already``, ``wrong_stage``,
+    ``not_found`` or ``busy``. Only ``done`` writes. Changes no column of ``jobs``.
+    """
+    if db.in_transaction:
+        raise RuntimeError("_write_accept_mark needs a connection with no open transaction")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        refused = _accept_refusal(db, job_id)
+        if refused is None:
+            write_audit(db, job_id, OFFER_ACCEPTED_FIELD, "0", "1", changed_by="user", commit=False)
+        db.commit()
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if _locked(exc):
+            return ActionResult("busy")
+        raise
+    except BaseException:
+        db.rollback()
+        raise
+    return refused or ActionResult("done", stage="offer")
+
+
+def request_unaccept_offer(db: sqlite3.Connection, fingerprint: str) -> ActionResult:
+    """Take the accepted mark off a job, and change nothing else (#1468).
+
+    Gate order under ``BEGIN IMMEDIATE``: unknown fingerprint (``not_found``) -> stage must be
+    ``offer`` (``wrong_stage``) -> not marked (``already``). A locked database is ``busy``.
+    Resumes no search, brings back no job and undoes no withdrawal.
+    """
+    if db.in_transaction:
+        raise RuntimeError("request_unaccept_offer needs a connection with no open transaction")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        job = _transition_job(db, fingerprint)
+        if job is None:
+            result = ActionResult("not_found")
+        elif job["stage"] != "offer":
+            result = ActionResult("wrong_stage", stage=job["stage"])
+        elif not _accept_mark_stands(db, job["id"]):
+            result = ActionResult("already", stage="offer")
+        else:
+            write_audit(db, job["id"], OFFER_ACCEPTED_FIELD, "1", "0", changed_by="user", commit=False)
+            result = ActionResult("done", stage="offer")
+        db.commit()
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if _locked(exc):
+            return ActionResult("busy")
+        raise
+    except BaseException:
+        db.rollback()
+        raise
+    return result
+
+
+def open_applications(db: sqlite3.Connection, exclude_id: str) -> list[sqlite3.Row]:
+    """The other applications still open: ``id``, ``fingerprint``, ``title``, ``company``, ``stage``.
+
+    Stage in :data:`WITHDRAW_FROM`, not archived, not a duplicate, and not ``exclude_id``.
+    """
+    marks = ", ".join("?" for _ in WITHDRAW_FROM)
+    return db.execute(
+        "SELECT id, fingerprint, title, company, stage FROM jobs "
+        f"WHERE stage IN ({marks}) AND archived_at IS NULL AND {_SWEEP_NOT_DUPLICATE_SQL} AND id != ? "
+        "ORDER BY company, title, id",
+        (*WITHDRAW_FROM, exclude_id),
+    ).fetchall()
+
+
+def applications_digest(applications: Sequence[sqlite3.Row]) -> str:
+    """The digest of :func:`open_applications` as a page showed it: each job and its stage."""
+    return list_digest(f"{row['fingerprint']}:{row['stage']}" for row in applications)
 
 
 def request_reattribute(
