@@ -9,11 +9,14 @@ must not quietly amount to removing the rule.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Final
 
 from findajob import config_loader, title_rule_audit
@@ -23,12 +26,14 @@ from findajob.title_rule_audit import CheckedJob, Rule
 HIDDEN_DAYS: Final = 90
 HIDDEN_JOBS_READ: Final = 2000  # for each rule: the newest jobs it hides that are judged
 HIDDEN_JOBS_SCANNED: Final = 20_000  # in total: the newest title rejects looked at to find them
+PAGE_CACHE_SECONDS: Final = 300
 
 ALWAYS_DROPPED: Final = frozenset(
     (
         "i ii iii iv v vi remote hybrid onsite full part time contract temporary temp permanent "
         "of and the for with in at to or an role position job opening hiring now urgent immediate "
-        "new start non co op pre re us usa"
+        "new start non co op pre re us usa "
+        "by on as from into via per our your their my we you they its is are be this that these those"
     ).split()
 )
 # Offered only for a good title with no other word left.
@@ -124,21 +129,29 @@ def _draft(pattern: str, checked: Sequence[CheckedJob], exceptions: Sequence[str
             own.update(_words(match.group(0)))
             own.add(match.group(0).strip().lower())
     dropped = {word + plural for word in own for plural in ("", "s", "es")} | ALWAYS_DROPPED
-    dropped.update(word for job in low for word in _words(job.title))
 
+    def usable(word: str) -> bool:
+        if word in dropped or not own.isdisjoint((word + "s", word + "es")):
+            return False
+        # Tested on the final pattern, so "grant" goes when a low title says "Grants".
+        final = config_loader.compile_title_pattern(_word_pattern(word), "rule_exceptions")
+        return not any(final.search(job.title) for job in low)
+
+    verdicts = {word: usable(word) for job in hidden_good for word in _words(job.title)}
     found: set[str] = set()
     for job in hidden_good:
         place = {*_words(job.company), *_words(job.location)}
-        left = [w for w in _words(job.title) if w not in dropped and w not in place]
-        found.update([w for w in left if w not in SENIORITY] or left)
+        left = [w for w in _words(job.title) if verdicts[w] and w not in place]
+        found.update([w for w in left if _stem(w) not in SENIORITY] or left)
     by_stem: dict[str, str] = {}
     for word in sorted(found):
         by_stem.setdefault(_stem(word), word)
     words = tuple(sorted(by_stem.values()))
     patterns = tuple(_word_pattern(w) for w in words)
 
+    # No low title passes: every word whose pattern lets one through is already dropped.
     new = tuple(config_loader.compile_title_pattern(p, "rule_exceptions") for p in patterns)
-    if not all(_matches_any(new, c.title) for c in hidden_good) or any(_matches_any(new, c.title) for c in low):
+    if not all(_matches_any(new, c.title) for c in hidden_good):
         return NoOffer()
     return _Draft(
         rule=rule,
@@ -153,30 +166,43 @@ def _draft(pattern: str, checked: Sequence[CheckedJob], exceptions: Sequence[str
 def _hidden_jobs(conn: sqlite3.Connection, drafts: Mapping[Rule, _Draft], now: datetime) -> dict[Rule, list[str]]:
     """For each draft, the titles of the newest recent jobs its rule hides, its checked good ones aside.
 
-    One statement over the Stage-1 rejects, newest first. A rule takes at most ``HIDDEN_JOBS_READ``
-    titles and is not tried again once it has them, so a rule that matches often leaves the others'
-    share alone. At most ``HIDDEN_JOBS_SCANNED`` rejects are looked at: a rule that matches none of
-    those gets no titles, and so no offer.
+    Two statements. The first walks the newest Stage-1 rejects (by insertion, through the ``scored_by``
+    index) and reads only their titles: every other column it could test is stored after the long job
+    description, which SQLite would have to walk through for each row. The second tests those columns for
+    the jobs some rule matched. A rule takes at most ``HIDDEN_JOBS_READ`` jobs and is not tried again
+    once it has them, so a rule that matches often leaves the others' share alone. At most
+    ``HIDDEN_JOBS_SCANNED`` rejects are looked at: a rule that matches none of those gets no titles,
+    and so no offer.
     """
-    found: dict[Rule, list[str]] = {key: [] for key in drafts}
+    matched: dict[Rule, list[tuple[int, str]]] = {key: [] for key in drafts}
     filling = dict(drafts)
     rows = conn.execute(
-        "SELECT id, title FROM jobs WHERE created_at >= ? AND scored_by = 'prefilter_stage1' "
-        "AND relevance_score = 1 AND COALESCE(dupe_of, '') = '' ORDER BY created_at DESC, id LIMIT ?",
-        (title_rule_audit.stamp(now - timedelta(days=HIDDEN_DAYS)), HIDDEN_JOBS_SCANNED),
+        "SELECT rowid, id, title FROM jobs INDEXED BY idx_jobs_scored_by WHERE scored_by = 'prefilter_stage1' "
+        "ORDER BY rowid DESC LIMIT ?",
+        (HIDDEN_JOBS_SCANNED,),
     )
-    for job_id, raw_title in rows:
+    for row, job_id, raw_title in rows:
         title = (raw_title or "").strip()
         for key, draft in list(filling.items()):
             if job_id in draft.checked_good or not draft.rule.search(title) or _matches_any(draft.current, title):
                 continue
-            found[key].append(title)
-            if len(found[key]) >= HIDDEN_JOBS_READ:
+            matched[key].append((row, title))
+            if len(matched[key]) >= HIDDEN_JOBS_READ:
                 del filling[key]
         if not filling:
             break
     rows.close()
-    return found
+
+    wanted = sorted({row for jobs in matched.values() for row, _ in jobs})
+    hidden = {
+        r[0]
+        for r in conn.execute(
+            "SELECT rowid FROM jobs WHERE rowid IN (SELECT value FROM json_each(?)) AND created_at >= ? "
+            "AND scored_by = 'prefilter_stage1' AND relevance_score = 1 AND COALESCE(dupe_of, '') = ''",
+            (json.dumps(wanted), title_rule_audit.stamp(now - timedelta(days=HIDDEN_DAYS))),
+        )
+    }
+    return {key: [title for row, title in jobs if row in hidden] for key, jobs in matched.items()}
 
 
 def _keeps_hiding_most(draft: _Draft, others: Sequence[str]) -> bool:
@@ -195,7 +221,8 @@ def offers(
     """For each rule in ``rules`` (flagged ones), the words it could let through, or that there are none.
 
     ``exceptions`` is ``config_loader.load_rule_exceptions()``. One statement for the checks, and at
-    most one for the hidden jobs, read only when some rule's words pass every other test.
+    most two for the hidden jobs, read only when some rule's words pass every other test. Always worked
+    out afresh, for the gate; a page calls :func:`page_offers`.
     """
     if not rules:
         return {}
@@ -214,3 +241,44 @@ def offers(
         else:
             out[key] = NoOffer()
     return out
+
+
+_PageKey = tuple[str, tuple[tuple[Rule, tuple[str, ...]], ...], int | None, int | None]
+_PAGE_CACHE_ENTRIES: Final = 16
+_page_cache: dict[_PageKey, tuple[float, dict[Rule, Offer | NoOffer]]] = {}
+_page_cache_lock = threading.Lock()  # held for the dictionary only, never while the offers are worked out
+
+
+def page_offers(
+    conn: sqlite3.Connection,
+    rules: Sequence[tuple[str, str]],
+    exceptions: Mapping[Rule, Sequence[str]],
+    *,
+    now: datetime,
+) -> dict[Rule, Offer | NoOffer]:
+    """:func:`offers` for a page that may be drawn again every few seconds: kept ``PAGE_CACHE_SECONDS``.
+
+    A new check, a new decision or a change to the rules or their exceptions is seen at once. Only the
+    count of other hidden jobs can be out of date; the gate works the offer out again before it writes.
+    """
+    if not rules:
+        return {}
+    keys = sorted({title_rule_audit.rule_key(category, pattern) for category, pattern in rules})
+    database = next((row[2] for row in conn.execute("PRAGMA database_list") if row[1] == "main"), "")
+    if not database:  # in memory: nothing tells two of them apart
+        return offers(conn, rules, exceptions, now=now)
+    check, decision = title_rule_audit.newest_ids(conn)
+    key: _PageKey = (database, tuple((k, tuple(exceptions.get(k, ()))) for k in keys), check, decision)
+    with _page_cache_lock:
+        kept = _page_cache.get(key)
+    if kept is not None and monotonic() < kept[0]:
+        return dict(kept[1])
+    result = offers(conn, rules, exceptions, now=now)
+    with _page_cache_lock:
+        started = monotonic()
+        for old in [k for k, (until, _) in _page_cache.items() if until <= started]:
+            del _page_cache[old]
+        while len(_page_cache) >= _PAGE_CACHE_ENTRIES:
+            del _page_cache[next(iter(_page_cache))]  # the oldest
+        _page_cache[key] = (started + PAGE_CACHE_SECONDS, result)
+    return dict(result)

@@ -254,11 +254,44 @@ def test_a_word_from_a_low_title_is_never_offered(board: Board) -> None:
     assert words(board) == ("community",)
 
 
-def test_no_offer_when_the_final_pattern_lets_a_low_title_through(board: Board) -> None:
-    board.good("Grant Development Director")
+def test_a_word_whose_pattern_lets_a_low_title_through_is_dropped(board: Board) -> None:
+    grant = board.good("Grant Development Director")
     board.low("Development Director, Grants")
     board.others()
     assert offer_for(board) == NONE
+    board.conn.execute("UPDATE jobs SET title = 'Community Grant Development Director' WHERE id = ?", (grant,))
+    assert words(board) == ("community",)  # the other word is enough on its own
+
+
+@pytest.mark.parametrize("word", ["Leads", "Seniors", "Chiefs"])
+def test_a_seniority_word_with_an_s_is_still_a_seniority_word(board: Board, word: str) -> None:
+    job = board.good(f"{word} Community Development Director")
+    board.low("Development Director, Annual Giving")
+    board.others()
+    result = offer_for(board)
+    assert isinstance(result, Offer) and result.words == ("community",)
+    assert not passes(result, f"{word[:-1]} Development Director")
+    board.conn.execute("UPDATE jobs SET title = ? WHERE id = ?", (f"{word} Development Director", job))
+    assert words(board) == (word.lower(),)  # seniority is all there is to offer
+
+
+@pytest.mark.parametrize(("named", "word"), [("sales", "Sale"), ("coaches", "Coach")])
+def test_a_rule_word_without_its_plural_ending_is_never_offered(board: Board, named: str, word: str) -> None:
+    rule = ("operator_added", rf"\b{named}\s+planner\b")
+    board.good(f"Community {word} {named} Planner", rule=rule)
+    board.low(f"{named} Planner, Annual", rule=rule)
+    board.others(f"{named} Planner, Events", f"{named} Planner, Archive")
+    result = offer_for(board, rule=rule)
+    assert isinstance(result, Offer) and result.words == ("community",)
+    assert not passes(result, f"{named} Planner")
+
+
+@pytest.mark.parametrize("word", ["by", "on", "as", "from", "our", "your", "is"])
+def test_a_function_word_is_never_offered(board: Board, word: str) -> None:
+    board.good(f"Community Development Director {word} Night")
+    board.low("Development Director, Annual Giving")
+    board.others()
+    assert words(board) == ("community", "night")
 
 
 def test_no_offer_without_a_low_title(board: Board) -> None:
@@ -306,8 +339,8 @@ def test_only_the_newest_hidden_jobs_of_a_rule_are_read(board: Board, monkeypatc
     monkeypatch.setattr(title_rule_narrow, "HIDDEN_JOBS_READ", 1)
     board.good("Community Development Director", created=NOW - timedelta(days=5))
     board.low("Development Director, Annual Giving", created=NOW - timedelta(days=5))
+    board.job("Community Development Director III", created=NOW - timedelta(days=2))
     board.job("Development Director, Events", created=NOW - timedelta(days=1))
-    board.job("Community Development Director III", created=NOW - timedelta(days=9))
     assert words(board) == ("community",)
 
 
@@ -427,9 +460,87 @@ def test_the_number_of_statements_does_not_grow_with_the_rules(board: Board, cou
         board.job(f"Events {title}")
         board.job(f"Archive {title}")
         rules.append(rule)
-    assert len(_statements(board, rules)) == 2
+    assert len(_statements(board, rules)) == 3
     assert all(isinstance(r, Offer) for r in offers(board.conn, rules, {}, now=NOW).values())
 
 
 def test_no_rules_reads_nothing(board: Board) -> None:
     assert _statements(board, []) == []
+
+
+def test_the_scan_never_reads_past_the_job_description_of_a_job_no_rule_matches(board: Board) -> None:
+    """Columns stored after the description cost a walk through it, for each of up to 20,000 rejects."""
+    board.good("Community Development Director")
+    board.low("Development Director, Annual Giving")
+    board.others()
+    scan = _statements(board, [RULE])[1]
+    plan = " ".join(row[3] for row in board.conn.execute("EXPLAIN QUERY PLAN " + scan))
+    assert "idx_jobs_scored_by" in plan and "TEMP B-TREE" not in plan
+    assert "created_at" not in scan and "dupe_of" not in scan
+
+
+class TestPageOffers:
+    @pytest.fixture
+    def derived(self, board: Board, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        """One entry for each time the offers are really worked out."""
+        board.good("Community Development Director")
+        board.low("Development Director, Annual Giving")
+        board.others()
+        real, calls = title_rule_narrow.offers, []
+
+        def counted(*args: object, **kwargs: object) -> object:
+            calls.append(1)
+            return real(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(title_rule_narrow, "offers", counted)
+        return calls
+
+    @staticmethod
+    def page(board: Board, exceptions: tuple[str, ...] = ()) -> Offer | NoOffer:
+        return title_rule_narrow.page_offers(board.conn, [RULE], {RULE: exceptions}, now=NOW)[RULE]
+
+    def test_a_second_page_reuses_the_answer(self, board: Board, derived: list[int]) -> None:
+        first = self.page(board)
+        assert isinstance(first, Offer) and first.words == ("community",)
+        assert self.page(board) == first
+        assert len(derived) == 1
+
+    def test_a_new_check_decision_or_exception_is_seen_at_once(self, board: Board, derived: list[int]) -> None:
+        self.page(board)
+        board.good("Housing Development Director")
+        changed = self.page(board)
+        assert isinstance(changed, Offer) and changed.words == ("community", "housing")
+        narrowed = self.page(board, (r"\bcommunitys?\b",))
+        assert isinstance(narrowed, Offer) and narrowed.words == ("housing",)
+        seed_decision(board.conn, RULE, "kept", NOW)
+        assert self.page(board) == NONE
+        assert len(derived) == 4
+
+    def test_the_answer_expires(self, board: Board, derived: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
+        clock = [1000.0]
+        monkeypatch.setattr(title_rule_narrow, "monotonic", lambda: clock[0])
+        self.page(board)
+        clock[0] += title_rule_narrow.PAGE_CACHE_SECONDS - 1
+        self.page(board)
+        assert len(derived) == 1
+        clock[0] += 2
+        self.page(board)
+        assert len(derived) == 2
+
+    def test_another_database_has_its_own_answer(self, board: Board, derived: list[int], tmp_path: Path) -> None:
+        self.page(board)
+        other = tmp_path / "other.db"
+        init_test_db(other)
+        c = sqlite3.connect(other)
+        try:
+            second = Board(c)
+            second.good("Housing Development Director")
+            second.low("Development Director, Annual Giving")
+            second.others()
+            result = self.page(second)
+        finally:
+            c.close()
+        assert isinstance(result, Offer) and result.words == ("housing",)
+
+    def test_no_rules_reads_nothing(self, board: Board) -> None:
+        assert title_rule_narrow.page_offers(board.conn, [], {}, now=NOW) == {}

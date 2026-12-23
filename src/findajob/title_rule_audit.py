@@ -192,6 +192,14 @@ def latest_checks(conn: sqlite3.Connection) -> dict[Rule, list[CheckedJob]]:
     return out
 
 
+def newest_ids(conn: sqlite3.Connection) -> tuple[int | None, int | None]:
+    """The ids of the newest check and the newest decision: unchanged while neither table has a new row."""
+    row = conn.execute(
+        "SELECT (SELECT MAX(id) FROM title_rule_checks), (SELECT MAX(id) FROM title_rule_decisions)"
+    ).fetchone()
+    return row[0], row[1]
+
+
 def free_calls_today(conn: sqlite3.Connection, *, now: datetime) -> int:
     """Free-model audit calls since 00:00 UTC. Every call counts, usable answer or not."""
     since = stamp(next_utc_midnight(now) - timedelta(days=1))
