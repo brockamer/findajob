@@ -471,6 +471,44 @@ def test_the_card_of_an_unmarked_offer(base: Path, db: sqlite3.Connection, outco
     assert (card.title, card.lead, card.lines) == (None, lead, ("Your search is paused.",))
 
 
+def test_a_moved_offer_gives_no_false_reason_for_the_applications_left_alone(
+    base: Path, db: sqlite3.Connection
+) -> None:
+    """String 34 replaces string 22 there: they were refused because the offer moved."""
+    job_id = _job(base, "fp", "interview")
+    _job(base, "s1", "applied", title="Dock Clerk", company="Elm Co-op")
+    _job(base, "s2", "applied", title="Yard Clerk", company="Oak Co-op")
+    one = _card(db, job_id, _result(outcome="wrong_stage", pause="done", withdrew=BulkResult(skipped=("s1",))))
+    two = _card(db, job_id, _result(outcome="wrong_stage", pause="done", withdrew=BulkResult(skipped=("s1", "s2"))))
+    assert one.lines[1:] == ("1 application was left alone: Dock Clerk.",)
+    assert two.lines[1:] == ("2 applications were left alone: Dock Clerk, Yard Clerk.",)
+    assert "because" not in " ".join([*one.lines, *two.lines])
+
+
+def test_the_card_does_not_call_a_resumed_search_paused(base: Path, db: sqlite3.Connection) -> None:
+    job_id = _accepted(base, db)
+    for pause in ("done", "already"):
+        card = words.result_lines(db, job_id, _round_trip(_result(pause=pause)), paused=False)
+        assert card is not None and card.lines == () and card.resume is False
+    failed = words.result_lines(db, job_id, _round_trip(_result(pause="failed")), paused=False)
+    assert failed is not None and len(failed.lines) == 1
+
+
+@pytest.mark.parametrize(
+    ("done", "stage", "accepted", "shows"),
+    [
+        (words.DONE_ALREADY, "offer", True, True),
+        (words.DONE_ALREADY, "offer", False, False),
+        (words.DONE_REMOVED, "offer", False, True),
+        (words.DONE_REMOVED, "offer", True, False),
+        (words.DONE_REMOVED, "applied", False, False),
+        ("other", "offer", False, False),
+    ],
+)
+def test_a_notice_shows_only_when_the_job_agrees(done: str, stage: str, accepted: bool, shows: bool) -> None:
+    assert words.done_notice(done, stage, accepted) == (words.NOTICES[done] if shows else "")
+
+
 def test_an_unmarked_busy_card_needs_the_accept_button(base: Path, db: sqlite3.Connection) -> None:
     """String 32 says to choose it again, so it shows only on an unarchived Offer."""
     outcome = _round_trip(_result(outcome="busy", pause="done"))

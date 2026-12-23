@@ -271,7 +271,7 @@ On a job at Offer, choose **I accepted this offer**. findajob shows three things
 
 Choose **Yes, I accepted**. The job now says **Offer accepted**, and its page shows what findajob did. findajob sends no phone notices for this.
 
-Sometimes not every step works. The page then says which one and how to finish it yourself. An application is left alone if it changed while findajob was working, or if findajob is still working on it. If the offer itself could not be marked, the page says so.
+Sometimes not every step works. The page then says which one and how to finish it yourself. An application is left alone if it changed while findajob was working, or if findajob is still working on it. If the offer itself is moved or archived while findajob is working, findajob leaves the rest alone. If the offer could not be marked as accepted, the page says so.
 
 To take things back:
 

@@ -13,7 +13,7 @@ How the routes and templates use it:
    ``FIELD_*`` names; ``FIELD_SEEN`` carries ``SheetView.seen``.
 2. **After** :func:`findajob.actions.request_accept_offer`: if :func:`shows_card`, redirect with
    :func:`result_pairs`. If not, nothing was done: use the existing notices (``stale``,
-   ``save_busy``, ``LIST_CHANGED``), ``NOTICES[DONE_ALREADY]`` for ``already``, 404 for
+   ``save_busy``, ``LIST_CHANGED``), ``?done=DONE_ALREADY`` for ``already`` (:func:`done_notice`), 404 for
    ``not_found``.
 3. **Job page**: :func:`parse_result` reads the query, :func:`result_lines` builds the card or
    says there is none. The card decides for itself whether the job's state still fits, so the
@@ -85,6 +85,8 @@ LEFT_ALONE = (
     "1 application was left alone, because it was just updated or findajob is still working on it: {titles}",
     "{n} applications were left alone, because they were just updated or findajob is still working on them: {titles}",
 )
+# When the job itself moved or was archived, LEFT_ALONE's reason would be false: UNMARKED_MOVED gives the true one.
+LEFT_ALONE_MOVED = ("1 application was left alone: {titles}", "{n} applications were left alone: {titles}")
 ARCHIVED = ("Archived 1 waiting job.", "Archived {n} waiting jobs.")
 NOTHING_TO_ARCHIVE = "No waiting jobs to archive."
 STILL_WORKING = (
@@ -135,6 +137,14 @@ DONE_ACCEPTED = "accepted"
 DONE_ALREADY = "offer_already_accepted"
 DONE_REMOVED = "offer_unaccepted"
 NOTICES: dict[str, str] = {DONE_ALREADY: ALREADY_ACCEPTED, DONE_REMOVED: REMOVED}
+
+
+def done_notice(done: str, stage: str, accepted: bool) -> str:
+    """The :data:`NOTICES` sentence for ``?done=``, or ``""`` when the job's state shows it is not true."""
+    if stage != "offer" or accepted != (done == DONE_ALREADY):
+        return ""
+    return NOTICES.get(done, "")
+
 
 _PAUSE_CODES = ("off", "done", "already", "failed")
 _SWEEP_WORDS = ("nothing", "busy", "failed")
@@ -312,7 +322,8 @@ def _left_alone(db: sqlite3.Connection, outcome: AcceptOutcome) -> str | None:
         return None
     more = outcome.skipped - len(titles)
     tail = f"… and {more} more." if more > 0 else "."
-    one, many = LEFT_ALONE  # not count_words: these two also take the titles
+    # Not count_words: these also take the titles.
+    one, many = LEFT_ALONE_MOVED if outcome.unmarked == "moved" else LEFT_ALONE
     return (one if outcome.skipped == 1 else many).format(n=outcome.skipped, titles=", ".join(titles) + tail)
 
 
@@ -321,16 +332,21 @@ def _still_archived(db: sqlite3.Connection, batch: str) -> int:
     return int(db.execute(sql, (batch,)).fetchone()[0])
 
 
-def result_lines(db: sqlite3.Connection, job_id: str, outcome: AcceptOutcome) -> ResultCard | None:
+def result_lines(
+    db: sqlite3.Connection, job_id: str, outcome: AcceptOutcome, *, paused: bool = True
+) -> ResultCard | None:
     """The card for this job's page, or ``None`` when the job's state no longer fits the result.
 
-    A line appears only for something that happened: no withdrawals, no withdrew line.
+    A line appears only for something that happened: no withdrawals, no withdrew line. ``paused``:
+    whether the search is paused now; when it is not, the card does not say that it is and offers
+    no Resume link.
     """
     if not _card_fits(db, job_id, outcome.unmarked):
         return None
     lines: list[str] = []
     pause_line = {"done": PAUSED_NOW, "already": PAUSED_BEFORE, "failed": pause_words.ACCEPT_PAUSE_FAILED}
-    if outcome.pause in pause_line:
+    says_paused = outcome.pause in ("done", "already")
+    if outcome.pause in pause_line and (paused or not says_paused):
         lines.append(pause_line[outcome.pause])
     if outcome.withdrew:
         lines.append(count_words(outcome.withdrew, *WITHDREW))
@@ -356,7 +372,7 @@ def result_lines(db: sqlite3.Connection, job_id: str, outcome: AcceptOutcome) ->
         title=None if outcome.unmarked else RESULT_TITLE,
         lead={"busy": UNMARKED_BUSY, "moved": UNMARKED_MOVED, None: None}[outcome.unmarked],
         lines=tuple(lines),
-        resume=outcome.pause in ("done", "already"),
+        resume=says_paused and paused,
         withdrawn_link=outcome.withdrew > 0,
         undo_batch=undo_batch,
     )
@@ -412,7 +428,9 @@ def sheet_view(db: sqlite3.Connection, job_id: str, base: Path | str | None) -> 
             title=job_story.display_title(row["title"], row["id"] in outreach),
             company=row["company"] or "",
             status=job_story.status_pill(
-                row["stage"], synthetic=row["id"] in outreach, accepted=actions.offer_accepted(db, row["id"])
+                row["stage"],
+                synthetic=row["id"] in outreach,
+                accepted=row["stage"] == "offer" and actions.offer_accepted(db, row["id"]),
             )[0],
         )
         for row in rows

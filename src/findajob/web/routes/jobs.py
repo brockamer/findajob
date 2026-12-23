@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader, posting_tidy, urlcheck, user_rules
+from findajob import actions, config_loader, posting_tidy, search_pause, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
@@ -414,7 +414,10 @@ def job_page(
     query = request.query_params
     # What "I accepted this offer" just did; the card is absent when the job no longer fits it (#1468).
     outcome = accept_offer.parse_result(query)
-    accept_card = accept_offer.result_lines(db, row["id"], outcome) if outcome else None
+    accept_card = None
+    if outcome:
+        paused = search_pause.state(request.app.state.base_root).paused
+        accept_card = accept_offer.result_lines(db, row["id"], outcome, paused=paused)
     action_notice = _action_notice(query.get("action_error", ""))
     notes_notice = ""
     if query.get("done") == "notes_saved":
@@ -422,7 +425,9 @@ def job_page(
         notes_notice = job_actions.done_notice("notes_saved")
     else:
         done = query.get("done", "")
-        action_notice = action_notice or job_actions.done_notice(done) or accept_offer.NOTICES.get(done, "")
+        action_notice = (
+            action_notice or job_actions.done_notice(done) or accept_offer.done_notice(done, stage, accepted)
+        )
     # "Marked as applied" shows only while the undo window is open, so a reload after it shows nothing.
     toast_message = (
         job_actions.applied_toast(synthetic)
