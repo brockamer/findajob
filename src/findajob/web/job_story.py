@@ -49,6 +49,8 @@ _CLOSED_STAGES = frozenset({"rejected", "not_selected", "withdrawn", "withdrawn_
 CHECK_LABEL = "Check this one"
 # The All jobs chip of the same name, and the pill every archived row wears (#1465).
 ARCHIVED_LABEL = "Archived"
+# The pill of an offer the user accepted (#1468): the job page, and the lists unless it is archived.
+OFFER_ACCEPTED_LABEL = "Offer accepted"
 
 
 def status_pill(
@@ -59,12 +61,14 @@ def status_pill(
     has_briefing: bool = False,
     drafting: bool = False,
     set_aside: bool = False,
+    accepted: bool = False,
     match_group: Literal["new", "check", "other", "archived"] = "new",
 ) -> tuple[str, str]:
     """Return (label, tone) for a stage. Never a raw code; an unknown stage reads "New".
 
     ``set_aside`` marks a closed job that triage closed itself (a duplicate still reads
-    "Already listed"); it changes only the ``rejected`` stage.
+    "Already listed"); it changes only the ``rejected`` stage. ``accepted`` marks an offer the
+    user accepted (:data:`findajob.actions.OFFER_ACCEPTED_SQL`); it changes only the ``offer`` stage.
 
     ``match_group`` says which All jobs chip holds the job: ``all_jobs`` computes it with the
     chips' own rule. A job to check reads "Check this one". A job no chip holds that would
@@ -92,7 +96,7 @@ def status_pill(
     if stage == "interview":
         return ("Interviewing", "violet")
     if stage == "offer":
-        return ("Offer", "good")
+        return (OFFER_ACCEPTED_LABEL if accepted else "Offer", "good")
     if stage == "rejected":
         if dupe:
             return ("Already listed", "")

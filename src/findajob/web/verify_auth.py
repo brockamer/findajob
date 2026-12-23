@@ -11,10 +11,15 @@ Exit codes:
     3  anonymous probe did not return 401 + WWW-Authenticate: Basic
     4  authenticated probe with configured creds did not return 200, or
        FINDAJOB_AUTH_USER contains ':' (Basic Auth cannot carry it)
-    5  unexpected exception talking to the local app (network, decode, etc.)
+    5  no usable answer from the local app: it could not be reached, it took
+       longer than the time limit (the message then says "too slow"), or
+       another unexpected exception
 
 The probe targets 127.0.0.1 on ``FINDAJOB_INTERNAL_PORT`` (default 8090),
-matching the port uvicorn is bound to by ``ops/entrypoint.sh``.
+matching the port uvicorn is bound to by ``ops/entrypoint.sh``. It requests
+``PROBE_PATH``. That page sits behind the same gate as every other page, but it
+reads no database and calls no other service, so a large database cannot make a
+healthy gate fail (#1593).
 
 Hard-rule contract: any non-zero exit must trigger
 `cd <stack-dir> && docker compose down`. See CLAUDE.md
@@ -32,6 +37,9 @@ from pathlib import Path
 
 _DEFAULT_INTERNAL_PORT = "8090"
 _TIMEOUT = 10.0
+# Must stay behind the sign-in: a public page here would prove nothing. Pinned by
+# tests/test_verify_auth_probe_page.py.
+PROBE_PATH = "/about/"
 
 
 def _probe_url() -> str:
@@ -47,7 +55,7 @@ def _probe_url() -> str:
     ``load_env()`` — which reads ``data/.env`` — is honored.
     """
     port = os.environ.get("FINDAJOB_INTERNAL_PORT", "").strip() or _DEFAULT_INTERNAL_PORT
-    return f"http://127.0.0.1:{port}/next/"
+    return f"http://127.0.0.1:{port}{PROBE_PATH}"
 
 
 def _probe(headers: dict[str, str]) -> tuple[int, dict[str, str]]:
@@ -57,6 +65,20 @@ def _probe(headers: dict[str, str]) -> tuple[int, dict[str, str]]:
         return r.status, dict(r.headers)
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers)
+
+
+def _no_answer(which: str, exc: Exception) -> str:
+    """The exit-5 message. A timeout is told apart from an app that cannot be reached.
+
+    ``urlopen`` raises ``TimeoutError`` while it waits for the answer, and wraps it in
+    ``URLError`` when the connection itself times out.
+    """
+    if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+        return (
+            f"FAIL: too slow: no answer to the {which} probe within {_TIMEOUT:g} seconds. "
+            "The sign-in was not shown to be wrong, but it was not verified either."
+        )
+    return f"FAIL: {which} probe raised {type(exc).__name__}: {exc}"
 
 
 def main() -> int:
@@ -94,7 +116,7 @@ def main() -> int:
     try:
         anon_code, anon_headers = _probe({})
     except Exception as exc:  # noqa: BLE001
-        print(f"FAIL: anonymous probe raised {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(_no_answer("anonymous", exc), file=sys.stderr)
         return 5
 
     www_auth = anon_headers.get("WWW-Authenticate") or anon_headers.get("www-authenticate") or ""
@@ -120,7 +142,7 @@ def main() -> int:
     try:
         authed_code, _ = _probe({"Authorization": auth_header})
     except Exception as exc:  # noqa: BLE001
-        print(f"FAIL: authenticated probe raised {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(_no_answer("authenticated", exc), file=sys.stderr)
         return 5
 
     if authed_code != 200:

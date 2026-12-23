@@ -121,10 +121,24 @@ STATE_PANELS: list[tuple[str, dict[str, Any], list[tuple[str, str]], bool, bool]
         "offer",
         {},
         [
+            ("I accepted this offer", "accepted"),
             ("Interview scheduled", "interview"),
             ("They passed", "they-passed"),
             ("I withdrew", "withdrew"),
             ("I withdrew — keep as a backup", "withdrew-backup"),
+        ],
+        False,
+        False,
+    ),
+    (
+        "offer",
+        {"accepted": True},
+        [
+            ("Interview scheduled", "interview"),
+            ("They passed", "they-passed"),
+            ("I withdrew", "withdrew"),
+            ("I withdrew — keep as a backup", "withdrew-backup"),
+            ("I didn't accept this offer", "not-accepted"),
         ],
         False,
         False,
@@ -886,6 +900,8 @@ def test_no_label_is_a_stage_code():
 # ── routes are the ones Task 6 builds ──────────────────────────────────────────
 
 INVENTORY_ROUTES = {
+    "accepted",
+    "not-accepted",
     "research",
     "later",
     "pass",
@@ -944,6 +960,10 @@ def test_they_passed_and_withdrew_backup_are_offered_only_where_the_handler_acce
 # ``offer``, ``withdrew``: #1413 owns their preconditions) or start prep (``research``, ``write``,
 # ``redo-drafts``, ``bring-back-research``), which this test must not launch.
 STAGE_GATES = {
+    "accepted": lambda db, fp: actions.request_accept_offer(
+        db, fp, pause_search=False, withdraw=False, seen="", archive_waiting=False
+    ),
+    "not-accepted": actions.request_unaccept_offer,
     "they-passed": lambda db, fp: actions.request_not_selected(db, fp, None),
     "withdrew-backup": actions.request_withdraw_as_fallback,
     "undo-interview": actions.request_un_interview,
@@ -966,6 +986,7 @@ PANEL_VARIANTS = [
     {"has_briefing": True, "weak_match": True},
     {"set_aside": True},
     {"synthetic": True},
+    {"accepted": True},
 ]
 
 

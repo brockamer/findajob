@@ -16,6 +16,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Added
 
+- **Tell findajob you accepted an offer.** A job at Offer has a new button, I accepted this offer. In one step it can pause your search, mark your other open applications as Withdrew and archive the jobs still waiting for you. You choose which of the three, and you see the applications before you confirm. It only updates findajob, so tell those employers yourself. The job then shows an Offer accepted badge, the page says what was done, with a small celebration, and each part can be undone on its own. No migration is required. (#1468)
 - **Paste the job description into a job you already applied to.** When the saved description is missing, too short or an error line, and findajob researched the job before you applied, the job's page now has a box to paste the full posting. A job applied to without research, an outreach job and an archived job have no box. After you save it, interview prep, the study guide, flashcards and the podcast can use it. A text under 50 characters or an error line is not saved, and a description that is already good is never replaced. No migration is required. (#1575)
 - **Pause your search.** Under Setup → Settings → Pause search you can stop findajob's scheduled work when you want a break or have found a job. While it is paused, findajob doesn't look for new jobs or new companies and doesn't send reminders or summaries, so it spends nothing on its own. It still checks your email for rejections, and you can still research a job or prepare for an interview. Next steps shows a banner with a Resume search button, and Search now says the search is paused instead of running. A restore from backup brings back the pause setting of the backup, and Next steps tells you when that changes it. No migration is required. (#1467)
 - **Resuming a paused search can skip the job-alert emails from the pause.** When Gmail is set up, Resume search shows a box, ticked by default, to skip the job-alert emails that came in while the search was paused, so the next search starts fresh from now. Untick it to have findajob read them. No migration is required. (#1469)
@@ -31,6 +32,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Long writing samples are no longer saved cut short.** The setup interview asks for up to 8,000 words of your own writing, and the step that removes personal details from it could stop partway and save only the first part as if it had finished. It now has room for the full sample, and when a sample is still too long it saves nothing and tells you to run the interview again with fewer words, instead of a message about the service being unreachable. Everything else from the interview is saved either way. Because saving can now take a few minutes, the Finalize button says so after one click and greys out, and a second click or a reload never saves twice. Behind a reverse proxy, set its read timeout to at least 10 minutes for this step (see the internet exposure guide). No migration is required. (#1146)
 - **A tidied job posting keeps every dash and list number.** The AI layout of a job posting could drop the dash in a range such as "80,000 - 100,000", swap it for a different dash, or turn a bulleted list into a numbered one or change a list's numbers. findajob now shows the plain layout instead whenever that happens. Postings tidied before this change are tidied once more the next time you open them, which costs one small call each. A tidy that failed because findajob could not connect at all (no network, or the address could not be found) is now tried again the next time you open the posting. Error lines saved in place of a posting are recognised the same way everywhere, so the tidier never runs on a long one. No migration is required. (#1519)
 - **The pre-release container check looks at a page that exists.** `scripts/test_container_integration.sh` still looked for "In flight" at `/materials/`, which has redirected to All jobs since 0.43.0. It now checks All jobs for a 200 and its heading, and a test fails if the two stop matching the app. That check now also fails on a reply cut short. The script's check that the app's processes hold the API key now runs as the app's user, because Docker's default settings do not let the container's root read their environment. When it fails, it names each process it could not read. Release tooling only; no migration is required. (#1583)
+
+## [0.48.6] — 2026-12-23
+
+### Fixed
+
+- **The sign-in check after a start no longer fails because the database is large.** `python -m findajob.web.verify_auth` now requests the About page, which needs the same sign-in but reads no job data, instead of Next steps. It checks the sign-in only, so it no longer notices when Next steps itself fails to load. When the app takes longer than 10 seconds to answer, the message says "too slow". Every failure still exits non-zero. No migration is required. (#1593)
 
 ## [0.48.5] — 2026-12-23
 
@@ -2219,7 +2226,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.5...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.6...HEAD
+[0.48.6]: https://github.com/brockamer/findajob/releases/tag/v0.48.6
 [0.48.5]: https://github.com/brockamer/findajob/releases/tag/v0.48.5
 [0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
 [0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
