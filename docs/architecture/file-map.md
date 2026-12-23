@@ -187,6 +187,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_switch_over.py     # the old pages' redirects (#1406): every `TARGETS` entry's 302 and location, anonymous 401 before any redirect, a fresh stack to `/onboarding/`, POSTs and fragments untouched, nothing reflected from the query, `FINDAJOB_CLASSIC_PAGES` read per request, the boosted-reload answer (`HX-Redirect`, encoded path, no switch dependence)
 <repo>/tests/test_container_smoke_page_check.py  # the container smoke script's page check (#1583): the address and text are read from the script and requested from the real app; the script's check block runs against a small local server
 <repo>/tests/test_web_import_order.py     # each page module (`next_steps`, `spending`, `learned`, `decide`, `all_jobs`, `routes.about`) imports on its own in a fresh process (#1406)
+<repo>/tests/test_job_page_main_button.py   # the job page's buttons are ones the server accepts (#1548): the form address is read from the rendered page and posted; outreach jobs new, researched, failed and folder-missing, ordinary jobs, a Word-only briefing
 <repo>/tests/plain_copy.py                   # `assert_plain(html)` / `visible_text(html)` — rejects jargon, model ids, signed numbers and marks out of ten in a page's visible text; reused by the redesign page tests (#1399)
 <repo>/tests/test_centered_blocks.py        # every centered-block shape normalizes, centers in the web view and in pandoc, never prints its markers (#1500)
 <repo>/tests/test_text_only_documents.py    # Word files have no images or raw formatting; job-page text conversion runs in pandoc's safe mode
@@ -249,7 +250,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_archive_sweep.py        # the Archive old jobs page (#1466): counts, ticks, the confirm, the result notice, Undo and the crafted-value cases
 <repo>/tests/test_web_archive_sweep_list.py   # the Archived chip's one line per sweep with Undo, and its link to Archive old jobs (#1466)
 <repo>/src/findajob/prep/orchestrator.py     # prep_application implementation (called by scripts/prep_application.py shim)
-<repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031)
+<repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031); has_kept_briefing() is the drafts gate's test of a job's own folder, shared by resurface_briefing, the job page and new_matches (#1548)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
 <repo>/src/findajob/prep/resume_sections.py  # remove a tailored-resume Education section that holds only [MISSING: ...] flags (#1224)
 <repo>/src/findajob/prep/letter_voice.py      # find cover-letter sentence shapes that read as machine-written; rewrite request; the job page's flag file (#1478)

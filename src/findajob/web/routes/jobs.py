@@ -28,6 +28,7 @@ from findajob import actions, config_loader, posting_tidy, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
+from findajob.prep.briefing import has_kept_briefing
 from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
@@ -284,6 +285,14 @@ def job_page(
     folder, files, docs = _documents(row, db, root)
     prep_folder = resolve_folder(fingerprint, db, root) if folder is not None else None
     has_briefing = any(d.key == "briefing" for d in docs.get("researched", []))
+    # The story and documents count any briefing there is to read; the pill and the buttons only
+    # one the drafts can be written from (#1548).
+    try:
+        kept_briefing = has_kept_briefing(row["prep_folder_path"])
+    except OSError:
+        # An unreadable folder must not take the page down. Caught here only: the drafts gate keeps
+        # raising, since reading "no briefing" there would start a second paid research run.
+        kept_briefing = False
 
     stage = row["stage"] or ""
     synthetic = bool(row["synthetic"])
@@ -363,7 +372,7 @@ def job_page(
             next(s for s in steps if s.current).extra["listen"] = listen
 
     pill_label, pill_tone = job_story.status_pill(
-        stage, synthetic=synthetic, dupe=dupe, has_briefing=has_briefing, drafting=drafting, set_aside=set_aside
+        stage, synthetic=synthetic, dupe=dupe, has_briefing=kept_briefing, drafting=drafting, set_aside=set_aside
     )
 
     learned = None
@@ -376,8 +385,8 @@ def job_page(
         stage=stage,
         synthetic=synthetic,
         dupe=dupe,
-        has_briefing=has_briefing,
-        interrupted=job_actions.interrupted_prep(db, row["id"], stage, has_briefing),
+        has_briefing=kept_briefing,
+        interrupted=job_actions.interrupted_prep(db, row["id"], stage, kept_briefing),
         set_aside=set_aside,
         prep_running=actions.prep_is_running(db, row["id"], stage),
         reasons=reasons,

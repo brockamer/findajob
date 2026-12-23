@@ -47,6 +47,18 @@ def find_briefing(prep_folder: str | os.PathLike[str]) -> Path | None:
     return None
 
 
+def has_kept_briefing(prep_folder_path: str | None) -> bool:
+    """True when a job's own prep folder holds a briefing the drafts can be written from.
+
+    ``prep_folder_path`` is ``jobs.prep_folder_path``. ``actions.resurface_briefing`` and the job
+    page's buttons both ask this, so the page offers no drafts button the action refuses (#1548).
+    A speculative briefing outside that folder, or a briefing with no markdown file, does not count.
+    """
+    if not prep_folder_path:
+        return False
+    return find_briefing(prep_folder_path) is not None
+
+
 def briefing_age_days(prep_folder: str | os.PathLike[str] | None) -> int | None:
     """Whole days since the folder's briefing was last written, or None when
     there is no briefing.
