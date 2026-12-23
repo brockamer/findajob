@@ -372,7 +372,13 @@ def job_page(
             next(s for s in steps if s.current).extra["listen"] = listen
 
     pill_label, pill_tone = job_story.status_pill(
-        stage, synthetic=synthetic, dupe=dupe, has_briefing=kept_briefing, drafting=drafting, set_aside=set_aside
+        stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        has_briefing=kept_briefing,
+        drafting=drafting,
+        set_aside=set_aside,
+        accepted=actions.offer_accepted(db, row["id"]),
     )
 
     learned = None

@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from datetime import date
 from urllib.parse import parse_qsl, quote, urlencode
 
-from findajob.actions import DASHBOARD_SCORE_MIN
+from findajob.actions import DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
 from findajob.audit import log_event
 from findajob.score_basis import is_lowered
 from findajob.web import decide, job_actions, job_story, view_prefs
@@ -531,7 +531,7 @@ def list_query(
     group_sql, group_params = _match_group_sql(kept)
     query = (
         f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
-        f"{_BLOCKED_SQL} AS blocked, {group_sql} AS match_group "
+        f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group "
         f"FROM jobs WHERE ({view_sql}){extra_sql} "
         f"ORDER BY {SORTS[state.effective_sort].order_by} LIMIT ? OFFSET ?"
     )
@@ -716,6 +716,7 @@ def row_view(
         has_briefing=kept_briefing,
         drafting=drafting,
         set_aside=bool(row["set_aside"]),
+        accepted=bool(row["accepted"]),
         match_group=row["match_group"],
     )
     step, when = _step_and_when(row, stage, synthetic, pill)
