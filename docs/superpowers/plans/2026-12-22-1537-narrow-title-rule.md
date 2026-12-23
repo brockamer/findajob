@@ -99,7 +99,10 @@ There is no limit on the number of words. All are stored. The first 8 are shown,
 
 **D5. The user gets what they saw.**
 - `Offer.id` is a 16-hex hash of the rule's **complete resulting** exception list (the current ones plus the new ones), order ignored. The form carries it as `seen`.
-- The gate takes the lock and compares `seen` with the hash of the rule's **current** exceptions first. If the rule has exceptions and they are equal, this click was already applied (a double click): answer `done` with 0 restored.
+- The gate takes the lock and compares `seen` with the hash of the rule's **current** exceptions first. If the rule has exceptions and they are equal, the file already is what this click asked for. What the good matches checked since the rule's last decision say decides the answer:
+  - none passes the exceptions: a double click, answer `done` with 0 restored;
+  - all pass: the narrowing was cut off after it wrote the file. Finish it (restore, `kept`, history row) and answer `done` with the number restored;
+  - some pass and some do not: answer `changed`. Recording `kept` would retire the new good matches unseen, and the page shows a new offer or "Keep hiding them", which both bring the first ones back.
 - Otherwise it derives the offer again. If there is none, or its id differs from `seen`, nothing changes and a notice says so.
 - Undo on a rule that has no exceptions answers `done`, not `gone`.
 
@@ -108,8 +111,12 @@ There is no limit on the number of words. All are stored. The first 8 are shown,
 - Both take an optional `now`. A rules file that cannot be read answers `not_saved`, not `gone`: the rule may still be there.
 - `request_clear_title_rule_exceptions(conn, rule_id)` for undo, returning `done`, `gone` or `not_saved`. It records a `kept` decision, which restarts the check count: without it a well-narrowed rule would be resting, and after undo it would hide the good titles again with nothing left to flag it.
 - A locked database (`sqlite3.OperationalError`) answers `not_saved` from both, not a server error.
+- Both refuse a connection with an open transaction (`RuntimeError`), as the gates in `actions.py` do, and leave it as it was.
+- Both clear the pages' kept offers on every answer but `not_saved`, so that the page is up to date when the notice says so.
+- `request_keep_title_rule` on a rule that has exceptions first brings back the good matches the file now lets through, in case a narrowing was cut off. It then takes the same locks and can answer `not_saved` (string 8). For a rule without exceptions nothing changes.
+- `revert_proposal_count` goes on without the rule only when the rule is not in the file (`RuleNotFound`). Any other `ConfigError` propagates with the proposal and the scores as they were.
 - `request_remove_title_rule` stays the only removal gate. Removing a rule, including through `revert_proposal`, also drops its exceptions, so a re-added rule starts clean.
-- "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden.
+- "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden. It calls the gate only when the rule has some, so that a rule without exceptions needs no write lock.
 
 **D7. Order inside the gates.**
 
@@ -118,22 +125,22 @@ Narrow:
 2. Compare `seen` (D5), then derive the offer and compare.
 3. Write the file.
 4. Reset the cache and restore the good matches.
-5. Record `kept`, then commit.
-6. Write the `config_changes` row.
+5. Record `kept`, write the `config_changes` row, then commit.
 
 Undo:
 1. `BEGIN IMMEDIATE`.
-2. Clear the rule's exceptions.
+2. Log the exceptions (`title_rule_exceptions_undo`), then clear them in the file.
 3. Reset the cache.
-4. Record `kept`, then commit.
-5. Write the `config_changes` row.
+4. Record `kept`, write the `config_changes` row, then commit.
+
+The time of the decision is taken once the locks are held.
 
 If a step after the file write fails, before the commit: roll back the database, put the rule's previous exceptions back, **reset the cache again**, log `title_rule_narrow_failed` and answer `not_saved`. If putting them back also fails, log that too (`title_rule_put_back_failed`, with the exceptions).
 
 A good match that cannot be checked (an unreadable exclusions file) counts as such a failure when narrowing: the `kept` decision would retire its check, and the job could never come back. A removal still goes through, as before.
 
 **D8. Concurrency.**
-- *Rule writers:* a module-level `threading.RLock` in `config_loader` covers the read-modify-write in all three writers. Today the two "Hide" routes write without the database lock, so a parallel save could drop an exception. A process lock is enough: every structured writer runs in the single web process (`ops/entrypoint.sh` starts uvicorn without `--workers`). The order is always database lock, then file lock. A gate holds the file lock from its first read to its commit or put-back, and lets it go before the `config_changes` row, which takes the database lock again.
+- *Rule writers:* a module-level `threading.RLock` in `config_loader` covers the read-modify-write in all three writers. Today the two "Hide" routes write without the database lock, so a parallel save could drop an exception. A process lock is enough: every structured writer runs in the single web process (`ops/entrypoint.sh` starts uvicorn without `--workers`). The order is always database lock, then file lock. A gate holds the file lock from its first read to its commit or put-back; the `config_changes` row is part of that same transaction, so no lock is taken twice.
 - *Raw `/config/` saves and onboarding* still replace the whole file, last writer wins, as today.
 - *A triage run in progress* keeps the rules it loaded. A matching job in that run can still be hidden and stays hidden, as with removal today. The audit reads the file fresh, so it does not count that job against the narrowed rule.
 
@@ -168,6 +175,9 @@ For a suggested rule, the proposal stays `applied` and its own Undo keeps workin
 - A good match titled exactly like a low one removes the offer.
 - "on-site" reads as the words "on" and "site"; "site" is not on the always-drop list.
 - Only a final "s" is made optional, not other plural forms.
+- A page drawn while a rule was flagged can still narrow it after it stopped being flagged. The gate compares the offer, not the flag.
+- An undo that is cut off between the file write and the commit leaves the rule without exceptions and without the `kept` decision and the history row. Nothing in the file or the database tells that apart from exceptions removed by hand, so a retry answers `done` and records nothing. A rule that was resting then rests on until its checks are 90 days old. The removed exceptions are in the event log.
+- "Hide those jobs too" on a rule whose narrowing was cut off does not bring its good matches back, and its `kept` decision retires their checks.
 - After narrowing, a rule that hides good jobs at under 1 in 3 is never flagged, and 6 checks with none good rest it for up to 90 days, as for any rule today.
 
 ## User-visible strings
@@ -371,12 +381,13 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 
 ## Build state (2026-12-23 UTC)
 
-Tasks 1 to 4 are built and committed. Tasks 1 to 3 had their review, and its findings are fixed; Task 4 has not been reviewed. Tasks 5 to 7 are not started. The decisions above say what the code does.
+Tasks 1 to 4 are built and committed. They had their review, and its findings are fixed. Tasks 5 to 7 are not started. The decisions above say what the code does.
 
 **For Task 5**
 
 - `offers()` and `page_offers()` can raise `ConfigError`; the pages must catch it. Pages call `page_offers()`.
-- Gate statuses: narrowing answers `done`, `gone`, `changed` or `not_saved`; undo answers `done`, `gone` or `not_saved`.
+- Gate statuses: narrowing answers `done`, `gone`, `changed` or `not_saved`; undo and keep answer `done`, `gone` or `not_saved`.
+- The gates refuse a connection with an open transaction.
 
 **Known and left as it is**
 

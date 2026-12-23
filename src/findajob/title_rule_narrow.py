@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from time import monotonic
-from typing import Final
+from typing import Final, Literal
 
 from findajob import config_loader, title_rule_audit
 from findajob.actions import DASHBOARD_SCORE_MIN
@@ -107,6 +107,24 @@ def _words(text: str | None) -> list[str]:
 
 def _matches_any(patterns: Sequence[re.Pattern[str]], title: str) -> bool:
     return any(p.search(title) for p in patterns)
+
+
+def let_through(conn: sqlite3.Connection, rule: Rule, exceptions: Sequence[str]) -> Literal["none", "some", "all"]:
+    """How many good matches checked since the rule's last decision pass ``exceptions``, its own ones.
+
+    A finished narrowing records a decision, and a title that passes is not checked for the rule again. So
+    anything but "none" (also the answer without such a match) means that a narrowing was cut off after it
+    wrote the file, or that an exception was added by hand.
+    """
+    current = tuple(config_loader.compile_title_pattern(e, "rule_exceptions") for e in exceptions)
+    passes = [
+        _matches_any(current, c.title)
+        for c in title_rule_audit.latest_checks(conn).get(rule, ())
+        if c.score >= DASHBOARD_SCORE_MIN and c.since_decision
+    ]
+    if not any(passes):
+        return "none"
+    return "all" if all(passes) else "some"
 
 
 def _draft(pattern: str, checked: Sequence[CheckedJob], exceptions: Sequence[str]) -> _Draft | NoOffer:
@@ -249,6 +267,12 @@ _page_cache: dict[_PageKey, tuple[float, dict[Rule, Offer | NoOffer]]] = {}
 _page_cache_lock = threading.Lock()  # held for the dictionary only, never while the offers are worked out
 
 
+def clear_page_cache() -> None:
+    """Forget every page's offers, so that the next page works them out again."""
+    with _page_cache_lock:
+        _page_cache.clear()
+
+
 def page_offers(
     conn: sqlite3.Connection,
     rules: Sequence[tuple[str, str]],
@@ -259,7 +283,8 @@ def page_offers(
     """:func:`offers` for a page that may be drawn again every few seconds: kept ``PAGE_CACHE_SECONDS``.
 
     A new check, a new decision or a change to the rules or their exceptions is seen at once. Only the
-    count of other hidden jobs can be out of date; the gate works the offer out again before it writes.
+    count of other hidden jobs can be out of date; the gate works the offer out again before it writes, and
+    clears what is kept here (:func:`clear_page_cache`) whenever it answers anything but ``not_saved``.
     """
     if not rules:
         return {}

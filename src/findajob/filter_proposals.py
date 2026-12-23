@@ -18,6 +18,7 @@ from findajob.analyze_feedback import analyze
 from findajob.audit import log_event, write_audit
 from findajob.config_loader import (
     ConfigError,
+    RuleNotFound,
     add_prefilter_title_pattern,
     remove_prefilter_title_pattern,
 )
@@ -319,8 +320,10 @@ def revert_proposal_count(conn: sqlite3.Connection, proposal_id: int) -> int | N
 
     The write lock (``BEGIN IMMEDIATE``, unless a transaction is already open) is taken first, so a
     ``sqlite3.OperationalError`` propagates with the rules file and every row unchanged. A proposal
-    that is not applied rolls the lock back and returns ``None``. Anything that raises after the rule
-    left the file rolls the transaction back and propagates; the proposal then stays ``applied``.
+    that is not applied rolls the lock back and returns ``None``. A rule that is no longer in the file
+    is no obstacle, but a rules file that cannot be read raises ``ConfigError`` with nothing changed.
+    Anything that raises after the rule left the file rolls the transaction back and
+    propagates; the proposal then stays ``applied``.
     """
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
@@ -332,9 +335,9 @@ def revert_proposal_count(conn: sqlite3.Connection, proposal_id: int) -> int | N
     try:
         try:
             remove_prefilter_title_pattern(prop["pattern"], category=_AUTO_CATEGORY)
-        except ConfigError:
+        except RuleNotFound:
             # Rule already removed (e.g. operator hand-edited the file) — still restore
-            # scores + mark reverted. Other exceptions propagate.
+            # scores + mark reverted. Other exceptions propagate: the rule may still be there.
             pass
 
         now = datetime.now(UTC).isoformat()

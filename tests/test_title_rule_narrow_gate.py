@@ -252,6 +252,24 @@ def test_the_gate_never_trusts_the_page_cache(bench: Bench) -> None:
     bench.conn.commit()  # nothing else is hidden now, which the page does not know yet
     assert title_rule_narrow.page_offers(bench.conn, [RULE], {}, now=NOW)[RULE] == offer
     assert bench.narrow(offer.id) == TitleRuleNarrowing("changed")
+    # The answer says that the page is up to date now, so it must be.
+    assert title_rule_narrow.page_offers(bench.conn, [RULE], {}, now=NOW)[RULE] != offer
+
+
+def test_only_a_change_that_was_not_saved_keeps_the_page_cache(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    cleared: list[int] = []
+    monkeypatch.setattr(title_rule_narrow, "clear_page_cache", lambda: cleared.append(1))
+    seen = bench.seen()
+    gone = user_rules.rule_id("operator_added", "nothing")
+    bench.narrow("0" * 16)
+    bench.narrow(seen)
+    bench.clear()
+    user_rules.request_narrow_title_rule(bench.conn, gone, seen)
+    user_rules.request_clear_title_rule_exceptions(bench.conn, gone)
+    assert len(cleared) == 5
+    bench.rules("hard_rejects: [\n")
+    assert bench.narrow(seen).status == "not_saved" and bench.clear() == "not_saved"
+    assert len(cleared) == 5
 
 
 def test_a_second_click_is_done_with_nothing_restored(bench: Bench) -> None:
@@ -374,6 +392,185 @@ def test_a_good_match_that_cannot_be_checked_stops_the_narrowing(bench: Bench) -
     assert bench.exceptions() == () and bench.state()[1:] == before[1:]
 
 
+def _fail_the_history_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: object, **_kwargs: object) -> typing.NoReturn:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(user_rules, "record_lever", boom)
+
+
+def test_a_narrowing_without_its_history_row_is_not_saved(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = bench.seen()
+    before = bench.state()
+    _fail_the_history_row(monkeypatch)
+    assert bench.narrow(seen) == TitleRuleNarrowing("not_saved")
+    assert bench.exceptions() == () and bench.state()[1:] == before[1:]
+
+
+def test_an_undo_without_its_history_row_is_not_saved_and_logs_the_exceptions(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench.rules(rules_text(exceptions=("by hand",)))
+    before = bench.state()
+    _fail_the_history_row(monkeypatch)
+    assert bench.clear() == "not_saved"
+    assert bench.exceptions() == ("by hand",) and bench.state()[1:] == before[1:]
+    assert "by hand" in bench.events()
+
+
+@pytest.mark.parametrize("gate", ["narrow", "clear"])
+def test_the_time_is_taken_once_the_lock_is_held(bench: Bench, monkeypatch: pytest.MonkeyPatch, gate: str) -> None:
+    if gate == "clear":
+        bench.rules(rules_text(exceptions=(COMMUNITY,)))
+    seen = bench.seen() if gate == "narrow" else ""
+    real = user_rules._begin
+    clock = [NOW]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: typing.Any = None) -> datetime:  # type: ignore[override]
+            return clock[0]
+
+    def waited(conn: sqlite3.Connection) -> None:
+        real(conn)
+        clock[0] = NOW + timedelta(seconds=30)
+
+    monkeypatch.setattr(user_rules, "datetime", Clock)
+    monkeypatch.setattr(user_rules, "_begin", waited)
+    if gate == "narrow":
+        assert user_rules.request_narrow_title_rule(bench.conn, RULE_ID, seen).status == "done"
+    else:
+        assert user_rules.request_clear_title_rule_exceptions(bench.conn, RULE_ID) == "done"
+    [(decided,)] = bench.conn.execute("SELECT decided_at FROM title_rule_decisions")
+    assert decided == title_rule_audit.stamp(NOW + timedelta(seconds=30))
+
+
+@pytest.mark.parametrize("gate", ["narrow", "clear", "keep"])
+def test_a_gate_refuses_an_open_transaction_and_leaves_it_alone(bench: Bench, gate: str) -> None:
+    bench.rules(rules_text(exceptions=(r"\bgrants?\b",)))
+    seen = bench.seen()
+    before = bench.path.read_bytes()
+    bench.conn.execute("UPDATE jobs SET company = 'Mine' WHERE id = 'o1'")
+    with pytest.raises(RuntimeError):
+        if gate == "narrow":
+            user_rules.request_narrow_title_rule(bench.conn, RULE_ID, seen, now=NOW)
+        elif gate == "clear":
+            user_rules.request_clear_title_rule_exceptions(bench.conn, RULE_ID, now=NOW)
+        else:
+            user_rules.request_keep_title_rule(bench.conn, RULE_ID)
+    assert bench.conn.in_transaction and bench.path.read_bytes() == before
+    bench.conn.commit()
+    assert bench.conn.execute("SELECT company FROM jobs WHERE id = 'o1'").fetchone()[0] == "Mine"
+
+
+# ── a narrowing that was cut off ──────────────────────────────────────────────
+
+
+class Killed(BaseException):
+    """The process ends here."""
+
+
+def _cut_off(bench: Bench, how: str) -> str:
+    """The file is narrowed, but nothing was restored or recorded. The offer that was clicked."""
+    seen = bench.seen()
+    real = config_loader.set_title_rule_exceptions
+    calls: list[int] = []
+
+    def write(*args: typing.Any, **kwargs: typing.Any) -> None:
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("disk")  # the put-back
+        real(*args, **kwargs)
+        if how == "killed":
+            raise Killed
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(config_loader, "set_title_rule_exceptions", write)
+        if how == "killed":
+            with pytest.raises(Killed):
+                bench.narrow(seen)
+        else:
+            _fail_after_the_file_write(mp, "record_decision")
+            assert bench.narrow(seen).status == "not_saved"
+    config_loader._reset_cache()  # a new process
+    assert not bench.conn.in_transaction
+    assert bench.exceptions() == (COMMUNITY,)
+    assert bench.score() == HIDDEN and bench.decisions() == [] and bench.rows() == []
+    return seen
+
+
+@pytest.mark.parametrize("how", ["killed", "put back failed"])
+def test_a_retry_finishes_a_narrowing_that_was_cut_off(bench: Bench, how: str) -> None:
+    seen = _cut_off(bench, how)
+    assert bench.narrow(seen) == TitleRuleNarrowing("done", 1)
+    assert bench.score() == (8, "llm") and bench.decisions() == ["kept"]
+    [(changed_by, summary)] = bench.rows()
+    assert changed_by == "user_rule_narrow" and "community" in summary
+    before = bench.state()
+    assert bench.narrow(seen) == TitleRuleNarrowing("done", 0)
+    assert bench.state() == before
+
+
+def test_a_retry_that_fails_again_leaves_the_rest_to_do(bench: Bench) -> None:
+    seen = _cut_off(bench, "killed")
+    with pytest.MonkeyPatch.context() as mp:
+        _fail_after_the_file_write(mp, "record_decision")
+        assert bench.narrow(seen) == TitleRuleNarrowing("not_saved")
+    assert bench.exceptions() == (COMMUNITY,) and bench.score() == HIDDEN and bench.decisions() == []
+    assert bench.narrow(seen) == TitleRuleNarrowing("done", 1)
+
+
+def test_an_old_page_does_not_retire_new_good_matches(bench: Bench) -> None:
+    seen = bench.seen()
+    assert bench.narrow(seen).status == "done"
+    bench.job("new", "Housing Development Director", 9, at=NOW + timedelta(hours=1))
+    before = bench.state()
+    assert bench.narrow(seen) == TitleRuleNarrowing("done", 0)
+    assert bench.state() == before
+
+
+def test_a_retry_with_a_new_good_match_the_words_do_not_cover_is_changed(bench: Bench) -> None:
+    """Finishing would record ``kept``, and that would retire the new good match unseen."""
+    seen = _cut_off(bench, "killed")
+    bench.job("new", "Housing Development Director", 9)
+    before = bench.state()
+    assert bench.narrow(seen) == TitleRuleNarrowing("changed")
+    assert bench.state() == before
+    assert bench.narrow() == TitleRuleNarrowing("done", 2)  # the new offer brings both back
+
+
+@pytest.mark.parametrize("how", ["killed", "put back failed"])
+def test_keeping_a_rule_whose_narrowing_was_cut_off_brings_the_good_match_back(bench: Bench, how: str) -> None:
+    _cut_off(bench, how)
+    bench.job("new", "Housing Development Director", 9)
+    assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "done"
+    assert not bench.conn.in_transaction
+    assert bench.score() == (8, "llm") and bench.score("new") == HIDDEN
+    assert bench.decisions() == ["kept"] and bench.exceptions() == (COMMUNITY,)
+
+
+def test_keeping_a_rule_without_exceptions_restores_nothing(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(title_rule_audit, "after_rule_narrowed", lambda *_a, **_kw: pytest.fail("restored"))
+    assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "done"
+    assert bench.score() == HIDDEN and bench.decisions() == ["kept"]
+
+
+@pytest.mark.parametrize("why", ["unverified", "locked", "unreadable"])
+def test_a_narrowed_rule_that_cannot_be_kept_now_is_not_saved(
+    bench: Bench, request: pytest.FixtureRequest, why: str
+) -> None:
+    bench.rules(rules_text(exceptions=(COMMUNITY,)))
+    if why == "locked":
+        request.getfixturevalue("locked")
+    elif why == "unreadable":
+        bench.rules(rules_text(exceptions=("(",)))
+    else:
+        (bench.base / "excluded_employers.yaml").write_text("exact: 5\n")
+    assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "not_saved"
+    assert not bench.conn.in_transaction
+    assert bench.score() == HIDDEN and bench.decisions() == []
+
+
 # ── undo ──────────────────────────────────────────────────────────────────────
 
 
@@ -447,6 +644,13 @@ def test_hide_jobs_like_this_says_so_when_the_exceptions_cannot_be_cleared(
     assert "action_error=hide_failed" in _hide(bench, DIRECTOR)
 
 
+def test_hide_jobs_like_this_needs_no_database_lock_for_a_rule_without_exceptions(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(user_rules, "request_clear_title_rule_exceptions", lambda *_a, **_kw: pytest.fail("called"))
+    assert "done=hidden" in _hide(bench, DIRECTOR)
+
+
 def test_removing_a_narrowed_rule_drops_its_exceptions(bench: Bench) -> None:
     bench.narrow()
     assert user_rules.request_remove_title_rule(bench.conn, RULE_ID).status == "done"
@@ -508,14 +712,15 @@ def test_the_file_lock_comes_after_the_database_lock_and_covers_the_whole_change
         real_record(*args, **kwargs)
 
     def lever(*args: typing.Any, **kwargs: typing.Any) -> None:
-        order.append("history")  # takes the database lock again, so the file lock must be free
+        assert bench.conn.in_transaction  # one step with the change it records
+        order.append("history")
         real_lever(*args, **kwargs)
 
     monkeypatch.setattr(config_loader, "_RULES_WRITE_LOCK", Lock())
     monkeypatch.setattr(title_rule_audit, "record_decision", decision)
     monkeypatch.setattr(user_rules, "record_lever", lever)
     assert (bench.narrow(seen).status if gate == "narrow" else bench.clear()) == "done"
-    assert order == ["file", "decision", "released", "history"]
+    assert order == ["file", "decision", "history", "released"]
 
 
 def test_a_rule_added_during_a_narrowing_is_not_lost(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -198,6 +198,10 @@ class PatternError(ConfigError):
     """A title pattern the prefilter cannot use: it does not compile, breaks the joined rule, or is empty-matching."""
 
 
+class RuleNotFound(ConfigError):
+    """The title rule to remove is not in prefilter_rules.yaml, or there is no such file."""
+
+
 class ProfileSectionMissing(ConfigError):
     """profile.md is missing, or has no ``## Excluded Categories`` section. Nothing is created."""
 
@@ -1272,8 +1276,9 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
 
     Inverse of add_prefilter_title_pattern (#653). Backs the filter-proposal
     revert path: an auto-applied rule is pulled back out by exact, case-sensitive
-    string match. Raises ConfigError if the file is missing or the pattern is not
-    present. Drops the removed rule's exceptions. Empties out the category key when it becomes empty so a stale
+    string match. Raises RuleNotFound if the file is missing or the pattern is not
+    present, and any other ConfigError if the file cannot be read or written as rules.
+    Drops the removed rule's exceptions. Empties out the category key when it becomes empty so a stale
     'auto_added: []' block doesn't linger. Preserves other categories and
     context_suppressors. Atomic write. Like add, does NOT call `_reset_cache`; a caller that re-reads
     the rules in the same process resets it (the title-rule restore does).
@@ -1286,7 +1291,7 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
         raise ConfigError("prefilter_rules: pattern must be non-empty")
 
     if not _RULES_PATH.exists():
-        raise ConfigError("prefilter_rules.yaml: file does not exist — nothing to remove")
+        raise RuleNotFound("prefilter_rules.yaml: file does not exist — nothing to remove")
     try:
         data = yaml.safe_load(_RULES_PATH.read_text()) or {}
     except yaml.YAMLError as e:
@@ -1305,7 +1310,7 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
     # An entry matches on its stripped text, so a hand-edited entry with padding can be removed.
     new_cat_list = [p for p in cat_list if not (isinstance(p, str) and p.strip() == cleaned)]
     if len(new_cat_list) == len(cat_list):
-        raise ConfigError(f"prefilter_rules: pattern {cleaned!r} not found in category '{category}'")
+        raise RuleNotFound(f"prefilter_rules: pattern {cleaned!r} not found in category '{category}'")
     if new_cat_list:
         new_hard_rejects = {**hard_rejects, category: new_cat_list}
     else:
