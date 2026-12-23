@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import actions as actions_module
 from findajob import search_pause
-from findajob.actions import INTERVIEW_MARKED, INTERVIEW_POSTING_MISSING
+from findajob.actions import INTERVIEW_MARKED
 from findajob.background_tasks import running_prep_sql
 from findajob.timeutil import local_zoneinfo
 from findajob.web import view_prefs
@@ -520,7 +520,8 @@ def interview(
     if result.launch_note == "free_refused":
         refused = result.sentence
     elif result.launch_note == "posting_missing":
-        message = INTERVIEW_MARKED + INTERVIEW_POSTING_MISSING if result.stage_changed else INTERVIEW_POSTING_MISSING
+        sentence = result.sentence or ""
+        message = INTERVIEW_MARKED + sentence if result.stage_changed else sentence
     elif result.launch_note == "already_running":
         refused = "Interview prep is already running; no new run started."
     if refused is not None:

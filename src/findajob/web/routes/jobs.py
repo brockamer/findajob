@@ -350,6 +350,11 @@ def job_page(
     target.extra["posting"] = posting
     target.extra["posting_view"] = posting_view.from_row(row)
     target.extra["posting_doc"] = posting_doc
+    paste_box = None
+    if actions.can_paste_posting(row):
+        has_saved = bool(posting) or posting_doc is not None
+        paste_box = job_actions.PASTE_BOX_SHORT_TEXT if has_saved else job_actions.PASTE_BOX_NO_TEXT
+    target.extra["paste_box"] = paste_box
 
     # The interview prep pack sits on the Interviewing step, in place of its document list.
     interviewing = next((s for s in steps if s.key == "interviewing"), None)
@@ -492,6 +497,8 @@ _OUTCOME_CODES = {
     "undo_expired": "undo_expired",
     "bad_target": "pick_job",
     "busy": "save_busy",
+    "posting_exists": "posting_exists",
+    "posting_too_short": "posting_too_short",
 }
 
 
@@ -731,8 +738,23 @@ def interview(
     if error is None and result.launch_note == "free_refused":
         error = "free_interview"  # "already_running" needs no notice: the page says it is writing the notes
     elif error is None and result.launch_note == "posting_missing":
-        error = "interview_no_posting_moved" if result.stage_changed else "interview_no_posting"
+        paste = result.sentence == actions.INTERVIEW_POSTING_PASTE
+        error = "interview_paste_posting" if paste else "interview_no_posting"
+        if result.stage_changed:
+            error += "_moved"
     return _back(fingerprint, error=error, origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/posting")
+def save_posting(
+    fingerprint: str,
+    posting: str = Form(""),
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    result = actions.request_save_posting(db, fingerprint, posting)
+    done = "posting_saved" if result.outcome == "done" else None
+    return _back(fingerprint, done=done, error=_error_code(result), origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/score-fine")

@@ -185,6 +185,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_nav_both_layouts.py # one top bar in both layouts (#1406): same items in the same order, GET routes, marked item, `hx-boost="false"`, no spend chip, no footer, the matching rule
 <repo>/tests/test_web_about.py          # the About page (#1406): version line, What's new URL (`update_check.release_notes_url`), Help, plain copy
 <repo>/tests/test_web_switch_over.py     # the old pages' redirects (#1406): every `TARGETS` entry's 302 and location, anonymous 401 before any redirect, a fresh stack to `/onboarding/`, POSTs and fragments untouched, nothing reflected from the query, `FINDAJOB_CLASSIC_PAGES` read per request, the boosted-reload answer (`HX-Redirect`, encoded path, no switch dependence)
+<repo>/tests/test_container_smoke_page_check.py  # the container smoke script's page check (#1583): the address and text are read from the script and requested from the real app; the script's check block runs against a small local server
 <repo>/tests/test_web_import_order.py     # each page module (`next_steps`, `spending`, `learned`, `decide`, `all_jobs`, `routes.about`) imports on its own in a fresh process (#1406)
 <repo>/tests/test_job_page_main_button.py   # the job page's buttons are ones the server accepts (#1548): the form address is read from the rendered page and posted; outreach jobs new, researched, failed and folder-missing, ordinary jobs, a Word-only briefing
 <repo>/tests/plain_copy.py                   # `assert_plain(html)` / `visible_text(html)` — rejects jargon, model ids, signed numbers and marks out of ten in a page's visible text; reused by the redesign page tests (#1399)
@@ -217,6 +218,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_rapidapi_gate_inventory.py # every RapidAPI request in src/ and scripts/ goes through `rapidapi_get` (#1094)
 <repo>/tests/test_job_story.py, test_job_documents.py # the job page's pure modules (#1400): history replay, labels, steps, document grouping
 <repo>/tests/test_web_job_page.py, test_web_job_page_copy.py # the job page route (#1400): sections, no-folder jobs, documents, the interview pack and Listen; plain copy and no money across every job state
+<repo>/tests/test_paste_posting.py            # the pasted posting (#1575): the gate, the box, the route and the four steps after a save
 <repo>/tests/test_web_job_actions.py, test_job_actions.py, test_title_drafting.py # the job page's actions (#1401): every route, refusal code, notice, sheet and Hide check; the pure action model; title drafting
 <repo>/tests/test_web_job_return.py # the job page's way back to its list (#1461): the origin in the address, the back link, every form carrying it, crafted values, the return to All jobs or Next steps with the one-line result and Undo, and the `return_to` units
 <repo>/tests/test_web_job_return_decide.py # a job opened from the new-matches deck (#1461): the card's link carries the deck's place, Back to new matches, Pass and Later return to the deck one card on, crafted values dropped
