@@ -17,21 +17,9 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Resuming a paused search can skip the job-alert emails from the pause.** When Gmail is set up, Resume search shows a box, ticked by default, to skip the job-alert emails that came in while the search was paused, so the next search starts fresh from now. Untick it to have findajob read them. No migration is required. (#1469)
 - **Dark mode.** Next steps, All jobs, the job page and the documents you open from it, Decide, Learned (with its score check, rules and rejection emails), Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
 
-### Migration required
-
-- **Only if you added your own variables to `data/.env`, or changed a schedule or timeout.** Move a variable that is not a findajob setting, such as a proxy, to the `environment:` block of `compose.yaml`. In `compose.yaml` and the stack's `.env`, a schedule must be five cron fields or a word such as `@daily`, and a timeout a whole number with an optional `s`, `m`, `h` or `d`; anything else now stops the start with a message that names the setting. Everyone else has nothing to do.
-
-### Changed
-
-- **findajob loads only its own settings from `data/.env`.** Any other line in that file is skipped, and so is a schedule, on/off switch, timeout, port or time zone that findajob cannot use. The container log says at start-up what it skipped. A restore follows the same rule for a `data/.env` inside a backup, and keeps the instance's own addresses, port and `config/paths.env`, and its sign-in when the backup has none.
-### Changed
-
-- **Restore from backup without a username and password is now two steps.** Enter your setup token first, then choose the backup file within 30 minutes. A script that restores this way now makes two requests; see the restore guide. No migration is required.
-
 ### Fixed
 
 - **The main button on an outreach job's page works.** A newly added outreach job, and one whose research failed, showed Write my application or Finish my drafts, and clicking it did nothing but say the job had changed. The page now offers Research it, keeps the research you can already read, and still has I sent it. No migration is required. (#1548)
-- **The restore page shows its confirm and error pages.** Restoring onto an instance that is already set up now shows the page that asks you to confirm the overwrite, and a refused file shows the reason, instead of a short "Request failed" message.
 - **A cut-off draft is retried within what the model can write.** When a résumé, cover letter, critique or outreach draft stops before it finishes, findajob asks for a longer answer once. It no longer asks for more than the chosen model can write, so a model you picked with a lower limit is asked for no more than it allows, and there is no retry when there is no room for a longer answer. No migration is required. (#1502)
 - **Undoing a step back to Applied no longer resets the day you applied.** Un-interview, Un-withdraw, Un-not-selected and Promote from Fallback each put a job back to Applied, and that used to move its "applied on" day, the "You applied here before" date and the 14-to-21-day "No reply" clock to the day of the undo. They now keep the day you applied. Applying again after Un-apply or Un-reject still restarts them. No migration is required. (#1544)
 - **Prep no longer runs on an error message.** When findajob could not fetch a job's posting and saved an error line in its place, prep could treat a long error line as the real posting and pay to write from it. Prep now stops and tells you the description is missing, as it does for a posting that is too short. No migration is required. (#1551)
@@ -39,6 +27,21 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Long writing samples are no longer saved cut short.** The setup interview asks for up to 8,000 words of your own writing, and the step that removes personal details from it could stop partway and save only the first part as if it had finished. It now has room for the full sample, and when a sample is still too long it saves nothing and tells you to run the interview again with fewer words, instead of a message about the service being unreachable. Everything else from the interview is saved either way. Because saving can now take a few minutes, the Finalize button says so after one click and greys out, and a second click or a reload never saves twice. Behind a reverse proxy, set its read timeout to at least 10 minutes for this step (see the internet exposure guide). No migration is required. (#1146)
 - **A tidied job posting keeps every dash and list number.** The AI layout of a job posting could drop the dash in a range such as "80,000 - 100,000", swap it for a different dash, or turn a bulleted list into a numbered one or change a list's numbers. findajob now shows the plain layout instead whenever that happens. Postings tidied before this change are tidied once more the next time you open them, which costs one small call each. A tidy that failed because findajob could not connect at all (no network, or the address could not be found) is now tried again the next time you open the posting. Error lines saved in place of a posting are recognised the same way everywhere, so the tidier never runs on a long one. No migration is required. (#1519)
 - **The pre-release container check looks at a page that exists.** `scripts/test_container_integration.sh` still looked for "In flight" at `/materials/`, which has redirected to All jobs since 0.43.0. It now checks All jobs for a 200 and its heading, and a test fails if the two stop matching the app. That check now also fails on a reply cut short. The script's check that the app's processes hold the API key now runs as the app's user, because Docker's default settings do not let the container's root read their environment. When it fails, it names each process it could not read. Release tooling only; no migration is required. (#1583)
+
+## [0.48.5] — 2026-12-23
+
+### Migration required
+
+- **Only if you added your own variables to `data/.env`, or changed a schedule or timeout.** Move a variable that is not a findajob setting, such as a proxy, to the `environment:` block of `compose.yaml`. In `compose.yaml` and the stack's `.env`, a schedule must be five cron fields or a word such as `@daily`, and a timeout a whole number with an optional `s`, `m`, `h` or `d`; anything else now stops the start with a message that names the setting. Everyone else has nothing to do.
+
+### Changed
+
+- **Restore from backup without a username and password is now two steps.** Enter your setup token first, then choose the backup file within 30 minutes. A script that restores this way now makes two requests; see the restore guide. No migration is required.
+- **findajob loads only its own settings from `data/.env`.** Any other line in that file is skipped, and so is a schedule, on/off switch, timeout, port or time zone that findajob cannot use. The container log says at start-up what it skipped. A restore follows the same rule for a `data/.env` inside a backup, and keeps the instance's own addresses, port and `config/paths.env`, and its sign-in when the backup has none.
+
+### Fixed
+
+- **The restore page shows its confirm and error pages.** Restoring onto an instance that is already set up now shows the page that asks you to confirm the overwrite, and a refused file shows the reason, instead of a short "Request failed" message.
 
 ## [0.48.4] — 2026-12-22
 
@@ -2212,7 +2215,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.4...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.5...HEAD
+[0.48.5]: https://github.com/brockamer/findajob/releases/tag/v0.48.5
 [0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
 [0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
 [0.48.2]: https://github.com/brockamer/findajob/releases/tag/v0.48.2
