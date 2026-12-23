@@ -77,19 +77,22 @@ def pattern_word(pattern: str) -> str | None:
 
 
 def _stem(word: str) -> str:
-    """What two spellings share when their patterns match the same titles."""
-    if word.endswith("ss") or not word.endswith("s") or len(word) == 2:
+    """``word`` without its final "s" where that "s" can be optional, else ``word`` as it is.
+
+    The "s" stays when what is left would be a word that is never offered ("news" is not "new") or is
+    shorter than a word can be. It also stays on a word ending "ss". Words with one stem match the same titles.
+    """
+    short = word[:-1]
+    if not word.endswith("s") or short.endswith("s") or len(short) < 2 or short in ALWAYS_DROPPED:
         return word
-    return word[:-1]
+    return short
 
 
 def _word_pattern(word: str) -> str:
-    """``word`` as a title pattern with an optional final "s", written so that :func:`pattern_word` reads it back."""
-    if word.endswith("ss") or (len(word) == 2 and word.endswith("s")):
-        return rf"\b{word}\b"
-    if word.endswith("s"):
-        return rf"\b{word[:-1]}(?:s)?\b"
-    return rf"\b{word}s?\b"
+    """``word`` as a title pattern, written so that :func:`pattern_word` reads it back."""
+    if (stem := _stem(word)) != word:
+        return rf"\b{stem}(?:s)?\b"
+    return rf"\b{word}\b" if word.endswith("s") else rf"\b{word}s?\b"
 
 
 def _words(text: str | None) -> list[str]:

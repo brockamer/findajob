@@ -145,6 +145,22 @@ def test_a_final_s_is_optional(board: Board, written: str, pattern: str, also: s
     assert passes(result, also)
 
 
+@pytest.mark.parametrize(
+    ("written", "shorter"),
+    [("News", "New"), ("Ins", "In"), ("Ors", "Or"), ("Nows", "Now")],
+)
+def test_the_s_stays_when_the_word_without_it_is_always_dropped(board: Board, written: str, shorter: str) -> None:
+    board.good(f"{written} Development Director")
+    board.low("Development Director, Annual Giving")
+    board.others()
+    result = offer_for(board)
+    assert isinstance(result, Offer)
+    assert result.patterns == (rf"\b{written.lower()}\b",) and result.words == (written.lower(),)
+    assert pattern_word(result.patterns[0]) == written.lower()
+    assert passes(result, f"{written} Development Director II")
+    assert not passes(result, f"{shorter} Development Director")
+
+
 def test_two_spellings_that_match_the_same_are_kept_once(board: Board) -> None:
     board.good("Grant Development Director")
     board.good("Grants Development Director")
