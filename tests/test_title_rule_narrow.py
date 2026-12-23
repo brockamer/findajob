@@ -231,6 +231,14 @@ def test_a_word_from_an_alternative_no_title_hit_is_never_offered(board: Board) 
     assert words(board, rule=rule) == ("community",)
 
 
+def test_a_word_the_rule_matched_is_never_offered_even_if_not_written_in_it(board: Board) -> None:
+    rule = ("operator_added", r"\bdevelop\w+\b")
+    board.good("Community Developer", rule=rule)
+    board.low("Development Officer, Annual Giving", rule=rule)
+    board.others("Development Clerk", "Development Agent", "Development Host")
+    assert words(board, rule=rule) == ("community",)
+
+
 def test_a_rule_word_plus_s_is_never_offered_but_a_longer_word_is(board: Board) -> None:
     rule = ("operator_added", r"\bintern\b")
     board.good("International Intern Interns", rule=rule)
@@ -367,6 +375,18 @@ def test_an_already_narrowed_rule_offers_only_new_words(board: Board) -> None:
     assert result.words == ("housing",) and result.patterns == (r"\bhousings?\b",)
     assert result.id == title_rule_narrow.exceptions_id([*current, *result.patterns])
     assert result.id != title_rule_narrow.exceptions_id(result.patterns)
+
+
+def test_a_job_an_exception_already_lets_through_is_not_counted_as_hidden(board: Board) -> None:
+    board.good("Housing Development Director")
+    board.low("Development Director, Annual Giving")
+    board.job("Housing Development Director II")
+    board.job("Community Development Director, Events")  # not hidden any more, so it cannot dilute the share
+    assert offer_for(board, (r"\bcommunitys?\b",)) == NONE  # one of the two still hidden would pass
+
+
+def test_the_offer_id_ignores_order_and_repeats() -> None:
+    assert title_rule_narrow.exceptions_id(["b", "a", "b"]) == title_rule_narrow.exceptions_id(["a", "b"])
 
 
 def test_a_rule_that_already_lets_every_good_title_through_says_so(board: Board) -> None:
