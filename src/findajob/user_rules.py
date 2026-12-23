@@ -186,14 +186,14 @@ def request_keep_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["
 
     When the rule has exceptions, its checked good matches that the file now lets through come back first:
     a narrowing that was cut off after it wrote the file has not restored them, and the decision would
-    retire their checks for good. Only then can the answer be ``not_saved`` (a locked database, or rules or
-    exclusions that cannot be read), with nothing changed, and only then is an open transaction refused
-    (``RuntimeError``).
+    retire their checks for good; only then is an open transaction refused (``RuntimeError``).
+    ``not_saved``, with nothing changed: rules or exclusions that cannot be read, or, for a rule with
+    exceptions, a locked database.
     """
     try:
         rules = all_title_rules()
     except ConfigError:
-        return "gone"
+        return "not_saved"  # the file cannot be read, so the rule may still be there
     rule = next((r for r in rules if r.id == rule_id), None)
     if rule is None:
         return "gone"

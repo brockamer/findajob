@@ -571,6 +571,12 @@ def test_a_narrowed_rule_that_cannot_be_kept_now_is_not_saved(
     assert bench.score() == HIDDEN and bench.decisions() == []
 
 
+def test_keep_answers_not_saved_when_the_rules_file_cannot_be_read(bench: Bench) -> None:
+    bench.rules("hard_rejects: [")
+    assert user_rules.request_keep_title_rule(bench.conn, RULE_ID) == "not_saved"
+    assert bench.decisions() == []
+
+
 # ── undo ──────────────────────────────────────────────────────────────────────
 
 
