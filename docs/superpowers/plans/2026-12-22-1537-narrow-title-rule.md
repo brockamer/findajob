@@ -356,3 +356,23 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 - [ ] No placeholder text is left.
 - [ ] `Rule`, `Offer.id` and the status names agree across Tasks 1 to 6.
 - [ ] Examples are field-neutral and name no person, host or instance.
+
+## Build state (2026-12-23 UTC)
+
+Tasks 1, 2 and 3 are built and committed. Tasks 4 to 7 are not started. No review of the code has run yet.
+
+**Fix before Task 4**
+
+1. An unknown key in a `rule_exceptions` entry raises `ConfigError`, which stops all scoring, also after a rollback from a later version that adds a field. Ignore and log an unknown key instead; keep refusing a value that cannot be read.
+2. The optional final "s" also applies to words that are not plurals: "news" would let "new" through. After dropping the "s", the word must still pass the always-drop list; otherwise match it literally.
+3. The 2,000 newest hidden jobs are shared by all flagged rules, so a rule that seldom matches may never get an offer. Cap it per rule.
+4. `load_title_rules()` retries without a limit when the cache is reset between its two reads. Bound it.
+
+**For Task 5:** `offers()` can raise `ConfigError`; the pages must catch it.
+
+**Tests to add or run**
+
+- Tasks 2 and 3: break-the-guard checks. Their tests were never seen failing.
+- `run_audit` reads the exceptions and passes them on.
+- The full focused set again on the final tree (last run: 620 passed, 1 failed on a wrong premise in the test, since rewritten and passing).
+- Not run yet: rule undo, restore, any-category, the filter-proposal routes, job actions and Learned.
