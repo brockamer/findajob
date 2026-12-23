@@ -29,6 +29,12 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **A tidied job posting keeps every dash and list number.** The AI layout of a job posting could drop the dash in a range such as "80,000 - 100,000", swap it for a different dash, or turn a bulleted list into a numbered one or change a list's numbers. findajob now shows the plain layout instead whenever that happens. Postings tidied before this change are tidied once more the next time you open them, which costs one small call each. A tidy that failed because findajob could not connect at all (no network, or the address could not be found) is now tried again the next time you open the posting. Error lines saved in place of a posting are recognised the same way everywhere, so the tidier never runs on a long one. No migration is required. (#1519)
 - **The pre-release container check looks at a page that exists.** `scripts/test_container_integration.sh` still looked for "In flight" at `/materials/`, which has redirected to All jobs since 0.43.0. It now checks All jobs for a 200 and its heading, and a test fails if the two stop matching the app. That check now also fails on a reply cut short. The script's check that the app's processes hold the API key now runs as the app's user, because Docker's default settings do not let the container's root read their environment. When it fails, it names each process it could not read. Release tooling only; no migration is required. (#1583)
 
+## [0.48.6] — 2026-12-23
+
+### Fixed
+
+- **The sign-in check after a start no longer fails because the database is large.** `python -m findajob.web.verify_auth` now requests the About page, which needs the same sign-in but reads no job data, instead of Next steps. It checks the sign-in only, so it no longer notices when Next steps itself fails to load. When the app takes longer than 10 seconds to answer, the message says "too slow". Every failure still exits non-zero. No migration is required. (#1593)
+
 ## [0.48.5] — 2026-12-23
 
 ### Migration required
@@ -2216,7 +2222,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.5...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.6...HEAD
+[0.48.6]: https://github.com/brockamer/findajob/releases/tag/v0.48.6
 [0.48.5]: https://github.com/brockamer/findajob/releases/tag/v0.48.5
 [0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
 [0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
