@@ -10,6 +10,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+### Migration required
+
+- **Migration 0029 adds the `posting_checks` table.** It applies itself when the container starts. (#1485)
+
 ### Added
 
 - **Paste the job description into a job you already applied to.** When the saved description is missing, too short or an error line, and findajob researched the job before you applied, the job's page now has a box to paste the full posting. A job applied to without research, an outreach job and an archived job have no box. After you save it, interview prep, the study guide, flashcards and the podcast can use it. A text under 50 characters or an error line is not saved, and a description that is already good is never replaced. No migration is required. (#1575)
