@@ -29,6 +29,32 @@
   </div>
   {% endif %}
 
+  {% if needs_setup_token %}
+
+  <form method="post" action="/onboarding/restore/token" hx-boost="false"
+        class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+    <p class="text-sm text-slate-700">
+      First, enter your setup token. This instance has no username and password yet,
+      so the token shows that it's yours. Find it in the container logs: search for
+      <code>FINDAJOB_SETUP_TOKEN</code>.
+    </p>
+    <label class="block text-sm font-medium text-slate-800">
+      Setup token
+      <input type="text" name="setup_token" required autocomplete="off"
+             class="mt-2 block w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm" />
+    </label>
+    <button type="submit"
+            class="px-4 py-2 rounded-md bg-slate-900 text-white hover:bg-slate-700 text-sm font-medium">
+      Continue
+    </button>
+  </form>
+
+  {% else %}
+
+  {% if proof_in_use %}
+  <p class="text-sm text-slate-600">Upload within 30 minutes, or you'll need to enter the token again.</p>
+  {% endif %}
+
   {% if needs_confirm %}
   <div class="rounded-lg border-2 border-amber-300 bg-amber-50 p-4 space-y-3">
     <p class="text-sm font-semibold text-amber-900">
@@ -39,20 +65,8 @@
       and prep materials. This cannot be undone. If you want to keep the current state,
       <a href="/settings/backup/" class="underline">download a backup first</a>.
     </p>
-    <form method="post" action="/onboarding/restore/upload" enctype="multipart/form-data">
+    <form method="post" action="/onboarding/restore/upload" enctype="multipart/form-data" hx-boost="false">
       <input type="hidden" name="confirm_overwrite" value="yes">
-      {% if needs_setup_token %}
-      <label class="block text-sm font-medium text-slate-800 mt-3">
-        Setup token
-        <input type="text" name="setup_token" required autocomplete="off"
-               class="mt-2 block w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm" />
-        <span class="mt-1 block text-xs text-slate-500">
-          This stack has no username and password set yet, so the setup token is
-          required. Find it in your container logs — search for
-          <code>FINDAJOB_SETUP_TOKEN</code>.
-        </span>
-      </label>
-      {% endif %}
       <label class="block text-sm font-medium text-amber-900 mb-2">
         Upload the tarball to confirm overwrite
         <input type="file" name="backup_tarball" accept=".tar.gz,.tgz" required
@@ -72,7 +86,7 @@
   </div>
   {% else %}
 
-  <form method="post" action="/onboarding/restore/upload" enctype="multipart/form-data"
+  <form method="post" action="/onboarding/restore/upload" enctype="multipart/form-data" hx-boost="false"
         class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
     <label class="block text-sm font-medium text-slate-800">
       Backup tarball (.tar.gz)
@@ -83,18 +97,6 @@
                     file:text-sm file:font-medium file:text-white
                     hover:file:bg-slate-700" />
     </label>
-    {% if needs_setup_token %}
-    <label class="block text-sm font-medium text-slate-800 mt-3">
-      Setup token
-      <input type="text" name="setup_token" required autocomplete="off"
-           class="mt-2 block w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm" />
-      <span class="mt-1 block text-xs text-slate-500">
-        This stack has no username and password set yet, so the setup token is
-        required. Find it in your container logs — search for
-        <code>FINDAJOB_SETUP_TOKEN</code>.
-      </span>
-    </label>
-    {% endif %}
     <p class="text-xs text-slate-500">
       Maximum size: {{ max_upload_mb }}&thinsp;MB. Must be a <code>.tar.gz</code>
       with the standard <code>state/</code> layout.
@@ -105,6 +107,7 @@
     </button>
   </form>
 
+  {% endif %}
   {% endif %}
 
   <p class="text-sm text-slate-500">

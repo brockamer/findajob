@@ -7,11 +7,14 @@ import re
 import sqlite3
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 
+from findajob.web import restore_proof
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
 
@@ -39,8 +42,26 @@ def _make_valid_tarball(env: bytes = b"OPENROUTER_API_KEY=sk-test\n") -> bytes:
 
 
 def _setup_token(client: TestClient) -> str:
-    """The token POST /onboarding/restore/upload requires while auth is unset."""
+    """The token step one asks for while no sign-in pair is set."""
     return client.app.state.setup_token  # type: ignore[attr-defined]
+
+
+def _prove(client: TestClient) -> None:
+    """Step one: enter the setup token; the client keeps the proof cookie."""
+    r = client.post("/onboarding/restore/token", data={"setup_token": _setup_token(client)}, follow_redirects=False)
+    assert r.status_code == 303
+
+
+def _post_restore(client: TestClient, tarball: bytes, *, prove: bool = True, **kwargs: object) -> object:
+    """Step two, after step one unless the caller signs in or has done it already."""
+    if prove and "auth" not in kwargs:
+        _prove(client)
+    return client.post(
+        "/onboarding/restore/upload",
+        files={"backup_tarball": ("backup.tar.gz", io.BytesIO(tarball), "application/gzip")},
+        follow_redirects=False,
+        **kwargs,  # type: ignore[arg-type]
+    )
 
 
 @pytest.fixture
@@ -92,55 +113,28 @@ class TestGetRestorePage:
 
 class TestPostRestore:
     def test_fresh_stack_restore(self, fresh_base: Path) -> None:
-        client = _client(fresh_base)
-        tarball = _make_valid_tarball()
-        r = client.post(
-            "/onboarding/restore/upload",
-            data={"setup_token": _setup_token(client)},
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(tarball), "application/gzip")},
-            follow_redirects=False,
-        )
-        assert r.status_code == 303
-        assert r.headers["location"] == "/next/"
+        r = _post_restore(_client(fresh_base), _make_valid_tarball())
+        assert r.status_code == 303  # type: ignore[attr-defined]
+        assert r.headers["location"] == "/next/"  # type: ignore[attr-defined]
         assert (fresh_base / "data" / ".onboarding-complete").exists()
         assert (fresh_base / "data" / ".env").exists()
 
     def test_onboarded_stack_requires_confirm(self, onboarded_base: Path) -> None:
-        client = _client(onboarded_base)
-        tarball = _make_valid_tarball()
-        r = client.post(
-            "/onboarding/restore/upload",
-            data={"setup_token": _setup_token(client)},
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(tarball), "application/gzip")},
-            follow_redirects=False,
-        )
-        assert r.status_code == 409
-        assert "already" in r.text.lower() or "overwrite" in r.text.lower()
+        r = _post_restore(_client(onboarded_base), _make_valid_tarball())
+        assert r.status_code == 409  # type: ignore[attr-defined]
+        assert "already" in r.text.lower() or "overwrite" in r.text.lower()  # type: ignore[attr-defined]
         # Cancel goes to Next steps, the home page (#1406), not through an old page.
-        assert re.search(r'<a href="/next/"[^>]*>Cancel</a>', r.text)
-        assert "/board/dashboard" not in r.text
+        assert re.search(r'<a href="/next/"[^>]*>Cancel</a>', r.text)  # type: ignore[attr-defined]
+        assert "/board/dashboard" not in r.text  # type: ignore[attr-defined]
 
     def test_onboarded_stack_with_confirm(self, onboarded_base: Path) -> None:
-        client = _client(onboarded_base)
-        tarball = _make_valid_tarball()
-        r = client.post(
-            "/onboarding/restore/upload",
-            data={"confirm_overwrite": "yes", "setup_token": _setup_token(client)},
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(tarball), "application/gzip")},
-            follow_redirects=False,
-        )
-        assert r.status_code == 303
+        r = _post_restore(_client(onboarded_base), _make_valid_tarball(), data={"confirm_overwrite": "yes"})
+        assert r.status_code == 303  # type: ignore[attr-defined]
 
     def test_invalid_tarball_returns_400(self, fresh_base: Path) -> None:
-        client = _client(fresh_base)
-        r = client.post(
-            "/onboarding/restore/upload",
-            data={"setup_token": _setup_token(client)},
-            files={"backup_tarball": ("bad.tar.gz", io.BytesIO(b"not a tarball"), "application/gzip")},
-            follow_redirects=False,
-        )
-        assert r.status_code == 400
-        assert "valid" in r.text.lower()
+        r = _post_restore(_client(fresh_base), b"not a tarball")
+        assert r.status_code == 400  # type: ignore[attr-defined]
+        assert "valid" in r.text.lower()  # type: ignore[attr-defined]
 
     def test_back_to_onboarding_link(self, fresh_base: Path) -> None:
         client = _client(fresh_base)
@@ -149,58 +143,123 @@ class TestPostRestore:
 
 
 class TestSetupTokenGate:
-    """POST /onboarding/restore/upload must carry the same gate as /onboarding/auth.
-
-    Restore replaces data/, config/, candidate_context/, companies/ and logs/
-    wholesale and can plant a data/.env whose credentials go live on the next
-    restart.  While Basic Auth is unset -- the bootstrap window, or a
-    perimeter-only deployment -- an unauthenticated caller previously reached it
-    with nothing but a forged confirm_overwrite field.
-    """
+    """A restore replaces data/, config/, candidate_context/, companies/ and
+    logs/, so an upload that is not signed in needs a proof of the setup token."""
 
     def test_upload_without_token_is_refused(self, fresh_base: Path) -> None:
-        client = _client(fresh_base)
-        r = client.post(
-            "/onboarding/restore/upload",
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-            follow_redirects=False,
-        )
-        assert r.status_code == 401
-        assert "setup token" in r.text.lower()
+        r = _post_restore(_client(fresh_base), _make_valid_tarball(), prove=False)
+        assert r.status_code == 401  # type: ignore[attr-defined]
+        assert "setup token" in r.text.lower()  # type: ignore[attr-defined]
         assert not (fresh_base / "data" / ".onboarding-complete").exists()
 
-    def test_upload_with_wrong_token_is_refused(self, fresh_base: Path) -> None:
+    def test_an_upload_needs_the_proof_cookie(self, fresh_base: Path) -> None:
         client = _client(fresh_base)
-        r = client.post(
-            "/onboarding/restore/upload",
-            data={"setup_token": "not-the-token"},
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-            follow_redirects=False,
-        )
-        assert r.status_code == 401
+        r = _post_restore(client, _make_valid_tarball(), prove=False, data={"setup_token": _setup_token(client)})
+        assert r.status_code == 401  # type: ignore[attr-defined]
         assert not (fresh_base / "data" / ".onboarding-complete").exists()
 
-    def test_upload_with_non_ascii_token_is_refused_not_500(self, fresh_base: Path) -> None:
+    @pytest.mark.parametrize("submitted", ["not-the-token", "tökén-ünïcødé", ""])
+    def test_a_wrong_token_gets_the_token_page_and_no_cookie(self, fresh_base: Path, submitted: str) -> None:
+        client = _client(fresh_base)
+        r = client.post("/onboarding/restore/token", data={"setup_token": submitted})
+        assert r.status_code == 401
+        assert (
+            "That setup token is missing or incorrect. Find it in the container logs: "
+            "search for FINDAJOB_SETUP_TOKEN." in r.text
+        )
+        assert 'name="setup_token"' in r.text
+        assert "set-cookie" not in r.headers
+        assert _post_restore(client, _make_valid_tarball(), prove=False).status_code == 401  # type: ignore[attr-defined]
+        assert not (fresh_base / "data" / ".onboarding-complete").exists()
+
+    def test_no_configured_token_refuses_step_one(self, fresh_base: Path) -> None:
+        client = _client(fresh_base)
+        client.app.state.setup_token = ""  # type: ignore[attr-defined]
+        r = client.post("/onboarding/restore/token", data={"setup_token": ""})
+        assert r.status_code == 401
+        assert "set-cookie" not in r.headers
+
+    @pytest.mark.parametrize(
+        ("base_url", "name", "secure"),
+        [
+            ("http://testserver", "findajob_restore", False),
+            ("https://testserver", "__Secure-findajob_restore", True),
+        ],
+    )
+    def test_the_right_token_gets_a_scoped_cookie(
+        self, fresh_base: Path, caplog: pytest.LogCaptureFixture, base_url: str, name: str, secure: bool
+    ) -> None:
+        client = TestClient(_client(fresh_base).app, base_url=base_url, follow_redirects=False)
+        token = _setup_token(client)
+        caplog.clear()  # start-up prints the token by design
+        caplog.set_level("DEBUG")
+        r = client.post("/onboarding/restore/token", data={"setup_token": f"  {token}  "})
+        assert r.status_code == 303
+        assert r.headers["location"] == "/onboarding/restore/"
+        cookie = r.headers["set-cookie"]
+        attributes = [part.strip().lower() for part in cookie.split(";")[1:]]
+        assert cookie.startswith(f"{name}=")
+        assert {"httponly", "samesite=strict", "path=/onboarding/restore", "max-age=1800"} <= set(attributes)
+        assert ("secure" in attributes) is secure
+        assert token not in cookie
+        assert token not in r.headers["location"]
+        assert token not in caplog.text
+        upload = _post_restore(client, _make_valid_tarball(), prove=False)
+        assert upload.status_code == 303  # type: ignore[attr-defined]
+        cleared = upload.headers["set-cookie"]  # type: ignore[attr-defined]
+        assert cleared.startswith(f'{name}=""')
+        assert "Max-Age=0" in cleared and "Path=/onboarding/restore" in cleared
+        assert ("secure" in cleared.lower()) is secure
+
+    def test_signed_in_step_one_sets_no_cookie(self, fresh_base: Path) -> None:
+        client = _client(fresh_base)
+        client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
+        client.app.state.auth_pass = "secret"  # type: ignore[attr-defined]
+        r = client.post("/onboarding/restore/token", data={"setup_token": "x"}, auth=("operator", "secret"))
+        assert r.status_code == 303
+        assert r.headers["location"] == "/onboarding/restore/"
+        assert "set-cookie" not in r.headers
+
+    def test_a_cross_site_token_post_is_refused(self, fresh_base: Path) -> None:
         client = _client(fresh_base)
         r = client.post(
-            "/onboarding/restore/upload",
-            data={"setup_token": "tökén-ünïcødé"},
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-            follow_redirects=False,
+            "/onboarding/restore/token",
+            data={"setup_token": _setup_token(client)},
+            headers={"Origin": "https://evil.example"},
         )
-        assert r.status_code == 401
-        assert not (fresh_base / "data" / ".onboarding-complete").exists()
+        assert r.status_code == 403
+        assert "set-cookie" not in r.headers
 
     def test_confirm_overwrite_alone_cannot_bypass_the_gate(self, onboarded_base: Path) -> None:
         """The overwrite confirm is a form field, not an authorisation."""
-        client = _client(onboarded_base)
-        r = client.post(
-            "/onboarding/restore/upload",
-            data={"confirm_overwrite": "yes"},
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-            follow_redirects=False,
+        r = _post_restore(
+            _client(onboarded_base), _make_valid_tarball(), prove=False, data={"confirm_overwrite": "yes"}
         )
-        assert r.status_code == 401
+        assert r.status_code == 401  # type: ignore[attr-defined]
+
+    def test_the_route_checks_the_proof_itself(self, fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """With the gate out of the way, the route still refuses."""
+        from findajob.web.middleware import RestoreGateMiddleware
+
+        async def pass_through(self: RestoreGateMiddleware, scope: Scope, receive: Receive, send: Send) -> None:
+            await self.app(scope, receive, send)
+
+        monkeypatch.setattr(RestoreGateMiddleware, "__call__", pass_through)
+        client = _client(fresh_base)
+        now = time.time()
+        for proof in (
+            "",
+            restore_proof.issue("another-token"),
+            restore_proof.issue(_setup_token(client), now=now - 86400),
+        ):
+            client.cookies.clear()
+            if proof:
+                client.cookies.set("findajob_restore", proof)
+            r = _post_restore(client, _make_valid_tarball(), prove=False)
+            assert r.status_code == 401  # type: ignore[attr-defined]
+            assert 'name="setup_token"' in r.text  # type: ignore[attr-defined]
+            assert 'type="file"' not in r.text  # type: ignore[attr-defined]
+        assert not (fresh_base / "data" / ".onboarding-complete").exists()
 
     def test_gate_is_skipped_once_basic_auth_is_active(self, fresh_base: Path) -> None:
         """With auth configured the middleware already gates every request."""
@@ -208,21 +267,127 @@ class TestSetupTokenGate:
         client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
         client.app.state.auth_pass = "secret"  # type: ignore[attr-defined]
         # The middleware now guards every request, so authenticate as the
-        # operator would.  No setup token is supplied: that is the point.
-        r = client.post(
-            "/onboarding/restore/upload",
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-            auth=("operator", "secret"),
-            follow_redirects=False,
-        )
-        assert r.status_code == 303
+        # operator would.  No proof is supplied: that is the point.
+        r = _post_restore(client, _make_valid_tarball(), auth=("operator", "secret"))
+        assert r.status_code == 303  # type: ignore[attr-defined]
 
-    def test_form_shows_the_token_field_only_when_auth_is_unset(self, fresh_base: Path) -> None:
+    def test_the_two_steps_in_the_page(self, fresh_base: Path) -> None:
         client = _client(fresh_base)
-        assert 'name="setup_token"' in client.get("/onboarding/restore/").text
+        first = client.get("/onboarding/restore/")
+        assert first.status_code == 200
+        assert (
+            "First, enter your setup token. This instance has no username and password yet, so the token shows "
+            "that it's yours. Find it in the container logs: search for FINDAJOB_SETUP_TOKEN." in _squashed(first.text)
+        )
+        assert 'action="/onboarding/restore/token"' in first.text
+        assert re.search(r">\s*Continue\s*</button>", first.text)
+        assert 'type="file"' not in first.text
+
+        _prove(client)
+        second = client.get("/onboarding/restore/")
+        assert 'type="file"' in second.text
+        assert 'name="setup_token"' not in second.text
+        assert "Upload within 30 minutes, or you'll need to enter the token again." in _squashed(second.text)
+
+    def test_an_expired_proof_shows_step_one_again(self, fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import time
+
+        from findajob.web import restore_proof
+
+        client = _client(fresh_base)
+        _prove(client)
+        later = time.time() + 3600
+        monkeypatch.setattr(restore_proof, "_now", lambda: later)
+        page = client.get("/onboarding/restore/")
+        assert 'name="setup_token"' in page.text
+        assert 'type="file"' not in page.text
+
+    def test_a_signed_in_page_is_the_upload_form_alone(self, fresh_base: Path) -> None:
+        client = _client(fresh_base)
         client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
         client.app.state.auth_pass = "secret"  # type: ignore[attr-defined]
-        assert 'name="setup_token"' not in client.get("/onboarding/restore/").text
+        r = client.get("/onboarding/restore/", auth=("operator", "secret"))
+        assert r.status_code == 200
+        assert 'type="file"' in r.text
+        assert 'name="setup_token"' not in r.text
+        assert "Upload within 30 minutes" not in r.text
+
+    def test_every_restore_form_is_sent_by_the_browser_itself(self, onboarded_base: Path) -> None:
+        client = _client(onboarded_base)
+        pages = [client.get("/onboarding/restore/").text]
+        _prove(client)
+        pages.append(client.get("/onboarding/restore/").text)
+        pages.append(_post_restore(client, _make_valid_tarball(), prove=False).text)  # type: ignore[attr-defined]
+        for page in pages:
+            forms = re.findall(r"<form[^>]*/onboarding/restore/[^>]*>", page)
+            assert len(forms) == 1
+            assert 'hx-boost="false"' in forms[0]
+
+
+def _squashed(html: str) -> str:
+    """Page text with tags dropped and runs of whitespace joined."""
+    return " ".join(re.sub(r"</?code[^>]*>", "", html).split())
+
+
+class TestProofIsRenewed:
+    """A page that asks for the file again starts the 30 minutes over."""
+
+    @staticmethod
+    def _assert_renewed(r: object, status: int) -> None:
+        assert r.status_code == status  # type: ignore[attr-defined]
+        assert r.headers["set-cookie"].startswith("findajob_restore=")  # type: ignore[attr-defined]
+        assert "Max-Age=1800" in r.headers["set-cookie"]  # type: ignore[attr-defined]
+        assert 'name="setup_token"' not in r.text  # type: ignore[attr-defined]
+        assert "Upload within 30 minutes" in r.text  # type: ignore[attr-defined]
+
+    def test_not_on_loading_the_page(self, fresh_base: Path) -> None:
+        client = _client(fresh_base)
+        client.post("/onboarding/restore/token", data={"setup_token": _setup_token(client)})
+        r = client.get("/onboarding/restore/")
+        assert "Upload within 30 minutes" in r.text
+        assert "set-cookie" not in r.headers
+
+    def test_on_the_confirm_page(self, onboarded_base: Path) -> None:
+        self._assert_renewed(_post_restore(_client(onboarded_base), _make_valid_tarball()), 409)
+
+    def test_on_an_invalid_file(self, fresh_base: Path) -> None:
+        self._assert_renewed(_post_restore(_client(fresh_base), b"not a tarball"), 400)
+
+    def test_on_a_failed_restore(self, fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from findajob.web.restore import RestoreResult
+        from findajob.web.routes import onboarding_restore
+
+        monkeypatch.setattr(
+            onboarding_restore, "restore_from_tarball", lambda *_a, **_k: RestoreResult(success=False, error="no")
+        )
+        self._assert_renewed(_post_restore(_client(fresh_base), _make_valid_tarball()), 500)
+
+    def test_when_other_requests_are_still_running(self, fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from findajob.web.routes import onboarding_restore
+
+        monkeypatch.setattr(onboarding_restore, "_DRAIN_TIMEOUT_SECONDS", 0.1)
+        with _client(fresh_base) as client:
+            client.app.state.restore_gate.inflight += 1  # type: ignore[attr-defined]
+            try:
+                r = _post_restore(client, _make_valid_tarball())
+            finally:
+                client.app.state.restore_gate.inflight -= 1  # type: ignore[attr-defined]
+        self._assert_renewed(r, 409)
+
+    def test_when_a_job_holds_the_state_lock(self, fresh_base: Path) -> None:
+        from findajob import restore_lock
+
+        with restore_lock.state_job("demo", fresh_base):
+            r = _post_restore(_client(fresh_base), _make_valid_tarball())
+        self._assert_renewed(r, 409)
+
+    def test_not_for_a_signed_in_request(self, onboarded_base: Path) -> None:
+        client = _client(onboarded_base)
+        client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
+        client.app.state.auth_pass = "secret"  # type: ignore[attr-defined]
+        r = _post_restore(client, _make_valid_tarball(), auth=("operator", "secret"))
+        assert r.status_code == 409  # type: ignore[attr-defined]
+        assert "set-cookie" not in r.headers  # type: ignore[attr-defined]
 
 
 class TestRestoreDoesNotBlockTheServer:
@@ -262,14 +427,11 @@ class TestRestoreDoesNotBlockTheServer:
         )
         with TestClient(app, follow_redirects=False) as client:
             responses: dict[str, int] = {}
+            _prove(client)
 
             def upload() -> None:
-                r = client.post(
-                    "/onboarding/restore/upload",
-                    data={"setup_token": _setup_token(client)},
-                    files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-                )
-                responses["upload"] = r.status_code
+                r = _post_restore(client, _make_valid_tarball(), prove=False)
+                responses["upload"] = r.status_code  # type: ignore[attr-defined]
 
             worker = threading.Thread(target=upload)
             worker.start()
@@ -309,26 +471,18 @@ class TestRestoreDoesNotBlockTheServer:
             base_root=fresh_base,
         )
         with TestClient(app, follow_redirects=False) as client:
-            token = _setup_token(client)
+            _prove(client)
             first: dict[str, int] = {}
 
             def upload() -> None:
-                r = client.post(
-                    "/onboarding/restore/upload",
-                    data={"setup_token": token},
-                    files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-                )
-                first["status"] = r.status_code
+                r = _post_restore(client, _make_valid_tarball(), prove=False)
+                first["status"] = r.status_code  # type: ignore[attr-defined]
 
             worker = threading.Thread(target=upload)
             worker.start()
             try:
                 assert started.wait(timeout=10), "restore never started"
-                second = client.post(
-                    "/onboarding/restore/upload",
-                    data={"setup_token": token},
-                    files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-                )
+                second = _post_restore(client, _make_valid_tarball(), prove=False)
             finally:
                 release.set()
                 worker.join(timeout=15)
@@ -356,41 +510,24 @@ def test_lock_is_free_again_after_a_failed_restore(fresh_base: Path, monkeypatch
         follow_redirects=False,
         raise_server_exceptions=False,
     )
-    token = _setup_token(client)
+    _prove(client)
 
     def upload() -> int:
-        r = client.post(
-            "/onboarding/restore/upload",
-            data={"setup_token": token},
-            files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-        )
-        return r.status_code
+        return _post_restore(client, _make_valid_tarball(), prove=False).status_code  # type: ignore[attr-defined]
 
     assert upload() == 500
     monkeypatch.undo()
     assert upload() == 303
 
 
-def test_overwrite_confirm_page_keeps_the_setup_token_field(onboarded_base: Path) -> None:
-    """Without Basic Auth the confirm form must carry the token, or the retry gets a 401."""
+def test_overwrite_confirm_page_can_be_sent_without_entering_the_token_again(onboarded_base: Path) -> None:
     client = _client(onboarded_base)
-    r = client.post(
-        "/onboarding/restore/upload",
-        data={"setup_token": _setup_token(client)},
-        files={"backup_tarball": ("backup.tar.gz", io.BytesIO(_make_valid_tarball()), "application/gzip")},
-    )
-    assert r.status_code == 409
-    assert 'name="confirm_overwrite"' in r.text
-    assert 'name="setup_token"' in r.text
-
-
-def _post_restore(client: TestClient, tarball: bytes, **kwargs: object) -> object:
-    return client.post(
-        "/onboarding/restore/upload",
-        files={"backup_tarball": ("backup.tar.gz", io.BytesIO(tarball), "application/gzip")},
-        follow_redirects=False,
-        **kwargs,  # type: ignore[arg-type]
-    )
+    r = _post_restore(client, _make_valid_tarball())
+    assert r.status_code == 409  # type: ignore[attr-defined]
+    assert 'name="confirm_overwrite"' in r.text  # type: ignore[attr-defined]
+    assert 'name="setup_token"' not in r.text  # type: ignore[attr-defined]
+    again = _post_restore(client, _make_valid_tarball(), prove=False, data={"confirm_overwrite": "yes"})
+    assert again.status_code == 303  # type: ignore[attr-defined]
 
 
 def test_pair_in_restored_env_file_is_enforced_at_once(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -398,7 +535,7 @@ def test_pair_in_restored_env_file_is_enforced_at_once(fresh_base: Path, monkeyp
     client = _client(fresh_base)
     assert client.get("/board/dashboard").status_code != 401
     tarball = _make_valid_tarball(b"FINDAJOB_AUTH_USER=restored\nFINDAJOB_AUTH_PASS=restored-pass-1\n")
-    r = _post_restore(client, tarball, data={"setup_token": _setup_token(client)})
+    r = _post_restore(client, tarball)
     assert r.status_code == 303  # type: ignore[attr-defined]
     assert client.get("/board/dashboard").status_code == 401
     assert client.get("/board/dashboard", auth=("restored", "wrong-pass-1")).status_code == 401
@@ -472,7 +609,7 @@ def test_restore_revokes_outstanding_gmail_links(fresh_base: Path, monkeypatch: 
     _clear_auth_env(monkeypatch)
     db_bytes, token = _db_bytes_with_unused_link()
     client = _client(fresh_base)
-    r = _post_restore(client, _tarball_with_db(db_bytes, _PAIR_ENV), data={"setup_token": _setup_token(client)})
+    r = _post_restore(client, _tarball_with_db(db_bytes, _PAIR_ENV))
     assert r.status_code == 303  # type: ignore[attr-defined]
 
     conn = sqlite3.connect(str(fresh_base / "data" / "pipeline.db"))
@@ -520,7 +657,7 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
             conn.close()
         old_bytes = Path(tmp.name).read_bytes()
     client = _client(fresh_base)
-    r = _post_restore(client, _tarball_with_db(old_bytes, _PAIR_ENV), data={"setup_token": _setup_token(client)})
+    r = _post_restore(client, _tarball_with_db(old_bytes, _PAIR_ENV))
     assert r.status_code == 303  # type: ignore[attr-defined]
     conn = sqlite3.connect(str(fresh_base / "data" / "pipeline.db"))
     try:
@@ -543,7 +680,7 @@ def test_failed_revoke_rolls_the_restore_back(onboarded_base: Path, monkeypatch:
     r = _post_restore(
         client,
         _tarball_with_db(db_bytes, b"OPENROUTER_API_KEY=sk-test\n"),
-        data={"setup_token": _setup_token(client), "confirm_overwrite": "yes"},
+        data={"confirm_overwrite": "yes"},
     )
     assert r.status_code != 303  # type: ignore[attr-defined]
     assert "Schema migration failed after restore" in r.text  # type: ignore[attr-defined]

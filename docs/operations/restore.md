@@ -17,17 +17,22 @@ It carries no credentials: each instance keeps its own API keys and sign-in
    onboarding interview.
 2. Navigate to the onboarding page — the **"Restore from backup"** link is
    visible above Step 1.
-3. Upload the `.tar.gz` tarball. On an instance with no sign-in set yet, the
-   form also asks for the one-time setup token; the container prints it at
-   start-up (`docker compose logs scheduler | grep FINDAJOB_SETUP_TOKEN`, newest
-   line). The app validates the tarball structure, extracts it atomically,
+3. On an instance with no sign-in set yet, the page first asks for the one-time
+   setup token; the container prints it at start-up
+   (`docker compose logs scheduler | grep FINDAJOB_SETUP_TOKEN`, newest line).
+   Enter it and select **Continue**. The browser must accept this site's cookie,
+   or the page asks for the token again. A signed-in instance skips this step.
+4. Upload the `.tar.gz` tarball. Without a sign-in, send it within 30 minutes of
+   entering the token, or enter the token again; a page that asks for the file
+   again (confirm, or a refusal) starts the 30 minutes over. The app validates
+   the tarball structure, extracts it atomically,
    fixes permissions, and redirects to Next steps. The restore also
    cancels every Gmail setup link that was still unused (see
    [Setting up Gmail for someone else](../getting-started/gmail.md#setting-up-gmail-for-someone-else)),
    so no link from before the restore keeps working. If that fails, the whole
    restore rolls back.
-4. On a new instance, set its credentials (next section).
-5. Verify Next steps renders, job counts match the source, and the cron
+5. On a new instance, set its credentials (next section).
+6. Verify Next steps renders, job counts match the source, and the cron
    schedule is active.
 
 To restore onto an already-onboarded instance: navigate directly to
@@ -56,6 +61,18 @@ damaged or incomplete (a bad checksum, a broken entry, data after its end, or
 a backup cut off before its end) is refused rather than restored in part. Refusals happen before anything is
 changed. Only one restore upload runs at a time.
 
+An upload must come from a signed-in request or carry the setup-token proof, and
+the instance checks that before it reads the file. The proof is a cookie that
+lasts 30 minutes; a restart, or setting a username and password, ends it. The
+token form accepts at most 4 KiB. If an upload form is left open past the 30
+minutes, sending it can show "connection reset" instead of a message: reload the
+page and enter the token again. Cookies do not separate ports, so two instances
+reached by one host name replace each other's proof; enter the token again. A
+reverse proxy that buffers request bodies receives the whole upload before the
+instance can refuse it. Without a sign-in, the address in the browser must match
+the `Host` or `X-Forwarded-Host` the instance receives, port included, so a
+proxy on plain http must pass its port on.
+
 While a restore runs, the instance holds still so nothing writes to the state
 it is replacing:
 
@@ -69,6 +86,22 @@ it is replacing:
   already in progress to finish, and refuses to start while a scheduled job or
   a prep run is still running. Either refusal leaves the instance unchanged:
   close other findajob tabs, or wait for the job to finish, and upload again.
+
+### Restoring from a script
+
+A signed-in instance takes one request (add `-u <user>:<password>`). Without a
+sign-in it takes two: enter the token and keep the cookie, then send the file
+with it.
+
+    curl -c restore-cookies --data-urlencode "setup_token=<token>" \
+        http://<host>:<port>/onboarding/restore/token
+    curl -b restore-cookies -F backup_tarball=@<your-tarball>.tar.gz \
+        http://<host>:<port>/onboarding/restore/upload
+
+A `303` answers each success, and a finished restore sends you to `/next/`. A
+`303` back to `/onboarding/restore/` after the upload means a sign-in was set
+meanwhile and nothing was restored. Add `-F confirm_overwrite=yes` to the upload when
+the instance is already set up. Delete the cookie file afterwards.
 
 ---
 

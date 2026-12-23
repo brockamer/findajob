@@ -7,6 +7,10 @@ Next steps.
 
 Already-onboarded stacks require an explicit confirm-overwrite step (mirrors
 the #700 confirm-modal pattern).
+
+While a request is not signed in, the page first asks for the setup token
+(``POST /onboarding/restore/token``) and shows the upload form once the browser
+holds the proof cookie (``findajob.web.restore_proof``).
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from findajob import restore_lock
 from findajob.onboarding import is_complete
+from findajob.web import restore_proof
 from findajob.web.auth import refresh_auth_from_state
 from findajob.web.restore import MAX_UPLOAD_BYTES, RestoreResult, restore_from_tarball, validate_tarball
 
@@ -34,6 +39,9 @@ _BUSY_REQUESTS = (
 _BUSY_JOBS = (
     "A scheduled job, a prep run or a score update is running, so nothing was changed. "
     "Try again later; most finish within a few minutes, the nightly job search can take up to two hours."
+)
+_WRONG_TOKEN = (
+    "That setup token is missing or incorrect. Find it in the container logs: search for FINDAJOB_SETUP_TOKEN."
 )
 # How long the restore waits for requests already in flight to finish.
 _DRAIN_TIMEOUT_SECONDS = 15.0
@@ -50,39 +58,95 @@ def _validate_and_restore(fileobj: BinaryIO, base: Path) -> str | RestoreResult:
     return restore_from_tarball(fileobj, base)
 
 
-def _restore_page(request: Request, already_onboarded: bool, status: int, *, validation_error: str) -> HTMLResponse:
+def _signed_in(request: Request) -> bool:
+    """True when BasicAuthMiddleware verified credentials on this request."""
+    return request.scope.get(restore_proof.SIGNED_IN_KEY) is True
+
+
+def _has_proof(request: Request, *, check_time: bool = True) -> bool:
+    token = getattr(request.app.state, "setup_token", "")
+    return restore_proof.has_proof(request.scope["headers"], token, check_time=check_time)
+
+
+def _secure(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+def _restore_page(
+    request: Request,
+    already_onboarded: bool,
+    status: int = 200,
+    *,
+    needs_token: bool = False,
+    needs_confirm: bool = False,
+    validation_error: str | None = None,
+    restore_error: str | None = None,
+) -> HTMLResponse:
+    """The restore page: the token form when ``needs_token``, else the upload form."""
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="onboarding/restore.html",
         context={
             "already_onboarded": already_onboarded,
-            "validation_error": validation_error,
             "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-            "needs_setup_token": not _auth_active(request),
+            "needs_setup_token": needs_token,
+            "proof_in_use": not needs_token and not _signed_in(request),
+            "needs_confirm": needs_confirm,
+            "validation_error": validation_error,
+            "restore_error": restore_error,
         },
         status_code=status,
     )
 
 
-def _auth_active(request: Request) -> bool:
-    """True when BasicAuthMiddleware is enforcing auth on every request."""
-    return bool(getattr(request.app.state, "auth_user", "")) and bool(getattr(request.app.state, "auth_pass", ""))
+def _upload_form_again(
+    request: Request,
+    already_onboarded: bool,
+    status: int,
+    *,
+    needs_confirm: bool = False,
+    validation_error: str | None = None,
+    restore_error: str | None = None,
+) -> HTMLResponse:
+    """The upload form again, in answer to an upload.
+
+    For a request that is not signed in this starts the proof's lifetime over,
+    so a slow upload does not end at a form that no longer works.
+    """
+    response = _restore_page(
+        request,
+        already_onboarded,
+        status,
+        needs_confirm=needs_confirm,
+        validation_error=validation_error,
+        restore_error=restore_error,
+    )
+    token = getattr(request.app.state, "setup_token", "")
+    if not _signed_in(request) and token:
+        restore_proof.set_cookie(response, token, secure=_secure(request))
+    return response
 
 
 @router.get("/", response_class=HTMLResponse)
 def get_restore_page(request: Request) -> HTMLResponse:
-    base = Path(request.app.state.base_root)
-    templates = request.app.state.templates
-    already_onboarded = is_complete(base)
-    return templates.TemplateResponse(
-        request=request,
-        name="onboarding/restore.html",
-        context={
-            "already_onboarded": already_onboarded,
-            "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-            "needs_setup_token": not _auth_active(request),
-        },
-    )
+    already_onboarded = is_complete(Path(request.app.state.base_root))
+    needs_token = not _signed_in(request) and not _has_proof(request)
+    return _restore_page(request, already_onboarded, needs_token=needs_token)
+
+
+@router.post("/token", response_model=None)
+def post_token(request: Request, setup_token: str = Form(default="")) -> Response:
+    """Step one without a sign-in: trade the setup token for a proof cookie."""
+    done = RedirectResponse("/onboarding/restore/", status_code=303)
+    if _signed_in(request):
+        return done
+    expected = getattr(request.app.state, "setup_token", "")
+    # Compare as bytes: compare_digest raises TypeError on non-ASCII str.
+    if not expected or not hmac.compare_digest(setup_token.strip().encode(), expected.encode()):
+        already_onboarded = is_complete(Path(request.app.state.base_root))
+        return _restore_page(request, already_onboarded, 401, needs_token=True, validation_error=_WRONG_TOKEN)
+    restore_proof.set_cookie(done, expected, secure=_secure(request))
+    return done
 
 
 @router.post("/upload", response_model=None)
@@ -90,51 +154,25 @@ async def post_restore(
     request: Request,
     backup_tarball: UploadFile,
     confirm_overwrite: str | None = Form(None),
-    setup_token: str = Form(default=""),
 ) -> HTMLResponse | Response:
     base = Path(request.app.state.base_root)
-    templates = request.app.state.templates
     already_onboarded = is_complete(base)
 
-    # Restore replaces data/, config/, candidate_context/, companies/ and
-    # logs/ wholesale, so it is at least as sensitive as POST
-    # /onboarding/auth and carries the same gate.  While the Basic-Auth
-    # middleware is inactive (the bootstrap window, or a perimeter-only
-    # deployment) the setup token is the only thing standing in front of
-    # it.  Fail closed when no token was generated.
-    if not _auth_active(request):
-        expected_token = getattr(request.app.state, "setup_token", "")
-        submitted = setup_token.strip()
-        # Compare as bytes: compare_digest raises TypeError on non-ASCII str.
-        if not expected_token or not hmac.compare_digest(submitted.encode(), expected_token.encode()):
-            return templates.TemplateResponse(
-                request=request,
-                name="onboarding/restore.html",
-                context={
-                    "already_onboarded": already_onboarded,
-                    "needs_setup_token": True,
-                    "validation_error": (
-                        "Setup token is missing or incorrect. Find it in your "
-                        "container logs (`docker logs findajob-<stack>-scheduler-1`) "
-                        "— search for FINDAJOB_SETUP_TOKEN."
-                    ),
-                    "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-                },
-                status_code=401,
-            )
+    # A restore replaces data/, config/, candidate_context/, companies/ and
+    # logs/ wholesale, so it needs a sign-in or a proof of the setup token.
+    # RestoreGateMiddleware has already checked, before reading the body; this
+    # is the handler's own guard.  An upload the gate let in is not held to the
+    # lifetime again, because a slow one may finish after it.
+    admitted = request.scope.get(restore_proof.ADMITTED_KEY) is True
+    if not _signed_in(request) and not _has_proof(request, check_time=not admitted):
+        if not getattr(request.app.state, "setup_token", ""):
+            # A sign-in pair was set during the upload, which ends the token.
+            # Loading the page again makes the browser ask for the sign-in.
+            return RedirectResponse("/onboarding/restore/", status_code=303)
+        return _restore_page(request, already_onboarded, 401, needs_token=True, validation_error=_WRONG_TOKEN)
 
     if already_onboarded and confirm_overwrite != "yes":
-        return templates.TemplateResponse(
-            request=request,
-            name="onboarding/restore.html",
-            context={
-                "already_onboarded": True,
-                "needs_confirm": True,
-                "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-                "needs_setup_token": not _auth_active(request),
-            },
-            status_code=409,
-        )
+        return _upload_form_again(request, True, 409, needs_confirm=True)
 
     # No await may sit between the is_complete() check above and raising the
     # gate: a second upload could otherwise pass the fresh-instance branch and
@@ -143,14 +181,14 @@ async def post_restore(
     # check is the handler's own guard.)
     gate = request.app.state.restore_gate
     if gate.active:
-        return _restore_page(request, already_onboarded, 409, validation_error=_IN_PROGRESS)
+        return _upload_form_again(request, already_onboarded, 409, validation_error=_IN_PROGRESS)
     gate.active = True
     try:
         # From here every new request gets 503.  Wait for the ones already in
         # flight, then for the scheduled jobs and prep runs (restore_lock),
         # before anything is changed.
         if not await gate.drain(_DRAIN_TIMEOUT_SECONDS):
-            return _restore_page(request, already_onboarded, 409, validation_error=_BUSY_REQUESTS)
+            return _upload_form_again(request, already_onboarded, 409, validation_error=_BUSY_REQUESTS)
         try:
             with restore_lock.restoring(base):
                 # The multipart parser has already spooled the upload to a
@@ -158,40 +196,23 @@ async def post_restore(
                 # memory.  The work is blocking, so it runs off the event loop.
                 outcome = await run_in_threadpool(_validate_and_restore, backup_tarball.file, base)
         except restore_lock.StateBusy:
-            return _restore_page(request, already_onboarded, 409, validation_error=_BUSY_JOBS)
+            return _upload_form_again(request, already_onboarded, 409, validation_error=_BUSY_JOBS)
     finally:
         gate.active = False
 
     if isinstance(outcome, str):
-        return templates.TemplateResponse(
-            request=request,
-            name="onboarding/restore.html",
-            context={
-                "already_onboarded": already_onboarded,
-                "validation_error": outcome,
-                "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-                "needs_setup_token": not _auth_active(request),
-            },
-            status_code=400,
-        )
+        return _upload_form_again(request, already_onboarded, 400, validation_error=outcome)
 
     result = outcome
     if not result.success:
-        return templates.TemplateResponse(
-            request=request,
-            name="onboarding/restore.html",
-            context={
-                "already_onboarded": already_onboarded,
-                "restore_error": result.error,
-                "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
-                "needs_setup_token": not _auth_active(request),
-            },
-            status_code=500,
-        )
+        return _upload_form_again(request, already_onboarded, 500, restore_error=result.error)
 
     if hasattr(request.app.state, "onboarding_complete"):
         request.app.state.onboarding_complete = True
     # The archive may carry a data/.env with a sign-in pair; enforce it now.
     refresh_auth_from_state(request.app.state, base)
 
-    return RedirectResponse("/next/", status_code=303)
+    response = RedirectResponse("/next/", status_code=303)
+    if not _signed_in(request):
+        restore_proof.clear_cookie(response, secure=_secure(request))
+    return response
