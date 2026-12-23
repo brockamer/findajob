@@ -302,6 +302,8 @@ The image reads its supercronic schedule from `ops/scheduled-jobs.yaml` (baked i
 
 `<JOB>` is the upper-cased YAML key with `-` → `_`. So `triage` reads `FINDAJOB_TRIAGE_SCHEDULE` / `FINDAJOB_TRIAGE_ENABLED`; `notify-apply` reads `FINDAJOB_NOTIFY_APPLY_SCHEDULE` / `FINDAJOB_NOTIFY_APPLY_ENABLED`.
 
+A schedule is five cron fields (`30 0 * * *`), made of numbers, `*`, ranges, lists, steps and three-letter month or day names, or one of `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. A timeout such as `FINDAJOB_TRIAGE_TIMEOUT` is a whole number, with an optional `s`, `m`, `h` or `d`. If the stack's `.env` or `compose.yaml` holds anything else, the container stops at start-up with a message that names the setting. The same mistake in `state/data/.env` is skipped with a log line, and the default applies.
+
 Example for two stacks with the same timezone on one host:
 
 ```env

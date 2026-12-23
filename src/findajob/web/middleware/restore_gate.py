@@ -16,6 +16,14 @@ missing (which creates an empty one), or write ``data/.env``.  So:
   time; a second one gets ``409`` before any of its body is read.  An upload
   that stalls, or arrives too slowly to finish in reasonable time, is cut off
   with ``408`` so it cannot hold that one slot.
+* **Who may upload.**  An upload that is neither signed in nor carrying a
+  setup-token proof (``findajob.web.restore_proof``) gets ``401`` before any
+  of its body is read and before it can take the upload slot.  With a proof,
+  a browser must also send it from this address, port included (``403``).
+* **Addresses.**  A path with a control character gets ``404``, unread.
+* **Token form.**  ``POST /onboarding/restore/token`` must be a urlencoded form
+  of at most 4 KiB with a declared length (``411`` / ``413`` / ``415``,
+  refused unread).
 
 The gate path writes nothing to ``logs/``: the restore is swapping it.
 """
@@ -24,20 +32,37 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+from urllib.parse import urlsplit
 
+from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from findajob.web import restore_proof
+from findajob.web.auth import _link_body_refusal
 from findajob.web.log_redaction import redact_link_path
 
 logger = logging.getLogger(__name__)
 
 UPLOAD_PATH = "/onboarding/restore/upload"
+TOKEN_PATH = "/onboarding/restore/token"
+TOKEN_FORM_MAX_BODY = 4096
+_PROOF_NEEDED = (
+    b"Enter your setup token first. Open /onboarding/restore/ and enter it there; "
+    b"it is in the container logs, after FINDAJOB_SETUP_TOKEN."
+)
+_TOKEN_FORM_REFUSALS = {
+    411: b"This form must be sent with its length.",
+    413: b"This form is too large.",
+    415: b"This form must be sent as application/x-www-form-urlencoded.",
+}
 _UNGATED_PATHS: frozenset[str] = frozenset({"/healthz"})
 # Room for the multipart boundaries and the small form fields beside the file.
 _MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _RETRY_AFTER_SECONDS = 30
 _CONNECTION_CLOSE = (b"connection", b"close")
+_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 _DRAIN_POLL_SECONDS = 0.05
 # An upload that sends nothing for this long is cut off.
 UPLOAD_IDLE_SECONDS = 30.0
@@ -98,6 +123,12 @@ class RestoreGateMiddleware:
             await self.app(scope, receive, send)
             return
 
+        # No page has a control character in its address, so such a request ends
+        # here, unread.
+        if _CONTROL_CHARACTER.search(scope.get("path", "")):
+            await _send_plain(send, 404, b"Not found.", [_CONNECTION_CLOSE])
+            return
+
         gate = self.gate
         if gate.active:
             logger.warning(
@@ -111,8 +142,26 @@ class RestoreGateMiddleware:
             )
             return
 
+        if scope["method"] == "POST" and scope.get("path") == TOKEN_PATH:
+            refused = _link_body_refusal(Headers(scope=scope), max_body=TOKEN_FORM_MAX_BODY)
+            if refused:
+                await _send_plain(send, refused, _TOKEN_FORM_REFUSALS[refused], [_CONNECTION_CLOSE])
+                return
+
         is_upload = scope["method"] == "POST" and scope.get("path") == UPLOAD_PATH
         if is_upload:
+            headers = Headers(scope=scope)
+            if scope.get(restore_proof.SIGNED_IN_KEY) is not True and _from_another_address(headers):
+                logger.warning(
+                    "restore upload refused: sent from another address (origin=%r host=%r)",
+                    headers.get("origin"),
+                    headers.get("host"),
+                )
+                await _send_plain(send, 403, b"Cross-site request rejected.", [_CONNECTION_CLOSE])
+                return
+            if not self._may_upload(scope):
+                await _send_plain(send, 401, _PROOF_NEEDED, [_CONNECTION_CLOSE])
+                return
             declared = _content_length(scope)
             if declared is not None and declared > gate.max_body_bytes:
                 await _send_too_large(send, gate)
@@ -121,6 +170,7 @@ class RestoreGateMiddleware:
                 await _send_plain(send, 409, b"A restore upload is already in progress.")
                 return
             gate.upload_busy = True
+            scope[restore_proof.ADMITTED_KEY] = True
 
         gate.inflight += 1
         try:
@@ -132,6 +182,14 @@ class RestoreGateMiddleware:
             gate.inflight -= 1
             if is_upload:
                 gate.upload_busy = False
+
+    def _may_upload(self, scope: Scope) -> bool:
+        """Signed in, or carrying a proof of the current setup token."""
+        if scope.get(restore_proof.SIGNED_IN_KEY) is True:
+            return True
+        state = getattr(scope.get("app"), "state", None)
+        token = getattr(state, "setup_token", "")
+        return restore_proof.has_proof(scope.get("headers", []), token)
 
     async def _bounded_upload(self, scope: Scope, receive: Receive, send: Send) -> None:
         gate = self.gate
@@ -189,6 +247,33 @@ class RestoreGateMiddleware:
                 await _send_plain(
                     send, 408, b"Upload stalled or too slow; it was stopped. Try again.", [_CONNECTION_CLOSE]
                 )
+
+
+def _from_another_address(headers: Headers) -> bool:
+    """Whether a browser sent this from a page at another host or port.
+
+    The proof is a cookie, and cookies are shared by every port of a host, so
+    here the port counts too.  ``Sec-Fetch-Site`` decides when present; a browser
+    leaves it out on plain http, and then ``Origin`` must match ``Host`` or the
+    first ``X-Forwarded-Host``.  A script sends neither header and passes.
+    """
+    site = headers.get("sec-fetch-site")
+    if site is not None:
+        return site.strip().lower() not in ("same-origin", "none")
+    origin = headers.get("origin")
+    if origin is None:
+        return False
+    try:
+        parts = urlsplit(origin)
+        default = 443 if parts.scheme == "https" else 80
+        sender = (parts.hostname, parts.port or default)
+        for name in ("host", "x-forwarded-host"):
+            here = urlsplit("//" + headers.get(name, "").split(",")[0].strip())
+            if here.hostname and (here.hostname, here.port or default) == sender:
+                return False
+    except ValueError:  # not a valid address
+        return True
+    return True
 
 
 def _content_length(scope: Scope) -> int | None:

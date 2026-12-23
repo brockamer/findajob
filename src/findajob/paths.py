@@ -41,6 +41,8 @@ import pathlib
 import re
 import urllib.parse
 
+from findajob.env_settings import accepted
+
 # Image root: directory containing scripts/, src/, docs/. Computed from
 # this file's location BEFORE any env override — load-bearing. Walks
 # src/findajob/paths.py → findajob/ → src/ → repo (or /app) root.
@@ -77,7 +79,10 @@ PANDOC: str = _cfg.get("PANDOC", "/usr/bin/pandoc")
 
 
 def load_env(path: str | None = None) -> dict[str, str]:
-    """Load key=value pairs from a .env file into os.environ. Returns dict.
+    """Load findajob's settings from a .env file into os.environ. Returns what was set.
+
+    Only the settings in :mod:`findajob.env_settings` are loaded; any other line is
+    skipped. ``findajob.env_exec`` names the skipped ones in the start-up log.
 
     Lives here because path/config resolution is the same domain — both
     derive from BASE and read from disk to populate runtime state.
@@ -91,12 +96,15 @@ def load_env(path: str | None = None) -> dict[str, str]:
         env = parse_env_file(path)
     except FileNotFoundError:
         return {}
+    env, _skipped = accepted(env)
     os.environ.update(env)
     return env
 
 
 def parse_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
     """The ``KEY=value`` pairs of an env file, parsed the way :func:`load_env` reads them.
+
+    Every pair, including names findajob does not use; :func:`load_env` filters them.
 
     Blank lines and ``#`` comments are skipped; every leading and trailing ``'`` or
     ``"`` is stripped from a value. Unlike Docker Compose's ``env_file`` parser, there

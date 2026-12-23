@@ -15,8 +15,12 @@ Per-job env-var overrides (#344):
 
 <JOB> = upper-cased job key with `-` → `_`.
 
-Fail-fast: malformed YAML, missing required fields, or unparseable enabled
-override exits non-zero. Entrypoint surfaces this as a noisy restart loop —
+An override must be five cron fields or a word such as ``@daily``. A timeout that a
+scheduled command reads (``FINDAJOB_TRIAGE_TIMEOUT``) must be a whole number, with an
+optional ``s``, ``m``, ``h`` or ``d``.
+
+Fail-fast: malformed YAML, missing required fields, an unparseable enabled override,
+or a schedule or timeout of the wrong shape exits non-zero. Entrypoint surfaces this as a noisy restart loop —
 silent fallback would mask a broken weekly schedule for days.
 """
 
@@ -29,6 +33,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
+
+from findajob.env_settings import OFF_WORDS, ON_WORDS, TIMEOUT_SETTINGS, is_duration, is_schedule
 
 _HEADER = (
     "# /app/crontab — RENDERED at container start by scripts/render_crontab.py.\n"
@@ -52,13 +58,13 @@ def _env_var_for(name: str, knob: str) -> str:
     return f"FINDAJOB_{name.replace('-', '_').upper()}_{knob.upper()}"
 
 
-def _parse_enabled(val: str) -> bool:
+def _parse_enabled(name: str, val: str) -> bool:
     s = val.strip().lower()
-    if s in ("true", "1", "yes"):
+    if s in ON_WORDS:
         return True
-    if s in ("false", "0", "no"):
+    if s in OFF_WORDS:
         return False
-    raise RenderError(f"unrecognized enabled override value: {val!r}")
+    raise RenderError(f"unrecognized enabled override value: {name} must be true or false")
 
 
 def render(jobs_yaml: Mapping, env: Mapping[str, str]) -> str:
@@ -69,6 +75,10 @@ def render(jobs_yaml: Mapping, env: Mapping[str, str]) -> str:
     """
     if "jobs" not in jobs_yaml or not isinstance(jobs_yaml["jobs"], Mapping):
         raise RenderError("scheduled-jobs.yaml: missing or non-mapping `jobs` key")
+
+    for name in TIMEOUT_SETTINGS:
+        if env.get(name) and not is_duration(env[name].strip()):
+            raise RenderError(f"{name} must be a whole number, with an optional s, m, h or d")
 
     parts: list[str] = [_HEADER]
     for name, spec in jobs_yaml["jobs"].items():
@@ -83,7 +93,11 @@ def render(jobs_yaml: Mapping, env: Mapping[str, str]) -> str:
         # populate the var in .env to take effect. Without this, a missing
         # .env line would render as "" and break the crontab.
         enabled_env = env.get(_env_var_for(name, "ENABLED"))
-        enabled = _parse_enabled(enabled_env) if enabled_env else bool(spec.get("enabled", True))
+        enabled = (
+            _parse_enabled(_env_var_for(name, "ENABLED"), enabled_env)
+            if enabled_env
+            else bool(spec.get("enabled", True))
+        )
 
         description = spec.get("description") or ""
         if not enabled:
@@ -93,7 +107,9 @@ def render(jobs_yaml: Mapping, env: Mapping[str, str]) -> str:
             parts.append("\n")
             continue
 
-        schedule_env = env.get(_env_var_for(name, "SCHEDULE"))
+        schedule_env = env.get(_env_var_for(name, "SCHEDULE"), "").strip()
+        if schedule_env and not is_schedule(schedule_env):
+            raise RenderError(f"{_env_var_for(name, 'SCHEDULE')} must be five cron fields or a word such as @daily")
         schedule = schedule_env if schedule_env else spec["schedule"]
         if description:
             parts.append(f"\n# {name}: {description}\n")
