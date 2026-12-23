@@ -122,7 +122,8 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
 
     Re-reads the rules, so an id that is no longer there answers ``"gone"``; so does a
     ``config_loader.RuleNotFound`` from the remover (the rule left between the read and the write).
-    Any other ``ConfigError`` answers ``"not_saved"`` with nothing changed: the file cannot be read
+    Any other ``ConfigError``, and a file that cannot be opened or decoded, answers ``"not_saved"`` with
+    nothing changed: the file cannot be read
     as rules, so the rule may still be there. The write lock (``BEGIN IMMEDIATE``, unless a transaction is already
     open) is taken before the rules file changes, so a ``sqlite3.OperationalError`` from it, like an
     ``OSError`` from the remover, propagates with nothing changed and the user can retry. An
@@ -138,7 +139,7 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
     """
     try:
         rules = all_title_rules()
-    except ConfigError:
+    except (ConfigError, OSError, UnicodeError):
         return TitleRuleRemoval("not_saved")
     rule = next((r for r in rules if r.id == rule_id), None)
     if rule is None:
@@ -148,7 +149,7 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
         if proposal_id is not None:
             try:
                 count = filter_proposals.revert_proposal_count(conn, proposal_id)
-            except ConfigError:
+            except (ConfigError, UnicodeError):
                 return TitleRuleRemoval("not_saved")
             return TitleRuleRemoval("gone") if count is None else TitleRuleRemoval("done", count)
     if not conn.in_transaction:
@@ -158,7 +159,7 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
     except config_loader.RuleNotFound:
         conn.rollback()
         return TitleRuleRemoval("gone")
-    except ConfigError:
+    except (ConfigError, UnicodeError):
         conn.rollback()
         return TitleRuleRemoval("not_saved")
     except OSError:
@@ -192,7 +193,7 @@ def request_keep_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["
     """
     try:
         rules = all_title_rules()
-    except ConfigError:
+    except (ConfigError, OSError, UnicodeError):
         return "not_saved"  # the file cannot be read, so the rule may still be there
     rule = next((r for r in rules if r.id == rule_id), None)
     if rule is None:
@@ -200,7 +201,7 @@ def request_keep_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["
     key = title_rule_audit.rule_key(rule.category, rule.pattern)
     try:
         narrowed = key in config_loader.load_rule_exceptions()
-    except ConfigError:
+    except (ConfigError, UnicodeError):
         return "not_saved"  # whether good matches are still to come back cannot be told
     if narrowed:
         return _keep_narrowed_rule(conn, key)
@@ -217,7 +218,7 @@ def _keep_narrowed_rule(conn: sqlite3.Connection, key: title_rule_audit.Rule) ->
             title_rule_audit.after_rule_narrowed(conn, *key, now=datetime.now(UTC))
             conn.commit()
         return "done"
-    except (ConfigError, OSError, sqlite3.OperationalError) as exc:
+    except (ConfigError, OSError, UnicodeError, sqlite3.OperationalError) as exc:
         log_event("title_rule_keep_not_saved", error=type(exc).__name__)
         return "not_saved"
     finally:
@@ -278,7 +279,7 @@ def _narrow(conn: sqlite3.Connection, rule_id: str, seen: str, now: datetime | N
                 return TitleRuleNarrowing("changed")
             words = offer.words
             restored = _change_exceptions(conn, rule, current, (*current, *offer.patterns), lambda: finish(words))
-    except (ConfigError, OSError, sqlite3.OperationalError) as exc:
+    except (ConfigError, OSError, UnicodeError, sqlite3.OperationalError) as exc:
         log_event("title_rule_narrow_not_saved", error=type(exc).__name__)
         return TitleRuleNarrowing("not_saved")
     finally:
@@ -333,7 +334,7 @@ def _clear_exceptions(
                 "title_rule_exceptions_undo", category=rule.category, pattern=rule.pattern, exceptions=list(current)
             )
             saved = _change_exceptions(conn, rule, current, (), finish)
-    except (ConfigError, OSError, sqlite3.OperationalError) as exc:
+    except (ConfigError, OSError, UnicodeError, sqlite3.OperationalError) as exc:
         log_event("title_rule_narrow_not_saved", error=type(exc).__name__)
         return "not_saved"
     finally:

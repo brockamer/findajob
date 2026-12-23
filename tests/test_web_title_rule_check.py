@@ -557,9 +557,11 @@ def test_a_keep_that_fails_says_which_way(
         (f"/learned/title-rules/{RID}/show", "learned", "/learned/?action_error=rule_not_saved"),
         (f"/learned/my-rules/{RID}/undo", "learned", "/learned/?action_error=rule_not_saved"),
         (f"/learned/my-rules/{RID}/undo", "rules", "/board/filter-proposals/?action_error=rule_not_saved#in-use"),
+        (f"/learned/title-rules/{RID}/keep", "next", "/next/?action_error=rule_not_saved"),
+        (f"/learned/title-rules/{RID}/keep", "learned", "/learned/?action_error=rule_not_saved"),
     ],
 )
-def test_a_removal_with_an_unreadable_rules_file_is_not_called_undone(
+def test_a_removal_or_keep_with_an_unreadable_rules_file_is_not_called_undone(
     base: Path, rules_path: Path, url: str, next_value: str, location: str
 ) -> None:
     rules_path.write_text("hard_rejects: [unclosed", encoding="utf-8")
@@ -569,6 +571,23 @@ def test_a_removal_with_an_unreadable_rules_file_is_not_called_undone(
     assert r.status_code == 303 and r.headers["location"] == location
     text = visible_text(web.get(location).text)
     assert NOT_SAVED in text and "already undone" not in text
+
+
+@pytest.mark.parametrize("how", ["not UTF-8", "cannot be opened"])
+@pytest.mark.parametrize("action", ["show", "keep", "narrow", "hide-all"])
+def test_a_post_on_a_rules_file_that_cannot_be_read_as_text_is_not_saved(
+    base: Path, rules_path: Path, action: str, how: str
+) -> None:
+    if how == "not UTF-8":
+        rules_path.write_bytes(b"hard_rejects:\n  operator_added:\n    - '\xff'\n")
+    else:
+        rules_path.mkdir()  # exists, and reading it raises OSError
+    config_loader._reset_cache()
+    web = _no_redirects(base)
+    r = web.post(f"/learned/title-rules/{RID}/{action}", data={"next": "learned", "seen": "0" * 16})
+    assert r.status_code == 303 and r.headers["location"] == "/learned/?action_error=rule_not_saved"
+    assert NOT_SAVED in visible_text(web.get(r.headers["location"]).text)
+    assert _decisions(base) == []
 
 
 def _applied_rule(base: Path, rules_path: Path) -> int:
