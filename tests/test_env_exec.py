@@ -37,37 +37,57 @@ def _run(argv: list[str], env_path: Path) -> list[list[str]]:
 
 
 def test_sets_variables_the_environment_does_not_have(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    env_path = _env_file(tmp_path, "FJ_TEST_KEY=from-file\n# FJ_TEST_COMMENT=no\nFJ_TEST_QUOTED='q'\n")
-    for name in ("FJ_TEST_KEY", "FJ_TEST_COMMENT", "FJ_TEST_QUOTED"):
+    env_path = _env_file(tmp_path, "NTFY_TOPIC=from-file\n# GEMINI_API_KEY=no\nRAPIDAPI_KEY='q'\n")
+    for name in ("NTFY_TOPIC", "GEMINI_API_KEY", "RAPIDAPI_KEY"):
         monkeypatch.setenv(name, "x")  # registers the undo, so main()'s writes are rolled back
         monkeypatch.delenv(name)
     calls = _run(["--", "true"], env_path)
     assert calls == [["true"]]
-    assert os.environ["FJ_TEST_KEY"] == "from-file"
-    assert os.environ["FJ_TEST_QUOTED"] == "q"
-    assert "FJ_TEST_COMMENT" not in os.environ
+    assert os.environ["NTFY_TOPIC"] == "from-file"
+    assert os.environ["RAPIDAPI_KEY"] == "q"
+    assert "GEMINI_API_KEY" not in os.environ
 
 
 def test_never_overrides_a_variable_already_set_even_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Compose's environment: block wins over the file, as it wins over env_file today."""
-    env_path = _env_file(tmp_path, "FJ_TEST_SET=from-file\nFJ_TEST_EMPTY=from-file\n")
-    monkeypatch.setenv("FJ_TEST_SET", "from-compose")
-    monkeypatch.setenv("FJ_TEST_EMPTY", "")
+    env_path = _env_file(tmp_path, "NTFY_TOPIC=from-file\nRAPIDAPI_KEY=from-file\n")
+    monkeypatch.setenv("NTFY_TOPIC", "from-compose")
+    monkeypatch.setenv("RAPIDAPI_KEY", "")
     _run(["--", "true"], env_path)
-    assert os.environ["FJ_TEST_SET"] == "from-compose"
-    assert os.environ["FJ_TEST_EMPTY"] == ""
+    assert os.environ["NTFY_TOPIC"] == "from-compose"
+    assert os.environ["RAPIDAPI_KEY"] == ""
 
 
 def test_an_empty_value_in_the_file_is_set_as_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    env_path = _env_file(tmp_path, "FJ_TEST_BLANK=\n")
-    monkeypatch.setenv("FJ_TEST_BLANK", "x")
-    monkeypatch.delenv("FJ_TEST_BLANK")
+    env_path = _env_file(tmp_path, "NTFY_TOPIC=\n")
+    monkeypatch.setenv("NTFY_TOPIC", "x")
+    monkeypatch.delenv("NTFY_TOPIC")
     _run(["--", "true"], env_path)
-    assert os.environ["FJ_TEST_BLANK"] == ""
+    assert os.environ["NTFY_TOPIC"] == ""
 
 
 def test_a_missing_file_still_runs_the_command(tmp_path: Path) -> None:
     assert _run(["--", "true", "x"], tmp_path / "data" / ".env") == [["true", "x"]]
+
+
+def test_a_line_that_is_not_a_setting_is_skipped_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_path = _env_file(
+        tmp_path, "FJ_OTHER=some-value\nFINDAJOB_TRIAGE_TIMEOUT=soon\nNTFY_TOPIC=from-file\nabcDEF123==\n"
+    )
+    for name in ("FJ_OTHER", "FINDAJOB_TRIAGE_TIMEOUT", "NTFY_TOPIC"):
+        monkeypatch.setenv(name, "x")
+        monkeypatch.delenv(name)
+    assert _run(["--", "true"], env_path) == [["true"]]
+    assert "FJ_OTHER" not in os.environ
+    assert "FINDAJOB_TRIAGE_TIMEOUT" not in os.environ
+    assert os.environ["NTFY_TOPIC"] == "from-file"
+    err = capsys.readouterr().err
+    assert "FJ_OTHER is not a findajob setting" in err
+    assert "FINDAJOB_TRIAGE_TIMEOUT has a value findajob cannot use" in err
+    for hidden in ("some-value", "soon", "from-file", "abcDEF123"):
+        assert hidden not in err
 
 
 def test_the_separator_is_optional(tmp_path: Path) -> None:
@@ -83,7 +103,7 @@ def test_an_unreadable_file_fails_loudly_without_printing_contents(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Compose refuses to start on an unreadable env_file today; so does this, without running the command."""
-    env_path = _env_file(tmp_path, "FJ_TEST_SECRET=hunter2\n")
+    env_path = _env_file(tmp_path, "NTFY_TOPIC=hunter2\n")
     with (
         patch("findajob.env_exec.parse_env_file", side_effect=PermissionError(13, "Permission denied")),
         patch("findajob.env_exec.os.execvp", side_effect=AssertionError("must not exec")),
@@ -102,12 +122,12 @@ def test_a_directory_at_the_path_fails_loudly(tmp_path: Path, capsys: pytest.Cap
     assert str(env_path) in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("content", [b"=value\n", b"FJ_TEST_OK=1\nFJ_TEST_BAD=\xff\xfe\n"])
+@pytest.mark.parametrize("content", [b"=value\n", b"NTFY_TOPIC=1\nRAPIDAPI_KEY=\xff\xfe\n"])
 def test_a_malformed_file_fails_loudly_without_printing_contents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], content: bytes
 ) -> None:
-    monkeypatch.setenv("FJ_TEST_OK", "x")
-    monkeypatch.delenv("FJ_TEST_OK")
+    monkeypatch.setenv("NTFY_TOPIC", "x")
+    monkeypatch.delenv("NTFY_TOPIC")
     env_path = tmp_path / ".env"
     env_path.write_bytes(content)
     with patch("findajob.env_exec.os.execvp", side_effect=AssertionError("must not exec")):
@@ -119,8 +139,8 @@ def test_a_malformed_file_fails_loudly_without_printing_contents(
 
 def test_exec_keeps_the_pid_and_passes_the_variables(tmp_path: Path) -> None:
     """The entrypoint tracks uvicorn's PID for signals, so the wrapper must exec, not spawn."""
-    _env_file(tmp_path, "FJ_TEST_REAL=loaded\n")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("FJ_TEST_")}
+    _env_file(tmp_path, "NTFY_TOPIC=loaded\n")
+    env = {k: v for k, v in os.environ.items() if k != "NTFY_TOPIC"}
     env["JSP_BASE"] = str(tmp_path)
     env["PYTHONPATH"] = str(REPO / "src")
     proc = subprocess.Popen(
@@ -131,7 +151,7 @@ def test_exec_keeps_the_pid_and_passes_the_variables(tmp_path: Path) -> None:
             "--",
             sys.executable,
             "-c",
-            "import os; print(os.getpid(), os.environ['FJ_TEST_REAL'])",
+            "import os; print(os.getpid(), os.environ['NTFY_TOPIC'])",
         ],
         env=env,
         stdout=subprocess.PIPE,
@@ -151,7 +171,15 @@ def test_entrypoint_starts_uvicorn_and_the_command_through_env_exec() -> None:
     text = (REPO / "ops" / "entrypoint.sh").read_text()
     uvicorn_lines = [ln for ln in text.splitlines() if "uvicorn" in ln and not ln.lstrip().startswith("#")]
     assert uvicorn_lines and all("-m findajob.env_exec --" in ln for ln in uvicorn_lines)
-    assert any("-m findajob.env_exec -- python3 /app/scripts/render_crontab.py" in ln for ln in text.splitlines())
+    # Every line that loads data/.env does it as the app user.
+    loads = [ln for ln in text.splitlines() if "findajob.env_exec" in ln and not ln.lstrip().startswith("#")]
+    assert len(loads) == 3
+    assert all(
+        ln.removeprefix("exec ").startswith('gosu "$PUID:$PGID" python3 -m findajob.env_exec -- ') for ln in loads
+    )
+    (crontab_line,) = [ln for ln in loads if "/app/scripts/render_crontab.py" in ln]
+    after = text.split(crontab_line, 1)[1].splitlines()[1]
+    assert after.strip() == "--input /app/scheduled-jobs.yaml >/app/crontab"
     (uvicorn_line,) = [ln for ln in uvicorn_lines if ln.startswith("gosu")]
     assert "sh -c 'exec python3 -m uvicorn" in uvicorn_line  # port expanded after data/.env is loaded
     exec_lines = [ln for ln in text.splitlines() if ln.startswith("exec gosu")]

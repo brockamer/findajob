@@ -185,7 +185,7 @@ services:
       - ./state/companies:/app/companies
       - ./state/logs:/app/logs
     ports:
-      - "${TEST_MATERIALS_PORT:-18090}:8090"
+      - "127.0.0.1:${TEST_MATERIALS_PORT:-18090}:8090"
 EOF
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -298,7 +298,7 @@ echo "  cost_log rows = $COST_COUNT"
 echo "[assert] web app smoke"
 VIEWER_PORT="${TEST_MATERIALS_PORT:-18090}"
 
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${VIEWER_PORT}/healthz" || echo "FAIL")
+HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${VIEWER_PORT}/healthz" || echo "FAIL")
 if [ "$HTTP_CODE" != "200" ]; then
     echo "ERROR: /healthz returned $HTTP_CODE (expected 200)" >&2
     exit 1
@@ -374,7 +374,7 @@ echo "  ${PAGE_PATH}: 200 with '${PAGE_TEXT}'"
 # `setup/*` was renamed to `getting-started/*` in the May-8 docs cleanup
 # (#499–#503) and this list followed in v0.22.
 for slug in "" usage troubleshooting getting-started operations/install-docker getting-started/api-keys getting-started/cost; do
-    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${VIEWER_PORT}/docs/${slug}" || echo "FAIL")
+    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${VIEWER_PORT}/docs/${slug}" || echo "FAIL")
     if [ "$HTTP_CODE" != "200" ]; then
         echo "ERROR: /docs/${slug} returned $HTTP_CODE (expected 200)" >&2
         exit 1

@@ -67,6 +67,7 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/onboarding/feed-config/{session_id}/finish"),
         ("POST", "/onboarding/gmail-config/{session_id}/finish"),
         ("POST", "/onboarding/gmail-config/{session_id}/skip"),
+        ("POST", "/onboarding/restore/token"),
         ("POST", "/onboarding/restore/upload"),
         ("POST", "/onboarding/spend-ceiling/{session_id}/"),
         ("POST", "/onboarding/timezone/{session_id}/"),
