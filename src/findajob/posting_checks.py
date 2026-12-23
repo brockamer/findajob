@@ -194,11 +194,11 @@ def record_run(
             # one's last sighting. Rows that return cannot dilute the second; partial lists that take
             # turns cannot shrink the first.
             # Cost: a real closure is never labelled once every neighbour has restarted its stay, or while
-            # rows from an earlier big drop still make up more than half of the board.
+            # rows from an earlier big drop, or held because their role is still offered, make up more than half.
             board_open, board_gone = open_since[check.board], gone_since[check.board]
             group = bisect_right(board_open, check.last_seen_at)
-            gone = bisect_right(board_gone, check.last_seen_at)
-            big_drop = gone * 2 > group or len(board_gone) * 2 > len(board_open)
+            group_gone = bisect_right(board_gone, check.last_seen_at)
+            big_drop = group_gone * 2 > group or len(board_gone) * 2 > len(board_open)
             if open_rows[check.board] >= BIG_DROP_MIN and big_drop:
                 ignored.add(check.board)
                 continue
