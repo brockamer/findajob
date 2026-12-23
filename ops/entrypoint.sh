@@ -133,9 +133,10 @@ gosu "$PUID:$PGID" python3 /app/scripts/seed_runtime_config.py >/dev/null
 # Through env_exec, so FINDAJOB_<JOB>_SCHEDULE / _ENABLED in data/.env apply when
 # compose does not set them, as under env_file: before (#1393). The template sets
 # them from the stack's .env, and a compose value wins, even an empty one.
-python3 -m findajob.env_exec -- python3 /app/scripts/render_crontab.py \
-    --input /app/scheduled-jobs.yaml \
-    --output /app/crontab
+# Runs as the app user and prints the crontab; this shell writes the file, because
+# /app itself belongs to root.
+gosu "$PUID:$PGID" python3 -m findajob.env_exec -- python3 /app/scripts/render_crontab.py \
+    --input /app/scheduled-jobs.yaml >/app/crontab
 chmod 0644 /app/crontab
 
 # --- 7.5. Apply operator-picked timezone (#981) ---------------------------

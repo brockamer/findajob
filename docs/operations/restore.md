@@ -88,6 +88,15 @@ version can still hold keys in its `onboarding_sessions` rows; the backup's copy
 of the database has them cleared, and the running instance's database is not
 changed.
 
+From a `data/.env` in the tarball, restore keeps comments and
+[the settings findajob knows](config-reference.md#dataenv) and leaves out every
+other line. The instance keeps its own `FINDAJOB_WEB_URL`,
+`FINDAJOB_MATERIALS_BASE_URL`, `FINDAJOB_INTERNAL_PORT`, `FINDAJOB_GMAIL_LINK_ALLOW_HTTP` and
+`FINDAJOB_WATCHTOWER_HTTP_*` settings; the backup's are not used. It refuses a backup whose `data/.env` is not UTF-8 text. It never takes
+`config/paths.env` from a backup: the instance keeps its own. If the
+backup has a `data/.env` and the instance's own cannot be read, the restore stops before it
+changes anything.
+
 Restore never removes these files from the target instance. When the tarball
 does not contain one, the target's own copy stays in place. Restore also clears
 any API keys stored in the restored database.
@@ -95,8 +104,8 @@ any API keys stored in the restored database.
 If the tarball does carry a `data/.env` with a complete `FINDAJOB_AUTH_USER` /
 `FINDAJOB_AUTH_PASS` pair, the instance enforces that pair as soon as the
 restore finishes, and the browser asks for that pair on the next page. A restore
-never turns off a sign-in that is already on: when the restored `data/.env`
-holds no complete pair, the pair in force is written back to it.
+never turns off a sign-in that is already on: when the backup's `data/.env`
+holds no complete pair, the instance keeps its own.
 
 What to do after a restore:
 

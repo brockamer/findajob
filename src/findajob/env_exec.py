@@ -9,6 +9,9 @@ container's environment config (``docker inspect``).
 
 - A variable that is already set, even to an empty string, is left alone, so the
   compose ``environment:`` block wins, as it wins over ``env_file:``.
+- Only the settings in :mod:`findajob.env_settings` are set. A line with another name,
+  or with a value of the wrong shape, is skipped, and the start-up log names it (the
+  name, never the value).
 - A missing file is fine: the command runs with the environment it has.
 - A file that exists but cannot be read stops here with exit 1 and a message that
   names the path, never its contents, as Compose refuses to start on an unreadable
@@ -28,6 +31,7 @@ import os
 import sys
 from pathlib import Path
 
+from findajob.env_settings import accepted
 from findajob.paths import BASE, parse_env_file
 
 _USAGE = "usage: python -m findajob.env_exec -- <command> [args...]"
@@ -47,11 +51,17 @@ def main(argv: list[str], *, env_path: Path | None = None) -> int:
         reason = getattr(exc, "strerror", None) or type(exc).__name__
         print(f"env_exec: cannot read {path}: {reason}", file=sys.stderr)
         return 1
+    if "" in values:
+        print(f"env_exec: {path} has a line that is not a valid KEY=value", file=sys.stderr)
+        return 1
+    settings, skipped = accepted(values)
+    for note in skipped:
+        print(f"env_exec: skipped in {path}: {note}", file=sys.stderr)
     try:
-        for key, value in values.items():
+        for key, value in settings.items():
             os.environ.setdefault(key, value)
     except (OSError, ValueError) as exc:
-        # An empty key ("=value") or a NUL cannot be an environment variable.
+        # A NUL cannot be an environment variable.
         print(f"env_exec: {path} has a line that is not a valid KEY=value: {type(exc).__name__}", file=sys.stderr)
         return 1
     os.execvp(args[0], args)

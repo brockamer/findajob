@@ -17,6 +17,14 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Resuming a paused search can skip the job-alert emails from the pause.** When Gmail is set up, Resume search shows a box, ticked by default, to skip the job-alert emails that came in while the search was paused, so the next search starts fresh from now. Untick it to have findajob read them. No migration is required. (#1469)
 - **Dark mode.** Next steps, All jobs, the job page and the documents you open from it, Decide, Learned (with its score check, rules and rejection emails), Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
 
+### Migration required
+
+- **Only if you added your own variables to `data/.env`, or changed a schedule or timeout.** Move a variable that is not a findajob setting, such as a proxy, to the `environment:` block of `compose.yaml`. In `compose.yaml` and the stack's `.env`, a schedule must be five cron fields or a word such as `@daily`, and a timeout a whole number with an optional `s`, `m`, `h` or `d`; anything else now stops the start with a message that names the setting. Everyone else has nothing to do.
+
+### Changed
+
+- **findajob loads only its own settings from `data/.env`.** Any other line in that file is skipped, and so is a schedule, on/off switch, timeout, port or time zone that findajob cannot use. The container log says at start-up what it skipped. A restore follows the same rule for a `data/.env` inside a backup, and keeps the instance's own addresses, port and `config/paths.env`, and its sign-in when the backup has none.
+
 ### Fixed
 
 - **The main button on an outreach job's page works.** A newly added outreach job, and one whose research failed, showed Write my application or Finish my drafts, and clicking it did nothing but say the job had changed. The page now offers Research it, keeps the research you can already read, and still has I sent it. No migration is required. (#1548)
