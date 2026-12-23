@@ -147,9 +147,9 @@ def test_a_final_s_is_optional(board: Board, written: str, pattern: str, also: s
 
 @pytest.mark.parametrize(
     ("written", "shorter"),
-    [("News", "New"), ("Ins", "In"), ("Ors", "Or"), ("Nows", "Now")],
+    [("News", "New"), ("Ins", "In"), ("Ors", "Or"), ("Nows", "Now"), ("Xs", "X")],
 )
-def test_the_s_stays_when_the_word_without_it_is_always_dropped(board: Board, written: str, shorter: str) -> None:
+def test_the_s_stays_when_the_word_without_it_is_dropped_or_too_short(board: Board, written: str, shorter: str) -> None:
     board.good(f"{written} Development Director")
     board.low("Development Director, Annual Giving")
     board.others()

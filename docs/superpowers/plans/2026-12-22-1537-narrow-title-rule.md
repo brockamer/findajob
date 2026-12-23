@@ -368,10 +368,11 @@ Tasks 1, 2 and 3 are built and committed, with the four faults found after them 
 - D4, the final "s": it stays when the word without it is on the always-drop list or is under two letters ("news" becomes `\bnews\b`, so "new" does not pass).
 - D4, hidden jobs: each flagged rule reads the newest 2,000 jobs it hides, its checked good ones aside. At most the newest 20,000 title rejects are looked at, in one statement. A rule that matches none of those gets no offer.
 
-**For Task 5:** `offers()` can raise `ConfigError`; the pages must catch it.
+**For Task 5:** `offers()` can raise `ConfigError`; the pages must catch it. It may now look at 20,000 title rejects where it read 2,000, and Next steps can poll every 10 seconds; that cost is not measured.
 
 **Open questions**
 
+- `load_hard_reject_rules()` can return `None` if a reset lands between its cache check and its `return`; `load_title_rules()` would then fail. Read, not reproduced.
 - A good word "leads" becomes `\blead(?:s)?\b`, which also lets the seniority word "lead" through. Only the always-drop list is checked when the "s" is dropped.
 - A good word "sale" under a rule that names "sales" becomes `\bsales?\b`, which lets the rule's own word through. D4 only drops a rule word plus "s" or "es", not the reverse.
 
@@ -379,4 +380,4 @@ Tasks 1, 2 and 3 are built and committed, with the four faults found after them 
 
 - Break-the-guard checks for Tasks 2 and 3, one guard at a time. Three guards had no test that failed (words the rule matched, jobs an exception already lets through, the offer id's order); each has one now. The `bool(others)` test in `_keeps_hiding_most` cannot be broken, because `0 < 0` is already false.
 - `run_audit` reads the exceptions and passes them on: covered, and the test fails when it does not.
-- Focused set on the final code: 1,372 passed, 0 failed (config loader, prefilter, scoring, overlap warning, title-rule audit and offer, user rules and their undo, restore, filter-proposal routes, job actions, Learned). `ruff check`, `ruff format --check` and `mypy src/findajob/` are clean. The full suite has not run.
+- Focused set on the final code: 1,372 passed, 0 failed (config loader, prefilter, scoring, overlap warning, title-rule audit and offer, user rules and their undo, restore, filter-proposal routes, job actions, Learned). `ruff check`, `ruff format --check` and `mypy src/findajob/` are clean. One test case (a word too short without its "s") was added and run after that. The full suite has not run.
