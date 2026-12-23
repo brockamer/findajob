@@ -244,11 +244,13 @@ The daily search reads each company job board you follow, and findajob notes whi
 
 | Line | When |
 |---|---|
-| `Still open. Checked today.`, `Still open. Checked yesterday.` or `Still open. Checked 2 days ago.` | The board listed the posting within the last two days, no search has missed it since, and you haven't applied |
+| `Still open. Checked today.`, `Still open. Checked yesterday.` or `Still open. Checked 2 days ago.` | The board listed the posting within the last two days, findajob hasn't counted it as missing since, and you haven't applied |
 | `This posting has closed.` | The posting is gone and you haven't applied. Its row on All jobs shows **Closed** |
 | `The posting has closed since you applied.` | You have applied, and the posting went after that |
 
 A posting counts as closed after it has been seen on the board once and then missed by two daily searches, so it takes at least three. A search that can't read the whole board counts for nothing.
+
+Two things get no label. When more than half of a company's jobs vanish at once (on a board that lists five or more of yours), findajob takes the list to be wrong and labels none of them. And a posting that vanishes while a board you follow still offers the same role (same title, company and location) is not called closed.
 
 This works for the company boards you follow other than Workday. A Workday job, a job from any other source that no followed board lists, an outreach job, a duplicate, an archived job and a job you passed on show nothing. "Closed" changes nothing about the job: it stays in the same list with the same match, and you can still act on it.
 

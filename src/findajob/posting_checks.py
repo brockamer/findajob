@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -24,7 +25,7 @@ from findajob.fetchers.adapters.lever import LeverAdapter
 from findajob.timeutil import parse_utc, utc_str_to_local_date
 
 MIN_GAP = timedelta(hours=18)
-BIG_DROP_MIN = 5  # rows in a group before the "more than half gone" rule applies
+BIG_DROP_MIN = 5  # open rows on a board before the "more than half gone" rule applies
 
 BOARD_SOURCES: frozenset[str] = frozenset(
     adapter.source_label for adapter in (GreenhouseAdapter, LeverAdapter, AshbyAdapter, GemAdapter)
@@ -52,7 +53,7 @@ class PostingCheck:
     last_seen_at: str
     missed_at: str | None
     closed_at: str | None
-    first_seen_at: str = ""  # on this board
+    first_seen_at: str = ""  # start of the current unbroken stay on the board
 
 
 def posting_key(url: str) -> str:
@@ -140,8 +141,14 @@ def record_run(
         sightings: list[tuple[str, str, str, str]] = []
         marks: list[tuple[str | None, str | None, str]] = []  # (missed_at, closed_at, job_id)
         absent: list[PostingCheck] = []
-        open_since: dict[str, list[str]] = {}  # per board, first_seen_at of each open row
-        gone_since: dict[str, list[str]] = {}  # the same, for the open rows no board lists
+        newest: dict[str, str] = {}  # per board, the last run that saw any of its rows
+        open_rows: Counter[str] = Counter()  # per board, whatever the stay
+        for row in stored.values():
+            newest[row.board] = max(row.last_seen_at, newest.get(row.board, ""))
+            if row.closed_at is None:
+                open_rows[row.board] += 1
+        open_since: dict[str, list[str]] = {}  # per board, the stay's start of each open row
+        gone_since: dict[str, list[str]] = {}  # the same, for the open rows their board lacks
 
         for job_id, listed_on, role_offered in jobs:
             check = stored.get(job_id)
@@ -151,14 +158,25 @@ def record_run(
                     t is not None and t >= run_stamp for t in (check.last_seen_at, check.missed_at, check.closed_at)
                 ):
                     continue
-                if check.closed_at is None:
-                    open_since.setdefault(check.board, []).append(check.first_seen_at)
-                    if not listed_on:
-                        gone_since.setdefault(check.board, []).append(check.first_seen_at)
+            since = run_stamp
             if listed_on:
                 board = check.board if check is not None and check.board in listed_on else min(listed_on)
-                sightings.append((job_id, board, run_stamp, run_stamp))
-            elif check is not None and complete.get(check.board, False):
+                if check is None or check.closed_at is not None or board != check.board:
+                    open_rows[board] += 1
+                # A stay is unbroken if the row is on the same board, unmarked, and was in every
+                # run that saw anything there (an ignored absence leaves no mark).
+                elif check.missed_at is None and check.last_seen_at >= newest[board]:
+                    since = check.first_seen_at
+                sightings.append((job_id, board, since, run_stamp))
+            if check is not None and check.closed_at is None:
+                gone = check.board not in (listed_on or ())  # moving to another board counts
+                start = check.first_seen_at if gone else since
+                open_since.setdefault(check.board, []).append(start)
+                if gone:
+                    gone_since.setdefault(check.board, []).append(start)
+            if listed_on:
+                continue
+            if check is not None and complete.get(check.board, False):
                 if role_offered:
                     counts.held += 1
                     marks.append((None, None, job_id))
@@ -171,11 +189,12 @@ def record_run(
         for check in absent:
             if check.closed_at is not None:
                 continue
-            # Wrong-list guard: of the board's open rows first seen there by this one's last sighting,
-            # more than half gone (BIG_DROP_MIN rows or more) counts nothing. Later rows never dilute it.
+            # Wrong-list guard, on a board with BIG_DROP_MIN or more open rows: of those whose unbroken stay
+            # started by this one's last sighting, more than half gone counts nothing.
+            # Cost: a real closure is never labelled once every neighbour has restarted its stay.
             group = bisect_right(open_since[check.board], check.last_seen_at)
             gone = bisect_right(gone_since[check.board], check.last_seen_at)
-            if group >= BIG_DROP_MIN and gone * 2 > group:
+            if open_rows[check.board] >= BIG_DROP_MIN and gone * 2 > group:
                 ignored.add(check.board)
                 continue
             if check.missed_at is None:
@@ -190,8 +209,8 @@ def record_run(
         conn.executemany(
             "INSERT INTO posting_checks (job_id, board, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)"
             " ON CONFLICT(job_id) DO UPDATE SET board = excluded.board,"
-            " first_seen_at = CASE WHEN board = excluded.board THEN first_seen_at ELSE excluded.first_seen_at END,"
-            " last_seen_at = excluded.last_seen_at, missed_at = NULL, closed_at = NULL",
+            " first_seen_at = excluded.first_seen_at, last_seen_at = excluded.last_seen_at,"
+            " missed_at = NULL, closed_at = NULL",
             sightings,
         )
         conn.executemany("UPDATE posting_checks SET missed_at = ?, closed_at = ? WHERE job_id = ?", marks)

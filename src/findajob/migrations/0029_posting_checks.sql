@@ -1,9 +1,10 @@
 -- 0029_posting_checks.sql — what each company board still lists, for jobs already stored (#1485).
 --
 -- The daily search downloads each followed company board. posting_checks holds one row per job that
--- a board has listed: the board, when the job's posting was first and last seen there, when it was
--- first missing (missed_at) and when it counted as closed (closed_at). A sighting creates the row and
--- clears both marks. A job with no row was never seen on a board, so no miss counts for it.
+-- a board has listed: the board, when the job's current unbroken stay there started (first_seen_at),
+-- when it was last seen there, when it was first missing (missed_at) and when it counted as closed
+-- (closed_at). A sighting creates the row, clears both marks, and restarts the stay after a move to
+-- another board or an absence. A job with no row was never seen on a board, so no miss counts for it.
 -- These are observations: no row changes a job's stage or score. findajob.posting_checks is the only
 -- writer. Times are naive UTC 'YYYY-MM-DD HH:MM:SS'.
 --

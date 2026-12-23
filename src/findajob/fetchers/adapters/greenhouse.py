@@ -92,10 +92,9 @@ class GreenhouseAdapter:
                     )
                 log_event("greenhouse_fetch", slug=slug, count=len(gh_jobs))
                 urls = [j.get("absolute_url") for j in gh_jobs]
-                meta = payload.get("meta")
-                total = meta.get("total") if isinstance(meta, dict) else None
-                total_agrees = not isinstance(total, bool) and isinstance(total, int) and total == len(gh_jobs)
-                whole = (total is None or total_agrees) and not was_redirected(resp)
+                meta = payload.get("meta", {})  # absent is fine; a null or odd one is not
+                total = meta.get("total", len(gh_jobs)) if isinstance(meta, dict) else None
+                whole = type(total) is int and total == len(gh_jobs) and not was_redirected(resp)
                 self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls, whole=whole))
             except Exception as e:
                 log_event("greenhouse_fetch_error", slug=slug, error=str(e))

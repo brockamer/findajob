@@ -206,7 +206,7 @@ def test_seen_again_clears_both_marks(conn: sqlite3.Connection, misses: int, com
 
     run(conn, at(9), report("a", complete=complete))
 
-    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(9)), None, None, stamp(at(1)))
+    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(9)), None, None, stamp(at(9)))
 
 
 def test_the_same_url_on_two_boards_is_seen_if_either_lists_it(conn: sqlite3.Connection) -> None:

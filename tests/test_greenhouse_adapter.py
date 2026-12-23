@@ -313,7 +313,7 @@ def test_second_fetch_starts_clean(feed_urls) -> None:
 
 
 @pytest.mark.parametrize(
-    ("total", "complete"), [(3, False), (1, False), (2, True), (None, True), ("2", False), ("3", False), (2.0, False)]
+    ("total", "complete"), [(3, False), (1, False), (2, True), (None, False), ("2", False), ("3", False), (2.0, False)]
 )
 def test_meta_total_that_differs_from_the_count_is_incomplete(feed_urls, total: object, complete: bool) -> None:
     adapter = _boards(feed_urls, "acme")
@@ -324,12 +324,22 @@ def test_meta_total_that_differs_from_the_count_is_incomplete(feed_urls, total: 
     assert report.complete is complete
 
 
-def test_odd_meta_shape_adds_no_error_event(feed_urls) -> None:
+@pytest.mark.parametrize("meta", [["total"], None, "2"])
+def test_a_meta_that_is_not_an_object_is_incomplete_without_an_error(feed_urls, meta: object) -> None:
     adapter = _boards(feed_urls, "acme")
     response = _answer([_posting(1)])
-    response.json.return_value = {**response.json.return_value, "meta": ["total"]}
+    response.json.return_value = {**response.json.return_value, "meta": meta}
     _, events = _fetch(adapter, response)
     assert [c.args[0] for c in events.call_args_list] == ["greenhouse_fetch"]
+    assert adapter.board_reports[0].complete is False
+
+
+@pytest.mark.parametrize("extra", [{}, {"meta": {}}], ids=["no-meta", "no-total"])
+def test_an_absent_meta_or_total_can_be_complete(feed_urls, extra: dict) -> None:
+    adapter = _boards(feed_urls, "acme")
+    response = _answer([_posting(1)])
+    response.json.return_value = {**response.json.return_value, **extra}
+    _fetch(adapter, response)
     assert adapter.board_reports[0].complete is True
 
 
