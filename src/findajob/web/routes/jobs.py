@@ -34,7 +34,7 @@ from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
 from findajob.web import accept_offer, decide, job_actions, job_documents, job_story, posting_view, return_to
-from findajob.web.all_jobs import origin_from
+from findajob.web.all_jobs import ListState, origin_from
 from findajob.web.all_jobs_bulk import LIST_CHANGED
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
@@ -412,6 +412,9 @@ def job_page(
     if any(b.sheet == job_actions.SHEET_ACCEPT for b in panel.buttons):
         accept_sheet = accept_offer.sheet_view(db, row["id"], request.app.state.base_root)
     query = request.query_params
+    # What "I accepted this offer" just did; the card is absent when the job no longer fits it (#1468).
+    outcome = accept_offer.parse_result(query)
+    accept_card = accept_offer.result_lines(db, row["id"], outcome) if outcome else None
     action_notice = _action_notice(query.get("action_error", ""))
     notes_notice = ""
     if query.get("done") == "notes_saved":
@@ -460,6 +463,8 @@ def job_page(
         "panel": panel,
         "accept_sheet": accept_sheet,
         "accept_words": accept_offer,
+        "accept_card": accept_card,
+        "withdrawn_url": ListState(view="withdrew").url(),
         "action_notice": action_notice,
         "notes_notice": notes_notice,
         "toast_message": toast_message,

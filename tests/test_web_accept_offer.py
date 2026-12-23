@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
+import findajob.web
 from findajob import actions, search_pause
 from findajob.web import accept_offer
 from findajob.web.all_jobs_bulk import LIST_CHANGED
@@ -341,3 +342,123 @@ def test_taking_back_refusals(client: TestClient, base: Path) -> None:
     assert client.post("/jobs/nope/not-accepted").status_code == 404
     r = client.post("/jobs/fp/not-accepted")
     assert _query(r.headers["location"]) == {"action_error": "stale"}
+
+
+# ── the result card and the celebration ──────────────────────────────────────
+
+_STATIC = Path(findajob.web.__file__).parent / "static"
+
+
+def _card(html: str) -> str | None:
+    """From the card's opening tag to the end of the actions block."""
+    start = html.find('<div class="accept-card')
+    if start < 0:
+        return None
+    section = html[start : html.index("</section>", start)]
+    return section.split("<!-- /accept-card -->")[0]
+
+
+def _accept(client: TestClient, base: Path, **data: str) -> str:
+    """Post the sheet and return the page the redirect lands on."""
+    r = client.post("/jobs/fp/accepted", data={**ALL_TICKED, "seen": _seen(client), **data})
+    assert r.status_code == 303
+    location = r.headers["location"]
+    return _page(client, "?" + urlsplit(location).query)
+
+
+def test_the_card_shows_each_line_its_links_and_the_celebration(client: TestClient, base: Path) -> None:
+    _offer(base)
+    _others(base)
+    html = _accept(client, base)
+    card = _card(html)
+    assert card
+    text = _text(card)
+    for words in (
+        accept_offer.RESULT_TITLE,
+        accept_offer.PAUSED_NOW,
+        "Marked 2 applications as Withdrew.",
+        "Archived 1 waiting job.",
+    ):
+        assert words in text, words
+    batch = _q(base, "SELECT archive_batch FROM jobs WHERE fingerprint='wait1'")[0]["archive_batch"]
+    assert f'action="/settings/archive-old/undo/{batch}"' in card and accept_offer.UNDO_SWEEP_BUTTON in text
+    assert 'href="/settings/pause/"' in card and accept_offer.RESUME_LINK in text
+    assert 'href="/jobs/?view=withdrew"' in card and accept_offer.WITHDRAWN_LINK in text
+    pieces = re.search(r'<div class="confetti" aria-hidden="true">(.*?)</div>', card, re.S)
+    assert pieces and pieces.group(1).count("<span></span>") == 14
+    # The card is the first thing in the actions block, and the badge is on the page.
+    assert html.index('id="actions"') < html.index('class="accept-card') < html.index('class="job-buttons"')
+    assert accept_offer.BADGE in visible_text(html)
+    assert_plain(html)
+
+
+def test_the_card_names_a_refused_job(client: TestClient, base: Path) -> None:
+    _offer(base)
+    _others(base)
+    _q(base, "INSERT INTO background_tasks (job_id, kind, status) VALUES ('id-app1', 'prep', 'running')")
+    text = _text(_card(_accept(client, base)) or "")
+    assert "1 application was left alone" in text and "Dock Supervisor." in text
+    assert _stage(base, "app1") == "applied"
+
+
+def test_no_card_for_a_job_that_is_not_accepted(client: TestClient, base: Path) -> None:
+    _offer(base)
+    html = _page(client, "?done=accepted&acc_pause=done&acc_n=2")
+    assert _card(html) is None and accept_offer.RESULT_TITLE not in html and "confetti" not in html
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "?done=accepted&acc_pause=<b>&acc_n=1",
+        "?done=accepted&acc_pause=done&acc_n=lots",
+        "?done=accepted&acc_pause=done&acc_n=1&acc_sweep=<script>",
+        "?done=accepted&acc_pause=done&acc_n=1&acc_skip=<i>",
+        "?done=accepted&acc_pause=done&acc_n=1&acc_unmarked=maybe",
+    ],
+)
+def test_crafted_values_show_nothing(client: TestClient, base: Path, query: str) -> None:
+    _offer(base)
+    _mark(base)
+    html = _page(client, query)
+    assert _card(html) is None
+    for raw in ("<b>", "<script>alert", "<i>", "lots", "maybe"):
+        assert raw not in visible_text(html)
+
+
+def test_a_card_for_an_unmarked_offer_has_no_title_and_no_celebration(client: TestClient, base: Path) -> None:
+    _offer(base)
+    html = _page(client, "?done=accepted&acc_pause=done&acc_n=0&acc_unmarked=busy")
+    card = _card(html)
+    assert card and accept_offer.UNMARKED_BUSY in _text(card) and accept_offer.PAUSED_NOW in _text(card)
+    assert "confetti" not in html and "<h2" not in card
+    assert_plain(html)
+
+
+def _css_block(css: str, start: int) -> str:
+    """The ``{…}`` block that starts at or after ``start``, braces matched."""
+    open_at = css.index("{", start)
+    depth = 0
+    for i in range(open_at, len(css)):
+        depth += {"{": 1, "}": -1}.get(css[i], 0)
+        if depth == 0:
+            return css[open_at : i + 1]
+    raise AssertionError("unbalanced braces")
+
+
+def test_the_animation_exists_only_where_motion_is_allowed() -> None:
+    css = (_STATIC / "ui.css").read_text(encoding="utf-8")
+    media = "@media (prefers-reduced-motion: no-preference)"
+    block = _css_block(css, css.index(media))
+    assert "@keyframes confetti-fall" in block and "animation: confetti-fall 2s" in block
+    rest = css.replace(block, "")
+    assert "confetti-fall" not in rest and "animation-delay" not in rest
+    # Without that query the pieces are not drawn at all.
+    assert re.search(r"\n\.confetti \{\s*display: none;\s*\}", rest)
+    assert "pointer-events: none" in block
+    assert re.search(r"\.accept-card \{[^}]*overflow: hidden", css)
+
+
+def test_the_page_script_strips_every_result_parameter(client: TestClient) -> None:
+    js = client.get("/static/job_page.js").text
+    assert "name.indexOf('acc_') === 0" in js and "'done'" in js and "'action_error'" in js

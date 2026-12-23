@@ -1,6 +1,7 @@
 {#
   The job page's actions (#1401): what the user can do with this job, as plain forms.
   Context: fp, panel (job_actions.ActionPanel), action_notice, toast_message, labels (job_actions),
+  accept_card, accept_words, withdrawn_url (the result card of an accepted offer, #1468),
   origin_query (the list the page was opened from, as "?from=...", appended to every form address, #1461).
   Every button is a one-button form to /jobs/{fp}/<route>. Pass and Change reason are menus of
   reason chips (one form each); the buttons that confirm first open a sheet (_sheets.html).
@@ -12,6 +13,7 @@
 {# After the first submit the whole block is inert for a few seconds, so a second click cannot post again.
    pageshow lifts it when the browser restores the page from its back/forward cache. #}
 <section id="actions" class="job-actions" x-data="{ sent: false }" @submit="sent = true; setTimeout(() => sent = false, 5000)" @pageshow.window="sent = false" :inert="sent">
+  {% if accept_card %}{% with card = accept_card %}{% include "jobs/_accept_result.html" %}{% endwith %}{% endif %}
   {% if action_notice %}
   <p class="job-notice" role="status">{{ action_notice }}</p>
   {% if labels.is_budget_notice(action_notice) %}<p>{{ button(labels.SEE_SPENDING, "ghost", href=labels.SPENDING_URL, size="sm") }}</p>{% endif %}
