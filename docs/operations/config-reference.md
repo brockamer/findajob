@@ -271,7 +271,7 @@ Other config files that no other section of this page covers. All are optional, 
 
 | File | Read by | Edit in the app |
 |---|---|---|
-| `prefilter_rules.yaml` | Stage 1 title hard rejects, and the health check's overlap warning | `/config/` |
+| `prefilter_rules.yaml` | Stage 1 title hard rejects, and the health check's overlap warning; see [config/prefilter_rules.yaml](#configprefilter_rulesyaml) | `/config/` |
 | `in_domain_patterns.yaml` | Stage 2 of the prefilter: in-domain and poison title patterns for a job with no usable JD | `/config/` |
 | `excluded_employers.yaml` | the prefilter's company rejection | `/settings/excluded-employers/`, `/config/` |
 | `reject_reasons.yaml` | the reject-reason list, and which reasons the feedback analysis treats as title misses | `/settings/reject-reasons/` only |
@@ -285,6 +285,33 @@ Other config files that no other section of this page covers. All are optional, 
 | `companies_of_interest.txt` | the scorer's `company_tier` stamp (`findajob.tiers.resolve_tier`), one company name per line: an exact line match ignoring case gives `'tier1'`, else `'other'`, and `'unknown'` with no file. Nothing reads `company_tier` today | none; edit on disk |
 | `algora_orgs.txt` | the `algora-bounties` source, one org slug per line; it runs only when ticked at `/settings/active-sources/` | none; edit on disk |
 | `data/timezone` | the container's timezone, read at start | `/settings/timezone/` |
+
+---
+
+## config/prefilter_rules.yaml
+
+The Stage 1 title rules: a job whose title matches one scores 1 with no LLM call. Patterns are regular expressions and ignore case. `config/prefilter_rules.yaml.example` shows the shape. A missing file means no title is rejected.
+
+| Key | Holds | Applies to |
+|---|---|---|
+| `hard_rejects` | category → list of title patterns (the rules) | each rule rejects what it matches |
+| `context_suppressors` | list of patterns | every rule: a matching title is not rejected |
+| `rule_exceptions` | list of entries, each with `category`, `pattern` (the rule, as written under `hard_rejects`) and `except` (a list of patterns) | the one rule it names |
+
+```yaml
+rule_exceptions:
+  - category: 'operator_added'
+    pattern: '\bprogram\s+director\b'
+    except:
+      - '\bgrants?\b'
+```
+
+- A title that matches a rule's exception is not rejected by that rule. Any other rule that matches it still rejects it.
+- findajob writes this key when you choose **Show only the ones like the good matches** on a flagged rule, and clears it with **Hide those jobs too**. You can also edit it by hand.
+- Two entries for one rule merge. An entry for a rule that is not in the file does nothing. Removing a rule drops its entry, and a rule added again starts with none.
+- A missing key in an entry, a wrong type or a pattern that does not compile makes the whole file unreadable, as a bad suppressor does.
+- Other keys in an entry are ignored and kept when findajob rewrites the file. The log gets `rule_exceptions_unknown_key` with their names.
+- **Rolling back the image.** A version without `rule_exceptions` loads the file, ignores the key and hides everything the rule matches. If that version then adds or removes a rule, the exceptions are lost; otherwise they work again after the next upgrade. Jobs already restored keep their scores.
 
 ---
 

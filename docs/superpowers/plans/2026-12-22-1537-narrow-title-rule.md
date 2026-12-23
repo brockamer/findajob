@@ -113,10 +113,10 @@ There is no limit on the number of words. All are stored. The first 8 are shown,
 - A locked database (`sqlite3.OperationalError`) answers `not_saved` from both, not a server error.
 - Both refuse a connection with an open transaction (`RuntimeError`), as the gates in `actions.py` do, and leave it as it was.
 - Both clear the pages' kept offers on every answer but `not_saved`, so that the page is up to date when the notice says so.
-- `request_keep_title_rule` on a rule that has exceptions first brings back the good matches the file now lets through, in case a narrowing was cut off. It then takes the same locks and can answer `not_saved` (string 8). For a rule without exceptions nothing changes.
+- `request_keep_title_rule` on a rule that has exceptions first brings back the good matches the file now lets through, in case a narrowing was cut off. It then takes the same locks and can answer `not_saved` (string 8). For a rule without exceptions no job changes, but it too answers `not_saved` when another entry in `rule_exceptions` is malformed, because whether the rule has exceptions cannot be told.
 - `revert_proposal_count` goes on without the rule only when the rule is not in the file (`RuleNotFound`). Any other `ConfigError` propagates with the proposal and the scores as they were.
 - `request_remove_title_rule` stays the only removal gate. Removing a rule, including through `revert_proposal`, also drops its exceptions, so a re-added rule starts clean.
-- "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden. It calls the gate only when the rule has some, so that a rule without exceptions needs no write lock.
+- "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden. It calls the gate only when the rule has some, so that a rule without exceptions needs no write lock. The classic board's "Add exclusion rule" (`routes/exclusion_rule.py`) does the same, and still answers "duplicate".
 
 **D7. Order inside the gates.**
 
@@ -150,6 +150,8 @@ A good match that cannot be checked (an unreadable exclusions file) counts as su
 
 Restored jobs get the existing `audit_log` row (`title_rule_restore`).
 
+When Keep finishes a narrowing that was cut off, it writes no narrowing history row. The restored jobs have their `audit_log` rows.
+
 **D10. Jobs already hidden.**
 
 | Group | On narrowing | On undo |
@@ -177,12 +179,13 @@ For a suggested rule, the proposal stays `applied` and its own Undo keeps workin
 - Only a final "s" is made optional, not other plural forms.
 - A page drawn while a rule was flagged can still narrow it after it stopped being flagged. The gate compares the offer, not the flag.
 - An undo that is cut off between the file write and the commit leaves the rule without exceptions and without the `kept` decision and the history row. Nothing in the file or the database tells that apart from exceptions removed by hand, so a retry answers `done` and records nothing. A rule that was resting then rests on until its checks are 90 days old. The removed exceptions are in the event log.
+- After a narrowing that was cut off (the process stopped between the file write and the commit), a fresh page has no narrow button. Keep or removing the rule brings the good jobs back. Once the rule stops being flagged, only removal does.
 - "Hide those jobs too" on a rule whose narrowing was cut off does not bring its good matches back, and its `kept` decision retires their checks.
 - After narrowing, a rule that hides good jobs at under 1 in 3 is never flagged, and 6 checks with none good rest it for up to 90 days, as for any rule today.
 
 ## User-visible strings
 
-These are approved. Use them word for word.
+Use them word for word.
 
 `{words}` is `“community”`, `“community” or “housing”`, or `“a”, “b” or “c”`. With more than 8 words: the first 8, then `or 1 other word` or `or {k} other words`.
 
@@ -273,7 +276,7 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 **Verify:** `uv run pytest tests/test_title_rule_narrow.py tests/test_title_rule_audit_flag.py -q` passes.
 **Commit:** `feat(rules): work out which words set a rule's good matches apart (#1537)`
 
-### Task 4: The gates (needs a deep review)
+### Task 4: The gates
 **Files:** `src/findajob/user_rules.py`, `src/findajob/title_rule_audit.py`, `src/findajob/config_loader.py` (the setter's `known`), `src/findajob/web/routes/jobs.py`, new `tests/test_title_rule_narrow_gate.py`, `tests/test_title_rule_restore.py`
 
 - [ ] Failing tests:
@@ -330,7 +333,7 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 
 ### Task 7: Docs
 **Files:** see Documentation Impact.
-**Verify:** compare the doc text with the merged behaviour and the approved strings; `git diff --check` is clean.
+**Verify:** compare the doc text with the merged behaviour and the strings above; `git diff --check` is clean.
 **Commit:** `docs: per-rule title exceptions (#1537)`
 
 ### Order
@@ -379,18 +382,8 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 - [ ] `Rule`, `Offer.id` and the status names agree across Tasks 1 to 6.
 - [ ] Examples are field-neutral and name no person, host or instance.
 
-## Build state (2026-12-23 UTC)
+## Settled while building
 
-Tasks 1 to 4 are built and committed. They had their review, and its findings are fixed. Tasks 5 to 7 are not started. The decisions above say what the code does.
-
-**For Task 5**
-
-- `offers()` and `page_offers()` can raise `ConfigError`; the pages must catch it. Pages call `page_offers()`.
-- Gate statuses: narrowing answers `done`, `gone`, `changed` or `not_saved`; undo and keep answer `done`, `gone` or `not_saved`.
-- The gates refuse a connection with an open transaction.
-
-**Known and left as it is**
-
-- The classic board's "Add exclusion rule" (`routes/exclusion_rule.py`) still answers "duplicate" for a rule that is already there, and does not clear its exceptions. D6 names only `routes/jobs.py`.
-
-The full suite has not run.
+- Pages call `page_offers()`. It and `offers()` can raise `ConfigError`, and a page then shows no offer.
+- Narrowing answers `done`, `gone`, `changed` or `not_saved`. Undo and Keep answer `done`, `gone` or `not_saved`.
+- The classic board's "Add exclusion rule" clears a narrowed rule's exceptions too (D6).
