@@ -569,8 +569,8 @@ def folder_view(
             return RedirectResponse(url=f"/jobs/{fingerprint}/jd", status_code=303)
         raise HTTPException(status_code=404, detail="folder not found")
     row = db.execute(
-        "SELECT id, title, company, stage, stage_updated, prep_folder_path, shadow_evidence "
-        "FROM jobs WHERE fingerprint = ?",
+        "SELECT id, title, company, stage, stage_updated, prep_folder_path, shadow_evidence, synthetic, "
+        "archived_at, raw_jd_text FROM jobs WHERE fingerprint = ?",
         (fingerprint,),
     ).fetchone()
     title = row["title"] if row else ""
@@ -684,7 +684,9 @@ def folder_view(
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,
             "free_mode_notice": free_mode_notice,
-            "interview_posting_missing": actions.INTERVIEW_POSTING_MISSING,
+            "interview_posting_missing": (
+                actions.INTERVIEW_POSTING_MISSING if row is None else actions.interview_posting_sentence(row)
+            ),
             "interview_rerun_error": _folder_error(request, "interview_rerun_error", free_mode_notice),
             "continue_prep_error": _folder_error(request, "continue_prep_error", free_mode_notice),
             "flashcards_data": flashcards_data,

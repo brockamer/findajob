@@ -1181,6 +1181,7 @@ def test_every_code_a_route_can_send_has_a_sentence(monkeypatch: pytest.MonkeyPa
                     codes.add(code)
     codes |= set(job_actions.FREE_KINDS)  # the interview route's own free code
     codes |= {"interview_no_posting", "interview_no_posting_moved"}  # the interview route's own codes
+    codes |= {"interview_paste_posting", "interview_paste_posting_moved"}
     assert {"stale", "prep_running", "queue_full", "spend_ceiling", "undo_expired", "pick_job"} <= codes
     assert {"missing_target", "free_prep", "free_drafts", "free_interview"} <= codes
     for code in sorted(codes):

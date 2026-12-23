@@ -33,6 +33,7 @@ UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         # <form method="post"> in templates
+        ("POST", "/jobs/{fingerprint}/posting"),
         ("POST", "/board/trigger-triage"),
         ("POST", "/settings/free-mode/on"),
         ("POST", "/settings/free-mode/off"),
