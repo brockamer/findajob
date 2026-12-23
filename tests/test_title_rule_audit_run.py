@@ -149,6 +149,15 @@ def test_run_audit_stores_a_check_and_a_cost_row_and_changes_no_job(conn, scorer
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
 
 
+def test_run_audit_passes_the_rules_exceptions_on(conn, scorer, monkeypatch):
+    """A job its rule's exception lets through is not a hidden job, so it is never sent to the scorer."""
+    rules = [tra.rule_key(*r) for r in tra.config_loader.load_hard_reject_patterns()[0]]
+    exceptions = {rule: (r"\bone\b",) for rule in rules}
+    monkeypatch.setattr(tra.config_loader, "load_rule_exceptions", lambda: exceptions)
+    assert tra.run_audit(conn, "P", ["j1", "j2"], now=NOW, rng=random.Random(1)) == 1
+    assert scorer.calls == ["j2"]
+
+
 @pytest.mark.parametrize(
     "answer",
     [
