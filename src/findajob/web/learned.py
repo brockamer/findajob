@@ -16,15 +16,16 @@ import re
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
 
+from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.calibration import ScoreCheck, Verdict, score_check
 from findajob.config_loader import ConfigError
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
-from findajob.title_rule_audit import Rule, flagged_rules, pending_good_counts
+from findajob.title_rule_audit import Rule, flagged_rules, latest_checks, pending_good_counts, rule_key
 from findajob.title_rule_narrow import NoOffer, Offer, page_offers, pattern_word
 from findajob.user_rules import CATEGORY as USER_CATEGORY
 from findajob.user_rules import UserRule, rule_id
@@ -213,8 +214,11 @@ class RuleInUse:
     words: str
     added: str  # "Added Mar 10", or "" with no readable date
     flag: str = ""  # the "may be hiding jobs" line while the rule is flagged (#1474)
-    check_id: str = ""  # ``user_rules.rule_id`` of the rule, for Show and Keep; "" when not flagged
+    check_id: str = ""  # ``user_rules.rule_id`` of the rule; "" when neither flagged nor narrowed
     pattern: str = field(default="", compare=False, repr=False)  # never rendered; matches a flagged rule
+    offer: str = ""  # under the flag line: the offer, or why there is none (#1537)
+    seen: str = ""  # ``Offer.id``; "" without an offer, and then no third button
+    narrowed: str = ""  # what a narrowed rule lets through, flagged or not; "" when it has no exceptions
 
 
 def rules_in_use(db: sqlite3.Connection, *, today: date | None = None, tz: str | None = None) -> list[RuleInUse]:
@@ -247,6 +251,9 @@ class UserRuleInUse:
     pattern: str
     flag: str = ""
     undo_body: str = MY_UNDO_BODY
+    offer: str = ""  # as on :class:`RuleInUse`
+    seen: str = ""
+    narrowed: str = ""
 
 
 def user_rules_in_use(rules: Sequence[UserRule]) -> list[UserRuleInUse]:
@@ -269,11 +276,15 @@ def rules_line(n: int) -> str:
 
 @dataclass(frozen=True)
 class SetupRuleInUse:
-    """A flagged title rule that is neither suggested-and-applied nor added by the user (e.g. a starting rule)."""
+    """A flagged or narrowed title rule that is neither suggested-and-applied nor added by the user
+    (e.g. a starting rule)."""
 
     id: str
     words: str
-    flag: str
+    flag: str = ""
+    offer: str = ""  # as on :class:`RuleInUse`
+    seen: str = ""
+    narrowed: str = ""
 
 
 @dataclass(frozen=True)
@@ -301,42 +312,74 @@ def rules_card(
     mine: Sequence[UserRule],
     *,
     title_rules: Sequence[tuple[str, str]],
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
     today: date | None = None,
     tz: str | None = None,
+    now: datetime | None = None,
 ) -> RulesCard:
-    """The Rules in use card: suggested, user and setup rules, each decorated while flagged.
+    """The Rules in use card: suggested, user and setup rules, each decorated while flagged or narrowed.
 
-    A fixed number of statements: :func:`rules_in_use`, ``flagged_rules`` and ``pending_good_counts``.
-    ``title_rules`` is every ``(category, pattern)`` of the rules file; ``mine`` the user's rules in it.
+    A fixed number of statements, whatever the number of rules: :func:`rules_in_use`, ``flagged_rules``,
+    ``pending_good_counts``, ``page_offers`` for the flagged rules and at most one ``latest_checks``.
+    ``title_rules`` is every ``(category, pattern)`` of the rules file; ``mine`` the user's rules in it;
+    ``exceptions`` the rules' own exceptions (#1537). An exception for a rule that is not in
+    ``title_rules`` shows nothing. ``now`` is timezone-aware.
     """
     applied = rules_in_use(db, today=today, tz=tz)
     flagged = {(f.category, f.pattern): f for f in flagged_rules(db, title_rules)}
     pending: dict[Rule, int] = pending_good_counts(db)
+    excepted = exceptions or {}
+    in_file = dict.fromkeys(rule_key(category, pattern) for category, pattern in title_rules)
+    narrowed = [key for key in in_file if excepted.get(key)]
+    offers = offers_for(db, list(flagged), excepted, now=now or datetime.now(UTC))
+
+    def note(key: Rule) -> dict[str, Any]:
+        """The fields a rule's row gains from its offer and its exceptions."""
+        current = excepted.get(key, ()) if key in in_file else ()
+        offer = offers.get(key)
+        # A rule that already lets every good match through says so once, in ``narrowed``.
+        let_through = isinstance(offer, NoOffer) and offer.already_let_through
+        return {
+            "offer": "" if let_through else offer_note(offer, current),
+            "seen": offer.id if isinstance(offer, Offer) else "",
+            "narrowed": narrowed_note(current),
+        }
+
     used: set[Rule] = set()
     rules: list[RuleInUse] = []
     for r in applied:
         key = ("auto_added", r.pattern)
         f = flagged.get(key)
-        if f is not None and key not in used:
+        if (f is not None or key in narrowed) and key not in used:
             used.add(key)
-            r = replace(r, words=rule_words(r.pattern, f.titles), flag=flag_line(f.good), check_id=rule_id(*key))
+            if f is not None:
+                r = replace(r, words=rule_words(r.pattern, f.titles), flag=flag_line(f.good))
+            r = replace(r, check_id=rule_id(*key), **note(key))
         rules.append(r)
     user: list[UserRuleInUse] = []
     for u in user_rules_in_use(mine):
         key = (USER_CATEGORY, u.pattern)
         u = replace(u, undo_body=undo_body(pending.get(key, 0)))
         f = flagged.get(key)
-        if f is not None:
+        if f is not None or key in narrowed:
             used.add(key)
+            u = replace(u, **note(key))
+        if f is not None:
             words = rule_words(u.pattern, f.titles)
             u = replace(u, words=u.words if words == EDITED_RULE else words, flag=flag_line(f.good))
         user.append(u)
-    setup = [
-        SetupRuleInUse(rule_id(*key), rule_words(key[1], f.titles), flag_line(f.good))
-        for key, f in flagged.items()
-        if key not in used
-    ]
-    # A lone starting rule has no Undo, so its line does not offer one.
+    others = [key for key in dict.fromkeys((*flagged, *narrowed)) if key not in used]
+    # A narrowed rule that is not flagged and has no words of its own is described by a title it still
+    # hides, so one of its low-rated ones.
+    wordless = any(key not in flagged and rule_phrase(key[1]) is None for key in others)
+    checked = latest_checks(db) if wordless else {}
+    setup: list[SetupRuleInUse] = []
+    for key in others:
+        f = flagged.get(key)
+        titles = f.titles if f else [c.title for c in checked.get(key, ()) if c.score < DASHBOARD_SCORE_MIN]
+        flag = flag_line(f.good) if f else ""
+        setup.append(SetupRuleInUse(rule_id(*key), rule_words(key[1], titles), flag, **note(key)))
+    # A lone starting rule has no Undo of its own, so its line does not offer one.
     line = (
         SETUP_RULE_LINE_ONE
         if not rules and not user and len(setup) == 1

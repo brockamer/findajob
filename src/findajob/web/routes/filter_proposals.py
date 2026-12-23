@@ -55,6 +55,10 @@ SHOW_URL = learned_route.SHOW_URL
 KEEP_URL = learned_route.KEEP_URL
 SHOW_AGAIN = learned_route.SHOW_AGAIN
 KEEP_HIDING = learned_route.KEEP_HIDING
+NARROW_URL = learned_route.NARROW_URL
+HIDE_ALL_URL = learned_route.HIDE_ALL_URL
+NARROW = learned_route.NARROW
+HIDE_THOSE = learned_route.HIDE_THOSE
 TITLE = "Rules - findajob"
 HEADING = "Rules that hide jobs"
 SUBLINE = (
@@ -161,13 +165,15 @@ def index(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     tz = local_tz()
-    patterns, _ = learned_route.title_rules_and_exceptions()
+    patterns, exceptions = learned_route.title_rules_and_exceptions()
     mine = learned_route.user_rules_for_card()
     with read_snapshot(db):
         rows = db.execute(
             "SELECT * FROM filter_proposals WHERE status='pending' ORDER BY created_at DESC, id DESC"
         ).fetchall()
-        card = learned.rules_card(db, mine, title_rules=patterns, today=today_local(tz), tz=tz)
+        card = learned.rules_card(
+            db, mine, title_rules=patterns, exceptions=exceptions, today=today_local(tz), tz=tz
+        )
         passed = _path_a(db)
     items = [_item(r) for r in rows]
     templates = request.app.state.templates

@@ -68,6 +68,8 @@ NARROW_URL = "/learned/title-rules/{id}/narrow"
 HIDE_ALL_URL = "/learned/title-rules/{id}/hide-all"
 SHOW_AGAIN = learned.SHOW_AGAIN
 KEEP_HIDING = learned.KEEP_HIDING
+NARROW = learned.NARROW
+HIDE_THOSE = learned.HIDE_THOSE
 
 _RULE_ID = re.compile(r"[0-9a-f]{16}")
 
@@ -113,12 +115,14 @@ def learned_page(
         tz=tz,
         paused=search_pause.is_paused(request.app.state.base_root),
     )
-    patterns, _ = title_rules_and_exceptions()
+    patterns, exceptions = title_rules_and_exceptions()
     mine = user_rules_for_card()
     with read_snapshot(db):
         match = learned.match_summary(db)
         reasons = learned.passed_reasons(db)
-        card = learned.rules_card(db, mine, title_rules=patterns, today=today, tz=tz)
+        card = learned.rules_card(
+            db, mine, title_rules=patterns, exceptions=exceptions, today=today, tz=tz, now=now
+        )
         emails = learned.emails_confirmed(db, now=now, tz=tz)
     return request.app.state.templates.TemplateResponse(
         request=request,

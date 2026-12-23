@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import config_loader, user_rules
+from findajob import config_loader, title_rule_narrow, user_rules
 from findajob.web import learned
 from findajob.web.app import create_app
 from tests.job_page_seed import _connect, client_for, make_base, seed_job
 from tests.plain_copy import assert_plain, visible_text
-from tests.title_rule_seed import CATEGORY, seed_check, seed_flagged, write_rules
+from tests.title_rule_seed import CATEGORY, seed_check, seed_flagged, seed_narrowable, write_rules
 
 SHIFT = r"\bshift\s+supervisor\b"
 DESK = r"\bfront\s+desk\b"
@@ -303,3 +303,191 @@ def test_the_rules_page_shows_flag_lines_and_both_forms_for_setup_and_user_rules
     assert DESK not in html and "front\\s" not in html  # the starting rule's pattern is never shown
     assert "Hides titles with “front desk”" in text
     assert_plain(html)
+
+
+# ── narrowed rules (#1537) ────────────────────────────────────────────────────
+
+DIRECTOR = r"\bdevelopment\s+director\b"
+COMMUNITY = r"\bcommunitys?\b"
+HOUSING = r"\bhousings?\b"
+BY_HAND = r"\b(community|housing)\b"
+NARROW = "Show only the ones like the good matches"
+OFFER_LINE = (
+    "You can also keep the rule but stop it hiding new jobs with "
+    "\u201ccommunity\u201d or \u201chousing\u201d in the title."
+)
+NO_OFFER_LINE = (
+    "findajob can't show only the good ones, because no words in their titles clearly set them apart from the rest."
+)
+NARROWED_NOTE = "This rule doesn't hide jobs with \u201ccommunity\u201d in the title."
+BOTH_NOTE = "This rule doesn't hide jobs with \u201ccommunity\u201d or \u201chousing\u201d in the title."
+BY_HAND_NOTE = "This rule doesn't hide some jobs, because of a setting added by hand."
+HIDE_THOSE = "Hide those jobs too"
+PAGES = ["/learned/", "/board/filter-proposals/"]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_offers() -> None:
+    title_rule_narrow._page_cache.clear()
+
+
+def _rules(path: Path, category: str, pattern: str, *exceptions: str) -> None:
+    path.write_text(f"hard_rejects:\n  {category}:\n    - '{pattern}'\n", encoding="utf-8")
+    config_loader._reset_cache()
+    if exceptions:
+        config_loader.set_title_rule_exceptions(category, pattern, exceptions)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_a_flagged_rule_with_an_offer_shows_the_button_under_the_flag_line(
+    base: Path, client: TestClient, rules_path: Path, page: str
+) -> None:
+    write_rules(rules_path, DIRECTOR)
+    seed_narrowable(base, DIRECTOR)
+    html = client.get(page).text
+    text = visible_text(html)
+    rid = user_rules.rule_id(CATEGORY, DIRECTOR)
+    assert f"2 looked like good matches. {OFFER_LINE}" in text
+    assert text.index("Show these jobs again") < text.index(NARROW) < text.index("Keep hiding them")
+    assert f'action="/learned/title-rules/{rid}/narrow"' in html
+    offer = title_rule_narrow.exceptions_id((COMMUNITY, HOUSING))
+    assert f'name="seen" value="{offer}"' in html
+    assert HIDE_THOSE not in text and "communitys" not in html
+    assert_plain(html)
+
+
+@pytest.mark.parametrize("page", PAGES)
+@pytest.mark.parametrize(
+    "exceptions,low,line",
+    [((), False, NO_OFFER_LINE), ((COMMUNITY, HOUSING), True, BOTH_NOTE), ((BY_HAND,), True, BY_HAND_NOTE)],
+)
+def test_a_flagged_rule_without_an_offer_says_why(
+    base: Path, client: TestClient, rules_path: Path, page: str, exceptions: tuple[str, ...], low: bool, line: str
+) -> None:
+    _rules(rules_path, CATEGORY, DIRECTOR, *exceptions)
+    seed_narrowable(base, DIRECTOR, low=low)
+    html = client.get(page).text
+    text = visible_text(html)
+    assert f"2 looked like good matches. {line}" in text
+    assert text.count(line) == 1
+    assert NARROW not in text and "/narrow" not in html
+    assert (HIDE_THOSE in text) is bool(exceptions)
+    assert "communitys" not in html
+    assert_plain(html)
+
+
+@pytest.mark.parametrize("page", PAGES)
+@pytest.mark.parametrize("kind", ["suggested", "user", "starting"])
+def test_a_narrowed_rule_is_listed_with_its_undo_when_not_flagged(
+    base: Path, client: TestClient, rules_path: Path, page: str, kind: str
+) -> None:
+    category = {"suggested": "auto_added", "user": CATEGORY, "starting": "spam"}[kind]
+    _rules(rules_path, category, DESK, COMMUNITY)
+    if kind == "suggested":
+        _applied(base, DESK)
+    html = client.get(page).text
+    text = visible_text(html)
+    assert "Hides titles with \u201cfront desk\u201d" in text
+    assert text.count(NARROWED_NOTE) == 1 and HIDE_THOSE in text
+    assert f'action="/learned/title-rules/{user_rules.rule_id(category, DESK)}/hide-all"' in html
+    assert "May be hiding" not in text and NARROW not in text and "Keep hiding them" not in text
+    assert "communitys" not in html
+    assert_plain(html)
+
+
+def test_a_lone_narrowed_starting_rule_is_counted_without_offering_its_removal(
+    base: Path, client: TestClient, rules_path: Path
+) -> None:
+    _rules(rules_path, "spam", DESK, COMMUNITY)
+    assert "1 rule hides jobs." in visible_text(client.get("/learned/").text)
+    rules_path.write_text(
+        f"hard_rejects:\n  spam:\n    - '{DESK}'\n    - '{SHIFT}'\nrule_exceptions:\n"
+        f"  - category: spam\n    pattern: '{DESK}'\n    except:\n      - '{COMMUNITY}'\n"
+        f"  - category: spam\n    pattern: '{SHIFT}'\n    except:\n      - '{COMMUNITY}'\n",
+        encoding="utf-8",
+    )
+    config_loader._reset_cache()
+    assert "2 rules hide jobs. Undo any of them." in visible_text(client.get("/learned/").text)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_a_hand_written_exception_on_an_unflagged_rule(
+    base: Path, client: TestClient, rules_path: Path, page: str
+) -> None:
+    _rules(rules_path, CATEGORY, DESK, BY_HAND)
+    html = client.get(page).text
+    assert BY_HAND_NOTE in visible_text(html) and HIDE_THOSE in visible_text(html)
+    assert "community" not in html
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_exceptions_for_a_rule_that_is_gone_show_nothing(
+    base: Path, client: TestClient, rules_path: Path, page: str
+) -> None:
+    rules_path.write_text(
+        f"hard_rejects:\n  spam:\n    - '{DESK}'\nrule_exceptions:\n"
+        f"  - category: spam\n    pattern: '{SHIFT}'\n    except:\n      - '{COMMUNITY}'\n",
+        encoding="utf-8",
+    )
+    config_loader._reset_cache()
+    text = visible_text(client.get(page).text)
+    assert "This rule doesn't hide" not in text and HIDE_THOSE not in text and "shift" not in text
+
+
+def test_a_narrowed_rule_without_plain_words_is_described_by_a_title_it_still_hides(
+    base: Path, client: TestClient, rules_path: Path
+) -> None:
+    pattern = r"development\s+(director|head)"
+    _rules(rules_path, "spam", pattern, COMMUNITY)
+    job_id = seed_job(base, fingerprint="low", url="https://example.org/low", title="Development Head, Events")
+    conn = _connect(base)
+    try:
+        seed_check(conn, job_id, ("spam", pattern), 2, datetime.now(UTC) - timedelta(days=1))
+    finally:
+        conn.close()
+    text = visible_text(client.get("/learned/").text)
+    assert "Hides titles like \u201cDevelopment Head, Events\u201d" in text and "A rule you edited" not in text
+
+
+def test_undoing_from_the_page_takes_the_exceptions_away(base: Path, rules_path: Path) -> None:
+    _rules(rules_path, CATEGORY, DESK, COMMUNITY)
+    rid = user_rules.rule_id(CATEGORY, DESK)
+    web = _no_redirects(base)
+    r = web.post(f"/learned/title-rules/{rid}/hide-all", data={"next": "learned"})
+    assert r.status_code == 303 and r.headers["location"] == "/learned/?done=rule_widened"
+    assert config_loader.load_rule_exceptions() == {}
+    text = visible_text(web.get(r.headers["location"]).text)
+    assert "Done. The rule hides new jobs like those again. Jobs already on your list stay there." in text
+    assert HIDE_THOSE not in text
+
+
+def test_the_number_of_queries_does_not_grow_with_narrowed_and_flagged_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "prefilter_rules.yaml"
+    monkeypatch.setattr(config_loader, "_RULES_PATH", path)
+    counts = []
+    for size in (5, 60):
+        root = tmp_path / f"n{size}"
+        root.mkdir()
+        base = make_base(root, monkeypatch)
+        patterns = [rf"\brole{size}x{i}\b" for i in range(size)]
+        write_rules(path, *patterns)
+        for i, pattern in enumerate(patterns):
+            seed_flagged(base, pattern, good=2, tag=f"q{size}x{i}")
+        rules = [(CATEGORY, p) for p in patterns]
+        exceptions = {rule: (BY_HAND,) for rule in rules[::2]}
+        conn = _connect(base)
+        try:
+            conn.row_factory = sqlite3.Row
+            counts.append(
+                _count_statements(
+                    conn,
+                    lambda c=conn, rs=rules, ex=exceptions: learned.rules_card(
+                        c, user_rules.title_rules(), title_rules=rs, exceptions=ex, now=datetime.now(UTC)
+                    ),
+                )
+            )
+        finally:
+            conn.close()
+    assert counts[0] == counts[1] and counts[0] > 0
