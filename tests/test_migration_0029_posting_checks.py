@@ -36,7 +36,7 @@ def test_0029_adds_the_table_with_its_columns(tmp_path: Path) -> None:
         pk = [r[1] for r in sorted(conn.execute(f"PRAGMA table_info({TABLE})"), key=lambda r: r[5]) if r[5]]
         assert pk == ["job_id"]
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({TABLE})")]
-        assert cols == ["job_id", "board", "last_seen_at", "missed_at", "closed_at"]
+        assert cols == ["job_id", "board", "first_seen_at", "last_seen_at", "missed_at", "closed_at"]
         assert int(conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]) >= 29
     finally:
         conn.close()
@@ -47,7 +47,10 @@ def test_one_row_per_job(tmp_path: Path) -> None:
     init_test_db(path)
     conn = sqlite3.connect(str(path))
     try:
-        insert = f"INSERT INTO {TABLE} (job_id, board, last_seen_at) VALUES ('fp-1', 'lever_json/acme', ?)"
+        insert = (
+            f"INSERT INTO {TABLE} (job_id, board, first_seen_at, last_seen_at)"
+            " VALUES ('fp-1', 'lever_json/acme', '2026-12-09 00:00:00', ?)"
+        )
         conn.execute(insert, ("2026-12-09 00:00:00",))
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(insert, ("2026-12-10 00:00:00",))
@@ -60,7 +63,10 @@ def test_closed_needs_a_first_miss(tmp_path: Path) -> None:
     init_test_db(path)
     conn = sqlite3.connect(str(path))
     try:
-        insert = f"INSERT INTO {TABLE} (job_id, board, last_seen_at, missed_at, closed_at) VALUES (?, ?, ?, ?, ?)"
+        insert = (
+            f"INSERT INTO {TABLE} (job_id, board, first_seen_at, last_seen_at, missed_at, closed_at)"
+            " VALUES (?, ?, '2026-12-09 00:00:00', ?, ?, ?)"
+        )
         seen, missed, closed = "2026-12-09 00:00:00", "2026-12-10 00:00:00", "2026-12-11 00:00:00"
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(insert, ("fp-1", "lever_json/acme", seen, None, closed))

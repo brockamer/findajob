@@ -100,7 +100,14 @@ class BoardReporter(Protocol):
     board_reports: list[BoardReport]
 
 
+def was_redirected(response: object) -> bool:
+    """True unless the answer shows that it came without a redirect."""
+    history = getattr(response, "history", None)
+    return not (isinstance(history, list) and not history)
+
+
 def build_board_report(board: str, urls: Sequence[object], *, whole: bool = True) -> BoardReport:
     """``urls`` holds one entry per posting received, blank or None when it had no address."""
     usable = [u for u in urls if isinstance(u, str) and is_http_url(u)]
-    return BoardReport(board, frozenset(usable), whole and bool(usable) and len(usable) == len(urls))
+    distinct = frozenset(usable)
+    return BoardReport(board, distinct, whole and bool(distinct) and len(distinct) == len(urls))

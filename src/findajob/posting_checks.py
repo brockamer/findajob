@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -23,13 +24,14 @@ from findajob.fetchers.adapters.lever import LeverAdapter
 from findajob.timeutil import parse_utc, utc_str_to_local_date
 
 MIN_GAP = timedelta(hours=18)
-BIG_DROP_MIN = 5  # open tracked jobs on a board before the "more than half gone" rule applies
+BIG_DROP_MIN = 5  # rows in a group before the "more than half gone" rule applies
 
 BOARD_SOURCES: frozenset[str] = frozenset(
     adapter.source_label for adapter in (GreenhouseAdapter, LeverAdapter, AshbyAdapter, GemAdapter)
 )
 
 _DB_TS_FMT = "%Y-%m-%d %H:%M:%S"
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 @dataclass
@@ -39,7 +41,7 @@ class RunCounts:
     seen: int = 0
     missed: int = 0  # first misses
     closed: int = 0
-    held: int = 0  # absent, but the board still offers the same role
+    held: int = 0  # absent, but a company board still offers the same role
     boards_ignored: list[str] = field(default_factory=list)  # too many gone at once
 
 
@@ -50,10 +52,11 @@ class PostingCheck:
     last_seen_at: str
     missed_at: str | None
     closed_at: str | None
+    first_seen_at: str = ""  # on this board
 
 
 def posting_key(url: str) -> str:
-    """What identifies a posting: the number for Greenhouse, otherwise the exact address."""
+    """What identifies a posting: the Greenhouse number, else the address's one UUID, else the address."""
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -66,12 +69,15 @@ def posting_key(url: str) -> str:
         number = re.search(r"/jobs/([0-9]+)(?:/|$)", parts.path)
         if number:
             return f"greenhouse:{number.group(1)}"
+    ids = [segment for segment in parts.path.split("/") if _UUID.fullmatch(segment)]
+    if len(ids) == 1:
+        return f"posting:{ids[0].lower()}"
     return url
 
 
 def load(conn: sqlite3.Connection, job_id: str) -> PostingCheck | None:
     row = conn.execute(
-        "SELECT job_id, board, last_seen_at, missed_at, closed_at FROM posting_checks WHERE job_id = ?",
+        "SELECT job_id, board, last_seen_at, missed_at, closed_at, first_seen_at FROM posting_checks WHERE job_id = ?",
         (job_id,),
     ).fetchone()
     return None if row is None else PostingCheck(*row)
@@ -98,6 +104,7 @@ def record_run(
     ``rows`` are the run's fetched rows, ``run_at`` the run's start (timezone-aware). Commits any
     open transaction, then writes in one of its own; raises after rolling it back.
     """
+    conn.commit()
     counts = RunCounts()
     if not reports:
         return counts
@@ -110,34 +117,34 @@ def record_run(
             boards_of.setdefault(posting_key(url), set()).add(report.board)
 
     same_role = {
-        (row["source"], fingerprint(row["title"], row.get("company") or "", row.get("location") or ""))
+        fingerprint(row["title"], row.get("company") or "", row.get("location") or "")
         for row in rows
         if row.get("source") in BOARD_SOURCES and row.get("title")
     }
     jobs = [
-        (job_id, posting_key(url or ""), job_fingerprint)
+        (job_id, boards_of.get(posting_key(url or "")), job_fingerprint in same_role)
         for job_id, url, job_fingerprint in conn.execute(
             "SELECT id, url, fingerprint FROM jobs WHERE source != 'web_speculative'"
         )
     ]
     run_stamp = run_at.astimezone(UTC).strftime(_DB_TS_FMT)
 
-    conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     try:
         stored = {
             row[0]: PostingCheck(*row)
-            for row in conn.execute("SELECT job_id, board, last_seen_at, missed_at, closed_at FROM posting_checks")
+            for row in conn.execute(
+                "SELECT job_id, board, last_seen_at, missed_at, closed_at, first_seen_at FROM posting_checks"
+            )
         }
-        sightings: list[tuple[str, str, str]] = []
+        sightings: list[tuple[str, str, str, str]] = []
         marks: list[tuple[str | None, str | None, str]] = []  # (missed_at, closed_at, job_id)
         absent: list[PostingCheck] = []
-        open_tracked: dict[str, int] = {}
-        open_absent: dict[str, int] = {}
+        open_since: dict[str, list[str]] = {}  # per board, first_seen_at of each open row
+        gone_since: dict[str, list[str]] = {}  # the same, for the open rows no board lists
 
-        for job_id, key, job_fingerprint in jobs:
+        for job_id, listed_on, role_offered in jobs:
             check = stored.get(job_id)
-            listed_on = boards_of.get(key)
             if check is not None:
                 # A run that started no later than what is stored has nothing to add.
                 if any(
@@ -145,28 +152,31 @@ def record_run(
                 ):
                     continue
                 if check.closed_at is None:
-                    open_tracked[check.board] = open_tracked.get(check.board, 0) + 1
+                    open_since.setdefault(check.board, []).append(check.first_seen_at)
                     if not listed_on:
-                        open_absent[check.board] = open_absent.get(check.board, 0) + 1
+                        gone_since.setdefault(check.board, []).append(check.first_seen_at)
             if listed_on:
                 board = check.board if check is not None and check.board in listed_on else min(listed_on)
-                sightings.append((job_id, board, run_stamp))
+                sightings.append((job_id, board, run_stamp, run_stamp))
             elif check is not None and complete.get(check.board, False):
-                if (check.board.partition("/")[0], job_fingerprint) in same_role:
+                if role_offered:
                     counts.held += 1
                     marks.append((None, None, job_id))
                 else:
                     absent.append(check)
 
-        ignored = {
-            board
-            for board, tracked in open_tracked.items()
-            if complete.get(board, False) and tracked >= BIG_DROP_MIN and open_absent.get(board, 0) * 2 > tracked
-        }
-        counts.boards_ignored = sorted(ignored)
-
+        for times in (*open_since.values(), *gone_since.values()):
+            times.sort()
+        ignored: set[str] = set()
         for check in absent:
-            if check.board in ignored or check.closed_at is not None:
+            if check.closed_at is not None:
+                continue
+            # Wrong-list guard: of the board's open rows first seen there by this one's last sighting,
+            # more than half gone (BIG_DROP_MIN rows or more) counts nothing. Later rows never dilute it.
+            group = bisect_right(open_since[check.board], check.last_seen_at)
+            gone = bisect_right(gone_since[check.board], check.last_seen_at)
+            if group >= BIG_DROP_MIN and gone * 2 > group:
+                ignored.add(check.board)
                 continue
             if check.missed_at is None:
                 counts.missed += 1
@@ -175,10 +185,12 @@ def record_run(
                 counts.closed += 1
                 marks.append((check.missed_at, run_stamp, check.job_id))
 
+        counts.boards_ignored = sorted(ignored)
         counts.seen = len(sightings)
         conn.executemany(
-            "INSERT INTO posting_checks (job_id, board, last_seen_at) VALUES (?, ?, ?)"
+            "INSERT INTO posting_checks (job_id, board, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)"
             " ON CONFLICT(job_id) DO UPDATE SET board = excluded.board,"
+            " first_seen_at = CASE WHEN board = excluded.board THEN first_seen_at ELSE excluded.first_seen_at END,"
             " last_seen_at = excluded.last_seen_at, missed_at = NULL, closed_at = NULL",
             sightings,
         )

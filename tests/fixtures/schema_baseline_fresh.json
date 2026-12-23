@@ -1599,7 +1599,7 @@
         {
           "cid": 2,
           "dflt_value": null,
-          "name": "last_seen_at",
+          "name": "first_seen_at",
           "notnull": 1,
           "pk": 0,
           "type": "TEXT"
@@ -1607,13 +1607,21 @@
         {
           "cid": 3,
           "dflt_value": null,
+          "name": "last_seen_at",
+          "notnull": 1,
+          "pk": 0,
+          "type": "TEXT"
+        },
+        {
+          "cid": 4,
+          "dflt_value": null,
           "name": "missed_at",
           "notnull": 0,
           "pk": 0,
           "type": "TEXT"
         },
         {
-          "cid": 4,
+          "cid": 5,
           "dflt_value": null,
           "name": "closed_at",
           "notnull": 0,
@@ -1623,7 +1631,7 @@
       ],
       "foreign_keys": [],
       "name": "posting_checks",
-      "sql": "CREATE TABLE posting_checks(job_id TEXT PRIMARY KEY,board TEXT NOT NULL,last_seen_at TEXT NOT NULL,missed_at TEXT,closed_at TEXT,CHECK(closed_at IS NULL OR missed_at IS NOT NULL))",
+      "sql": "CREATE TABLE posting_checks(job_id TEXT PRIMARY KEY,board TEXT NOT NULL,first_seen_at TEXT NOT NULL,last_seen_at TEXT NOT NULL,missed_at TEXT,closed_at TEXT,CHECK(closed_at IS NULL OR missed_at IS NOT NULL))",
       "tbl_name": "posting_checks",
       "type": "table"
     },

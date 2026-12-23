@@ -75,7 +75,7 @@ def _sighted_long_ago(tmp_path: Path, monkeypatch) -> None:
     """A first run stores and sights both jobs; the sighting is then backdated."""
     _run_triage(tmp_path, monkeypatch, [_Board("one", "two")])
     conn = sqlite3.connect(tmp_path / "pipeline.db")
-    conn.execute("UPDATE posting_checks SET last_seen_at = ?", (LONG_AGO,))
+    conn.execute("UPDATE posting_checks SET first_seen_at = ?, last_seen_at = ?", (LONG_AGO, LONG_AGO))
     conn.commit()
     conn.close()
     assert set(_checks(tmp_path)) == {"one", "two"}
@@ -166,6 +166,7 @@ def test_a_failure_while_recording_does_not_stop_triage(tmp_path: Path, monkeypa
 
 def test_no_write_transaction_is_open_during_a_fetch(tmp_path: Path, monkeypatch) -> None:
     locked_out: list[bool] = []
+    left_open: list[bool] = []
 
     class _Probing(_Board):
         def fetch(self, queries: list[str]) -> list[dict]:
@@ -181,10 +182,19 @@ def test_no_write_transaction_is_open_during_a_fetch(tmp_path: Path, monkeypatch
             return super().fetch(queries)
 
     _sighted_long_ago(tmp_path, monkeypatch)
+    record_run = posting_checks.record_run
+
+    def _spy(conn: sqlite3.Connection, *args: object, **kwargs: object) -> posting_checks.RunCounts:
+        counts = record_run(conn, *args, **kwargs)
+        left_open.append(conn.in_transaction)
+        return counts
+
+    monkeypatch.setattr(posting_checks, "record_run", _spy)
 
     _run_triage(tmp_path, monkeypatch, [_Probing("one"), _Probing("two")])
 
     assert locked_out == [False, False]
+    assert left_open == [False]
 
 
 def test_an_offline_run_records_nothing(tmp_path: Path, monkeypatch) -> None:

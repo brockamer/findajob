@@ -22,13 +22,13 @@ def feed_urls(tmp_path: Path):
 
 
 def _batch_response(data: dict) -> MagicMock:
-    resp = MagicMock(status_code=200)
+    resp = MagicMock(status_code=200, history=[])
     resp.json.return_value = [{"data": data}]
     return resp
 
 
 def _error_response() -> MagicMock:
-    resp = MagicMock(status_code=200)
+    resp = MagicMock(status_code=200, history=[])
     resp.json.return_value = [{"errors": [{"message": "Something went wrong."}]}]
     return resp
 
@@ -276,7 +276,7 @@ def test_live_test_missing_board_is_a_failure_not_zero_rows(feed_urls) -> None:
     import json
 
     recorded = json.loads((Path(__file__).parent / "fixtures" / "feed_probe" / "gem_board_missing.json").read_text())
-    resp = MagicMock(status_code=200)
+    resp = MagicMock(status_code=200, history=[])
     resp.json.return_value = recorded
     with patch("findajob.fetchers.adapters.gem.requests.post", return_value=resp):
         result = GemAdapter(feed_urls_path=feed_urls(["https://jobs.gem.com/acme"])).live_test([])
@@ -401,7 +401,7 @@ def test_board_report_over_the_cap_is_incomplete_and_holds_every_url(feed_urls, 
 
 
 def test_board_report_with_errors_beside_data_is_incomplete(feed_urls) -> None:
-    resp = MagicMock(status_code=200)
+    resp = MagicMock(status_code=200, history=[])
     resp.json.return_value = [{"data": _list_data("a1"), "errors": [{"message": "Partial."}]}]
 
     (report,) = _reports(_northwind(feed_urls), {"northwind": resp})
@@ -467,3 +467,19 @@ def test_second_fetch_starts_with_no_board_reports(feed_urls) -> None:
     _reports(adapter, {"northwind": _batch_response(_list_data("a1"))})
 
     assert _reports(adapter, {"northwind": MagicMock(status_code=500)}) == []
+
+
+def test_a_redirected_list_call_is_incomplete(feed_urls) -> None:
+    answer = _batch_response(_list_data("a1"))
+    answer.history = [MagicMock(status_code=307)]
+
+    (report,) = _reports(_northwind(feed_urls), {"northwind": answer})
+
+    assert report.complete is False
+    assert report.urls == {"https://jobs.gem.com/northwind/a1"}
+
+
+def test_a_list_with_one_address_twice_is_incomplete(feed_urls) -> None:
+    (report,) = _reports(_northwind(feed_urls), {"northwind": _batch_response(_list_data("a1", "a1"))})
+
+    assert report.complete is False

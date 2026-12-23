@@ -216,7 +216,7 @@ def _posting(n: int) -> dict:
 
 
 def _answer(postings: list, status: int = 200) -> MagicMock:
-    response = MagicMock(status_code=status, headers={})
+    response = MagicMock(status_code=status, headers={}, history=[])
     response.json.return_value = {"jobs": postings}
     return response
 
@@ -312,7 +312,9 @@ def test_second_fetch_starts_clean(feed_urls) -> None:
     assert adapter.board_reports == []
 
 
-@pytest.mark.parametrize(("total", "complete"), [(3, False), (1, False), (2, True), (None, True), ("2", True)])
+@pytest.mark.parametrize(
+    ("total", "complete"), [(3, False), (1, False), (2, True), (None, True), ("2", False), ("3", False), (2.0, False)]
+)
 def test_meta_total_that_differs_from_the_count_is_incomplete(feed_urls, total: object, complete: bool) -> None:
     adapter = _boards(feed_urls, "acme")
     response = _answer([_posting(1), _posting(2)])
@@ -329,3 +331,26 @@ def test_odd_meta_shape_adds_no_error_event(feed_urls) -> None:
     _, events = _fetch(adapter, response)
     assert [c.args[0] for c in events.call_args_list] == ["greenhouse_fetch"]
     assert adapter.board_reports[0].complete is True
+
+
+def test_a_boolean_total_is_not_a_count(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    response = _answer([_posting(1)])
+    response.json.return_value = {**response.json.return_value, "meta": {"total": True}}
+    _fetch(adapter, response)
+    assert adapter.board_reports[0].complete is False
+
+
+def test_a_redirected_list_is_incomplete(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    response = _answer([_posting(1)])
+    response.history = [MagicMock(status_code=301)]
+    rows, _ = _fetch(adapter, response)
+    assert adapter.board_reports[0].complete is False
+    assert len(rows) == 1
+
+
+def test_a_list_with_one_address_twice_is_incomplete(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    _fetch(adapter, _answer([_posting(1), _posting(1)]))
+    assert adapter.board_reports[0].complete is False

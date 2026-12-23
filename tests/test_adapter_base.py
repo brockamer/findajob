@@ -132,3 +132,23 @@ def test_rapidapi_adapter_is_not_a_board_reporter() -> None:
 
     assert not isinstance(JobsApi14Adapter(), BoardReporter)
     assert not isinstance(_DummyAdapter(), BoardReporter)
+
+
+@pytest.mark.parametrize(
+    ("history", "redirected"),
+    [([], False), (["301"], True), (None, True)],
+    ids=["direct", "redirected", "unknown"],
+)
+def test_was_redirected(history: object, redirected: bool) -> None:
+    from types import SimpleNamespace
+
+    from findajob.fetchers.adapters.base import was_redirected
+
+    assert was_redirected(SimpleNamespace(history=history)) is redirected
+
+
+def test_board_report_with_one_address_twice_is_incomplete() -> None:
+    from findajob.fetchers.adapters.base import build_board_report
+
+    url = "https://example.com/jobs/1"
+    assert build_board_report("lever_json/acme", [url, url]).complete is False

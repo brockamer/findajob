@@ -12,7 +12,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 
 from ._slugs import _parse_feed_slugs
-from .base import BoardReport, LiveTestResult, QueryResult, build_board_report
+from .base import BoardReport, LiveTestResult, QueryResult, build_board_report, was_redirected
 
 _LIST_QUERY = """\
 query JobBoardList($boardId: String!) {
@@ -93,33 +93,36 @@ class GemAdapter:
         return bool(self._parse_feeds())
 
     def _graphql(self, operation: str, query: str, variables: dict, timeout: int = 15) -> dict | None:
-        item = self._graphql_item(operation, query, variables, timeout)
+        item, _ = self._graphql_item(operation, query, variables, timeout)
         return None if item is None else item.get("data")
 
-    def _graphql_item(self, operation: str, query: str, variables: dict, timeout: int) -> dict | None:
-        """The answer to one operation, whole, so a caller can see ``errors`` beside ``data``."""
+    def _graphql_item(self, operation: str, query: str, variables: dict, timeout: int) -> tuple[dict | None, bool]:
+        """The answer to one operation, whole, so a caller can see ``errors`` beside ``data``.
+
+        The flag says whether the request was redirected.
+        """
         payload = [{"operationName": operation, "variables": variables, "query": query}]
         headers = {"Content-Type": "application/json", "User-Agent": self._UA}
         try:
             resp = requests.post(self._ENDPOINT, json=payload, headers=headers, timeout=timeout)
         except Exception as e:  # noqa: BLE001
             log_event("gem_graphql_error", operation=operation, error=str(e))
-            return None
+            return None, False
         if resp.status_code != 200:
             log_event("gem_graphql_skip", operation=operation, status=resp.status_code)
-            return None
+            return None, False
         try:
             batch = resp.json()
         except ValueError:
             log_event("gem_graphql_invalid_json", operation=operation)
-            return None
+            return None, False
         if not isinstance(batch, list) or not batch:
-            return None
+            return None, False
         item = batch[0]
         if "errors" in item and not item.get("data"):
             log_event("gem_graphql_errors", operation=operation, errors=str(item["errors"][:1]))
-            return None
-        return item
+            return None, False
+        return item, was_redirected(resp)
 
     def fetch(self, queries: list[str]) -> list[dict]:
         del queries
@@ -130,7 +133,7 @@ class GemAdapter:
         return jobs
 
     def _fetch_board(self, slug: str, display_name_override: str) -> list[dict]:
-        item = self._graphql_item("JobBoardList", _LIST_QUERY, {"boardId": slug}, timeout=30)
+        item, redirected = self._graphql_item("JobBoardList", _LIST_QUERY, {"boardId": slug}, timeout=30)
         data = None if item is None else item.get("data")
         if item is None or data is None:
             return []
@@ -148,7 +151,7 @@ class GemAdapter:
             display_name_override if has_explicit_override else (api_company or display_name_override)
         )
 
-        whole = not item.get("errors") and len(postings) <= self._PER_BOARD_CAP
+        whole = not redirected and not item.get("errors") and len(postings) <= self._PER_BOARD_CAP
         urls = [self._posting_url(slug, p) for p in postings]
         self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls, whole=whole))
 

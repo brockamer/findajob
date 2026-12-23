@@ -13,7 +13,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 from findajob.fetchers.retry_after import retry_after_seconds
 
-from .base import BoardReport, LiveTestResult, QueryResult, build_board_report
+from .base import BoardReport, LiveTestResult, QueryResult, build_board_report, was_redirected
 
 
 class GreenhouseAdapter:
@@ -94,7 +94,8 @@ class GreenhouseAdapter:
                 urls = [j.get("absolute_url") for j in gh_jobs]
                 meta = payload.get("meta")
                 total = meta.get("total") if isinstance(meta, dict) else None
-                whole = not isinstance(total, int) or total == len(gh_jobs)
+                total_agrees = not isinstance(total, bool) and isinstance(total, int) and total == len(gh_jobs)
+                whole = (total is None or total_agrees) and not was_redirected(resp)
                 self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls, whole=whole))
             except Exception as e:
                 log_event("greenhouse_fetch_error", slug=slug, error=str(e))

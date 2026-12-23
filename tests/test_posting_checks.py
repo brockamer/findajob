@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from findajob import posting_checks
 from findajob.cleaning import fingerprint
 from findajob.fetchers.adapters.base import BoardReport
 from findajob.posting_checks import (
@@ -24,6 +25,7 @@ from tests.conftest import init_test_db
 
 TZ = "America/Chicago"
 BOARD = "lever_json/northwind"
+UUID = "0b9c2f4e-1d3a-4e8b-9c7d-5a6f7e8d9c0b"
 
 
 @pytest.fixture
@@ -97,6 +99,13 @@ def test_board_sources_are_the_four_reporting_adapters() -> None:
         ("https://boards.greenhouse.io/northwind", "https://boards.greenhouse.io/northwind"),
         ("https://[half", "https://[half"),
         ("", ""),
+        (f"https://jobs.lever.co/northwind/{UUID}", f"posting:{UUID}"),
+        (f"https://jobs.lever.co/northwind/{UUID.upper()}/apply?src=x", f"posting:{UUID}"),
+        (f"https://careers.northwind.example/open/{UUID}/", f"posting:{UUID}"),
+        (f"https://boards.greenhouse.io/northwind/jobs/4001/{UUID}", "greenhouse:4001"),
+        (f"https://jobs.ashbyhq.com/{UUID}/{UUID}", f"https://jobs.ashbyhq.com/{UUID}/{UUID}"),
+        (f"https://careers.northwind.example/open?id={UUID}", f"https://careers.northwind.example/open?id={UUID}"),
+        (f"https://careers.northwind.example/open/x-{UUID}", f"https://careers.northwind.example/open/x-{UUID}"),
     ],
 )
 def test_posting_key(job_url: str, key: str) -> None:
@@ -107,16 +116,16 @@ def test_closed_only_after_a_miss_on_two_days(conn: sqlite3.Connection) -> None:
     add_job(conn, "a")
 
     assert run(conn, at(1), report("a")).seen == 1
-    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), None, None)
+    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), None, None, stamp(at(1)))
 
     assert run(conn, at(2), report("other")).missed == 1
-    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), stamp(at(2)), None)
+    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), stamp(at(2)), None, stamp(at(1)))
 
     assert run(conn, at(3), report("other")).closed == 1
-    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), stamp(at(2)), stamp(at(3)))
+    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), stamp(at(2)), stamp(at(3)), stamp(at(1)))
 
     assert run(conn, at(4), report("other")) == RunCounts()
-    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), stamp(at(2)), stamp(at(3)))
+    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(1)), stamp(at(2)), stamp(at(3)), stamp(at(1)))
 
 
 def test_a_job_never_seen_on_a_board_gets_no_row(conn: sqlite3.Connection) -> None:
@@ -197,7 +206,7 @@ def test_seen_again_clears_both_marks(conn: sqlite3.Connection, misses: int, com
 
     run(conn, at(9), report("a", complete=complete))
 
-    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(9)), None, None)
+    assert load(conn, "a") == PostingCheck("a", BOARD, stamp(at(9)), None, None, stamp(at(1)))
 
 
 def test_the_same_url_on_two_boards_is_seen_if_either_lists_it(conn: sqlite3.Connection) -> None:
@@ -208,7 +217,7 @@ def test_the_same_url_on_two_boards_is_seen_if_either_lists_it(conn: sqlite3.Con
 
     row = load(conn, "a")
     assert row is not None
-    assert (row.board, row.missed_at) == ("lever_json/contoso", None)
+    assert (row.board, row.missed_at, row.first_seen_at) == ("lever_json/contoso", None, stamp(at(2)))
 
 
 def test_the_stored_board_is_kept_while_it_lists_the_job(conn: sqlite3.Connection) -> None:
@@ -252,16 +261,26 @@ def test_same_role_under_a_new_address_is_no_miss_and_clears_a_closed_mark(conn:
     assert marks(conn, "a") == (False, False)
 
 
-def test_same_role_on_a_different_source_does_not_hold_back_a_miss(conn: sqlite3.Connection) -> None:
+@pytest.mark.parametrize("source", sorted(BOARD_SOURCES))
+def test_same_role_on_any_company_board_holds_back_a_miss(conn: sqlite3.Connection, source: str) -> None:
     add_job(conn, "a")
     run(conn, at(1), report("a"))
 
-    counts = run(conn, at(2), report("new"), rows=(_listed("ashby_json"),))
+    counts = run(conn, at(2), report("other"), rows=(_listed(source),))
+
+    assert (counts.missed, counts.held) == (0, 1)
+
+
+def test_same_role_from_a_search_result_does_not_hold_back_a_miss(conn: sqlite3.Connection) -> None:
+    add_job(conn, "a")
+    run(conn, at(1), report("a"))
+
+    counts = run(conn, at(2), report("other"), rows=(_listed("jobsapi_linkedin"),))
 
     assert (counts.missed, counts.held) == (1, 0)
 
 
-def test_the_same_role_rule_follows_the_boards_source_not_the_jobs(conn: sqlite3.Connection) -> None:
+def test_the_same_role_rule_applies_to_a_job_from_any_source(conn: sqlite3.Connection) -> None:
     add_job(conn, "a", source="jobsapi_linkedin")
     run(conn, at(1), report("a"))
 
@@ -428,3 +447,96 @@ def test_the_number_of_selects_does_not_grow_with_jobs_or_urls(conn: sqlite3.Con
 
     assert counts.seen == 20_000
     assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) == 2
+
+
+def test_an_edited_title_and_a_new_company_address_are_still_seen(conn: sqlite3.Connection) -> None:
+    board = "ashby_json/northwind"
+    add_job(conn, "a", f"https://jobs.ashbyhq.com/northwind/{UUID}", title="Old title", source="ashby_json")
+    run(conn, at(1), BoardReport(board, frozenset({f"https://jobs.ashbyhq.com/northwind/{UUID}"}), True))
+
+    moved = BoardReport(board, frozenset({f"https://careers.northwind.example/roles/{UUID}"}), True)
+    counts = run(conn, at(2), moved)
+
+    assert (counts.seen, counts.missed) == (1, 0)
+
+
+def test_an_earlier_pending_write_survives_a_failed_run(conn: sqlite3.Connection, monkeypatch) -> None:
+    add_job(conn, "a")
+    conn.execute("UPDATE jobs SET company = 'Contoso' WHERE id = 'a'")
+
+    def _boom(*_a: object) -> str:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(posting_checks, "fingerprint", _boom)
+    with pytest.raises(ValueError):
+        run(conn, at(1), report("a"), rows=(_listed("lever_json"),))
+    conn.rollback()
+
+    assert conn.execute("SELECT company FROM jobs WHERE id = 'a'").fetchone() == ("Contoso",)
+
+
+def _add_all(conn: sqlite3.Connection, prefix: str, count: int) -> list[str]:
+    ids = [f"{prefix}{n}" for n in range(count)]
+    for job_id in ids:
+        add_job(conn, job_id)
+    return ids
+
+
+def test_a_wrong_list_after_half_the_jobs_closed_never_closes_the_rest(conn: sqlite3.Connection) -> None:
+    ids = _add_all(conn, "j", 6)
+    run(conn, at(1), report(*ids))
+    run(conn, at(2), report(*ids[3:]))
+    wrong = _add_all(conn, "x", 6)
+
+    for day in range(3, 13):
+        assert run(conn, at(day), report(*wrong)).closed == 0
+
+    assert [marks(conn, i) for i in ids] == [(True, False)] * 3 + [(False, False)] * 3
+
+
+def test_jobs_that_move_onto_a_board_do_not_dilute_its_own(conn: sqlite3.Connection) -> None:
+    own, moving = _add_all(conn, "a", 6), _add_all(conn, "c", 6)
+    run(conn, at(1), report(*own), report(*moving, board="lever_json/contoso"))
+
+    for day in range(2, 10):
+        run(conn, at(day), report(*moving))
+
+    assert [marks(conn, i) for i in own] == [(False, False)] * 6
+
+
+@pytest.mark.parametrize("unrelated", [6, 30])
+def test_a_wrong_list_stored_as_jobs_never_closes_the_tracked_ones(conn: sqlite3.Connection, unrelated: int) -> None:
+    ids = _add_all(conn, "j", 6)
+    run(conn, at(1), report(*ids))
+    wrong = _add_all(conn, "x", unrelated)
+
+    for day in range(2, 12):
+        assert run(conn, at(day), report(*wrong)).closed == 0
+
+    assert [marks(conn, i) for i in ids] == [(False, False)] * 6
+
+
+def test_one_real_closure_still_closes_beside_long_absent_jobs(conn: sqlite3.Connection) -> None:
+    ids = _add_all(conn, "j", 6)
+    run(conn, at(1), report(*ids))
+    newer = _add_all(conn, "x", 30)
+    run(conn, at(2), report(*newer))
+    run(conn, at(3), report(*newer[1:]))
+
+    assert run(conn, at(4), report(*newer[1:])).closed == 1
+
+    assert marks(conn, newer[0]) == (True, True)
+    assert [marks(conn, i) for i in ids] == [(False, False)] * 6
+
+
+def test_single_closures_still_close_on_a_board_that_gains_jobs_daily(conn: sqlite3.Connection) -> None:
+    listed = _add_all(conn, "j", 6)
+    run(conn, at(1), report(*listed))
+    gone: list[str] = []
+    for day in range(2, 8):
+        gone.append(listed.pop(0))
+        listed += _add_all(conn, f"d{day}-", 2)
+        run(conn, at(day), report(*listed))
+    run(conn, at(8), report(*listed))
+
+    assert [marks(conn, i) for i in gone] == [(True, True)] * len(gone)

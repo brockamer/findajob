@@ -215,7 +215,7 @@ def _posting(n: int) -> dict:
 
 
 def _answer(postings: list, status: int = 200) -> MagicMock:
-    response = MagicMock(status_code=status, headers={})
+    response = MagicMock(status_code=status, headers={}, history=[])
     response.json.return_value = postings
     return response
 
@@ -303,3 +303,18 @@ def test_second_fetch_starts_clean(feed_urls) -> None:
     _fetch(adapter, _answer([_posting(1)]))
     _fetch(adapter, _answer([], status=404))
     assert adapter.board_reports == []
+
+
+def test_a_redirected_list_is_incomplete(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    response = _answer([_posting(1)])
+    response.history = [MagicMock(status_code=301)]
+    rows, _ = _fetch(adapter, response)
+    assert adapter.board_reports[0].complete is False
+    assert len(rows) == 1
+
+
+def test_a_list_with_one_address_twice_is_incomplete(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    _fetch(adapter, _answer([_posting(1), _posting(1)]))
+    assert adapter.board_reports[0].complete is False

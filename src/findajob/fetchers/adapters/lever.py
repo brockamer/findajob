@@ -12,7 +12,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 
 from ._slugs import _parse_feed_slugs
-from .base import BoardReport, LiveTestResult, QueryResult, build_board_report
+from .base import BoardReport, LiveTestResult, QueryResult, build_board_report, was_redirected
 
 
 class LeverAdapter:
@@ -78,7 +78,8 @@ class LeverAdapter:
                     )
                 log_event("lever_fetch", slug=slug, count=len(lever_jobs))
                 urls = [j.get("hostedUrl") for j in lever_jobs]
-                self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls))
+                whole = not was_redirected(resp)
+                self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls, whole=whole))
             except Exception as e:
                 log_event("lever_fetch_error", slug=slug, error=str(e))
             time.sleep(0.3)

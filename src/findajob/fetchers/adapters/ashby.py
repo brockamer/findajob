@@ -12,7 +12,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 
 from ._slugs import _parse_feed_slugs
-from .base import BoardReport, LiveTestResult, QueryResult, build_board_report
+from .base import BoardReport, LiveTestResult, QueryResult, build_board_report, was_redirected
 
 
 class AshbyAdapter:
@@ -82,7 +82,8 @@ class AshbyAdapter:
                     )
                 log_event("ashby_fetch", slug=slug, count=len(ashby_jobs))
                 urls = [j.get("jobUrl") for j in ashby_jobs]
-                self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls))
+                whole = not was_redirected(resp)
+                self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls, whole=whole))
             except Exception as e:
                 log_event("ashby_fetch_error", slug=slug, error=str(e))
             time.sleep(0.3)
