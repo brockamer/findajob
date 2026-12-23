@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import logging
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -265,6 +266,7 @@ JOB_ROUTE_STAGES: dict[str, str] = {
     "unarchive": "applied",
     "hide-like-this": "scored",
     "notes": "scored",
+    "posting": "applied",
 }
 EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -296,6 +298,7 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/unarchive"),
         ("POST", "/jobs/{fingerprint}/hide-like-this"),
         ("POST", "/jobs/{fingerprint}/notes"),
+        ("POST", "/jobs/{fingerprint}/posting"),
         # Not a stage action: it tidies the posting text. Its cross-site test is in test_web_posting_tidy_route.py.
         ("POST", "/jobs/{fingerprint}/posting/tidy"),
     }
@@ -352,11 +355,14 @@ def _seed_for_route(base: Path, route: str) -> None:
     """A job at the state ``route`` would succeed from, plus the target ``different-job`` names."""
     import sqlite3
 
-    from tests.job_page_seed import add_stage, seed_job
+    from tests.job_page_seed import add_stage, make_folder, seed_job
 
     # Bring back needs an archived job, so a refusal that left the row alone is the middleware's doing.
-    archived = {"archived_at": "2026-03-11T10:00:00+00:00"} if route == "unarchive" else {}
-    job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route], **archived)
+    cols: dict[str, Any] = {"archived_at": "2026-03-11T10:00:00+00:00"} if route == "unarchive" else {}
+    if route == "posting":  # a save needs a missing posting and a kept briefing
+        folder = make_folder(base, "Lakeside_Ops", {"briefing.md": "Notes."})
+        cols = {"raw_jd_text": None, "prep_folder_path": str(folder)}
+    job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route], **cols)
     seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
     # The undo routes restore the stage the audit trail says came before.
     prior = {
@@ -433,6 +439,7 @@ def test_every_job_page_post_rejects_cross_site(
         "pattern": r"\bdock\s+supervisor\b",
         "sentence": "Night shifts",
         "notes": "Written by another site",
+        "posting": "A posting written by another site, long enough to be saved as the job description.",
     }
     with patch("subprocess.Popen") as popen:
         resp = TestClient(_job_app(base), follow_redirects=False).post(f"/jobs/fp/{route}", data=data, headers=headers)

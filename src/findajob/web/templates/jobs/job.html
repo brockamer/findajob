@@ -88,8 +88,16 @@
         {{ posting_block(step.extra.posting_view, pre_id="posting-text") }}
       </details>
       {% endif %}
-      {% else %}
+      {% elif not step.extra.paste_box %}
       <span class="muted">No description saved for this job.</span>
+      {% endif %}
+      {% if step.extra.paste_box %}
+      <form class="notes-form paste-posting" method="post" action="/jobs/{{ fp | urlencode }}/posting{{ origin_query | default("") }}">
+        <p>{{ step.extra.paste_box }}</p>
+        <label for="pasted-posting">Job description</label>
+        <textarea id="pasted-posting" name="posting" rows="8"></textarea>
+        <p><button class="btn primary" type="submit">Save description</button></p>
+      </form>
       {% endif %}
     </div>
     {% endif %}
