@@ -294,13 +294,39 @@ def test_only_recent_title_rule_rejects_count_as_hidden(board: Board, not_hidden
     assert offer_for(board) == NONE
 
 
-def test_only_the_newest_hidden_jobs_are_read(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_the_newest_hidden_jobs_of_a_rule_are_read(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(title_rule_narrow, "HIDDEN_JOBS_READ", 1)
     board.good("Community Development Director", created=NOW - timedelta(days=5))
     board.low("Development Director, Annual Giving", created=NOW - timedelta(days=5))
     board.job("Development Director, Events", created=NOW - timedelta(days=1))
     board.job("Community Development Director III", created=NOW - timedelta(days=9))
     assert words(board) == ("community",)
+
+
+def test_a_rule_that_matches_often_does_not_use_up_the_reads_of_another(
+    board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(title_rule_narrow, "HIDDEN_JOBS_READ", 2)
+    often = ("operator_added", r"\bfield\s+officer\b")
+    for rule, name, age in ((often, "Field Officer", 1), (RULE, "Development Director", 20)):
+        when = NOW - timedelta(days=age)
+        board.good(f"Community {name}", rule=rule, created=when)
+        board.low(f"{name}, Annual Giving", rule=rule, created=when)
+        for n in range(3):
+            board.job(f"{name}, Events {n}", created=when)
+    result = offers(board.conn, [often, RULE], {}, now=NOW)
+    assert all(isinstance(r, Offer) for r in result.values()), result
+
+
+def test_the_hidden_jobs_looked_at_are_bounded_in_total(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    board.good("Community Development Director", created=NOW - timedelta(days=5))
+    board.low("Development Director, Annual Giving", created=NOW - timedelta(days=5))
+    board.job("Development Director, Events", created=NOW - timedelta(days=9))
+    board.job("Office Manager", created=NOW - timedelta(days=1))
+    assert words(board) == ("community",)
+    # Only the newest job is looked at, and the rule does not match it.
+    monkeypatch.setattr(title_rule_narrow, "HIDDEN_JOBS_SCANNED", 1, raising=False)
+    assert offer_for(board) == NONE
 
 
 def test_more_than_eight_words_still_give_an_offer(board: Board) -> None:

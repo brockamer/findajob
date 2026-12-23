@@ -21,7 +21,8 @@ from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.title_rule_audit import CheckedJob, Rule
 
 HIDDEN_DAYS: Final = 90
-HIDDEN_JOBS_READ: Final = 2000  # the newest, over all rules together
+HIDDEN_JOBS_READ: Final = 2000  # for each rule: the newest jobs it hides that are judged
+HIDDEN_JOBS_SCANNED: Final = 20_000  # in total: the newest title rejects looked at to find them
 
 ALWAYS_DROPPED: Final = frozenset(
     (
@@ -149,24 +150,38 @@ def _draft(pattern: str, checked: Sequence[CheckedJob], exceptions: Sequence[str
     )
 
 
-def _hidden_jobs(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, str]]:
-    """(id, title) of the newest recent jobs the Stage-1 prefilter rejected."""
+def _hidden_jobs(conn: sqlite3.Connection, drafts: Mapping[Rule, _Draft], now: datetime) -> dict[Rule, list[str]]:
+    """For each draft, the titles of the newest recent jobs its rule hides, its checked good ones aside.
+
+    One statement over the Stage-1 rejects, newest first. A rule takes at most ``HIDDEN_JOBS_READ``
+    titles and is not tried again once it has them, so a rule that matches often leaves the others'
+    share alone. At most ``HIDDEN_JOBS_SCANNED`` rejects are looked at: a rule that matches none of
+    those gets no titles, and so no offer.
+    """
+    found: dict[Rule, list[str]] = {key: [] for key in drafts}
+    filling = dict(drafts)
     rows = conn.execute(
         "SELECT id, title FROM jobs WHERE created_at >= ? AND scored_by = 'prefilter_stage1' "
         "AND relevance_score = 1 AND COALESCE(dupe_of, '') = '' ORDER BY created_at DESC, id LIMIT ?",
-        (title_rule_audit.stamp(now - timedelta(days=HIDDEN_DAYS)), HIDDEN_JOBS_READ),
-    ).fetchall()
-    return [(r[0], (r[1] or "").strip()) for r in rows]
+        (title_rule_audit.stamp(now - timedelta(days=HIDDEN_DAYS)), HIDDEN_JOBS_SCANNED),
+    )
+    for job_id, raw_title in rows:
+        title = (raw_title or "").strip()
+        for key, draft in list(filling.items()):
+            if job_id in draft.checked_good or not draft.rule.search(title) or _matches_any(draft.current, title):
+                continue
+            found[key].append(title)
+            if len(found[key]) >= HIDDEN_JOBS_READ:
+                del filling[key]
+        if not filling:
+            break
+    rows.close()
+    return found
 
 
-def _keeps_hiding_most(draft: _Draft, hidden: Sequence[tuple[str, str]]) -> bool:
+def _keeps_hiding_most(draft: _Draft, others: Sequence[str]) -> bool:
     """True when fewer than half of the other jobs the rule hides would pass the new exceptions."""
     new = tuple(config_loader.compile_title_pattern(p, "rule_exceptions") for p in draft.patterns)
-    others = [
-        title
-        for job_id, title in hidden
-        if job_id not in draft.checked_good and draft.rule.search(title) and not _matches_any(draft.current, title)
-    ]
     return bool(others) and 2 * sum(_matches_any(new, title) for title in others) < len(others)
 
 
@@ -187,13 +202,14 @@ def offers(
     keys = [title_rule_audit.rule_key(category, pattern) for category, pattern in rules]
     checked = title_rule_audit.latest_checks(conn)
     drafts = {key: _draft(key[1], checked.get(key, ()), exceptions.get(key, ())) for key in keys}
-    hidden = _hidden_jobs(conn, now) if any(isinstance(d, _Draft) for d in drafts.values()) else []
+    passing = {key: d for key, d in drafts.items() if isinstance(d, _Draft)}
+    hidden = _hidden_jobs(conn, passing, now) if passing else {}
 
     out: dict[Rule, Offer | NoOffer] = {}
     for key, draft in drafts.items():
         if isinstance(draft, NoOffer):
             out[key] = draft
-        elif _keeps_hiding_most(draft, hidden):
+        elif _keeps_hiding_most(draft, hidden[key]):
             out[key] = Offer(draft.words, draft.patterns, draft.offer_id)
         else:
             out[key] = NoOffer()
