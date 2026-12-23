@@ -161,7 +161,7 @@ def index(
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
     tz = local_tz()
-    patterns = learned_route.title_rule_patterns()
+    patterns, _ = learned_route.title_rules_and_exceptions()
     mine = learned_route.user_rules_for_card()
     with read_snapshot(db):
         rows = db.execute(

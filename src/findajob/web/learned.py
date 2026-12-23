@@ -14,16 +14,18 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
 from findajob.calibration import ScoreCheck, Verdict, score_check
+from findajob.config_loader import ConfigError
 from findajob.scoring import _feedback_clusters
 from findajob.timeutil import day_window_start_utc, local_zoneinfo, parse_utc, today_local
 from findajob.title_rule_audit import Rule, flagged_rules, pending_good_counts
+from findajob.title_rule_narrow import NoOffer, Offer, page_offers, pattern_word
 from findajob.user_rules import CATEGORY as USER_CATEGORY
 from findajob.user_rules import UserRule, rule_id
 from findajob.web import pause_words
@@ -48,6 +50,11 @@ NOTICES: dict[str, str] = {
     "rule_undone": "Rule undone. Those jobs are back.",
     "my_rule_undone": "Rule undone. New jobs like this will show again.",
     "rule_gone": "That rule was already undone.",
+    "rule_changed": (
+        "That rule, or the jobs it hid, changed after you opened this page, so findajob left the rule as it was. "
+        "This page is up to date now."
+    ),
+    "rule_not_saved": "findajob couldn't save that change. Please try again.",
 }
 # A title rule the user was asked about (#1474): the buttons and the notices after each answer.
 SHOW_AGAIN = "Show these jobs again"
@@ -56,6 +63,22 @@ SHOWN = "Done. New jobs like these will show again."
 SHOWN_ONE = "Done. New jobs like these will show again, and the good match is back on your list."
 SHOWN_MANY = "Done. New jobs like these will show again, and the {n} good matches are back on your list."
 KEPT = "OK, they stay hidden. findajob will ask again only if more good matches turn up."
+# Narrowing a flagged rule, and undoing it (#1537).
+NARROW = "Show only the ones like the good matches"
+NARROW_OFFER = "You can also keep the rule but stop it hiding new jobs with {words} in the title."
+NO_OFFER = (
+    "findajob can't show only the good ones, because no words in their titles clearly set them apart from the rest."
+)
+_NARROWED_START = "Done. The rule no longer hides new jobs like the good matches, and still hides the rest."
+NARROWED = f"{_NARROWED_START} You can undo this on Learned."
+NARROWED_ONE = f"{_NARROWED_START} 1 good match is back on your list. You can undo this on Learned."
+NARROWED_MANY = _NARROWED_START + " {n} good matches are back on your list. You can undo this on Learned."
+NARROWED_NOTE = "This rule doesn't hide jobs with {words} in the title."
+NARROWED_BY_HAND = "This rule doesn't hide some jobs, because of a setting added by hand."
+HIDE_THOSE = "Hide those jobs too"
+WIDENED = "Done. The rule hides new jobs like those again. Jobs already on your list stay there."
+# A sentence names this many words; the rest are counted.
+WORDS_SHOWN = 8
 # Undo of a rule the user added, and the line under a rule that may hide good matches (#1474).
 FLAG_LINE = "May be hiding jobs you'd want: {n} looked like good matches."
 FLAG_LINE_ONE = "May be hiding jobs you'd want: 1 looked like a good match."
@@ -73,8 +96,10 @@ UNDONE = NOTICES["my_rule_undone"]
 UNDONE_ONE = "Rule undone. New jobs like this will show again, and the good match is back on your list."
 UNDONE_MANY = "Rule undone. New jobs like this will show again, and the {n} good matches are back on your list."
 # Which query parameter may carry which code: a success is ``?done=``, a failure is ``?action_error=``.
-DONE_CODES = frozenset({"rule_undone", "my_rule_undone", "rule_shown", "rule_kept"})
-ERROR_CODES = frozenset({"rule_gone"})
+# The answers about a title rule that :func:`rule_notice` words.
+TITLE_RULE_DONE = ("rule_shown", "rule_kept", "rule_narrowed", "rule_widened")
+DONE_CODES = frozenset({"rule_undone", "my_rule_undone", *TITLE_RULE_DONE})
+ERROR_CODES = frozenset({"rule_gone", "rule_changed", "rule_not_saved"})
 
 NO_PASSED_JOBS = "You haven't passed on any jobs yet."
 NO_RULES = "No rules hide jobs yet. findajob suggests one when it spots a pattern in the jobs you pass on."
@@ -320,6 +345,49 @@ def rules_card(
     return RulesCard(rules, user, setup, line)
 
 
+# ── Narrowing a title rule (#1537) ────────────────────────────────────────────
+
+
+def quoted_words(words: Sequence[str]) -> str:
+    """``“a”``, ``“a” or “b”``, ``“a”, “b” or “c”``; past :data:`WORDS_SHOWN` the rest are counted."""
+    shown = [f"“{word}”" for word in words[:WORDS_SHOWN]]
+    more = len(words) - len(shown)
+    if more:
+        return f"{', '.join(shown)} or {'1 other word' if more == 1 else f'{more} other words'}"
+    return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} or {shown[-1]}"
+
+
+def narrowed_note(exceptions: Sequence[str]) -> str:
+    """What a narrowed rule lets through, in plain words; "" for a rule with no exceptions."""
+    if not exceptions:
+        return ""
+    words = list(dict.fromkeys(word for e in exceptions if (word := pattern_word(e))))
+    return NARROWED_NOTE.format(words=quoted_words(words)) if words else NARROWED_BY_HAND
+
+
+def offer_note(offer: Offer | NoOffer | None, exceptions: Sequence[str]) -> str:
+    """The sentence under a flagged rule: the offer, or why there is none; "" when nothing was worked out."""
+    if isinstance(offer, Offer):
+        return NARROW_OFFER.format(words=quoted_words(offer.words))
+    if offer is None:
+        return ""
+    return narrowed_note(exceptions) if offer.already_let_through else NO_OFFER
+
+
+def offers_for(
+    db: sqlite3.Connection,
+    rules: Sequence[Rule],
+    exceptions: Mapping[Rule, Sequence[str]],
+    *,
+    now: datetime,
+) -> dict[Rule, Offer | NoOffer]:
+    """``page_offers`` for a page: ``now`` is timezone-aware; a rules file that cannot be used gives none."""
+    try:
+        return page_offers(db, rules, exceptions, now=now)
+    except ConfigError:
+        return {}
+
+
 # ── Companies found for you ───────────────────────────────────────────────────
 
 
@@ -398,18 +466,25 @@ def emails_confirmed(db: sqlite3.Connection, *, now: datetime | None = None, tz:
 
 
 def rule_notice(done: str | None, n: int | None) -> str:
-    """The sentence for ``rule_shown`` (worded by ``n``, the good matches that came back) or ``rule_kept``.
+    """The sentence for a title rule's answer, one of :data:`TITLE_RULE_DONE`.
 
-    ``n`` is the already validated count (:func:`findajob.web.return_to.parse_n`): 1 and 2 or more change the
-    words, 0 and ``None`` give the plain sentence. Any other ``done`` gives "".
+    ``rule_shown`` and ``rule_narrowed`` are worded by ``n``, the good matches that came back. ``n`` is the already
+    validated count (:func:`findajob.web.return_to.parse_n`): 1 and 2 or more change the words, 0 and ``None``
+    give the plain sentence. Any other ``done`` gives "".
     """
     if done == "rule_kept":
         return KEPT
-    if done != "rule_shown":
+    if done == "rule_widened":
+        return WIDENED
+    if done == "rule_shown":
+        none, one, many = SHOWN, SHOWN_ONE, SHOWN_MANY
+    elif done == "rule_narrowed":
+        none, one, many = NARROWED, NARROWED_ONE, NARROWED_MANY
+    else:
         return ""
     if n is None or n <= 0:
-        return SHOWN
-    return SHOWN_ONE if n == 1 else SHOWN_MANY.format(n=n)
+        return none
+    return one if n == 1 else many.format(n=n)
 
 
 def page_notice(done: str | None, error: str | None, n: int | None = None) -> str:
@@ -420,7 +495,7 @@ def page_notice(done: str | None, error: str | None, n: int | None = None) -> st
     """
     if error in ERROR_CODES:
         return notice(error)
-    if done in ("rule_shown", "rule_kept"):
+    if done in TITLE_RULE_DONE:
         return rule_notice(done, n)
     if done == "my_rule_undone":
         if n is None or n <= 0:
