@@ -223,13 +223,16 @@ def test_the_stored_board_is_kept_while_it_lists_the_job(conn: sqlite3.Connectio
 
 def test_a_row_from_another_source_changes_nothing(conn: sqlite3.Connection) -> None:
     add_job(conn, "a")
+    add_job(conn, "never-sighted")
     run(conn, at(1), report("a"))
     before = load(conn, "a")
     other = {"title": "Planner a", "company": "Northwind", "location": "Remote", "source": "jobsapi_linkedin"}
+    rows = ({**other, "url": url("a")}, {**other, "url": url("never-sighted")})
 
-    run(conn, at(2), rows=({**other, "url": url("a")},))
+    run(conn, at(2), report("x", board="lever_json/contoso"), rows=rows)
 
     assert load(conn, "a") == before
+    assert load(conn, "never-sighted") is None
 
 
 def _listed(source: str, title: str = "Planner a") -> dict:
