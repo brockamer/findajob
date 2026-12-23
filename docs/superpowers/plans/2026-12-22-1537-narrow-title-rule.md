@@ -116,7 +116,7 @@ There is no limit on the number of words. All are stored. The first 8 are shown,
 - `request_keep_title_rule` on a rule that has exceptions first brings back the good matches the file now lets through, in case a narrowing was cut off. It then takes the same locks and can answer `not_saved` (string 8). For a rule without exceptions no job changes, but it too answers `not_saved` when another entry in `rule_exceptions` is malformed, because whether the rule has exceptions cannot be told.
 - `revert_proposal_count` goes on without the rule only when the rule is not in the file (`RuleNotFound`). Any other `ConfigError` propagates with the proposal and the scores as they were.
 - `request_remove_title_rule` stays the only removal gate. Removing a rule, including through `revert_proposal`, also drops its exceptions, so a re-added rule starts clean.
-- "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden. It calls the gate only when the rule has some, so that a rule without exceptions needs no write lock. The classic board's "Add exclusion rule" (`routes/exclusion_rule.py`) does the same, and still answers "duplicate".
+- "Hide jobs like this" (`routes/jobs.py`) with a pattern equal to a narrowed rule clears that rule's exceptions, because it tells the user that jobs like this will be hidden. It calls the gate only when the rule has some, so that a rule without exceptions needs no write lock. The classic board's "Add exclusion rule" (`routes/exclusion_rule.py`) does the same, and still answers "duplicate"; when the exceptions cannot be cleared it says string 8 instead and they stay.
 
 **D7. Order inside the gates.**
 
@@ -177,6 +177,7 @@ For a suggested rule, the proposal stays `applied` and its own Undo keeps workin
 - A good match titled exactly like a low one removes the offer.
 - "on-site" reads as the words "on" and "site"; "site" is not on the always-drop list.
 - Only a final "s" is made optional, not other plural forms.
+- A rules file that is valid YAML of the wrong shape (`hard_rejects` as a list, say) lists no rules, so a button for a rule answers "gone" (string 13), not "not saved".
 - A page drawn while a rule was flagged can still narrow it after it stopped being flagged. The gate compares the offer, not the flag.
 - An undo that is cut off between the file write and the commit leaves the rule without exceptions and without the `kept` decision and the history row. Nothing in the file or the database tells that apart from exceptions removed by hand, so a retry answers `done` and records nothing. A rule that was resting then rests on until its checks are 90 days old. The removed exceptions are in the event log.
 - After a narrowing that was cut off (the process stopped between the file write and the commit), a fresh page has no narrow button. Keep or removing the rule brings the good jobs back. Once the rule stops being flagged, only removal does.
@@ -198,7 +199,7 @@ Use them word for word.
 | 5 | Same, 1 job came back | Done. The rule no longer hides new jobs like the good matches, and still hides the rest. 1 good match is back on your list. You can undo this on Learned. |
 | 6 | Same, n jobs came back | Done. The rule no longer hides new jobs like the good matches, and still hides the rest. {n} good matches are back on your list. You can undo this on Learned. |
 | 7 | Notice, the rule or its jobs changed after the page opened (`rule_changed`) | That rule, or the jobs it hid, changed after you opened this page, so findajob left the rule as it was. This page is up to date now. |
-| 8 | Notice, narrowing or undo could not be saved (`rule_not_saved`) | findajob couldn't save that change. Please try again. |
+| 8 | Notice, narrowing or undo could not be saved (`rule_not_saved`); also the older board's "Add exclusion rule" when it cannot clear a rule's exceptions | findajob couldn't save that change. Please try again. |
 | 9 | Under a narrowed rule on Learned and the rules page, flagged or not. Also replaces 3 when the rule already lets every good match through. | This rule doesn't hide jobs with {words} in the title. |
 | 10 | Same place, when none of the exceptions is a plain word (added by hand) | This rule doesn't hide some jobs, because of a setting added by hand. |
 | 11 | Undo button beside 9 or 10, on Learned and the rules page | Hide those jobs too |
@@ -386,12 +387,6 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 
 - Pages call `page_offers()`. It and `offers()` can raise `ConfigError`, and a page then shows no offer.
 - Narrowing answers `done`, `gone`, `changed` or `not_saved`. Undo and Keep answer `done`, `gone` or `not_saved`.
-- The classic board's "Add exclusion rule" clears a narrowed rule's exceptions too (D6).
-- A rules file that cannot be read answers `not_saved` (string 8) from the removal gate and from the suggested-rule revert too, never "already undone".
-
-## Build state (2026-12-23 UTC)
-
-- Tasks 1 to 7 are built and committed.
-- Tasks 5 and 6: the Verify files of both pass. The full suite has not run, and nothing was checked in a browser.
-- The rules page's title-rule buttons answer on Learned, as Show and Keep already did.
-- "Add exclusion rule" has no text for a clear that cannot be saved: it still answers "duplicate", and the exceptions stay.
+- The classic board's "Add exclusion rule" clears a narrowed rule's exceptions too, and says string 8 when it cannot (D6).
+- The rules page's title-rule buttons answer on Learned, as Show and Keep do.
+- A rules file that cannot be read (bad YAML, bad rules, text that is not UTF-8, or one that cannot be opened) answers `not_saved` (string 8) from the Show, Keep, narrow, hide-again and Undo gates, never "already undone". The suggested-rule revert does the same for a file it cannot parse.
