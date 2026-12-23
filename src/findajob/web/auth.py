@@ -25,6 +25,10 @@ most ``LINK_MAX_BODY`` (16 KiB; 411 when a ``Transfer-Encoding`` is present or t
 is missing or malformed, 413 when over) and is ``application/x-www-form-urlencoded`` (415
 otherwise). The refusal is the
 same plain text as the 503, with ``Cache-Control: no-store``, and logs nothing.
+
+A request whose credentials were verified here carries ``scope["findajob.signed_in"]``.
+Code further in reads that flag to tell a signed-in request from one that passed through
+because no pair was set.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from starlette.types import ASGIApp
 
 from findajob.env_file import set_vars
 from findajob.web.auth_env import resolve_auth_pair
+from findajob.web.restore_proof import SIGNED_IN_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -76,19 +81,19 @@ def _link_refusal(status: int) -> Response:
     )
 
 
-def _link_body_refusal(headers: Any) -> int | None:
-    """The status that refuses a link-path POST before its body is read, or ``None``.
+def _link_body_refusal(headers: Any, max_body: int = LINK_MAX_BODY) -> int | None:
+    """The status that refuses a small-form POST before its body is read, or ``None``.
 
     411 for any ``Transfer-Encoding`` header (the body would not be framed by the declared
     length, whichever HTTP parser runs) and for a missing or malformed ``Content-Length``,
-    413 above :data:`LINK_MAX_BODY`, 415 for any media type but urlencoded form data.
+    413 above ``max_body``, 415 for any media type but urlencoded form data.
     """
     if "transfer-encoding" in headers:
         return 411
     length = headers.get("content-length")
     if length is None or not (length.isascii() and length.isdigit()):
         return 411
-    if int(length) > LINK_MAX_BODY:
+    if int(length) > max_body:
         return 413
     media_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type != "application/x-www-form-urlencoded":
@@ -150,6 +155,7 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
                 headers={"WWW-Authenticate": self._challenge},
                 media_type="text/plain",
             )
+        request.scope[SIGNED_IN_KEY] = True
         return await call_next(request)
 
     def _authorized(self, request: Request, expected_user: bytes, expected_pw: bytes) -> bool:

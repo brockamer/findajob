@@ -3,6 +3,7 @@ uploads are kept away from a restore while it swaps the state directories."""
 
 from __future__ import annotations
 
+import base64
 import fcntl
 import gzip
 import io
@@ -12,14 +13,20 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 
 from findajob import restore_lock
+from findajob.web import restore_proof
 from findajob.web.app import create_app
 from findajob.web.backup import _should_exclude, stream_backup_tarball
+from findajob.web.middleware import RestoreGate, RestoreGateMiddleware
 from findajob.web.restore import _DAMAGED, RestoreResult, restore_from_tarball, validate_tarball
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -69,9 +76,16 @@ def _app(base: Path):  # type: ignore[no-untyped-def]
 
 
 def _upload(client: TestClient, payload: bytes, **fields: str) -> object:
+    """Both steps: enter the setup token, then send the file."""
+    step_one = client.post(
+        "/onboarding/restore/token",
+        data={"setup_token": client.app.state.setup_token},  # type: ignore[attr-defined]
+        follow_redirects=False,
+    )
+    assert step_one.status_code == 303
     return client.post(
         "/onboarding/restore/upload",
-        data={"setup_token": client.app.state.setup_token, **fields},  # type: ignore[attr-defined]
+        data=fields,
         files={"backup_tarball": ("backup.tar.gz", io.BytesIO(payload), "application/gzip")},
     )
 
@@ -457,8 +471,10 @@ class TestUploadBounds:
             client.app.state.auth_user = "operator"  # type: ignore[attr-defined]
             client.app.state.auth_pass = "secret"  # type: ignore[attr-defined]
             client.app.state.restore_gate.max_body_bytes = 10_000  # type: ignore[attr-defined]
-            r = _upload(client, b"x" * 20_000)
-        assert r.status_code == 401  # type: ignore[attr-defined]
+            r = client.post("/onboarding/restore/upload", files={"backup_tarball": ("b.tar.gz", b"x" * 20_000)})
+        assert r.status_code == 401
+        # The challenge is the sign-in layer's: it answered, not the restore gate.
+        assert r.headers["www-authenticate"].startswith("Basic")
 
 
 # --- Damaged archives ----------------------------------------------------------------
@@ -553,12 +569,30 @@ class TestDamagedArchives:
 
 
 def _drive_upload(
-    app: object, *, content_length: int | None, total_chunks: int = 1000, stall_after: int | None = None
+    app: object,
+    *,
+    content_length: int | None,
+    total_chunks: int = 1000,
+    stall_after: int | None = None,
+    proof: str | None = None,
+    method: str = "POST",
+    path: str = "/onboarding/restore/upload",
+    content_type: bytes = b"multipart/form-data; boundary=zzz",
+    extra_headers: tuple[tuple[bytes, bytes], ...] = (),
+    body: bytes | None = None,
+    before_body: Callable[[], None] | None = None,
+    sent: list[dict[str, object]] | None = None,
+    host: bytes | None = b"testserver",
 ) -> tuple[int, int]:
     """Send a restore upload through the whole ASGI stack and count body reads.
 
     TestClient reads a streamed body in full before the app sees it, so it
     cannot show where reading stopped.  Returns (status, chunks received).
+
+    ``proof`` is the proof cookie to send: ``None`` issues a good one for the
+    app's setup token, ``""`` sends none.  ``body`` sends those bytes whole
+    instead of a part that runs on.  ``before_body`` runs at the first read.
+    Response messages are appended to ``sent``.
     """
     import asyncio
 
@@ -567,35 +601,46 @@ def _drive_upload(
     async def receive() -> dict[str, object]:
         nonlocal chunks_read
         chunks_read += 1
+        if chunks_read == 1 and before_body is not None:
+            before_body()
+        if body is not None:
+            return {"type": "http.request", "body": body, "more_body": False}
         if stall_after is not None and chunks_read > stall_after:
             await asyncio.sleep(3600)  # the client stops sending
         if chunks_read == 1:
             # A well-formed multipart file part whose data then runs on.
-            body = (
+            chunk = (
                 b"--zzz\r\n"
                 b'Content-Disposition: form-data; name="backup_tarball"; filename="b.tar.gz"\r\n'
                 b"Content-Type: application/gzip\r\n\r\n"
             )
         else:
-            body = b"y" * 1024
-        return {"type": "http.request", "body": body, "more_body": chunks_read < total_chunks}
+            chunk = b"y" * 1024
+        return {"type": "http.request", "body": chunk, "more_body": chunks_read < total_chunks}
 
-    sent: list[dict[str, object]] = []
+    messages: list[dict[str, object]] = [] if sent is None else sent
 
     async def send(message: dict[str, object]) -> None:
-        sent.append(message)
+        messages.append(message)
 
-    headers = [(b"host", b"testserver"), (b"content-type", b"multipart/form-data; boundary=zzz")]
+    headers = [(b"content-type", content_type), *extra_headers]
+    if host is not None:
+        headers.insert(0, (b"host", host))
     if content_length is not None:
         headers.append((b"content-length", str(content_length).encode()))
+    if proof is None:
+        state = getattr(app, "state", None)
+        proof = restore_proof.issue(state.setup_token) if state is not None else ""
+    if proof:
+        headers.append((b"cookie", f"findajob_restore={proof}".encode()))
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
-        "method": "POST",
+        "method": method,
         "scheme": "http",
-        "path": "/onboarding/restore/upload",
-        "raw_path": b"/onboarding/restore/upload",
+        "path": path,
+        "raw_path": path.encode(),
         "query_string": b"",
         "root_path": "",
         "headers": headers,
@@ -603,8 +648,313 @@ def _drive_upload(
         "server": ("testserver", 80),
     }
     asyncio.run(app(scope, receive, send))  # type: ignore[operator]
-    start = next(m for m in sent if m["type"] == "http.response.start")
+    start = next(m for m in messages if m["type"] == "http.response.start")
     return int(start["status"]), chunks_read  # type: ignore[call-overload]
+
+
+def _response(sent: list[dict[str, object]]) -> tuple[dict[bytes, bytes], str]:
+    """Headers and body text of the response messages ``_drive_upload`` collected."""
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")  # type: ignore[misc]
+    return dict(start["headers"]), body.decode()  # type: ignore[arg-type]
+
+
+def _multipart(payload: bytes, **fields: str) -> bytes:
+    parts = [
+        f'--zzz\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        for name, value in fields.items()
+    ]
+    parts.append(
+        b'--zzz\r\nContent-Disposition: form-data; name="backup_tarball"; filename="b.tar.gz"\r\n'
+        b"Content-Type: application/gzip\r\n\r\n" + payload + b"\r\n--zzz--\r\n"
+    )
+    return b"".join(parts)
+
+
+def _set_pair(app: object) -> None:
+    """What setting a username and password does to a running instance."""
+    app.state.auth_user = "operator"  # type: ignore[attr-defined]
+    app.state.auth_pass = "secret"  # type: ignore[attr-defined]
+    app.state.setup_token = ""  # type: ignore[attr-defined]
+
+
+_BASIC = (b"authorization", b"Basic " + base64.b64encode(b"operator:secret"))
+
+
+# --- Who may send an upload ------------------------------------------------------
+
+
+def _bad_proofs() -> dict[str, Callable[[str], str]]:
+    hour_ago = lambda token: restore_proof.issue(token, now=time.time() - 3600)  # noqa: E731
+    return {
+        "none": lambda _token: "",
+        "wrong": lambda _token: "9999999999." + "0" * 64,
+        "forged": lambda _token: restore_proof.issue("some-other-token"),
+        "malformed_expiry": lambda token: "soon." + restore_proof.issue(token).partition(".")[2],
+        "expired": hour_ago,
+        "too_far_ahead": lambda token: restore_proof.issue(token, now=time.time() + 3600),
+    }
+
+
+def _assert_refused_unread(app: object, status: int, chunks_read: int, sent: list[dict[str, object]]) -> None:
+    headers, text = _response(sent)
+    assert status == 401
+    assert chunks_read == 0
+    assert headers[b"connection"] == b"close"
+    assert headers[b"content-type"].startswith(b"text/plain")
+    assert text == (
+        "Enter your setup token first. Open /onboarding/restore/ and enter it there; "
+        "it is in the container logs, after FINDAJOB_SETUP_TOKEN."
+    )
+    assert app.state.restore_gate.upload_busy is False  # type: ignore[attr-defined]
+    assert app.state.restore_gate.inflight == 0  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("content_length", [20_000, None], ids=["declared", "chunked"])
+class TestUploadProof:
+    @pytest.mark.parametrize("case", list(_bad_proofs()))
+    def test_refused_before_any_body_is_read(self, base: Path, case: str, content_length: int | None) -> None:
+        app = _app(base)
+        # Over the limit too, so a 413 here would mean the proof was looked at late.
+        app.state.restore_gate.max_body_bytes = 10_000
+        sent: list[dict[str, object]] = []
+        proof = _bad_proofs()[case](app.state.setup_token)
+        status, chunks = _drive_upload(app, content_length=content_length, proof=proof, sent=sent)
+        _assert_refused_unread(app, status, chunks, sent)
+
+    def test_a_proof_from_a_previous_token_is_refused(self, base: Path, content_length: int | None) -> None:
+        app = _app(base)
+        proof = restore_proof.issue(app.state.setup_token)
+        app.state.setup_token = "the-token-after-a-restart"
+        sent: list[dict[str, object]] = []
+        status, chunks = _drive_upload(app, content_length=content_length, proof=proof, sent=sent)
+        _assert_refused_unread(app, status, chunks, sent)
+
+    def test_refused_while_no_token_is_configured(self, base: Path, content_length: int | None) -> None:
+        app = _app(base)
+        app.state.setup_token = ""
+        sent: list[dict[str, object]] = []
+        status, chunks = _drive_upload(app, content_length=content_length, proof=restore_proof.issue(""), sent=sent)
+        _assert_refused_unread(app, status, chunks, sent)
+
+    def test_a_busy_slot_does_not_change_the_answer(self, base: Path, content_length: int | None) -> None:
+        app = _app(base)
+        app.state.restore_gate.upload_busy = True
+        status, chunks = _drive_upload(app, content_length=content_length, proof="")
+        assert (status, chunks) == (401, 0)
+
+    def test_a_running_restore_answers_first(self, base: Path, content_length: int | None) -> None:
+        app = _app(base)
+        app.state.restore_gate.active = True
+        status, chunks = _drive_upload(app, content_length=content_length, proof="")
+        assert (status, chunks) == (503, 0)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "expected"),
+    [
+        ("POST", "/onboarding/restore/upload/", 307),
+        ("GET", "/onboarding/restore/upload", 405),
+        ("PUT", "/onboarding/restore/upload", 405),
+    ],
+)
+def test_other_shapes_of_the_upload_address_never_read_the_body(
+    base: Path, method: str, path: str, expected: int
+) -> None:
+    status, chunks = _drive_upload(_app(base), content_length=None, proof="", method=method, path=path)
+    assert (status, chunks) == (expected, 0)
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({"host": "nas:8090", "origin": "http://nas:8090"}, None),
+        ({"host": "nas", "origin": "http://nas"}, None),
+        ({"host": "nas:80", "origin": "http://nas"}, None),
+        ({"host": "nas", "origin": "https://nas:443"}, None),
+        ({"host": "app:8090", "x-forwarded-host": "nas:9000, app", "origin": "http://nas:9000"}, None),
+        ({"host": "nas", "origin": "https://nas:8443", "sec-fetch-site": "same-origin"}, None),
+        ({"host": "nas:8090"}, None),
+        ({"host": "nas:8090", "origin": "http://nas:9000"}, 403),
+        ({"host": "nas:8090", "origin": "http://nas"}, 403),
+        ({"host": "nas:8090", "origin": "http://nas:notaport"}, 403),
+    ],
+)
+def test_a_proof_upload_comes_from_the_same_address(base: Path, headers: dict[str, str], expected: int | None) -> None:
+    app = _app(base)
+    app.state.restore_gate.max_body_bytes = 10  # an upload that is let in ends in a 413 here
+    extra = tuple((k.encode(), v.encode()) for k, v in headers.items())
+    status, chunks = _drive_upload(app, content_length=5000, extra_headers=extra, host=None)
+    assert (status, chunks) == (expected or 413, 0)
+    assert app.state.restore_gate.upload_busy is False
+
+
+@pytest.mark.parametrize("path", ["/onboarding/restore/upload", "/onboarding/restore/token", "/onboarding/keys"])
+@pytest.mark.parametrize("char", ["\n", "\r", "\x00", "\x7f"], ids=["lf", "cr", "nul", "del"])
+@pytest.mark.parametrize("proof", ["", None], ids=["no_proof", "good_proof"])
+def test_an_address_with_a_control_character_is_not_found(base: Path, path: str, char: str, proof: str | None) -> None:
+    app = _app(base)
+    status, chunks = _drive_upload(app, content_length=None, proof=proof, path=path + char)
+    assert (status, chunks) == (404, 0)
+    assert app.state.restore_gate.inflight == 0
+    assert app.state.restore_gate.upload_busy is False
+
+
+class TestSignedInRequests:
+    def test_the_route_sees_the_flag_only_for_verified_credentials(self, base: Path) -> None:
+        app = _app(base)
+
+        @app.get("/test-flag")
+        def flag(request: Request) -> dict[str, object]:
+            return {"flag": request.scope.get("findajob.signed_in")}
+
+        with TestClient(app) as client:
+            assert client.get("/test-flag").json() == {"flag": None}
+            assert client.get("/test-flag", auth=("operator", "secret")).json() == {"flag": None}
+            _set_pair(app)
+            assert client.get("/test-flag", auth=("operator", "secret")).json() == {"flag": True}
+
+    def test_a_signed_in_upload_needs_no_proof(self, base: Path) -> None:
+        app = _app(base)
+        _set_pair(app)
+        app.state.restore_gate.max_body_bytes = 10_000
+        status, chunks = _drive_upload(app, content_length=20_000, proof="", extra_headers=(_BASIC,))
+        # The size check is what answered, so the upload was let past the proof check.
+        assert (status, chunks) == (413, 0)
+
+    @pytest.mark.parametrize("token", ["", "a-token-still-held"])
+    def test_a_pair_without_the_flag_does_not_admit_an_upload(self, base: Path, token: str) -> None:
+        """The gate reads the request's own flag, not whether a pair is set."""
+        app = _app(base)
+        _set_pair(app)
+        app.state.setup_token = token
+        gate_only = RestoreGateMiddleware(app.router, app.state.restore_gate)
+
+        async def entered_below_sign_in(scope: Scope, receive: Receive, send: Send) -> None:
+            scope["app"] = app
+            await gate_only(scope, receive, send)
+
+        status, chunks = _drive_upload(entered_below_sign_in, content_length=None, proof="")
+        assert (status, chunks) == (401, 0)
+
+    def test_an_upload_with_no_app_in_scope_is_refused(self) -> None:
+        async def never(_scope: Scope, _receive: Receive, _send: Send) -> None:
+            raise AssertionError("the upload reached the app")
+
+        gate_only = RestoreGateMiddleware(never, RestoreGate(max_upload_bytes=1024))
+        status, chunks = _drive_upload(gate_only, content_length=None, proof=restore_proof.issue("t"))
+        assert (status, chunks) == (401, 0)
+
+
+_FORM = b"application/x-www-form-urlencoded"
+
+
+class TestTokenFormBounds:
+    @pytest.mark.parametrize(
+        ("content_length", "content_type", "extra", "expected"),
+        [
+            (4097, _FORM, (), 413),
+            (None, _FORM, (), 411),
+            (None, _FORM, ((b"transfer-encoding", b"chunked"),), 411),
+            (100, _FORM, ((b"transfer-encoding", b"chunked"),), 411),
+            (100, b"multipart/form-data; boundary=zzz", (), 415),
+        ],
+        ids=["oversized", "no_length", "chunked", "chunked_with_length", "multipart"],
+    )
+    @pytest.mark.parametrize("signed_in", [False, True])
+    def test_refused_unread(
+        self,
+        base: Path,
+        content_length: int | None,
+        content_type: bytes,
+        extra: tuple[tuple[bytes, bytes], ...],
+        expected: int,
+        signed_in: bool,
+    ) -> None:
+        app = _app(base)
+        if signed_in:
+            _set_pair(app)
+            extra = (*extra, _BASIC)
+        sent: list[dict[str, object]] = []
+        status, chunks = _drive_upload(
+            app,
+            content_length=content_length,
+            content_type=content_type,
+            extra_headers=extra,
+            proof="",
+            path="/onboarding/restore/token",
+            sent=sent,
+        )
+        headers, text = _response(sent)
+        assert (status, chunks) == (expected, 0)
+        assert headers[b"connection"] == b"close"
+        assert headers[b"content-type"].startswith(b"text/plain")
+        assert text
+
+    def test_a_form_at_the_limit_is_read(self, base: Path) -> None:
+        body = b"setup_token=" + b"x" * (4096 - len(b"setup_token="))
+        status, chunks = _drive_upload(
+            _app(base),
+            content_length=len(body),
+            content_type=_FORM,
+            body=body,
+            proof="",
+            path="/onboarding/restore/token",
+        )
+        assert status == 401
+        assert chunks >= 1
+
+
+# --- A proof that runs out while the file is on its way ------------------------
+
+
+def test_a_proof_that_expires_mid_upload_still_restores_and_can_confirm(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = gzip.compress(_tar_bytes(_valid_entries(tmp_path)))
+    (base / "data" / ".onboarding-complete").write_text("2026-05-24T00:00:00Z\n")
+    app = _app(base)
+    now = time.time()
+    monkeypatch.setattr(restore_proof, "_now", lambda: now)
+
+    def an_hour_passes() -> None:
+        monkeypatch.setattr(restore_proof, "_now", lambda: now + 3600)
+
+    body = _multipart(payload)
+    sent: list[dict[str, object]] = []
+    status, _ = _drive_upload(app, content_length=len(body), body=body, before_body=an_hour_passes, sent=sent)
+    assert status == 409  # the confirm step, not a refusal
+    headers, text = _response(sent)
+    assert 'name="confirm_overwrite"' in text
+    renewed = headers[b"set-cookie"].decode().split(";")[0].partition("=")[2]
+
+    body = _multipart(payload, confirm_overwrite="yes")
+    status, _ = _drive_upload(app, content_length=len(body), body=body, proof=renewed)
+    assert status == 303
+
+
+def test_a_proof_that_expires_mid_upload_restores_a_new_instance(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = _multipart(gzip.compress(_tar_bytes(_valid_entries(tmp_path))))
+    app = _app(base)
+    now = time.time()
+    monkeypatch.setattr(restore_proof, "_now", lambda: now)
+
+    def an_hour_passes() -> None:
+        monkeypatch.setattr(restore_proof, "_now", lambda: now + 3600)
+
+    status, _ = _drive_upload(app, content_length=len(body), body=body, before_body=an_hour_passes)
+    assert status == 303
+    assert (base / "data" / ".onboarding-complete").exists()
+
+
+def test_a_pair_set_while_the_file_is_on_its_way_refuses_the_restore(base: Path, tmp_path: Path) -> None:
+    body = _multipart(gzip.compress(_tar_bytes(_valid_entries(tmp_path))))
+    app = _app(base)
+    status, _ = _drive_upload(app, content_length=len(body), body=body, before_body=lambda: _set_pair(app))
+    assert status == 303  # back to the page, which now asks for the sign-in
+    assert not (base / "data" / ".onboarding-complete").exists()
 
 
 # Scripts the scheduler or the web app launches: these must hold the lock.

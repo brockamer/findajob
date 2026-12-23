@@ -24,10 +24,14 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Changed
 
 - **findajob loads only its own settings from `data/.env`.** Any other line in that file is skipped, and so is a schedule, on/off switch, timeout, port or time zone that findajob cannot use. The container log says at start-up what it skipped. A restore follows the same rule for a `data/.env` inside a backup, and keeps the instance's own addresses, port and `config/paths.env`, and its sign-in when the backup has none.
+### Changed
+
+- **Restore from backup without a username and password is now two steps.** Enter your setup token first, then choose the backup file within 30 minutes. A script that restores this way now makes two requests; see the restore guide. No migration is required.
 
 ### Fixed
 
 - **The main button on an outreach job's page works.** A newly added outreach job, and one whose research failed, showed Write my application or Finish my drafts, and clicking it did nothing but say the job had changed. The page now offers Research it, keeps the research you can already read, and still has I sent it. No migration is required. (#1548)
+- **The restore page shows its confirm and error pages.** Restoring onto an instance that is already set up now shows the page that asks you to confirm the overwrite, and a refused file shows the reason, instead of a short "Request failed" message.
 - **A cut-off draft is retried within what the model can write.** When a résumé, cover letter, critique or outreach draft stops before it finishes, findajob asks for a longer answer once. It no longer asks for more than the chosen model can write, so a model you picked with a lower limit is asked for no more than it allows, and there is no retry when there is no room for a longer answer. No migration is required. (#1502)
 - **Undoing a step back to Applied no longer resets the day you applied.** Un-interview, Un-withdraw, Un-not-selected and Promote from Fallback each put a job back to Applied, and that used to move its "applied on" day, the "You applied here before" date and the 14-to-21-day "No reply" clock to the day of the undo. They now keep the day you applied. Applying again after Un-apply or Un-reject still restarts them. No migration is required. (#1544)
 - **Prep no longer runs on an error message.** When findajob could not fetch a job's posting and saved an error line in its place, prep could treat a long error line as the real posting and pay to write from it. Prep now stops and tells you the description is missing, as it does for a posting that is too short. No migration is required. (#1551)
