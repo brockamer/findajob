@@ -155,7 +155,7 @@ Runs the candidate-led briefing and the role synthesis for that request and sets
 
 Run by `ops/entrypoint.sh` at container start, not by hand.
 
-- `render_crontab.py` renders `ops/scheduled-jobs.yaml` plus the `FINDAJOB_<JOB>_SCHEDULE` and `FINDAJOB_<JOB>_ENABLED` overrides to `/app/crontab`. A malformed YAML file or an invalid override exits non-zero, so the container restarts instead of running a wrong schedule.
+- `render_crontab.py` renders `ops/scheduled-jobs.yaml` plus the `FINDAJOB_<JOB>_SCHEDULE` and `FINDAJOB_<JOB>_ENABLED` overrides to `/app/crontab`. It runs as the app user and prints the crontab, which the entrypoint writes. A malformed YAML file, an invalid override or a timeout that is not a whole number (`s`, `m`, `h` or `d` allowed after it) exits non-zero, so the container restarts instead of running a wrong schedule.
 - `seed_runtime_config.py [BASE]` creates the live config files that a fresh install needs from their `.example` files (`findajob.config_seed.seed_runtime_config`). It does nothing when they all exist.
 - `resolve_timezone.py` prints the IANA zone saved in `data/timezone` for `export TZ`. It exits 1, printing nothing, when no valid zone is saved.
 - `read_env_value.py --key NAME [--path FILE]` prints one value from `data/.env` (or `FILE`) without a shell, so values with special characters come out as written. It exits 1 when the file or the key is missing.

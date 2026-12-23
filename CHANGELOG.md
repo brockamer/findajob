@@ -10,6 +10,21 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ## [Unreleased]
 
+## [0.48.5] — 2026-12-23
+
+### Migration required
+
+- **Only if you added your own variables to `data/.env`, or changed a schedule or timeout.** Move a variable that is not a findajob setting, such as a proxy, to the `environment:` block of `compose.yaml`. In `compose.yaml` and the stack's `.env`, a schedule must be five cron fields or a word such as `@daily`, and a timeout a whole number with an optional `s`, `m`, `h` or `d`; anything else now stops the start with a message that names the setting. Everyone else has nothing to do.
+
+### Changed
+
+- **Restore from backup without a username and password is now two steps.** Enter your setup token first, then choose the backup file within 30 minutes. A script that restores this way now makes two requests; see the restore guide. No migration is required.
+- **findajob loads only its own settings from `data/.env`.** Any other line in that file is skipped, and so is a schedule, on/off switch, timeout, port or time zone that findajob cannot use. The container log says at start-up what it skipped. A restore follows the same rule for a `data/.env` inside a backup, and keeps the instance's own addresses, port and `config/paths.env`, and its sign-in when the backup has none.
+
+### Fixed
+
+- **The restore page shows its confirm and error pages.** Restoring onto an instance that is already set up now shows the page that asks you to confirm the overwrite, and a refused file shows the reason, instead of a short "Request failed" message.
+
 ## [0.48.4] — 2026-12-22
 
 ### Fixed
@@ -2182,7 +2197,8 @@ from GHCR and deployed via Docker Compose on a shared Docker host.
 - Documentation cleanup — removing `sigoden/aichat` references in favor of
   `blob42/aichat-ng` — is tracked in #70
 
-[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.4...HEAD
+[Unreleased]: https://github.com/brockamer/findajob/compare/v0.48.5...HEAD
+[0.48.5]: https://github.com/brockamer/findajob/releases/tag/v0.48.5
 [0.48.4]: https://github.com/brockamer/findajob/releases/tag/v0.48.4
 [0.48.3]: https://github.com/brockamer/findajob/releases/tag/v0.48.3
 [0.48.2]: https://github.com/brockamer/findajob/releases/tag/v0.48.2
