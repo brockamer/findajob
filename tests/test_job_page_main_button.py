@@ -236,9 +236,7 @@ def test_i_sent_it_still_works_on_a_new_outreach_job(
     assert _job(base, fp)["stage"] == "applied"
 
 
-def test_an_ordinary_job_with_a_kept_briefing_writes_the_drafts(
-    base: Path, client: TestClient, launches: list
-) -> None:
+def test_an_ordinary_job_with_a_kept_briefing_writes_the_drafts(base: Path, client: TestClient, launches: list) -> None:
     folder = make_folder(base, "kept", {"TST Briefing - Lakeside Supply - 1.md": BRIEFING})
     seed_job(base, prep_folder_path=str(folder))
     label, action = _main_button(client, "fp")
