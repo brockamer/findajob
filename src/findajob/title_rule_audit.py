@@ -1,10 +1,10 @@
 """Spot checks of title-rule rejects by the scorer: storage, candidate picking, the run step and the flag query (#1474).
 
-The only reader and writer of ``title_rule_checks`` and ``title_rule_decisions`` (migration 0028).
-Nothing in scoring, the shadow loop or ``feedback_log`` reads them. Holds the storage helpers, candidate
-picking (``find_candidates``, ``pick``, ``allowance``), ``run_audit``, the flag query (``flagged_rules``,
-``is_flagged``) and ``is_title_reject``. The record helpers do not commit; ``run_audit`` commits each cost
-row and each stored check on its own.
+The only reader and writer of ``title_rule_checks`` and ``title_rule_decisions`` (migration 0028). Nothing in
+scoring, the shadow loop or ``feedback_log`` reads them. Holds the storage helpers, candidate picking
+(``find_candidates``, ``pick``, ``allowance``), ``run_audit``, the flag query (``flagged_rules``,
+``is_flagged``), ``latest_checks`` (for ``title_rule_narrow``, #1537) and ``is_title_reject``. The record
+helpers do not commit; ``run_audit`` commits each cost row and each stored check on its own.
 """
 
 from __future__ import annotations
@@ -83,10 +83,14 @@ def record_decision(conn: sqlite3.Connection, rule: Rule, decision: Decision, *,
     )
 
 
+_LAST_DECISION_SQL: Final = (
+    "WITH last AS ("
+    " SELECT category, pattern, MAX(decided_at) AS at FROM title_rule_decisions GROUP BY category, pattern)"
+)
+
 # Shared by rule_counts and the flagged titles query: checks in the window newer than the rule's latest decision.
 _LIVE_CHECKS_SQL: Final = (
-    "WITH last AS ("
-    " SELECT category, pattern, MAX(decided_at) AS at FROM title_rule_decisions GROUP BY category, pattern), "
+    _LAST_DECISION_SQL + ", "
     "live AS ("
     " SELECT c.* FROM title_rule_checks c "
     " LEFT JOIN last l ON l.category = c.category AND l.pattern = c.pattern "
@@ -156,6 +160,36 @@ def flagged_rules(
                 seen.append(title)
     out = [FlaggedRule(r[0], r[1], n.checks, n.good, tuple(titles.get(r, ()))) for r, n in flagged.items()]
     return sorted(out, key=lambda f: (-f.good, f.category, f.pattern))
+
+
+@dataclass(frozen=True)
+class CheckedJob:
+    job_id: str
+    title: str
+    company: str
+    location: str
+    score: int
+    since_decision: bool  # the check is newer than the rule's latest decision
+
+
+def latest_checks(conn: sqlite3.Connection) -> dict[Rule, list[CheckedJob]]:
+    """Each checked job's latest answer for each rule, however old. One statement."""
+    rows = conn.execute(
+        _LAST_DECISION_SQL + " SELECT c.category, c.pattern, c.job_id, j.title, j.company, j.location, "
+        "c.audit_score, l.at IS NULL OR c.checked_at > l.at FROM title_rule_checks c "
+        "JOIN jobs j ON j.id = c.job_id "
+        "LEFT JOIN last l ON l.category = c.category AND l.pattern = c.pattern "
+        "ORDER BY c.checked_at, c.id"
+    ).fetchall()
+    latest: dict[tuple[Rule, str], CheckedJob] = {}  # ascending order, so the last check of a job wins
+    for category, pattern, job_id, title, company, location, score, since in rows:
+        latest[(category, pattern), job_id] = CheckedJob(
+            job_id, (title or "").strip(), company or "", location or "", int(score), bool(since)
+        )
+    out: dict[Rule, list[CheckedJob]] = {}
+    for (rule, _), job in latest.items():
+        out.setdefault(rule, []).append(job)
+    return out
 
 
 def free_calls_today(conn: sqlite3.Connection, *, now: datetime) -> int:
