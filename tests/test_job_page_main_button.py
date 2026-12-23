@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -20,7 +21,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import findajob.prep.orchestrator as orch
-from findajob import actions, config_loader
+from findajob import actions, config_loader, paths
+from findajob.prep.briefing import has_kept_briefing
 from findajob.speculative import runner
 from findajob.web.routes import speculative as spec_routes
 from tests.job_page_seed import client_for, make_base, make_folder, seed_job
@@ -261,3 +263,52 @@ def test_a_briefing_kept_only_as_a_word_file_offers_a_button_that_works(
     label, action = _main_button(client, "fp")
     assert label == "Research it"
     assert "--phase=a" in _click(client, launches, action)[0]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+@pytest.mark.parametrize("stage", ["scored", "applied"])
+def test_an_unreadable_prep_folder_leaves_the_page_up(base: Path, client: TestClient, stage: str) -> None:
+    folder = make_folder(base, "locked", {"TST Briefing - Lakeside Supply - 1.md": BRIEFING})
+    seed_job(base, stage=stage, prep_folder_path=str(folder))
+    folder.chmod(0)
+    try:
+        assert client.get("/jobs/fp/").status_code == 200
+        # The gate still raises: "no briefing" there would start a second paid research run.
+        with pytest.raises(PermissionError):
+            has_kept_briefing(str(folder))
+    finally:
+        folder.chmod(0o755)
+
+
+def test_an_outreach_job_with_research_running_offers_no_action(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base, synthetic=1)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES (?, 'prep', 'running')", (job_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    assert _buttons(client, "fp") == []
+
+
+def test_an_archived_outreach_job_offers_only_bring_back(base: Path, client: TestClient) -> None:
+    seed_job(base, synthetic=1, archived_at="2026-03-12T15:00:00+00:00")
+    assert [label for label, _a, _p in _buttons(client, "fp")] == ["Bring back"]
+
+
+def test_a_duplicate_outreach_job_offers_no_action(base: Path, client: TestClient) -> None:
+    seed_job(base, fingerprint="first", url="https://jobs.example.test/first")
+    seed_job(base, synthetic=1, dupe_of="id-first")
+    assert _buttons(client, "fp") == []
+
+
+def test_a_folder_stored_under_an_old_base_still_counts_as_kept(
+    base: Path, client: TestClient, launches: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(paths, "BASE", str(base))
+    name = "Lakeside_Supply_Grant_Writer_2026-03-10_140000"
+    make_folder(base, name, {"TST Briefing - Lakeside Supply - 1.md": BRIEFING})
+    seed_job(base, prep_folder_path=f"/old/layout/companies/{name}")
+    label, action = _main_button(client, "fp")
+    assert label == "Write my application"
+    assert "--phase=b" in _click(client, launches, action)[0]

@@ -242,7 +242,7 @@ The buttons depend on where the job is.
 
 | Where the job is | Buttons |
 |---|---|
-| **New** | **Research it**, **Later**, **Pass ▾**; **Looks fine — keep it** when the job scored below the default cutoff |
+| **New** | **Research it**, **Later**, **Pass ▾**; **I sent it** too for a speculative job; **Looks fine — keep it** when the job scored below the default cutoff |
 | **Check this one** | **Looks fine — keep it**, **Research it**, **Later**, **Pass ▾** |
 | **Briefing ready** | **Write my application** (Phase B: resume, cover letter, critique, outreach), **I applied**, **Later**, **Pass ▾** |
 | **Drafts ready** | **I applied**, **Redo my drafts…** (asks first), **Later**, **Pass ▾** |
@@ -255,7 +255,7 @@ The buttons depend on where the job is.
 | **Withdrew** | **Undo withdraw**, **Keep as a backup** |
 | **Backup** | **Back in play**, **Pass ▾** |
 
-For a speculative job, **I sent it** replaces **I applied**. A job that findajob is researching, or that is a duplicate, has no buttons.
+A speculative job says **I sent it** where another job says **I applied**, and has it from **New** on, before any research of its own. A job that findajob is researching, or that is a duplicate, has no buttons.
 
 **Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Similar to jobs you turned down](#materials-on-the-job-page)); it does not change the next day's scores by itself. It is not offered while research runs.
 

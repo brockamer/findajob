@@ -287,7 +287,12 @@ def job_page(
     has_briefing = any(d.key == "briefing" for d in docs.get("researched", []))
     # The story and documents count any briefing there is to read; the pill and the buttons only
     # one the drafts can be written from (#1548).
-    kept_briefing = has_kept_briefing(row["prep_folder_path"])
+    try:
+        kept_briefing = has_kept_briefing(row["prep_folder_path"])
+    except OSError:
+        # An unreadable folder must not take the page down. Caught here only: the drafts gate keeps
+        # raising, since reading "no briefing" there would start a second paid research run.
+        kept_briefing = False
 
     stage = row["stage"] or ""
     synthetic = bool(row["synthetic"])

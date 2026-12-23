@@ -248,7 +248,7 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_archive_sweep.py        # the Archive old jobs page (#1466): counts, ticks, the confirm, the result notice, Undo and the crafted-value cases
 <repo>/tests/test_web_archive_sweep_list.py   # the Archived chip's one line per sweep with Undo, and its link to Archive old jobs (#1466)
 <repo>/src/findajob/prep/orchestrator.py     # prep_application implementation (called by scripts/prep_application.py shim)
-<repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031)
+<repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031); has_kept_briefing() is the drafts gate's test of a job's own folder, shared by resurface_briefing, the job page and new_matches (#1548)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
 <repo>/src/findajob/prep/resume_sections.py  # remove a tailored-resume Education section that holds only [MISSING: ...] flags (#1224)
 <repo>/src/findajob/prep/letter_voice.py      # find cover-letter sentence shapes that read as machine-written; rewrite request; the job page's flag file (#1478)
