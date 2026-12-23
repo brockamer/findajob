@@ -12,7 +12,7 @@ from findajob.audit import log_event
 from findajob.cleaning import clean_company, clean_title
 
 from ._slugs import _parse_feed_slugs
-from .base import LiveTestResult, QueryResult
+from .base import BoardReport, LiveTestResult, QueryResult, build_board_report
 
 
 class AshbyAdapter:
@@ -40,6 +40,7 @@ class AshbyAdapter:
 
             feed_urls_path = f"{BASE}/config/feed_urls.txt"
         self._feed_urls_path = feed_urls_path
+        self.board_reports: list[BoardReport] = []
 
     def _parse_feeds(self) -> list[tuple[str, str]]:
         """Return (slug, display_name) tuples from feed_urls.txt."""
@@ -51,6 +52,7 @@ class AshbyAdapter:
     def fetch(self, queries: list[str]) -> list[dict]:
         del queries  # board-feed source — query strings don't apply
         jobs: list[dict] = []
+        self.board_reports = []
         headers = {"User-Agent": self._UA}
         for slug, display_name in self._parse_feeds():
             api_url = self._ENDPOINT_TEMPLATE.format(slug=slug)
@@ -79,6 +81,8 @@ class AshbyAdapter:
                         }
                     )
                 log_event("ashby_fetch", slug=slug, count=len(ashby_jobs))
+                urls = [j.get("jobUrl") for j in ashby_jobs]
+                self.board_reports.append(build_board_report(f"{self.source_label}/{slug}", urls))
             except Exception as e:
                 log_event("ashby_fetch_error", slug=slug, error=str(e))
             time.sleep(0.3)

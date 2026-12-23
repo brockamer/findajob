@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from findajob.fetchers.adapters.base import (
     JobSourceAdapter,
     LiveTestResult,
@@ -86,3 +88,47 @@ def test_protocol_rejects_missing_method() -> None:
         # missing fetch() and live_test()
 
     assert not isinstance(_Incomplete(), JobSourceAdapter)
+
+
+# ───────────────────── board reports (#1485) ─────────────────────
+
+
+def test_board_report_is_complete_when_every_posting_has_an_address() -> None:
+    from findajob.fetchers.adapters.base import BoardReport, build_board_report
+
+    urls = ["https://example.com/jobs/1?a=b", "http://example.com/jobs/2"]
+    assert build_board_report("lever_json/acme", urls) == BoardReport("lever_json/acme", frozenset(urls), True)
+
+
+@pytest.mark.parametrize("address", ["", None, "/jobs/2", "mailto:jobs@example.com", 7])
+def test_board_report_with_an_unusable_address_is_incomplete(address: object) -> None:
+    from findajob.fetchers.adapters.base import build_board_report
+
+    report = build_board_report("lever_json/acme", ["https://example.com/jobs/1", address])
+    assert report.urls == {"https://example.com/jobs/1"}
+    assert report.complete is False
+
+
+def test_board_report_of_nothing_or_of_a_partial_list_is_incomplete() -> None:
+    from findajob.fetchers.adapters.base import build_board_report
+
+    assert build_board_report("lever_json/acme", []).complete is False
+    assert build_board_report("lever_json/acme", ["https://example.com/1"], whole=False).complete is False
+
+
+def test_board_adapters_are_board_reporters() -> None:
+    from findajob.fetchers.adapters.ashby import AshbyAdapter
+    from findajob.fetchers.adapters.base import BoardReporter
+    from findajob.fetchers.adapters.greenhouse import GreenhouseAdapter
+    from findajob.fetchers.adapters.lever import LeverAdapter
+
+    for cls in (GreenhouseAdapter, LeverAdapter, AshbyAdapter):
+        assert isinstance(cls(feed_urls_path="/nonexistent"), BoardReporter)
+
+
+def test_rapidapi_adapter_is_not_a_board_reporter() -> None:
+    from findajob.fetchers.adapters.base import BoardReporter
+    from findajob.fetchers.adapters.jobs_api14 import JobsApi14Adapter
+
+    assert not isinstance(JobsApi14Adapter(), BoardReporter)
+    assert not isinstance(_DummyAdapter(), BoardReporter)

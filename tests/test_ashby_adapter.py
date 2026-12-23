@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from findajob.fetchers.adapters.ashby import AshbyAdapter
 
@@ -211,3 +212,107 @@ def test_live_test_auth_bucket_when_no_slugs_configured(tmp_path: Path) -> None:
     assert result.ok is False
     assert result.bucket == "auth"
     assert "No Ashby URLs" in (result.auth_error or "")
+
+
+# ───────────────────── board reports (#1485) ─────────────────────
+
+
+def _posting(n: int) -> dict:
+    return {"title": f"Role {n}", "jobUrl": f"https://jobs.ashbyhq.com/acme/jobs/{n}?src=feed"}
+
+
+def _answer(postings: list, status: int = 200) -> MagicMock:
+    response = MagicMock(status_code=status, headers={})
+    response.json.return_value = {"jobs": postings}
+    return response
+
+
+def _fetch(adapter: AshbyAdapter, *answers: object) -> tuple[list[dict], MagicMock]:
+    """One ``fetch()`` with the network, the sleeps and the event log replaced."""
+    with (
+        patch("findajob.fetchers.adapters.ashby.requests.get", side_effect=list(answers)),
+        patch("findajob.fetchers.adapters.ashby.time.sleep"),
+        patch("findajob.fetchers.adapters.ashby.log_event") as events,
+    ):
+        return adapter.fetch([]), events
+
+
+def _boards(feed_urls, *slugs: str) -> AshbyAdapter:
+    return AshbyAdapter(feed_urls_path=feed_urls([f"https://jobs.ashbyhq.com/{slug}" for slug in slugs]))
+
+
+def test_good_board_gives_one_complete_report_with_raw_urls(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    rows, _ = _fetch(adapter, _answer([_posting(1), _posting(2)]))
+    [report] = adapter.board_reports
+    assert report.board == "ashby_json/acme"
+    assert report.urls == {
+        "https://jobs.ashbyhq.com/acme/jobs/1?src=feed",
+        "https://jobs.ashbyhq.com/acme/jobs/2?src=feed",
+    }
+    assert report.complete is True
+    assert len(rows) == 2
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_error_status_gives_no_report(feed_urls, status: int) -> None:
+    adapter = _boards(feed_urls, "acme")
+    _fetch(adapter, _answer([], status=status))
+    assert adapter.board_reports == []
+
+
+def test_timeout_gives_no_report(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    _fetch(adapter, requests.exceptions.Timeout("slow"), requests.exceptions.Timeout("slow"))
+    assert adapter.board_reports == []
+
+
+def test_bad_json_gives_no_report(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    response = _answer([])
+    response.json.side_effect = ValueError("not json")
+    _fetch(adapter, response)
+    assert adapter.board_reports == []
+
+
+def test_empty_board_is_incomplete(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    _fetch(adapter, _answer([]))
+    [report] = adapter.board_reports
+    assert report.urls == frozenset()
+    assert report.complete is False
+
+
+@pytest.mark.parametrize("address", ["", None])
+def test_posting_without_url_makes_the_list_incomplete(feed_urls, address: str | None) -> None:
+    adapter = _boards(feed_urls, "acme")
+    _fetch(adapter, _answer([_posting(1), {"title": "No address", "jobUrl": address}, _posting(3)]))
+    [report] = adapter.board_reports
+    assert report.urls == {
+        "https://jobs.ashbyhq.com/acme/jobs/1?src=feed",
+        "https://jobs.ashbyhq.com/acme/jobs/3?src=feed",
+    }
+    assert report.complete is False
+
+
+def test_malformed_posting_midway_gives_no_report(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    rows, _ = _fetch(adapter, _answer([_posting(1), "not a posting", _posting(3)]))
+    assert adapter.board_reports == []
+    assert len(rows) == 1
+
+
+def test_failed_board_does_not_affect_the_next(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme", "globex")
+    _fetch(adapter, _answer([], status=404), _answer([_posting(1)]))
+    [report] = adapter.board_reports
+    assert report.board == "ashby_json/globex"
+    assert report.complete is True
+
+
+def test_second_fetch_starts_clean(feed_urls) -> None:
+    adapter = _boards(feed_urls, "acme")
+    assert adapter.board_reports == []
+    _fetch(adapter, _answer([_posting(1)]))
+    _fetch(adapter, _answer([], status=404))
+    assert adapter.board_reports == []
