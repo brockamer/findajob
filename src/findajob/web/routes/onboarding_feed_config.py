@@ -115,6 +115,10 @@ def post_feed_config(
 
     # Set env var in-process so the adapter can pick it up, then run the live test.
     env_var = meta.required_env_var
+    if env_var not in adapter_cls.required_env_vars:
+        raise HTTPException(
+            status_code=500, detail="config/rapidapi_feeds.yaml names a key this job source does not use."
+        )
     try:
         check_value(env_var, api_key)
     except ValueError as exc:

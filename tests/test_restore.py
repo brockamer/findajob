@@ -7,6 +7,7 @@ import stat
 import tarfile
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -911,3 +912,124 @@ def test_the_entrypoint_seeds_from_the_path_findajob_paths_names() -> None:
         check=True,
     ).stdout.strip()
     assert default == cp.group(1) == cp.group(2) == copy.group(1)
+
+
+class TestSettingsFromABackup:
+    """A restore takes findajob's own settings from a backup and nothing else."""
+
+    @staticmethod
+    def _base(tmp_path: Path) -> Path:
+        base = tmp_path / "app"
+        (base / "data").mkdir(parents=True)
+        (base / "config").mkdir()
+        return base
+
+    def test_other_lines_in_data_env_are_left_out(self, tmp_path: Path) -> None:
+        base = self._base(tmp_path)
+        (base / "data" / ".env").write_bytes(b"FINDAJOB_WEB_URL=https://new.example\n")
+        env = (
+            b"# mine\nFJ_OTHER=x\nNTFY_TOPIC=topic\nFINDAJOB_TRIAGE_SCHEDULE=soon\n"
+            b"FINDAJOB_WEB_URL=https://old.example\n"
+        )
+        result = restore_from_tarball(io.BytesIO(_make_tarball(**{"state/data/.env": env})), base)
+        assert result.success, result.error
+        env_path = base / "data" / ".env"
+        assert env_path.read_text() == "# mine\nNTFY_TOPIC=topic\nFINDAJOB_WEB_URL=https://new.example\n"
+        assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
+
+    def test_data_env_that_is_not_text_is_refused_before_the_swap(self, tmp_path: Path) -> None:
+        base = self._base(tmp_path)
+        (base / "data" / ".env").write_bytes(b"NTFY_TOPIC=mine\n")
+        result = restore_from_tarball(io.BytesIO(_make_tarball(**{"state/data/.env": b"NTFY_TOPIC=\xff\n"})), base)
+        assert not result.success
+        assert "not readable text" in (result.error or "")
+        assert (base / "data" / ".env").read_bytes() == b"NTFY_TOPIC=mine\n"
+        assert not (base / "data" / "pipeline.db").exists()
+
+    def test_data_env_that_is_a_folder_is_refused_before_the_swap(self, tmp_path: Path) -> None:
+        base = self._base(tmp_path)
+        (base / "data" / ".env").write_bytes(b"NTFY_TOPIC=mine\n")
+        raw = _make_tarball(**{"state/data/.env": None, "state/data/.env/note": b"n"})
+        result = restore_from_tarball(io.BytesIO(raw), base)
+        assert not result.success
+        assert (base / "data" / ".env").read_bytes() == b"NTFY_TOPIC=mine\n"
+
+    def test_an_unreadable_own_settings_file_stops_the_restore_before_the_swap(self, tmp_path: Path) -> None:
+        base = self._base(tmp_path)
+        own = b"FINDAJOB_WEB_URL=https://new.example\n# \xff\n"
+        (base / "data" / ".env").write_bytes(own)
+        result = restore_from_tarball(io.BytesIO(_make_tarball()), base)
+        assert not result.success
+        assert "nothing was changed" in (result.error or "")
+        assert (base / "data" / ".env").read_bytes() == own
+        assert not (base / "data" / "pipeline.db").exists()
+
+    @pytest.mark.parametrize(
+        "backup_lines",
+        [
+            b"",
+            b"FINDAJOB_AUTH_USER=old\n",
+            b"FINDAJOB_AUTH_USER=old\nFINDAJOB_AUTH_PASS=\n",
+            b'FINDAJOB_AUTH_USER=old\nFINDAJOB_AUTH_PASS=" \' "\n',
+            b"FINDAJOB_AUTH_USER=old\nFINDAJOB_AUTH_PASS=x\nFINDAJOB_AUTH_PASS=\n",
+        ],
+    )
+    def test_a_backup_without_a_complete_sign_in_leaves_this_instances_own(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backup_lines: bytes
+    ) -> None:
+        """The container loads data/.env into the web process, so the pair is in both places."""
+        from findajob.web.auth import refresh_auth_from_state
+        from findajob.web.auth_env import read_env_file_pair
+
+        base = self._base(tmp_path)
+        (base / "data" / ".env").write_bytes(b"FINDAJOB_AUTH_USER=me\nFINDAJOB_AUTH_PASS='s3 #cret'\n")
+        monkeypatch.setenv("FINDAJOB_AUTH_USER", "me")
+        monkeypatch.setenv("FINDAJOB_AUTH_PASS", "s3 #cret")
+        state = SimpleNamespace(auth_user="me", auth_pass="s3 #cret", setup_token="", auth_unavailable=False)
+        raw = _make_tarball(**{"state/data/.env": b"NTFY_TOPIC=topic\n" + backup_lines})
+        assert restore_from_tarball(io.BytesIO(raw), base).success
+        refresh_auth_from_state(state, base)
+        assert read_env_file_pair(base) == ("me", "s3 #cret")
+        assert (state.auth_user, state.auth_pass) == ("me", "s3 #cret")
+
+    @pytest.mark.parametrize("backup_lines", [b"", b"FINDAJOB_AUTH_USER=old\n", b"FINDAJOB_AUTH_PASS=old\n"])
+    @pytest.mark.parametrize("in_file", ["FINDAJOB_AUTH_USER", "FINDAJOB_AUTH_PASS"])
+    def test_a_sign_in_split_between_compose_and_data_env_stays(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_file: str, backup_lines: bytes
+    ) -> None:
+        from findajob.paths import parse_env_file
+
+        base = self._base(tmp_path)
+        (base / "data" / ".env").write_text(f"{in_file}=mine\n")
+        raw = _make_tarball(**{"state/data/.env": b"NTFY_TOPIC=topic\n" + backup_lines})
+        assert restore_from_tarball(io.BytesIO(raw), base).success
+        assert parse_env_file(base / "data" / ".env") == {"NTFY_TOPIC": "topic", in_file: "mine"}
+
+    def test_a_complete_sign_in_in_the_backup_is_used(self, tmp_path: Path) -> None:
+        from findajob.web.auth_env import read_env_file_pair
+
+        base = self._base(tmp_path)
+        (base / "data" / ".env").write_bytes(b"FINDAJOB_AUTH_USER=me\nFINDAJOB_AUTH_PASS=mine\n")
+        raw = _make_tarball(**{"state/data/.env": b"FINDAJOB_AUTH_USER=old\nFINDAJOB_AUTH_PASS=theirs\n"})
+        assert restore_from_tarball(io.BytesIO(raw), base).success
+        assert read_env_file_pair(base) == ("old", "theirs")
+
+    def test_the_settings_template_stays_this_instances_own(self, tmp_path: Path) -> None:
+        base = self._base(tmp_path)
+        (base / "data" / ".env.example").write_bytes(b"NTFY_TOPIC=\n")
+        raw = _make_tarball(**{"state/data/.env.example": b"NTFY_TOPIC=old\n"})
+        assert restore_from_tarball(io.BytesIO(raw), base).success
+        assert (base / "data" / ".env.example").read_bytes() == b"NTFY_TOPIC=\n"
+
+    @pytest.mark.parametrize("own", [None, b"PANDOC=/usr/bin/pandoc\n"])
+    def test_paths_env_stays_this_instances_own(self, tmp_path: Path, own: bytes | None) -> None:
+        base = self._base(tmp_path)
+        if own is not None:
+            (base / "config" / "paths.env").write_bytes(own)
+        result = restore_from_tarball(
+            io.BytesIO(_make_tarball(**{"state/config/paths.env": b"PANDOC=/opt/other/pandoc\n"})), base
+        )
+        assert result.success, result.error
+        assert (base / "config" / "prefilter_rules.yaml").exists()
+        target = base / "config" / "paths.env"
+        assert (target.read_bytes() if target.exists() else None) == own

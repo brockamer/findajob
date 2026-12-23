@@ -31,6 +31,7 @@ from typing import BinaryIO
 
 import findajob.paths
 from findajob.env_file import SECRET_STATE_FILES, write_private
+from findajob.env_settings import settings_for_restore
 from findajob.restore_lock import LOCK_NAME
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024  # 512 MB
@@ -147,6 +148,9 @@ _REQUIRED_ENTRIES = frozenset(
 _STATE_DIRS = ("data", "config", "candidate_context", "companies", "logs")
 
 _SECRETS_FILES = SECRET_STATE_FILES
+# Settings of the machine findajob runs on. A restore keeps this instance's own copy
+# and never takes the backup's.
+_MACHINE_FILES = ("config/paths.env", "data/.env.example")
 _STAGING_PREFIX = ".restore-staging-"
 _ROLLBACK_PREFIX = ".restore-rollback-"
 # A rollback dir holds the instance's previous state, secrets included, until
@@ -245,6 +249,9 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
     2. Swap existing dirs to rollback, move staged dirs in.
     3. Fix permissions on secrets files.
 
+    From the backup's ``data/.env`` only findajob's own settings are kept, and its
+    ``config/paths.env`` is not used.
+
     Blocking: callers on an event loop run it in a worker thread.
     """
     from datetime import UTC, datetime
@@ -319,6 +326,10 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
                             with dest.open("wb") as out:
                                 shutil.copyfileobj(f, out, _COPY_CHUNK_BYTES)
 
+        settings_error = _tidy_staged_settings(staging, base)
+        if settings_error is not None:
+            return _refuse(staging, settings_error)
+
         rollback.mkdir(parents=True, exist_ok=True)
 
         skip_names = {staging.name, rollback.name}
@@ -356,6 +367,10 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
             target = base / secret_rel
             if kept.is_file() and not target.exists():
                 write_private(target, kept.read_bytes())
+        for machine_rel in _MACHINE_FILES:
+            kept = rollback / machine_rel
+            if kept.is_file():
+                shutil.copy2(kept, base / machine_rel)
 
         for secret_rel in _SECRETS_FILES:
             secret_path = base / secret_rel
@@ -386,6 +401,38 @@ def restore_from_tarball(fileobj: BinaryIO, base: Path) -> RestoreResult:
         _attempt_rollback(base, rollback)
         _cleanup(staging)
         return RestoreResult(success=False, error=str(exc))
+
+
+def _tidy_staged_settings(staging: Path, base: Path) -> str | None:
+    """Keep only findajob's settings from the backup, before anything is swapped in.
+
+    Settings about this instance (its addresses, its port, its files) stay as they are here.
+    Returns an error when the backup's ``data/.env`` is not a text file.
+    """
+    for machine_rel in _MACHINE_FILES:
+        staged = staging / machine_rel
+        if staged.is_dir():
+            shutil.rmtree(staged)
+        else:
+            staged.unlink(missing_ok=True)
+    env_path = staging / "data" / ".env"
+    if env_path.is_dir():
+        return "The settings file data/.env in this backup is a folder."
+    if env_path.is_file():
+        if env_path.stat().st_size > _MAX_SECRET_FILE_BYTES:
+            return "File too large in tarball: state/data/.env"
+        try:
+            text = env_path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            return "The settings file data/.env in this backup is not readable text."
+        try:
+            own = findajob.paths.parse_env_file(base / "data" / ".env")
+        except FileNotFoundError:
+            own = {}
+        except (OSError, UnicodeDecodeError):
+            return "This instance's own settings file data/.env cannot be read, so nothing was changed."
+        write_private(env_path, settings_for_restore(text, own))
+    return None
 
 
 def _reseed_bundled_config(base: Path, rollback: Path, *, config_swapped: bool) -> None:

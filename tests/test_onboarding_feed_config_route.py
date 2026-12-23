@@ -102,6 +102,21 @@ def test_get_404_when_no_active_sources_pending(base_root: Path, client: TestCli
     assert response.status_code == 404
 
 
+@pytest.mark.parametrize("name", ["FJ_OTHER", "NTFY_TOPIC"])
+def test_post_refuses_a_key_name_the_job_source_does_not_use(
+    client: TestClient, base_root: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    feeds = base_root / "config" / "rapidapi_feeds.yaml"
+    feeds.write_text(feeds.read_text().replace("required_env_var: JOBS_API14_KEY", f"required_env_var: {name}"))
+    monkeypatch.delenv(name, raising=False)
+    # Fails if the route gets as far as testing the key.
+    monkeypatch.setattr("findajob.web.routes.onboarding_feed_config._read_queries", lambda _base: 1 / 0)
+    response = client.post("/onboarding/feed-config/test-session-id", data={"api_key": "k"})
+    assert response.status_code == 500
+    assert name not in os.environ
+    assert not (base_root / "data" / ".env").exists()
+
+
 def test_post_skip_writes_sentinel_no_key_change(client: TestClient, tmp_path: Path) -> None:
     response = client.post(
         "/onboarding/feed-config/test-session-id",

@@ -4,7 +4,7 @@
 Use instead of ``bash -c 'set -a; . data/.env; set +a; printf %s "$KEY"'``,
 which silently fails on values containing shell metacharacters (paths,
 spaces, unquoted special chars) because bash evaluates the RHS as a shell
-expression. This helper delegates to ``findajob.paths.load_env``, which
+expression. This helper delegates to ``findajob.paths.parse_env_file``, which
 reads values literally and strips outer quotes uniformly.
 
     $ scripts/read_env_value.py --key NTFY_TOPIC
@@ -21,7 +21,7 @@ import argparse
 import os
 import sys
 
-from findajob.paths import BASE, load_env
+from findajob.paths import BASE, parse_env_file
 
 
 def main() -> int:
@@ -39,7 +39,7 @@ def main() -> int:
         print(f"read_env_value: file not found: {path}", file=sys.stderr)
         return 1
 
-    env = load_env(path)
+    env = parse_env_file(path)
     if args.key not in env:
         print(f"read_env_value: key not found: {args.key}", file=sys.stderr)
         return 1

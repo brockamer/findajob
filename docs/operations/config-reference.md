@@ -371,6 +371,8 @@ PANDOC=/usr/bin/pandoc           # Linux default
 
 Linux defaults are already built into `src/findajob/paths.py`. If everything is in the expected locations, you can skip this file.
 
+This file describes the machine findajob runs on, so a restore never takes it from a backup: the instance keeps its own.
+
 ---
 
 ## Choosing your job-search service
@@ -398,6 +400,8 @@ See `docs/getting-started/api-keys.md` for per-feed sign-up walkthroughs.
 ## data/.env
 
 API keys and secrets. `data/.env.example` is the template. The block below also lists variables that file does not carry (`FINDAJOB_WATCHTOWER_HTTP_URL` and `FINDAJOB_WATCHTOWER_HTTP_TOKEN`, read by `findajob.web.watchtower`).
+
+findajob loads only the settings it knows from this file: the ones in this section, the per-job `FINDAJOB_<JOB>_SCHEDULE` and `FINDAJOB_<JOB>_ENABLED` overrides, `FINDAJOB_TRIAGE_TIMEOUT`, `FINDAJOB_DETECT_REJECTIONS_TIMEOUT`, `FINDAJOB_INTERNAL_PORT` and `TZ`. The full list is `src/findajob/env_settings.py`. Any other line is skipped, and so is a schedule, on/off switch, timeout, port, time zone or Watchtower address findajob cannot use; the default then applies. The container log says at start-up which settings it skipped and never shows a value. A line whose name does not look like a setting is mentioned without its name, in case it is a pasted key. Put any other variable the container needs, such as `HTTPS_PROXY`, in the `environment:` block of `compose.yaml`.
 
 ```bash
 OPENROUTER_API_KEY=sk-or-...
