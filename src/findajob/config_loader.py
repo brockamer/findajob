@@ -1334,12 +1334,15 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
 
 
 @_rules_writer
-def set_title_rule_exceptions(category: str, pattern: str, exceptions: Sequence[str]) -> None:
+def set_title_rule_exceptions(
+    category: str, pattern: str, exceptions: Sequence[str], *, known: Sequence[str] = ()
+) -> None:
     """Replace the exceptions of the rule ``pattern`` in ``hard_rejects[category]``; an empty list clears them.
 
     The rule must be in the file (``ConfigError``). A new exception must be one printable line that compiles
     and does not match an empty span, which would cancel the whole rule (``PatternError``). One the rule
-    already has is carried over exactly as it is, so a hand-written one never blocks a save. Same atomic
+    already has is carried over exactly as it is, so a hand-written one never blocks a save. ``known`` names
+    others to treat so: a gate that puts back what it has just replaced. Same atomic
     write and read-back as the other two writers, and like them does not call ``_reset_cache``.
     """
     if not isinstance(category, str):
@@ -1352,7 +1355,7 @@ def set_title_rule_exceptions(category: str, pattern: str, exceptions: Sequence[
         raise ConfigError(f"prefilter_rules: pattern {rule[1]!r} not found in category '{category}'")
 
     current = _parse_rule_exceptions(data)
-    stored = current.get(rule, ())
+    stored = (*current.get(rule, ()), *known)
     cleaned: list[str] = []
     for given in exceptions:
         if given in stored:
@@ -1496,8 +1499,9 @@ def _yaml_scalar(s: str) -> str:
 
 
 def _reset_cache() -> None:
-    """Clears module-level caches and warning dedup. Tests call it; `title_rule_audit.after_rule_removed`
-    calls it after a rule leaves the file, so its prefilter re-check reads the rules now on disk."""
+    """Clears module-level caches and warning dedup. Tests call it; `title_rule_audit` and the
+    gates in `user_rules` call it after a rule or its exceptions change, so the next check reads the
+    rules now on disk."""
     global _hard_reject_cache, _title_rules_generation, _in_domain_cache, _companies_cache
     with _TITLE_RULES_LOCK:
         _title_rules_generation += 1  # a load already under way must not be kept

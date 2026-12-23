@@ -408,10 +408,10 @@ def run_audit(
     return stored
 
 
-def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
-    """Bring back the checked good matches of a rule that has just left the rules file. Does not commit.
+def _restore_good_matches(conn: sqlite3.Connection, rule: Rule) -> tuple[int, int]:
+    """Bring back the checked good matches of a rule that has just changed in the rules file. Does not commit.
 
-    Run it after the rule is gone, inside the caller's write lock. It resets the rules cache, then looks
+    Run it after the file changed, inside the caller's write lock. It resets the rules cache, then looks
     at each job's latest check newer than the rule's latest decision (the window does not apply) and
     restores the job when that check is a good one, the job still has the title
     prefilter's score 1 at stage ``scored``, and ``prefilter_score`` would now send it to the scorer.
@@ -419,10 +419,8 @@ def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *,
     cannot be verified: it stays hidden, ``title_rule_restore_unverified`` is logged, and the rest go on.
     The job gets its latest stored scorer answer through ``scoring.write_score`` (which also rewrites
     ``stage_updated`` and ``status``) and one ``audit_log`` row (``changed_by='title_rule_restore'``).
-    Writes the ``removed`` decision last. Returns the number restored that are not archived.
+    Returns the number restored that are not archived, and the number that could not be verified.
     """
-    moment = now or datetime.now(UTC)
-    rule = rule_key(category, pattern)
     config_loader._reset_cache()
     rows = conn.execute(
         _LIVE_CHECKS_SQL + "SELECT j.id, j.title, j.company, j.location, j.raw_jd_text, v.audit_result, "
@@ -457,14 +455,42 @@ def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *,
             restored += 1
     if unverified:
         log_event("title_rule_restore_unverified", reason="rules_unreadable", jobs=unverified)
+    return restored, unverified
+
+
+def after_rule_removed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
+    """After a rule has left the rules file: restore its checked good matches, then record ``removed``.
+
+    Does not commit. See :func:`_restore_good_matches`; a job that cannot be verified stays hidden.
+    Returns the number restored that are not archived.
+    """
+    rule = rule_key(category, pattern)
+    moment = now or datetime.now(UTC)
+    restored, _ = _restore_good_matches(conn, rule)
     record_decision(conn, rule, "removed", now=moment)
+    return restored
+
+
+def after_rule_narrowed(conn: sqlite3.Connection, category: str, pattern: str, *, now: datetime | None = None) -> int:
+    """After a rule got new exceptions (#1537): restore its checked good matches, then record ``kept``.
+
+    Does not commit. Returns the number restored that are not archived. Raises ``ConfigError`` when a
+    good match could not be verified: the decision would retire its check, and unlike after a removal
+    the caller can still undo the change to the file.
+    """
+    rule = rule_key(category, pattern)
+    moment = now or datetime.now(UTC)
+    restored, unverified = _restore_good_matches(conn, rule)
+    if unverified:
+        raise config_loader.ConfigError(f"{unverified} good matches could not be checked against the rules")
+    record_decision(conn, rule, "kept", now=moment)
     return restored
 
 
 def pending_good_counts(conn: sqlite3.Connection) -> dict[Rule, int]:
     """Jobs per rule that a removal would try to restore: latest check newer than the latest decision, good.
 
-    Same job conditions as :func:`after_rule_removed`, not archived. It does not re-run the prefilter,
+    Same job conditions as :func:`_restore_good_matches`, not archived. It does not re-run the prefilter,
     so it is an upper bound on what comes back.
     """
     rows = conn.execute(

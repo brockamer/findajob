@@ -1,24 +1,30 @@
-"""The title rules in ``prefilter_rules.yaml``, and the one gate that removes any of them.
+"""The title rules in ``prefilter_rules.yaml``, and the one gate for each change to a rule.
 
 A user rule is a pattern in ``hard_rejects.operator_added``: the category the "Hide jobs like
 this" paths write (:func:`title_rules`). :func:`all_title_rules` lists every category, and
 :func:`request_remove_title_rule` removes a rule from any of them, whatever wrote it. A rule in
 ``auto_added`` that has an applied proposal goes through ``findajob.filter_proposals`` so the
-proposal's history stays straight.
+proposal's history stays straight. :func:`request_narrow_title_rule` gives a rule its own exceptions
+and :func:`request_clear_title_rule_exceptions` takes them away again (#1537).
 
-Every add and every removal leaves one ``config_changes`` row, so the rule's history shows who
-changed it: ``user_hide_rule`` for an add, ``user_rule_undo`` for a removal. No FastAPI imports.
+Every change leaves one ``config_changes`` row, so the rule's history shows who changed it:
+``user_hide_rule`` for an add, ``user_rule_undo`` for a removal, ``user_rule_narrow`` and
+``user_rule_narrow_undo`` for its exceptions. No FastAPI imports.
+
+Lock order: the database write lock first, then ``config_loader``'s lock on the rules file.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import sqlite3
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from findajob import config_loader, filter_proposals, title_rule_audit
+from findajob import config_loader, filter_proposals, title_rule_audit, title_rule_narrow
 from findajob.audit import log_event
 from findajob.config_loader import ConfigError
 from findajob.metrics.config_changes import record_lever
@@ -26,6 +32,8 @@ from findajob.metrics.config_changes import record_lever
 CATEGORY = "operator_added"
 ADDED_BY = "user_hide_rule"
 REMOVED_BY = "user_rule_undo"
+NARROWED_BY = "user_rule_narrow"
+WIDENED_BY = "user_rule_narrow_undo"
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,14 @@ class TitleRuleRemoval:
     """What :func:`request_remove_title_rule` did: ``status`` and how many good matches came back."""
 
     status: Literal["done", "gone"]
+    restored: int = 0
+
+
+@dataclass(frozen=True)
+class TitleRuleNarrowing:
+    """What :func:`request_narrow_title_rule` did: ``status`` and how many good matches came back."""
+
+    status: Literal["done", "gone", "changed", "not_saved"]
     restored: int = 0
 
 
@@ -169,6 +185,148 @@ def request_keep_title_rule(conn: sqlite3.Connection, rule_id: str) -> Literal["
     title_rule_audit.record_decision(conn, key, "kept", now=datetime.now(UTC))
     conn.commit()
     return "done"
+
+
+def request_narrow_title_rule(
+    conn: sqlite3.Connection, rule_id: str, seen: str, *, now: datetime | None = None
+) -> TitleRuleNarrowing:
+    """Let titles like the rule's good matches through; the one gate that adds exceptions to a rule.
+
+    ``seen`` is the ``Offer.id`` the user was shown. Everything happens under the database write lock and
+    then the rules-file lock. ``done`` with 0 restored when the rule's exceptions already are what
+    ``seen`` names (a second click); ``changed`` when the offer worked out now is another one or none;
+    ``gone`` when the rule is not in the file. ``not_saved`` for a locked database, a rules file that
+    cannot be read or written, or any failure after the write: the rule's exceptions are then put back.
+    Only ``done`` changes anything. No path leaves a transaction open.
+    """
+    moment = now or datetime.now(UTC)
+    summary = ""
+    try:
+        _begin(conn)
+        with config_loader._RULES_WRITE_LOCK:
+            rule = next((r for r in all_title_rules() if r.id == rule_id), None)
+            if rule is None:
+                return TitleRuleNarrowing("gone")
+            key = (rule.category, rule.pattern)
+            exceptions = config_loader.load_rule_exceptions()
+            current = exceptions.get(key, ())
+            if current and title_rule_narrow.exceptions_id(current) == seen:
+                return TitleRuleNarrowing("done")
+            offer = title_rule_narrow.offers(conn, [key], exceptions, now=moment)[key]
+            if not isinstance(offer, title_rule_narrow.Offer) or offer.id != seen:
+                return TitleRuleNarrowing("changed")
+            restored = _change_exceptions(
+                conn,
+                rule,
+                current,
+                (*current, *offer.patterns),
+                lambda: title_rule_audit.after_rule_narrowed(conn, *key, now=moment),
+            )
+            summary = f"narrowed {_named(rule)}; it no longer hides titles with: {', '.join(offer.words)}"
+    except (ConfigError, OSError, sqlite3.OperationalError) as exc:
+        log_event("title_rule_narrow_not_saved", error=type(exc).__name__)
+        return TitleRuleNarrowing("not_saved")
+    finally:
+        _end(conn)
+    if restored is None:
+        return TitleRuleNarrowing("not_saved")
+    _record(conn, "prefilter_rules", NARROWED_BY, summary)  # takes the database lock, so not under the file lock
+    return TitleRuleNarrowing("done", restored)
+
+
+def request_clear_title_rule_exceptions(
+    conn: sqlite3.Connection, rule_id: str, *, now: datetime | None = None
+) -> Literal["done", "gone", "not_saved"]:
+    """Undo every exception of the rule ``rule_id``, so it hides all it matches again.
+
+    ``done`` with nothing changed when the rule has none; the other answers, the locks and the put-back
+    are those of :func:`request_narrow_title_rule`. Jobs already restored are left alone. Records ``kept``,
+    which starts the rule's checks again: a well narrowed rule is resting, and would otherwise hide the
+    good titles again with nothing left to flag it.
+    """
+    moment = now or datetime.now(UTC)
+    summary = ""
+    try:
+        _begin(conn)
+        with config_loader._RULES_WRITE_LOCK:
+            rule = next((r for r in all_title_rules() if r.id == rule_id), None)
+            if rule is None:
+                return "gone"
+            key = (rule.category, rule.pattern)
+            current = config_loader.load_rule_exceptions().get(key, ())
+            if not current:
+                return "done"
+
+            def finish() -> int:
+                config_loader._reset_cache()
+                title_rule_audit.record_decision(conn, key, "kept", now=moment)
+                return 0
+
+            saved = _change_exceptions(conn, rule, current, (), finish)
+            # As they stand in the file, so that a hand-written one can be put back from the history.
+            removed = ", ".join(config_loader._yaml_scalar(p) for p in current)
+            summary = f"removed the exceptions of {_named(rule)}: {removed}"
+    except (ConfigError, OSError, sqlite3.OperationalError) as exc:
+        log_event("title_rule_narrow_not_saved", error=type(exc).__name__)
+        return "not_saved"
+    finally:
+        _end(conn)
+    if saved is None:
+        return "not_saved"
+    _record(conn, "prefilter_rules", WIDENED_BY, summary)
+    return "done"
+
+
+def _named(rule: TitleRule) -> str:
+    kind = "your" if rule.category == CATEGORY else f"a {rule.category}"
+    return f"{kind} title rule: {rule.pattern}"
+
+
+def _begin(conn: sqlite3.Connection) -> None:
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+
+
+def _end(conn: sqlite3.Connection) -> None:
+    """Drop whatever was not committed."""
+    if conn.in_transaction:
+        with contextlib.suppress(sqlite3.Error):
+            conn.rollback()
+
+
+def _change_exceptions(
+    conn: sqlite3.Connection,
+    rule: TitleRule,
+    current: Sequence[str],
+    wanted: Sequence[str],
+    finish: Callable[[], int],
+) -> int | None:
+    """Write the rule's exceptions, run ``finish`` and commit: its answer, or None when that failed.
+
+    The caller holds the database lock and the rules-file lock. A failed write raises with the file
+    unchanged. A failure after it rolls the database back, puts ``current`` back in the file and resets
+    the rules cache again, since any thread may have loaded the new exceptions in between.
+    """
+    config_loader.set_title_rule_exceptions(rule.category, rule.pattern, wanted)
+    try:
+        answer = finish()
+        conn.commit()
+        return answer
+    except Exception as exc:  # noqa: BLE001 - whatever failed, the file must match the database again
+        _end(conn)
+        try:
+            config_loader.set_title_rule_exceptions(rule.category, rule.pattern, current, known=current)
+        except (ConfigError, OSError) as second:
+            log_event(
+                "title_rule_put_back_failed",
+                category=rule.category,
+                exceptions=list(current),
+                error=type(second).__name__,
+            )
+        finally:
+            config_loader._reset_cache()
+        log_event("title_rule_narrow_failed", category=rule.category, error=type(exc).__name__)
+        return None
 
 
 def _record(conn: sqlite3.Connection, lever: str, changed_by: str, summary: str) -> None:
