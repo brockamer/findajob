@@ -1,14 +1,14 @@
 {#
   The sheets the actions open (#1401): the confirm sheets for Redo my drafts and Undo pass,
   "This rejection was for a different job…", and "Hide jobs like this…".
-  Context: fp, panel, labels, hide_phrase, hide_pattern. Built with the sheet macro; each sheet
+  Context: fp, panel, labels, hide_phrase, hide_pattern, accept_sheet, accept_words. Built with the sheet macro; each sheet
   is a dialog the trigger in _actions.html opens.
 #}
 {% from "ui/_components.html" import sheet %}
 {% from "jobs/_hide_sheet.html" import hide_sheet %}
 {% set base = "/jobs/" ~ (fp | urlencode) %}
 {% set oq = origin_query | default("") %}
-{% for b in panel.buttons if b.sheet %}
+{% for b in panel.buttons if b.sheet and b.sheet != labels.SHEET_ACCEPT %}
 {% call sheet(b.sheet, b.label) %}
 <p>{{ b.confirm }}</p>
 <div class="sheet-actions">
@@ -17,6 +17,9 @@
 </div>
 {% endcall %}
 {% endfor %}
+{% if accept_sheet %}
+{% include "jobs/_accept_sheet.html" %}
+{% endif %}
 {% if panel.different_job %}
 {% call sheet("different-job", labels.DIFFERENT_JOB_LABEL) %}
 <form method="post" action="{{ base }}/different-job{{ oq }}">

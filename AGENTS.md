@@ -96,7 +96,7 @@ SQLite is the single source of truth. Do not add new transition logic to
 action is the `request_*` gate function first (built on a `findajob.actions`
 helper), then the web handlers. Confirming a rejection email, with or without
 a different job picked, is one gate, `request_record_rejection_email`, called by
-both the rejection-email page and the Next steps card. Removing a title rule, any title rule, whatever wrote it, goes through
+both the rejection-email page and the Next steps card. Accepting an offer is one gate, `request_accept_offer`; "accepted" is not a stage but an `offer_accepted` row in `audit_log` on a job at Offer. Removing a title rule, any title rule, whatever wrote it, goes through
 `findajob.user_rules.request_remove_title_rule`, the one removal gate, from Learned, Next steps and the rules page. "No, this one's fine" on a job the learning trial ranked lower is `findajob.actions.request_keep_learned_score` (job page, `POST /jobs/{fingerprint}/score-fine`): the gate writes the score back and the operator mark, never a `feedback_log` row, and the web recompute hooks (`actions.recompute_learned_scores`) do nothing unless `FINDAJOB_LEARNED_ADJUSTMENT=on`. The one exception is Undo on a suggested rule, from the rules page or from Learned (both post to the `filter_proposals` revert route), which calls `filter_proposals.revert_proposal` because the proposal's status has to change with the rule.
 Which transitions spawn generator subprocesses (prep, interview prep, speculative research) is in [`docs/architecture/board-lifecycle.md`](docs/architecture/board-lifecycle.md).
 

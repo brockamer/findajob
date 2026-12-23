@@ -98,3 +98,6 @@ SKIP_ALERTS_EXPLAIN = (
 ALERTS_NOT_SKIPPED = (
     "Search resumed, but the alerts from the pause could not be skipped. The next search will read them."
 )
+
+# The line on the accepted-offer result when the Pause step did not work (#1468).
+ACCEPT_PAUSE_FAILED = "findajob couldn't pause your search. You can pause it under Settings → Pause search."
