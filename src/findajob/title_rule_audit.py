@@ -189,15 +189,25 @@ def is_title_reject(scored: Mapping[str, object], completion: object | None) -> 
     )
 
 
-def rules_hiding(title: str, rules: Sequence[tuple[str, str]], suppressors: Sequence[str]) -> list[Rule]:
-    """The distinct rules that match ``title``; empty when a context suppressor matches."""
+def rules_hiding(
+    title: str,
+    rules: Sequence[tuple[str, str]],
+    suppressors: Sequence[str],
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
+) -> list[Rule]:
+    """The distinct rules that hide ``title``; empty when a context suppressor matches.
+
+    A rule whose own exception matches the title (``exceptions``, keyed by :func:`rule_key`) is left out.
+    """
     t = (title or "").strip()
     if any(config_loader.title_pattern_matches(s, t) for s in suppressors):
         return []
     found: list[Rule] = []
     for category, pattern in rules:
         key = rule_key(category, pattern)
-        if key not in found and config_loader.title_pattern_matches(pattern, t):
+        if key in found or not config_loader.title_pattern_matches(pattern, t):
+            continue
+        if not any(config_loader.title_pattern_matches(e, t) for e in (exceptions or {}).get(key, ())):
             found.append(key)
     return found
 
@@ -207,6 +217,7 @@ def find_candidates(
     job_ids: Sequence[str],
     rules: Sequence[tuple[str, str]],
     suppressors: Sequence[str],
+    exceptions: Mapping[Rule, Sequence[str]] | None = None,
 ) -> list[Candidate]:
     """Jobs that exactly one rule hides and that would reach the scorer without it."""
     if not job_ids:
@@ -225,7 +236,7 @@ def find_candidates(
         if row is None:
             continue
         _, title, company, location, jd = row
-        hiding = rules_hiding(title, rules, suppressors)
+        hiding = rules_hiding(title, rules, suppressors, exceptions)
         if len(hiding) != 1 or not jd_is_usable(jd) or not passes_after_title(company or "", location or ""):
             continue
         out.append(Candidate(job_id, title, company or "", location or "", jd, hiding[0]))
@@ -289,7 +300,8 @@ def run_audit(
         return 0
     moment = now or datetime.now(UTC)
     rules, suppressors = config_loader.load_hard_reject_patterns()
-    candidates = find_candidates(conn, job_ids, rules, suppressors)
+    exceptions = config_loader.load_rule_exceptions()
+    candidates = find_candidates(conn, job_ids, rules, suppressors, exceptions)
     chosen = pick(
         candidates,
         rule_counts(conn, now=moment),

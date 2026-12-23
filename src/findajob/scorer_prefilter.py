@@ -6,7 +6,8 @@ Runs BEFORE any LLM call. Two stages, with the location gate between them:
   Stage 1 — Hard reject by title regex OR excluded company → score 1,
             scored, no LLM. Title check runs first; company check second.
             (context_suppressors in prefilter_rules.yaml can override
-            the title branch.)
+            the title branch for every rule; rule_exceptions override
+            one rule each, #1537.)
   Location — Location names a US state, country or non-US region outside
             config/target_locations.txt → score 2, no LLM (#1217; rules in
             findajob.location_gate).
@@ -31,9 +32,10 @@ Usage:
 from __future__ import annotations
 
 from findajob.config_loader import (
+    NarrowedRules,
     load_excluded_employers,
-    load_hard_reject_rules,
     load_in_domain_rules,
+    load_title_rules,
 )
 from findajob.location_gate import load_targets, location_mismatch
 from findajob.tiers import resolve_tier
@@ -44,14 +46,35 @@ TITLE_REJECT_NOTE_PREFIX = "Pre-filter hard reject: title matched"
 
 def _hard_reject_match(title: str) -> str | None:
     """Return the matched pattern string, or None."""
-    reject_re, suppressor_re = load_hard_reject_rules()
+    reject_re, suppressor_re, narrowed = load_title_rules()
     m = reject_re.search(title)
     if not m:
         return None
     # If a context suppressor also matches, don't reject.
     if suppressor_re is not None and suppressor_re.search(title):
         return None
-    return m.group(0).strip()
+    matched = m.group(0).strip()
+    return matched if narrowed is None else _still_hidden_by(narrowed, title, matched)
+
+
+def _still_hidden_by(narrowed: NarrowedRules, title: str, joined_match: str) -> str | None:
+    """The second step for a file with rule exceptions: the text that keeps hiding ``title``, or None.
+
+    Runs only on a title the joined rule rejects. It lets the title through only when some rule matched
+    and was cancelled by its own exception, and no other rule matches. Anything else stays rejected,
+    including a title no rule matches on its own. The text returned is from a rule that still hides it.
+    """
+    cancelled = False
+    for rule in narrowed.plain:
+        if m := rule.search(title):
+            return m.group(0).strip() or joined_match
+    for rule, exceptions in narrowed.excepted:
+        if (m := rule.search(title)) is None:
+            continue
+        if not any(e.search(title) for e in exceptions):
+            return m.group(0).strip() or joined_match
+        cancelled = True
+    return None if cancelled else joined_match
 
 
 def _excluded_employer_match(company: str) -> str | None:

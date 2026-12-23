@@ -334,3 +334,37 @@ class TestReadProfileText:
 
     def test_missing_profile_returns_empty_string(self, tmp_path):
         assert _read_profile_text(str(tmp_path)) == ""
+
+
+class TestPrefilterTargetOverlapHonoursRuleExceptions:
+    """An excepted phrase is not a conflict, judged per phrase like a suppressor (#1537)."""
+
+    RULES = """
+hard_rejects:
+  software:
+    - "Engineer"
+rule_exceptions:
+  - category: software
+    pattern: "Engineer"
+    except: ["Reliability"]
+"""
+
+    def test_an_excepted_phrase_is_silent(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_loader, "_RULES_PATH", _write_rules(tmp_path, self.RULES))
+        profile = "## Target Roles\n\nSite Reliability Engineer\n"
+
+        assert _prefilter_target_overlap_issues(profile) == []
+
+    def test_an_exception_on_one_phrase_does_not_cover_another(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_loader, "_RULES_PATH", _write_rules(tmp_path, self.RULES))
+
+        lines = _prefilter_target_overlap_issues(PROFILE_WITH_TARGET)
+
+        assert any("software" in line for line in lines[1:])
+
+    def test_a_match_across_a_comma_honours_the_exception_in_the_phrases_it_touches(self, monkeypatch, tmp_path):
+        rules = self.RULES.replace('"Engineer"', '"Director, Platform"').replace('"Reliability"', '"Grants"')
+        monkeypatch.setattr(config_loader, "_RULES_PATH", _write_rules(tmp_path, rules))
+
+        assert _prefilter_target_overlap_issues("## Target Roles\n\nGrants Director, Platform\n") == []
+        assert _prefilter_target_overlap_issues("## Target Roles\n\nDirector, Platform, Grants\n")

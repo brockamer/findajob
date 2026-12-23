@@ -192,3 +192,23 @@ def test_pick_ties_and_jobs_are_random_across_seeds() -> None:
     a = rules[0]
     two = [cand("a1", a), cand("a2", a)]
     assert {tra.pick(two, {}, 1, random.Random(s))[0].job_id for s in range(20)} == {"a1", "a2"}
+
+
+def test_rules_hiding_leaves_out_a_rule_whose_own_exception_matches(cfg: None) -> None:
+    rules = [("operator_added", f" {SHIFT}"), ("spam", DESK), ("auto_added", SHIFT)]
+    exceptions = {("operator_added", SHIFT): (r"\bnights?\b",)}
+    title = "Night Front Desk Shift Supervisor"
+    assert tra.rules_hiding(title, rules, [], exceptions) == [("spam", DESK), ("auto_added", SHIFT)]
+    assert tra.rules_hiding("Day Shift Supervisor", rules[:1], [], exceptions) == [("operator_added", SHIFT)]
+
+
+def test_find_candidates_honours_exceptions(cfg: None, conn: sqlite3.Connection) -> None:
+    seed(conn, "excepted", title="Night Shift Supervisor")
+    seed(conn, "hidden", title="Day Shift Supervisor")
+    seed(conn, "other_rule", title="Night Front Desk Shift Supervisor")
+    exceptions = {("operator_added", SHIFT): (r"\bnights?\b",)}
+    found = tra.find_candidates(conn, ["excepted", "hidden", "other_rule"], RULES, [], exceptions)
+    assert [(c.job_id, c.rule) for c in found] == [
+        ("hidden", ("operator_added", SHIFT)),
+        ("other_rule", ("spam", DESK)),
+    ]
