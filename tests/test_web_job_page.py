@@ -1460,7 +1460,8 @@ def test_the_posting_line_after_applying(base: Path, applied_at: str | None, exp
 def test_the_posting_line_sits_under_open_the_posting(base: Path) -> None:
     add_posting_check(base, seed_job(base), **_GONE)
     html = _page(base)
-    head = html[html.index('class="job-head"') : html.index("</header>")]
+    start = html.index('class="job-head"')
+    head = html[start : html.index("</header>", start)]
     assert head.index("Open the posting") < head.index(f'<p class="muted">{_CLOSED}</p>')
 
 

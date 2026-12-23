@@ -98,8 +98,9 @@ def add_posting_check(
     conn = _connect(base)
     try:
         conn.execute(
-            "INSERT INTO posting_checks (job_id, board, last_seen_at, missed_at, closed_at) VALUES (?, ?, ?, ?, ?)",
-            (job_id, "greenhouse/lakeside", seen, missed, closed),
+            "INSERT INTO posting_checks (job_id, board, first_seen_at, last_seen_at, missed_at, closed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (job_id, "greenhouse/lakeside", seen, seen, missed, closed),
         )
         conn.commit()
     finally:
