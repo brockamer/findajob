@@ -1044,6 +1044,24 @@ button.chip:hover {
   margin: 8px 0;
   padding: 0;
 }
+.accept-offer[inert] {
+  opacity: 0.6;
+}
+.accept-step {
+  margin: 14px 0;
+}
+.accept-step label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 600;
+}
+.accept-step label input {
+  margin-top: 4px;
+}
+.accept-step p {
+  margin: 4px 0;
+}
 .doc-actions audio {
   max-width: 100%;
 }

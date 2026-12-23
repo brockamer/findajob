@@ -1,8 +1,10 @@
 """Words and result parameters for "I accepted this offer" (#1468).
 
-Every sentence the flow shows is here, except two: the badge label is
-:data:`findajob.web.job_story.OFFER_ACCEPTED_LABEL` (``BADGE`` is the same string) and the
-pause failure line is :data:`findajob.web.pause_words.ACCEPT_PAUSE_FAILED`. Counted sentences
+Every sentence the flow shows is here, except these: the badge label is
+:data:`findajob.web.job_story.OFFER_ACCEPTED_LABEL` (``BADGE`` is the same string), the two
+buttons are ``job_actions.ACCEPT_LABEL`` and ``UNACCEPT_LABEL`` (``BUTTON`` and
+``UNACCEPT_BUTTON``), and the pause failure line is
+:data:`findajob.web.pause_words.ACCEPT_PAUSE_FAILED`. Counted sentences
 are ``(one, many)`` pairs for :func:`findajob.web.all_jobs_bulk.count_words`.
 
 How the routes and templates use it:
@@ -33,15 +35,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from findajob import actions, search_pause
-from findajob.web import job_story, pause_words
+from findajob.web import job_actions, job_story, pause_words
 from findajob.web.all_jobs_bulk import MAX_NAMED, count_words
 from findajob.web.return_to import parse_fingerprint
 
 # ── button and badge ─────────────────────────────────────────────────────────
 
-BUTTON = "I accepted this offer"
+BUTTON = job_actions.ACCEPT_LABEL
 BADGE = job_story.OFFER_ACCEPTED_LABEL
-UNACCEPT_BUTTON = "I didn't accept this offer"
+UNACCEPT_BUTTON = job_actions.UNACCEPT_LABEL
 
 # ── sheet ────────────────────────────────────────────────────────────────────
 
