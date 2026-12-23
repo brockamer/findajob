@@ -271,6 +271,36 @@ def test_same_role_on_any_company_board_holds_back_a_miss(conn: sqlite3.Connecti
     assert (counts.missed, counts.held) == (0, 1)
 
 
+@pytest.mark.parametrize("own", [(), (report("other", complete=False),)], ids=("no-list", "partial-list"))
+def test_same_role_elsewhere_clears_the_marks_without_a_list_of_the_own_board(
+    conn: sqlite3.Connection, own: tuple[BoardReport, ...]
+) -> None:
+    add_job(conn, "a")
+    run(conn, at(1), report("a"))
+    run(conn, at(2), report("other"))
+    run(conn, at(3), report("other"))
+    assert marks(conn, "a") == (True, True)
+
+    counts = run(conn, at(4), *own, report("new", board="ashby_json/northwind"), rows=(_listed("ashby_json"),))
+
+    assert counts.held == 1
+    assert marks(conn, "a") == (False, False)
+
+
+def test_a_list_that_names_one_posting_twice_shows_no_absence(conn: sqlite3.Connection) -> None:
+    base = "https://boards.greenhouse.io/northwind/jobs/"
+    add_job(conn, "a", base + "1")
+    add_job(conn, "b", base + "2")
+    board = "greenhouse_json/northwind"
+    run(conn, at(1), BoardReport(board, frozenset({base + "1", base + "2"}), True))
+    twice = BoardReport(board, frozenset({base + "1?src=x", base + "1?src=y"}), True)
+
+    for day in (2, 3):
+        counts = run(conn, at(day), twice)
+        assert (counts.seen, counts.missed, counts.closed) == (1, 0, 0)
+    assert marks(conn, "b") == (False, False)
+
+
 def test_same_role_from_a_search_result_does_not_hold_back_a_miss(conn: sqlite3.Connection) -> None:
     add_job(conn, "a")
     run(conn, at(1), report("a"))

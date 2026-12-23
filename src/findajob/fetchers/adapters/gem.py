@@ -157,9 +157,10 @@ class GemAdapter:
 
         rows: list[dict] = []
         for posting in postings[: self._PER_BOARD_CAP]:
-            ext_id = posting.get("extId", "")
-            if not ext_id:
+            url = self._posting_url(slug, posting)
+            if url is None:
                 continue
+            ext_id = posting["extId"]
 
             detail_data = self._graphql(
                 "ExternalJobPostingQuery",
@@ -174,7 +175,7 @@ class GemAdapter:
                 {
                     "title": clean_title(detail.get("title") or posting.get("title", "")),
                     "company": company,
-                    "url": self._posting_url(slug, posting),
+                    "url": url,
                     "location": location,
                     "source": self.source_label,
                     "description": detail.get("descriptionHtml", ""),
@@ -186,9 +187,11 @@ class GemAdapter:
         return rows
 
     def _posting_url(self, slug: str, posting: object) -> str | None:
-        """The address of one listed posting, or None when it has none."""
+        """The address of one listed posting, or None when it has no usable id."""
         ext_id = posting.get("extId") if isinstance(posting, dict) else None
-        return self._JOB_URL_TEMPLATE.format(slug=slug, ext_id=ext_id) if ext_id else None
+        if not isinstance(ext_id, str) or not ext_id.strip():
+            return None
+        return self._JOB_URL_TEMPLATE.format(slug=slug, ext_id=ext_id)
 
     @staticmethod
     def _is_missing_board(data: dict) -> bool:

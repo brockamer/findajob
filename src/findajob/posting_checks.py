@@ -113,9 +113,12 @@ def record_run(
     boards_of: dict[str, set[str]] = {}
     complete: dict[str, bool] = {}
     for report in reports:
-        complete[report.board] = report.complete and complete.get(report.board, True)
-        for url in report.urls:
-            boards_of.setdefault(posting_key(url), set()).add(report.board)
+        keys = {posting_key(url) for url in report.urls}
+        # Two addresses of one posting may hide a missing one behind a total that matches.
+        whole = report.complete and len(keys) == len(report.urls)
+        complete[report.board] = whole and complete.get(report.board, True)
+        for key in keys:
+            boards_of.setdefault(key, set()).add(report.board)
 
     same_role = {
         fingerprint(row["title"], row.get("company") or "", row.get("location") or "")
@@ -176,12 +179,15 @@ def record_run(
                     gone_since.setdefault(check.board, []).append(start)
             if listed_on:
                 continue
-            if check is not None and complete.get(check.board, False):
-                if role_offered:
-                    counts.held += 1
-                    marks.append((None, None, job_id))
-                else:
-                    absent.append(check)
+            if check is None:
+                continue
+            whole = complete.get(check.board, False)
+            # An offer of the same role clears old marks even when the job's own board sent no whole list.
+            if role_offered and (whole or check.missed_at is not None):
+                counts.held += 1
+                marks.append((None, None, job_id))
+            elif whole and not role_offered:
+                absent.append(check)
 
         for times in (*open_since.values(), *gone_since.values()):
             times.sort()

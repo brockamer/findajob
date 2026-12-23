@@ -346,7 +346,7 @@ def test_fetch_live_board_with_zero_postings_is_not_reported_missing(feed_urls) 
 # ───────────────────── board reports (#1485) ─────────────────────
 
 
-def _list_data(*ext_ids: str) -> dict:
+def _list_data(*ext_ids: object) -> dict:
     postings = [{"extId": i, "title": "Planner", "locations": []} for i in ext_ids]
     return {"oatsExternalJobPostings": {"jobPostings": postings}, "jobBoardExternal": {"teamDisplayName": "Northwind"}}
 
@@ -415,6 +415,24 @@ def test_board_report_with_a_posting_without_address_is_incomplete(feed_urls) ->
 
     assert report.complete is False
     assert report.urls == {"https://jobs.gem.com/northwind/a1"}
+
+
+@pytest.mark.parametrize("bad", ["  ", True, 7, {"id": "a"}, ["a"]], ids=("blank", "bool", "int", "dict", "list"))
+def test_a_posting_with_an_unusable_id_makes_the_report_incomplete_and_no_row(feed_urls, bad: object) -> None:
+    adapter = _northwind(feed_urls)
+    with (
+        patch(
+            "findajob.fetchers.adapters.gem.requests.post",
+            side_effect=_fake_post({"northwind": _batch_response(_list_data("a1", bad))}),
+        ),
+        patch("findajob.fetchers.adapters.gem.time.sleep"),
+    ):
+        rows = adapter.fetch([])
+
+    (report,) = adapter.board_reports
+    assert report.complete is False
+    assert report.urls == {"https://jobs.gem.com/northwind/a1"}
+    assert [row["url"] for row in rows] == ["https://jobs.gem.com/northwind/a1"]
 
 
 def test_board_report_of_an_empty_board_is_incomplete(feed_urls) -> None:
