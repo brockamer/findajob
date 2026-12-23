@@ -1406,3 +1406,261 @@ class TestRejectReasonAlias:
         self._point(monkeypatch, tmp_path)
         with pytest.raises(ConfigError, match="not in reasons"):
             config_loader.save_reject_reasons(("Alpha",), frozenset({"Alpha", "Typo Label"}))
+
+
+# ── Per-rule exceptions (#1537) ───────────────────────────────────────────────
+
+_GRANT_RULE = r"\bprogram\s+director\b"
+_OTHER_RULE = r"\bbus\s+driver\b"
+_EXC = r"\bgrants?\b"
+_GRANT_KEY = ("operator_added", _GRANT_RULE)
+
+_TWO_RULES = f"""\
+hard_rejects:
+  operator_added:
+    - '{_GRANT_RULE}'
+    - '{_OTHER_RULE}'
+"""
+
+_NARROWED = (
+    _TWO_RULES
+    + f"""\
+rule_exceptions:
+  - category: 'operator_added'
+    pattern: '{_GRANT_RULE}'
+    except:
+      - '{_EXC}'
+"""
+)
+
+
+@pytest.fixture
+def rules_file(tmp_path, monkeypatch):
+    path = tmp_path / "prefilter_rules.yaml"
+    path.write_text(_TWO_RULES)
+    monkeypatch.setattr(config_loader, "_RULES_PATH", path)
+    config_loader._reset_cache()
+    yield path
+    config_loader._reset_cache()
+
+
+class TestRuleExceptionsLoad:
+    def test_a_file_without_the_key_loads_as_before(self, rules_file):
+        reject_re, suppressor_re, narrowed = config_loader.load_title_rules()
+        assert (reject_re, suppressor_re) == config_loader.load_hard_reject_rules()
+        assert reject_re.pattern == f"(?:{_GRANT_RULE})|(?:{_OTHER_RULE})"
+        assert narrowed is None
+        assert config_loader.load_rule_exceptions() == {}
+
+    def test_the_narrowed_rules_split_plain_from_excepted(self, rules_file):
+        rules_file.write_text(_NARROWED)
+        _, _, narrowed = config_loader.load_title_rules()
+        assert narrowed is not None
+        assert [r.pattern for r in narrowed.plain] == [f"(?:{_OTHER_RULE})"]
+        assert [(r.pattern, [e.pattern for e in es]) for r, es in narrowed.excepted] == [
+            (f"(?:{_GRANT_RULE})", [f"(?:{_EXC})"])
+        ]
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC,)}
+
+    def test_two_entries_for_one_rule_merge_and_a_padded_rule_still_pairs(self, rules_file):
+        rules_file.write_text(
+            f"hard_rejects:\n  operator_added:\n    - '  {_GRANT_RULE}'\n"
+            "rule_exceptions:\n"
+            f"  - {{category: operator_added, pattern: '{_GRANT_RULE} ', except: ['a', 'b']}}\n"
+            f"  - {{category: operator_added, pattern: '{_GRANT_RULE}', except: ['b', 'c']}}\n"
+        )
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: ("a", "b", "c")}
+        _, _, narrowed = config_loader.load_title_rules()
+        assert narrowed is not None and not narrowed.plain and len(narrowed.excepted) == 1
+
+    def test_an_orphan_entry_loads_and_narrows_nothing(self, rules_file):
+        rules_file.write_text(_TWO_RULES + "rule_exceptions:\n  - {category: spam, pattern: x, except: [y]}\n")
+        assert config_loader.load_title_rules()[2] is None
+        assert config_loader.load_rule_exceptions() == {("spam", "x"): ("y",)}
+
+    @pytest.mark.parametrize(
+        "block",
+        [
+            "rule_exceptions: {a: b}",
+            "rule_exceptions: [text]",
+            "rule_exceptions: [{category: a, pattern: b}]",
+            "rule_exceptions: [{category: a, except: [c]}]",
+            "rule_exceptions: [{category: a, pattern: b, except: [c], extra: 1}]",
+            "rule_exceptions: [{category: 1, pattern: b, except: [c]}]",
+            "rule_exceptions: [{category: a, pattern: 1, except: [c]}]",
+            "rule_exceptions: [{category: a, pattern: b, except: c}]",
+            "rule_exceptions: [{category: a, pattern: b, except: [1]}]",
+            "rule_exceptions: [{category: a, pattern: b, except: ['(']}]",
+            "rule_exceptions: [{category: a, pattern: b, except: ['(?i)c']}]",
+        ],
+    )
+    @pytest.mark.parametrize("loader", ["load_title_rules", "load_hard_reject_patterns", "load_rule_exceptions"])
+    def test_a_wrong_shape_or_pattern_is_refused_by_every_loader(self, rules_file, block, loader):
+        rules_file.write_text(_TWO_RULES + block + "\n")
+        with pytest.raises(ConfigError):
+            getattr(config_loader, loader)()
+
+
+class TestRuleExceptionsThreadOrder:
+    """A matcher must never see the rules without their exceptions: that would hide a wanted job for good."""
+
+    @staticmethod
+    def _trace(function, run):
+        """Run ``run`` and record, before every line of ``function``, whether the invariant holds."""
+        import sys
+
+        broken: list[int] = []
+
+        def line(frame, event, arg):
+            if config_loader._hard_reject_cache is not None and config_loader._narrowed_rules_cache is None:
+                broken.append(frame.f_lineno)
+            return line
+
+        def call(frame, event, arg):
+            return line if frame.f_code is function.__code__ else None
+
+        previous = sys.gettrace()
+        sys.settrace(call)
+        try:
+            run()
+        finally:
+            sys.settrace(previous)
+        return broken
+
+    def test_the_narrowed_value_is_set_whenever_the_cache_is_while_loading(self, rules_file):
+        rules_file.write_text(_NARROWED)
+        config_loader._reset_cache()
+        load = config_loader.load_hard_reject_rules
+        assert self._trace(load, load) == []
+        assert config_loader._narrowed_rules_cache is not None
+
+    def test_and_while_resetting(self, rules_file):
+        rules_file.write_text(_NARROWED)
+        config_loader._reset_cache()
+        config_loader.load_hard_reject_rules()
+        reset = config_loader._reset_cache
+        assert self._trace(reset, reset) == []
+        assert config_loader._narrowed_rules_cache is None
+
+    def test_a_reset_between_the_two_reads_does_not_lose_the_exceptions(self, rules_file, monkeypatch):
+        rules_file.write_text(_NARROWED)
+        config_loader._reset_cache()
+        real = config_loader.load_hard_reject_rules
+        calls: list[int] = []
+
+        def load_then_reset():
+            loaded = real()
+            if not calls:
+                config_loader._reset_cache()
+            calls.append(1)
+            return loaded
+
+        monkeypatch.setattr(config_loader, "load_hard_reject_rules", load_then_reset)
+        assert config_loader.load_title_rules()[2] is not None
+
+
+class TestRuleExceptionsWriters:
+    def test_adding_and_removing_another_rule_keeps_them(self, rules_file):
+        rules_file.write_text(_NARROWED)
+        config_loader.add_prefilter_title_pattern(r"\bline\s+cook\b")
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC,)}
+        config_loader.remove_prefilter_title_pattern(_OTHER_RULE)
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC,)}
+
+    def test_removing_the_narrowed_rule_drops_them(self, rules_file):
+        rules_file.write_text(_NARROWED)
+        config_loader.remove_prefilter_title_pattern(_GRANT_RULE)
+        assert config_loader.load_rule_exceptions() == {}
+        assert "rule_exceptions" not in rules_file.read_text()
+
+    def test_adding_a_rule_drops_exceptions_left_over_for_it(self, rules_file):
+        rules_file.write_text(_NARROWED.replace(f"    - '{_GRANT_RULE}'\n", "", 1))
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC,)}
+        config_loader.add_prefilter_title_pattern(_GRANT_RULE)
+        assert config_loader.load_rule_exceptions() == {}
+
+    def test_adding_a_twin_of_a_padded_rule_keeps_its_exceptions(self, rules_file):
+        rules_file.write_text(_NARROWED.replace(f"    - '{_GRANT_RULE}'", f"    - ' {_GRANT_RULE}'", 1))
+        config_loader.add_prefilter_title_pattern(_GRANT_RULE)
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC,)}
+
+    def test_set_replace_and_clear_round_trip(self, rules_file):
+        config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [_EXC, _EXC, r"\bO'Brien\b"])
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC, r"\bO'Brien\b")}
+        config_loader.set_title_rule_exceptions("operator_added", f" {_GRANT_RULE} ", [r"\bfood\b"])
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (r"\bfood\b",)}
+        config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [])
+        assert config_loader.load_rule_exceptions() == {}
+        assert "rule_exceptions" not in rules_file.read_text()
+        assert config_loader.load_hard_reject_patterns()[0] == [
+            ("operator_added", _GRANT_RULE),
+            ("operator_added", _OTHER_RULE),
+        ]
+
+    @pytest.mark.parametrize(
+        ("category", "pattern"),
+        [("spam", _GRANT_RULE), ("operator_added", r"\bnot\s+there\b")],
+    )
+    def test_the_setter_refuses_an_unknown_rule(self, rules_file, category, pattern):
+        with pytest.raises(ConfigError):
+            config_loader.set_title_rule_exceptions(category, pattern, [_EXC])
+        assert rules_file.read_text() == _TWO_RULES
+
+    @pytest.mark.parametrize("bad", ["", "  ", "x*", r"\b", "(", "(?i)x", "a\nb", "a\tb"])
+    def test_the_setter_refuses_an_exception_it_cannot_use(self, rules_file, bad):
+        with pytest.raises(config_loader.PatternError):
+            config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [_EXC, bad])
+        assert rules_file.read_text() == _TWO_RULES
+
+    def test_a_failed_replace_leaves_the_file_intact(self, rules_file, monkeypatch):
+        import os
+
+        def boom(*_args):
+            raise OSError("disk")
+
+        monkeypatch.setattr(os, "replace", boom)
+        with pytest.raises(OSError):
+            config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [_EXC])
+        assert rules_file.read_text() == _TWO_RULES
+        assert list(rules_file.parent.glob("*.tmp")) == []
+
+    @pytest.mark.parametrize("second", ["add", "set", "remove"])
+    def test_a_second_writer_waits_for_the_first(self, rules_file, monkeypatch, second):
+        import os
+        import threading
+
+        real = os.replace
+        inside, release = threading.Event(), threading.Event()
+
+        def slow_replace(src, dst):
+            if not inside.is_set():
+                inside.set()
+                assert release.wait(10)
+            real(src, dst)
+
+        monkeypatch.setattr(os, "replace", slow_replace)
+        writers = {
+            "add": lambda: config_loader.add_prefilter_title_pattern(r"\bline\s+cook\b"),
+            "set": lambda: config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [_EXC]),
+            "remove": lambda: config_loader.remove_prefilter_title_pattern(_OTHER_RULE),
+        }
+        first_name = "set" if second != "set" else "add"
+        first = threading.Thread(target=writers[first_name])
+        other = threading.Thread(target=writers[second])
+        first.start()
+        assert inside.wait(10)
+        other.start()
+        other.join(0.3)
+        waited = other.is_alive()
+        release.set()
+        first.join(10)
+        other.join(10)
+        assert waited
+        rules = [p for _, p in config_loader.load_hard_reject_patterns()[0]]
+        exceptions = config_loader.load_rule_exceptions()
+        if "set" in (first_name, second):
+            assert exceptions == {_GRANT_KEY: (_EXC,)}
+        if "add" in (first_name, second):
+            assert r"\bline\s+cook\b" in rules
+        if "remove" in (first_name, second):
+            assert _OTHER_RULE not in rules
