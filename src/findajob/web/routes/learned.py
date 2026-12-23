@@ -9,7 +9,8 @@ The unsafe routes under ``/learned`` are five plain forms. Show, Keep, narrow an
 removes a rule the user added, through ``user_rules.request_remove_title_rule``, and answers 303 to this page
 (``next=learned``) or to the rules page (``next=rules``). Undo of a suggested rule is a plain form to the
 existing ``POST /board/filter-proposals/{id}/revert`` with ``next=learned`` or ``next=rules``. Both routes
-answer with a fixed notice code (``?done=rule_undone``, ``?done=my_rule_undone`` or ``?action_error=rule_gone``);
+answer with a fixed notice code (``?done=rule_undone``, ``?done=my_rule_undone``, ``?action_error=rule_gone`` or
+``rule_not_saved``);
 :func:`findajob.web.learned.page_notice` turns only those into a sentence, and any other value shows nothing
 and is never echoed.
 
@@ -120,9 +121,7 @@ def learned_page(
     with read_snapshot(db):
         match = learned.match_summary(db)
         reasons = learned.passed_reasons(db)
-        card = learned.rules_card(
-            db, mine, title_rules=patterns, exceptions=exceptions, today=today, tz=tz, now=now
-        )
+        card = learned.rules_card(db, mine, title_rules=patterns, exceptions=exceptions, today=today, tz=tz, now=now)
         emails = learned.emails_confirmed(db, now=now, tz=tz)
     return request.app.state.templates.TemplateResponse(
         request=request,
@@ -161,10 +160,11 @@ def undo_my_rule(
     result = user_rules.request_remove_title_rule(db, rule_id)
     removed = result.status == "done"
     done_n = result.restored or None if removed else None
+    error = f"rule_{result.status}"  # ``rule_gone`` or ``rule_not_saved``
     if wants_learned(next):
-        target = learned_url(done="my_rule_undone", n=done_n) if removed else learned_url(error="rule_gone")
+        target = learned_url(done="my_rule_undone", n=done_n) if removed else learned_url(error=error)
     else:
-        target = rules_url(done="my_rule_undone", n=done_n) if removed else rules_url(error="rule_gone")
+        target = rules_url(done="my_rule_undone", n=done_n) if removed else rules_url(error=error)
     return RedirectResponse(url=target, status_code=303)
 
 
@@ -186,14 +186,14 @@ def show_title_rule(
     """Show these jobs again: remove the rule through the one gate; the good matches it hid come back.
 
     A plain form. The answer carries ``done=rule_shown`` and ``n``, the good matches restored, or
-    ``action_error=rule_gone`` when the rule is no longer there. ``rule_id`` is 16 lowercase hex characters,
-    any other shape is a 404.
+    ``action_error`` ``rule_gone`` (the rule is no longer there) or ``rule_not_saved``. ``rule_id`` is 16 lowercase
+    hex characters, any other shape is a 404.
     """
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)
     result = user_rules.request_remove_title_rule(db, rule_id)
     if result.status != "done":
-        return _answer(next, error="rule_gone")
+        return _answer(next, error=f"rule_{result.status}")
     return _answer(next, done="rule_shown", n=result.restored)
 
 
@@ -206,8 +206,9 @@ def keep_title_rule(
     """Keep hiding them: record the decision, so the rule is asked about again only when new checks arrive."""
     if _RULE_ID.fullmatch(rule_id) is None:
         raise HTTPException(status_code=404)
-    if user_rules.request_keep_title_rule(db, rule_id) != "done":
-        return _answer(next, error="rule_gone")
+    status = user_rules.request_keep_title_rule(db, rule_id)
+    if status != "done":
+        return _answer(next, error=f"rule_{status}")
     return _answer(next, done="rule_kept")
 
 

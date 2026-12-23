@@ -329,8 +329,8 @@ def test_a_revert_that_cannot_read_the_rules_changes_nothing(conn, base, extra):
     assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (pid,)).fetchone()[0] == "applied"
     assert job(conn, "j2")[:3] == (1, None, "prefilter_stage1")
     assert path.read_bytes() == before and changes(base) == []
-    # The removal gate answers as it does for any rules file it cannot read.
-    assert user_rules.request_remove_title_rule(conn, user_rules.rule_id("auto_added", AUTO)).status == "gone"
+    # The removal gate does not say the rule is gone: it may still be there.
+    assert user_rules.request_remove_title_rule(conn, user_rules.rule_id("auto_added", AUTO)).status == "not_saved"
     assert not conn.in_transaction and path.read_bytes() == before
 
 

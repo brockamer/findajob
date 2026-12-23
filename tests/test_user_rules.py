@@ -146,14 +146,22 @@ def test_the_pattern_only_hash_of_an_auto_added_rule_is_not_its_id(
     assert _changes(base) == []
 
 
-def test_a_config_error_from_the_remover_is_gone(
-    base: Path, rules: Path, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "error,status", [(config_loader.RuleNotFound, "gone"), (ConfigError, "not_saved")], ids=["gone", "unreadable"]
+)
+def test_what_a_config_error_from_the_remover_answers(
+    base: Path,
+    rules: Path,
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    error: type[Exception],
+    status: str,
 ) -> None:
     def refuse(*_a: object, **_kw: object) -> typing.NoReturn:
-        raise ConfigError("not found")
+        raise error("no")
 
     monkeypatch.setattr(config_loader, "remove_prefilter_title_pattern", refuse)
-    assert user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id).status == "gone"
+    assert user_rules.request_remove_title_rule(conn, user_rules.title_rules()[0].id).status == status
     assert _changes(base) == []
     assert not conn.in_transaction
 

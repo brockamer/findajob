@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from findajob import filter_proposals, search_pause
+from findajob.audit import log_event
 from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
 from findajob.timeutil import local_tz, today_local
@@ -171,9 +172,7 @@ def index(
         rows = db.execute(
             "SELECT * FROM filter_proposals WHERE status='pending' ORDER BY created_at DESC, id DESC"
         ).fetchall()
-        card = learned.rules_card(
-            db, mine, title_rules=patterns, exceptions=exceptions, today=today_local(tz), tz=tz
-        )
+        card = learned.rules_card(db, mine, title_rules=patterns, exceptions=exceptions, today=today_local(tz), tz=tz)
         passed = _path_a(db)
     items = [_item(r) for r in rows]
     templates = request.app.state.templates
@@ -316,8 +315,24 @@ def revert(
     with a fixed notice code. ``next`` is a name, never a URL; any other value, and every HTMX request, is
     answered exactly as before. ``next=next`` (Undo in the Next steps notice after Hide them, #1559) is the
     same: 303 to ``/next/?done=rule_undone``, or ``action_error=rule_gone``.
+
+    A rules file that cannot be read changes nothing and answers ``action_error=rule_not_saved``: on the page
+    ``next`` names, else on the rules page, which an HTMX request is sent to with ``HX-Redirect`` so that
+    the rule's row is not swapped away.
     """
-    reverted = filter_proposals.revert_proposal(db, proposal_id)
+    try:
+        reverted = filter_proposals.revert_proposal(db, proposal_id)
+    except ConfigError as exc:
+        log_event("filter_proposal_revert_not_saved", error=type(exc).__name__)
+        if request.headers.get("HX-Request"):
+            return HTMLResponse("", headers={"HX-Redirect": rules_url(error="rule_not_saved")})
+        if wants_next(next):
+            target = next_url(error="rule_not_saved")
+        elif wants_learned(next):
+            target = learned_url(error="rule_not_saved")
+        else:
+            target = rules_url(error="rule_not_saved")
+        return RedirectResponse(url=target, status_code=303)
     if not request.headers.get("HX-Request"):
         done, error = ("rule_undone", None) if reverted else (None, "rule_gone")
         if wants_next(next):

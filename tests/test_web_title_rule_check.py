@@ -533,3 +533,86 @@ def test_the_narrowing_notices_on_next_and_learned(client: TestClient, query: st
 )
 def test_the_words_of_an_offer(words: list[str], shown: str) -> None:
     assert learned.quoted_words(words) == shown
+
+
+# ── a change that could not be saved (#1537) ──────────────────────────────────
+
+NEXT_AND_LEARNED = [("next", "/next/"), ("learned", "/learned/")]
+
+
+@pytest.mark.parametrize("next_value,page", NEXT_AND_LEARNED)
+@pytest.mark.parametrize("status,code", [("not_saved", "rule_not_saved"), ("gone", "rule_gone")])
+def test_a_keep_that_fails_says_which_way(
+    base: Path, monkeypatch: pytest.MonkeyPatch, next_value: str, page: str, status: str, code: str
+) -> None:
+    monkeypatch.setattr(user_rules, "request_keep_title_rule", lambda db, rid: status)
+    r = _no_redirects(base).post(f"/learned/title-rules/{RID}/keep", data={"next": next_value})
+    assert r.status_code == 303 and r.headers["location"] == f"{page}?action_error={code}"
+
+
+@pytest.mark.parametrize(
+    "url,next_value,location",
+    [
+        (f"/learned/title-rules/{RID}/show", "next", "/next/?action_error=rule_not_saved"),
+        (f"/learned/title-rules/{RID}/show", "learned", "/learned/?action_error=rule_not_saved"),
+        (f"/learned/my-rules/{RID}/undo", "learned", "/learned/?action_error=rule_not_saved"),
+        (f"/learned/my-rules/{RID}/undo", "rules", "/board/filter-proposals/?action_error=rule_not_saved#in-use"),
+    ],
+)
+def test_a_removal_with_an_unreadable_rules_file_is_not_called_undone(
+    base: Path, rules_path: Path, url: str, next_value: str, location: str
+) -> None:
+    rules_path.write_text("hard_rejects: [unclosed", encoding="utf-8")
+    config_loader._reset_cache()
+    web = _no_redirects(base)
+    r = web.post(url, data={"next": next_value})
+    assert r.status_code == 303 and r.headers["location"] == location
+    text = visible_text(web.get(location).text)
+    assert NOT_SAVED in text and "already undone" not in text
+
+
+def _applied_rule(base: Path, rules_path: Path) -> int:
+    rules_path.write_text("hard_rejects: [unclosed", encoding="utf-8")
+    config_loader._reset_cache()
+    conn = _connect(base)
+    try:
+        cur = conn.execute(
+            "INSERT INTO filter_proposals (pattern, pattern_norm, category, status, decided_at, support_sample, "
+            "affected_jobs) VALUES (?, ?, 'auto_added', 'applied', '2026-03-10 09:00:00', '[]', '[]')",
+            (SHIFT, SHIFT),
+        )
+        conn.commit()
+        return int(cur.lastrowid or 0)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    "next_value,location",
+    [
+        ("next", "/next/?action_error=rule_not_saved"),
+        ("learned", "/learned/?action_error=rule_not_saved"),
+        ("rules", "/board/filter-proposals/?action_error=rule_not_saved#in-use"),
+        ("", "/board/filter-proposals/?action_error=rule_not_saved#in-use"),
+    ],
+)
+def test_a_revert_with_an_unreadable_rules_file_says_it_was_not_saved(
+    base: Path, rules_path: Path, next_value: str, location: str
+) -> None:
+    proposal = _applied_rule(base, rules_path)
+    web = _no_redirects(base)
+    r = web.post(f"/board/filter-proposals/{proposal}/revert", data={"next": next_value})
+    assert r.status_code == 303 and r.headers["location"] == location
+    assert NOT_SAVED in visible_text(web.get(location).text)
+    conn = _connect(base)
+    try:
+        assert conn.execute("SELECT status FROM filter_proposals WHERE id=?", (proposal,)).fetchone()[0] == "applied"
+    finally:
+        conn.close()
+
+
+def test_an_htmx_revert_that_cannot_be_saved_leaves_the_row(base: Path, rules_path: Path) -> None:
+    proposal = _applied_rule(base, rules_path)
+    r = _no_redirects(base).post(f"/board/filter-proposals/{proposal}/revert", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert r.headers["HX-Redirect"] == "/board/filter-proposals/?action_error=rule_not_saved#in-use"

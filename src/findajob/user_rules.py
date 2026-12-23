@@ -58,7 +58,7 @@ class TitleRule:
 class TitleRuleRemoval:
     """What :func:`request_remove_title_rule` did: ``status`` and how many good matches came back."""
 
-    status: Literal["done", "gone"]
+    status: Literal["done", "gone", "not_saved"]
     restored: int = 0
 
 
@@ -121,13 +121,14 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
     """Remove the title rule with ``rule_id`` (any category); the one gate every removal passes.
 
     Re-reads the rules, so an id that is no longer there answers ``"gone"``; so does a
-    ``ConfigError`` from the remover (the rule left between the read and the write, or the file
-    cannot be read as rules). The write lock (``BEGIN IMMEDIATE``, unless a transaction is already
+    ``config_loader.RuleNotFound`` from the remover (the rule left between the read and the write).
+    Any other ``ConfigError`` answers ``"not_saved"`` with nothing changed: the file cannot be read
+    as rules, so the rule may still be there. The write lock (``BEGIN IMMEDIATE``, unless a transaction is already
     open) is taken before the rules file changes, so a ``sqlite3.OperationalError`` from it, like an
     ``OSError`` from the remover, propagates with nothing changed and the user can retry. An
     ``auto_added`` rule with an applied proposal is removed through
     ``filter_proposals.revert_proposal_count``, which takes the lock and writes its own history row; a
-    rules file it cannot read is ``"gone"`` too, with nothing changed.
+    rules file it cannot read is ``"not_saved"`` too, with nothing changed.
     After any other rule is removed, its checked good matches come back inside that lock
     (``title_rule_audit.after_rule_removed``); any error there or in the commit rolls
     back the restore, is logged as ``title_rule_restore_failed`` and counts as none restored (the
@@ -138,7 +139,7 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
     try:
         rules = all_title_rules()
     except ConfigError:
-        return TitleRuleRemoval("gone")
+        return TitleRuleRemoval("not_saved")
     rule = next((r for r in rules if r.id == rule_id), None)
     if rule is None:
         return TitleRuleRemoval("gone")
@@ -148,15 +149,18 @@ def request_remove_title_rule(conn: sqlite3.Connection, rule_id: str) -> TitleRu
             try:
                 count = filter_proposals.revert_proposal_count(conn, proposal_id)
             except ConfigError:
-                return TitleRuleRemoval("gone")
+                return TitleRuleRemoval("not_saved")
             return TitleRuleRemoval("gone") if count is None else TitleRuleRemoval("done", count)
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")  # the lock comes before the file changes; a failure leaves nothing changed
     try:
         config_loader.remove_prefilter_title_pattern(rule.pattern, rule.category)
-    except ConfigError:
+    except config_loader.RuleNotFound:
         conn.rollback()
         return TitleRuleRemoval("gone")
+    except ConfigError:
+        conn.rollback()
+        return TitleRuleRemoval("not_saved")
     except OSError:
         conn.rollback()
         raise

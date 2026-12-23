@@ -387,3 +387,11 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 - Pages call `page_offers()`. It and `offers()` can raise `ConfigError`, and a page then shows no offer.
 - Narrowing answers `done`, `gone`, `changed` or `not_saved`. Undo and Keep answer `done`, `gone` or `not_saved`.
 - The classic board's "Add exclusion rule" clears a narrowed rule's exceptions too (D6).
+- A rules file that cannot be read answers `not_saved` (string 8) from the removal gate and from the suggested-rule revert too, never "already undone".
+
+## Build state (2026-12-23 UTC)
+
+- Tasks 1 to 7 are built and committed.
+- Tasks 5 and 6: the Verify files of both pass. The full suite has not run, and nothing was checked in a browser.
+- The rules page's title-rule buttons answer on Learned, as Show and Keep already did.
+- "Add exclusion rule" has no text for a clear that cannot be saved: it still answers "duplicate", and the exceptions stay.
