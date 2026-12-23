@@ -734,6 +734,8 @@ def test_another_jobs_history_does_not_count(base):
 
 EXPECTED_CODES = {
     "save_busy",
+    "posting_too_short",
+    "posting_exists",
     "spend_ceiling",
     "sent_kept",
     "queue_full",
@@ -770,6 +772,11 @@ def test_the_approved_sentences_are_used_as_written():
     assert ja.notice("hide_failed") == "findajob couldn't save that. Try again."
     assert ja.notice("hide_no_section") == "findajob couldn't save this to your profile. Add it in Setup instead."
     assert ja.done_notice("hidden") == "findajob will hide jobs like this from now on."
+    assert ja.done_notice("posting_saved") == "Job description saved. You can now make your interview notes."
+    assert ja.notice("posting_exists") == "This job already has a description, so nothing was changed."
+    assert ja.notice("posting_too_short") == (
+        "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
+    )
 
 
 def test_free_kinds_name_the_task_kinds_of_each_refusal():

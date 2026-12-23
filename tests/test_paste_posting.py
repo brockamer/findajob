@@ -19,9 +19,7 @@ from tests.fetch_stand_ins import FETCH_STAND_INS
 from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
 from tests.plain_copy import visible_text
 
-BOX_NONE = (
-    "No job description saved. Paste it here to use interview prep, the study guide, flashcards and the podcast."
-)
+BOX_NONE = "No job description saved. Paste it here to use interview prep, the study guide, flashcards and the podcast."
 BOX_SHORT = (
     "The saved job description is missing or too short. Paste the full one here to use interview prep, "
     "the study guide, flashcards and the podcast."

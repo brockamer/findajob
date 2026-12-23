@@ -87,9 +87,7 @@ PASTE_BOX_SHORT_TEXT = (
     "The saved job description is missing or too short. Paste the full one here to use interview prep, "
     "the study guide, flashcards and the podcast."
 )
-POSTING_TOO_SHORT = (
-    "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
-)
+POSTING_TOO_SHORT = "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
 POSTING_EXISTS = "This job already has a description, so nothing was changed."
 
 NOTICES: dict[str, str] = {
