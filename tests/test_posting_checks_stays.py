@@ -64,6 +64,27 @@ def test_two_partial_lists_in_turn_do_not_shrink_the_board_under_the_minimum(con
         assert _all_marks(conn, others) == [UNTOUCHED] * 4, f"day {day}"
 
 
+def test_partial_lists_that_take_turns_beside_a_job_on_all_of_them(conn: sqlite3.Connection) -> None:
+    """Restarted stays leave a small group; the whole board still shows the drop."""
+    always, never = _jobs(conn, "k", 1), _jobs(conn, "n", 1)
+    turns = [_jobs(conn, prefix, 2) for prefix in "bcd"]
+    run(conn, at(1), report(*always, *never, *[job_id for pair in turns for job_id in pair]))
+
+    for day in range(2, 11):
+        run(conn, at(day), report(*always, *turns[(day - 2) % 3]))
+        assert marks(conn, never[0]) == UNTOUCHED, f"day {day}"
+
+
+def test_a_first_miss_is_not_confirmed_by_a_list_that_lost_the_newer_jobs(conn: sqlite3.Connection) -> None:
+    kept, missing, newer = _jobs(conn, "k", 1), _jobs(conn, "n", 1), _jobs(conn, "b", 5)
+    run(conn, at(1), report(*kept, *missing))
+    run(conn, at(2), report(*kept, *newer))
+
+    for day in range(3, 7):
+        run(conn, at(day), report(*kept))
+        assert not marks(conn, missing[0])[1], f"day {day}"
+
+
 def test_cost_a_real_closure_beside_a_faulty_list_is_never_labelled(conn: sqlite3.Connection) -> None:
     ids, wrong = _jobs(conn, "j", 6), _jobs(conn, "x", 6)
     run(conn, at(1), report(*ids))

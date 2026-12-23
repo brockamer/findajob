@@ -250,7 +250,7 @@ The daily search reads each company job board you follow, and findajob notes whi
 
 A posting counts as closed after it has been seen on the board once and then missed by two daily searches, so it takes at least three. A search that can't read the whole board counts for nothing.
 
-Two things get no label. When more than half of a company's jobs vanish at once (on a board that lists five or more of yours), findajob takes the list to be wrong and labels none of them. And a posting that vanishes while a board you follow still offers the same role (same title, company and location) is not called closed.
+Two things get no label. When more than half of a company's jobs vanish at once (when findajob has five or more of that company's jobs still open), findajob takes the list to be wrong and labels none of them. And a posting that vanishes while a board you follow still offers the same role (same title, company and location) is not called closed.
 
 This works for the company boards you follow other than Workday. A Workday job, a job from any other source that no followed board lists, an outreach job, a duplicate, an archived job and a job you passed on show nothing. "Closed" changes nothing about the job: it stays in the same list with the same match, and you can still act on it.
 

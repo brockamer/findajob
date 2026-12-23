@@ -189,12 +189,17 @@ def record_run(
         for check in absent:
             if check.closed_at is not None:
                 continue
-            # Wrong-list guard, on a board with BIG_DROP_MIN or more open rows: of those whose unbroken stay
-            # started by this one's last sighting, more than half gone counts nothing.
-            # Cost: a real closure is never labelled once every neighbour has restarted its stay.
-            group = bisect_right(open_since[check.board], check.last_seen_at)
-            gone = bisect_right(gone_since[check.board], check.last_seen_at)
-            if open_rows[check.board] >= BIG_DROP_MIN and gone * 2 > group:
+            # Wrong-list guard, on a board with BIG_DROP_MIN or more open rows. Nothing counts when more than
+            # half are gone, either of the whole board or of the rows whose unbroken stay started by this
+            # one's last sighting. Rows that return cannot dilute the second; partial lists that take
+            # turns cannot shrink the first.
+            # Cost: a real closure is never labelled once every neighbour has restarted its stay, or while
+            # rows from an earlier big drop still make up more than half of the board.
+            board_open, board_gone = open_since[check.board], gone_since[check.board]
+            group = bisect_right(board_open, check.last_seen_at)
+            gone = bisect_right(board_gone, check.last_seen_at)
+            big_drop = gone * 2 > group or len(board_gone) * 2 > len(board_open)
+            if open_rows[check.board] >= BIG_DROP_MIN and big_drop:
                 ignored.add(check.board)
                 continue
             if check.missed_at is None:
