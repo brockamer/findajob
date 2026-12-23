@@ -11,8 +11,9 @@ Exit codes:
     3  anonymous probe did not return 401 + WWW-Authenticate: Basic
     4  authenticated probe with configured creds did not return 200, or
        FINDAJOB_AUTH_USER contains ':' (Basic Auth cannot carry it)
-    5  no answer from the local app: it could not be reached, or it took longer
-       than the time limit (the message then says "too slow")
+    5  no usable answer from the local app: it could not be reached, it took
+       longer than the time limit (the message then says "too slow"), or
+       another unexpected exception
 
 The probe targets 127.0.0.1 on ``FINDAJOB_INTERNAL_PORT`` (default 8090),
 matching the port uvicorn is bound to by ``ops/entrypoint.sh``. It requests

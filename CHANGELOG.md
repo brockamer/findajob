@@ -12,7 +12,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
-- **The sign-in check after a start no longer fails because the database is large.** `python -m findajob.web.verify_auth` now requests the About page, which needs the same sign-in but reads no job data, instead of Next steps. When the app takes longer than 10 seconds to answer, the message says "too slow". Every failure still exits non-zero. No migration is required. (#1593)
+- **The sign-in check after a start no longer fails because the database is large.** `python -m findajob.web.verify_auth` now requests the About page, which needs the same sign-in but reads no job data, instead of Next steps. It checks the sign-in only, so it no longer notices when Next steps itself fails to load. When the app takes longer than 10 seconds to answer, the message says "too slow". Every failure still exits non-zero. No migration is required. (#1593)
 
 ## [0.48.5] — 2026-12-23
 

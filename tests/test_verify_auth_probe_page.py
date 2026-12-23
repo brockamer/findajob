@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from findajob import openrouter_credits
 from findajob.onboarding import mark_complete
 from findajob.web import auth, verify_auth
 from findajob.web.app import create_app
@@ -68,6 +69,9 @@ def test_probe_page_reads_no_database_and_calls_no_service(client: TestClient, m
 
         return _refuse
 
+    # With no key the credit lookup returns before it calls out, which would hide a new call.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "not-a-real-key")
+    openrouter_credits.reset_cache_for_tests()
     monkeypatch.setattr(sqlite3, "connect", refuse("the database"))
     monkeypatch.setattr(urllib.request, "urlopen", refuse("the network"))
     assert verify_auth.main() == 0

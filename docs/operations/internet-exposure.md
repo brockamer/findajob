@@ -92,7 +92,7 @@ If `state/data/.env` exists but cannot be read, and the container environment ho
 
 ## Verify after every start
 
-After every `docker compose up -d` (a first start, a rotation, an image upgrade, a rollback), wait a few seconds for the app to bind its port, then run the built-in check inside the container:
+After every `docker compose up -d` (a first start, a rotation, an image upgrade, a rollback), wait until the app answers a request, whatever the answer is. That can take over a minute on a slow machine; if there is no answer after two minutes, take the stack down. Then run the built-in check once inside the container:
 
     docker compose exec -u 1000 scheduler python -m findajob.web.verify_auth   # your PUID for 1000
 
@@ -101,7 +101,7 @@ It reads the pair the way the web process does and requests the About page (`/ab
 - `2`: no complete `FINDAJOB_AUTH_USER` / `FINDAJOB_AUTH_PASS` pair is set.
 - `3`: an anonymous request did not get `401` with `WWW-Authenticate: Basic`.
 - `4`: a request with the credential did not get `200`, or the username contains `:`, which Basic Auth cannot carry.
-- `5`: the app gave no answer, so the gate was not verified. Either it could not be reached, or it took longer than 10 seconds; the message then says "too slow". To keep a normal start from ending here, wait until the app answers a request without a credential with `401`, then run the check once.
+- `5`: the check got no usable answer, so the gate was not verified. Usually the app could not be reached, or it took longer than 10 seconds; the message then says "too slow".
 
 An instance that intentionally has no app-level auth exits `2`: configure auth, or record that exception for the instance.
 
