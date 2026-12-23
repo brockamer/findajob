@@ -117,8 +117,8 @@ cp "$SRC_ENV" "$SCRATCH/state/data/.env"
 chmod 600 "$SCRATCH/state/data/.env"
 
 # Strip perimeter-auth env vars — the throwaway stack must be reachable
-# without HTTP Basic Auth for the /materials/ assertion below. Real stacks
-# gate /materials/ behind FINDAJOB_AUTH_USER/PASS; the smoke doesn't run
+# without HTTP Basic Auth for the page assertions below. Real stacks
+# gate these pages behind FINDAJOB_AUTH_USER/PASS; the smoke doesn't run
 # `verify_auth` (that's a per-stack post-deploy step), so it's safe to
 # drop these here. Idempotent — no-op if the source .env didn't have them.
 sed -i '/^FINDAJOB_AUTH_USER=/d; /^FINDAJOB_AUTH_PASS=/d' "$SCRATCH/state/data/.env"
@@ -151,9 +151,9 @@ jobs-api14
 jobs-api14-indeed
 EOF
 
-# Pre-mark onboarding complete (#148) so /board/ and /materials/ don't
-# 307-redirect to /onboarding/. The smoke seeds all seven config files by hand
-# above; the interview-driven onboarding path is tested elsewhere.
+# Pre-mark onboarding complete (#148) so /jobs/ and the other guarded pages
+# don't 307-redirect to /onboarding/. The smoke seeds all seven config files by
+# hand above; the interview-driven onboarding path is tested elsewhere.
 : > "$SCRATCH/state/data/.onboarding-complete"
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -287,10 +287,10 @@ fi
 echo "  cost_log rows = $COST_COUNT"
 
 # ────────────────────────────────────────────────────────────────────────────
-# 14. Materials viewer smoke
+# 14. Web app smoke
 # ────────────────────────────────────────────────────────────────────────────
 
-echo "[assert] materials viewer smoke"
+echo "[assert] web app smoke"
 VIEWER_PORT="${TEST_MATERIALS_PORT:-18090}"
 
 HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:${VIEWER_PORT}/healthz" || echo "FAIL")
@@ -334,12 +334,24 @@ if [ "$IN_CONFIG" != "0" ] || [ "$IN_PROCS" != "1 1" ] || [ "$IN_EXEC" != "0" ];
     exit 1
 fi
 
-BODY=$(curl -s "http://localhost:${VIEWER_PORT}/materials/" || echo "FAIL")
-if ! echo "$BODY" | grep -q "In flight"; then
-    echo "ERROR: /materials/ did not contain 'In flight'" >&2
+# The page that replaced /materials/ (#1583): All jobs, on its "Ready for you"
+# chip. Redirects are not followed, so an onboarding or moved-page answer fails.
+# The heading is on that page even with no jobs, and on no other page.
+# tests/test_container_smoke_page_check.py reads these two values.
+PAGE_PATH='/jobs/?view=ready'
+PAGE_TEXT='<h1>All jobs</h1>'
+# [page-check]
+PAGE_URL="http://localhost:${VIEWER_PORT}${PAGE_PATH}"
+PAGE_REPLY=$(curl -s -w '\n%{http_code} %{redirect_url}' "$PAGE_URL" || true)
+PAGE_STATUS="${PAGE_REPLY##*$'\n'}"
+PAGE_BODY="${PAGE_REPLY%$'\n'*}"
+if [ "${PAGE_STATUS%% *}" != "200" ] || [[ "$PAGE_BODY" != *"$PAGE_TEXT"* ]]; then
+    echo "ERROR: GET $PAGE_URL answered '$PAGE_STATUS'; expected 200 with '$PAGE_TEXT'. Body starts:" >&2
+    head -n 15 <<<"$PAGE_BODY" >&2
     exit 1
 fi
-echo "  index renders with expected sections"
+echo "  ${PAGE_PATH}: 200 with '${PAGE_TEXT}'"
+# [/page-check]
 
 # /docs/ must be reachable — regression guard for #224: docs/ was not baked
 # into the image in v0.3.1, so the slug routes 404'd post-deploy.
