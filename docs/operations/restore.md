@@ -72,7 +72,8 @@ reached by one host name replace each other's proof; enter the token again. A
 reverse proxy that buffers request bodies receives the whole upload before the
 instance can refuse it. Without a sign-in, the address in the browser must match
 the `Host` or `X-Forwarded-Host` the instance receives, port included, so a
-proxy on plain http must pass its port on.
+proxy on plain http must pass its port on (`proxy_set_header Host $http_host;` in
+nginx). A refusal for this reason is logged with both addresses.
 
 While a restore runs, the instance holds still so nothing writes to the state
 it is replacing:

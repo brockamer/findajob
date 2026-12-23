@@ -789,6 +789,13 @@ def test_a_proof_upload_comes_from_the_same_address(base: Path, headers: dict[st
     assert app.state.restore_gate.upload_busy is False
 
 
+def test_a_refused_address_is_logged(base: Path, caplog: pytest.LogCaptureFixture) -> None:
+    extra = ((b"host", b"nas:8090"), (b"origin", b"http://nas:9000"))
+    status, _ = _drive_upload(_app(base), content_length=5000, extra_headers=extra, host=None)
+    assert status == 403
+    assert "origin='http://nas:9000' host='nas:8090'" in caplog.text
+
+
 @pytest.mark.parametrize("path", ["/onboarding/restore/upload", "/onboarding/restore/token", "/onboarding/keys"])
 @pytest.mark.parametrize("char", ["\n", "\r", "\x00", "\x7f"], ids=["lf", "cr", "nul", "del"])
 @pytest.mark.parametrize("proof", ["", None], ids=["no_proof", "good_proof"])
@@ -813,6 +820,14 @@ class TestSignedInRequests:
             assert client.get("/test-flag", auth=("operator", "secret")).json() == {"flag": None}
             _set_pair(app)
             assert client.get("/test-flag", auth=("operator", "secret")).json() == {"flag": True}
+
+    def test_a_signed_in_upload_may_come_through_a_proxy_that_drops_the_port(self, base: Path) -> None:
+        app = _app(base)
+        _set_pair(app)
+        app.state.restore_gate.max_body_bytes = 10  # an upload that is let in ends in a 413 here
+        extra = (_BASIC, (b"host", b"nas"), (b"origin", b"http://nas:9000"))
+        status, chunks = _drive_upload(app, content_length=5000, proof="", extra_headers=extra, host=None)
+        assert (status, chunks) == (413, 0)
 
     def test_a_signed_in_upload_needs_no_proof(self, base: Path) -> None:
         app = _app(base)
