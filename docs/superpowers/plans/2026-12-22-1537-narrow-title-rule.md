@@ -99,7 +99,7 @@ There is no limit on the number of words. All are stored. The first 8 are shown,
 
 **D5. The user gets what they saw.**
 - `Offer.id` is a 16-hex hash of the rule's **complete resulting** exception list (the current ones plus the new ones), order ignored. The form carries it as `seen`.
-- The gate takes the lock and compares `seen` with the hash of the rule's **current** exceptions first. If they are equal, this click was already applied (a double click): answer `done` with 0 restored.
+- The gate takes the lock and compares `seen` with the hash of the rule's **current** exceptions first. If the rule has exceptions and they are equal, this click was already applied (a double click): answer `done` with 0 restored.
 - Otherwise it derives the offer again. If there is none, or its id differs from `seen`, nothing changes and a notice says so.
 - Undo on a rule that has no exceptions answers `done`, not `gone`.
 
@@ -264,7 +264,7 @@ Each task: write the failing tests, see them fail, implement, see them pass, run
 **Commit:** `feat(rules): work out which words set a rule's good matches apart (#1537)`
 
 ### Task 4: The gates (needs a deep review)
-**Files:** `src/findajob/user_rules.py`, `src/findajob/title_rule_audit.py`, `src/findajob/web/routes/jobs.py`, new `tests/test_title_rule_narrow_gate.py`, `tests/test_title_rule_restore.py`
+**Files:** `src/findajob/user_rules.py`, `src/findajob/title_rule_audit.py`, `src/findajob/config_loader.py` (the setter's `known`), `src/findajob/web/routes/jobs.py`, new `tests/test_title_rule_narrow_gate.py`, `tests/test_title_rule_restore.py`
 
 - [ ] Failing tests:
   - narrowing writes the exception, restores the good matches, records `kept` and writes one `config_changes` row;
