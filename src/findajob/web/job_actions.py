@@ -20,7 +20,12 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal
 
-from findajob.actions import INTERVIEW_MARKED, INTERVIEW_POSTING_MISSING, POST_APPLICATION_STAGES
+from findajob.actions import (
+    INTERVIEW_MARKED,
+    INTERVIEW_POSTING_MISSING,
+    INTERVIEW_POSTING_PASTE,
+    POST_APPLICATION_STAGES,
+)
 from findajob.background_tasks import PREP_TASK_KINDS
 from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, title_pattern_matches
@@ -78,6 +83,18 @@ BUDGET_USED_UP = "Your monthly budget is used up."
 SEE_SPENDING = "See spending"
 SPENDING_URL = "/spending/"
 
+# The paste box for a missing posting (#1575) and what saving it answers.
+PASTE_BOX_NO_TEXT = (
+    "No job description saved. Paste it here to use interview prep, the study guide, flashcards and the podcast."
+)
+# A short text is saved, or the folder has a posting document.
+PASTE_BOX_SHORT_TEXT = (
+    "The saved job description is missing or too short. Paste the full one here to use interview prep, "
+    "the study guide, flashcards and the podcast."
+)
+POSTING_TOO_SHORT = "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
+POSTING_EXISTS = "This job already has a description, so nothing was changed."
+
 NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
     "spend_ceiling": BUDGET_USED_UP,
@@ -90,6 +107,10 @@ NOTICES: dict[str, str] = {
     "missing_target": "Choose the job this rejection was for.",
     "interview_no_posting": INTERVIEW_POSTING_MISSING,
     "interview_no_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_MISSING,
+    "interview_paste_posting": INTERVIEW_POSTING_PASTE,
+    "interview_paste_posting_moved": INTERVIEW_MARKED + INTERVIEW_POSTING_PASTE,
+    "posting_too_short": POSTING_TOO_SHORT,
+    "posting_exists": POSTING_EXISTS,
     "hide_empty": "Write what to hide first.",
     "hide_pattern": "findajob couldn't read that pattern.",
     "hide_failed": "findajob couldn't save that. Try again.",
@@ -102,6 +123,7 @@ DONE_NOTICES: dict[str, str] = {
     "notes_saved": "Notes saved.",
     "score_restored": "Back to how findajob first ranked it.",
     "brought_back": "Brought back. This job is in your lists again.",
+    "posting_saved": "Job description saved. You can now make your interview notes.",
 }
 
 # The task kinds each free-mode refusal code speaks for (``materials._free_mode_notice``).
@@ -351,7 +373,8 @@ def build_panel(
 ) -> ActionPanel:
     """The actions for one job, from its stage and a few facts about it.
 
-    ``has_briefing`` is true for a ``scored`` job that kept its briefing. ``interrupted`` comes
+    ``has_briefing`` is true for a ``scored`` job that kept its briefing
+    (``prep.briefing.has_kept_briefing``). ``interrupted`` comes
     from :func:`interrupted_prep`, ``set_aside`` from :func:`set_aside_by_findajob`, and
     ``prep_running`` from ``actions.prep_is_running``. ``reasons`` is the user's reason list
     (``config_loader.load_reject_reasons()[0]``); ``current_reason`` is the stored reason of
@@ -376,7 +399,9 @@ def build_panel(
         if stage == "scored" and not has_briefing:
             if interrupted == "research":
                 panel.line = LINE_RESEARCH_STOPPED
-            panel.buttons = [Button("Research it", "research", "primary"), *keep, Button("Later", "later")]
+            # An outreach job can be sent from its speculative briefing alone (#1548).
+            sent = [_applied_button(synthetic)] if synthetic else []
+            panel.buttons = [Button("Research it", "research", "primary"), *sent, *keep, Button("Later", "later")]
         elif stage in ("scored", "briefing_ready"):
             if interrupted == "drafts":
                 panel.line = LINE_DRAFTS_STOPPED

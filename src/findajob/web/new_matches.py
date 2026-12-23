@@ -40,7 +40,7 @@ from typing import Literal
 
 from findajob.actions import DASHBOARD_SCORE_MIN
 from findajob.background_tasks import running_prep_sql
-from findajob.prep.briefing import find_briefing
+from findajob.prep.briefing import has_kept_briefing
 
 # An archived job (#1465) keeps its stage but leaves every list that waits on the user. This is the one
 # shared rule: both base clauses below carry it, so decide, the Dashboard, the Review tab and the All
@@ -128,15 +128,15 @@ def _item(row: tuple[object, ...], group: Literal["match", "check"]) -> QueueIte
 def kept_briefing_fingerprints(db: sqlite3.Connection) -> frozenset[str]:
     """The fingerprints of ``scored`` jobs that keep a briefing (#1403, D3).
 
-    A job keeps one when ``prep_folder_path`` is set and ``find_briefing`` finds a file in it:
-    the predicate ``actions.resurface_briefing`` uses. The set holds only scored rows that once
+    A job keeps one when ``prep.briefing.has_kept_briefing`` says so: the predicate
+    ``actions.resurface_briefing`` uses. The set holds only scored rows that once
     had a prep folder, and costs one disk check per such row. The new-match queue and the All
     jobs chips (``web/all_jobs.py``) both read it, so they cannot disagree.
     """
     rows = db.execute(
         "SELECT fingerprint, prep_folder_path FROM jobs WHERE stage = 'scored' AND COALESCE(prep_folder_path, '') <> ''"
     ).fetchall()
-    return frozenset(str(r[0]) for r in rows if find_briefing(r[1]) is not None)
+    return frozenset(str(r[0]) for r in rows if has_kept_briefing(r[1]))
 
 
 def load_queue(db: sqlite3.Connection, kept: frozenset[str] | None = None) -> list[QueueItem]:

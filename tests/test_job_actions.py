@@ -239,6 +239,20 @@ def test_an_outreach_job_says_i_sent_it(stage, kw):
     assert "I applied" not in [b.label for b in panel.buttons]
 
 
+@pytest.mark.parametrize(
+    ("kw", "buttons"),
+    [
+        ({}, [("Research it", "research"), ("I sent it", "applied"), LATER, PASS]),
+        ({"weak_match": True}, [("Research it", "research"), ("I sent it", "applied"), KEEP, LATER, PASS]),
+    ],
+)
+def test_an_outreach_job_with_no_kept_briefing_is_researched_and_can_still_be_sent(kw, buttons):
+    panel = _panel("scored", synthetic=True, **kw)
+    assert _buttons(panel) == buttons
+    assert [b.kind for b in panel.buttons if b.kind == "primary"] == ["primary"]
+    assert panel.buttons[0].kind == "primary"
+
+
 def test_a_normal_job_never_says_i_sent_it():
     for stage in ("briefing_ready", "materials_drafted"):
         assert "I sent it" not in [b.label for b in _panel(stage).buttons]
@@ -734,6 +748,8 @@ def test_another_jobs_history_does_not_count(base):
 
 EXPECTED_CODES = {
     "save_busy",
+    "posting_too_short",
+    "posting_exists",
     "spend_ceiling",
     "sent_kept",
     "queue_full",
@@ -748,6 +764,8 @@ EXPECTED_CODES = {
     "hide_no_section",
     "interview_no_posting",
     "interview_no_posting_moved",
+    "interview_paste_posting",
+    "interview_paste_posting_moved",
 }
 
 
@@ -770,6 +788,11 @@ def test_the_approved_sentences_are_used_as_written():
     assert ja.notice("hide_failed") == "findajob couldn't save that. Try again."
     assert ja.notice("hide_no_section") == "findajob couldn't save this to your profile. Add it in Setup instead."
     assert ja.done_notice("hidden") == "findajob will hide jobs like this from now on."
+    assert ja.done_notice("posting_saved") == "Job description saved. You can now make your interview notes."
+    assert ja.notice("posting_exists") == "This job already has a description, so nothing was changed."
+    assert ja.notice("posting_too_short") == (
+        "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
+    )
 
 
 def test_free_kinds_name_the_task_kinds_of_each_refusal():
