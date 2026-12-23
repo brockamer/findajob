@@ -428,6 +428,7 @@ def test_crafted_values_show_nothing(client: TestClient, base: Path, query: str)
 
 def test_a_card_for_an_unmarked_offer_has_no_title_and_no_celebration(client: TestClient, base: Path) -> None:
     _offer(base)
+    search_pause.pause(base)
     html = _page(client, "?done=accepted&acc_pause=done&acc_n=0&acc_unmarked=busy")
     card = _card(html)
     assert card and accept_offer.UNMARKED_BUSY in _text(card) and accept_offer.PAUSED_NOW in _text(card)
@@ -462,3 +463,52 @@ def test_the_animation_exists_only_where_motion_is_allowed() -> None:
 def test_the_page_script_strips_every_result_parameter(client: TestClient) -> None:
     js = client.get("/static/job_page.js").text
     assert "name.indexOf('acc_') === 0" in js and "'done'" in js and "'action_error'" in js
+
+
+# ── the whole flow and its undos ─────────────────────────────────────────────
+
+
+def _parts(base: Path) -> dict[str, object]:
+    """Everything the flow can change, one entry per part an undo can give back."""
+    return {
+        "paused": search_pause.state(base).paused,
+        "accepted": _accepted(base),
+        "offer": _stage(base, "fp"),
+        "app1": _stage(base, "app1"),
+        "app2": _stage(base, "app2"),
+        "wait1_archived": _archived(base, "wait1"),
+    }
+
+
+def test_one_run_from_offer_to_accepted_and_each_undo_restores_only_its_part(client: TestClient, base: Path) -> None:
+    _offer(base)
+    _others(base)
+    before = _parts(base)
+
+    card = _card(_accept(client, base)) or ""
+    expected: dict[str, object] = {
+        "paused": True,
+        "accepted": True,
+        "offer": "offer",
+        "app1": "withdrawn",
+        "app2": "withdrawn",
+        "wait1_archived": True,
+    }
+    assert _parts(base) == expected
+    sweep_undo = re.search(r'action="(/settings/archive-old/undo/[^"]+)"', card)
+    assert sweep_undo
+
+    def undo(url: str, **changed: object) -> None:
+        assert client.post(url).status_code == 303, url
+        expected.update(changed)
+        assert _parts(base) == expected, url
+
+    undo("/settings/pause/resume", paused=False)
+    undo(sweep_undo.group(1), wait1_archived=False)
+    # Each withdrawn job goes back to the stage it came from.
+    undo("/jobs/app1/undo-withdrew", app1="applied")
+    undo("/jobs/app2/undo-withdrew", app2="interview")
+    undo("/jobs/fp/not-accepted", accepted=False)
+
+    assert expected == before
+    assert BUTTON in visible_text(_page(client))
