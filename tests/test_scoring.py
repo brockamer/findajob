@@ -513,7 +513,7 @@ def _seed_title_rule(monkeypatch):
     from findajob import config_loader
 
     monkeypatch.setattr(
-        config_loader, "_hard_reject_cache", (re.compile(r"\bshift\s+supervisor\b", re.IGNORECASE), None)
+        config_loader, "_hard_reject_cache", (re.compile(r"\bshift\s+supervisor\b", re.IGNORECASE), None, None)
     )
 
 

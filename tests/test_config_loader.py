@@ -205,8 +205,9 @@ class TestLoadHardRejectRules:
         assert suppressor_re.search("Security Analyst") is None  # no DC context
 
     def test_caches_result(self):
-        r1 = config_loader.load_hard_reject_rules()
-        r2 = config_loader.load_hard_reject_rules()
+        r1 = config_loader.load_title_rules()
+        config_loader.load_hard_reject_rules()
+        r2 = config_loader.load_title_rules()
         assert r1 is r2  # cache hit returns same tuple
 
 
@@ -1481,6 +1482,23 @@ class TestRuleExceptionsLoad:
         assert config_loader.load_title_rules()[2] is None
         assert config_loader.load_rule_exceptions() == {("spam", "x"): ("y",)}
 
+    def test_an_empty_except_counts_as_no_exceptions(self, rules_file):
+        rules_file.write_text(
+            _TWO_RULES + f"rule_exceptions:\n  - category: operator_added\n    pattern: '{_GRANT_RULE}'\n    except:\n"
+        )
+        assert config_loader.load_title_rules()[2] is None
+        assert config_loader.load_rule_exceptions() == {}
+        assert len(config_loader.load_hard_reject_patterns()[0]) == 2
+        config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [_EXC])
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (_EXC,)}
+
+    def test_rules_that_compile_alone_but_not_together_are_a_config_error(self, rules_file):
+        rules_file.write_text("hard_rejects:\n  operator_added:\n    - '(?P<a>x)'\n    - '(?P<a>y)'\n")
+        with pytest.raises(ConfigError):
+            config_loader.load_title_rules()
+        with pytest.raises(ConfigError):
+            config_loader.set_title_rule_exceptions("operator_added", "(?P<a>x)", [_EXC])
+
     @pytest.mark.parametrize(
         "block",
         [
@@ -1503,103 +1521,75 @@ class TestRuleExceptionsLoad:
             getattr(config_loader, loader)()
 
 
-class TestRuleExceptionsThreadOrder:
-    """A matcher must never see the rules without their exceptions: that would hide a wanted job for good."""
+class TestTitleRulesDuringAReset:
+    """A reset at any moment of a load must not lose a rule's exceptions: that would hide a wanted job for good."""
 
-    @staticmethod
-    def _trace(function, run):
-        """Run ``run`` and record, before every line of ``function``, whether the invariant holds."""
+    TITLE = "Grant Program Director"
+
+    def _hidden(self) -> bool:
+        reject_re, _, narrowed = config_loader.load_title_rules()
+        assert reject_re.search(self.TITLE)
+        return narrowed is None
+
+    @pytest.mark.parametrize("loader", ["load_title_rules", "load_hard_reject_rules"])
+    @pytest.mark.parametrize("warm", [True, False])
+    def test_a_reset_before_any_line_of_a_load(self, rules_file, loader, warm):
         import sys
 
-        broken: list[int] = []
-
-        def line(frame, event, arg):
-            if config_loader._hard_reject_cache is not None and config_loader._narrowed_rules_cache is None:
-                broken.append(frame.f_lineno)
-            return line
-
-        def call(frame, event, arg):
-            return line if frame.f_code is function.__code__ else None
-
-        previous = sys.gettrace()
-        sys.settrace(call)
-        try:
-            run()
-        finally:
-            sys.settrace(previous)
-        return broken
-
-    def test_the_narrowed_value_is_set_whenever_the_cache_is_while_loading(self, rules_file):
         rules_file.write_text(_NARROWED)
-        config_loader._reset_cache()
-        load = config_loader.load_hard_reject_rules
-        assert self._trace(load, load) == []
-        assert config_loader._narrowed_rules_cache is not None
+        load = getattr(config_loader, loader)
+        codes = {config_loader.load_title_rules.__code__, config_loader.load_hard_reject_rules.__code__}
 
-    def test_and_while_resetting(self, rules_file):
-        rules_file.write_text(_NARROWED)
-        config_loader._reset_cache()
-        config_loader.load_hard_reject_rules()
-        reset = config_loader._reset_cache
-        assert self._trace(reset, reset) == []
-        assert config_loader._narrowed_rules_cache is None
-
-    def test_a_reset_between_the_two_reads_does_not_lose_the_exceptions(self, rules_file, monkeypatch):
-        rules_file.write_text(_NARROWED)
-        config_loader._reset_cache()
-        real = config_loader.load_hard_reject_rules
-        calls: list[int] = []
-
-        def load_then_reset():
-            loaded = real()
-            if not calls:
-                config_loader._reset_cache()
-            calls.append(1)
-            return loaded
-
-        monkeypatch.setattr(config_loader, "load_hard_reject_rules", load_then_reset)
-        assert config_loader.load_title_rules()[2] is not None
-
-
-class TestLoadTitleRulesIsBounded:
-    """A cache that is reset on every read must end the retries, with exactly what the file says."""
-
-    @staticmethod
-    def _reset_after_every_load(monkeypatch):
-        real = config_loader.load_hard_reject_rules
-        calls: list[int] = []
-
-        def load_then_reset():
-            calls.append(1)
-            assert len(calls) < 50, "load_title_rules() does not stop retrying"
-            loaded = real()
+        def run(reset_at):
             config_loader._reset_cache()
-            return loaded
+            if warm:
+                config_loader.load_title_rules()
+            seen = 0
 
-        monkeypatch.setattr(config_loader, "load_hard_reject_rules", load_then_reset)
-        return calls
+            def line(frame, event, arg):
+                nonlocal seen
+                if event == "line":
+                    if seen == reset_at:
+                        # As another thread would: not while this one is inside the store.
+                        if not config_loader._TITLE_RULES_LOCK.locked():
+                            config_loader._reset_cache()
+                    seen += 1
+                return line
 
-    def test_it_stops_and_reads_the_file(self, rules_file, monkeypatch):
-        rules_file.write_text(_NARROWED)
+            previous = sys.gettrace()
+            sys.settrace(lambda frame, event, arg: line if frame.f_code in codes else None)
+            try:
+                loaded = load()
+            finally:
+                sys.settrace(previous)
+            return loaded, seen
+
+        lines = run(-1)[1]
+        assert lines > 1
+        for at in range(lines + 1):
+            loaded, _ = run(at)
+            assert loaded is not None and loaded[0].search(self.TITLE)
+            assert len(loaded) == 2 or loaded[2] is not None
+            assert not self._hidden(), f"the exceptions are lost after a reset before line {at}"
+
+    def test_a_load_of_the_old_file_is_not_kept_after_a_reset(self, rules_file, monkeypatch):
         config_loader._reset_cache()
-        calls = self._reset_after_every_load(monkeypatch)
-        reject_re, suppressor_re, narrowed = config_loader.load_title_rules()
-        assert len(calls) == 3
-        assert reject_re.pattern == f"(?:{_GRANT_RULE})|(?:{_OTHER_RULE})"
-        assert suppressor_re is None
-        assert narrowed is not None
-        assert [(r.pattern, [e.pattern for e in es]) for r, es in narrowed.excepted] == [
-            (f"(?:{_GRANT_RULE})", [f"(?:{_EXC})"])
-        ]
+        real = config_loader._safe_load_yaml
 
-    def test_a_missing_file_then_hides_nothing(self, rules_file, monkeypatch):
-        rules_file.unlink()
-        config_loader._reset_cache()
-        self._reset_after_every_load(monkeypatch)
-        with pytest.warns(UserWarning):
-            reject_re, suppressor_re, narrowed = config_loader.load_title_rules()
-        assert reject_re.search("Program Director") is None
-        assert (suppressor_re, narrowed) == (None, None)
+        def read_then_the_file_changes(path, label):
+            data = real(path, label)
+            monkeypatch.setattr(config_loader, "_safe_load_yaml", real)
+            rules_file.write_text(_NARROWED)
+            config_loader._reset_cache()
+            return data
+
+        monkeypatch.setattr(config_loader, "_safe_load_yaml", read_then_the_file_changes)
+        assert self._hidden()  # what the file it read says
+        assert not self._hidden()
+
+    def test_an_undisturbed_load_is_cached(self, rules_file):
+        first = config_loader.load_title_rules()
+        assert config_loader.load_title_rules() is first
 
 
 class TestRuleExceptionsWriters:
@@ -1654,6 +1644,19 @@ class TestRuleExceptionsWriters:
         with pytest.raises(config_loader.PatternError):
             config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [_EXC, bad])
         assert rules_file.read_text() == _TWO_RULES
+
+    @pytest.mark.parametrize("stored", ["grant ", "lead|", "x*"])
+    def test_the_setter_carries_a_stored_exception_unchanged(self, rules_file, stored):
+        rules_file.write_text(_NARROWED.replace(_EXC, stored))
+        config_loader.set_title_rule_exceptions("operator_added", _GRANT_RULE, [stored, r" \bfood\b "])
+        assert config_loader.load_rule_exceptions() == {_GRANT_KEY: (stored, r"\bfood\b")}
+
+    def test_the_setter_refuses_a_category_that_is_not_text(self, rules_file):
+        text = "hard_rejects:\n  2024:\n    - 'nurse'\n"
+        rules_file.write_text(text)
+        with pytest.raises(ConfigError):
+            config_loader.set_title_rule_exceptions(2024, "nurse", [_EXC])  # type: ignore[arg-type]
+        assert rules_file.read_text() == text
 
     def test_a_failed_replace_leaves_the_file_intact(self, rules_file, monkeypatch):
         import os

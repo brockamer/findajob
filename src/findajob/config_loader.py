@@ -21,6 +21,7 @@ import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -147,8 +148,15 @@ class NarrowedRules:
     excepted: tuple[tuple[re.Pattern[str], tuple[re.Pattern[str], ...]], ...]  # (rule, its own exceptions)
 
 
+class TitleRules(NamedTuple):
+    """Everything the title check needs, from one read of the file."""
+
+    reject_re: re.Pattern[str]
+    suppressor_re: re.Pattern[str] | None  # None without suppressors
+    narrowed: NarrowedRules | None  # None when no rule has an exception
+
+
 _EXCEPTION_ENTRY_KEYS = frozenset({"category", "pattern", "except"})
-_TITLE_RULES_TRIES = 3  # cached loads load_title_rules() tries before it reads the file itself
 
 # Every read-modify-write of prefilter_rules.yaml holds this, so two saves cannot drop each other's change.
 _RULES_WRITE_LOCK = threading.RLock()
@@ -164,10 +172,13 @@ def _rules_writer[**P](write: Callable[P, None]) -> Callable[P, None]:
 
 
 # Caches
-_hard_reject_cache: tuple[re.Pattern[str], re.Pattern[str] | None] | None = None
-# Filled by the same file read as _hard_reject_cache, and set before it: a thread that sees the cache
-# must see the exceptions too, or it hides a job for good.
-_narrowed_rules_cache: NarrowedRules | None = None
+# One object, so a thread that sees the rules sees their exceptions too: without them it hides a job for good.
+_hard_reject_cache: TitleRules | None = None
+# Counts the resets. A load keeps its result only if no reset came after it started, or rules read from
+# an old file would stay in use after a writer changed the file and reset the cache.
+_title_rules_generation = 0
+# Held only to store or to reset, never while a file is read or another lock is taken.
+_TITLE_RULES_LOCK = threading.Lock()
 _in_domain_cache: tuple[re.Pattern[str], re.Pattern[str] | None] | None = None
 _companies_cache: frozenset[str] | None = None
 # Note: reject_reasons and excluded_employers are intentionally NOT cached so
@@ -238,10 +249,7 @@ def _build_hard_reject_rules(data: dict) -> tuple[re.Pattern[str], re.Pattern[st
 
 def compile_title_pattern(pattern: str, label: str = "hard_rejects") -> re.Pattern[str]:
     """One pattern, compiled the way the prefilter compiles it. Raises ConfigError if it cannot be."""
-    try:
-        return _compile_patterns([pattern], _RULES_PATH, label)
-    except re.error as e:  # valid alone, but not inside the group the prefilter wraps it in
-        raise ConfigError(f"{_RULES_PATH.name}: invalid regex in {label}: {pattern!r} — {e}") from e
+    return _compile_patterns([pattern], _RULES_PATH, label)
 
 
 def _parse_rule_exceptions(data: dict) -> dict[tuple[str, str], tuple[str, ...]]:
@@ -249,7 +257,8 @@ def _parse_rule_exceptions(data: dict) -> dict[tuple[str, str], tuple[str, ...]]
 
     The one validator of the key. Two entries for one rule merge. An entry may hold other keys, so that
     a file written by a later version still loads after a rollback: they are ignored here
-    (:func:`_unknown_entry_keys`). A missing key or a value that cannot be read is refused.
+    (:func:`_unknown_entry_keys`). An empty ``except:`` is an empty list. A missing key or a value that
+    cannot be read is refused.
     """
     entries = data.get("rule_exceptions") or []
     if not isinstance(entries, list):
@@ -262,6 +271,8 @@ def _parse_rule_exceptions(data: dict) -> dict[tuple[str, str], tuple[str, ...]]
                 f"prefilter_rules.yaml: a rule_exceptions entry needs category, pattern and except: {entry!r}"
             )
         category, pattern, excepts = entry["category"], entry["pattern"], entry["except"]
+        if excepts is None:  # "except:" with nothing under it, or only comments
+            excepts = []
         if not isinstance(category, str) or not isinstance(pattern, str) or not isinstance(excepts, list):
             raise ConfigError(f"prefilter_rules.yaml: wrong type in a rule_exceptions entry: {entry!r}")
         kept = merged.setdefault((category, pattern.strip()), [])
@@ -303,22 +314,9 @@ def _build_narrowed_rules(data: dict) -> NarrowedRules | None:
 
 
 def load_hard_reject_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None]:
-    """(reject_re, suppressor_re). suppressor_re is None if no suppressors configured."""
-    global _hard_reject_cache, _narrowed_rules_cache
-    if _hard_reject_cache is not None:
-        return _hard_reject_cache
-
-    data = _safe_load_yaml(_RULES_PATH, "prefilter_rules.yaml")
-    if data is None:
-        _narrowed_rules_cache = None
-        _hard_reject_cache = (_NEVER_MATCH, None)
-        return _hard_reject_cache
-
-    reject_re, suppressor_re = _build_hard_reject_rules(data)
-    _narrowed_rules_cache = _build_narrowed_rules(data)  # before the cache: see its declaration
-    _hard_reject_cache = loaded = (reject_re, suppressor_re)
-    _log_unknown_entry_keys(data)
-    return loaded
+    """(reject_re, suppressor_re) of :func:`load_title_rules`."""
+    rules = load_title_rules()
+    return rules[0], rules[1]
 
 
 def _log_unknown_entry_keys(data: dict) -> None:
@@ -329,26 +327,29 @@ def _log_unknown_entry_keys(data: dict) -> None:
             log_event("rule_exceptions_unknown_key", keys=keys)
 
 
-def load_title_rules() -> tuple[re.Pattern[str], re.Pattern[str] | None, NarrowedRules | None]:
-    """(reject_re, suppressor_re, narrowed), all from one read of the file.
+def load_title_rules() -> TitleRules:
+    """The title rules, cached until :func:`_reset_cache`.
 
-    ``narrowed`` is None when no rule has an exception. Loads again if the cache was reset between the two
-    reads, at most ``_TITLE_RULES_TRIES`` times. After that it reads the file once itself, past the caches,
-    and returns all three from that one read: what the file on disk says, so no title is hidden that the
-    file would let through. A missing or empty file hides nothing; an unreadable one raises ``ConfigError``.
+    The answer is always one whole read of the file. A reset during the load means the file may have
+    changed since: the answer is then returned but not kept, so the next call reads the file again.
+    A missing or empty file hides nothing; an unreadable one raises ``ConfigError``.
     """
-    for _ in range(_TITLE_RULES_TRIES):
-        loaded = load_hard_reject_rules()
-        narrowed = _narrowed_rules_cache
-        if _hard_reject_cache is loaded:
-            return loaded[0], loaded[1], narrowed
+    global _hard_reject_cache
+    cached = _hard_reject_cache  # read once: a reset may land on any line
+    if cached is not None:
+        return cached
 
+    generation = _title_rules_generation  # before the file is read
     data = _safe_load_yaml(_RULES_PATH, "prefilter_rules.yaml")
     if data is None:
-        return _NEVER_MATCH, None, None
-    reject_re, suppressor_re = _build_hard_reject_rules(data)
-    _log_unknown_entry_keys(data)
-    return reject_re, suppressor_re, _build_narrowed_rules(data)
+        rules = TitleRules(_NEVER_MATCH, None, None)
+    else:
+        rules = TitleRules(*_build_hard_reject_rules(data), _build_narrowed_rules(data))
+        _log_unknown_entry_keys(data)
+    with _TITLE_RULES_LOCK:
+        if _title_rules_generation == generation:
+            _hard_reject_cache = rules
+    return rules
 
 
 def load_rule_exceptions() -> dict[tuple[str, str], tuple[str, ...]]:
@@ -1153,7 +1154,7 @@ def _write_rules(
             raise ConfigError("top level is not a mapping")
         if reparsed:
             _build_hard_reject_rules(reparsed)
-    except (yaml.YAMLError, ConfigError, re.error) as e:
+    except (yaml.YAMLError, ConfigError) as e:
         raise error(f"prefilter_rules: the rules file would not load with {change}") from e
     expected = {k: (v or []) for k, v in hard_rejects.items()}
     if (
@@ -1240,7 +1241,7 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     joined = [p for patterns in new_hard_rejects.values() if isinstance(patterns, list) for p in patterns]
     try:
         _compile_patterns([p for p in joined if isinstance(p, str)], _RULES_PATH, "hard_rejects")
-    except (ConfigError, re.error) as e:
+    except ConfigError as e:
         raise PatternError(f"prefilter_rules: {cleaned!r} cannot join the hard-reject rules") from e
 
     context_suppressors = data.get("context_suppressors") or []
@@ -1336,10 +1337,13 @@ def remove_prefilter_title_pattern(pattern: str, category: str = "operator_added
 def set_title_rule_exceptions(category: str, pattern: str, exceptions: Sequence[str]) -> None:
     """Replace the exceptions of the rule ``pattern`` in ``hard_rejects[category]``; an empty list clears them.
 
-    The rule must be in the file (``ConfigError``). An exception must be one printable line that compiles
-    and does not match an empty span, which would cancel the whole rule (``PatternError``). Same atomic
+    The rule must be in the file (``ConfigError``). A new exception must be one printable line that compiles
+    and does not match an empty span, which would cancel the whole rule (``PatternError``). One the rule
+    already has is carried over exactly as it is, so a hand-written one never blocks a save. Same atomic
     write and read-back as the other two writers, and like them does not call ``_reset_cache``.
     """
+    if not isinstance(category, str):
+        raise ConfigError(f"prefilter_rules: category must be text, got {category!r}")
     data = _read_rules_mapping()
     _build_hard_reject_rules(data)  # the whole file is written out again, so all of it must be usable
     hard_rejects = data.get("hard_rejects") or {}
@@ -1347,8 +1351,15 @@ def set_title_rule_exceptions(category: str, pattern: str, exceptions: Sequence[
     if not any(p.strip() == rule[1] for p in hard_rejects.get(category) or []):
         raise ConfigError(f"prefilter_rules: pattern {rule[1]!r} not found in category '{category}'")
 
+    current = _parse_rule_exceptions(data)
+    stored = current.get(rule, ())
     cleaned: list[str] = []
-    for value in (e.strip() for e in exceptions):
+    for given in exceptions:
+        if given in stored:
+            if given not in cleaned:
+                cleaned.append(given)
+            continue
+        value = given.strip()
         if not value:
             raise PatternError("prefilter_rules: an exception must be non-empty")
         _check_one_line(value)
@@ -1361,7 +1372,6 @@ def set_title_rule_exceptions(category: str, pattern: str, exceptions: Sequence[
         if value not in cleaned:
             cleaned.append(value)
 
-    current = _parse_rule_exceptions(data)
     if cleaned:
         current[rule] = tuple(cleaned)
     else:
@@ -1488,9 +1498,10 @@ def _yaml_scalar(s: str) -> str:
 def _reset_cache() -> None:
     """Clears module-level caches and warning dedup. Tests call it; `title_rule_audit.after_rule_removed`
     calls it after a rule leaves the file, so its prefilter re-check reads the rules now on disk."""
-    global _hard_reject_cache, _narrowed_rules_cache, _in_domain_cache, _companies_cache
-    _hard_reject_cache = None  # first: while the cache is set, the exceptions must be too
-    _narrowed_rules_cache = None
+    global _hard_reject_cache, _title_rules_generation, _in_domain_cache, _companies_cache
+    with _TITLE_RULES_LOCK:
+        _title_rules_generation += 1  # a load already under way must not be kept
+        _hard_reject_cache = None
     _in_domain_cache = None
     _companies_cache = None
     _warned.clear()
@@ -1534,7 +1545,11 @@ def _compile_patterns(patterns: list[str], path: Path, label: str) -> re.Pattern
             re.compile(p)
         except re.error as e:
             raise ConfigError(f"{path.name}: invalid regex in {label}: {p!r} — {e}") from e
-    return re.compile("|".join(f"(?:{p})" for p in patterns), re.IGNORECASE)
+    try:
+        return re.compile("|".join(f"(?:{p})" for p in patterns), re.IGNORECASE)
+    except re.error as e:  # each is valid alone, but not inside its group or beside the others
+        shown = repr(patterns[0]) if len(patterns) == 1 else f"{len(patterns)} patterns together"
+        raise ConfigError(f"{path.name}: invalid regex in {label}: {shown} — {e}") from e
 
 
 def title_pattern_matches(pattern: str, title: str) -> bool:
