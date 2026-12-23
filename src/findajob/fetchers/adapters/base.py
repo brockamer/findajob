@@ -84,7 +84,7 @@ class JobSourceAdapter(Protocol):
 class BoardReport:
     """What one company board listed in one ``fetch()`` (#1485). A board that failed makes none."""
 
-    board: str  # "<source_label>/<slug>"; Workday: "<source_label>/<tenant>/<site>"
+    board: str  # "<source_label>/<slug>"
     urls: frozenset[str]  # every posting address received, before any cap, filter or detail call
     complete: bool  # only a complete list can show that a posting is gone
 

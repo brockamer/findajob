@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader, posting_tidy, urlcheck, user_rules
+from findajob import actions, config_loader, posting_checks, posting_tidy, urlcheck, user_rules
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm.tts import gemini_key_usable
@@ -32,7 +32,15 @@ from findajob.prep.briefing import has_kept_briefing
 from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
-from findajob.web import decide, job_actions, job_documents, job_story, posting_view, return_to
+from findajob.web import (
+    decide,
+    job_actions,
+    job_documents,
+    job_story,
+    posting_state,
+    posting_view,
+    return_to,
+)
 from findajob.web.all_jobs import origin_from
 from findajob.web.company_history import fetch_company_history, history_for_row
 from findajob.web.folder_resolver import resolve_folder
@@ -415,6 +423,18 @@ def job_page(
     origin = origin_from(collapse_params(request)) or ALL_JOBS_ORIGIN
 
     notes = (row["user_notes"] or "").strip()
+    check = posting_checks.load(db, row["id"])
+    applied_at = None
+    if check is not None and check.closed_at and stage in actions.APPLIED_ONWARD_STAGES:
+        applied_at = actions.applied_entry_times(db, [row["id"]]).get(row["id"])
+    posting_line = posting_state.job_line(
+        stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        archived=row["archived_at"] is not None,
+        check=check,
+        applied_at=applied_at,
+    )
     lowered = is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"])
     context: dict[str, Any] = {
         "fp": fingerprint,
@@ -425,6 +445,7 @@ def job_page(
         "lowered": lowered,
         "lowered_undo": lowered and stage == "scored",
         "posting_url": row["url"] if urlcheck.is_http_url(row["url"]) else None,
+        "posting_line": posting_line,
         "steps": steps,
         "learned": learned,
         "pay": (row["comp_estimate"] or "").strip(),

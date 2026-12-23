@@ -20,7 +20,7 @@ from findajob import config_loader
 from findajob.web import all_jobs, job_story
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
-from tests.job_page_seed import add_stage, client_for, make_base, seed_job
+from tests.job_page_seed import add_posting_check, add_stage, client_for, make_base, seed_job
 from tests.plain_copy import assert_plain, visible_text
 
 HX = {"HX-Request": "true"}
@@ -949,3 +949,36 @@ def test_all_jobs_js_runs_the_bulk_bar_without_words_or_history() -> None:
     for sentence in ("Move ", "Archive ", "Pass on", "withdrawn", "selected", "Yes, do it"):
         assert sentence not in js, sentence
     assert "innerHTML" not in js and "pushState" not in js and "history." not in js
+
+
+# ── a closed posting (#1485) ──────────────────────────────────────────────────
+
+_CLOSED_PILL = '<span class="pill warn">Closed</span>'
+_GONE = {"seen": "2026-03-09 08:00:00", "missed": "2026-03-10 08:00:00", "closed": "2026-03-11 08:00:00"}
+
+
+@pytest.mark.parametrize("url", ["/jobs/", "/jobs/?rows=compact"], ids=("full", "compact"))
+def test_a_closed_new_job_shows_the_pill(base: Path, client: TestClient, url: str) -> None:
+    add_posting_check(base, seed_job(base, fingerprint="s9"), **_GONE)
+    html = _get(client, url)
+    assert html.count(_CLOSED_PILL) == 1
+    assert "May be closed" not in html
+
+
+@pytest.mark.parametrize(
+    ("cols", "url"),
+    [
+        ({"stage": "applied"}, "/jobs/?view=applied"),
+        ({"stage": "rejected"}, "/jobs/?view=you-passed"),
+        ({"archived_at": "2026-03-11 09:00:00"}, "/jobs/?view=archived"),
+    ],
+    ids=("applied", "passed-on", "archived"),
+)
+@pytest.mark.parametrize("rows", ["", "&rows=compact"], ids=("full", "compact"))
+def test_an_applied_passed_or_archived_job_shows_no_pill(
+    base: Path, client: TestClient, cols: dict, url: str, rows: str
+) -> None:
+    add_posting_check(base, seed_job(base, fingerprint="s9", **cols), **_GONE)
+    html = _get(client, url + rows)
+    assert 'href="/jobs/s9/' in html
+    assert _CLOSED_PILL not in html
