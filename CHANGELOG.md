@@ -36,6 +36,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **Setup says why a file or form was refused.** When you uploaded the wrong contacts file, or clicked Continue before your Gmail sign-in worked, the page only said "Request failed". It now tells you what is wrong and what to do. No migration is required. (#1628)
 - **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)
 - **You can record an interview when your monthly budget is used up.** Interview scheduled used to be refused then. findajob now marks the job as Interviewing and leaves only the interview notes for later. (#1612)
 - **Archiving a job stops research or drafts that were about to start.** A job archived just after you asked for its research or drafts could still be researched or written, and paid for. Now nothing starts. (#1621)

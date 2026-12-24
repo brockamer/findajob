@@ -118,11 +118,7 @@ def post_finish(session_id: str, request: Request) -> HTMLResponse | Response:
                 request,
                 session_id=session_id,
                 status="off",
-                validation_error=(
-                    "Save your Gmail credentials before continuing — Save "
-                    "runs the connection test. If you don't want Gmail "
-                    "ingestion, use Skip for now."
-                ),
+                validation_error=("Enter your Gmail address and app password and click Save, or click Skip for now."),
             ),
             status_code=400,
         )
@@ -136,10 +132,8 @@ def post_finish(session_id: str, request: Request) -> HTMLResponse | Response:
                 session_id=session_id,
                 status=_derive_status(),
                 validation_error=(
-                    "Run Test connection successfully before continuing — "
-                    "the IMAP credentials must verify against Gmail at least "
-                    "once. If you'd rather come back to this later, use Skip "
-                    "for now."
+                    "findajob hasn't been able to sign in to your Gmail yet. Check the address and app "
+                    "password, then click Save or Test connection. Or click Skip for now."
                 ),
             ),
             status_code=400,

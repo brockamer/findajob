@@ -43,7 +43,10 @@
     </div>
   </details>
 
-  {% include 'gmail_config/_card.html' %}
+  {# The reason is at the top of this page; the card would show it a second time. #}
+  {% with validation_error = none %}
+    {% include 'gmail_config/_card.html' %}
+  {% endwith %}
 
   {% if link_panel is defined %}
     {% include 'gmail_config/_link_panel.html' %}
@@ -59,13 +62,14 @@
     </p>
 
     <div class="flex flex-wrap gap-2">
-      <form method="post" action="/onboarding/gmail-config/{{ session_id }}/finish">
+      {# hx-boost="false": a refused form answers 400 with this page and its reason, which htmx would not show (#1628). #}
+      <form method="post" action="/onboarding/gmail-config/{{ session_id }}/finish" hx-boost="false">
         <button type="submit"
                 class="inline-flex items-center px-4 py-2 rounded-md bg-slate-900 text-white hover:bg-slate-700">
           Continue &rarr;
         </button>
       </form>
-      <form method="post" action="/onboarding/gmail-config/{{ session_id }}/skip">
+      <form method="post" action="/onboarding/gmail-config/{{ session_id }}/skip" hx-boost="false">
         <button type="submit"
                 class="inline-flex items-center px-4 py-2 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200">
           Skip for now

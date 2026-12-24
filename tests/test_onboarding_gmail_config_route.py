@@ -106,7 +106,7 @@ def test_post_finish_blocked_when_no_config(client: TestClient, base_root: Path)
     user gets a 400 with a pointer to either save+test or skip."""
     response = client.post(f"/onboarding/gmail-config/{SID}/finish")
     assert response.status_code == 400
-    assert "Save your Gmail credentials" in response.text
+    assert "Enter your Gmail address and app password and click Save" in response.text
     assert not (base_root / "data" / ".onboarding-complete").exists()
 
 
@@ -122,7 +122,7 @@ def test_post_finish_blocked_when_test_not_run(client: TestClient, base_root: Pa
     # No test run yet → state.last_login_at is None
     response = client.post(f"/onboarding/gmail-config/{SID}/finish")
     assert response.status_code == 400
-    assert "Run Test connection successfully" in response.text
+    assert "been able to sign in to your Gmail yet" in response.text
     assert not (base_root / "data" / ".onboarding-complete").exists()
 
 
@@ -140,7 +140,7 @@ def test_post_finish_blocked_when_test_failed(client: TestClient, base_root: Pat
 
     response = client.post(f"/onboarding/gmail-config/{SID}/finish")
     assert response.status_code == 400
-    assert "Run Test connection successfully" in response.text
+    assert "been able to sign in to your Gmail yet" in response.text
     assert not (base_root / "data" / ".onboarding-complete").exists()
 
 
