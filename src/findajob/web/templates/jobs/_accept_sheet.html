@@ -44,6 +44,11 @@
       <p>{{ accept_words.NOTHING_WAITING }}</p>
       {% endif %}
     </div>
+    {% if accept_sheet.queue_label %}
+    <div class="accept-step">
+      <p>{{ accept_sheet.queue_label }}</p>
+    </div>
+    {% endif %}
   </form>
   <div class="sheet-actions">
     <button class="btn primary" type="submit" form="accept-offer-form">{{ accept_words.YES_BUTTON }}</button>

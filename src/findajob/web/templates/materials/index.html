@@ -22,11 +22,6 @@
 <h1 class="text-2xl font-semibold">Materials</h1>
 <p class="mt-1 mb-5 text-sm text-slate-600">Each job you prepare gets a folder: the company briefing, tailored resume, cover letter and interview prep. Pick a job to open its folder.</p>
 
-{% if regen_error == 'queue_full' %}
-<aside class="my-3 border border-amber-300 bg-amber-50 text-amber-900 rounded-md px-3 py-2 text-sm">
-  Regenerate could not start — prep queue is full. Try again in a few minutes.
-</aside>
-{% endif %}
 {% if regen_error == 'spend_ceiling' or continue_prep_error == 'spend_ceiling' %}
 <aside class="my-3 border border-amber-300 bg-amber-50 text-amber-900 rounded-md px-3 py-2 text-sm">
   Your monthly budget is used up.

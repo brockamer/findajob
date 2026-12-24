@@ -15,7 +15,10 @@ holds the proof cookie (``findajob.web.restore_proof``).
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import BinaryIO
 
@@ -46,6 +49,23 @@ _WRONG_TOKEN = (
 )
 # How long the restore waits for requests already in flight to finish.
 _DRAIN_TIMEOUT_SECONDS = 15.0
+# How long it then tries to take the restore lock. The prep queue's worker holds the lock for
+# a moment every few seconds; a job or a prep run holds it for minutes and is still refused.
+_LOCK_WAIT_SECONDS = 2.0
+_LOCK_RETRY_SECONDS = 0.1
+
+
+async def _take_restore_lock(held: ExitStack, base: Path) -> bool:
+    """Take the restore lock into ``held``, trying for ``_LOCK_WAIT_SECONDS``. False when it stays busy."""
+    give_up = time.monotonic() + _LOCK_WAIT_SECONDS
+    while True:
+        try:
+            held.enter_context(restore_lock.restoring(base))
+            return True
+        except restore_lock.StateBusy:
+            if time.monotonic() >= give_up:
+                return False
+        await asyncio.sleep(_LOCK_RETRY_SECONDS)
 
 
 def _validate_and_restore(fileobj: BinaryIO, base: Path) -> str | RestoreResult:
@@ -190,14 +210,14 @@ async def post_restore(
         # before anything is changed.
         if not await gate.drain(_DRAIN_TIMEOUT_SECONDS):
             return _upload_form_again(request, already_onboarded, 409, validation_error=_BUSY_REQUESTS)
-        try:
-            with restore_lock.restoring(base):
-                # The multipart parser has already spooled the upload to a
-                # temporary file; read it from there instead of copying it into
-                # memory.  The work is blocking, so it runs off the event loop.
-                outcome = await run_in_threadpool(_validate_and_restore, backup_tarball.file, base)
-        except restore_lock.StateBusy:
-            return _upload_form_again(request, already_onboarded, 409, validation_error=_BUSY_JOBS)
+        with ExitStack() as held:
+            # Only taking the lock is tried again, never the restore.
+            if not await _take_restore_lock(held, base):
+                return _upload_form_again(request, already_onboarded, 409, validation_error=_BUSY_JOBS)
+            # The multipart parser has already spooled the upload to a
+            # temporary file; read it from there instead of copying it into
+            # memory.  The work is blocking, so it runs off the event loop.
+            outcome = await run_in_threadpool(_validate_and_restore, backup_tarball.file, base)
     finally:
         gate.active = False
 

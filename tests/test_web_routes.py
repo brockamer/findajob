@@ -425,6 +425,7 @@ def test_index_groups_jobs_by_stage(client: TestClient, companies_root: Path, db
 
 
 def test_default_app_uses_env_vars(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from findajob import prep_queue_worker
     from findajob.web.app import default_app
 
     companies = tmp_path / "companies"
@@ -434,8 +435,12 @@ def test_default_app_uses_env_vars(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     monkeypatch.setenv("COMPANIES_ROOT", str(companies))
     monkeypatch.setenv("DB_PATH", str(db_path))
+    monkeypatch.setenv("JSP_BASE", str(tmp_path))
+    started: list[tuple[Path, Path]] = []
+    monkeypatch.setattr(prep_queue_worker, "start", lambda db, base: started.append((db, base)))
 
     app = default_app()
     client = TestClient(app)
     r = client.get("/healthz")
     assert r.status_code == 200
+    assert started == [(db_path, tmp_path)]

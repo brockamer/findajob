@@ -90,6 +90,16 @@ def test_wrongly_typed_fields_become_none_not_errors():
     assert result == KeyCheck("ok", KeyInfo(None, None, None))
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"), [(0, 0.0), (-0.5, -0.5), (12.5, 12.5), (None, None), ("0", None), (False, None)]
+)
+def test_the_keys_own_limit_is_read(raw, expected):
+    with patch(URLOPEN, return_value=_json_resp(_key_body(is_free_tier=False, limit_remaining=raw))):
+        info = check_key(KEY).info
+    assert info is not None
+    assert info.limit_remaining == expected
+
+
 def test_401_is_rejected():
     with patch(URLOPEN, side_effect=_http_error(401)):
         assert check_key(KEY) == KeyCheck(status="rejected", info=None)

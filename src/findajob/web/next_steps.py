@@ -15,7 +15,8 @@ This part holds the job steps:
 
 - decide on the new matches (D5);
 - research done and drafts ready, split from the Ready chip (D7);
-- researching, including a job whose drafts are being written (D7);
+- researching, including a job whose drafts are being written (D7), and one card each for the jobs
+  waiting in line and the held ones (#1523);
 - interviewing, with or without a prep pack (D8);
 - no reply, 14 to 21 days after applying (D6).
 
@@ -39,9 +40,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-from findajob import cost_rollups, user_rules
+from findajob import cost_rollups, prep_queue, user_rules
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
@@ -56,6 +58,7 @@ from findajob.web import (
     learned,
     new_matches,
     pause_words,
+    queue_words,
     rejection_words,
     rule_button_words,
     spending,
@@ -612,20 +615,56 @@ def _researching_card(job: _Job, *, writing: bool) -> Step:
 def researching_steps(db: sqlite3.Connection, kept: frozenset[str], *, writing: tuple[Step, ...]) -> tuple[Step, ...]:
     """The jobs being researched, then the cards for Ready jobs whose drafts are being written.
 
-    The first part is the Researching chip's jobs (``prep_in_progress``): "Writing drafts for" while a
-    Phase B task runs, "Researching" otherwise. More than ``PER_KIND_MAX`` of them become one summary
-    card, so its number is the chip's count and its link opens that chip's list. ``writing`` is
+    The first part is the Researching chip's running jobs (``prep_in_progress``; the chip also lists the
+    waiting ones, which :func:`queue_steps` counts): "Writing drafts for" while a Phase B task runs,
+    "Researching" otherwise. More than ``PER_KIND_MAX`` of them become one summary card, whose number is
+    the running jobs and whose link opens that chip's list. ``writing`` is
     ``ReadySteps.writing``; those cards follow, uncapped, because the prep concurrency cap bounds them.
     It is required, so no caller can drop the "Writing drafts for" cards by leaving it out.
     Nothing is asked of the user, so the buttons are not primary.
     """
-    jobs = _jobs(db, all_jobs.view_where("researching", kept), _WAITING_LONGEST)
+    jobs = _jobs(db, all_jobs.view_where("researching", kept), _WAITING_LONGEST, " AND jobs.stage = 'prep_in_progress'")
     cards = _kind_cards(
         jobs,
         lambda j: _researching_card(j, writing=j.phase_b),
         lambda n: _summary(RESEARCHING, SUMMARY_RESEARCHING.format(n=n), "researching", "ghost"),
     )
     return cards + tuple(writing)
+
+
+def queue_steps(
+    db: sqlite3.Connection,
+    entries: Sequence[prep_queue.QueueEntry],
+    block: Literal["budget", "credit"] | None = None,
+) -> tuple[Step, ...]:
+    """One card for the jobs in line, then one for the held jobs (#1523). No card per job.
+
+    ``entries`` is one read of ``prep_queue.rows``. ``block`` is ``actions.waiting_block``, what stops a
+    held job from starting now; it words the held card only. A card about one job opens that job's page,
+    and a card about several opens the Researching list, where each is named and the held ones can be
+    started. A one-job card carries its job in its key, so the poll sees when the job is another.
+    """
+    in_line = [entry.job_id for entry in entries if not entry.hold_reason]
+    held = [entry.job_id for entry in entries if entry.hold_reason]
+    singles = [ids[0] for ids in (in_line, held) if len(ids) == 1]
+    marks = ",".join("?" * len(singles))
+    found = db.execute(f"SELECT id, fingerprint FROM jobs WHERE id IN ({marks})", singles) if singles else ()
+    fingerprints = {row[0]: row[1] for row in found}
+
+    def card(name: str, job_ids: list[str], title: str) -> Step:
+        fingerprint = fingerprints.get(job_ids[0]) if len(job_ids) == 1 else None
+        if fingerprint is None:
+            button = Action(SEE_THEM, all_jobs.view_url("researching"), "ghost")
+            return _step(RESEARCHING, f"queue:{name}", title, "", button)
+        button = Action(OPEN, job_page_url(fingerprint) + NEXT_ORIGIN.query(), "ghost")
+        return _step(RESEARCHING, f"queue:{name}:{fingerprint}", title, "", button)
+
+    cards: list[Step] = []
+    if in_line:
+        cards.append(card("in_line", in_line, queue_words.next_in_line(len(in_line))))
+    if held:
+        cards.append(card("held", held, queue_words.next_held(block, len(held))))
+    return tuple(cards)
 
 
 # ── Interviewing (D8) ─────────────────────────────────────────────────────────
@@ -1038,8 +1077,9 @@ _IN_FLIGHT_SQL = (
 
 
 def in_flight(db: sqlite3.Connection) -> bool:
-    """True while a prep or interview-notes run is working on a job that is not a duplicate."""
-    return bool(db.execute(_IN_FLIGHT_SQL).fetchone()[0])
+    """True while a prep or interview-notes run is working on a job that is not a duplicate, or a job is
+    in line for a prep (#1523). A held job starts only on a click, so it is not waited for."""
+    return bool(db.execute(_IN_FLIGHT_SQL).fetchone()[0]) or prep_queue.anyone_in_line(db)
 
 
 # ── The page (D2, D9, D11) ────────────────────────────────────────────────────
@@ -1072,6 +1112,8 @@ class Home:
     empty: Empty | None
     in_flight: bool
     digest: str
+    held: bool = False
+    """A job is held in the prep queue, so the page needed ``block`` (#1523)."""
 
 
 def digest(home: Home) -> str:
@@ -1140,6 +1182,7 @@ def build(
     title_rules: Sequence[tuple[str, str]] = (),
     exceptions: Mapping[Rule, Sequence[str]] | None = None,
     paused: bool = False,
+    block: Literal["budget", "credit"] | None = None,
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
@@ -1163,6 +1206,8 @@ def build(
     ``exceptions`` is the rules' own exceptions from the same file, read with ``title_rules``; offers are
     worked out only for flagged rules that get their own card (#1537).
     ``paused`` is ``search_pause.is_paused(base_root)``, read by the route before the snapshot (#1467).
+    ``block`` is ``actions.waiting_block(db)``, read by the route before the snapshot and only when a job
+    is held, because it can make a web request (#1523).
     """
     ready = ready_steps(db, kept, reasons)
     decide_card = decide_step(db, kept)
@@ -1174,7 +1219,8 @@ def build(
         *no_reply_steps(db, kept, today, tz),
         *rejection_steps(db, email_targets),
     )
-    researching = researching_steps(db, kept, writing=ready.writing)
+    waiting = prep_queue.rows(db)
+    researching = (*researching_steps(db, kept, writing=ready.writing), *queue_steps(db, waiting, block))
     rules = rule_steps(db)
     zone = tz or local_tz()
     spent = (
@@ -1225,5 +1271,6 @@ def build(
         ),
         in_flight=in_flight(db),
         digest="",
+        held=any(entry.hold_reason for entry in waiting),
     )
     return replace(home, digest=digest(home))

@@ -67,6 +67,7 @@ from findajob.prep.quarantine import (
     restore_speculative_folder,
     tracked_top_level_folder_names,
 )
+from findajob.prep_queue import queued_sql
 from findajob.restore_lock import state_job
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -448,13 +449,16 @@ def reap_briefing_ready_stale(conn: sqlite3.Connection) -> int:
     not subprocess-stuck. No ``background_tasks`` row to mark failed —
     Phase A already finished cleanly; only the operator's decision is
     overdue. Uses ``jobs.stage_updated`` as the age signal.
+
+    A job with a ``prep_queue`` row is skipped (#1523): its Write is waiting for a
+    slot or for the user to start it, and a reset would drop it from the queue.
     """
     window_days = briefing_ready_window_days()
     if window_days == 0:
         return 0
     cutoff = (datetime.now(UTC) - timedelta(days=window_days)).isoformat()
     stale = conn.execute(
-        "SELECT id FROM jobs WHERE stage='briefing_ready' AND stage_updated < ?",
+        f"SELECT id FROM jobs WHERE stage='briefing_ready' AND stage_updated < ? AND NOT {queued_sql('jobs.id')}",
         (cutoff,),
     ).fetchall()
     count = 0

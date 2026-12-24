@@ -156,6 +156,7 @@ Next steps is the home page: `/` opens it, and so does the first item of the top
 | **No reply from {Company} in N days** | Shows 14 to 21 days after you applied. **Open** the job, or **They passed** |
 | **Help findajob learn: is this a rejection?** | A possible rejection email. **Yes, it's a rejection**, **No**, **Different job…** or **Applied outside findajob** (see [Auto-detected company rejections](#auto-detected-company-rejections-boardrejections-review)) |
 | **Researching {Company}** / **Writing drafts for {Company}** | Work in progress; the page refreshes itself every 10 seconds while it runs |
+| **N jobs queued** / **N jobs are waiting …** | Jobs waiting for their turn, or for you to start them; see [The queue](#the-queue). **Open** goes to the job when the card is about one job; with more, **See them** opens the Researching list |
 | **findajob suggests a rule** | **Hide them** or **Skip**. A rule that would also hide good matches you haven't looked at yet opens the rules page first, which says so, and nothing is hidden until you confirm |
 | **A rule may be hiding jobs you'd want** | findajob checked a few jobs a title rule hid and some looked like good matches. **Show these jobs again** removes the rule and brings those jobs back; **Keep hiding them** leaves it, and findajob asks again only if more good matches turn up. Sometimes there is a third button, **Show only the ones like the good matches**. It keeps the rule, but the rule stops hiding new jobs with certain words in the title. The card names the words. The good matches findajob checked come back. Other jobs the rule already hid stay hidden. You can undo this on Learned. If no words set the good matches apart, the card says so. More than three of these become one card that opens Learned |
 | **Your monthly budget is used up** or **nearly used**; **Your AI credit is running low** | **See spending** opens the Spending page. These cards can't be dismissed; they go when the budget or the credit does |
@@ -170,7 +171,7 @@ A strip of six counts sits above the cards (Found, Researching, Ready for you, A
 
 Decide shows new matches one at a time: a card with the job's place, work mode, when it was found, pay when it has one, why it matched, and the people you know there. Strong matches come first, then good ones, then the jobs marked **Check this one** (findajob couldn't finish judging them; the card says why in plain words). Three choices:
 
-- **Research it** — runs Phase A (company research, briefing, fit analysis); you'll get an ntfy ping when the briefing is ready (about 3–5 minutes).
+- **Research it** — runs Phase A (company research, briefing, fit analysis); you'll get an ntfy ping when the briefing is ready (about 3–5 minutes). When findajob is already busy, the job [waits in the queue](#the-queue).
 - **Later** — set it aside without rejecting it.
 - **Pass** — opens your reasons; choose one and the job is passed on.
 
@@ -189,7 +190,7 @@ A row also shows **Closed** when the posting has gone from its company's job boa
 | **All** | Every job that isn't a duplicate |
 | **New** | Scored 7 or higher and not yet acted on. Hidden while another listing with the same company and title is at Applied, Interviewing, Offer or Not Selected, so a re-posting of a role you already pursued does not come back |
 | **Ready for you** | Briefing ready or drafts ready |
-| **Researching** | Research or drafts being written now |
+| **Researching** | Research or drafts being written now, and jobs [in the queue](#the-queue) |
 | **Applied** | Applied, or the company has replied |
 | **Interviewing** / **Offer** | Jobs at those stages |
 | **Later** | Jobs you set aside. Not a rejection: they never feed back into the scorer's training |
@@ -273,6 +274,8 @@ The buttons depend on where the job is.
 | **Withdrew** | **Undo withdraw**, **Keep as a backup** |
 | **Backup** | **Back in play**, **Pass ▾** |
 
+A job [in the queue](#the-queue) shows **Take out of the queue** in place of the buttons that start research or drafts, and of **Bring back**.
+
 A speculative job says **I sent it** where another job says **I applied**, and has it from **New** on, before any research of its own. A job that findajob is researching, or that is a duplicate, has no buttons.
 
 **Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Similar to jobs you turned down](#materials-on-the-job-page)); it does not change the next day's scores by itself. It is not offered while research runs.
@@ -286,6 +289,8 @@ On a job at Offer, choose **I accepted this offer**. findajob shows three things
 - **Pause my search.** findajob stops looking for new jobs and sending reminders until you resume. A search that is already running finishes first, so it can still add jobs. If your search is already paused, there is no box. See [Pausing your search](#pausing-your-search).
 - **Mark your other open applications as Withdrew.** Open applications are the ones at Applied, Interviewing or Offer. **Show them** lists each one before you decide. This only updates findajob. It does not tell the employers, so let them know yourself. Jobs in Backup are not changed.
 - **Archive the jobs still waiting.** These are the jobs waiting for you to decide and the jobs with research or drafts ready, however old they are. Their files stay saved. Jobs you saved for later stay where they are.
+
+Accepting also empties [the queue](#the-queue), whatever you tick, so nothing waiting starts afterwards. Those jobs keep their status and files.
 
 Choose **Yes, I accepted**. The job now says **Offer accepted**, and its page shows what findajob did. findajob sends no phone notices for this.
 
@@ -339,6 +344,16 @@ A reason you remove from the taxonomy doesn't break older rejections that used i
 Prep is the heaviest AI step: it researches the company, writes a tailored resume and cover letter, and drafts the outreach messages, each with an AI model chosen for that step. You pick the model for each step at **Settings → Models** (`/settings/models/`), where each step shows an estimated cost per use when one is available, and a change applies from the next call for that step, so a prep that is already running can use the new model at a later step. For what prep adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
 
 Prep runs in two phases in the background. **Research it** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's page, then click **Write my application** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or pass on the job. **Redo my drafts…** and **Bring back and research** (on a later job) run both phases in one go. If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your new matches, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
+
+### The queue
+
+findajob works on three jobs at a time. Ask for another and it waits in line, labelled **Queued**, then starts by itself. Its page and its row say how many are ahead of it. **Take out of the queue** removes it and changes nothing else.
+
+If your monthly budget or your AI credit runs out, the jobs in line are labelled **Waiting** and do not start by themselves. (Without credit, a job that needs only free models may still start.) When there is budget or credit again, start them with the button on the job's page or above the Researching list.
+
+**Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept. Making a podcast episode for the job does the same, and a redo never starts while an episode is being made.
+
+If a waiting job can't start because its saved job description is unusable or something went wrong, findajob takes it out of the queue and sends a phone notice. This happens before the job starts, so nothing you made is deleted. A **Redo my drafts** that fails while it is starting is different: your old drafts may already be gone, and you get the usual "Prep failed" notice.
 
 **Output:** a folder under `companies/{Company}_{AbbrevTitle}_{YYYY-MM-DD}_{HHMMSS}/` containing the files below. `{Prefix}` is the name prefix onboarding set from your name, and `{stamp}` is `YYYYMMDD-HHMMSS`:
 

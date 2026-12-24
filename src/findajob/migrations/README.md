@@ -49,6 +49,12 @@ Rules for the file:
   the caller's setting. A `PRAGMA` inside the transaction is silently ignored.
 - **Comments go outside statements.** SQLite stores a comment inside a statement in
   `sqlite_master`.
+- **A rebuild of `jobs` recreates its triggers.** `DROP TABLE` removes them without an
+  error. `0031_prep_queue.sql` added `prep_queue_leave`; `CREATE TRIGGER` it again after
+  the rename.
+- **A rebuild of `prep_queue` drops `prep_queue_leave` first and recreates it last.** The
+  trigger is on `jobs` and names `prep_queue`, so the rename fails while it points at a
+  table that is not there.
 - **Rebuild unconditionally.** Every database, whether fresh, live, restored from an old
   backup or legacy, runs the same statements. Do not probe for a shape.
 

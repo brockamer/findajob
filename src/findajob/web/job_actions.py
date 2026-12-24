@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Literal
 
+from findajob import prep_queue
 from findajob.actions import (
     INTERVIEW_MARKED,
     INTERVIEW_POSTING_MISSING,
@@ -27,10 +28,10 @@ from findajob.actions import (
     POST_APPLICATION_STAGES,
 )
 from findajob.background_tasks import PREP_TASK_KINDS
-from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder
+from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder, posting_missing
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, title_pattern_matches
 from findajob.timeutil import parse_utc
-from findajob.web import job_story, return_to
+from findajob.web import job_story, queue_words, return_to
 from findajob.web.title_drafting import draft_title_pattern, draft_title_tokens
 
 # ── words ──────────────────────────────────────────────────────────────────────
@@ -83,6 +84,12 @@ TOAST_SENT = "Marked as sent."
 SENT_KEPT = "You already sent these drafts, so findajob kept them."
 """Redo refused: the job's folder holds the drafts it sent (the job page notice and the board's 409)."""
 
+REDO_NO_POSTING = (
+    "findajob can't redo these drafts because the saved job description is missing or too short. "
+    "Your drafts are unchanged."
+)
+"""Redo refused at the click (#1523): a run could not replace the drafts it would delete first."""
+
 BUDGET_USED_UP = "Your monthly budget is used up."
 """The notice for a refused generate or research request when the monthly budget is spent."""
 SEE_SPENDING = "See spending"
@@ -97,13 +104,15 @@ PASTE_BOX_SHORT_TEXT = (
     "The saved job description is missing or too short. Paste the full one here to use interview prep, "
     "the study guide, flashcards and the podcast."
 )
+POSTING_NEEDED = "This needs the job description, and the saved one is missing or too short."
+"""A paid step cannot run without the posting: a refused generate request, and :func:`posting_note`."""
 POSTING_TOO_SHORT = "That's too short to be the full job description, so nothing was saved. Paste the whole posting."
 POSTING_EXISTS = "This job already has a description, so nothing was changed."
 
 NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
     "spend_ceiling": BUDGET_USED_UP,
-    "queue_full": "findajob is already working on other jobs. Try again in a few minutes.",
+    "redo_no_posting": REDO_NO_POSTING,
     "prep_running": "findajob is still working on this job. Try again when it finishes.",
     "undo_expired": "It's too late to undo that here.",
     "save_busy": "findajob is busy right now. Try again in a minute.",
@@ -129,6 +138,7 @@ DONE_NOTICES: dict[str, str] = {
     "score_restored": "Back to how findajob first ranked it.",
     "brought_back": "Brought back. This job is in your lists again.",
     "posting_saved": "Job description saved. You can now make your interview notes.",
+    return_to.LEFT_QUEUE: queue_words.TAKEN_OUT,
 }
 
 # The task kinds each free-mode refusal code speaks for (``materials._free_mode_notice``).
@@ -168,7 +178,8 @@ class ResultLine:
 
     ``title_href`` and each of ``links`` (``(text, href)``) go to the job page, with the origin and ``#actions``.
     ``undo_action`` is the address of the existing undo route, with the origin; the template posts to it.
-    It is ``""`` for a line with no Undo (Bring back), and the template then draws no Undo form.
+    It is ``""`` for a line with no Undo (Bring back, Take out of the queue), and the template then draws
+    no Undo form.
     """
 
     label: str
@@ -185,6 +196,7 @@ class _ListDone:
     stage: str | None  # the job's stage the line is true for; None: true while the job is not archived
     undo_route: str  # "" for a line with no Undo
     change_reason: bool
+    left_queue: bool = False  # true only while the job has no row in the prep queue
 
 
 _LIST_DONE: dict[str, _ListDone] = {
@@ -193,6 +205,7 @@ _LIST_DONE: dict[str, _ListDone] = {
     return_to.THEY_PASSED: _ListDone(LIST_RESULT_THEY_PASSED, "not_selected", "undo-they-passed", True),
     return_to.WITHDREW: _ListDone(LIST_RESULT_WITHDREW, "withdrawn", "undo-withdrew", False),
     return_to.BROUGHT_BACK: _ListDone(LIST_RESULT_BROUGHT_BACK, None, "", False),
+    return_to.LEFT_QUEUE: _ListDone(queue_words.TAKEN_OUT, None, "", False, left_queue=True),
 }
 assert set(_LIST_DONE) == set(return_to.LIST_DONE)
 
@@ -205,15 +218,16 @@ def list_result(
     ``done`` must be one of the list codes and ``raw_job`` a well-formed fingerprint of a job whose
     stage is the one that code leaves it in now, so a reload after Undo, a stale link and a crafted value
     show nothing. Bring back has no stage: its check is only that the job is not archived, so its line
-    shows for any job that is not archived, and it has no Undo (#1465). No request value is echoed: the
-    text is fixed words and the job's own title.
+    shows for any job that is not archived, and it has no Undo (#1465). Take out of the queue is the same,
+    and its line also needs the job to have no row in the prep queue (#1523). No request value is echoed:
+    the text is fixed words and the job's own title.
     """
     fingerprint = return_to.parse_fingerprint(raw_job)
     spec = _LIST_DONE.get(done or "")
     if spec is None or fingerprint is None:
         return None
     row = db.execute(
-        "SELECT title, synthetic, stage, archived_at FROM jobs WHERE fingerprint = ?", (fingerprint,)
+        "SELECT id, title, synthetic, stage, archived_at FROM jobs WHERE fingerprint = ?", (fingerprint,)
     ).fetchone()
     if row is None:
         return None
@@ -221,6 +235,8 @@ def list_result(
         if row["archived_at"] is not None:
             return None
     elif row["stage"] != spec.stage:
+        return None
+    if spec.left_queue and prep_queue.entry(db, row["id"]) is not None:
         return None
     job_page = return_to.job_page_url(fingerprint)
     href = f"{job_page}{origin.query()}#actions"
@@ -277,6 +293,11 @@ class ActionPanel:
     behind the ``pass`` button. ``change_reasons`` are the chips that change the reason of a
     closed job (post to ``change_route``), with ``current_reason`` the one in force, in its
     current words. ``hide_like_this`` and ``different_job`` ask for those two sheets.
+
+    The last three are for a job in the prep queue (:func:`queued_panel`): ``queue_lines`` say where it
+    stands, ``see_spending`` adds the "See spending" button and ``start_label`` is the start button's
+    words, or ``""``. The template draws that button itself, because it posts to
+    ``/jobs/start-waiting``, which is not under the job's address.
     """
 
     heading: str | None = None
@@ -288,6 +309,9 @@ class ActionPanel:
     current_reason: str = ""
     hide_like_this: bool = False
     different_job: bool = False
+    queue_lines: tuple[str, ...] = ()
+    see_spending: bool = False
+    start_label: str = ""
 
     @property
     def empty(self) -> bool:
@@ -469,6 +493,83 @@ def build_panel(
     return panel
 
 
+# The buttons a job in the prep queue does not show (#1523): each starts a prep, except Bring back,
+# which would take a queued "Bring back and research" out of the queue without saying so.
+_QUEUED_DROPS = frozenset({"research", "write", "redo-drafts", "bring-back", "bring-back-research"})
+LEAVE_QUEUE_ROUTE = "leave-queue"
+
+
+def queued_panel(
+    panel: ActionPanel,
+    waiting: queue_words.Waiting,
+    action: str,
+    *,
+    has_drafts: bool,
+    has_research: bool,
+    limit_line: str = "",
+    block: str | None = None,
+    held_count: int = 0,
+) -> ActionPanel:
+    """``build_panel``'s answer for a job that waits in the prep queue, in line or held (#1523).
+
+    It drops :data:`_QUEUED_DROPS` and the "stopped" lines, and adds the job's line and "Take out of the
+    queue". Every other button stays. ``action`` is the row's: a queued Redo also says what it will delete,
+    from ``has_drafts`` and ``has_research`` (what the job's prep folder holds now).
+
+    In line, ``limit_line`` is the daily free limit's sentence while it stops this job, else ``""``.
+    Held, ``block`` is ``actions.waiting_block`` and ``held_count`` is every held job, because the one
+    start button starts them all. The button shows only when nothing blocks.
+    """
+    held = waiting.hold_reason is not None
+    if waiting.hold_reason is None:
+        lines = [queue_words.job_line(waiting.ahead), limit_line]
+    else:
+        lines = [queue_words.held_job_line(block, waiting.hold_reason)]
+    if action == "redo":
+        if has_drafts:
+            lines.append(queue_words.KEEPS_DRAFTS)
+        elif has_research:
+            lines.append(queue_words.KEEPS_RESEARCH)
+    return replace(
+        panel,
+        line=None if panel.line in (LINE_RESEARCH_STOPPED, LINE_DRAFTS_STOPPED) else panel.line,
+        buttons=[
+            Button(queue_words.TAKE_OUT, LEAVE_QUEUE_ROUTE),
+            *(b for b in panel.buttons if b.route not in _QUEUED_DROPS),
+        ],
+        queue_lines=tuple(line for line in lines if line),
+        see_spending=held and block == "budget",
+        start_label=queue_words.start_button(held_count) if held and block is None else "",
+    )
+
+
+def posting_note(
+    *,
+    stage: str,
+    synthetic: bool,
+    dupe: bool,
+    prep_running: bool,
+    posting: str | None,
+    line: str | None = None,
+    redo_matters: bool = False,
+) -> str:
+    """:data:`POSTING_NEEDED` when the page offers a prep that cannot run without a posting, else ``""``.
+
+    For a real job before applying whose stored posting is missing or too short (#1523): the notice about a
+    waiting job that could not start sends the user here, and this says why. The paste box is not
+    offered at these stages (``actions.can_paste_posting``).
+
+    With the drafts ready the next step is to apply, which needs no posting, so there it shows only when
+    ``redo_matters``: a Redo waits in the queue, or :func:`last_prep_stopped`. It is left out when ``line``,
+    the panel's own line, already says that the posting is short.
+    """
+    if stage not in _PRE_APPLICATION or synthetic or dupe or prep_running or line == LINE_TOO_SHORT:
+        return ""
+    if stage == "materials_drafted" and not redo_matters:
+        return ""
+    return POSTING_NEEDED if posting_missing(posting) else ""
+
+
 def _applied_group_buttons(stage: str, accepted: bool = False) -> list[Button]:
     """Applied, Interviewing, Offer and a reply received: what the user can record next."""
     interview = Button("Interview scheduled", "interview", "primary")
@@ -503,20 +604,27 @@ def interrupted_prep(
 ) -> Literal["research", "drafts"] | None:
     """Which prep run stopped early, from the newest prep task of the job, else ``None``.
 
-    Only a ``scored`` or ``briefing_ready`` job can read as interrupted, and only when the
-    newest ``prep`` or ``prep_phase_b`` task ``failed`` or was ``paused`` and is newer than
-    the job's last stage change (a job passed on and brought back since has moved on).
+    Only a ``scored`` or ``briefing_ready`` job can read as interrupted, and only when
+    :func:`last_prep_stopped`. ``briefing_ready``, or ``scored`` with a kept briefing, gives
+    ``"drafts"``; ``scored`` with none gives ``"research"``.
+    """
+    if stage not in ("scored", "briefing_ready") or not last_prep_stopped(db, job_id):
+        return None
+    return "drafts" if stage == "briefing_ready" or has_briefing else "research"
+
+
+def last_prep_stopped(db: sqlite3.Connection, job_id: str) -> bool:
+    """True when the job's last prep run stopped early and nothing has moved the job since.
+
+    That is: the newest ``prep`` or ``prep_phase_b`` task ``failed`` or was ``paused`` and is newer
+    than the job's last stage change (a job passed on and brought back since has moved on).
     The last stage change is the later of ``jobs.stage_updated`` and the newest ``stage`` row of
     ``audit_log``: ``handle_rejection``, ``handle_waitlist``, ``un_reject_job`` and
     ``handle_reactivate`` change the stage without stamping ``stage_updated``.
-    ``briefing_ready``, or ``scored`` with a kept briefing, gives ``"drafts"``; ``scored``
-    with none gives ``"research"``.
 
     The times are compared as dates, never as text: the task table stores
     ``YYYY-MM-DD HH:MM:SS`` and the job stores ISO ``T`` with an offset.
     """
-    if stage not in ("scored", "briefing_ready"):
-        return None
     marks = ",".join("?" for _ in PREP_TASK_KINDS)
     task = db.execute(
         f"SELECT status, started_at, finished_at FROM background_tasks WHERE job_id=? AND kind IN ({marks}) "
@@ -524,7 +632,7 @@ def interrupted_prep(
         (job_id, *PREP_TASK_KINDS),
     ).fetchone()
     if task is None or task[0] not in ("failed", "paused"):
-        return None
+        return False
     job = db.execute("SELECT stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()
     # Read every stage row and take the latest as a date: the column's text is not ordered across formats.
     audited = db.execute("SELECT changed_at FROM audit_log WHERE job_id=? AND field_changed='stage'", (job_id,))
@@ -532,10 +640,8 @@ def interrupted_prep(
     stamps = [parse_utc(job[0]) if job is not None else None, *(parse_utc(r[0]) for r in audited.fetchall())]
     changed_at = max((t for t in stamps if t is not None), default=None)
     if task_at is None:
-        return None
-    if changed_at is not None and task_at + _CLOCK_SLACK < changed_at:
-        return None
-    return "drafts" if stage == "briefing_ready" or has_briefing else "research"
+        return False
+    return changed_at is None or task_at + _CLOCK_SLACK >= changed_at
 
 
 # ── set aside ──────────────────────────────────────────────────────────────────

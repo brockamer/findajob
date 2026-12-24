@@ -16,8 +16,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import actions, audit, outcomes, search_pause
+from findajob import actions, audit, outcomes, prep_queue, search_pause
 from findajob.list_digest import list_digest
+from findajob.llm import free_mode
 from tests.conftest import init_test_db
 
 
@@ -1114,3 +1115,129 @@ def test_an_open_transaction_is_refused(root: Path, db: sqlite3.Connection) -> N
     with pytest.raises(RuntimeError):
         _accept(db, root, seen=seen)
     db.rollback()
+
+
+# ── the prep queue (#1523) ───────────────────────────────────────────────────
+
+
+def _queue(db: sqlite3.Connection, fp: str, action: str = "research", hold: str | None = None) -> None:
+    db.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, ?, ?)", (f"id_{fp}", action, hold))
+    db.commit()
+
+
+def _queue_rows(db: sqlite3.Connection) -> list[tuple]:
+    return [(r.job_id, r.action, r.hold_reason) for r in prep_queue.rows(db)]
+
+
+def _waiting_preps(db: sqlite3.Connection) -> None:
+    """One job in line, one held, and one set aside whose "Bring back and research" waits."""
+    _job(db, "offer", fp="win")
+    _job(db, "scored", fp="line")
+    _job(db, "briefing_ready", fp="held")
+    _job(db, "waitlisted", fp="later")
+    _queue(db, "line")
+    _queue(db, "held", "write", "budget")
+    _queue(db, "later", "bring_back")
+
+
+def test_accepting_with_nothing_ticked_empties_the_queue_and_changes_no_job(
+    root: Path, db: sqlite3.Connection, popen_calls
+) -> None:
+    _waiting_preps(db)
+    before = _stages(db)
+
+    result = _accept(db, root, pause_search=False, withdraw=False, archive_waiting=False)
+
+    assert result.outcome == "done"
+    assert _queue_rows(db) == []
+    assert _stages(db) == before and _archived(db) == set()
+    assert popen_calls == []
+    [event] = _events(root, "offer_accepted")
+    assert event["queue_cleared"] == 3
+
+
+def test_the_queue_is_empty_before_the_first_step_runs(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _waiting_preps(db)
+    seen: list[list[tuple]] = []
+    real = actions._accept_pause
+
+    def pause(*args: object) -> object:
+        other = _connect(root)
+        try:
+            seen.append(_queue_rows(other))
+        finally:
+            other.close()
+        return real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(actions, "_accept_pause", pause)
+    assert _accept(db, root).outcome == "done"
+    assert seen == [[]]  # committed: another connection already sees an empty queue
+
+
+def test_the_cleared_queue_is_logged_even_when_the_mark_then_fails(
+    root: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _waiting_preps(db)
+    monkeypatch.setattr(actions, "_write_accept_mark", lambda *_: actions.ActionResult("busy"))
+
+    assert _accept(db, root).outcome == "busy"
+
+    [event] = _events(root, "offer_accept_queue_cleared")
+    assert (event["job_id"], event["count"]) == ("id_win", 3)
+
+
+def test_an_empty_queue_logs_no_clearing(root: Path, db: sqlite3.Connection) -> None:
+    _job(db, "offer", fp="win")
+    assert _accept(db, root).outcome == "done"
+    assert _events(root, "offer_accept_queue_cleared") == []
+
+
+@pytest.mark.parametrize("case", ["already", "wrong_stage", "not_found", "changed", "busy"])
+def test_a_refused_accept_keeps_the_queue(root: Path, db: sqlite3.Connection, case: str) -> None:
+    _board(db)
+    _job(db, "scored", fp="line")
+    _queue(db, "line")
+    seen = _seen(db)
+    fingerprint = "win"
+    if case == "already":
+        actions._write_accept_mark(db, "id_win")
+    elif case == "wrong_stage":
+        fingerprint = "a1"
+    elif case == "not_found":
+        fingerprint = "nope"
+    elif case == "changed":
+        seen = "0" * 16
+    other = _connect(root)
+    try:
+        if case == "busy":
+            other.execute("BEGIN IMMEDIATE")
+        result = _accept(db, root, seen=seen, fingerprint=fingerprint)
+    finally:
+        other.rollback()
+        other.close()
+    assert result == actions.AcceptResult(case)  # type: ignore[arg-type]
+    assert _queue_rows(db) == [("id_line", "research", None)]
+    assert not db.in_transaction
+
+
+@pytest.mark.parametrize("accept", [False, True], ids=["control", "accepted"])
+def test_no_waiting_job_starts_after_an_accept(
+    root: Path, db: sqlite3.Connection, popen_calls, monkeypatch: pytest.MonkeyPatch, accept: bool
+) -> None:
+    """The control shows the same row does start when the offer is not accepted."""
+    monkeypatch.setattr(free_mode, "credit_used_up", lambda _kinds: False)
+    _job(db, "offer", fp="win")
+    _job(db, "scored", fp="line")
+    _queue(db, "line")
+    queue_id = prep_queue.rows(db)[0].id
+
+    if accept:
+        assert _accept(db, root, pause_search=False, withdraw=False, archive_waiting=False).outcome == "done"
+        # A pass that read the row before the accept cannot claim from it either.
+        assert actions.request_prep(db, "line", queue_id=queue_id).outcome == "lost_race"
+    passed = actions.start_queued_preps(db)
+
+    assert passed.started == (() if accept else ("id_line",))
+    assert len(popen_calls) == (0 if accept else 1)

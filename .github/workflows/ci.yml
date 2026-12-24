@@ -45,7 +45,13 @@ jobs:
         run: uv run mypy src/findajob/
 
       - name: Test
-        run: uv run pytest tests/ -v
+        # One process per core. A file's tests stay in one process, in order. The test
+        # databases go to memory-backed storage, and a passed test's folder is removed
+        # at once so that they fit there. (#1207)
+        run: |
+          echo "cores: $(nproc)"; df -h /dev/shm
+          uv run pytest tests/ -v -n "$(nproc)" --dist loadfile --durations=25 \
+            --basetemp=/dev/shm/findajob-tests -o tmp_path_retention_policy=failed
 
   docker-build-smoke:
     runs-on: ubuntu-latest

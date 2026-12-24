@@ -536,7 +536,6 @@ def test_after_a_hide_the_same_card_shows_and_the_count_stays(
 @pytest.mark.parametrize(
     ("query", "words"),
     [
-        ("?action_error=queue_full", job_actions.NOTICES["queue_full"]),
         ("?action_error=spend_ceiling", job_actions.NOTICES["spend_ceiling"]),
         ("?action_error=moved", decide.MOVED),
         ("?action_error=hide_empty", job_actions.NOTICES["hide_empty"]),
@@ -544,6 +543,7 @@ def test_after_a_hide_the_same_card_shows_and_the_count_stays(
         ("?action_error=hide_failed", job_actions.NOTICES["hide_failed"]),
         ("?action_error=hide_no_section", job_actions.NOTICES["hide_no_section"]),
         ("?done=hidden", job_actions.DONE_NOTICES["hidden"]),
+        ("?done=queued", decide.QUEUED),
     ],
 )
 def test_each_known_notice_shows_its_sentence(client: TestClient, base: Path, query: str, words: str) -> None:
@@ -563,6 +563,7 @@ def test_each_known_notice_shows_its_sentence(client: TestClient, base: Path, qu
     [
         "?action_error=stale",
         "?action_error=prep_running",
+        "?action_error=queue_full",
         "?action_error=sent_kept",
         "?action_error=undo_expired",
         "?action_error=free_drafts",

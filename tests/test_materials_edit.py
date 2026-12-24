@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import audit
+from findajob import actions, audit, prep_queue, prep_queue_worker
+from findajob.llm import free_mode
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
 
@@ -413,3 +414,225 @@ def test_atomic_write_leaves_no_tmp_on_success(client_factory, pandoc_calls):
     assert resp.status_code == 200
     leftover_tmps = [p for p in os.listdir(client._folder) if p.endswith(".tmp")]
     assert leftover_tmps == []
+
+
+# ─── an edit while a Redo waits in the prep queue (#1523) ─────────────────────
+
+COVER = "Candidate Cover - Acme - Senior Ops - 20260513-120000.md"
+TOOK_OUT = "Saved. findajob took this job out of the queue, so your changes are kept."
+NO_WORD = f"{TOOK_OUT} The Word copy could not be updated, so save again to try once more."
+BUSY = "findajob is busy right now. Try again in a minute."
+POSTING = "Coordinate weekly deliveries across two warehouses and keep the stock records current."
+
+
+def _db(client: TestClient) -> sqlite3.Connection:
+    conn = sqlite3.connect(client._folder.parent.parent / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _enqueue(client: TestClient, action: str = "redo", hold: str | None = None) -> int:
+    """Queue the client's job, with a posting so that a Redo could really run. Returns the row's id."""
+    conn = _db(client)
+    try:
+        conn.execute("UPDATE jobs SET raw_jd_text=? WHERE fingerprint=?", (POSTING, client._fingerprint))
+        cur = conn.execute(
+            "INSERT INTO prep_queue (job_id, action, hold_reason) SELECT id, ?, ? FROM jobs WHERE fingerprint=?",
+            (action, hold, client._fingerprint),
+        )
+        conn.commit()
+        assert cur.lastrowid
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def _queue(client: TestClient) -> list[tuple[str, str | None]]:
+    conn = _db(client)
+    try:
+        return [(r["action"], r["hold_reason"]) for r in conn.execute("SELECT * FROM prep_queue ORDER BY id")]
+    finally:
+        conn.close()
+
+
+def _save(client: TestClient, name: str = COVER, **data: str):
+    return client.post(f"/materials/{client._fingerprint}/files/{name}", data={"content": "EDITED", **data})
+
+
+@pytest.fixture()
+def wakes(monkeypatch: pytest.MonkeyPatch) -> list[None]:
+    calls: list[None] = []
+    monkeypatch.setattr(prep_queue_worker, "wake", lambda: calls.append(None))
+    return calls
+
+
+@pytest.fixture()
+def launches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """A queue pass can run: this tree, no budget or credit stop, and a prep that is recorded, never started."""
+    calls: list[list[str]] = []
+
+    class _FakePopen:
+        pid = 99999
+
+        def __init__(self, args, **_kw):
+            calls.append(args)
+
+    monkeypatch.setattr(actions, "BASE", str(tmp_path))
+    monkeypatch.setattr(actions.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr("findajob.spend_ceiling.check_launch_gate", lambda _db: None)
+    monkeypatch.setattr(free_mode, "credit_used_up", lambda _kinds: False)
+    monkeypatch.setattr(free_mode, "launch_refusal", lambda _kind: None)
+    return calls
+
+
+@pytest.mark.parametrize("next_name", ["job", ""], ids=["job-page", "classic-page"])
+@pytest.mark.parametrize("hold", [None, "budget"], ids=["in-line", "held"])
+def test_a_save_takes_the_waiting_redo_out_and_says_so(
+    client_factory, pandoc_calls, wakes, hold: str | None, next_name: str
+):
+    client = client_factory(files={COVER: "OLD"})
+    _enqueue(client, hold=hold)
+
+    resp = _save(client, next=next_name)
+
+    assert resp.status_code == 200, resp.text
+    assert TOOK_OUT in resp.text and 'data-outcome="success"' in resp.text
+    assert COVER not in resp.text and "UTC" not in resp.text
+    assert _queue(client) == [] and len(wakes) == 1
+    assert (client._folder / COVER).read_text() == "EDITED"
+
+    again = _save(client, next=next_name)
+    assert "out of the queue" not in again.text and len(wakes) == 1
+
+
+@pytest.mark.parametrize("next_name", ["job", ""], ids=["job-page", "classic-page"])
+def test_a_save_that_takes_the_redo_out_says_when_the_word_copy_failed(
+    client_factory, wakes, monkeypatch, next_name: str
+):
+    client = client_factory(files={COVER: "OLD", COVER.replace(".md", ".docx"): "OLD-DOCX"})
+    _enqueue(client)
+
+    def _fail(*_a, **_kw):
+        raise subprocess.CalledProcessError(returncode=1, cmd=["pandoc"], stderr=b"pandoc: boom")
+
+    monkeypatch.setattr("findajob.web.routes.materials.render_md_to_docx", _fail)
+    resp = _save(client, next=next_name)
+
+    assert NO_WORD in resp.text and 'data-outcome="error"' in resp.text
+    assert "pandoc" not in resp.text
+    assert _queue(client) == [] and (client._folder / COVER).read_text() == "EDITED"
+
+
+@pytest.mark.parametrize(
+    ("name", "status"),
+    [
+        ("random.md", 403),
+        ("Candidate Cover - Acme - Missing.md", 404),
+        (COVER.replace(".md", ".docx"), 400),
+        (COVER.replace(".md", ".applied-2026-05-13.md"), 403),
+    ],
+)
+def test_a_refused_save_keeps_the_row(client_factory, pandoc_calls, wakes, name: str, status: int):
+    client = client_factory(files={COVER: "OLD", "random.md": "x"})
+    _enqueue(client)
+    assert _save(client, name).status_code == status
+    assert _queue(client) == [("redo", None)] and wakes == []
+
+
+@pytest.mark.parametrize("action", ["write", "research", "bring_back"])
+def test_another_queued_action_stays_and_the_text_is_todays(client_factory, pandoc_calls, wakes, action: str):
+    client = client_factory(stage="briefing_ready", files={COVER: "OLD"})
+    _enqueue(client, action)
+    assert f"Saved {COVER} at " in _save(client).text
+    assert "Saved." in _save(client, next="job").text
+    assert _queue(client) == [(action, None)] and wakes == []
+
+
+@pytest.mark.parametrize("step", ["entry", "remove"])
+def test_a_redo_that_claims_after_the_first_check_refuses_the_save(
+    client_factory, pandoc_calls, wakes, monkeypatch, step: str
+):
+    """The first running check passed; then the run claimed the job, just before the row is read or just
+    before it is removed. Only the second check can see it."""
+    client = client_factory(files={COVER: "OLD"})
+    _enqueue(client)
+    real = getattr(prep_queue, step)
+
+    def _claimed_first(db, job_id, **kw):
+        other = _db(client)
+        try:
+            other.execute("UPDATE jobs SET stage='prep_in_progress' WHERE id=?", (job_id,))
+            other.commit()
+        finally:
+            other.close()
+        return real(db, job_id, **kw)
+
+    monkeypatch.setattr(prep_queue, step, _claimed_first)
+    resp = _save(client)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "prep is regenerating this folder; try again in a few minutes"
+    assert (client._folder / COVER).read_text() == "OLD"
+    assert not (client._folder / f"{COVER}.bak").exists() and wakes == []
+
+
+def test_a_locked_database_refuses_the_save_and_keeps_the_row(client_factory, pandoc_calls, wakes, monkeypatch):
+    client = client_factory(files={COVER: "OLD"})
+    _enqueue(client)
+
+    def _locked(*_a, **_kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(prep_queue, "remove", _locked)
+    for next_name in ("job", ""):
+        resp = _save(client, next=next_name)
+        assert resp.status_code == 200 and BUSY in resp.text and 'data-outcome="error"' in resp.text
+    assert (client._folder / COVER).read_text() == "OLD"
+    assert _queue(client) == [("redo", None)] and wakes == []
+
+
+def test_a_save_with_no_redo_queued_never_writes_to_the_queue(client_factory, pandoc_calls, monkeypatch):
+    """A save must not start to fail on a busy database for a job that is not queued."""
+
+    def _boom(*_a, **_kw):
+        raise AssertionError("the queue was written")
+
+    monkeypatch.setattr(prep_queue, "remove", _boom)
+    client = client_factory(files={COVER: "OLD"})
+    assert _save(client).status_code == 200
+
+
+def test_a_pass_with_no_save_deletes_the_drafts(client_factory, launches):
+    """The control for the next two tests: this set-up does run the Redo."""
+    client = client_factory(files={COVER: "OLD"})
+    _enqueue(client)
+    db = _db(client)
+    try:
+        assert actions.start_queued_preps(db).started == ("id_edit",)
+    finally:
+        db.close()
+    assert not client._folder.exists() and len(launches) == 1
+
+
+def test_a_pass_after_the_save_deletes_nothing(client_factory, pandoc_calls, launches):
+    client = client_factory(files={COVER: "OLD"})
+    _enqueue(client)
+    _save(client)
+    db = _db(client)
+    try:
+        assert actions.start_queued_preps(db) == actions.QueuePass()
+    finally:
+        db.close()
+    assert (client._folder / COVER).read_text() == "EDITED" and launches == []
+
+
+def test_a_pass_that_read_the_row_before_the_save_deletes_nothing(client_factory, pandoc_calls, launches):
+    client = client_factory(files={COVER: "OLD"})
+    queue_id = _enqueue(client)
+    _save(client)
+    db = _db(client)
+    try:
+        assert actions.request_regenerate(db, client._fingerprint, queue_id=queue_id).outcome == "lost_race"
+    finally:
+        db.close()
+    assert (client._folder / COVER).read_text() == "EDITED" and launches == []
