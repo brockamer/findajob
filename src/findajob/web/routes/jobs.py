@@ -279,7 +279,7 @@ def _daily_limit_line(action: str) -> str:
     """
     if free_mode.active_pause() is None:
         return ""
-    sentence = _free_mode_notice("free_mode_refused", (actions._QUEUE_KINDS[action],))
+    sentence = _free_mode_notice("free_mode_refused", (actions.QUEUE_KINDS[action],))
     return "" if sentence == free_mode.D6_SENTENCE else sentence
 
 
@@ -452,7 +452,14 @@ def job_page(
         accepted=accepted,
     )
     posting_note = job_actions.posting_note(
-        stage=stage, synthetic=synthetic, dupe=dupe, prep_running=prep_running, posting=row["raw_jd_text"]
+        stage=stage,
+        synthetic=synthetic,
+        dupe=dupe,
+        prep_running=prep_running,
+        posting=row["raw_jd_text"],
+        line=panel.line,
+        redo_matters=(queue_entry is not None and queue_entry.action == "redo")
+        or job_actions.last_prep_stopped(db, row["id"]),
     )
     if row["archived_at"] is not None:
         # An archived job offers only Bring back: no Research or Applied on a job the user's lists leave out (#1465).

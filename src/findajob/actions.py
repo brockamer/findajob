@@ -701,7 +701,8 @@ def archive_sweep_counts(
     return counts
 
 
-def _locked(exc: sqlite3.OperationalError) -> bool:
+def is_locked_error(exc: sqlite3.OperationalError) -> bool:
+    """True when another connection's write lock caused ``exc``, so a later try can succeed."""
     return "locked" in str(exc)
 
 
@@ -749,7 +750,7 @@ def request_archive_sweep(
         db.commit()  # explicit: no path may leave the write lock held
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if not _locked(exc):
+        if not is_locked_error(exc):
             raise
         return SweepResult("busy")
     except Exception:
@@ -802,7 +803,7 @@ def request_undo_archive_sweep(db: sqlite3.Connection, batch: str) -> SweepResul
         db.commit()  # explicit: no path may leave the write lock held
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if not _locked(exc):
+        if not is_locked_error(exc):
             raise
         return SweepResult("busy", batch)
     except Exception:
@@ -2740,7 +2741,7 @@ def request_leave_prep_queue(db: sqlite3.Connection, fingerprint: str) -> Action
         removed = prep_queue.remove(db, job["id"])
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if not _locked(exc):
+        if not is_locked_error(exc):
             raise
         return ActionResult("busy")
     stage = db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()["stage"]
@@ -2758,7 +2759,7 @@ def request_leave_prep_queue(db: sqlite3.Connection, fingerprint: str) -> Action
 # :func:`request_start_waiting_preps` puts them back; and no alert, notice or web request runs
 # while this connection holds the write lock.
 
-_QUEUE_KINDS = {"research": "prep", "write": "prep_phase_b", "redo": "prep", "bring_back": "prep"}
+QUEUE_KINDS = {"research": "prep", "write": "prep_phase_b", "redo": "prep", "bring_back": "prep"}
 """Queue action -> the ``free_mode.KIND_ROLES`` kind its gate asks about."""
 
 _QUEUE_DROPS = frozenset({"already", "wrong_stage", "sent_kept", "redo_no_posting", "not_found"})
@@ -2779,7 +2780,7 @@ class QueuePass:
 
 
 def _queue_kinds(rows: Iterable[prep_queue.QueueEntry]) -> set[str]:
-    return {_QUEUE_KINDS[row.action] for row in rows}
+    return {QUEUE_KINDS[row.action] for row in rows}
 
 
 def _start_from_row(db: sqlite3.Connection, fingerprint: str, row: prep_queue.QueueEntry) -> ActionResult:
@@ -2870,7 +2871,7 @@ def _after_failed_start(
     means the user took the job out meanwhile: nothing to do.
     """
     last_audit, last_task = before
-    locked = isinstance(exc, sqlite3.OperationalError) and _locked(exc)
+    locked = isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc)
     if db.execute("SELECT 1 FROM prep_queue WHERE id=?", (row.id,)).fetchone() is not None:
         return "dropped" if not locked and _drop_queue_row(db, row, "error") else "kept"
     if not _claimed_since(db, row.job_id, last_audit):
@@ -2894,7 +2895,7 @@ def _after_failed_start(
     message = f"Queued start failed: {type(exc).__name__}: {exc}"
     try:
         if stage == "prep_in_progress" and now["task_id"] is None:
-            record_not_started(db, job_id=row.job_id, kind=_QUEUE_KINDS[row.action], error_message=message)
+            record_not_started(db, job_id=row.job_id, kind=QUEUE_KINDS[row.action], error_message=message)
         elif now["status"] == "running":  # the launcher could not close it: it would block the next click
             record_failed(db, now["task_id"], error_message=message)
     except Exception as task_exc:  # noqa: BLE001 - the reset and the notice must still go ahead
@@ -2960,7 +2961,7 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
 
         at_free_limit: set[str] = set()
         for row in line:
-            kind = _QUEUE_KINDS[row.action]
+            kind = QUEUE_KINDS[row.action]
             if kind in at_free_limit:
                 continue
             job = db.execute("SELECT fingerprint, title, company FROM jobs WHERE id=?", (row.job_id,)).fetchone()
@@ -2972,7 +2973,7 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
                 result = ActionResult("not_found") if job is None else _start_from_row(db, job["fingerprint"], row)
             except Exception as exc:  # noqa: BLE001 - one job's error must not lose the rest of the line
                 db.rollback()
-                failed = not (isinstance(exc, sqlite3.OperationalError) and _locked(exc))
+                failed = not (isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc))
                 settled = _after_failed_start(db, row, job, (before[0], before[1]), exc)
                 if settled != "kept":
                     _log_quietly("prep_queue_start_failed", job_id=row.job_id, error=f"{type(exc).__name__}: {exc}")
@@ -2997,7 +2998,7 @@ def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
                 dropped.append((row.job_id, result.outcome))
     except Exception as exc:  # noqa: BLE001 - see the docstring
         db.rollback()
-        if not (isinstance(exc, sqlite3.OperationalError) and _locked(exc)):
+        if not (isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc)):
             failed = True
             _log_quietly("prep_queue_start_failed", error=f"{type(exc).__name__}: {exc}")
     return QueuePass(tuple(started), tuple(dropped), failed)
@@ -3031,7 +3032,7 @@ def request_start_waiting_preps(db: sqlite3.Connection) -> ActionResult:
         db.commit()
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if not _locked(exc):
+        if not is_locked_error(exc):
             raise
         return ActionResult("busy")
     except BaseException:
@@ -3215,7 +3216,7 @@ def request_save_posting(db: sqlite3.Connection, fingerprint: str, text: str) ->
         return _save_posting(db, fingerprint, text.strip())
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if not _locked(exc):
+        if not is_locked_error(exc):
             raise
         return ActionResult("busy")
     except Exception:
@@ -3784,7 +3785,7 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
     try:
         db.execute("BEGIN IMMEDIATE")
     except sqlite3.OperationalError as exc:
-        if _locked(exc):
+        if is_locked_error(exc):
             return ActionResult("busy", stage="scored")  # a busy writer: nothing written, tap again
         raise
     try:
@@ -3822,7 +3823,7 @@ def request_keep_learned_score(db: sqlite3.Connection, fingerprint: str) -> Acti
     except sqlite3.OperationalError as exc:
         if db.in_transaction:
             db.rollback()
-        if _locked(exc):
+        if is_locked_error(exc):
             return ActionResult("busy", stage="scored")  # e.g. the commit could not get its lock: nothing written
         raise
     except BaseException:
@@ -4032,7 +4033,7 @@ def request_bulk(
             except Exception as exc:
                 if db.in_transaction:
                     db.rollback()
-                if isinstance(exc, sqlite3.OperationalError) and _locked(exc):
+                if isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc):
                     not_tried = fps[i:]
                     break
                 raise
@@ -4126,7 +4127,7 @@ def _clear_old_accept_mark(db: sqlite3.Connection, job_id: str) -> None:
 
 def _log_accept_step(job_id: str, step: str, exc: BaseException | None = None) -> None:
     """One ``offer_accept_step_incomplete`` event. No ``error`` key: the health check counts those."""
-    if exc is None or (isinstance(exc, sqlite3.OperationalError) and _locked(exc)):
+    if exc is None or (isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc)):
         reason = "locked"
     else:
         reason = type(exc).__name__
@@ -4162,7 +4163,7 @@ def _write_accept_mark(db: sqlite3.Connection, job_id: str) -> ActionResult:
         db.commit()
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if _locked(exc):
+        if is_locked_error(exc):
             return ActionResult("busy")
         raise
     except BaseException:
@@ -4195,7 +4196,7 @@ def request_unaccept_offer(db: sqlite3.Connection, fingerprint: str) -> ActionRe
         db.commit()
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if _locked(exc):
+        if is_locked_error(exc):
             return ActionResult("busy")
         raise
     except BaseException:
@@ -4278,7 +4279,7 @@ def _accept_withdraw(
             changed += [fp for fp in rest if fp in withdrawn]
             skipped += [fp for fp in rest if fp in refused - withdrawn]
             not_tried += [fp for fp in rest if fp not in withdrawn | refused]
-            other_error = not (isinstance(exc, sqlite3.OperationalError) and _locked(exc))
+            other_error = not (isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc))
             break
         changed += [*part.changed, *part.already]
         skipped += part.skipped
@@ -4361,7 +4362,7 @@ def request_accept_offer(
             db.commit()  # and let the steps take their own locks
     except sqlite3.OperationalError as exc:
         db.rollback()
-        if _locked(exc):
+        if is_locked_error(exc):
             return AcceptResult("busy")
         raise
     except BaseException:
@@ -4391,7 +4392,7 @@ def request_accept_offer(
             if db.in_transaction:
                 db.rollback()
             _log_accept_step(job_id, "archive", exc)
-            if isinstance(exc, sqlite3.OperationalError) and _locked(exc):
+            if isinstance(exc, sqlite3.OperationalError) and is_locked_error(exc):
                 sweep = SweepResult("busy")
             else:
                 sweep_failed = True

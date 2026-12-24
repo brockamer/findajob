@@ -543,14 +543,29 @@ def queued_panel(
     )
 
 
-def posting_note(*, stage: str, synthetic: bool, dupe: bool, prep_running: bool, posting: str | None) -> str:
+def posting_note(
+    *,
+    stage: str,
+    synthetic: bool,
+    dupe: bool,
+    prep_running: bool,
+    posting: str | None,
+    line: str | None = None,
+    redo_matters: bool = False,
+) -> str:
     """:data:`POSTING_NEEDED` when the page offers a prep that cannot run without a posting, else ``""``.
 
     For a real job before applying whose stored posting is missing or too short (#1523): the notice about a
     waiting job that could not start sends the user here, and this says why. The paste box is not
     offered at these stages (``actions.can_paste_posting``).
+
+    With the drafts ready the next step is to apply, which needs no posting, so there it shows only when
+    ``redo_matters``: a Redo waits in the queue, or :func:`last_prep_stopped`. It is left out when ``line``,
+    the panel's own line, already says that the posting is short.
     """
-    if stage not in _PRE_APPLICATION or synthetic or dupe or prep_running:
+    if stage not in _PRE_APPLICATION or synthetic or dupe or prep_running or line == LINE_TOO_SHORT:
+        return ""
+    if stage == "materials_drafted" and not redo_matters:
         return ""
     return POSTING_NEEDED if posting_missing(posting) else ""
 
@@ -589,20 +604,27 @@ def interrupted_prep(
 ) -> Literal["research", "drafts"] | None:
     """Which prep run stopped early, from the newest prep task of the job, else ``None``.
 
-    Only a ``scored`` or ``briefing_ready`` job can read as interrupted, and only when the
-    newest ``prep`` or ``prep_phase_b`` task ``failed`` or was ``paused`` and is newer than
-    the job's last stage change (a job passed on and brought back since has moved on).
+    Only a ``scored`` or ``briefing_ready`` job can read as interrupted, and only when
+    :func:`last_prep_stopped`. ``briefing_ready``, or ``scored`` with a kept briefing, gives
+    ``"drafts"``; ``scored`` with none gives ``"research"``.
+    """
+    if stage not in ("scored", "briefing_ready") or not last_prep_stopped(db, job_id):
+        return None
+    return "drafts" if stage == "briefing_ready" or has_briefing else "research"
+
+
+def last_prep_stopped(db: sqlite3.Connection, job_id: str) -> bool:
+    """True when the job's last prep run stopped early and nothing has moved the job since.
+
+    That is: the newest ``prep`` or ``prep_phase_b`` task ``failed`` or was ``paused`` and is newer
+    than the job's last stage change (a job passed on and brought back since has moved on).
     The last stage change is the later of ``jobs.stage_updated`` and the newest ``stage`` row of
     ``audit_log``: ``handle_rejection``, ``handle_waitlist``, ``un_reject_job`` and
     ``handle_reactivate`` change the stage without stamping ``stage_updated``.
-    ``briefing_ready``, or ``scored`` with a kept briefing, gives ``"drafts"``; ``scored``
-    with none gives ``"research"``.
 
     The times are compared as dates, never as text: the task table stores
     ``YYYY-MM-DD HH:MM:SS`` and the job stores ISO ``T`` with an offset.
     """
-    if stage not in ("scored", "briefing_ready"):
-        return None
     marks = ",".join("?" for _ in PREP_TASK_KINDS)
     task = db.execute(
         f"SELECT status, started_at, finished_at FROM background_tasks WHERE job_id=? AND kind IN ({marks}) "
@@ -610,7 +632,7 @@ def interrupted_prep(
         (job_id, *PREP_TASK_KINDS),
     ).fetchone()
     if task is None or task[0] not in ("failed", "paused"):
-        return None
+        return False
     job = db.execute("SELECT stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()
     # Read every stage row and take the latest as a date: the column's text is not ordered across formats.
     audited = db.execute("SELECT changed_at FROM audit_log WHERE job_id=? AND field_changed='stage'", (job_id,))
@@ -618,10 +640,8 @@ def interrupted_prep(
     stamps = [parse_utc(job[0]) if job is not None else None, *(parse_utc(r[0]) for r in audited.fetchall())]
     changed_at = max((t for t in stamps if t is not None), default=None)
     if task_at is None:
-        return None
-    if changed_at is not None and task_at + _CLOCK_SLACK < changed_at:
-        return None
-    return "drafts" if stage == "briefing_ready" or has_briefing else "research"
+        return False
+    return changed_at is None or task_at + _CLOCK_SLACK >= changed_at
 
 
 # ── set aside ──────────────────────────────────────────────────────────────────

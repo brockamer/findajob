@@ -8,9 +8,12 @@ from pathlib import Path
 import pytest
 
 from findajob import actions
-from tests.job_page_seed import client_for, make_base, seed_job
+from tests.job_page_seed import client_for, make_base, make_folder, seed_job
 
-TRIGGER = "every 10s [document.visibilityState === 'visible' && !document.querySelector('dialog[open]')]"
+TRIGGER = (
+    "every 10s [document.visibilityState === 'visible' && !document.querySelector('dialog[open]')"
+    " && !(window.jobPage && window.jobPage.unsaved && window.jobPage.unsaved())]"
+)
 HX = {"HX-Request": "true"}
 
 
@@ -196,3 +199,38 @@ def test_a_running_job_is_polled_as_running(base: Path) -> None:
     _task(base, job_id, "prep")
     text = client_for(base).get("/jobs/fp/").text
     assert 'hx-get="/jobs/fp/progress"' in text and "queued=1" not in text
+
+
+# ── never reload over unsaved text (#1523) ─────────────────────────────────────
+
+
+@pytest.mark.parametrize("queued", [True, False], ids=["in-line", "in-flight"])
+def test_neither_poll_reloads_over_unsaved_text(base: Path, queued: bool) -> None:
+    """The filter asks ``jobPage.unsaved`` and does not throw without it: htmx stops asking on an error."""
+    if queued:
+        _enqueue(base, seed_job(base))
+    else:
+        _task(base, seed_job(base, stage="prep_in_progress"), "prep")
+    html = client_for(base).get("/jobs/fp/").text
+    assert f'hx-trigger="{TRIGGER}"' in html
+    assert ("?queued=1" in html) == queued
+    assert html.index('src="/static/job_page.js"') < html.index(TRIGGER)
+    # htmx rewrites every bare name in a filter, so a function written there would break.
+    assert "=>" not in TRIGGER and "function" not in TRIGGER
+
+
+def test_the_page_script_compares_every_text_box_with_what_the_page_sent(base: Path) -> None:
+    js = client_for(base).get("/static/job_page.js").text
+    helper = js[js.index("unsaved: function") :].split("\n  },", 1)[0]
+    assert "querySelectorAll('textarea')" in helper and "box.value !== box.defaultValue" in helper
+
+
+def test_an_open_editor_holds_the_reload_until_cancel(base: Path) -> None:
+    """So "Saved. findajob took this job out of the queue..." stays readable. The box is sent empty and
+    filled by ``x-model``, so its text differs from its default, after a save too; Cancel empties it."""
+    name = "Pat Doe Resume - Lakeside - Coordinator - 20260312.md"
+    folder = make_folder(base, "lakeside", {name: "## Summary\nx"})
+    _enqueue(base, seed_job(base, stage="materials_drafted", prep_folder_path=str(folder)))
+    html = client_for(base).get("/jobs/fp/").text
+    assert '<textarea name="content" x-model="content" rows="20" spellcheck="false"></textarea>' in html
+    assert "@click=\"editing = false; content = ''\"" in html

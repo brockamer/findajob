@@ -1346,11 +1346,21 @@ def _note(stage: str = "scored", posting: str | None = SHORT, **kw: Any) -> str:
 @pytest.mark.parametrize("stage", ["scored", "manual_review", "briefing_ready", "materials_drafted", "waitlisted"])
 def test_a_job_that_prep_cannot_start_without_a_posting_says_so(stage):
     for posting in (None, "", SHORT, *FETCH_STAND_INS):
-        assert _note(stage, posting) == NEEDED, posting
-    assert _note(stage, "x" * 50) == ""
+        assert _note(stage, posting, redo_matters=True) == NEEDED, posting
+    assert _note(stage, "x" * 50, redo_matters=True) == ""
+
+
+def test_with_drafts_ready_the_posting_note_is_only_about_a_redo():
+    assert _note("materials_drafted") == ""
+    assert _note("scored") == _note("briefing_ready") == NEEDED
+
+
+def test_the_posting_note_does_not_repeat_the_short_posting_line():
+    assert _note("manual_review", line=ja.LINE_TOO_SHORT) == ""
+    assert _note("scored", line=ja.LINE_RESEARCH_STOPPED) == NEEDED
 
 
 def test_the_posting_note_is_only_for_a_job_that_needs_one():
     assert _note(synthetic=True) == _note(dupe=True) == _note(prep_running=True) == ""
     for stage in ("discovered", "prep_in_progress", "applied", "interview", "offer", "rejected", "withdrawn"):
-        assert _note(stage) == "", stage
+        assert _note(stage, redo_matters=True) == "", stage

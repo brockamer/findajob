@@ -33,6 +33,15 @@ window.jobPage = {
       .catch(function () { return window.jobPage.COPY_FAILED; });
   },
 
+  // True while a text box on the page holds text that a reload would lose: a document being edited,
+  // the notes, a pasted posting. An open document editor counts until Cancel, also after a save,
+  // because its text is put in by script and the box itself starts empty.
+  unsaved: function () {
+    return Array.prototype.some.call(document.querySelectorAll('textarea'), function (box) {
+      return box.value !== box.defaultValue;
+    });
+  },
+
   // Save a file through a Blob. A plain link can be rewritten by a reverse
   // proxy (#327): it may strip Content-Disposition or change the Content-Type,
   // and the browser then shows the bytes as text. A blob URL is same-origin and

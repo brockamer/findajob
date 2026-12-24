@@ -2174,10 +2174,28 @@ def test_take_out_of_an_unknown_job_is_404(client: TestClient) -> None:
 
 
 def test_the_page_says_when_prep_has_no_posting_to_work_from(client: TestClient, base: Path) -> None:
-    seed_job(base, stage="materials_drafted", raw_jd_text=None)
-    seed_job(base, fingerprint="good", stage="materials_drafted")
+    seed_job(base, raw_jd_text=None)
+    seed_job(base, fingerprint="good")
     seed_job(base, fingerprint="arch", raw_jd_text=None, archived_at="2026-03-11T10:00:00+00:00")
     assert NEEDS_POSTING in visible_text(_actions_block(_page(client)))
     assert NEEDS_POSTING not in _page(client, fp="good") and NEEDS_POSTING not in _page(client, fp="arch")
     # The refused Redo says the same in its own words, so the page says it once.
     assert NEEDS_POSTING not in _page(client, "?action_error=redo_no_posting")
+
+
+def test_with_drafts_ready_the_posting_note_waits_for_a_redo(
+    client: TestClient, base: Path, block: dict[str, typing.Any]
+) -> None:
+    for fp in ("plain", "queued", "failed", "ran"):
+        seed_job(base, fingerprint=fp, stage="materials_drafted", raw_jd_text=None)
+    _enqueue(base, "id-queued", "redo")
+    _seed_task(base, "id-failed", status="failed")
+    _seed_task(base, "id-ran", status="succeeded")
+    shown = {fp for fp in ("plain", "queued", "failed", "ran") if NEEDS_POSTING in _page(client, fp=fp)}
+    assert shown == {"queued", "failed"}
+
+
+def test_check_this_one_says_once_that_the_posting_is_short(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="manual_review", raw_jd_text=None)
+    html = _page(client)
+    assert job_actions.LINE_TOO_SHORT in html and NEEDS_POSTING not in html

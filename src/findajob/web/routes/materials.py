@@ -1533,7 +1533,7 @@ def edit_save(
                 left_queue = prep_queue.remove(db, stage_row["id"], action="redo")
             except sqlite3.OperationalError as exc:
                 db.rollback()
-                if not actions._locked(exc):
+                if not actions.is_locked_error(exc):
                     raise
                 return _save_answer(request, next, "error", job_actions.NOTICES["save_busy"])
             if left_queue:
