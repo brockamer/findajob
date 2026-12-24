@@ -604,8 +604,9 @@ def _research_for_drafts(stored: str | None, *, synthetic: bool) -> ResearchStat
     """:func:`research_state`, where a blank briefing of an outreach job is ``missing`` (#1625).
 
     The folder of an outreach job also holds a copy of its approved research, so ``research_state``
-    answers ``unknown`` for a blank briefing there. That research is not bought again: Phase A
-    writes the briefing from the approved copy and pays for the fit analysis only.
+    answers ``unknown`` for a blank briefing there. Phase A then writes the
+    briefing from the approved research in the speculative folder and pays for the fit analysis only,
+    or does the whole research when that is gone too.
     """
     state = research_state(stored, os.path.join(BASE, "companies"))
     if state != "unknown" or not synthetic or not stored:
