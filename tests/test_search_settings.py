@@ -130,7 +130,7 @@ def test_blank_list_entries_are_skipped(cfg: Path, events: list) -> None:
 
 def test_unknown_keys_are_skipped_with_event(cfg: Path, events: list) -> None:
     cfg.write_text("duplicate_matching:\n  extra_trailing_countries: [germany]\nwhatever: 1\n")
-    assert search_settings.load() == SearchSettings(version=search_settings.load().version)
+    assert search_settings.load() == SearchSettings(version=search_settings.load().version, country_known=False)
     assert sorted(kw["key"] for _, kw in events) == ["duplicate_matching.extra_trailing_countries", "whatever"]
 
 
@@ -147,7 +147,7 @@ def test_wrong_type_section_is_skipped(cfg: Path, events: list) -> None:
 def test_unreadable_file_gives_defaults_and_one_event(cfg: Path, events: list, text: str) -> None:
     cfg.write_text(text)
     got = search_settings.load()
-    assert got == SearchSettings(version=got.version)
+    assert got == SearchSettings(version=got.version, country_known=False)
     assert _names(events) == ["search_settings_unreadable"]
     assert "error" in events[0][1]
 
@@ -244,6 +244,61 @@ def test_a_failing_logger_never_breaks_matching(cfg: Path, monkeypatch: pytest.M
 
     monkeypatch.setattr(search_settings, "log_event", boom)
     cfg.write_text("- a\n")
-    assert search_settings.load() == SearchSettings(version=search_settings.load().version)
+    assert search_settings.load() == SearchSettings(version=search_settings.load().version, country_known=False)
     cfg.write_text("duplicate_matching:\n  extra_abbreviations: {sr: sister}\n")
     assert cleaning.normalize("Sr Analyst") == "senior analyst"
+
+
+# ── is the search country known? (#1475) ─────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "# nothing here\n",
+        "search:\n  experience_levels: [senior]\n",
+        "search:\n  country: US\n",
+        "search:\n  country: de\n",
+        "search:\n  country: us\n  contry: de\n",
+        "extra_staffing_firms: [Acme Staffing]\n",
+    ],
+)
+def test_the_country_is_known(cfg: Path, events: list, text: str) -> None:
+    cfg.write_text(text)
+    assert search_settings.load().country_known is True
+
+
+def test_the_country_is_known_without_a_file(cfg: Path) -> None:
+    assert search_settings.load().country_known is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "search:\n  country: Germany\n",
+        "search:\n  country: [de]\n",
+        "search:\n  contry: de\n",
+        "country: de\n",
+        "Search:\n  country: de\n",
+        "search: de\n",
+        "search: [unclosed\n",
+        "- de\n",
+    ],
+)
+def test_the_country_is_not_known(cfg: Path, events: list, text: str) -> None:
+    cfg.write_text(text)
+    got = search_settings.load()
+    assert (got.country, got.country_known) == ("us", False)
+    assert search_settings.load().country_known is False  # the remembered answer too
+
+
+def test_a_file_that_cannot_be_opened_leaves_the_country_unknown(
+    cfg: Path, events: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Locked:
+        def stat(self) -> None:
+            raise PermissionError("no access")
+
+    monkeypatch.setattr(search_settings, "_SETTINGS_PATH", _Locked())
+    assert search_settings.load().country_known is False

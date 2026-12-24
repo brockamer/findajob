@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -46,6 +46,9 @@ _SETTINGS_PATH = Path(BASE) / "config" / "search_settings.yaml"  # test seam
 _DEFAULT_COUNTRY = "us"
 _DEFAULT_EXPERIENCE_LEVELS: tuple[str, ...] = ("midSenior", "director")
 _DEFAULT_EMPLOYMENT_TYPES: tuple[str, ...] = ("fulltime",)
+
+_TOP_KEYS: frozenset[str] = frozenset({"search", "duplicate_matching", "extra_staffing_firms"})
+_SEARCH_KEYS: frozenset[str] = frozenset({"country", "experience_levels", "employment_types"})
 
 _COUNTRY_RE = re.compile(r"^[a-z]{2}$")
 _WORD_RE = re.compile(r"^[A-Za-z]+$")
@@ -67,6 +70,10 @@ class SearchSettings:
     extra_country_level_places: tuple[str, ...] = ()
     extra_staffing_firms: tuple[str, ...] = ()
     version: tuple[int, int] = (0, 0)  # (mtime_ns, size); (0, 0) = no file
+    # False when the file may ask for a country that ``country`` does not hold: the file cannot be read,
+    # its ``search.country`` is not a country code, or it has no country and a key nobody knows, which can
+    # be a misspelled or misplaced one. The location gate assumes the US only when this is True (#1475).
+    country_known: bool = True
 
 
 DEFAULT = SearchSettings()
@@ -167,17 +174,21 @@ def _words(
 
 
 def _parse(data: dict[object, object], version: tuple[int, int]) -> SearchSettings:
-    _unknown_keys(data, frozenset({"search", "duplicate_matching", "extra_staffing_firms"}), "", version)
+    _unknown_keys(data, _TOP_KEYS, "", version)
 
     search = _section(data, "search", version)
-    _unknown_keys(search, frozenset({"country", "experience_levels", "employment_types"}), "search.", version)
+    _unknown_keys(search, _SEARCH_KEYS, "search.", version)
     country = _DEFAULT_COUNTRY
     raw_country = search.get("country")
+    country_known = True
     if raw_country is not None:
         if isinstance(raw_country, str) and _COUNTRY_RE.match(raw_country.strip().lower()):
             country = raw_country.strip().lower()
         else:
             _skipped(version, "search.country", "not a two-letter country code")
+            country_known = False
+    elif not isinstance(data.get("search") or {}, dict) or set(data) - _TOP_KEYS or set(search) - _SEARCH_KEYS:
+        country_known = False
     levels = _words(search, "experience_levels", version, _DEFAULT_EXPERIENCE_LEVELS)
     types = _words(search, "employment_types", version, _DEFAULT_EMPLOYMENT_TYPES)
 
@@ -211,6 +222,7 @@ def _parse(data: dict[object, object], version: tuple[int, int]) -> SearchSettin
         extra_country_level_places=tuple(places or ()),
         extra_staffing_firms=tuple(" ".join(f.lower().split()) for f in firms or ()),
         version=version,
+        country_known=country_known,
     )
 
 
@@ -222,7 +234,7 @@ def _read() -> SearchSettings:
         return DEFAULT
     except OSError as exc:
         _unreadable((0, 0), type(exc).__name__)
-        return DEFAULT
+        return replace(DEFAULT, country_known=False)
     version = (st.st_mtime_ns, st.st_size)
     cached = _cached
     if cached is not None and cached.version == version:
@@ -244,6 +256,7 @@ def _remember(settings: SearchSettings, version: tuple[int, int], *, unreadable:
     global _cached
     if unreadable is not None:
         _unreadable(version, unreadable)
+        settings = replace(settings, country_known=False)
     _cached = settings
     return settings
 

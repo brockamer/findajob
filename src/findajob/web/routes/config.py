@@ -19,11 +19,44 @@ from pathlib import Path
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from findajob import gmail_imap
+from findajob import gmail_imap, location_gate
 from findajob.fetchers.board_health import feed_urls_lock
+from findajob.paths import parse_env_file
 from findajob.web.config_files import list_editable, resolve_editable
 
 router = APIRouter()
+
+_PLACES_FILE = "config/target_locations.txt"
+NO_PLACES = "No places listed. List the places where you can work, one per line."
+NO_PLACES_US = (
+    "No places are listed, so findajob searches the whole United States. Jobs that are clearly in another "
+    "country go under Weak matches in All jobs, and judging them costs nothing. To look somewhere else, list "
+    "your places here, one per line. If you want jobs from every country, ask the person who runs your "
+    "findajob to turn the location check off."
+)
+
+
+def _places_note(relpath: str, base_root: Path) -> str | None:
+    """What the editor says above the places file, or ``None`` for another file (#1475).
+
+    "" while places are listed. With none, it asks the location check itself whether it runs, so the page
+    never claims a check that is off. The off switch is read from ``data/.env`` as the search does at the
+    start of every run: this process may have started before the file was changed.
+    """
+    if relpath != _PLACES_FILE:
+        return None
+    path = base_root / _PLACES_FILE
+    try:
+        if location_gate.target_lines(path):
+            return ""
+        try:
+            switch = parse_env_file(base_root / "data" / ".env").get(location_gate.SWITCH)
+        except FileNotFoundError:
+            switch = None
+        targets = location_gate.load_targets(path, switch=switch)
+    except (OSError, UnicodeDecodeError):
+        return ""  # the page shows its own error for a file it cannot read
+    return NO_PLACES_US if targets is not None and targets.assumed else NO_PLACES
 
 
 def _gmail_status() -> str:
@@ -84,7 +117,13 @@ def config_edit_form(relpath: str, request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name="config/editor.html",
-        context={"relpath": relpath, "content": content, "exists": exists, "error": error},
+        context={
+            "relpath": relpath,
+            "content": content,
+            "exists": exists,
+            "error": error,
+            "places_note": _places_note(relpath, base_root),
+        },
     )
 
 
@@ -138,5 +177,9 @@ def config_save(
     return templates.TemplateResponse(
         request=request,
         name="config/_save_result.html",
-        context={"outcome": "success", "message": f"Saved {relpath}."},
+        context={
+            "outcome": "success",
+            "message": f"Saved {relpath}.",
+            "places_note": _places_note(relpath, base_root),
+        },
     )

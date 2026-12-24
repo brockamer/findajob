@@ -186,8 +186,8 @@ Accepted forms: `Remote`, `City, ST`, `City, Country` (country name in full),
 
 The file has two uses:
 
-1. **Fetching.** The RapidAPI feeds search these places. With no file, they search
-   the whole United States. The Indeed and Bing searches also send a country code;
+1. **Fetching.** The RapidAPI feeds search these places. With no places
+   listed, they search the whole United States. The Indeed and Bing searches also send a country code;
    see [`search_settings.yaml`](#configsearch_settingsyaml).
 2. **Scoring (#1217).** The prefilter's location gate (`findajob.location_gate`)
    scores a posting 2, without an LLM call, when its location names a US state, a
@@ -217,7 +217,15 @@ passes to the scorer. Because of this:
   cannot know the whole area, so it does not guess. Triage logs one
   `location_gate_off` event in `logs/pipeline.jsonl` that names the line.
 
-The gate is off when the file is absent, or when `FINDAJOB_LOCATION_GATE=off` is
+**With no places listed** (no file, an empty one, or only comments) the gate uses the
+United States, the same default as the searches (#1475). The list itself stays empty, so
+the scorer prompt names no target location. The gate stays off then when the search
+country is not surely `us`: `search.country` in
+[`search_settings.yaml`](#configsearch_settingsyaml) names another country or is not a
+country code, the file cannot be read, or it names no country and has a key findajob does
+not know. The page for this file at `/config/` says which of the two applies.
+
+The gate is always off when `FINDAJOB_LOCATION_GATE=off` is
 set in `data/.env`. With the switch off, the scorer still gets the list and still
 caps an out-of-area role at 3. Jobs scored before a change keep their scores until
 they are re-scored (`scripts/rescore_all.py` applies the gate); new jobs get it from
@@ -255,7 +263,7 @@ Rules:
 - **A change applies from the next run.** `findajob` reads the file again when it changes, with no restart. Jobs already on your board keep the comparison they were stored with, so a job you already have may be ingested once more if it is posted again under a different link. Added entries change the comparison only for titles, companies or places that contain them.
 - **A list with entries, none of them valid, keeps the default.** `experience_levels: [Senior-Level]` does not widen the search to every level; only an empty list `[]` does.
 - **An unreadable file turns the file off.** If the YAML cannot be parsed, or the top level is not a mapping, findajob uses the built-in defaults and logs `search_settings_unreadable` once. Jobs ingested while the file is broken are compared with the built-in lists only. A single bad entry is skipped on its own and logs `search_settings_entry_skipped`, as does a key the file does not know. See [troubleshooting](../troubleshooting.md).
-- **Scope.** The Indeed and Bing searches take their country from `search.country`; the places they search still come from `target_locations.txt`. The location gate (`findajob.location_gate`) does not read this file. Changes to the file appear in the change history on `/config/`.
+- **Scope.** The Indeed and Bing searches take their country from `search.country`; the places they search still come from `target_locations.txt`. The location gate (`findajob.location_gate`) reads only `search.country`, and only when no places are listed (#1475). Changes to the file appear in the change history on `/config/`.
 
 ---
 
@@ -461,7 +469,7 @@ NTFY_TOPIC=your-topic-name
 # FINDAJOB_WATCHTOWER_HTTP_URL=http://watchtower:8080  # Watchtower HTTP API base URL (optional; enables the "Update now" button on the Next steps update card #1017)
 # FINDAJOB_WATCHTOWER_HTTP_TOKEN=...                   # Watchtower HTTP API token (optional; required with FINDAJOB_WATCHTOWER_HTTP_URL; no spaces: an unusable token logs watchtower_token_unusable)
 # FINDAJOB_BRIEFING_READY_WINDOW_DAYS=14               # days a briefing waits for Write my application / Pass before the job returns to scored (default 14; 0 = never) #1222
-# FINDAJOB_LOCATION_GATE=off                           # turns the scoring location gate off and keeps config/target_locations.txt (default on when the file exists) #1217
+# FINDAJOB_LOCATION_GATE=off                           # turns the scoring location gate off and keeps config/target_locations.txt (default on; with no places listed it uses the United States) #1217 #1475
 # FINDAJOB_LEARNED_ADJUSTMENT=on                       # shadow (default): the learning trial records what it would score and changes nothing; on: it lowers scores; off: it stops and puts lowered scores back (any other value counts as off and logs learned_adjustment_invalid; restart after a change) #1337 #1391
 # FINDAJOB_CLASSIC_PAGES=1                            # temporary rollback switch: the old home, board and materials pages render at their own addresses instead of redirecting to the new pages (default off; #1407 removes it) #1406
 ```

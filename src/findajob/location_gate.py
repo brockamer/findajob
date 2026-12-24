@@ -37,10 +37,16 @@ Rules, in order — the first that holds lets the posting through:
 So ``Remote - India`` is a mismatch for a US target list, and a bare ``Remote``
 passes. A metro area that spans a state line needs one target line per state.
 
-The gate is off when the file is absent, when ``FINDAJOB_LOCATION_GATE=off``,
-when no line names a state or country (``Remote`` alone), or when any line is
-not a form the gate can read (a city alone, a region, a province) — then it
-logs ``location_gate_off`` once. The RapidAPI fetchers also read the file
+With no target lines (no file, an empty one, or only comments) the gate uses
+:data:`DEFAULT_TARGETS`, the place the paid searches use then too (#1475). It
+does so only while the search country is known to be the US
+(:func:`_default_targets`), and :func:`target_lines` stays empty, so the scorer
+prompt never carries a place the user did not list.
+
+The gate is off when ``FINDAJOB_LOCATION_GATE=off``, when the list is empty and
+the search country is another one or cannot be told, when no line names a state
+or country (``Remote`` alone), or when any line is not a form the gate can read
+(a city alone, a region, a province) — then it logs ``location_gate_off`` once. The RapidAPI fetchers also read the file
 (``fetchers/adapters/_locations.py``), so the switch lets an operator turn the
 gate off without changing what they fetch.
 """
@@ -49,14 +55,20 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from findajob import search_settings
 from findajob.audit import log_event
 from findajob.paths import BASE
 
 _TARGET_LOCATIONS_PATH = Path(BASE) / "config" / "target_locations.txt"
 
+# What the paid searches and this gate use when no places are listed. The one copy of it.
+DEFAULT_TARGETS: tuple[str, ...] = ("United States",)
+_DEFAULT_COUNTRY_CODE = "us"  # the ``search.country`` that DEFAULT_TARGETS stands for
+
+SWITCH = "FINDAJOB_LOCATION_GATE"
 _OFF_VALUES = frozenset({"off", "0", "false", "no"})
 
 _US = "united states"
@@ -249,6 +261,8 @@ class LocationTargets:
     countries: frozenset[str]
     us_wide: bool
     lines: tuple[str, ...]
+    assumed: bool = False
+    """No places are listed: these are :data:`DEFAULT_TARGETS`."""
 
 
 @dataclass(frozen=True)
@@ -392,11 +406,30 @@ def target_lines(path: Path | None = None) -> list[str]:
 _warned: set[str] = set()
 
 
-def load_targets(path: Path | None = None) -> LocationTargets | None:
-    """The gate for this instance, or None when it is off."""
-    if os.environ.get("FINDAJOB_LOCATION_GATE", "").strip().lower() in _OFF_VALUES:
+def _default_targets() -> LocationTargets | None:
+    """The gate when no places are listed: the US, or None unless the searches surely run in the US.
+
+    A settings file that cannot be read, or that names its country wrongly, makes the searches fall back
+    to the US. The gate must not follow them there: it would hide the jobs of a user in another country.
+    """
+    settings = search_settings.load()
+    if settings.country != _DEFAULT_COUNTRY_CODE or not settings.country_known:
         return None
-    targets, unreadable = _read_targets(target_lines(path))
+    targets = parse_targets(list(DEFAULT_TARGETS))
+    return None if targets is None else replace(targets, assumed=True)
+
+
+def load_targets(path: Path | None = None, *, switch: str | None = None) -> LocationTargets | None:
+    """The gate for this instance, or None when it is off.
+
+    ``switch`` is the value of :data:`SWITCH` for a caller that read it from the settings file itself.
+    """
+    if (os.environ.get(SWITCH, "") if switch is None else switch).strip().lower() in _OFF_VALUES:
+        return None
+    lines = target_lines(path)
+    if not lines:
+        return _default_targets()
+    targets, unreadable = _read_targets(lines)
     key = "\n".join(unreadable)
     if unreadable and key not in _warned:
         _warned.add(key)

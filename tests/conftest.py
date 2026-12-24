@@ -192,12 +192,13 @@ def _use_fixture_configs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _location_gate_off(monkeypatch):
-    """Start every test with the #1217 location gate off: no target file, no switch.
+def _no_places_listed(monkeypatch):
+    """Start every test with no places listed and no switch (#1217).
 
-    Tests that exercise the gate point ``_TARGET_LOCATIONS_PATH`` at a tmp file.
-    Without this, a developer's own ``config/target_locations.txt`` would turn
-    the gate on and change prefilter results across the suite.
+    The location gate then assumes the US (#1475), so a posting in another country
+    scores 2 in every test. Tests that exercise the gate point
+    ``_TARGET_LOCATIONS_PATH`` at a tmp file. Without this, a developer's own
+    ``config/target_locations.txt`` would change prefilter results across the suite.
     """
     from findajob import location_gate
 

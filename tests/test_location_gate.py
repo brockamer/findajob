@@ -177,8 +177,11 @@ class TestStateLineMetro:
 
 
 class TestLoadTargets:
-    def test_absent_file_turns_the_gate_off(self, tmp_path: Path):
-        assert load_targets(tmp_path / "target_locations.txt") is None
+    def test_only_remote_turns_the_gate_off(self, tmp_path: Path):
+        """The list has an entry, so nothing is assumed (#1475)."""
+        f = tmp_path / "target_locations.txt"
+        f.write_text("Remote\n")
+        assert load_targets(f) is None
 
     def test_reads_the_file(self, tmp_path: Path):
         f = tmp_path / "target_locations.txt"

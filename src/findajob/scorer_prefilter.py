@@ -160,15 +160,18 @@ def prefilter_score(
     # ── Location gate: place outside target_locations.txt → score 2 ───────────
     targets = load_targets() if location else None
     if targets is not None and (outside := location_mismatch(location, targets)) is not None:
-        reason = (
-            f'Pre-filter location mismatch: "{location}" names {outside}, '
-            f"outside the target locations ({'; '.join(targets.lines)})"
-        )
+        if targets.assumed:
+            against = "outside the United States, which findajob uses because no places are listed"
+            why = f"This job is {against}."
+        else:
+            against = f"outside the target locations ({'; '.join(targets.lines)})"
+            why = "Location mismatch — the posting is outside the candidate's target locations."
+        reason = f'Pre-filter location mismatch: "{location}" names {outside}, {against}'
         return {
             "score_status": "scored",
             "relevance_score": 2,
             "interview_likelihood": 1,
-            "strengths_alignment": "Location mismatch — the posting is outside the candidate's target locations.",
+            "strengths_alignment": why,
             "industry_sector": None,
             "comp_estimate": None,
             "ai_notes": reason,

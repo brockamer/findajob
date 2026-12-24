@@ -34,6 +34,10 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 - **Resuming a paused search can skip the job-alert emails from the pause.** When Gmail is set up, Resume search shows a box, ticked by default, to skip the job-alert emails that came in while the search was paused, so the next search starts fresh from now. Untick it to have findajob read them. No migration is required. (#1469)
 - **Dark mode.** Next steps, All jobs, the job page and the documents you open from it, Decide, Learned (with its score check, rules and rejection emails), Spending and About now turn dark when your device is set to dark, and back when it is not. There is nothing to switch on. The setup pages stay light for now (#1568). No migration is required. (#1408)
 
+### Changed
+
+- **Jobs in another country no longer cost money when you list no places.** With an empty places list, findajob already searched only the United States, but paid to judge jobs from other countries. Now it puts jobs that are clearly in another country under **Weak matches** for free. The check stays off when your search country isn't the United States. If you want jobs from every country, set `FINDAJOB_LOCATION_GATE=off`. (#1475)
+
 ### Fixed
 
 - **Drafts are no longer written without research behind them.** When a job's saved research was empty, findajob still wrote the drafts and paid for them. It now stops before it pays for any draft and tells you to do the research again. **Bring back and research** on such a job now does the research first. (#1625)
