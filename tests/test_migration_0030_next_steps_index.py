@@ -1,26 +1,32 @@
-"""#1593 migration 0030: one index that holds every ``jobs`` column the slow Next steps reads use.
+"""#1593 migration 0030: one index that holds what the slow Next steps reads need from each job.
 
 Without it, the chip counts and the kept-briefing read fetch each job's row, which also holds the
 long posting text, so the first load with a large database took many seconds. The tests run the
-app's own functions, so a query that starts to read another ``jobs`` column fails here.
+app's own functions, so a scan that starts to read another ``jobs`` column fails here.
+
+The chip counts still read table rows for the same-company, same-title check of a good match
+(``SEARCH sib``, through 0023's index). SQLite also picks the new index for other queries on
+``stage``, so the queries whose row order matters now sort, and two of them are checked here.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from findajob.db.migrate import apply_pending
-from findajob.web import all_jobs, new_matches
+from findajob.triage import null_score_retry
+from findajob.web import all_jobs, company_history, new_matches
 from tests.fixtures._historical_schema_shapes import _apply_files_through
 
 INDEX = "idx_jobs_next_steps"
 
 
-def _seed(conn: sqlite3.Connection) -> None:
+def _seed(conn: sqlite3.Connection, folder: str = "/nowhere/folder") -> None:
     stages = ("scored", "scored", "scored", "manual_review", "applied", "rejected")
     conn.executemany(
         "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, relevance_score, "
@@ -34,7 +40,7 @@ def _seed(conn: sqlite3.Connection) -> None:
                 f"Company {i % 5}",
                 stages[i % 6],
                 i % 10 + 1,
-                "/nowhere/folder" if i % 12 == 0 else None,
+                folder if i % 12 == 0 else None,
                 "j1" if i % 11 == 0 else None,
                 "posting text " * 50,
             )
@@ -50,6 +56,7 @@ def _answers(conn: sqlite3.Connection) -> tuple[object, ...]:
         new_matches.kept_briefing_fingerprints(conn),
         all_jobs.counts(conn, kept=kept),
         new_matches.load_queue(conn, kept),
+        company_history.fetch_company_history(conn),
     )
 
 
@@ -73,14 +80,19 @@ def conn(tmp_path: Path):
     connection.close()
 
 
-def test_0030_runs_on_a_database_with_jobs_and_changes_no_answer(conn: sqlite3.Connection) -> None:
+def test_0030_runs_on_a_database_with_jobs_and_changes_no_answer(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    folder = tmp_path / "kept"
+    folder.mkdir()
+    (folder / "briefing.md").write_text("# Briefing\n")
     _apply_files_through(conn, 29)
-    _seed(conn)
+    _seed(conn, str(folder))
     assert INDEX not in {r[1] for r in conn.execute("PRAGMA index_list(jobs)")}
     cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall())
     rows = [tuple(r) for r in conn.execute(f"SELECT {cols} FROM jobs ORDER BY id")]
     before = _answers(conn)
+    assert before[0], "the seed must keep a briefing"
     assert before[2], "the seed must give the queue something to order"
+    assert any(len(b["entries"]) > 1 for b in before[3].values()), "the seed must give one company two applications"
 
     apply_pending(conn)
 
@@ -102,3 +114,29 @@ def test_the_three_next_steps_reads_use_the_index(conn: sqlite3.Connection) -> N
 
     queue = _jobs_plan(conn, lambda: new_matches.load_queue(conn, frozenset()))
     assert any(f"INDEX {INDEX} (stage=? AND relevance_score>?)" in line for line in queue), queue
+
+
+def test_the_null_score_retry_still_takes_the_oldest_rows_first(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its LIMIT picks which jobs are scored again, so the order must not follow the index (fingerprint)."""
+    apply_pending(conn)
+    now = datetime.now(UTC).isoformat()
+    conn.executemany(
+        "INSERT INTO jobs (id, fingerprint, url, title, company, source, stage, stage_updated) "
+        "VALUES (?, ?, ?, ?, 'Acme', 'test', 'manual_review', ?)",
+        [
+            (f"j-{fp}", fp, f"https://example.test/{fp}", title, now)
+            for fp, title in (("z", "1"), ("y", "2"), ("x", "3"))
+        ],
+    )
+    tried: list[str] = []
+
+    def fake_score(title: str, *_args: object) -> None:
+        tried.append(title)
+        raise RuntimeError("stop before any write")
+
+    monkeypatch.setattr(null_score_retry, "score_job", fake_score)
+    monkeypatch.setattr(null_score_retry, "log_event", lambda *_a, **_k: None)
+    assert null_score_retry.score_null_manual_review_rows(conn, "", limit=2) == 0
+    assert tried == ["1", "2"]
