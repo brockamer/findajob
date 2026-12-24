@@ -126,8 +126,7 @@ def above_list(reasons: Sequence[str], block: str | None) -> list[str]:
         lines.append(f"There is budget again. {budget} jobs are waiting for you to start them.")
     if credit == 1:
         lines.append(
-            "1 job is waiting because your OpenRouter credit ran out. "
-            "If you have added credit, you can start it now."
+            "1 job is waiting because your OpenRouter credit ran out. If you have added credit, you can start it now."
         )
     elif credit:
         lines.append(

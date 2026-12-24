@@ -69,8 +69,7 @@ def test_places_count_only_the_jobs_in_line() -> None:
 
 
 HELD_CREDIT = (
-    "This job is waiting because your OpenRouter credit ran out. "
-    "If you have added credit, you can start it now."
+    "This job is waiting because your OpenRouter credit ran out. If you have added credit, you can start it now."
 )
 ABOVE_HELD_CREDIT = (
     "1 job is waiting because your OpenRouter credit ran out. If you have added credit, you can start it now."

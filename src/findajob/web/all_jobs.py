@@ -750,6 +750,7 @@ def row_view(
     synthetic = bool(row["synthetic"])
     dupe = bool(row["dupe_of"])
     kept_briefing = stage == "scored" and fp in kept
+
     def status(queue: Literal["in_line", "held"] | None) -> tuple[str, str]:
         return job_story.status_pill(
             stage,

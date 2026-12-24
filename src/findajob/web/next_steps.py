@@ -623,9 +623,7 @@ def researching_steps(db: sqlite3.Connection, kept: frozenset[str], *, writing: 
     It is required, so no caller can drop the "Writing drafts for" cards by leaving it out.
     Nothing is asked of the user, so the buttons are not primary.
     """
-    jobs = _jobs(
-        db, all_jobs.view_where("researching", kept), _WAITING_LONGEST, " AND jobs.stage = 'prep_in_progress'"
-    )
+    jobs = _jobs(db, all_jobs.view_where("researching", kept), _WAITING_LONGEST, " AND jobs.stage = 'prep_in_progress'")
     cards = _kind_cards(
         jobs,
         lambda j: _researching_card(j, writing=j.phase_b),

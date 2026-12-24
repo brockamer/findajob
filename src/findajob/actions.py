@@ -2364,7 +2364,8 @@ def _add_to_queue(db: sqlite3.Connection, job_id: str, action: str, stage: str) 
     """Put a job at the back of the line. ``stage`` is the one the caller read, and it does not change.
 
     Nothing added means: a row from another click (``queued``), a run of the job or, for a
-    Redo, a podcast or the like being made for it (``prep_running``), or a job that was moved or archived since the read (``lost_race``).
+    Redo, a podcast or the like being made for it (``prep_running``), or a job that was moved
+    or archived since the read (``lost_race``).
     """
     if prep_queue.add(db, job_id, action, stage):
         _log_quietly("prep_queued", job_id=job_id, action=action)
@@ -2372,9 +2373,9 @@ def _add_to_queue(db: sqlite3.Connection, job_id: str, action: str, stage: str) 
     row = prep_queue.entry(db, job_id)
     if row is not None:
         return _already_queued(row, stage)
-    being_made = action == "redo" and db.execute(
-        f"SELECT {running_task_sql('?', FOLDER_TASK_KINDS)}", (job_id,)
-    ).fetchone()[0]
+    being_made = (
+        action == "redo" and db.execute(f"SELECT {running_task_sql('?', FOLDER_TASK_KINDS)}", (job_id,)).fetchone()[0]
+    )
     return ActionResult("prep_running" if being_made or prep_is_running(db, job_id, stage) else "lost_race")
 
 
