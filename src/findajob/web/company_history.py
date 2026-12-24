@@ -78,6 +78,7 @@ def fetch_company_history(db: sqlite3.Connection) -> dict[str, dict]:
       GROUP BY job_id
     ) al ON al.job_id = j.id
     WHERE j.stage IN ('applied','interview','offer','not_selected')
+    ORDER BY j.stage, j.rowid
     """
     rows = db.execute(sql).fetchall()
 

@@ -620,6 +620,7 @@ def main(gmail_since_days: int | None = None):
                 SELECT id FROM jobs
                 WHERE id != ? AND (dupe_of = '' OR dupe_of IS NULL)
                   AND stage IN ('materials_drafted', 'applied', 'interview', 'offer')
+                ORDER BY stage, rowid
             """,
                 (job_id,),
             ).fetchall()

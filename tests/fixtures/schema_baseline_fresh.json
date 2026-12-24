@@ -73,6 +73,12 @@
       "type": "index"
     },
     {
+      "name": "idx_jobs_next_steps",
+      "sql": "CREATE INDEX idx_jobs_next_steps ON jobs(stage,relevance_score,dupe_of,archived_at,prep_folder_path,fingerprint,id,company,title)",
+      "tbl_name": "jobs",
+      "type": "index"
+    },
+    {
       "name": "idx_jobs_scored_by",
       "sql": "CREATE INDEX idx_jobs_scored_by ON jobs(scored_by)",
       "tbl_name": "jobs",
