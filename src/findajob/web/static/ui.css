@@ -1685,17 +1685,18 @@ button.chip:hover {
     justify-content: flex-start;
     flex-wrap: wrap;
   }
-  /* A compact row that waits in the prep queue (#1523): its line and button would squeeze the title away. */
-  .jrow.compact.jqueued {
+  /* A compact row that waits in the prep queue (#1523), or whose posting closed or came back (#1485):
+     its status would squeeze the title away. */
+  .jrow.compact.jstacked {
     grid-template-columns: minmax(0, 1fr);
   }
-  .jrow.compact.jqueued:has(> .jtick) {
+  .jrow.compact.jstacked:has(> .jtick) {
     grid-template-columns: auto minmax(0, 1fr);
   }
-  .jrow.compact.jqueued:has(> .jtick) .jstatus {
+  .jrow.compact.jstacked:has(> .jtick) .jstatus {
     grid-column: 2;
   }
-  .jrow.compact.jqueued .jstatus {
+  .jrow.compact.jstacked .jstatus {
     justify-content: flex-start;
     flex-wrap: wrap;
   }

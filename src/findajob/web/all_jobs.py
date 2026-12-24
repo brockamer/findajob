@@ -696,6 +696,11 @@ class RowView:
     take_out: str = ""  # the "Take out of the queue" button's words; "" for no button
     posting_pill: str = ""
 
+    @property
+    def stacked(self) -> bool:
+        """On a phone, a compact row puts its status under the title: side by side these leave no room for it."""
+        return bool(self.queue_line or self.posting_pill)
+
 
 def _step_and_when(row: sqlite3.Row, stage: str, synthetic: bool, pill: str) -> tuple[str, str | None]:
     """The story's step words and the stored stamp they are dated by (D5)."""

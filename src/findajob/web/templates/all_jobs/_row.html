@@ -7,7 +7,7 @@
   where it stands and has a button that takes it out; a compact row shows that line in place of the age.
 #}
 {% from "ui/_components.html" import pill, match_mark, button, lowered_tag %}
-<li class="jrow{% if compact %} compact{% endif %}{% if r.queue_line %} jqueued{% endif %}">
+<li class="jrow{% if compact %} compact{% endif %}{% if r.stacked %} jstacked{% endif %}">
   {% if bulk_actions %}<input class="jtick" type="checkbox" name="fp" value="{{ r.fp }}" form="bulk-form" aria-labelledby="bulk-select-word jt-{{ r.fp }}">{% endif %}
   <div class="jmain"><a class="jtitle"{% if bulk_actions %} id="jt-{{ r.fp }}"{% endif %} href="{{ r.href }}{{ origin_query | default("") }}">{{ r.title }}</a>{% if r.company %} <span class="jsep" aria-hidden="true">·</span> <span class="jco">{{ r.company }}</span>{% endif %}</div>
   <div class="jstatus">
