@@ -29,6 +29,8 @@ _PROFILE_FILE_PREFIX_RE: re.Pattern[str] = re.compile(
     re.IGNORECASE,
 )
 
+_CONTROL_CHARS_RE: re.Pattern[str] = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
 # Shared with findajob.discoverer.prompt — one section parser for ``## <name>``
 # markdown sections, so a profile schema change only needs one matching regex.
 _SECTION_RE_TEMPLATE = r"^##\s+{name}\s*$\n(?P<body>.*?)(?=^##\s|\Z)"
@@ -64,6 +66,21 @@ def target_role_text(profile_text: str) -> str:
     """
     body = extract_section(profile_text, "Target Roles", "Target Role")
     return _NOT_OPEN_TO_LINE_RE.sub("", body).strip()
+
+
+def _safe_prefix(value: str) -> str:
+    """``value`` without what a file name cannot hold or would hide the file; ``""`` when nothing is left.
+
+    A slash or backslash becomes a hyphen between two parts. Control characters go, and so do dots
+    at the start of a part and spaces around it. All else stays: a name that works keeps its file names.
+    """
+    parts = [_CONTROL_CHARS_RE.sub("", part).lstrip(". ").rstrip() for part in re.split(r"[/\\]", value)]
+    return "-".join(part for part in parts if part)
+
+
+def _last_safe_word(name: str) -> str:
+    """The last word of ``name`` that :func:`_safe_prefix` leaves something of, or ``""``."""
+    return next((safe for word in reversed(name.split()) if (safe := _safe_prefix(word))), "")
 
 
 def _clean_profile_field(raw: str | None) -> str:
@@ -107,6 +124,10 @@ def read_file_prefix(profile_path: str | None = None) -> str:
     The display_name.txt path is the structured source — preferred over
     profile.md narrative parsing, which can break when the LLM emits the
     "Name" / "Identity" section in a non-standard shape.
+
+    The result is safe in a file name, whatever the user typed (#1616): the files are written
+    after the model call is paid. A word with nothing safe in it is passed over for the word before
+    it, and a source with nothing safe in it for the next source.
     """
     if profile_path is None:
         profile_path = f"{BASE}/candidate_context/profile.md"
@@ -115,10 +136,9 @@ def read_file_prefix(profile_path: str | None = None) -> str:
     display_name_path = os.path.join(os.path.dirname(profile_path), "display_name.txt")
     try:
         with open(display_name_path) as f:
-            display_name = f.read().strip()
-        if display_name:
-            parts = display_name.split()
-            return parts[-1] if parts else display_name
+            prefix = _last_safe_word(f.read())
+        if prefix:
+            return prefix
     except (FileNotFoundError, OSError):
         pass
 
@@ -128,16 +148,14 @@ def read_file_prefix(profile_path: str | None = None) -> str:
             for line in f:
                 m = _PROFILE_FILE_PREFIX_RE.match(line)
                 if m:
-                    value = _clean_profile_field(m.group(1))
+                    value = _safe_prefix(_clean_profile_field(m.group(1)))
                     if value:
                         return value
     except (FileNotFoundError, OSError):
         pass
 
     # 3. Legacy: last word of Name line in profile.md
-    name = read_candidate_name(profile_path)
-    parts = name.strip().split()
-    return parts[-1] if parts else "Candidate"
+    return _last_safe_word(read_candidate_name(profile_path)) or "Candidate"
 
 
 def load_voice_samples(samples_dir: str | None = None, max_chars: int = 32000) -> str:
