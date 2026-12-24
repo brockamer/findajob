@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+from email.message import Message
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -184,6 +186,36 @@ def test_file_serve_docx_as_attachment(client: TestClient, companies_root: Path,
     assert "attachment" in r.headers.get("content-disposition", "")
     assert "resume.docx" in r.headers.get("content-disposition", "")
     assert r.headers.get("content-type", "").startswith("application/octet-stream")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Doe Resume - Lakeside Supply - Coordinator - 20260101-000000.docx",  # an ordinary name
+        "\u5c71\u7530 Resume - Lakeside Supply.docx",
+        "M\u00fcller Cover - Lakeside Supply.docx",
+        'Doe "Pat" Resume.docx',
+    ],
+)
+def test_a_download_is_offered_under_its_own_name(
+    client: TestClient, companies_root: Path, db_path: Path, name: str
+) -> None:
+    """#1619: a header is latin-1, so a name with other letters must be encoded in it."""
+    folder = companies_root / "Company_N_2026-04-20_140000"
+    folder.mkdir()
+    (folder / name).write_bytes(b"PK\x03\x04fake-docx-bytes")
+
+    conn = sqlite3.connect(db_path)
+    _insert_job(conn, "fp-letters", prep_folder_path=str(folder), stage="materials_drafted")
+    conn.commit()
+    conn.close()
+
+    r = client.get(f"/materials/fp-letters/{quote(name)}")
+    assert r.status_code == 200
+    assert r.content == b"PK\x03\x04fake-docx-bytes"
+    header = Message()  # reads both forms of the header, filename= and filename*=, as a browser does
+    header["content-disposition"] = r.headers["content-disposition"]
+    assert (header.get_content_disposition(), header.get_filename()) == ("attachment", name)
 
 
 def test_file_serve_txt_inline(client: TestClient, companies_root: Path, db_path: Path) -> None:
