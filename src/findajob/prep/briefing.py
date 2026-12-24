@@ -124,8 +124,9 @@ def find_briefing(prep_folder: str | os.PathLike[str]) -> Path | None:
 
 ResearchState = Literal["ready", "missing", "unknown"]
 
-# Where a job's folder is put away, below ``companies/``.
-_HOLDING_FOLDERS = ("_applied", "_rejected", "_waitlisted", ".stale")
+# Where a job's folder is put away, below ``companies/``. "Pass" makes its ``_rejected`` beside the
+# folder, so there is one below ``_applied`` and ``_waitlisted`` too.
+HOLDING_FOLDERS = ("_applied", "_rejected", "_waitlisted", ".stale", "_applied/_rejected", "_waitlisted/_rejected")
 
 
 def research_state(stored: str | None, companies_root: str | os.PathLike[str]) -> ResearchState:
@@ -187,7 +188,7 @@ def _state_of_a_gone_folder(folder: str, companies_root: str) -> ResearchState:
     name = os.path.basename(folder.rstrip("/"))
     if name in ("", ".", "..") or name in os.listdir(companies_root):
         return "unknown"
-    for holding in _HOLDING_FOLDERS:
+    for holding in HOLDING_FOLDERS:
         try:
             names = os.listdir(os.path.join(companies_root, holding))
         except FileNotFoundError:

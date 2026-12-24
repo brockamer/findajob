@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from findajob.prep import briefing
-from findajob.prep.briefing import find_briefing, research_state
+from findajob.prep.briefing import HOLDING_FOLDERS, find_briefing, research_state
 
 JOB = "Acme_PM_2026-01-01_100000"
 TITLED = "Candidate Briefing - Acme - 20260101-000000.md"
@@ -95,8 +95,8 @@ def test_no_stored_path_is_missing(root: Path, stored: str | None) -> None:
 def test_a_gone_folder_is_missing(root: Path) -> None:
     # No holding folder exists yet, which is fine.
     assert research_state(str(root / JOB), root) == "missing"
-    for holding in ("_applied", "_rejected", "_waitlisted", ".stale"):
-        (root / holding).mkdir()
+    for holding in HOLDING_FOLDERS:
+        (root / holding).mkdir(exist_ok=True)
     assert research_state(str(root / JOB), root) == "missing"
 
 
@@ -126,7 +126,7 @@ def test_a_path_with_a_nul_byte_is_unknown(root: Path) -> None:
     assert research_state(str(root / "Acme\0PM"), root) == "unknown"
 
 
-@pytest.mark.parametrize("holding", ["", "_applied", "_rejected", "_waitlisted", ".stale"])
+@pytest.mark.parametrize("holding", ["", *HOLDING_FOLDERS])
 def test_a_folder_found_elsewhere_is_unknown(root: Path, holding: str) -> None:
     (root / holding / JOB).mkdir(parents=True)
     stored = root / "_applied" / JOB if holding != "_applied" else root / JOB
@@ -147,9 +147,9 @@ def test_a_folder_moved_back_during_the_search_is_unknown(root: Path, monkeypatc
     assert research_state(str(root / "_rejected" / JOB), root) == "unknown"
 
 
-@pytest.mark.parametrize("holding", ["_applied", "_rejected", "_waitlisted", ".stale"])
+@pytest.mark.parametrize("holding", HOLDING_FOLDERS)
 def test_an_unreadable_holding_folder_is_unknown(root: Path, holding: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    (root / holding).mkdir()
+    (root / holding).mkdir(parents=True)
     _refuse(monkeypatch, os, "listdir", root / holding)
     assert research_state(str(root / JOB), root) == "unknown"
 
