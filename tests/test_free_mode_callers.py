@@ -66,7 +66,7 @@ FREE_MODE_CALLERS: dict[str, str] = {
         "tests/test_prep_phase_split.py::test_phase_a_free_pause_resets_to_scored_without_failing"
     ),
     "src/findajob/prep/orchestrator.py::research_company": (
-        "tests/test_research_company.py::test_a_pause_or_a_used_up_budget_passes_through"
+        "tests/test_research_company.py::test_a_stop_before_there_is_a_briefing_passes_through"
     ),
     "src/findajob/prep/orchestrator.py::_run_prep_phase_b": (
         "tests/test_prep_phase_split.py::test_phase_b_free_pause_resets_to_briefing_ready_without_failing"

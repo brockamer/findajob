@@ -157,7 +157,7 @@ _LAUNCH = "findajob.web.routes.board_actions._launch_interview_prep_subprocess"
 @pytest.mark.classic_pages
 @pytest.mark.parametrize("jd", [*FETCH_STAND_INS, "too short", None])
 def test_rerun_with_a_missing_posting_launches_nothing_and_shows_the_sentence(folder_client, jd):
-    from findajob.actions import INTERVIEW_POSTING_MISSING
+    from findajob.actions import INTERVIEW_POSTING_PASTE
 
     client = folder_client(jd=jd)
     with patch(_LAUNCH) as launch:
@@ -166,17 +166,17 @@ def test_rerun_with_a_missing_posting_launches_nothing_and_shows_the_sentence(fo
     assert resp.headers["location"] == "/materials/fp?interview_rerun_error=posting_missing"
     launch.assert_not_called()
     page = client.get(resp.headers["location"])
-    assert INTERVIEW_POSTING_MISSING.replace("'", "&#39;") in page.text
+    assert INTERVIEW_POSTING_PASTE.replace("'", "&#39;") in page.text
     assert "Marked as interviewing" not in page.text
 
 
 @pytest.mark.classic_pages
 def test_rerun_page_shows_nothing_for_an_unknown_code(folder_client):
-    from findajob.actions import INTERVIEW_POSTING_MISSING
+    from findajob.actions import INTERVIEW_POSTING_PASTE
 
     client = folder_client()
     page = client.get("/materials/fp?interview_rerun_error=posting_missing_x")
-    assert INTERVIEW_POSTING_MISSING.replace("'", "&#39;") not in page.text
+    assert INTERVIEW_POSTING_PASTE.replace("'", "&#39;") not in page.text
 
 
 def test_rerun_with_a_real_posting_still_launches(folder_client):
