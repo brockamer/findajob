@@ -140,9 +140,11 @@ def exclude_apply(
             value = pattern.strip()
             if load_rule_exceptions().get((user_rules.CATEGORY, value)):
                 rule_id = user_rules.rule_id(user_rules.CATEGORY, value)
-                if user_rules.request_clear_title_rule_exceptions(db, rule_id) == "not_saved":
+                cleared = user_rules.request_clear_title_rule_exceptions(db, rule_id)
+                if cleared == "not_saved":
                     return _render_error(request, row, learned.NOTICES["rule_not_saved"])
-                if confirm == "1":
+                # "gone": only the exceptions were left in the file, so the rule itself is added below.
+                if confirm == "1" and cleared == "done":
                     return _render_cell(request, row)
             add_prefilter_title_pattern(pattern)
         else:

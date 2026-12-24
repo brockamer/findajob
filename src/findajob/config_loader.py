@@ -262,6 +262,11 @@ def compile_title_pattern(pattern: str, label: str = "hard_rejects") -> re.Patte
     return _compile_patterns([pattern], _RULES_PATH, label)
 
 
+def compile_suppressors(patterns: list[str]) -> re.Pattern[str] | None:
+    """The ``context_suppressors`` as the prefilter matches them, or ``None`` when there are none."""
+    return _compile_patterns(patterns, _RULES_PATH, "context_suppressors") if patterns else None
+
+
 def _parse_rule_exceptions(data: dict) -> dict[tuple[str, str], tuple[str, ...]]:
     """Validate ``rule_exceptions``: {(category, stripped rule pattern): its exception patterns}.
 
@@ -1217,17 +1222,24 @@ def check_title_pattern(pattern: str) -> str:
     return cleaned
 
 
-def check_new_title_rule(pattern: str) -> str:
+def _check_joined(new_hard_rejects: dict, cleaned: str) -> None:
+    """``PatternError`` when the rules with the new one ``cleaned`` do not compile as the one alternation."""
+    joined = [p for patterns in new_hard_rejects.values() if isinstance(patterns, list) for p in patterns]
+    try:
+        _compile_patterns([p for p in joined if isinstance(p, str)], _RULES_PATH, "hard_rejects")
+    except ConfigError as e:
+        raise PatternError(f"prefilter_rules: {cleaned!r} cannot join the hard-reject rules") from e
+
+
+def check_new_title_rule(pattern: str, category: str = "operator_added") -> str:
     """:func:`check_title_pattern`, and the rule must also compile beside the rules in the file. Writes nothing.
 
     A pattern with a leading flag such as ``(?i)`` compiles alone and not joined, so it is refused here too.
     """
     cleaned = check_title_pattern(pattern)
-    rules, _suppressors = load_hard_reject_patterns()
-    try:
-        _compile_patterns([*(p for _category, p in rules), cleaned], _RULES_PATH, "hard_rejects")
-    except ConfigError as e:
-        raise PatternError(f"prefilter_rules: {cleaned!r} cannot join the hard-reject rules") from e
+    load_hard_reject_patterns()  # a file with a wrong shape is a ConfigError here
+    hard_rejects = _read_rules_mapping().get("hard_rejects") or {}
+    _check_joined({**hard_rejects, category: [*(hard_rejects.get(category) or []), cleaned]}, cleaned)
     return cleaned
 
 
@@ -1279,11 +1291,7 @@ def add_prefilter_title_pattern(pattern: str, category: str = "operator_added") 
     new_hard_rejects = {**hard_rejects, category: new_cat_list}
 
     # The prefilter joins every category into one alternation: the new rule must survive that.
-    joined = [p for patterns in new_hard_rejects.values() if isinstance(patterns, list) for p in patterns]
-    try:
-        _compile_patterns([p for p in joined if isinstance(p, str)], _RULES_PATH, "hard_rejects")
-    except ConfigError as e:
-        raise PatternError(f"prefilter_rules: {cleaned!r} cannot join the hard-reject rules") from e
+    _check_joined(new_hard_rejects, cleaned)
 
     context_suppressors = data.get("context_suppressors") or []
     if not isinstance(context_suppressors, list):

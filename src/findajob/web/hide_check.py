@@ -46,15 +46,15 @@ def question(conn: sqlite3.Connection, pattern: str, *, job_id: str) -> Question
     so nobody is asked to confirm a rule that cannot be saved. Reads only.
     """
     value = config_loader.check_title_pattern(pattern)
-    saved, _suppressors = config_loader.load_hard_reject_patterns()
-    same = [category for category, rule in saved if rule.strip() == value]
+    saved, suppressors = config_loader.load_hard_reject_patterns()
+    same = [category for category, rule in saved if rule == value]
     if same:
         narrowed = config_loader.load_rule_exceptions()
         if not all(narrowed.get((category, value)) for category in same):
             return None  # one of them hides every match already
     else:
         config_loader.check_new_title_rule(value)
-    _rules, spared = config_loader.load_hard_reject_rules()
+    spared = config_loader.compile_suppressors(suppressors)
     reach = filter_proposals.rule_reach(conn, value, except_job=job_id, spared=spared)
     jobs = tuple(", ".join(part for part in (j["title"], j["company"]) if part) for j in reach.good_sample)
     if reach.good > len(jobs):

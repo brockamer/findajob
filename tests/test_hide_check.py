@@ -215,6 +215,25 @@ def test_the_board_answers_a_confirmed_narrowed_rule_without_an_error(client, ba
     assert not config_loader.load_rule_exceptions()
 
 
+def test_the_board_saves_a_rule_whose_exceptions_were_left_behind(client, base, rules) -> None:
+    _other(base, 1, "Dock Planner")
+    rules.write_text(
+        "hard_rejects: {spam: [crane]}\n"
+        "rule_exceptions:\n  - {category: operator_added, pattern: dock, except: [planner]}\n"
+    )
+    config_loader._reset_cache()
+    assert GOOD_ONE in _exclude(client, "dock").text
+    _exclude(client, "dock", confirm="1")
+    assert config_loader.prefilter_title_pattern_present("dock")
+
+
+def test_the_question_uses_the_file_as_it_is_now(client, base, rules) -> None:
+    _other(base, 1, "Dock Planner")
+    assert GOOD_ONE in _hide(client, "dock").text
+    rules.write_text("hard_rejects: {}\ncontext_suppressors: ['planner']\n")  # edited on disk, no cache reset
+    assert _hide(client, "dock").status_code == 303
+
+
 def test_describing_what_to_avoid_is_never_asked_about(client, base, monkeypatch) -> None:
     monkeypatch.setattr(hide_check, "question", lambda *a, **kw: pytest.fail("asked"))
     r = client.post("/jobs/fp/hide-like-this", data={"choice": "describe", "sentence": "x"}, follow_redirects=False)
