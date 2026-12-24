@@ -19,10 +19,82 @@ Resolution order:
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 
 from findajob.paths import resolve_prep_folder
+
+# What a cold-outreach briefing says in the job's own copy when its research gave no
+# recommendation (#1582). The wording was agreed before it was built.
+NO_RECOMMENDATION = (
+    "## No recommendation\n\n"
+    "This briefing did not say whether to pursue this company. "
+    "Read the fit analysis above and decide for yourself.\n"
+)
+
+# The heading that the role prompts ask for. Prep needs it in a briefing written in the same run.
+RECOMMENDATION_HEADING_RE = re.compile(r"^##[^\n]*Overall Recommendation\s*:", re.MULTILINE)
+
+# The start of a line that gives the recommendation in other words, after any marks and emoji.
+# "Recommendations" and "Recommendation for the first call" are about something else.
+_OTHER_WORDS_RE = re.compile(
+    r"(?:\d+[.)]\W*)?(?:(?:the|my)\s+)?(?P<whole>(?:overall|final)\s+)?(?:recommendation|verdict)\b"
+    r"(?P<rest>\s*(?:$|[^\w\s].*|(?:pursue|apply|pass)\b.*))",
+    re.IGNORECASE,
+)
+_REFERENCES_RE = re.compile(r"\W*(?:references|sources|citations)\W*", re.IGNORECASE)
+_LINK_RE = re.compile(r"\[\d+\]|<?https?://\S+")
+_SAYS_NOTHING = {"", "n a", "na", "none", "tbd", "unknown", "not available", "not given", "not provided"}
+
+
+def _says_something(text: str) -> bool:
+    return " ".join(re.findall(r"\w+", _LINK_RE.sub(" ", text))).lower() not in _SAYS_NOTHING
+
+
+def _heading_level(line: str) -> int:
+    """1 to 6 for a Markdown heading, 7 for any other line."""
+    marks = len(line) - len(line.lstrip("#"))
+    return marks if 1 <= marks <= 6 else 7
+
+
+def _given_below(lines: list[str], level: int) -> bool:
+    """Whether a text follows, before the next heading of the same level or a list of references."""
+    for line in lines:
+        if _heading_level(line) <= min(level, 6) or _REFERENCES_RE.fullmatch(line):
+            return False
+        if _says_something(line):
+            return True
+    return False
+
+
+def split_recommendation(briefing: str) -> tuple[str, str]:
+    """``(everything before the recommendation, the recommendation)`` of a briefing.
+
+    The heading that the role prompt asks for wins. Without it, a recommendation in slightly
+    different words is accepted: first a heading, then a line of its own. A verdict or a text must
+    really follow. With none, the second part is :data:`NO_RECOMMENDATION`, and the empty headings
+    are left out of the first.
+    """
+    lines = briefing.split("\n")
+    asked_for: list[tuple[int, str]] = []
+    headings: list[tuple[int, str]] = []
+    plain: list[tuple[int, str]] = []
+    for i, line in enumerate(lines):
+        if match := RECOMMENDATION_HEADING_RE.match(line):
+            asked_for.append((i, line[match.end() :]))
+            continue
+        marks = re.match(r"[\W_]*", line)
+        other = _OTHER_WORDS_RE.fullmatch(line, marks.end() if marks else 0)
+        if other and _heading_level(line) <= 6:
+            headings.append((i, other["rest"]))
+        elif other and other["whole"]:
+            plain.append((i, other["rest"]))
+    for i, rest in asked_for + headings + plain:
+        if _says_something(rest) or _given_below(lines[i + 1 :], _heading_level(lines[i])):
+            return "\n".join(lines[:i]).rstrip(), "\n".join(lines[i:])
+    empty = {i for i, _ in asked_for + headings + plain}
+    return "\n".join(line for i, line in enumerate(lines) if i not in empty).rstrip(), NO_RECOMMENDATION
 
 
 def find_briefing(prep_folder: str | os.PathLike[str]) -> Path | None:
