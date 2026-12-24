@@ -79,6 +79,7 @@ def _reuse_built_routes() -> None:
     include = fastapi.routing.APIRouter.include_router
     if include.__module__ != fastapi.routing.__name__:
         return  # some tests import this file as ``tests.conftest`` too, so it runs twice
+    changed = "FastAPI includes routers in a new way: update or remove _reuse_built_routes in tests/conftest.py"
     built: dict[tuple[int, int], tuple[fastapi.routing.APIRouter, list[fastapi.routing.APIRoute]]] = {}
 
     def include_router(self, router, **options):
@@ -95,17 +96,21 @@ def _reuse_built_routes() -> None:
             return None
         ready = iter(built[key][1])
 
-        def add_api_route(*_args, **_kwargs):
-            route = copy.copy(next(ready))
+        def add_api_route(path, endpoint, **_options):
+            route = copy.copy(next(ready, None))
+            if route is None or (route.path, route.endpoint) != (path, endpoint):
+                raise RuntimeError(changed)
             route.dependency_overrides_provider = app
             route.app = fastapi.routing.request_response(route.get_route_handler())
             self.routes.append(route)
 
         self.add_api_route = add_api_route
         try:
-            return include(self, router, **options)
+            include(self, router, **options)
         finally:
             del self.add_api_route
+        if next(ready, None) is not None:
+            raise RuntimeError(changed)
 
     fastapi.routing.APIRouter.include_router = include_router
 
