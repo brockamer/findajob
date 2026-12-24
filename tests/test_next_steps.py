@@ -16,12 +16,13 @@ from pathlib import Path
 import pytest
 
 from findajob import background_tasks, user_rules
+from findajob.list_digest import list_digest
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.title_rule_audit import FlaggedRule
 from findajob.title_rule_narrow import Offer
 from findajob.web import all_jobs, decide, job_documents, new_matches, next_steps, return_to, update_check
 from findajob.web.return_to import NEXT_ORIGIN, job_page_url
-from tests.job_page_seed import add_stage, make_base, make_folder, seed_job
+from tests.job_page_seed import add_posting_check, add_stage, make_base, make_folder, seed_job
 
 TODAY = date(2026, 3, 30)
 BRIEFING = "Pat Doe Briefing - Lakeside Supply - Operations Coordinator - 20260310.md"
@@ -1750,3 +1751,98 @@ def test_the_strip_counts_are_the_chips_with_jobs_waiting(base: Path, db: sqlite
 
     assert [(i.label, i.count) for i in home.strip] == [(label, counts[view]) for label, view in next_steps.STRIP]
     assert (counts["researching"], counts["ready"]) == (2, 1)
+
+
+# ── closed postings (#1485) ───────────────────────────────────────────────────
+
+
+def _closed(base: Path, fingerprint: str, stage: str = "waitlisted") -> str:
+    """A job with a closed posting, at a stage that asks for nothing on this page."""
+    job_id = seed_job(base, fingerprint=fingerprint, stage=stage)
+    add_posting_check(base, job_id, missed="2026-03-29 08:00:00", closed="2026-03-29 08:00:00")
+    return job_id
+
+
+def test_there_is_no_closed_card_with_no_closed_job(base: Path, db: sqlite3.Connection) -> None:
+    seed_job(base, fingerprint="open", stage="waitlisted")
+    assert next_steps.closed_step(db) is None
+    assert [s for s in _build(base, db).also if s.kind == next_steps.CLOSED] == []
+
+
+@pytest.mark.parametrize(
+    ("n", "title", "line", "see", "archive"),
+    [
+        (
+            1,
+            "1 job you haven't applied to has closed",
+            "Its posting is gone. You can archive it, and undo that later.",
+            "See it",
+            "Archive it",
+        ),
+        (
+            3,
+            "3 jobs you haven't applied to have closed",
+            "Their postings are gone. You can archive them, and undo that later.",
+            "See them",
+            "Archive them",
+        ),
+    ],
+)
+def test_the_closed_card_counts_and_offers_the_list_and_the_click(
+    base: Path, db: sqlite3.Connection, n: int, title: str, line: str, see: str, archive: str
+) -> None:
+    ids = [_closed(base, f"g{i}") for i in range(n)]
+
+    card = next_steps.closed_step(db)
+
+    assert card is not None
+    seen = list_digest(ids)
+    assert (card.kind, card.key, card.title, card.line) == (next_steps.CLOSED, f"closed:{seen}", title, line)
+    assert card.actions == (
+        next_steps.Action(see, "/jobs/?view=all&closed=1"),
+        next_steps.Action(archive, "/archive-closed/", method="post", fields=(("seen", seen),)),
+    )
+    assert all(a.kind != "primary" for a in card.actions)
+    assert all_jobs.counts(db, all_jobs.ListState(closed=True))["all"] == n
+
+
+def test_the_closed_card_is_last_in_also_and_does_not_count_as_a_thing_today(
+    base: Path, db: sqlite3.Connection
+) -> None:
+    before = _build(base, db, budget=True)
+    _closed(base, "g")
+
+    home = _build(base, db, budget=True)
+
+    assert [s.kind for s in home.also] == [next_steps.SETUP, next_steps.CLOSED]
+    assert (home.count, home.heading) == (before.count, before.heading)
+
+
+def test_one_closed_job_swapped_for_another_changes_the_digest(base: Path, db: sqlite3.Connection) -> None:
+    first = _closed(base, "a")
+    other = seed_job(base, fingerprint="b", stage="waitlisted")
+    before = _build(base, db)
+
+    db.execute("DELETE FROM posting_checks WHERE job_id=?", (first,))
+    db.commit()
+    add_posting_check(base, other, missed="2026-03-29 08:00:00", closed="2026-03-29 08:00:00")
+    after = _build(base, db)
+
+    assert [s.title for s in before.also] == [s.title for s in after.also]
+    assert before.digest != after.digest
+
+
+def test_the_statement_count_does_not_grow_with_the_closed_jobs(base: Path, db: sqlite3.Connection) -> None:
+    def statements() -> int:
+        seen: list[str] = []
+        db.set_trace_callback(seen.append)
+        _build(base, db)
+        db.set_trace_callback(None)
+        return len(seen)
+
+    _closed(base, "g0")
+    one = statements()
+    for i in range(1, 20):
+        _closed(base, f"g{i}")
+
+    assert statements() == one

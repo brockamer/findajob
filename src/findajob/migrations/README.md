@@ -52,6 +52,8 @@ Rules for the file:
 - **A rebuild of `jobs` recreates its triggers.** `DROP TABLE` removes them without an
   error. `0031_prep_queue.sql` added `prep_queue_leave`; `CREATE TRIGGER` it again after
   the rename.
+- **A rebuild of `jobs` recreates its indexes too.** Queries name `idx_jobs_closed` and
+  `idx_jobs_scored_by` with `INDEXED BY`, so without them a page fails and is not only slower.
 - **A rebuild of `prep_queue` drops `prep_queue_leave` first and recreates it last.** The
   trigger is on `jobs` and names `prep_queue`, so the rename fails while it points at a
   table that is not there.

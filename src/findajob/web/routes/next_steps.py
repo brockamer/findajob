@@ -16,6 +16,9 @@ sentence, above the polled body so the poll does not replace it. ``?done=<list c
 after Later, Pass, They passed or Withdrew on a job page opened from here) shows ``job_actions.list_result``'s
 one-line result with its Undo, above the polled body too, and only while the job is still in that status.
 
+``?done=closed_archived&batch=<id>`` and ``?done=closed_undone&n=<n>`` answer the closed-jobs card's two
+posts, which go to ``routes.archive_closed`` (#1485).
+
 Both routes only read: no cookie, no write, no unsafe route. A title rule's third button posts to
 ``/learned/title-rules/{id}/narrow`` (#1537), which is in ``PLAIN_FORM_ROUTES`` too.
 A step button is a link to the page that already does the job, or (#1406c) a plain form post to an
@@ -158,12 +161,14 @@ def next_page(
     job: str = Query(""),
     n: str = Query(""),
     rule: str = Query(""),
+    batch: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
     """The page. ``done`` and ``action_error`` are fixed codes: only a known one shows its sentence.
 
     ``done=rule_hidden&rule=<id>`` shows the confirmation after Hide them with its Undo, while that rule
-    is still applied (#1559).
+    is still applied (#1559). ``done=closed_archived&batch=<id>`` shows the same kind of line after closed
+    jobs were archived, while any of them still is (#1485).
     """
     home = _home(request, background_tasks, db)
     context = {
@@ -178,7 +183,7 @@ def next_page(
             paused=search_pause.is_paused(request.app.state.base_root),
         ),
         "result": job_actions.list_result(db, done, job, NEXT_ORIGIN),
-        "rule_result": next_steps.rule_result(db, done, rule),
+        "undo_result": next_steps.rule_result(db, done, rule) or next_steps.closed_result(db, done, batch),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="next_steps/next.html", context=context)
 

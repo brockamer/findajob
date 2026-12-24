@@ -135,13 +135,17 @@ def next_url(
     job: str | None = None,
     n: int | None = None,
     rule: int | None = None,
+    batch: str | None = None,
 ) -> str:
-    """The Next steps page: the fixed path ``/next/`` plus ``done``, ``job``, ``n``, ``rule``, ``action_error``.
+    """The Next steps page: the fixed path ``/next/`` plus ``done``, ``job``, ``n``, ``rule``, ``batch``,
+    ``action_error``.
 
     ``job`` is kept only with a ``done`` and only when it is a well-formed fingerprint
     (:func:`parse_fingerprint`). ``n`` is kept only with a ``done`` and only in 0..:data:`MAX_N`. ``rule`` (a
     suggested rule's id, #1559) is kept only with a ``done`` and only as a positive int up to
-    :data:`MAX_RULE_ID`. The values go through ``urlencode``, so none can change the path or reach another host.
+    :data:`MAX_RULE_ID`. ``batch`` (an archive batch id, #1485) is kept only with a ``done`` and only when it
+    passes the fingerprint check. The values go through ``urlencode``, so none can change the path or reach
+    another host.
     """
     params: list[tuple[str, str]] = []
     if done:
@@ -152,6 +156,8 @@ def next_url(
             params.append(("n", str(n)))
         if rule is not None and 1 <= rule <= MAX_RULE_ID:
             params.append(("rule", str(rule)))
+        if (batch_id := parse_fingerprint(batch)) is not None:
+            params.append(("batch", batch_id))
     if error:
         params.append(("action_error", error))
     return f"{NEXT_PATH}?{urlencode(params)}" if params else NEXT_PATH

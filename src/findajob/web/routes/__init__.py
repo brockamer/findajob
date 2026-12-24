@@ -7,6 +7,7 @@ from findajob.web.onboarding_guard import require_onboarding_complete
 from findajob.web.routes import (
     about,
     all_jobs,
+    archive_closed,
     board,
     board_actions,
     config,
@@ -92,6 +93,8 @@ router.include_router(ingest.router, dependencies=_htmx)
 router.include_router(settings_reject_reasons.router, dependencies=_guard + _htmx)
 router.include_router(settings_active_sources.router, dependencies=_guard + _htmx)
 router.include_router(settings_archive_old.router, dependencies=_guard)
+# Two plain-form POSTs (#1485), both answering 303 to Next steps.
+router.include_router(archive_closed.router, dependencies=_guard)
 router.include_router(settings_backup.router, dependencies=_guard)
 router.include_router(settings_connections.router, dependencies=_guard)
 router.include_router(settings_excluded_employers.router, dependencies=_guard + _htmx)

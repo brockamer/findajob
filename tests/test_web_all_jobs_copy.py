@@ -813,6 +813,7 @@ def test_the_toolbar_and_both_sheets_say_only_approved_words(client: TestClient)
         "On-site",
         "People you know",
         "Has documents",
+        "Posting closed",
         "Show jobs",
         "Clear filters",
         "Copy link",
@@ -949,6 +950,14 @@ FILTERS = (
         (),
         ("Remove Has documents",),
         ("People you know", "Search:", "Remote", "Strong match"),
+    ),
+    Filter(
+        "posting closed",
+        "closed=1",
+        ("Posting closed",),
+        (),
+        ("Remove Posting closed",),
+        ("Has documents", "Search:", "Remote", "Strong match"),
     ),
 )
 

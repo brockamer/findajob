@@ -12,6 +12,9 @@ row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches
 ``POST /jobs/start-waiting`` (#1523), which puts the held jobs of the prep queue back in line. A cold load of
 a chip whose URL names neither ``show`` nor ``rows`` answers 303 to the same state plus the saved
 choices, so the address bar holds the whole view. The top bar links to the page (All jobs).
+
+On the Archived chip, each archive sweep and each closed-jobs archive (#1485) that still holds jobs has a
+line with its undo (:func:`_sweep_lines`).
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -50,6 +53,9 @@ _OFFSET_RE = re.compile(r"^\d{1,4}$")
 _BULK_MAX_FIELDS = MAX_OFFSET + PAGE_SIZE + 100
 # The one error a list shows from its own address (#1523): a start that found the database locked.
 _BUSY_CODE = "save_busy"
+# The buttons of the lines on the Archived chip (#1466, #1485).
+_UNDO_SWEEP = "Undo this sweep"
+_UNDO_CLOSED = "Undo"
 # The stages a bulk "I applied" tries with no further test (:func:`_split_appliable`).
 _APPLIABLE_STAGES = frozenset({"applied", "briefing_ready", "materials_drafted"})
 # Pass arrives only as a ``reason=`` submit button, so ``do`` never names it.
@@ -157,17 +163,27 @@ def _more_url(state: ListState, offset: int, has_more: bool) -> str:
     return state.url().replace("/jobs/?", "/jobs/rows?", 1) + f"&offset={next_offset}"
 
 
-def _sweep_lines(db: sqlite3.Connection, today: date) -> list[tuple[str, str]]:
-    """One ``(text, undo_action)`` per archive sweep that still has archived jobs, newest first (#1466).
+def _sweep_lines(db: sqlite3.Connection, today: date) -> list[tuple[str, str, str]]:
+    """One ``(text, button, undo_action)`` per batch that still has archived jobs, newest first.
 
-    The day is the sweep's earliest stamp read in the stack's time zone ("Mar 10"), never taken from
-    the batch id or the request. The undo is a plain post to the sweep page's undo route.
+    The batches are the archive sweeps (#1466) and the closed-jobs archives (#1485). The day is the
+    batch's earliest stamp read in the stack's time zone ("Mar 10"), never taken from the batch id or
+    the request. The undo is a plain post to that kind's undo route.
     """
-    lines: list[tuple[str, str]] = []
-    for batch, count, archived_at in actions.archive_sweeps(db):
-        noun = "1 job" if count == 1 else f"{count} jobs"
+    batches = [(at, batch, count, False) for batch, count, at in actions.archive_sweeps(db)]
+    batches += [(at, batch, count, True) for batch, count, at in actions.closed_archives(db)]
+    oldest = datetime.min.replace(tzinfo=UTC)
+    batches.sort(key=lambda b: (parse_utc(b[0]) or oldest, b[1]), reverse=True)
+    lines: list[tuple[str, str, str]] = []
+    for archived_at, batch, count, closed in batches:
         day = job_story.format_day(parse_utc(archived_at), today=today)
-        lines.append((f"{noun} archived on {day}", f"/settings/archive-old/undo/{batch}"))
+        if closed:
+            noun = "1 closed job" if count == 1 else f"{count} closed jobs"
+            button, action = _UNDO_CLOSED, f"/archive-closed/undo/{batch}"
+        else:
+            noun = "1 job" if count == 1 else f"{count} jobs"
+            button, action = _UNDO_SWEEP, f"/settings/archive-old/undo/{batch}"
+        lines.append((f"{noun} archived on {day}", button, action))
     return lines
 
 

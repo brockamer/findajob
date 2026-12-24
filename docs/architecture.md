@@ -356,7 +356,7 @@ synthetic INTEGER                -- 1 for speculative cold-outreach rows
 speculative_briefing_folder TEXT -- reused briefing for synthetic rows
 dupe_of TEXT
 archived_at TEXT                 -- NULL unless the job is archived; an ISO-8601 UTC time (#1465)
-archive_batch TEXT               -- id shared by every job one start-fresh sweep archived; NULL otherwise
+archive_batch TEXT               -- id shared by every job of one sweep or closed-postings batch; else NULL
 stage_updated / created_at / updated_at TEXT
 ```
 
