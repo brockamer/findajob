@@ -287,7 +287,7 @@ A speculative job says **I sent it** where another job says **I applied**, and h
 
 **Pass** is a separate choice from the rest: it removes the job with a reason. findajob records the reason for the weekly rule suggestions and for the learning trial (see [Similar to jobs you turned down](#materials-on-the-job-page)); it does not change the next day's scores by itself. It is not offered while research runs.
 
-**Interview scheduled** also writes interview-prep materials in the job's folder. **They passed** records why in the reason list; the reason you record there doesn't count the way your own passes do: it never feeds rule suggestions or counts as a turned-down job. The buttons in the table that start with **Undo** take a move back.
+**Interview scheduled** also writes interview-prep materials in the job's folder. On a job findajob hasn't researched, it only records the interview; see **Interview prep** under [Materials on the job page](#materials-on-the-job-page). **They passed** records why in the reason list; the reason you record there doesn't count the way your own passes do: it never feeds rule suggestions or counts as a turned-down job. The buttons in the table that start with **Undo** take a move back.
 
 ### When you accept an offer
 
@@ -443,7 +443,9 @@ By default this is a trial: it changes no score and moves no job, and the line i
 
 **Interview prep:** when you mark a job as Interviewing, findajob generates an interview-prep document in the folder — company background, likely question themes, and talking-point prompts tailored to the role. If a recruiter sends updated panel details or you want a fresh pass, click **Redo the prep pack** on the Interviewing step to regenerate it (it asks first).
 
-The Interviewing step also builds study materials. **Write the study guide** and **Make flashcards** build a condensed study guide or a flashcard deck from the prep you already have, without re-running the full interview prep. Once a deck exists you can study it in the browser on the same page.
+**If you applied without research:** findajob has to research the company before it can prepare you, so **Interview scheduled** starts nothing and spends nothing. The Interviewing step says what one click pays for: the research, your interview notes, a study guide and flashcards, and a podcast episode when podcasts are set up. Click **Research the company and write my notes**. It needs the job description (an outreach job does not); if that is missing, the page has a box to paste it. It shows no amount; [Spending](#spending-spending) shows what it cost afterwards. The research is saved before the notes are written, and your files stay as they are. If the notes fail, **Write my interview notes** finishes the job without paying for the research again. If the research fails or a restart stops it, a new try starts the research from the beginning and costs money again. When every model the click uses is free and no podcast is made, the page says nothing about cost. An outreach job whose research you approved uses that research at no research cost.
+
+The Interviewing step also builds study materials. **Write the study guide** and **Make flashcards** build a condensed study guide or a flashcard deck from the prep you already have (they show once the research and the interview notes are there), without re-running the full interview prep. Once a deck exists you can study it in the browser on the same page.
 
 With `GEMINI_API_KEY` set, the page also has a **Listen** section. It generates conversational audio from your briefing and interview prep, so it works once interview prep has run.
 
