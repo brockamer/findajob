@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a module the web app loads has no up-to-date compiled file (#1593).
+"""Fail when a module that importing uvicorn and the web app loads has no up-to-date compiled file (#1593).
 
 CI runs this inside the built image, as a non-root user. The app cannot write to the
 image's code directories, so a module without a compiled file is compiled again at

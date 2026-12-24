@@ -215,7 +215,7 @@ A one-off check, run from a dev checkout with `OPENROUTER_API_KEY` set, that pro
 
 ## Image check
 
-`check_compiled_modules.py` fails when a module that uvicorn or the web app loads has no up-to-date compiled file. CI pipes it into the built image as a non-root user (`.github/workflows/ci.yml`, `docker-build-smoke`). It takes no arguments and writes nothing.
+`check_compiled_modules.py` fails when a module that importing uvicorn and the web app loads has no up-to-date compiled file. The parts uvicorn loads only when it starts serving are not checked. CI pipes it into the built image as a non-root user (`.github/workflows/ci.yml`, `docker-build-smoke`). It takes no arguments and writes nothing.
 
 ## Container smoke test
 
