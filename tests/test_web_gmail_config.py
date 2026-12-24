@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import audit, gmail_imap
+from findajob import audit, gmail_imap, gmail_setup
 from findajob import gmail_credential_links as links
 from findajob.onboarding import mark_complete
 from findajob.web.app import create_app
@@ -301,6 +301,40 @@ def test_a_new_password_keeps_the_read_position(client, result):
 
     after = asdict(gmail_imap.load_state())
     assert {name: after[name] for name in _READ_POSITION} == _READ_POSITION
+
+
+@pytest.mark.parametrize(
+    ("result", "changes"),
+    [
+        (None, {"sender_allowlist": "recruiter@example.com"}),
+        (gmail_imap.TestResult.SUCCESS, {_PW: "ponmlkjihgfedcba"}),
+        (gmail_imap.TestResult.CONNECTION_ERROR, {"address": "other@example.com"}),
+    ],
+    ids=["senders", "password", "address"],
+)
+def test_a_save_keeps_rejection_senders_added_by_hand(client, result, changes):
+    _write_config()
+    path = Path(gmail_imap.GMAIL_CONFIG_PATH)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "rejection_sender_allowlist": ["ats.example.org"]}))
+
+    _save(client, result, **changes)
+
+    assert "ats.example.org" in json.loads(path.read_text())["rejection_sender_allowlist"]
+    used = gmail_imap.load_config().rejection_sender_allowlist
+    assert used == [*gmail_imap.DEFAULT_REJECTION_ALLOWLIST, "ats.example.org"]
+
+
+def test_a_used_setup_link_keeps_rejection_senders_added_by_hand(app):
+    """The setup link saves through ``write_verified``, not through the card's route."""
+    _write_config()
+    path = Path(gmail_imap.GMAIL_CONFIG_PATH)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "rejection_sender_allowlist": ["ats.example.org"]}))
+
+    gmail_setup.write_verified("other@example.com", "ponmlkjihgfedcba", ["recruiter@example.com"])
+
+    saved = gmail_imap.load_config()
+    assert (saved.address, saved.sender_allowlist) == ("other@example.com", ["recruiter@example.com"])
+    assert saved.rejection_sender_allowlist == [*gmail_imap.DEFAULT_REJECTION_ALLOWLIST, "ats.example.org"]
 
 
 @pytest.mark.parametrize(

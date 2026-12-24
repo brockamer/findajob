@@ -240,6 +240,7 @@ def save_gmail_config(
         app_password=gmail_setup.normalize_password(app_password),
         sender_allowlist=senders,
         configured_at=gmail_setup.now_iso(),
+        rejection_sender_allowlist=gmail_setup.rejection_senders(old),
     )
     changed = gmail_setup.creds_changed(old, cfg)
     if old is None or old.address.lower() != cfg.address.lower():
