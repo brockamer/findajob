@@ -234,6 +234,10 @@ VARIANTS = [
     _notice("hide_empty", "Write what to hide first."),
     _notice("hide_pattern", "findajob couldn't read that pattern."),
     _notice("hide_failed", "findajob couldn't save that. Try again."),
+    _notice(
+        "hide_rules_broken",
+        "findajob can't read your title rules, so it couldn't add this one. Next steps has a button to fix them.",
+    ),
     _notice("hide_no_section", "findajob couldn't save this to your profile. Add it in Setup instead."),
     _notice("search_failed", SEARCH_FAILED),
     _notice(

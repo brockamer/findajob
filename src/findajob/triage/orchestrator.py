@@ -22,7 +22,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from findajob import actions, posting_checks, title_rule_audit
+from findajob import actions, posting_checks, rule_files, title_rule_audit
 from findajob.audit import log_event, write_audit
 from findajob.classification import is_aggregator_company, is_ingest_noise_title
 from findajob.cleaning import (
@@ -689,8 +689,15 @@ def main(gmail_since_days: int | None = None):
     # has already run. Nothing is marked failed (#1355).
     refusal = None if offline else free_mode.launch_refusal("triage")
     paused = refusal is not None
+    # A rule file the scorer cannot use fails every job, so nothing is scored: the jobs stay 'enriched'
+    # and the first run after the fix takes them. Skipping only the bad entry could hide good jobs (#1420).
+    unusable = () if offline else rule_files.broken()
     if offline:
         log_event("scoring_skipped", reason="network_down", remaining=len(to_score))
+    elif unusable:
+        files = [p.file for p in unusable]
+        log_event("scoring_skipped", reason="rules_unreadable", remaining=len(to_score), files=files)
+        print(f"  Scoring skipped: can't read {' or '.join(files)}", flush=True)
     elif refusal is not None:
         log_event(
             "scoring_paused",
@@ -701,7 +708,7 @@ def main(gmail_since_days: int | None = None):
         print(f"  Scoring skipped: {refusal}", flush=True)
 
     title_rejects: list[str] = []
-    if to_score and not paused and not offline:
+    if to_score and not paused and not offline and not unusable:
         score_total = len(to_score)
         log_event("scoring_started", total=score_total, workers=SCORE_WORKERS)
         score_errors = 0
@@ -788,7 +795,7 @@ def main(gmail_since_days: int | None = None):
 
         log_event("scoring_complete", total=score_total, scored=scored_count, errors=score_errors)
 
-    if not paused and not offline:
+    if not paused and not offline and not unusable:
         rescored = score_null_manual_review_rows(conn, candidate_profile)
         if rescored:
             log_event("null_score_retry_complete", rescored=rescored)

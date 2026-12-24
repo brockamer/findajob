@@ -273,37 +273,27 @@ context_suppressors:
         assert lines == []
 
 
-class TestPrefilterTargetOverlapMalformedConfigWarnsOnce:
+class TestPrefilterTargetOverlapMalformedConfig:
     """A malformed prefilter_rules.yaml must not crash the daily health check
-    (F2 / sec-SEC-1265-1, round 2), and must not go silent either (F4, round
-    2) — the same broken file also breaks the live prefilter, so a single
-    generic WARN surfaces that even though this check can't name the rule.
+    (F2 / sec-SEC-1265-1, round 2). This check then says nothing: the health
+    check reports the file itself, with or without a Target Role
+    (``rule_files.broken``, tests/test_rule_files.py, #1420).
     """
 
-    def test_bad_hard_rejects_shape_warns_without_raising(self, monkeypatch, tmp_path):
+    def test_bad_hard_rejects_shape_does_not_raise(self, monkeypatch, tmp_path):
         rules_path = _write_rules(tmp_path, "hard_rejects: 'not-a-mapping'\n")
         monkeypatch.setattr(config_loader, "_RULES_PATH", rules_path)
 
-        assert _prefilter_target_overlap_issues(PROFILE_WITH_TARGET) == [
-            "WARN: prefilter_rules.yaml unreadable — target-role overlap check skipped"
-        ]
+        assert _prefilter_target_overlap_issues(PROFILE_WITH_TARGET) == []
 
-    def test_invalid_yaml_syntax_warns_without_raising(self, monkeypatch, tmp_path):
+    def test_invalid_yaml_syntax_does_not_raise(self, monkeypatch, tmp_path):
         rules_path = _write_rules(tmp_path, "hard_rejects: [oops\n")
         monkeypatch.setattr(config_loader, "_RULES_PATH", rules_path)
 
-        assert _prefilter_target_overlap_issues(PROFILE_WITH_TARGET) == [
-            "WARN: prefilter_rules.yaml unreadable — target-role overlap check skipped"
-        ]
+        assert _prefilter_target_overlap_issues(PROFILE_WITH_TARGET) == []
 
-    def test_wb1284_invalid_hard_reject_regex_warns_instead_of_silently_skipping(self, monkeypatch, tmp_path):
-        """A hard-reject rule whose own pattern is an invalid regex (#1284).
-
-        Before this fix, the overlap check's own ``except re.error: continue``
-        swallowed this and returned ``[]`` — the operator never learned the
-        rule was broken, unlike the live scorer which raises loudly for the
-        same pattern.
-        """
+    def test_wb1284_an_invalid_hard_reject_regex_does_not_raise(self, monkeypatch, tmp_path):
+        """A hard-reject rule whose own pattern is an invalid regex (#1284)."""
         rules_path = _write_rules(
             tmp_path,
             """
@@ -314,9 +304,7 @@ hard_rejects:
         )
         monkeypatch.setattr(config_loader, "_RULES_PATH", rules_path)
 
-        assert _prefilter_target_overlap_issues(PROFILE_WITH_TARGET) == [
-            "WARN: prefilter_rules.yaml unreadable — target-role overlap check skipped"
-        ]
+        assert _prefilter_target_overlap_issues(PROFILE_WITH_TARGET) == []
 
 
 class TestReadProfileText:

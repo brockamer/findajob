@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from findajob import gmail_imap
+from findajob import config_loader, gmail_imap, rule_files
 from findajob.fetchers.board_health import feed_urls_lock
 from findajob.web.config_files import list_editable, resolve_editable
 
@@ -99,6 +99,14 @@ def config_save(
     if resolved is None:
         raise HTTPException(status_code=403, detail="file is not editable")
 
+    # A rule file the scorer cannot use would stop all scoring, so it is never saved (#1420).
+    if relpath in rule_files.RULE_FILES and (problem := rule_files.problem_in(relpath, content)) is not None:
+        return request.app.state.templates.TemplateResponse(
+            request=request,
+            name="config/_save_result.html",
+            context={"outcome": "error", "message": rule_files.not_saved(problem)},
+        )
+
     resolved.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=resolved.name + ".",
@@ -115,6 +123,8 @@ def config_save(
                     stack.enter_context(feed_urls_lock(resolved))
                 except OSError:
                     pass
+            if relpath == rule_files.TITLE_RULES:
+                stack.enter_context(config_loader._RULES_WRITE_LOCK)
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
                 fh.write(content)
             os.replace(tmp_name, resolved)
@@ -122,6 +132,8 @@ def config_save(
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
         raise
+    if relpath == rule_files.TITLE_RULES:
+        config_loader._reset_cache()  # this process must not go on with the rules it read before
 
     try:
         from findajob.db import connect as _db_connect

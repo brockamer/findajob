@@ -17,6 +17,7 @@ from findajob import title_rule_audit
 from findajob.analyze_feedback import analyze
 from findajob.audit import log_event, write_audit
 from findajob.config_loader import (
+    REGEX_ERRORS,
     ConfigError,
     RuleNotFound,
     add_prefilter_title_pattern,
@@ -63,7 +64,7 @@ def _preview(regex: str, jobs: list[sqlite3.Row]) -> tuple[int, int, list[dict]]
     """
     try:
         rx = re.compile(regex, re.IGNORECASE)
-    except re.error:
+    except REGEX_ERRORS:
         return (0, 0, [])
     matches = [j for j in jobs if rx.search(j["title"] or "")]
     danger = [j for j in matches if _base(j) >= _DANGER_SCORE_MIN]
@@ -139,7 +140,7 @@ def _sync_queue(
         if target_text:
             try:
                 targets_own_role = bool(re.search(regex, target_text, re.IGNORECASE))
-            except re.error:
+            except REGEX_ERRORS:
                 targets_own_role = False
             if targets_own_role:
                 events.append(("filter_proposal_skipped_target_role", {"pattern": regex}))
@@ -214,7 +215,7 @@ def apply_proposal(conn: sqlite3.Connection, proposal_id: int, final_pattern: st
     pattern = (final_pattern or prop["pattern"]).strip()
     try:
         rx = re.compile(pattern, re.IGNORECASE)
-    except re.error as e:
+    except REGEX_ERRORS as e:
         raise ConfigError(f"prefilter_rules: invalid regex {pattern!r} — {e}") from e
 
     active = _active_jobs(conn)

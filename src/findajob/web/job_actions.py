@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Literal
 
-from findajob import prep_queue
+from findajob import prep_queue, rule_files
 from findajob.actions import (
     INTERVIEW_FOLDER_UNREADABLE,
     INTERVIEW_MARKED,
@@ -183,6 +183,7 @@ NOTICES: dict[str, str] = {
     "hide_empty": "Write what to hide first.",
     "hide_pattern": "findajob couldn't read that pattern.",
     "hide_failed": "findajob couldn't save that. Try again.",
+    "hide_rules_broken": rule_files.CANNOT_ADD,
     "hide_no_section": "findajob couldn't save this to your profile. Add it in Setup instead.",
 }
 

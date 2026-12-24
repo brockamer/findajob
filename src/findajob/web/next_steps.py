@@ -13,6 +13,7 @@ answers to a rejection email and Update now.
 
 This part holds the job steps:
 
+- scoring has stopped because a rule file cannot be read, always first (#1420);
 - decide on the new matches (D5);
 - research done and drafts ready, split from the Ready chip (D7);
 - researching, including a job whose drafts are being written (D7), and one card each for the jobs
@@ -44,7 +45,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from findajob import actions, cost_rollups, prep_queue, user_rules
+from findajob import actions, cost_rollups, prep_queue, rule_files, user_rules
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.list_digest import list_digest
 from findajob.openrouter_credits import CreditLookup
@@ -87,6 +88,7 @@ MONEY = "money"
 UPDATE = "update"
 SETUP = "setup"
 CLOSED = "closed"
+STOPPED = "stopped"
 
 # ── Words (the plan's string table, rows 7 to 19 and 23 to 27) ─────────────────
 
@@ -254,6 +256,7 @@ BUDGET_URL = "/settings/spend-ceiling/"
 SPENDING_URL = "/spending/"
 TIMEZONE_URL = "/settings/timezone/"
 ARCHIVE_CLOSED_URL = "/archive-closed/"
+CONFIG_FILE_URL = "/config/files/{file}"
 
 # The closed-jobs card (#1485), one job and several.
 CLOSED_TITLE_ONE = "1 job you haven't applied to has closed"
@@ -300,6 +303,7 @@ _LOOK: dict[str, tuple[str, str]] = {
     UPDATE: ("↑", "good"),
     SETUP: ("⚙", "neutral"),
     CLOSED: ("✕", "neutral"),
+    STOPPED: ("!", "warn"),
 }
 
 
@@ -1018,6 +1022,28 @@ def money_steps(budget_state: spending.BudgetState, credit: CreditLookup | None)
     return tuple(cards)
 
 
+# ── Scoring has stopped (#1420) ────────────────────────────────────────────────
+
+
+def stopped_step(unusable: Sequence[rule_files.Problem]) -> Step | None:
+    """The card for the rule files the scorer cannot use, or ``None``. One card, with a button for each file.
+
+    The buttons open the raw editor: the excluded-employers settings page shows an unreadable file as an
+    empty list, so saving there would lose it.
+    """
+    if not unusable:
+        return None
+    buttons = [
+        Action(
+            rule_files.FIX_RULES if p.file == rule_files.TITLE_RULES else rule_files.FIX_LIST,
+            CONFIG_FILE_URL.format(file=p.file),
+            "primary" if i == 0 else "",
+        )
+        for i, p in enumerate(unusable)
+    ]
+    return _step(STOPPED, STOPPED, rule_files.CARD_TITLE, rule_files.card_line(unusable), *buttons)
+
+
 # ── The new version and setup (D10, rulings) ──────────────────────────────────
 
 
@@ -1250,6 +1276,7 @@ def build(
     exceptions: Mapping[Rule, Sequence[str]] | None = None,
     paused: bool = False,
     block: Literal["budget", "credit"] | None = None,
+    unusable: Sequence[rule_files.Problem] = (),
 ) -> Home:
     """The whole page. The route supplies the clock, the setup facts and the search facts, so this stays pure.
 
@@ -1275,10 +1302,13 @@ def build(
     ``paused`` is ``search_pause.is_paused(base_root)``, read by the route before the snapshot (#1467).
     ``block`` is ``actions.waiting_block(db)``, read by the route before the snapshot and only when a job
     is held, because it can make a web request (#1523).
+    ``unusable`` is ``rule_files.broken()``, read by the route before the snapshot: no job is scored while
+    it is not empty, so its card comes first (#1420).
     """
     ready = ready_steps(db, kept, reasons)
     decide_card = decide_step(db, kept)
     main = (
+        *((stopped_card,) if (stopped_card := stopped_step(unusable)) else ()),
         *((decide_card,) if decide_card else ()),
         *interviewing_steps(db, kept, companies_root),
         *ready.drafts,

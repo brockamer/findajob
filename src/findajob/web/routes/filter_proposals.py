@@ -20,7 +20,7 @@ import sys
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from findajob import filter_proposals, search_pause
+from findajob import filter_proposals, rule_files, search_pause
 from findajob.audit import log_event
 from findajob.config_loader import ConfigError
 from findajob.db import read_snapshot
@@ -190,6 +190,7 @@ def index(
             "rules": card.rules,
             "my_rules": card.mine,
             "setup_rules": card.setup,
+            "rules_unreadable": rule_files.TITLE_RULES_UNREADABLE if rule_files.title_rules_broken() else "",
             "notice": learned.page_notice(done, action_error, parse_n(n)),
             "top_notice": NEEDS_CONFIRM if action_error == NEEDS_CONFIRM_CODE else "",
             "passed": [{"line": learned.reason_item(c), "titles": c["sample"][:PASSED_TITLES]} for c in passed],
@@ -249,7 +250,11 @@ def apply(
     in_place = _in_place(request, next)
     try:
         result = filter_proposals.apply_proposal(db, proposal_id, pattern, force=(confirm == "1" and not in_place))
-    except ConfigError:
+    except (ConfigError, OSError, UnicodeError) as e:
+        # The last two are answered only for a rules file that cannot be opened or decoded. A write that
+        # failed says nothing about the pattern.
+        if not isinstance(e, ConfigError) and not rule_files.title_rules_broken():
+            raise
         if in_place:
             return RedirectResponse(url=RULES_PATH, status_code=303)
         # One fixed sentence: the exception text quotes the pattern, so it is never echoed. The card
@@ -261,7 +266,7 @@ def apply(
             context={
                 "it": _item(row) if row is not None else None,
                 "t": _words(),
-                "error": PATTERN_ERROR,
+                "error": rule_files.CANNOT_ADD if rule_files.title_rules_broken() else PATTERN_ERROR,
                 # What the operator typed, so "Check it under Advanced" points at it. The template escapes it.
                 "pattern_shown": pattern,
             },

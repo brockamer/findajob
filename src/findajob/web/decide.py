@@ -78,7 +78,14 @@ _ERROR_NOTICES: dict[str, str] = {
     "resume_failed": pause_words.RESUME_FAILED,
     **{
         code: job_actions.NOTICES[code]
-        for code in ("spend_ceiling", "hide_empty", "hide_pattern", "hide_failed", "hide_no_section")
+        for code in (
+            "spend_ceiling",
+            "hide_empty",
+            "hide_pattern",
+            "hide_failed",
+            "hide_rules_broken",
+            "hide_no_section",
+        )
     },
 }
 # The free-mode codes and the task kinds whose live sentence each one speaks for. The route reads

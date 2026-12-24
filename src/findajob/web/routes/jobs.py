@@ -32,6 +32,7 @@ from findajob import (
     posting_tidy,
     prep_queue,
     prep_queue_worker,
+    rule_files,
     search_pause,
     urlcheck,
     user_rules,
@@ -1424,8 +1425,10 @@ def hide_like_this(
     if choice == "title":
         try:
             re.compile(value)
-        except re.error:
+        except config_loader.REGEX_ERRORS:
             return answer(error="hide_pattern")
+        if rule_files.title_rules_broken():  # the file was broken before: this pattern is not to blame (#1420)
+            return answer(error="hide_rules_broken")
     added = False
     try:
         if choice == "title":

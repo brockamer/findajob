@@ -19,6 +19,7 @@ import sqlite3
 import sys
 import time
 
+from findajob import rule_files
 from findajob.audit import log_event, write_audit
 from findajob.cost_tracking import log_call, role_model
 from findajob.db import connect
@@ -119,6 +120,11 @@ def main():
             print(f"  ... (+{total - 20} more)")
         conn.close()
         return
+
+    if unusable := rule_files.broken():
+        conn.close()
+        print(f"Error: findajob can't read {' or '.join(p.file for p in unusable)}, so no job can be scored.")
+        sys.exit(1)
 
     log_event("rescore_started", total=total, min_score=args.min_score, limit=args.limit)
 
