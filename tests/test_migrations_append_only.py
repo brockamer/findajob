@@ -48,7 +48,7 @@ _PINNED: dict[str, str] = {
     "0029_posting_checks.sql": "4b5e59cc8bc7f14710106e03544c7c498cb760bcee5b784cbf0319dc196ba6b9",
     "0030_next_steps_index.sql": "a14795be907fd56479f4ba6fbf862cac12fd129d0b45069068d2ab4f202b4927",
     "0031_prep_queue.sql": "6e80160242a6165d75504c629fe965ef519cd252573c4da54cc223702fd4b042",
-    "0032_closed_jobs_indexes.sql": "dce9dadb4d8372c0af8127f0105bf2d0f2e1f646bd89923cdbc34c4b409d45aa",
+    "0032_closed_jobs_indexes.sql": "0559033d39d6bdc1beec47511536ebd14887da749390c8ceb39900018e9b9afb",
 }
 
 _HINT = (

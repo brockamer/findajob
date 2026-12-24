@@ -4,9 +4,10 @@
 -- batches still hold a job. A jobs row also holds the whole posting text, stored before the columns
 -- those reads need, so reading the table for them is slow with a large database.
 --
--- idx_jobs_closed holds every jobs column of actions.CLOSED_JOBS_SQL, by id. SQLite does not pick it
--- by itself (id already has a unique index), so actions names it with INDEXED BY: do not drop it. A
--- column that condition starts to use has to be added here (in a new migration). It is not partial.
+-- idx_jobs_closed holds every jobs column of actions.CLOSED_JOBS_SQL, by id. Without ANALYZE,
+-- which the app never runs, SQLite prefers the unique index on id, so actions names this one with
+-- INDEXED BY: do not drop it. A column that condition starts to use has to be added here (in a new
+-- migration). It is not partial.
 -- It cannot hold only the closed jobs: posting_checks has the closed mark, and an index sees one table.
 -- Holding only the jobs that are not archived works for this read, but then SQLite also picks the index
 -- for the All jobs lists and fetches every row through it in id order, which is slower than the scan.
