@@ -106,7 +106,7 @@ def mark_posted_again(conn: sqlite3.Connection, job_id: str, at: datetime, *, ne
 
 
 def text_replaced(conn: sqlite3.Connection, job_id: str) -> None:
-    """The user replaced the job's stored posting text, so it is not an earlier one. No commit."""
+    """The job's stored posting text was replaced, so it is not an earlier one. No commit."""
     conn.execute("UPDATE posting_checks SET text_is_older = 0 WHERE job_id = ?", (job_id,))
 
 
