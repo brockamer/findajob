@@ -28,7 +28,6 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 ### Fixed
 
 - **Next steps no longer reads through every saved job posting.** With a large database that made the page slow to load. (#1593)
-- **findajob starts with less work.** The image now holds its Python code already compiled, so a start and each scheduled job no longer compile it again. The image is larger. No migration is required. (#1593)
 - **findajob starts faster.** Its Python code is now prepared when the image is built, not at every start. The image to download is larger. No migration is required. (#1593)
 - **The main button on an outreach job's page works.** A newly added outreach job, and one whose research failed, showed Write my application or Finish my drafts, and clicking it did nothing but say the job had changed. The page now offers Research it, keeps the research you can already read, and still has I sent it. No migration is required. (#1548)
 - **A cut-off draft is retried within what the model can write.** When a résumé, cover letter, critique or outreach draft stops before it finishes, findajob asks for a longer answer once. It no longer asks for more than the chosen model can write, so a model you picked with a lower limit is asked for no more than it allows, and there is no retry when there is no room for a longer answer. No migration is required. (#1502)
