@@ -44,6 +44,14 @@ AGREED_LINES = (
         "**Overall Recommendation:** Pursue, because the team is growing.\n",
         "Overall Recommendation: Pursue\n",
         "## Recommendation\n\n### Pursue with reservations\n",
+        "**✅ Overall Recommendation: Pursue**\n",
+        "✅ Overall Recommendation: Pursue\n",
+        "- **Overall Recommendation:** Pursue\n",
+        "##✅ Overall Recommendation: Pursue\n",
+        "##Overall Recommendation: Pursue\n",
+        "## Overall Recommendation Pursue\n",
+        "## Overall Verdict: Pursue\n",
+        "## My Final Recommendation: Pursue\n",
     ],
 )
 def test_a_real_recommendation_is_kept_as_it_is(ending: str) -> None:
@@ -62,6 +70,10 @@ def test_a_real_recommendation_is_kept_as_it_is(ending: str) -> None:
         "## ✅ Overall Recommendation: **\n",
         "### Recommendation: N/A\n",
         "**Overall Recommendation:**\n",
+        "## Overall Recommendation: Not available\n",
+        "## Overall Recommendation:\n\n### References\n\n[1] https://example.com/acme\n",
+        "## Overall Recommendation:\n\n**References**\n\nAcme careers page\n",
+        "## Overall Recommendation:\n\n[1] https://example.com/acme\n",
     ],
 )
 def test_no_recommendation_gets_the_agreed_lines(ending: str) -> None:
@@ -70,6 +82,23 @@ def test_no_recommendation_gets_the_agreed_lines(ending: str) -> None:
     assert recommendation == NO_RECOMMENDATION == AGREED_LINES
     assert "Hiring signals." in before
     assert "ecommendation" not in before
+
+
+@pytest.mark.parametrize(
+    "early",
+    [
+        "**Overall Recommendation: Pursue**",
+        "Overall recommendation: lead with the lab work.",
+        "## Recommendation\n\nLead with the lab work.",
+    ],
+)
+def test_the_heading_the_prompt_asks_for_wins_over_an_earlier_line(early: str) -> None:
+    ending = "## ✅ Overall Recommendation: Pursue\n\nStrong signals.\n"
+
+    before, recommendation = split_recommendation(f"# Acme\n\n{early}\n\n## Contacts\n\nNone known.\n\n{ending}")
+
+    assert recommendation == ending
+    assert early in before and "## Contacts" in before
 
 
 def test_sections_after_an_empty_heading_are_kept() -> None:

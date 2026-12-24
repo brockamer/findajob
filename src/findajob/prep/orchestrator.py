@@ -32,7 +32,7 @@ from findajob.llm.role_runner import RoleOutputIncomplete, on_no_credit, run_rol
 from findajob.notifications.ntfy import send as ntfy_send
 from findajob.openrouter_models import fetch_models
 from findajob.paths import BASE, IMAGE_ROOT, load_env, resolve_prep_folder
-from findajob.prep.briefing import NO_RECOMMENDATION, read_briefing, split_recommendation
+from findajob.prep.briefing import NO_RECOMMENDATION, RECOMMENDATION_HEADING_RE, read_briefing, split_recommendation
 from findajob.prep.change_report import check_change_report, resume_diff_summary
 from findajob.prep.cost_projection import compute_projection
 from findajob.prep.docx_postprocess import _add_briefing_spacing, _add_cover_letter_spacing, _linkify_contact_info
@@ -364,7 +364,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     ``prep_in_progress`` or when the guarded final write matched no row because
     the job moved mid-run or a newer run owns it (#1141, #1319).
     """
-    rec_re = re.compile(r"^##[^\n]*Overall Recommendation\s*:", re.MULTILINE)
+    rec_re = RECOMMENDATION_HEADING_RE
 
     # Guard: skip if prep already completed for this job
     conn_check = connect(DB_PATH, timeout=30)
