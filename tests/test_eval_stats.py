@@ -242,32 +242,33 @@ def run_cell(name: str, *, n_fam: int = N_FAMILIES, run_sd: float = RUN_SD, tria
 
 
 # --------------------------------------------------------------------------
-# Property tests (each must finish in under 30 s)
+# Property tests (each must use under 30 s of processor time: a busy machine
+# makes a test wait, and waiting says nothing about the code, #1207)
 # --------------------------------------------------------------------------
 
 
-def test_null_false_win_rates():
-    t0 = time.perf_counter()
-    for name in ("null", "null, poor pool"):
-        c = run_cell(name)
-        for key in ("hint", "trial", "vs_hint", "wins"):
-            assert c[key] <= 10, f"{name}: {key} better in {c[key]} of {TRIALS} trials"
-    assert time.perf_counter() - t0 < 30
+@pytest.mark.parametrize("name", ["null", "null, poor pool"])
+def test_null_false_win_rates(name):
+    t0 = time.process_time()
+    c = run_cell(name)
+    for key in ("hint", "trial", "vs_hint", "wins"):
+        assert c[key] <= 10, f"{name}: {key} better in {c[key]} of {TRIALS} trials"
+    assert time.process_time() - t0 < 30
 
 
 def test_control_matters_on_a_poor_pool():
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     c = run_cell("null, poor pool")
     # Without the control the same data gives many false wins, so the null test
     # above passes because of the control and not by accident.
     assert c["raw"] >= 15, f"raw trial>none better in only {c['raw']} of {TRIALS} trials"
     assert c["trial"] <= 10
-    assert time.perf_counter() - t0 < 30
+    assert time.process_time() - t0 < 30
 
 
 def test_power_at_the_chosen_size():
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     c = run_cell("code helps")
     assert c["trial"] >= 160, f"trial>none better in only {c['trial']} of {TRIALS} trials"
     assert c["wins"] >= 150, f"wins in only {c['wins']} of {TRIALS} trials"
-    assert time.perf_counter() - t0 < 30
+    assert time.process_time() - t0 < 30
