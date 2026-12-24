@@ -12,11 +12,12 @@ up here and not only through a route.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from findajob import actions, audit
+from findajob import actions, audit, prep_queue
 from findajob.actions import ActionResult
 from findajob.spend_ceiling import LaunchGateRefusal
 from tests.conftest import init_test_db
@@ -140,6 +141,11 @@ def _assert_untouched(db: sqlite3.Connection, popen_calls: list, *, stage: str, 
     assert _audit_rows(db, f"id_{fp}") == 0
 
 
+def _queue(db: sqlite3.Connection) -> list[tuple[str, str, str | None]]:
+    """``(job id, action, hold reason)`` of every waiting job, in order."""
+    return [(r.job_id, r.action, r.hold_reason) for r in prep_queue.rows(db)]
+
+
 def _prep_popens(popen_calls: list[list[str]]) -> list[list[str]]:
     return [c for c in popen_calls if "prep_application.py" in c[1]]
 
@@ -231,10 +237,11 @@ class TestRequestPrep:
         assert actions.request_prep(db, "fp").outcome == "spend_ceiling"
         assert free_refuses == []
 
-    def test_queue_full(self, db, popen_calls):
+    def test_queue_full_waits_in_line(self, db, popen_calls):
         _fill_queue(db)
         _job(db, "scored")
-        assert actions.request_prep(db, "fp").outcome == "queue_full"
+        assert actions.request_prep(db, "fp") == ActionResult("queued", stage="scored")
+        assert _queue(db) == [("id_fp", "research", None)]
         _assert_untouched(db, popen_calls, stage="scored")
 
     def test_lost_race(self, db, popen_calls, monkeypatch):
@@ -341,10 +348,11 @@ class TestRequestContinuePrep:
         assert actions.request_continue_prep(db, "fp", resurface_kept_briefing=True).outcome == "free_refused"
         _assert_untouched(db, popen_calls, stage="scored")
 
-    def test_queue_full(self, db, popen_calls):
+    def test_queue_full_waits_in_line(self, db, popen_calls):
         _fill_queue(db)
         _job(db, "briefing_ready")
-        assert actions.request_continue_prep(db, "fp").outcome == "queue_full"
+        assert actions.request_continue_prep(db, "fp") == ActionResult("queued", stage="briefing_ready")
+        assert _queue(db) == [("id_fp", "write", None)]
         _assert_untouched(db, popen_calls, stage="briefing_ready")
 
     def test_lost_race(self, db, popen_calls, monkeypatch):
@@ -450,7 +458,8 @@ class TestRequestRegenerate:
         _fill_queue(db)
         folder = tmp_path / "companies" / "Acme_1"
         _job(db, "materials_drafted", folder=folder, briefing=True)
-        assert actions.request_regenerate(db, "fp").outcome == "queue_full"
+        assert actions.request_regenerate(db, "fp") == ActionResult("queued", stage="materials_drafted")
+        assert _queue(db) == [("id_fp", "redo", None)]
         assert folder.exists()
         _assert_untouched(db, popen_calls, stage="materials_drafted")
 
@@ -562,11 +571,12 @@ class TestRequestReactivateAndPrep:
         assert actions.request_reactivate_and_prep(db, "b").outcome == "spend_ceiling"
         assert free_refuses == []
 
-    def test_queue_full(self, db, popen_calls, tmp_path):
+    def test_queue_full_waits_in_line(self, db, popen_calls, tmp_path):
         _fill_queue(db)
         waitlisted = tmp_path / "companies" / "_waitlisted" / "Acme_1"
         _job(db, "waitlisted", folder=waitlisted, briefing=True)
-        assert actions.request_reactivate_and_prep(db, "fp").outcome == "queue_full"
+        assert actions.request_reactivate_and_prep(db, "fp") == ActionResult("queued", stage="waitlisted")
+        assert _queue(db) == [("id_fp", "bring_back", None)]
         assert waitlisted.is_dir()
         _assert_untouched(db, popen_calls, stage="waitlisted")
 
@@ -577,6 +587,313 @@ class TestRequestReactivateAndPrep:
         assert actions.request_reactivate_and_prep(db, "fp").outcome == "lost_race"
         assert waitlisted.is_dir()
         _assert_untouched(db, popen_calls, stage="waitlisted")
+
+
+# ── the queue: a click waits in line instead of being refused (#1523) ─────────
+
+# queue action -> its gate, and a stage a click on it starts from
+_CLICKS: dict[str, tuple[Callable[..., ActionResult], str]] = {
+    "research": (actions.request_prep, "scored"),
+    "write": (actions.request_continue_prep, "briefing_ready"),
+    "redo": (actions.request_regenerate, "materials_drafted"),
+    "bring_back": (actions.request_reactivate_and_prep, "waitlisted"),
+}
+
+
+def _in_line(db: sqlite3.Connection, fp: str, action: str = "research", *, hold: str | None = None) -> None:
+    """Give the job a queue row, in line or held."""
+    assert prep_queue.add(db, f"id_{fp}", action, _stage(db, fp))
+    db.execute("UPDATE prep_queue SET hold_reason=? WHERE job_id=?", (hold, f"id_{fp}"))
+    db.commit()
+
+
+@pytest.mark.parametrize("action", _CLICKS)
+class TestAClickQueues:
+    def _click_job(
+        self, db: sqlite3.Connection, tmp_path: Path, action: str
+    ) -> tuple[Callable[..., ActionResult], str]:
+        """The clicked job, with a folder. Research's folder holds no briefing, or the click would show it instead."""
+        gate, stage = _CLICKS[action]
+        parent = tmp_path / "companies" / ("_waitlisted" if action == "bring_back" else "")
+        _job(db, stage, folder=parent / "Acme_1", briefing=action != "research")
+        return gate, stage
+
+    def test_a_full_cap_adds_one_row_and_changes_nothing_else(self, db, popen_calls, tmp_path, action):
+        _fill_queue(db)
+        gate, stage = self._click_job(db, tmp_path, action)
+        folder = Path(str(_flag_and_folder(db)[1]))
+        files = sorted(p.name for p in folder.iterdir())
+
+        assert gate(db, "fp") == ActionResult("queued", stage=stage)
+
+        assert _queue(db) == [("id_fp", action, None)]
+        assert sorted(p.name for p in folder.iterdir()) == files
+        _assert_untouched(db, popen_calls, stage=stage)
+        assert Path(audit.LOG_PATH).read_text().count('"prep_queued"') == 1
+
+    def test_a_free_slot_with_another_job_in_line_goes_to_the_back(self, db, popen_calls, tmp_path, action):
+        _job(db, "scored", fp="first")
+        _in_line(db, "first")
+        gate, stage = self._click_job(db, tmp_path, action)
+
+        assert gate(db, "fp").outcome == "queued"
+
+        assert _queue(db) == [("id_first", "research", None), ("id_fp", action, None)]
+        _assert_untouched(db, popen_calls, stage=stage)
+
+    def test_only_held_jobs_waiting_starts_at_once(self, db, popen_calls, tmp_path, action):
+        _job(db, "scored", fp="held")
+        _in_line(db, "held", hold="budget")
+        gate, _ = self._click_job(db, tmp_path, action)
+
+        assert gate(db, "fp") == ActionResult("done", stage="prep_in_progress")
+
+        assert _queue(db) == [("id_held", "research", "budget")]
+        assert len(_prep_popens(popen_calls)) == 1
+
+    @pytest.mark.parametrize("full", [True, False])
+    def test_a_second_click_keeps_the_row_and_its_place(self, db, popen_calls, tmp_path, action, full):
+        if full:
+            _fill_queue(db)
+        gate, stage = self._click_job(db, tmp_path, action)
+        _in_line(db, "fp", action)
+        _job(db, "scored", fp="later")
+        _in_line(db, "later")
+        before = prep_queue.rows(db)
+
+        assert gate(db, "fp") == ActionResult("queued", stage=stage)
+
+        assert prep_queue.rows(db) == before
+        _assert_untouched(db, popen_calls, stage=stage)
+        log = Path(audit.LOG_PATH)
+        assert not log.exists() or '"prep_queued"' not in log.read_text()
+
+    def test_a_click_for_another_action_keeps_the_first_one(self, db, popen_calls, tmp_path, action):
+        gate, stage = self._click_job(db, tmp_path, action)
+        first = "write" if action == "redo" else "redo"
+        _in_line(db, "fp", first)
+
+        assert gate(db, "fp") == ActionResult("queued", stage=stage)
+
+        assert _queue(db) == [("id_fp", first, None)]
+        _assert_untouched(db, popen_calls, stage=stage)
+
+    @pytest.mark.parametrize("reason", ["budget", "credit"])
+    def test_a_click_on_a_held_job_leaves_it_held(self, db, popen_calls, tmp_path, action, reason):
+        gate, stage = self._click_job(db, tmp_path, action)
+        _in_line(db, "fp", action, hold=reason)
+
+        assert gate(db, "fp") == ActionResult("queued", stage=stage, held=True)
+
+        assert _queue(db) == [("id_fp", action, reason)]
+        _assert_untouched(db, popen_calls, stage=stage)
+
+    @pytest.mark.parametrize("full", [True, False])
+    def test_the_budget_refusal_comes_first(self, db, popen_calls, tmp_path, action, full, spend_refuses):
+        """Every slot taken, or a free slot with a job in line: over budget is refused, never queued."""
+        _fill_queue(db) if full else _job(db, "scored", fp="first")
+        if not full:
+            _in_line(db, "first")
+        before = prep_queue.rows(db)
+        gate, stage = self._click_job(db, tmp_path, action)
+
+        assert gate(db, "fp") == ActionResult("spend_ceiling", spend=SPEND)
+
+        assert prep_queue.rows(db) == before
+        _assert_untouched(db, popen_calls, stage=stage)
+
+    def test_the_free_mode_refusal_comes_first(self, db, popen_calls, tmp_path, action, free_refuses):
+        _fill_queue(db)
+        gate, stage = self._click_job(db, tmp_path, action)
+
+        assert gate(db, "fp").outcome == "free_refused"
+
+        assert _queue(db) == []
+        _assert_untouched(db, popen_calls, stage=stage)
+
+    @pytest.mark.parametrize("stage", ["prep_in_progress", "applied", "offer"])
+    def test_a_stage_refusal_comes_first(self, db, popen_calls, action, stage):
+        _fill_queue(db)
+        _job(db, stage)
+
+        assert _CLICKS[action][0](db, "fp").outcome in ("already", "wrong_stage")
+
+        assert _queue(db) == []
+        _assert_untouched(db, popen_calls, stage=stage)
+
+    @pytest.mark.parametrize("own_row", [True, False])
+    def test_a_running_prep_of_the_job_comes_first(self, db, popen_calls, tmp_path, action, own_row):
+        """Also for a job with a row: the row must not hide the refusal."""
+        _job(db, "scored", fp="first")
+        _in_line(db, "first")
+        gate, stage = self._click_job(db, tmp_path, action)
+        if own_row:
+            _in_line(db, "fp", action)
+        before = prep_queue.rows(db)
+        db.execute("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_fp', 'prep', 'running')")
+        db.commit()
+
+        assert gate(db, "fp").outcome == "prep_running"
+
+        assert prep_queue.rows(db) == before
+        assert _stage(db) == stage
+        assert popen_calls == []
+
+    def test_an_unknown_job_adds_no_row(self, db, popen_calls, action):
+        _fill_queue(db)
+        assert _CLICKS[action][0](db, "nope").outcome == "not_found"
+        assert _queue(db) == []
+
+    @pytest.mark.parametrize(
+        ("change", "outcome"),
+        [
+            ("UPDATE jobs SET archived_at='2026-03-12T10:00:00+00:00' WHERE id='id_fp'", "lost_race"),
+            ("UPDATE jobs SET stage='rejected' WHERE id='id_fp'", "lost_race"),
+            ("INSERT INTO background_tasks (job_id, kind, status) VALUES ('id_fp', 'prep', 'running')", "prep_running"),
+        ],
+        ids=["archived", "moved", "started"],
+    )
+    @pytest.mark.parametrize("full", [True, False])
+    def test_a_change_between_the_read_and_the_insert_adds_no_row(
+        self, db, popen_calls, tmp_path, monkeypatch, action, full, change, outcome
+    ):
+        """The change commits just before the insert, whether a full cap or a job in line led to it."""
+        if full:
+            _fill_queue(db)
+        else:
+            _job(db, "scored", fp="first")
+            _in_line(db, "first")
+        gate, _ = self._click_job(db, tmp_path, action)
+        real_add = prep_queue.add
+
+        def _add(conn, *args):
+            conn.execute(change)
+            conn.commit()
+            return real_add(conn, *args)
+
+        monkeypatch.setattr(prep_queue, "add", _add)
+
+        assert gate(db, "fp").outcome == outcome
+
+        assert prep_queue.entry(db, "id_fp") is None
+        assert popen_calls == []
+
+    def test_another_click_that_queued_it_first_wins(self, db, popen_calls, tmp_path, monkeypatch, action):
+        _fill_queue(db)
+        gate, stage = self._click_job(db, tmp_path, action)
+        real_add = prep_queue.add
+
+        def _add(conn, *args):
+            assert real_add(conn, *args)
+            return real_add(conn, *args)
+
+        monkeypatch.setattr(prep_queue, "add", _add)
+
+        assert gate(db, "fp") == ActionResult("queued", stage=stage)
+        assert _queue(db) == [("id_fp", action, None)]
+
+    def test_a_start_from_the_queue_never_waits_again(self, db, popen_calls, tmp_path, action):
+        """With every slot taken the pass must hear ``queue_full``; with others in line it still starts."""
+        gate, _ = self._click_job(db, tmp_path, action)
+        _in_line(db, "fp", action)
+        _job(db, "scored", fp="later")
+        _in_line(db, "later")
+        row = prep_queue.entry(db, "id_fp")
+        assert row is not None
+        _fill_queue(db)
+        assert gate(db, "fp", queue_id=row.id) == ActionResult("queue_full")
+        assert prep_queue.entry(db, "id_fp") == row
+
+        db.execute("UPDATE jobs SET stage='briefing_ready' WHERE id LIKE 'busy-%'")
+        db.commit()
+        assert gate(db, "fp", queue_id=row.id).outcome == "done"
+        assert _queue(db) == [("id_later", "research", None)]
+
+
+class TestAKeptBriefingAndTheQueue:
+    def test_write_shows_the_briefing_first_so_the_row_stays(self, db, popen_calls, tmp_path):
+        """The stage change deletes a job's row, so it has to come before the row."""
+        _fill_queue(db)
+        _job(db, "scored", folder=tmp_path / "companies" / "Acme_1", briefing=True)
+
+        r = actions.request_continue_prep(db, "fp", resurface_kept_briefing=True)
+
+        assert r == ActionResult("queued", stage="briefing_ready")
+        assert _stage(db) == "briefing_ready"
+        assert _queue(db) == [("id_fp", "write", None)]
+        assert popen_calls == []
+
+    def test_research_shows_the_briefing_and_queues_nothing(self, db, popen_calls, tmp_path):
+        _fill_queue(db)
+        _job(db, "scored", folder=tmp_path / "companies" / "Acme_1", briefing=True)
+        assert actions.request_prep(db, "fp") == ActionResult("done", stage="briefing_ready")
+        assert _queue(db) == []
+
+    @pytest.mark.parametrize("hold", [None, "credit"])
+    @pytest.mark.parametrize("click", ["research", "write"])
+    def test_a_click_does_not_take_a_waiting_redo_out_of_the_queue(self, db, popen_calls, tmp_path, click, hold):
+        """Showing the kept briefing would change the stage, and with it delete the Redo's row."""
+        _job(db, "scored", folder=tmp_path / "companies" / "Acme_1", briefing=True)
+        _in_line(db, "fp", "redo", hold=hold)
+
+        if click == "research":
+            r = actions.request_prep(db, "fp")
+        else:
+            r = actions.request_continue_prep(db, "fp", resurface_kept_briefing=True)
+
+        assert r == ActionResult("queued", stage="scored", held=hold is not None)
+        assert _queue(db) == [("id_fp", "redo", hold)]
+        _assert_untouched(db, popen_calls, stage="scored")
+
+    @pytest.mark.parametrize("click", ["research", "write"])
+    def test_a_click_on_a_waiting_job_is_still_refused_over_budget(
+        self, db, popen_calls, tmp_path, spend_refuses, click
+    ):
+        _job(db, "scored", folder=tmp_path / "companies" / "Acme_1", briefing=True)
+        _in_line(db, "fp", "redo", hold="budget")
+        if click == "research":
+            r = actions.request_prep(db, "fp")
+        else:
+            r = actions.request_continue_prep(db, "fp", resurface_kept_briefing=True)
+        assert r == ActionResult("spend_ceiling", spend=SPEND)
+        assert _queue(db) == [("id_fp", "redo", "budget")]
+        _assert_untouched(db, popen_calls, stage="scored")
+
+    def test_write_on_a_waiting_job_with_no_briefing_is_still_wrong_stage(self, db, popen_calls):
+        _job(db, "scored")
+        _in_line(db, "fp")
+        r = actions.request_continue_prep(db, "fp", resurface_kept_briefing=True)
+        assert r == ActionResult("wrong_stage", stage="scored")
+        assert _queue(db) == [("id_fp", "research", None)]
+
+
+class TestRedoNeedsAPosting:
+    @pytest.mark.parametrize("jd", [None, "", "too short", *FETCH_STAND_INS])
+    @pytest.mark.parametrize("full", [True, False])
+    def test_refused_before_anything_is_deleted_or_queued(self, db, popen_calls, tmp_path, jd, full):
+        if full:
+            _fill_queue(db)
+        folder = tmp_path / "companies" / "Acme_1"
+        _job(db, "materials_drafted", folder=folder, briefing=True, jd=jd)
+        files = sorted(p.name for p in folder.iterdir())
+
+        assert actions.request_regenerate(db, "fp") == ActionResult("redo_no_posting")
+
+        assert sorted(p.name for p in folder.iterdir()) == files
+        assert _queue(db) == []
+        _assert_untouched(db, popen_calls, stage="materials_drafted")
+
+    def test_an_outreach_job_needs_none(self, db, popen_calls):
+        _job(db, "materials_drafted", jd=None, synthetic=1)
+        assert actions.request_regenerate(db, "fp").outcome == "done"
+
+    def test_drafts_that_were_sent_answer_first(self, db, popen_calls, tmp_path):
+        folder = tmp_path / "companies" / "Acme_1"
+        _job(db, "materials_drafted", folder=folder, jd=None)
+        (folder / "Resume.applied-2026-05-14.md").write_text("sent")
+        _fill_queue(db)
+        assert actions.request_regenerate(db, "fp") == ActionResult("sent_kept")
+        assert _queue(db) == []
 
 
 # ── request_interview ─────────────────────────────────────────────────────────

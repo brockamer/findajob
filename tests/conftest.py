@@ -171,6 +171,15 @@ def _learned_worker_idle(monkeypatch, tmp_path):  # params pin teardown order: t
 
 
 @pytest.fixture(autouse=True)
+def _prep_queue_worker_stopped(monkeypatch, tmp_path):  # params pin teardown order, as above
+    """After each test, end the prep queue's thread if the test started one (#1523)."""
+    yield
+    from findajob import prep_queue_worker
+
+    prep_queue_worker.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _use_fixture_configs(monkeypatch):
     monkeypatch.setattr(config_loader, "_RULES_PATH", FIXTURES / "prefilter_rules.yaml")
     monkeypatch.setattr(config_loader, "_IN_DOMAIN_PATH", FIXTURES / "in_domain_patterns.yaml")

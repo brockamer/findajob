@@ -12,6 +12,8 @@ The rules (D1):
   set keeps its stage but is in no chip but ``archived`` and is not counted in ``all``
   (``new_matches.NOT_ARCHIVED_SQL``). ``archived`` is the one chip that selects the flag; its
   count is outside ``all``.
+- A job waiting in the prep queue (#1523, a ``prep_queue`` row) is in ``researching`` and in no
+  other status chip.
 - The status chips (every view but ``all``) are mutually exclusive by construction. A job is in
   at most one, so the first-match ``CASE`` used by :func:`counts` equals each chip's own WHERE.
 - ``new`` and ``check`` are decide's two groups, built from the same ``new_matches`` pieces
@@ -47,12 +49,14 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import Literal
 from urllib.parse import parse_qsl, quote, urlencode
 
 from findajob.actions import DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
 from findajob.audit import log_event
+from findajob.prep_queue import order_sql, queued_sql
 from findajob.score_basis import is_lowered
-from findajob.web import decide, job_actions, job_story, posting_state, view_prefs
+from findajob.web import decide, job_actions, job_story, posting_state, queue_words, view_prefs
 from findajob.web.filters.query import build_filter_clauses
 from findajob.web.filters.registry import ALL_JOBS_FILTERS, APPLIED_AT_SQL
 from findajob.web.filters.url import ParsedFilters, parse_filter_params
@@ -82,6 +86,7 @@ Where = tuple[str, tuple[object, ...]]
 BLOCKING_APP_STAGES_SQL = "('applied','interview','offer','materials_drafted','prep_in_progress')"
 
 _DUPE_SQL = NOT_DUPLICATE_SQL
+_QUEUED_SQL = queued_sql("jobs.id")
 
 
 @dataclass(frozen=True)
@@ -102,13 +107,19 @@ def _in_kept(kept: frozenset[str], *, negate: bool) -> Where:
 
 
 def _with_dupe_rule(sql: str, params: tuple[object, ...] = ()) -> Where:
-    return f"({sql}) AND {_DUPE_SQL} AND {NOT_ARCHIVED_SQL}", params
+    return f"({sql}) AND {_DUPE_SQL} AND {NOT_ARCHIVED_SQL} AND NOT {_QUEUED_SQL}", params
 
 
 def _stage(*stages: str) -> Callable[[frozenset[str]], Where]:
     names = ", ".join(f"'{s}'" for s in stages)
     cond = f"jobs.stage IN ({names})" if len(stages) > 1 else f"jobs.stage = '{stages[0]}'"
     return lambda kept: _with_dupe_rule(cond)
+
+
+def _researching(kept: frozenset[str]) -> Where:
+    """Running research, and every job that waits for it (#1523). Not through ``_with_dupe_rule``,
+    which leaves the queued jobs out."""
+    return f"(jobs.stage = 'prep_in_progress' OR {_QUEUED_SQL}) AND {_DUPE_SQL} AND {NOT_ARCHIVED_SQL}", ()
 
 
 def _archived(kept: frozenset[str]) -> Where:
@@ -161,7 +172,7 @@ VIEWS: tuple[View, ...] = (
     View("all", "All", _all),
     View("new", "New", _new),
     View("ready", "Ready for you", _ready),
-    View("researching", "Researching", _stage("prep_in_progress")),
+    View("researching", "Researching", _researching),
     View("applied", "Applied", _stage("applied", "response_received")),
     View("interviewing", "Interviewing", _stage("interview")),
     View("offer", "Offer", _stage("offer")),
@@ -233,6 +244,10 @@ _DEFAULT_SORT: dict[str, str] = {
     **dict.fromkeys(("ready", "researching", "later", "backup", "you-passed", "they-passed", "withdrew"), "changed"),
     **dict.fromkeys(("applied", "interviewing", "offer"), "applied"),
 }
+
+# Researching with no sort named: running, then in line, then held, and "changed" among the running.
+# Not a ``SORTS`` entry, because every entry shows in the Sort menu.
+_QUEUE_ORDER_BY = f"{order_sql('jobs.id')}, {SORTS['changed'].order_by}"
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DATE_KEYS = ("found_from", "found_to", "applied_from", "applied_to")
@@ -315,8 +330,18 @@ class ListState:
 
     @property
     def effective_sort(self) -> str:
-        """The sort in use: the one the URL names, else the view's default (D2)."""
+        """The sort in use: the one the URL names, else the view's default (D2). Researching with no
+        sort named is the exception: it is in queue order (:attr:`queue_order`), not in this one."""
         return self.sort or _DEFAULT_SORT[self.view]
+
+    @property
+    def queue_order(self) -> bool:
+        """True when the list is in queue order (#1523), so no sort in the menu is the one in use."""
+        return self.sort is None and self.view == "researching"
+
+    @property
+    def order_by(self) -> str:
+        return _QUEUE_ORDER_BY if self.queue_order else SORTS[self.effective_sort].order_by
 
     def pairs(self) -> list[tuple[str, str]]:
         """The params in canonical order: ``view`` always, then each set one. :meth:`url` joins them."""
@@ -540,7 +565,7 @@ def list_query(
         "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
         "(jobs.archived_at IS NOT NULL) AS is_archived "
         f"FROM jobs WHERE ({view_sql}){extra_sql} "
-        f"ORDER BY {SORTS[state.effective_sort].order_by} LIMIT ? OFFSET ?"
+        f"ORDER BY {state.order_by} LIMIT ? OFFSET ?"
     )
     rows = db.execute(query, (*group_params, *view_params, *extra_params, PAGE_SIZE + 1, offset)).fetchall()
     return rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
@@ -574,7 +599,7 @@ def view_fingerprints(
     query = (
         f"SELECT jobs.fingerprint, {APPLIED_AT_SQL} AS applied_at "
         f"FROM jobs WHERE ({view_sql}){extra_sql}{only_sql} "
-        f"ORDER BY {SORTS[state.effective_sort].order_by} LIMIT ?"
+        f"ORDER BY {state.order_by} LIMIT ?"
     )
     params.append(limit)
     return [row[0] for row in db.execute(query, params).fetchall()]
@@ -658,6 +683,8 @@ class RowView:
     story: str
     ago: str
     extras: tuple[str, ...]
+    queue_line: str = ""  # where a waiting job stands (#1523); "" when it does not wait
+    take_out: str = ""  # the "Take out of the queue" button's words; "" for no button
     posting_pill: str = ""
 
 
@@ -702,6 +729,7 @@ def row_view(
     applied_days: Mapping[str, date] | None = None,
     reasons: Sequence[str] = (),
     tz: str | None = None,
+    waiting: queue_words.Waiting | None = None,
 ) -> RowView:
     """Turn one ``list_query`` row into what the page shows (D5).
 
@@ -712,23 +740,37 @@ def row_view(
     extra, and not at all when both are passed); ``reasons`` is the current
     reject-reason list, so a renamed reason shows in its new words. No score, stage code or money
     reaches the story: the only numbers are days.
+
+    ``waiting`` is the job's entry of ``queue_words.waiting_rows`` (#1523). It changes the pill, not
+    the story, and adds the queue line and the take-out button. An archived row and a row already at
+    ``prep_in_progress`` ignore it.
     """
     fp = row["fingerprint"]
     stage = row["stage"] or ""
     synthetic = bool(row["synthetic"])
     dupe = bool(row["dupe_of"])
     kept_briefing = stage == "scored" and fp in kept
-    pill, tone = job_story.status_pill(
-        stage,
-        synthetic=synthetic,
-        dupe=dupe,
-        has_briefing=kept_briefing,
-        drafting=drafting,
-        set_aside=bool(row["set_aside"]),
-        accepted=bool(row["accepted"]),
-        match_group=row["match_group"],
-    )
-    step, when = _step_and_when(row, stage, synthetic, pill)
+
+    def status(queue: Literal["in_line", "held"] | None) -> tuple[str, str]:
+        return job_story.status_pill(
+            stage,
+            synthetic=synthetic,
+            dupe=dupe,
+            has_briefing=kept_briefing,
+            drafting=drafting,
+            set_aside=bool(row["set_aside"]),
+            accepted=bool(row["accepted"]),
+            match_group=row["match_group"],
+            queue=queue,
+        )
+
+    pill, tone = status(None)
+    step, when = _step_and_when(row, stage, synthetic, pill)  # a passed job's story keeps its own words
+    queue_line = take_out = ""
+    # A started job can still have been in the queue when it was read: its stage wins.
+    if waiting is not None and row["match_group"] != "archived" and stage != "prep_in_progress":
+        pill, tone = status("held" if waiting.hold_reason else "in_line")
+        queue_line, take_out = queue_words.row_line(waiting), queue_words.TAKE_OUT
     ago = job_story.days_ago(when, today=today, tz=tz)
     story = f"{step} {ago}" if ago else step
     detail = _detail(
@@ -761,6 +803,8 @@ def row_view(
         story=story,
         ago=ago,
         extras=tuple(extras),
+        queue_line=queue_line,
+        take_out=take_out,
         posting_pill=posting_state.row_pill(
             stage,
             synthetic=synthetic,

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from findajob import actions, classification
-from findajob.web import all_jobs, decide, job_actions, job_story, new_matches
+from findajob.web import all_jobs, decide, job_actions, job_story, new_matches, queue_words
 from findajob.web.company_history import fetch_company_history
 from findajob.web.filters.url import ParsedFilters
 from findajob.web.routes import board
@@ -409,6 +409,7 @@ def _rv(
     drafting: bool = False,
     reasons: tuple[str, ...] = (),
     history: dict | None = None,
+    waiting: queue_words.Waiting | None = None,
 ) -> all_jobs.RowView:
     """The row model for one seeded job, built from the list's own query row (what the page uses)."""
     conn = _conn(base)
@@ -426,6 +427,7 @@ def _rv(
             company_history=history,
             drafting=drafting,
             reasons=reasons,
+            waiting=waiting,
         )
     finally:
         conn.close()
@@ -997,3 +999,148 @@ def test_accepting_an_offer_changes_no_chip_count(base: Path) -> None:
     before = chip_counts()
     _accept(base, "acc")
     assert chip_counts() == before
+
+
+# ── Jobs that wait to be prepped (#1523) ───────────────────────────────────────
+
+# Every stage a prep can be queued from, with the action that queues it. A Redo can start at ``rejected``.
+QUEUEABLE = (
+    ("scored", "research"),
+    ("manual_review", "research"),
+    ("briefing_ready", "write"),
+    ("materials_drafted", "redo"),
+    ("rejected", "redo"),
+    ("waitlisted", "bring_back"),
+)
+
+
+def _queue(base: Path, job_id: str, action: str = "research", hold: str | None = None) -> None:
+    conn = _conn(base)
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, ?, ?)", (job_id, action, hold))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _queued_job(base: Path, fp: str, stage: str = "scored", action: str = "research", **cols: object) -> str:
+    hold = cols.pop("hold", None)
+    job_id = seed_job(base, fingerprint=fp, stage=stage, company=f"{fp} Co", title=f"{fp} role", **cols)
+    _queue(base, job_id, action, hold)  # type: ignore[arg-type]
+    return job_id
+
+
+@pytest.mark.parametrize(("stage", "action"), QUEUEABLE)
+@pytest.mark.parametrize("hold", [None, "budget"], ids=["in-line", "held"])
+def test_a_queued_job_is_in_researching_and_in_no_other_status_chip(
+    base: Path, stage: str, action: str, hold: str | None
+) -> None:
+    _queued_job(base, "q", stage, action, hold=hold)
+    conn = _conn(base)
+    try:
+        assert [v for v in STATUS_VIEWS if "q" in _fps(conn, v)] == ["researching"]
+        assert "q" in _fps(conn, "all")
+        got = all_jobs.counts(conn)
+        assert got == {v.id: len(_fps(conn, v.id)) for v in all_jobs.VIEWS}
+        assert got["researching"] == 1 and got["all"] == 1
+    finally:
+        conn.close()
+
+
+def test_a_queued_job_with_a_kept_briefing_is_not_ready_for_you(base: Path) -> None:
+    kept = make_folder(base, "kept-briefing", {"briefing.md": "# Briefing\n"})
+    _queued_job(base, "q", "scored", "redo", prep_folder_path=str(kept))
+    conn = _conn(base)
+    try:
+        assert [v for v in STATUS_VIEWS if "q" in _fps(conn, v)] == ["researching"]
+    finally:
+        conn.close()
+
+
+def test_an_archived_job_with_a_row_is_only_in_archived(base: Path) -> None:
+    # The row is inserted after the archive, as if the trigger had been lost in a table rebuild.
+    _queued_job(base, "q", archived_at="2026-03-11T10:00:00+00:00")
+    conn = _conn(base)
+    try:
+        assert [v for v in STATUS_VIEWS if "q" in _fps(conn, v)] == ["archived"]
+        got = all_jobs.counts(conn)
+        assert got["researching"] == 0 and got["archived"] == 1
+    finally:
+        conn.close()
+
+
+def _seed_queue_order(base: Path) -> None:
+    """Row ids follow the order the rows are added: held1, line1, held2, line2."""
+    _queued_job(base, "held1", hold="budget", stage_updated="2026-03-12 09:00:00")
+    _queued_job(base, "line1", stage_updated="2026-03-01 09:00:00")
+    _queued_job(base, "held2", hold="credit", stage_updated="2026-03-11 09:00:00")
+    _queued_job(base, "line2", stage_updated="2026-03-10 09:00:00")
+    for fp, when in (("run_old", "2026-03-02 09:00:00"), ("run_new", "2026-03-03 09:00:00")):
+        seed_job(
+            base, fingerprint=fp, stage="prep_in_progress", company=f"{fp} Co", title=f"{fp} role", stage_updated=when
+        )
+
+
+def test_researching_lists_running_then_in_line_then_held(base: Path) -> None:
+    _seed_queue_order(base)
+    conn = _conn(base)
+    try:
+        state = all_jobs.ListState.parse({"view": "researching"})
+        kept = new_matches.kept_briefing_fingerprints(conn)
+        expected = ["run_new", "run_old", "line1", "line2", "held1", "held2"]
+        rows, _ = all_jobs.list_query(conn, state, kept, 0)
+        assert [r["fingerprint"] for r in rows] == expected
+        assert all_jobs.view_fingerprints(conn, state, kept, limit=20) == expected
+        named = all_jobs.ListState.parse({"view": "researching", "sort": "changed"})
+        by_change = ["held1", "held2", "line2", "run_new", "run_old", "line1"]
+        rows, _ = all_jobs.list_query(conn, named, kept, 0)
+        assert [r["fingerprint"] for r in rows] == by_change
+        assert all_jobs.view_fingerprints(conn, named, kept, limit=20) == by_change
+    finally:
+        conn.close()
+
+
+def test_the_queue_order_is_not_a_sort_in_the_menu() -> None:
+    assert all_jobs.SORTS.keys() == {"best", "found", "company", "changed", "applied"}
+    assert all_jobs.ListState.parse({"view": "researching"}).queue_order
+    assert not all_jobs.ListState.parse({"view": "researching", "sort": "changed"}).queue_order
+    assert not all_jobs.ListState.parse({"view": "all"}).queue_order
+
+
+@pytest.mark.parametrize(
+    ("waiting", "pill", "tone", "line"),
+    [
+        (queue_words.Waiting(None, 0), "Queued", "accent", "Starts next."),
+        (queue_words.Waiting(None, 2), "Queued", "accent", "Starts after 2 others."),
+        (queue_words.Waiting("budget", 0), "Waiting", "warn", "Waiting because your monthly budget ran out."),
+        (queue_words.Waiting("credit", 0), "Waiting", "warn", "Waiting because your OpenRouter credit ran out."),
+    ],
+)
+def test_a_queued_row_wears_its_queue_words(
+    base: Path, waiting: queue_words.Waiting, pill: str, tone: str, line: str
+) -> None:
+    seed_job(base, fingerprint="q")
+    row = _rv(base, "q", waiting=waiting)
+    assert (row.pill, row.tone, row.queue_line, row.take_out) == (pill, tone, line, "Take out of the queue")
+
+
+def test_a_queued_redo_of_a_passed_job_keeps_its_story(base: Path) -> None:
+    seed_job(base, fingerprint="q", stage="rejected", stage_updated="2026-03-10 09:00:00")
+    plain = _rv(base, "q")
+    row = _rv(base, "q", waiting=queue_words.Waiting(None, 0))
+    assert row.story == plain.story and row.story.startswith("You passed")
+    assert row.pill == "Queued"
+    assert (plain.queue_line, plain.take_out) == ("", "")
+
+
+def test_an_archived_row_shows_no_queue_words(base: Path) -> None:
+    seed_job(base, fingerprint="q", archived_at="2026-03-11T10:00:00+00:00")
+    row = _rv(base, "q", view="archived", waiting=queue_words.Waiting(None, 0))
+    assert (row.pill, row.queue_line, row.take_out) == ("Archived", "", "")
+
+
+def test_a_job_already_researching_never_shows_as_queued(base: Path) -> None:
+    """The queue is read apart from the list, so a job can start between the two reads."""
+    seed_job(base, fingerprint="q", stage="prep_in_progress")
+    row = _rv(base, "q", waiting=queue_words.Waiting(None, 0))
+    assert (row.pill, row.queue_line, row.take_out) == ("Researching…", "", "")

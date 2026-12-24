@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from findajob import actions, config_loader
 from findajob.web import all_jobs, all_jobs_bulk, job_story
-from tests.job_page_seed import client_for, make_base, seed_job
+from tests.job_page_seed import client_for, make_base, make_folder, seed_job
 from tests.plain_copy import assert_plain, visible_text
 
 
@@ -568,6 +568,37 @@ def test_applied_on_ready_marks_the_ticked_jobs_with_todays_date(base: Path, cli
     page = client.get(r.headers["location"]).text
     assert_plain(page)
     assert "Marked 2 jobs as applied." in visible_text(page)
+
+
+def test_applied_on_all_marks_a_waiting_job_whose_page_offers_it(base: Path, client: TestClient) -> None:
+    """#1523: a job in the prep queue keeps its "I applied", and marking it takes its row out."""
+    kept = make_folder(base, "kept-briefing", {"briefing.md": "# Briefing\n"})
+    seed_job(base, fingerprint="br", title="Briefed Role", stage="briefing_ready")
+    seed_job(base, fingerprint="md", title="Drafted Role", stage="materials_drafted")
+    seed_job(base, fingerprint="kb", title="Kept Role", stage="scored", prep_folder_path=str(kept))
+    seed_job(base, fingerprint="nw", title="New Role", stage="scored")
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.executemany(
+            "INSERT INTO prep_queue (job_id, action) VALUES (?, ?)",
+            [("id-br", "write"), ("id-md", "redo"), ("id-kb", "redo"), ("id-nw", "research")],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    r = _post(client, view="all", do="applied", fp=["br", "md", "kb", "nw"])
+
+    assert r.status_code == 303
+    assert [_stage_of(base, f) for f in ("br", "md", "kb", "nw")] == ["applied", "applied", "applied", "scored"]
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        assert conn.execute("SELECT job_id FROM prep_queue").fetchall() == [("id-nw",)]
+    finally:
+        conn.close()
+    page = visible_text(client.get(r.headers["location"]).text)
+    assert "Marked 3 jobs as applied." in page
+    assert "New Role" in page.split("right now:")[1]
 
 
 @pytest.mark.parametrize("view", ["new", "fair", "weak", "check", "later", "applied", "archived"])

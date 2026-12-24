@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import openrouter_credits
+from findajob import actions, openrouter_credits
 from findajob.openrouter_credits import CreditInfo, CreditLookup
 from findajob.web import decide, next_steps, update_check
 from findajob.web.routes import next_steps as next_route
@@ -84,6 +84,7 @@ MARKERS: dict[str, tuple[str, ...]] = {
         "setup item",
     ),
     "empty": ("All done for today.", "Your first search hasn't run yet.", "findajob is searching now."),
+    "queue": ("queued", "waiting because", "waiting for you to start"),
 }
 
 # What no Next steps page says, whatever it shows.
@@ -367,6 +368,19 @@ def _searching(base: Path, mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> Non
     mp.setattr(next_route, "is_currently_running", lambda slug, root: slug == "triage")
 
 
+def _queue(*holds: str | None, block: str | None = None) -> Setup:
+    """One waiting job per entry of ``holds`` (``None`` is in line); ``block`` is what stops a start now."""
+
+    def setup(base: Path, mp: pytest.MonkeyPatch, _cfg: dict[str, Path]) -> None:
+        _quiet(base)
+        for i, hold in enumerate(holds):
+            job_id = seed_job(base, fingerprint=f"q{i}", url=f"https://example.org/q{i}")
+            _sql(base, "INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", job_id, hold)
+        mp.setattr(actions, "waiting_block", lambda db: block)
+
+    return setup
+
+
 # ── the variants ───────────────────────────────────────────────────────────────
 
 _REVIEW = "Review the resume and cover letter, send them, then mark it applied."
@@ -380,6 +394,49 @@ _OFFICE_TITLE = "Hide jobs with \u201coffice manager\u201d in the title?"
 _OPS_TITLE = "Hide jobs with \u201coperations coordinator\u201d in the title?"
 
 VARIANTS: tuple[Variant, ...] = (
+    # waiting preps
+    Variant(
+        "queue-one",
+        _queue(None),
+        _kinds("queue"),
+        ("1 job queued", "Open"),
+        ("jobs queued", "waiting", "Decide on", "All done for today."),
+    ),
+    Variant(
+        "queue-many",
+        _queue(None, None),
+        _kinds("queue"),
+        ("2 jobs queued",),
+        ("1 job queued", "waiting"),
+    ),
+    Variant(
+        "queue-held-budget-one",
+        _queue("budget", block="budget"),
+        _kinds("queue"),
+        ("1 job is waiting because your monthly budget is used up",),
+        ("jobs are waiting", "queued", "OpenRouter", "to start"),
+    ),
+    Variant(
+        "queue-held-budget-many",
+        _queue("budget", "credit", block="budget"),
+        _kinds("queue"),
+        ("2 jobs are waiting because your monthly budget is used up",),
+        ("job is waiting", "queued", "OpenRouter"),
+    ),
+    Variant(
+        "queue-held-free-to-start-one",
+        _queue("budget"),
+        _kinds("queue"),
+        ("1 job is waiting for you to start it",),
+        ("because", "queued", "jobs are waiting"),
+    ),
+    Variant(
+        "queue-held-and-in-line",
+        _queue(None, "budget", "credit"),
+        _kinds("queue"),
+        ("1 job queued", "2 jobs are waiting for you to start them"),
+        ("because", "jobs queued", "job is waiting"),
+    ),
     # decide
     Variant(
         "decide-strong-and-good",
@@ -852,6 +909,29 @@ def test_no_state_shows_money_versions_codes_or_internal_words(
     assert ZONE not in html and "Tokyo" not in html, variant.name
     for version in SEEDED_VERSIONS:
         assert version not in html, (variant.name, version)
+
+
+@pytest.mark.parametrize(
+    ("holds", "words"),
+    [
+        (("credit",), "1 job is waiting because your OpenRouter credit is used up"),
+        (("credit", "credit"), "2 jobs are waiting because your OpenRouter credit is used up"),
+    ],
+    ids=["one", "many"],
+)
+def test_the_credit_card_names_openrouter(
+    holds: tuple[str, ...],
+    words: str,
+    base: Path,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    _config: dict[str, Path],
+) -> None:
+    """Without :func:`_render`: these approved words name OpenRouter, which the plain-copy check refuses."""
+    _queue(*holds, block="credit")(base, monkeypatch, _config)
+    response = client.get("/next/")
+    assert response.status_code == 200
+    assert words in visible_text(response.text)
 
 
 def test_an_outreach_job_never_shows_its_prefix(base: Path, client: TestClient) -> None:

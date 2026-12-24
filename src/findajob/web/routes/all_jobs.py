@@ -6,9 +6,10 @@ sheet are plain GET forms and the sort and the chips are links, so no filter inp
 ``hx-*`` attribute (#1218). "Show more" is the page's only HTMX: it fetches ``/jobs/rows`` with the
 next offset and swaps itself for the rows. The offset lives on that route only, never in a page URL.
 
-``GET`` writes nothing. The two unsafe routes are ``POST /jobs/view-prefs``, which saves or resets the
-row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches a job, and ``POST
-/jobs/bulk`` (#1463), which applies one action to many jobs through ``actions.request_bulk``. A cold load of
+``GET`` writes nothing. The three unsafe routes are ``POST /jobs/view-prefs``, which saves or resets the
+row choices (``show``, ``rows``) of one chip in ``view_prefs`` and never touches a job, ``POST
+/jobs/bulk`` (#1463), which applies one action to many jobs through ``actions.request_bulk``, and
+``POST /jobs/start-waiting`` (#1523), which puts the held jobs of the prep queue back in line. A cold load of
 a chip whose URL names neither ``show`` nor ``rows`` answers 303 to the same state plus the saved
 choices, so the address bar holds the whole view. The top bar links to the page (All jobs).
 """
@@ -26,15 +27,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader
+from findajob import actions, config_loader, prep_queue, prep_queue_worker
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, load_reject_reasons
 from findajob.timeutil import parse_utc
-from findajob.web import all_jobs, all_jobs_bulk, decide, job_actions, job_story
+from findajob.web import all_jobs, all_jobs_bulk, decide, job_actions, job_story, queue_words
 from findajob.web.all_jobs import PAGE_SIZE, ListState, RowView
 from findajob.web.company_history import fetch_company_history
 from findajob.web.new_matches import kept_briefing_fingerprints
-from findajob.web.return_to import FROM_ALL_JOBS, Origin, parse_fingerprint, result_pairs
+from findajob.web.return_to import FROM_ALL_JOBS, Origin, job_page_url, parse_fingerprint, result_pairs
 from findajob.web.routes.materials import get_db
 
 router = APIRouter()
@@ -47,6 +48,10 @@ _OFFSET_RE = re.compile(r"^\d{1,4}$")
 # The bulk form carries the list's own fields plus one ``fp`` per ticked row. "Show more" can load
 # MAX_OFFSET + PAGE_SIZE = 5,050 rows, so this admits a full page of ticks and leaves 100 for the rest.
 _BULK_MAX_FIELDS = MAX_OFFSET + PAGE_SIZE + 100
+# The one error a list shows from its own address (#1523): a start that found the database locked.
+_BUSY_CODE = "save_busy"
+# The stages a bulk "I applied" tries with no further test (:func:`_split_appliable`).
+_APPLIABLE_STAGES = frozenset({"applied", "briefing_ready", "materials_drafted"})
 # Pass arrives only as a ``reason=`` submit button, so ``do`` never names it.
 _DO_CODES = frozenset({"applied", "later", "withdrew", "archive", "unarchive"})
 
@@ -89,7 +94,11 @@ def _reasons() -> list[str]:
 
 
 def _page_rows(
-    db: sqlite3.Connection, state: ListState, kept: frozenset[str], offset: int
+    db: sqlite3.Connection,
+    state: ListState,
+    kept: frozenset[str],
+    offset: int,
+    queued: list[prep_queue.QueueEntry],
 ) -> tuple[list[RowView], bool]:
     """One page of rows as the page shows them, and whether another follows."""
     rows, has_more = all_jobs.list_query(db, state, kept, offset)
@@ -99,6 +108,7 @@ def _page_rows(
     applied_days = decide.applied_days(db) if "history" in show else None
     reasons = _reasons()
     today = job_story.today_local()
+    waiting = queue_words.waiting_rows(queued)
     views = [
         all_jobs.row_view(
             row,
@@ -111,10 +121,23 @@ def _page_rows(
             drafting=row["stage"] == "prep_in_progress"
             and find_active_for_subject(db, row["id"], "prep_phase_b") is not None,
             reasons=reasons,
+            waiting=waiting.get(row["id"]),
         )
         for row in rows
     ]
     return views, has_more
+
+
+def _held_lines(db: sqlite3.Connection, state: ListState, queued: list[prep_queue.QueueEntry]) -> tuple[list[str], str]:
+    """The lines above the Researching list for the held jobs, and the start button's words or "".
+
+    ``waiting_block`` can make a web request, so it is asked only here: on Researching, with a job held.
+    """
+    held = [e.hold_reason for e in queued if e.hold_reason]
+    if state.view != "researching" or not held:
+        return [], ""
+    block = actions.waiting_block(db)
+    return queue_words.above_list(held, block), "" if block else queue_words.start_button(len(held))
 
 
 def _origin_query(state: ListState) -> str:
@@ -165,10 +188,13 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
             # when both values are well formed: a crafted pair is dropped here, not carried.
             result = result_pairs(params.get("done"), params.get("job"))
             result += o.pairs() if (o := all_jobs_bulk.parse_result(params)) else []
+            result += [("error", _BUSY_CODE)] if params.get("error") == _BUSY_CODE else []
             return RedirectResponse(f"{url}&{urlencode(result)}" if result else url, status_code=303)
     kept = kept_briefing_fingerprints(db)
     counts = all_jobs.counts(db, state, kept)
-    rows, has_more = _page_rows(db, state, kept, 0)
+    queued = prep_queue.rows(db)
+    rows, has_more = _page_rows(db, state, kept, 0, queued)
+    queue_lines, start_label = _held_lines(db, state, queued)
     today = job_story.today_local()
     # A chip with no jobs is hidden, except All and the one the page is on (Open question 8). A chip link keeps
     # the search, filters and sort but not ``show`` / ``rows``: each chip opens with its own saved choices
@@ -189,7 +215,11 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "state": state,
         "chips": chips,
         "sorts": [
-            {"label": s.label, "href": state.with_(sort=s.id).url(), "on": s.id == state.effective_sort}
+            {
+                "label": s.label,
+                "href": state.with_(sort=s.id).url(),
+                "on": not state.queue_order and s.id == state.effective_sort,
+            }
             for s in all_jobs.SORTS.values()
         ],
         "active": [(label, without.url()) for label, without in active],
@@ -205,6 +235,9 @@ def jobs_list(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
             db, params.get("done"), params.get("job"), Origin(FROM_ALL_JOBS, tuple(state.pairs()))
         ),
         "bulk_line": all_jobs_bulk.bulk_line(db, outcome) if outcome else None,
+        "busy_line": job_actions.notice(_BUSY_CODE) if params.get("error") == _BUSY_CODE else "",
+        "queue_lines": queue_lines,
+        "start_label": start_label,
         "bulk_actions": all_jobs_bulk.VIEW_ACTIONS[state.view],
         "bulk_labels": all_jobs_bulk.LABELS,
         "bulk_confirm": all_jobs_bulk.CONFIRM,
@@ -237,7 +270,7 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
     state = ListState.parse(params)
     if request.headers.get("HX-Request") != "true":
         return RedirectResponse(state.url(), status_code=303)
-    rows, has_more = _page_rows(db, state, kept_briefing_fingerprints(db), offset)
+    rows, has_more = _page_rows(db, state, kept_briefing_fingerprints(db), offset, prep_queue.rows(db))
     context: dict[str, Any] = {
         "state": state,
         "rows": rows,
@@ -249,6 +282,27 @@ def jobs_rows(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Res
         "bulk_actions": all_jobs_bulk.VIEW_ACTIONS[state.view],
     }
     return request.app.state.templates.TemplateResponse(request=request, name="all_jobs/_rows.html", context=context)
+
+
+@router.post("/jobs/start-waiting")
+async def jobs_start_waiting(request: Request, db: sqlite3.Connection = Depends(get_db)) -> Response:  # noqa: B008
+    """Put every held job of the prep queue back in line (#1523), then wake the worker.
+
+    A plain form post (``PLAIN_FORM_ROUTES``). The optional ``job`` field sends the user back to that
+    job's page; anything that is not a fingerprint is ignored. A refused start (no budget, no credit)
+    needs no notice, because the page it returns to already says why. A locked database does.
+    """
+    raw = (await request.form()).get("job")
+    fingerprint = parse_fingerprint(raw if isinstance(raw, str) else None)
+    result = await run_in_threadpool(actions.request_start_waiting_preps, db)
+    if result.outcome == "done":
+        prep_queue_worker.wake()
+    busy = result.outcome == "busy"
+    if fingerprint is not None:
+        target = job_page_url(fingerprint) + (f"?action_error={_BUSY_CODE}" if busy else "")
+    else:
+        target = all_jobs.view_url("researching") + (f"&error={_BUSY_CODE}" if busy else "")
+    return RedirectResponse(target, status_code=303)
 
 
 @router.post("/jobs/view-prefs")
@@ -349,23 +403,25 @@ def _run_bulk(
 def _split_appliable(db: sqlite3.Connection, targets: list[str], kept: frozenset[str]) -> tuple[list[str], list[str]]:
     """Split a bulk "I applied" batch into the jobs to try and the jobs to skip (#1560).
 
-    A job is tried when its own page offers "I applied", which is exactly the Ready for you view's set
-    (a briefing or drafts), or when it is already applied, so the gate counts it as already there. The
-    rest (not researched yet, or past applying) never reach :func:`actions.request_apply`, which would
-    accept a ``scored`` job with no briefing. This only filters; every write is still the gate's.
+    A job is tried when its own page offers "I applied" (a briefing or drafts: ``briefing_ready``,
+    ``materials_drafted``, or ``scored`` with a kept briefing), or when it is already applied, so the gate
+    counts it as already there. The rest (not researched yet, or past applying) never reach
+    :func:`actions.request_apply`, which would accept a ``scored`` job with no briefing. A job waiting in
+    the prep queue keeps its "I applied" (#1523), so this reads the stage, not the Ready chip, which
+    leaves waiting jobs out. ``targets`` come from the view's own query, which has already dropped
+    duplicates and archived jobs. This only filters; every write is still the gate's.
     """
     if not targets:
         return [], []
-    ready = set(all_jobs.view_fingerprints(db, ListState(view="ready"), kept, limit=len(targets), only=targets))
     marks = ",".join("?" for _ in targets)
-    applied = {
-        r[0]
-        for r in db.execute(
-            f"SELECT fingerprint FROM jobs WHERE stage = 'applied' AND fingerprint IN ({marks})",  # noqa: S608
+    keep = {
+        fp
+        for fp, stage in db.execute(
+            f"SELECT fingerprint, stage FROM jobs WHERE fingerprint IN ({marks})",  # noqa: S608
             tuple(targets),
         )
+        if stage in _APPLIABLE_STAGES or (stage == "scored" and fp in kept)
     }
-    keep = ready | applied
     return [fp for fp in targets if fp in keep], [fp for fp in targets if fp not in keep]
 
 

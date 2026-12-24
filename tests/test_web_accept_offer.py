@@ -512,3 +512,47 @@ def test_one_run_from_offer_to_accepted_and_each_undo_restores_only_its_part(cli
 
     assert expected == before
     assert BUTTON in visible_text(_page(client))
+
+
+# ── waiting preps (#1523) ────────────────────────────────────────────────────
+
+
+def _queue(base: Path, fp: str, hold: str | None = None) -> None:
+    seed_job(base, fingerprint=fp, stage="scored")
+    _q(base, "INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", f"id-{fp}", hold)
+
+
+def test_the_sheet_says_nothing_about_an_empty_queue(client: TestClient, base: Path) -> None:
+    _offer(base)
+    assert "in the queue" not in _text(_sheet(_page(client)))
+
+
+@pytest.mark.parametrize(
+    ("holds", "sentence"),
+    [
+        ((None,), "1 job in the queue won't start. Nothing you made is deleted."),
+        (
+            (None, "credit"),
+            "2 jobs in the queue won't start. Nothing you made is deleted.",
+        ),
+    ],
+)
+def test_the_sheet_says_how_many_queued_jobs_will_not_start(
+    client: TestClient, base: Path, holds: tuple[str | None, ...], sentence: str
+) -> None:
+    _offer(base)
+    for i, hold in enumerate(holds):
+        _queue(base, f"q{i}", hold)
+    sheet = _sheet(_page(client))
+    assert sentence in _text(sheet)
+    assert sheet.index("in the queue") < sheet.index(accept_offer.YES_BUTTON)
+    assert_plain(sheet)
+
+
+def test_accepting_from_the_page_empties_the_queue(client: TestClient, base: Path) -> None:
+    _offer(base)
+    _queue(base, "q0")
+    r = client.post("/jobs/fp/accepted", data={"seen": _seen(client)})
+    assert r.status_code == 303 and _query(r.headers["location"])["done"] == "accepted"
+    assert _q(base, "SELECT job_id FROM prep_queue") == []
+    assert _stage(base, "q0") == "scored"

@@ -771,3 +771,64 @@ def test_the_actions_block_goes_inert_after_the_first_submit(base: Path, client:
     needles = ('x-data="{ sent: false }"', '@submit="sent = true', '@pageshow.window="sent = false"', ':inert="sent"')
     for needle in needles:
         assert needle in tag.group(0), needle
+
+
+# ── Take out of the queue (#1523) ──────────────────────────────────────────────
+
+
+def _enqueue(base: Path, job_id: str) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action) VALUES (?, 'research')", (job_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _taken_out(html: str) -> dict[str, object] | None:
+    """The "Taken out of the queue" line. :func:`_result` finds only lines with an Undo, and this has none."""
+    parser = _Notices()
+    parser.feed(html)
+    found = [b for b in parser.blocks if _text(b).startswith("Taken out of the queue")]
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+@pytest.mark.parametrize(
+    ("query", "target", "origin"),
+    [(ALL_QUERY, "/jobs/?view=new&", ALL_QUERY), ("from=next", "/next/?", "from=next")],
+    ids=["all-jobs", "next-steps"],
+)
+def test_taking_a_job_out_returns_to_the_list_with_a_line_and_no_undo(
+    base: Path, client: TestClient, query: str, target: str, origin: str
+) -> None:
+    _enqueue(base, seed_job(base, title="Dock Supervisor"))
+    r = client.post(f"/jobs/fp/leave-queue?{query}")
+    assert (r.status_code, r.headers["location"]) == (303, f"{target}done=left_queue&job=fp")
+    line = _taken_out(_get(client, r.headers["location"]))
+    assert line is not None and _text(line) == "Taken out of the queue: Dock Supervisor."
+    assert line["forms"] == [] and line["buttons"] == []
+    assert line["links"] == [[f"/jobs/fp/?{origin}#actions", "Dock Supervisor"]]
+
+
+def test_the_taken_out_line_shows_only_while_it_is_true(base: Path, client: TestClient) -> None:
+    job_id = seed_job(base)
+    url = "/jobs/?view=new&done=left_queue&job=fp"
+    assert _taken_out(_get(client, url)) is not None
+    _enqueue(base, job_id)
+    assert _taken_out(_get(client, url)) is None
+    seed_job(base, fingerprint="old", archived_at="2026-03-11T10:00:00+00:00")
+    assert _taken_out(_get(client, "/jobs/?view=new&done=left_queue&job=old")) is None
+
+
+def test_a_second_take_out_goes_to_the_job_page_and_claims_nothing(base: Path, client: TestClient) -> None:
+    """The job may have run since the list was loaded, so "Taken out" could be false."""
+    seed_job(base, stage="briefing_ready")
+    r = client.post(f"/jobs/fp/leave-queue?{ALL_QUERY}")
+    assert r.headers["location"] == f"/jobs/fp/?{ALL_QUERY}#actions"
+
+
+def test_from_the_deck_a_take_out_stays_on_the_job_page(base: Path, client: TestClient) -> None:
+    _enqueue(base, seed_job(base))
+    r = client.post("/jobs/fp/leave-queue?from=decide&n=2")
+    assert r.headers["location"] == "/jobs/fp/?from=decide&n=2&done=left_queue#actions"

@@ -20,8 +20,11 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+from datetime import datetime, timedelta
 
 from findajob.audit import log_event
+from findajob.background_tasks import running_prep_sql
+from findajob.prep_naming import prep_folder_prefix
 
 
 def _is_safe_bare_name(value: object) -> bool:
@@ -198,6 +201,37 @@ def _remove_own_temp_dir(tmp: str) -> None:
             undo()
         except OSError:
             pass
+
+
+def another_prep_shares_prefix(conn: sqlite3.Connection, job_id: str, folder_prefix: str) -> bool:
+    """True when a prep of another job may be writing to a folder that starts with ``folder_prefix``.
+
+    Two jobs can share a company and a short title, for example the same post in two cities, and
+    the prefix of "Program Manager" is also the start of the folder of "Program Manager II". A
+    run's folder is recorded on its job only when the research ends, so until then it looks
+    abandoned to :func:`quarantine_stale_prep_folders`.
+    """
+    busy = conn.execute(
+        "SELECT company, title FROM jobs "
+        f"WHERE id != ? AND (stage = 'prep_in_progress' OR {running_prep_sql('jobs.id')})",
+        (job_id,),
+    )
+    return any(prep_folder_prefix(company or "", title or "").startswith(folder_prefix) for company, title in busy)
+
+
+def create_prep_folder(companies_dir: str, folder_prefix: str, now: datetime) -> tuple[str, datetime]:
+    """Make a folder that no other run has, and return its path and the time in its name.
+
+    The name holds whole seconds. When another run has already made that folder, take the next second.
+    """
+    while True:
+        outdir = os.path.join(companies_dir, f"{folder_prefix}{now:%Y-%m-%d_%H%M%S}")
+        try:
+            os.makedirs(outdir)
+        except FileExistsError:
+            now += timedelta(seconds=1)
+        else:
+            return outdir, now
 
 
 def quarantine_stale_prep_folders(

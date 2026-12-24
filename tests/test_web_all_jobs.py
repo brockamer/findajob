@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from findajob import actions, config_loader
+from findajob import actions, config_loader, prep_queue_worker
+from findajob.llm import free_mode
 from findajob.web import all_jobs, job_story
 from findajob.web.app import create_app
 from tests.conftest import init_test_db
@@ -1003,3 +1004,280 @@ def test_an_accepted_offer_wears_its_badge_in_full_and_compact_rows(
     for view in ("offer", "all"):
         text = _list_text(_get(client, f"/jobs/?view={view}{rows_param}"))
         assert text.count("Offer accepted") == 1, (view, text)
+
+
+# ── Jobs that wait to be prepped (#1523) ───────────────────────────────────────
+
+RESEARCHING = "/jobs/?view=researching"
+BUSY = "findajob is busy right now. Try again in a minute."
+
+
+def _queued(base: Path, fp: str, *, hold: str | None = None, **cols: object) -> None:
+    job_id = seed_job(base, fingerprint=fp, company=f"{fp} Co", title=f"{fp} role", **cols)
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", (job_id, hold))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _holds(base: Path) -> list[str | None]:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        return [r[0] for r in conn.execute("SELECT hold_reason FROM prep_queue ORDER BY id")]
+    finally:
+        conn.close()
+
+
+@pytest.fixture()
+def block(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """``waiting_block`` faked: ``block["now"]`` is its answer and ``block["calls"]`` counts it."""
+    state: dict[str, object] = {"now": None, "calls": 0}
+
+    def _fake(db: sqlite3.Connection) -> object:
+        assert not db.in_transaction
+        state["calls"] = int(state["calls"]) + 1  # type: ignore[call-overload]
+        return state["now"]
+
+    monkeypatch.setattr(actions, "waiting_block", _fake)
+    return state
+
+
+def _page(client: TestClient, url: str) -> str:
+    """Not :func:`_get`: the approved credit lines name OpenRouter, which the plain-copy check refuses."""
+    response = client.get(url)
+    assert response.status_code == 200, (url, response.status_code)
+    return response.text
+
+
+def _rows_text(html: str) -> dict[str, str]:
+    """Each row's visible text, keyed by the job named in its title link."""
+    items = re.findall(r'<li class="jrow[^"]*">(.*?)</li>', html, re.S)
+    rows: dict[str, str] = {}
+    for item in items:
+        link = re.search(r'href="/jobs/([^/]+)/', item)
+        assert link, item
+        rows[link.group(1)] = visible_text(item)
+    return rows
+
+
+def _forms(html: str) -> list[str]:
+    return [a["action"] or "" for tag, a in _tags(html) if tag == "form" and a.get("method") == "post"]
+
+
+@pytest.mark.parametrize("compact", ["", "&rows=compact"], ids=["full", "compact"])
+def test_queued_and_waiting_rows_say_so_and_can_be_taken_out(
+    base: Path, client: TestClient, block: dict[str, object], compact: str
+) -> None:
+    _queued(base, "first")
+    _queued(base, "second")
+    _queued(base, "money", hold="budget")
+    _queued(base, "empty", hold="credit")
+    seed_job(base, fingerprint="run", title="run role", stage="prep_in_progress")
+
+    html = _page(client, RESEARCHING + compact)
+
+    rows = _rows_text(html)
+    assert list(rows) == ["run", "first", "second", "money", "empty"]
+    for fp, label, line in (
+        ("first", "Queued", "Starts next."),
+        ("second", "Queued", "Starts after 1 other."),
+        ("money", "Waiting", "Waiting because your monthly budget ran out."),
+        ("empty", "Waiting", "Waiting because your OpenRouter credit ran out."),
+    ):
+        assert label in rows[fp] and line in rows[fp] and "Take out of the queue" in rows[fp], (fp, rows[fp])
+    assert "Take out of the queue" not in rows["run"] and "Queued" not in rows["run"]
+    takes = [a for a in _forms(html) if "/leave-queue" in a]
+    waiting = ("first", "second", "money", "empty")
+    assert [a.split("?")[0] for a in takes] == [f"/jobs/{fp}/leave-queue" for fp in waiting]
+    assert all("from=jobs" in a and "view=researching" in a for a in takes), takes
+
+
+def test_the_all_chip_shows_the_queue_words_too_and_show_more_keeps_them(
+    base: Path, client: TestClient, block: dict[str, object]
+) -> None:
+    _queued(base, "first")
+    assert "Starts next." in _rows_text(_page(client, "/jobs/?view=all"))["first"]
+    more = client.get("/jobs/rows?view=all&offset=0", headers=HX)
+    assert "Starts next." in _rows_text(more.text)["first"]
+    assert block["calls"] == 0  # nothing is held, and this is not Researching
+
+
+@pytest.mark.parametrize(
+    ("now", "lines", "button"),
+    [
+        (
+            "budget",
+            ["Your monthly budget is used up. 3 jobs are waiting. You can start them when there is budget again."],
+            "",
+        ),
+        (
+            "credit",
+            ["Your OpenRouter credit is used up. 3 jobs are waiting. You can start them when you have added credit."],
+            "",
+        ),
+        (
+            None,
+            [
+                "There is budget again. 1 job is waiting for you to start it.",
+                "2 jobs are waiting because your OpenRouter credit ran out. "
+                "If you have added credit, you can start them now.",
+            ],
+            "Start all 3 waiting jobs",
+        ),
+    ],
+    ids=["over-budget", "no-credit", "no-block"],
+)
+def test_the_lines_above_researching(
+    base: Path, client: TestClient, block: dict[str, object], now: str | None, lines: list[str], button: str
+) -> None:
+    block["now"] = now
+    _queued(base, "a", hold="budget")
+    _queued(base, "b", hold="credit")
+    _queued(base, "c", hold="credit")
+    _queued(base, "d")
+
+    html = _page(client, RESEARCHING)
+    text = visible_text(html)
+
+    for line in lines:
+        assert line in text, line
+        assert text.index(line) < text.index("a role")
+    assert block["calls"] == 1
+    if button:
+        assert button in text
+        assert "/jobs/start-waiting" in _forms(html)
+    else:
+        assert "waiting jobs" not in text.replace(lines[0], "")
+        assert "/jobs/start-waiting" not in _forms(html)
+
+
+@pytest.mark.parametrize("url", ["/jobs/", "/jobs/?view=all", "/jobs/?view=weak"])
+def test_the_lines_and_the_button_show_only_on_researching(
+    base: Path, client: TestClient, block: dict[str, object], url: str
+) -> None:
+    _queued(base, "a", hold="budget")
+    html = _page(client, url)
+    assert "waiting for you to start" not in visible_text(html)
+    assert "/jobs/start-waiting" not in _forms(html)
+    assert block["calls"] == 0
+
+
+def test_with_nothing_held_the_block_is_never_asked(base: Path, client: TestClient, block: dict[str, object]) -> None:
+    _queued(base, "a")
+    html = _page(client, RESEARCHING)
+    assert block["calls"] == 0
+    assert "/jobs/start-waiting" not in _forms(html)
+
+
+def test_no_sort_is_marked_while_the_queue_order_is_in_use(base: Path, client: TestClient) -> None:
+    _queued(base, "a")
+
+    def marked(url: str) -> list[str]:
+        html = _page(client, url)
+        start = html.index("Sort <span")
+        tags = _tags(html[start : html.index("</details>", start)])
+        return [a["href"] or "" for tag, a in tags if tag == "a" and a.get("aria-current") == "true"]
+
+    assert not [h for h in marked(RESEARCHING) if "sort=" in h]
+    assert [h for h in marked(RESEARCHING + "&sort=changed") if "sort=changed" in h]
+
+
+def test_the_queue_is_read_the_same_number_of_times_for_2_and_20_waiting_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, block: dict[str, object]
+) -> None:
+    seen: list[int] = []
+    for name, count in (("few", 2), ("many", 20)):
+        (tmp_path / name).mkdir()
+        root = make_base(tmp_path / name, monkeypatch)
+        for i in range(count):
+            _queued(root, f"j{i}", hold="budget" if i % 2 else None)
+        seen.append(len(_statements(root, RESEARCHING)))
+    assert seen[0] == seen[1], seen
+
+
+# ── Start the waiting jobs ─────────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def wakes(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    calls: list[bool] = []
+    monkeypatch.setattr(prep_queue_worker, "wake", lambda: calls.append(True))
+    return calls
+
+
+def _start(client: TestClient, data: dict[str, str] | None = None) -> str:
+    response = client.post("/jobs/start-waiting", data=data or {}, follow_redirects=False)
+    assert response.status_code == 303, response.status_code
+    return response.headers["location"]
+
+
+def test_start_releases_the_held_jobs_wakes_the_worker_and_goes_to_researching(
+    base: Path, client: TestClient, wakes: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(free_mode, "credit_used_up", lambda kinds: False)
+    _queued(base, "a", hold="budget")
+    _queued(base, "b", hold="credit")
+
+    assert _start(client) == RESEARCHING
+
+    assert _holds(base) == [None, None]
+    assert wakes == [True]
+
+
+@pytest.mark.parametrize(
+    ("job", "target"),
+    [
+        ("fp_1", "/jobs/fp_1/"),
+        ("../settings", RESEARCHING),
+        ("https://evil.example", RESEARCHING),
+        ("", RESEARCHING),
+    ],
+)
+def test_start_goes_to_a_valid_job_and_ignores_a_bad_one(
+    client: TestClient, wakes: list[bool], monkeypatch: pytest.MonkeyPatch, job: str, target: str
+) -> None:
+    monkeypatch.setattr(actions, "request_start_waiting_preps", lambda db: actions.ActionResult("done"))
+    assert _start(client, {"job": job}) == target
+
+
+@pytest.mark.parametrize("outcome", ["already", "no_credit", "spend_ceiling"])
+def test_a_start_that_does_nothing_adds_no_notice_and_wakes_nothing(
+    client: TestClient, wakes: list[bool], monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    monkeypatch.setattr(actions, "request_start_waiting_preps", lambda db: actions.ActionResult(outcome))
+    assert _start(client) == RESEARCHING
+    assert wakes == []
+
+
+def test_a_busy_start_says_so_on_the_list_and_on_the_job_page(
+    base: Path, client: TestClient, wakes: list[bool], monkeypatch: pytest.MonkeyPatch, block: dict[str, object]
+) -> None:
+    monkeypatch.setattr(actions, "request_start_waiting_preps", lambda db: actions.ActionResult("busy"))
+    _queued(base, "a", hold="budget")
+
+    on_list, on_job = _start(client), _start(client, {"job": "a"})
+
+    assert BUSY in visible_text(_page(client, on_list))
+    assert BUSY in visible_text(_page(client, on_job))
+    assert BUSY not in visible_text(_page(client, RESEARCHING))
+    assert wakes == []
+
+
+def test_the_busy_notice_survives_a_saved_row_choice(
+    base: Path, client: TestClient, wakes: list[bool], monkeypatch: pytest.MonkeyPatch, block: dict[str, object]
+) -> None:
+    monkeypatch.setattr(actions, "request_start_waiting_preps", lambda db: actions.ActionResult("busy"))
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        assert all_jobs.save_display(conn, "researching", ("pay",), "")
+    finally:
+        conn.close()
+    _queued(base, "a", hold="budget")
+
+    response = client.get(_start(client))
+
+    assert response.url.params["show"] == "pay"
+    assert BUSY in visible_text(response.text)

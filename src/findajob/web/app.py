@@ -6,15 +6,19 @@ import logging
 import os
 import sqlite3
 import sys
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Generator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from findajob import prep_queue_worker
 from findajob.audit import log_event
 from findajob.db import connect
 from findajob.paths import IMAGE_ROOT
@@ -289,4 +293,26 @@ def default_app() -> FastAPI:
     companies_root = Path(os.environ.get("COMPANIES_ROOT", f"{jsp_base}/companies"))
     db_path = Path(os.environ.get("DB_PATH", f"{jsp_base}/data/pipeline.db"))
     base_root = Path(jsp_base)
-    return create_app(companies_root=companies_root, db_path=db_path, base_root=base_root)
+    app = create_app(companies_root=companies_root, db_path=db_path, base_root=base_root)
+    _run_prep_queue(app, db_path, base_root)
+    return app
+
+
+def _run_prep_queue(app: FastAPI, db_path: Path, base_root: Path) -> None:
+    """Start the prep queue's worker for ``app``, and stop it when ``app`` shuts down (#1523).
+
+    Only :func:`default_app` calls this, so an app built with ``create_app`` starts no paid work.
+    """
+    inner = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(running: Any) -> AsyncIterator[Any]:
+        try:
+            async with inner(running) as state:
+                yield state
+        finally:
+            # ``stop`` waits for a pass that is under way, so it must not block the event loop.
+            await run_in_threadpool(prep_queue_worker.stop)
+
+    app.router.lifespan_context = lifespan
+    prep_queue_worker.start(db_path, base_root)

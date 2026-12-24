@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from findajob.classification import is_fetch_placeholder
 from findajob.timeutil import local_zoneinfo, parse_utc, today_local
+from findajob.web import queue_words
 
 # All values of the ``jobs.stage`` CHECK list (migration 0017).
 STAGES: tuple[str, ...] = (
@@ -63,6 +64,7 @@ def status_pill(
     set_aside: bool = False,
     accepted: bool = False,
     match_group: Literal["new", "check", "other", "archived"] = "new",
+    queue: Literal["in_line", "held"] | None = None,
 ) -> tuple[str, str]:
     """Return (label, tone) for a stage. Never a raw code; an unknown stage reads "New".
 
@@ -76,9 +78,16 @@ def status_pill(
     template skips; no other stage reads differently. A job in the Archived chip reads "Archived"
     whatever its stage (#1465): its story line still says where it stood. The default, "new", is for
     a caller with no chip (the job page): it keeps "New".
+
+    ``queue`` says the job waits in the prep queue (#1523): it reads "Queued" or, held, "Waiting"
+    at any stage. Only "Archived" comes before it.
     """
     if match_group == "archived":
         return (ARCHIVED_LABEL, "")
+    if queue == "in_line":
+        return (queue_words.QUEUED, "accent")
+    if queue == "held":
+        return (queue_words.WAITING, "warn")
     if match_group == "check":
         return (CHECK_LABEL, "")
     if stage == "scored" and match_group == "other" and not has_briefing:

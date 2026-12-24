@@ -520,6 +520,114 @@ def test_lock_is_free_again_after_a_failed_restore(fresh_base: Path, monkeypatch
     assert upload() == 303
 
 
+def test_a_lock_held_for_a_moment_does_not_refuse_the_restore(
+    fresh_base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The prep queue's worker holds the lock for an instant every few seconds (#1523)."""
+    from findajob import restore_lock
+    from findajob.web.routes import onboarding_restore
+
+    client = _client(fresh_base)
+    _prove(client)
+    tries: list[int] = []
+    real = restore_lock.restoring
+
+    def _busy_twice(base: Path):
+        tries.append(1)
+        if len(tries) <= 2:
+            raise restore_lock.StateBusy
+        return real(base)
+
+    monkeypatch.setattr(onboarding_restore.restore_lock, "restoring", _busy_twice)
+    runs: list[int] = []
+    real_restore = onboarding_restore.restore_from_tarball
+
+    def _restore(*args: object, **kwargs: object):
+        runs.append(1)
+        return real_restore(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(onboarding_restore, "restore_from_tarball", _restore)
+
+    r = _post_restore(client, _make_valid_tarball(), prove=False)
+
+    assert r.status_code == 303  # type: ignore[attr-defined]
+    assert (len(tries), len(runs)) == (3, 1)
+
+
+def test_a_lock_freed_during_the_wait_lets_the_restore_run_once(
+    fresh_base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from findajob import restore_lock
+    from findajob.web.routes import onboarding_restore
+
+    client = _client(fresh_base)
+    _prove(client)
+    held, runs = threading.Event(), []
+    real_restore = onboarding_restore.restore_from_tarball
+
+    def _restore(*args: object, **kwargs: object):
+        runs.append(1)
+        return real_restore(*args, **kwargs)  # type: ignore[arg-type]
+
+    def _hold() -> None:
+        with restore_lock.shared(fresh_base):
+            held.set()
+            time.sleep(0.5)
+
+    monkeypatch.setattr(onboarding_restore, "restore_from_tarball", _restore)
+    monkeypatch.setattr(onboarding_restore, "_LOCK_WAIT_SECONDS", 10.0)  # a loaded machine must not fail this
+    holder = threading.Thread(target=_hold)
+    holder.start()
+    try:
+        assert held.wait(5)
+        r = _post_restore(client, _make_valid_tarball(), prove=False)
+    finally:
+        holder.join(5)
+
+    assert r.status_code == 303  # type: ignore[attr-defined]
+    assert runs == [1]
+
+
+def test_a_lock_that_stays_held_is_still_refused_and_the_gate_opens_again(
+    fresh_base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from findajob import restore_lock
+    from findajob.web.routes import onboarding_restore
+
+    client = _client(fresh_base)
+    runs: list[int] = []
+    monkeypatch.setattr(onboarding_restore, "restore_from_tarball", lambda *_a, **_kw: runs.append(1))
+    monkeypatch.setattr(onboarding_restore, "_LOCK_WAIT_SECONDS", 0.3)
+
+    with restore_lock.shared(fresh_base):
+        r = _post_restore(client, _make_valid_tarball())
+
+    assert r.status_code == 409  # type: ignore[attr-defined]
+    assert "a prep run or a score update is running" in r.text  # type: ignore[attr-defined]
+    assert runs == []
+    assert client.app.state.restore_gate.active is False  # type: ignore[attr-defined]
+
+
+def test_a_restore_that_fails_is_not_run_again(fresh_base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from findajob.web.restore import RestoreResult
+    from findajob.web.routes import onboarding_restore
+
+    runs: list[int] = []
+
+    def _fails(*_args: object, **_kwargs: object) -> RestoreResult:
+        runs.append(1)
+        return RestoreResult(success=False, error="The backup could not be unpacked.")
+
+    monkeypatch.setattr(onboarding_restore, "restore_from_tarball", _fails)
+
+    r = _post_restore(_client(fresh_base), _make_valid_tarball())
+
+    assert r.status_code == 500  # type: ignore[attr-defined]
+    assert runs == [1]
+
+
 def test_overwrite_confirm_page_can_be_sent_without_entering_the_token_again(onboarded_base: Path) -> None:
     client = _client(onboarded_base)
     r = _post_restore(client, _make_valid_tarball())
@@ -641,7 +749,8 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
             # Undo every migration after 0020 so the backup really has the v20 shape
             # (0022 and 0024 add jobs columns, 0025 adds rapidapi_quota, 0026 adds linkedin_company_waits,
             # 0027 adds dead_boards, 0028 adds title_rule_checks and title_rule_decisions, 0029 adds posting_checks,
-            # 0030 adds an index on jobs.archived_at, which must go before the column).
+            # 0030 adds an index on jobs.archived_at, which must go before the column,
+            # 0031 adds prep_queue and its trigger on jobs).
             conn.executescript(
                 "DROP TABLE gmail_credential_links; "
                 "DROP TABLE rapidapi_quota; "
@@ -649,6 +758,8 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
                 "DROP TABLE dead_boards; "
                 "DROP TABLE title_rule_checks; "
                 "DROP TABLE title_rule_decisions; "
+                "DROP TRIGGER prep_queue_leave; "
+                "DROP TABLE prep_queue; "
                 "DROP TABLE posting_checks; "
                 "DROP INDEX idx_jobs_next_steps; "
                 "ALTER TABLE jobs DROP COLUMN archived_at; ALTER TABLE jobs DROP COLUMN archive_batch; "

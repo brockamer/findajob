@@ -9,10 +9,13 @@ The tests that each failure path sends its body are in ``test_prep_phase_split.p
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 
 import pytest
 
 import findajob.prep.orchestrator as orch
+from findajob.prep import failure_words
 
 RESEARCH_TAIL = "Open the job from All jobs and choose Research it to try again."
 DRAFTS_TAIL = "Your research is kept. Open the job and choose Finish my drafts to try again."
@@ -108,6 +111,22 @@ def test_an_unknown_research_reason_reads_as_an_error() -> None:
 @pytest.mark.parametrize(("profile", "resume"), sorted(MISSING_BODIES))
 def test_missing_files_body_names_only_what_is_missing(profile: bool, resume: bool) -> None:
     assert orch._missing_files_body(profile=profile, resume=resume) == _missing_body(MISSING_BODIES[profile, resume])
+
+
+def test_the_orchestrator_reads_the_shared_words() -> None:
+    names = ("_RESEARCH_FAILED_BODIES", "_DRAFTS_FAILED_BODIES", "_research_failed_body", "_drafts_failed_body")
+    for name in names:
+        assert getattr(orch, name) is getattr(failure_words, name), name
+
+
+def test_the_shared_words_import_neither_actions_nor_the_orchestrator() -> None:
+    """``actions`` reads them and the orchestrator imports ``actions`` (#1523)."""
+    code = (
+        "import sys, findajob.prep.failure_words; "
+        "print([m for m in ('findajob.actions', 'findajob.prep.orchestrator') if m in sys.modules])"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
 
 
 def test_no_body_shows_a_code_path_command_or_exit_code() -> None:

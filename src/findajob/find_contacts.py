@@ -29,9 +29,10 @@ from findajob.cost_tracking import billed_error_model, log_call
 from findajob.db import connect
 from findajob.llm.model_resolver import role_max_tokens
 from findajob.llm.openrouter import DEFAULT_MAX_TOKENS, FreeModelsPaused, OpenRouterError, complete
-from findajob.llm.role_runner import retry_max_tokens
+from findajob.llm.role_runner import refused_for_no_credit, retry_max_tokens
 from findajob.paths import BASE, load_env
 from findajob.prep_naming import build_outreach_filename
+from findajob.prep_queue import hold_line_for_credit
 from findajob.profile import load_voice_samples, read_candidate_name, read_file_prefix
 
 DB_PATH = f"{BASE}/data/pipeline.db"
@@ -182,6 +183,9 @@ def generate_outreach(
                 **overrides,
             )
         except OpenRouterError as e:
+            # Only prep runs this script, so its 402 holds the waiting preps like prep's own (#1523).
+            if refused_for_no_credit(e):
+                hold_line_for_credit(DB_PATH)
             log_event(
                 "openrouter_failure",
                 role="outreach_drafter",
@@ -326,6 +330,8 @@ def main() -> None:
     except FreeModelsPaused as exc:
         # The free-model limit stopped drafting (#1355). Not a failure: tell the
         # prep orchestrator with the paused exit code so it resets the job.
+        if refused_for_no_credit(exc):
+            hold_line_for_credit(DB_PATH)
         log_event("find_contacts_paused", company=company, reason=exc.reason)
         print(pause_reason_line(exc.reason), file=sys.stderr)
         sys.exit(PAUSED_EXIT_CODE)

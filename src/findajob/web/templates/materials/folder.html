@@ -665,6 +665,9 @@ function flashcardViewer(cards) {
     {% else %}{{ podcast_error }}{% endif %}
   </div>
   {% endif %}
+  {% if podcast_note %}
+  <div class="px-4 py-2 bg-amber-50 border-b border-amber-200 text-sm text-amber-800" role="status">{{ podcast_note }}</div>
+  {% endif %}
   {% if not podcasts_can_make %}
   <div class="px-4 py-2 bg-amber-50 border-b border-amber-200 text-sm text-amber-800">
     New podcasts can't be made: the Gemini key in settings can't be used.
