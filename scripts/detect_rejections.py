@@ -45,6 +45,7 @@ from findajob.gmail_imap import (
     load_config,
     load_state,
     save_state,
+    state_now,
 )
 from findajob.notifications import ntfy
 from findajob.paths import BASE
@@ -169,10 +170,11 @@ def main(since_days: int | None = None) -> int:
         finally:
             conn.close()
 
-        # A manual rescan saves nothing.
-        if not is_oneshot_rescan:
-            before = state
-            state = apply_read(state, outcome, "rejection")
+        # A manual rescan saves nothing. The state is read again: the job-alert reader may have
+        # saved its part during the scan, or another mailbox may be connected now (None).
+        before = None if is_oneshot_rescan else state_now(config)
+        if before is not None:
+            state = apply_read(before, outcome, "rejection")
             # A first scan is done when nothing of it is held any more.
             if is_backlog_run and state.rejection_held_since is None:
                 state = dataclasses.replace(state, rejection_backlog_scan_complete=True)

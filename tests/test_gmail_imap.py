@@ -469,8 +469,8 @@ def test_an_email_above_the_mailbox_end_is_left_for_the_next_run(fake_config, st
     assert outcome.new_uid == 50
 
 
-def test_a_complete_incremental_run_ends_at_the_mailbox_end(fake_config, state_path):
-    """The position is the end read before the first search, not the highest match (#1444)."""
+def test_incremental_run_does_not_jump_to_the_mailbox_end(fake_config, state_path):
+    """Only a cold start moves to UIDNEXT - 1; an incremental run stays at its highest match."""
     state = gmail_imap.GmailState(last_uid=100, last_uidvalidity=22222)
     fake_client = _make_fake_imap_client(
         uidvalidity=22222,
@@ -480,7 +480,7 @@ def test_a_complete_incremental_run_ends_at_the_mailbox_end(fake_config, state_p
     )
     with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", return_value=fake_client):
         outcome = gmail_imap.fetch_new_messages(fake_config, state)
-    assert outcome.new_uid == 899
+    assert outcome.new_uid == 102
 
 
 def test_fetch_coldstart_uses_30_day_window(fake_config, state_path):

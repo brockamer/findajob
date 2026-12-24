@@ -188,7 +188,7 @@ def test_a_manual_rescan_then_the_scheduled_run_suggests_an_email_once(run) -> N
     run(box, since_days=30)
     assert _suggestions() == 1
     _, state = run(box)
-    assert state.rejection_last_uid == 500
+    assert state.rejection_last_uid == 120
     assert _suggestions() == 1
 
 

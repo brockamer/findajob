@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -392,6 +393,22 @@ def test_an_email_dropped_by_a_pause_window_counts_as_read(setup: Path, monkeypa
     assert _held(reader)[1] == (501,)
 
 
+@pytest.mark.parametrize("start", [(0, 0), (500, 7), (900, 6)])
+def test_a_backfill_never_moves_the_position(
+    setup: Path, monkeypatch: pytest.MonkeyPatch, start: tuple[int, int]
+) -> None:
+    """It could pass mail Gmail refused, or save an old position under a new validity number."""
+    reader = Reader("alerts", monkeypatch)
+    reader.start_at(*start)
+    box = Mailbox()
+    box.mail = {501: reader.a, 502: reader.b}
+    box.refused_emails = {501}
+    reader.run(box, since_days=14)
+    assert box.downloaded == [502]
+    assert reader.position() == start
+    assert _held(reader) == (None, ())
+
+
 def test_a_backfill_leaves_a_held_stretch_alone(setup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reader = Reader("alerts", monkeypatch)
     reader.start_at(500)
@@ -399,30 +416,74 @@ def test_a_backfill_leaves_a_held_stretch_alone(setup: Path, monkeypatch: pytest
     box.mail = {501: reader.a, 502: reader.b}
     box.refused_emails = {501}
     reader.run(box)
-    before = gmail_imap.load_state()
-    assert before.alerts_held_since is not None
+    held = _held(reader)
     reader.run(box, since_days=14)
     assert box.downloaded == [502, 502]  # a backfill reads everything it finds
-    after = gmail_imap.load_state()
-    assert _held(reader) == (before.alerts_held_since, before.alerts_held_uids)
-    # Not moved past 501, which Gmail has not given yet.
-    assert (after.last_uid, after.last_uidvalidity) == (before.last_uid, before.last_uidvalidity) == (500, 7)
+    assert _held(reader) == held
+    assert reader.position() == (500, 7)
 
 
-@pytest.mark.parametrize(("saved_validity", "expected"), [(7, (502, 7)), (6, (900, 6))])
-def test_a_backfill_moves_the_position_only_in_its_own_numbering(
-    setup: Path, monkeypatch: pytest.MonkeyPatch, saved_validity: int, expected: tuple[int, int]
-) -> None:
-    """After a renumbering the old, higher position with the new number would hide the new alerts."""
-    reader = Reader("alerts", monkeypatch)
-    gmail_imap.save_state(
-        gmail_imap.GmailState(last_uid=500 if saved_validity == 7 else 900, last_uidvalidity=saved_validity)
-    )
+# ── the state changes while a reader runs ───────────────────────────────
+
+
+def test_a_reader_saves_only_its_own_part(reader: Reader) -> None:
+    """The other reader finishes during this one's search: its new position stays."""
+    reader.start_at(500)
     box = Mailbox()
-    box.mail = {502: reader.a}
-    reader.run(box, since_days=14)
+    box.mail = {501: reader.a}
+    other = (
+        {"rejection_last_uid": 777, "rejection_last_uidvalidity": 7}
+        if reader.name == "alerts"
+        else {"last_uid": 777, "last_uidvalidity": 7}
+    )
+    box.on_search = lambda _criteria: gmail_imap.save_state(replace(gmail_imap.load_state(), **other))
+    reader.run(box)
     state = gmail_imap.load_state()
-    assert (state.last_uid, state.last_uidvalidity) == expected
+    assert {key: getattr(state, key) for key in other} == other
+    assert reader.position() == (501, 7)
+
+
+@pytest.mark.parametrize("sign_in_fails", [False, True])
+def test_another_mailbox_connected_during_a_run_gets_nothing_from_it(reader: Reader, sign_in_fails: bool) -> None:
+    reader.start_at(500)
+    box = Mailbox()
+    box.mail = {501: reader.a}
+
+    def connect_another(*_a: object) -> tuple[str, list]:
+        gmail_setup.write_verified("new@example.com", "abcdefghijklmnop", [ALERT_A])
+        if sign_in_fails:
+            raise gmail_imap.imaplib.IMAP4.error(b"[AUTHENTICATIONFAILED]")
+        return "OK", []
+
+    box.client.login.side_effect = connect_another
+    reader.run(box)
+    state = gmail_imap.load_state()
+    assert replace(state, last_login_at=None) == gmail_imap.GmailState()
+
+
+def test_a_second_renumbering_during_a_hold_drops_the_list(reader: Reader) -> None:
+    reader.start_at(500)
+    box = Mailbox()
+    box.mail = {501: reader.a, 502: reader.b}
+    box.refused_emails = {501}
+    reader.run(box)
+    box.uidvalidity, box.end = 9, 600
+    box.refused_emails = set()
+    reader.run(box)
+    assert box.downloaded == [502, 501, 502]  # the same number means another email now
+    assert reader.position() == (600, 9)
+    assert _held(reader) == (None, ())
+
+
+def test_a_normal_run_does_not_pass_mail_the_search_has_not_shown(reader: Reader) -> None:
+    """The mailbox end already counts the new email, but Gmail's search does not find it yet."""
+    reader.start_at(500)
+    box = Mailbox(end=501)
+    reader.run(box)
+    assert reader.position() == (500, 7)
+    box.mail = {501: reader.a}
+    reader.run(box)
+    assert box.downloaded == [501]
 
 
 @pytest.mark.parametrize("how", ["card", "setup link"])

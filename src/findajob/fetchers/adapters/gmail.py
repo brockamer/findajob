@@ -75,10 +75,14 @@ class GmailLinkedInAdapter:
         floor = gmail_alert_floor.read_floor(paths.BASE, address=config.address)
         outcome = gmail_imap.fetch_new_messages(config, state, since_days=self._since_days, floor=floor)
 
+        # The state as it is now: the rejection check may have saved its part during the read.
+        now_state = gmail_imap.state_now(config)
+
         if outcome.result == gmail_imap.TestResult.AUTH_FAILED:
             new_streak = state.auth_failure_streak + 1
             prev_streak = state.auth_failure_streak
-            gmail_imap.save_state(replace(state, auth_failure_streak=new_streak, last_error="auth_failed"))
+            if now_state is not None:
+                gmail_imap.save_state(replace(now_state, auth_failure_streak=new_streak, last_error="auth_failed"))
             log_event("gmail_auth_failed", streak=new_streak)
             should_notify = False
             if new_streak >= _AUTH_FAIL_THRESHOLD:
@@ -101,21 +105,18 @@ class GmailLinkedInAdapter:
         # on success (gmail_imap.py:306-310); narrow for mypy.
         assert outcome.new_uid is not None and outcome.new_uidvalidity is not None
         now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-        if self._since_days is None:
-            state = gmail_imap.apply_read(state, outcome, "alerts")
-        elif state.alerts_held_since is None and state.last_uidvalidity in (0, outcome.new_uidvalidity):
-            # A backfill moves to the highest email it found. Not past a held stretch, which has mail
-            # still to read, and not after a renumbering, where the old position means nothing.
-            state = replace(state, last_uid=outcome.new_uid, last_uidvalidity=outcome.new_uidvalidity)
-        gmail_imap.save_state(
-            replace(
-                state,
-                auth_failure_streak=0,
-                last_fetched_at=now,
-                last_login_at=now,
-                last_error=None,
+        if now_state is not None:
+            if self._since_days is None:  # a backfill never moves the position
+                now_state = gmail_imap.apply_read(now_state, outcome, "alerts")
+            gmail_imap.save_state(
+                replace(
+                    now_state,
+                    auth_failure_streak=0,
+                    last_fetched_at=now,
+                    last_login_at=now,
+                    last_error=None,
+                )
             )
-        )
 
         sender_counts: dict[str, int] = {}
         for sender, _ in outcome.messages:

@@ -421,6 +421,18 @@ def _internaldates(client: imaplib.IMAP4_SSL, uids: list[int]) -> dict[int, date
     return found
 
 
+def state_now(config: GmailConfig) -> GmailState | None:
+    """The saved state as it is now, for a reader that ran with ``config`` to update.
+
+    A read takes a while. The other reader may have saved its own fields meanwhile, or another
+    mailbox may have been connected: then None, because this read says nothing about that one.
+    """
+    now = load_config()
+    if now is None or now.address.lower() != config.address.lower():
+        return None
+    return load_state()
+
+
 def _held(state: GmailState, reader: Reader, uidvalidity: int) -> tuple[str, tuple[int, ...]] | None:
     """``(since, read UIDs)`` of the stretch a reader holds in this numbering, or None."""
     since = getattr(state, f"{reader}_held_since")
@@ -482,16 +494,18 @@ class _Stretch:
         return None
 
     def position(self, before: int, end: int | None, *, fresh: bool) -> int:
-        """Where a complete run leaves the reader, ``end`` being the mailbox end.
+        """Where the reader goes on from, ``end`` being the mailbox end.
 
-        ``fresh`` is a first read or one after a renumbering: without an end the position
-        stays 0, "not set", so the next read is limited to the recent window again.
+        ``fresh`` is a first read or one after a renumbering: it ends at the mailbox end. Without
+        one the position stays 0, "not set", so the next read is limited to the recent window again.
+        A normal run ends at the highest email it read: Gmail's search can be behind on new mail,
+        and an email it has not shown yet must stay above the position. After a refusal the
+        position is used only once HOLD_DAYS are over, to get past what was refused.
         """
         if fresh:
             return end or 0
-        if end is not None:
-            return max(before, end)
-        return max(before, max(self.read, default=0))
+        highest = max(self._seen, default=0)
+        return max(before, highest, end or 0) if self.refused else max(before, highest)
 
 
 def _now() -> datetime:
@@ -554,12 +568,12 @@ def fetch_new_messages(
       - Otherwise: ``SEARCH (UID <last_uid+1>:* FROM "<sender>")`` per sender.
       - ``since_days`` overrides both paths with ``SEARCH SINCE <N days ago>``
         per sender (diagnostic/backfill use). Logs ``gmail_since_override``.
-        State is still advanced to the highest UID found so the next
-        incremental run picks up only new messages.
+        It reads everything it finds and never moves the position, which
+        could pass mail a normal run has not read yet.
       - Apart from ``since_days``, reads only up to the end the mailbox had before the
-        first search, and :func:`apply_read` sets the position there when the server
-        gave every search and email. Otherwise ``finished`` is False and a later run
-        downloads only the UIDs not yet in the held stretch (#1444).
+        first search. When the server gave every search and email, :func:`apply_read`
+        moves the position (:meth:`_Stretch.position`). Otherwise ``finished`` is False
+        and a later run downloads only the UIDs not yet in the held stretch (#1444).
       - ``floor`` (#1469, the pause windows) drops, on the incremental and cold-start
         paths, every found alert whose INTERNALDATE is in any ``[skip_from, skip_before)``,
         without fetching its body (an email moved back into the inbox keeps its old date
@@ -629,11 +643,7 @@ def fetch_new_messages(
                     all_messages.append((sender, raw))
 
         # A renumbered mailbox is read from its own start: the old position means nothing there.
-        max_uid = stretch.position(
-            0 if cold_start else state.last_uid,
-            None if override_since_date else mailbox_end_uid,
-            fresh=cold_start,
-        )
+        max_uid = stretch.position(0 if cold_start else state.last_uid, mailbox_end_uid, fresh=cold_start)
         if skipped:
             log_event("gmail_alerts_skipped", count=skipped)
         return FetchOutcome(
@@ -684,7 +694,7 @@ def fetch_new_messages_for_rejection_scan(
     rescan: it reads everything it finds, a held stretch too, and nothing of it is saved.
 
     A scheduled run reads only up to the end the mailbox had before the first search, and
-    :func:`apply_read` sets the position there when the server gave everything (#1444).
+    :func:`apply_read` moves the position when the server gave everything (#1444).
     Otherwise the run is unfinished: the UIDs of a held stretch are not downloaded again.
     """
     client: imaplib.IMAP4_SSL | None = None
@@ -740,10 +750,7 @@ def fetch_new_messages_for_rejection_scan(
                 log_event("rejection_email_scanned", uid=uid, sender=label)
 
         before = 0 if uid_reset else state.rejection_last_uid
-        if rescan:
-            max_uid = stretch.position(before, mailbox_end_uid if uid_reset else None, fresh=False)
-        else:
-            max_uid = stretch.position(before, mailbox_end_uid, fresh=fresh)
+        max_uid = stretch.position(before, mailbox_end_uid, fresh=fresh)
 
         log_event("rejection_scan_completed", count=len(all_messages), max_uid=max_uid)
         return FetchOutcome(

@@ -347,9 +347,9 @@ def test_without_a_mailbox_end_a_reset_leaves_the_position_unset(fake_config, mo
     assert (outcome.new_uid, outcome.new_uidvalidity) == (0, 0)
 
 
-def test_a_complete_normal_run_ends_at_the_mailbox_end(fake_config, monkeypatch) -> None:
-    """The position is the end read before the first search, whatever matched (#1444)."""
+def test_a_normal_run_does_not_jump_to_the_mailbox_end(fake_config, monkeypatch) -> None:
+    """Only a reset uses the mailbox end; a normal run reads on from its own position."""
     state = gmail_imap.GmailState(rejection_last_uid=500, rejection_last_uidvalidity=99)
     client = _fake_imap(uidvalidity=99, found=[], uidnext=3001)
     outcome, _ = _scan(fake_config, state, client, monkeypatch)
-    assert outcome.new_uid == 3000
+    assert outcome.new_uid == 500
