@@ -1,10 +1,10 @@
 """The board's refusal order, pinned at the route (#1401).
 
 The shared gate functions in ``findajob.actions`` take ``refusals_first``. The
-board routes for ``/regenerate``, ``/continue-prep`` and ``/interview`` pass
-``True``, so they keep the order they always had: spend ceiling (402) -> free mode
-(409) -> unknown fingerprint (404) -> already -> stage. ``/interview`` has no free
-refusal before the lookup: spend ceiling (402) -> 404 -> ...
+board routes for ``/regenerate`` and ``/continue-prep`` pass ``True``, so they keep
+the order they always had: spend ceiling (402) -> free mode (409) -> unknown
+fingerprint (404) -> already -> stage. ``/interview`` looks the job up first,
+because it records the stage whatever the budget says (#1612).
 
 The gate-function tests run both orders directly. Nothing else would notice a
 route that dropped ``refusals_first=True``, so each case here is one where the
@@ -122,13 +122,19 @@ def _assert_refused_and_untouched(resp, db_path: Path, popen_calls: list, before
 # ── the spend ceiling answers first (402) ─────────────────────────────────────
 
 
-@pytest.mark.parametrize("action", ["regenerate", "continue-prep", "interview"])
+@pytest.mark.parametrize("action", ["regenerate", "continue-prep"])
 def test_spend_refusal_beats_the_404_for_an_unknown_fingerprint(client, db_path, popen_calls, spend_refuses, action):
     before = _snapshot(db_path)
     resp = client.post(f"/board/jobs/fp_unknown/{action}")
     _assert_refused_and_untouched(resp, db_path, popen_calls, before, status=402)
     assert "ceiling" in resp.json()["detail"].lower()
     assert "50.00" in resp.json()["detail"]
+
+
+def test_interview_on_an_unknown_job_is_a_404_whatever_the_budget_says(client, db_path, popen_calls, spend_refuses):
+    before = _snapshot(db_path)
+    resp = client.post("/board/jobs/fp_unknown/interview")
+    _assert_refused_and_untouched(resp, db_path, popen_calls, before, status=404)
 
 
 def test_regenerate_spend_refusal_beats_already_for_a_running_prep(client, db_path, popen_calls, spend_refuses):

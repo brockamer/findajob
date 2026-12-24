@@ -1353,14 +1353,15 @@ class TestRequestInterview:
         assert _stage(db) == "interview" and popen_calls == []
 
     @pytest.mark.parametrize("case", ["no_research", "folder_unreadable", "posting_missing"])
-    def test_what_is_missing_is_named_before_the_budget(self, db, popen_calls, spend_refuses, researched, case):
+    @pytest.mark.parametrize("stage", ["applied", "interview"])
+    def test_what_is_missing_is_named_before_the_budget(self, db, popen_calls, spend_refuses, researched, stage, case):
         if case == "folder_unreadable":
             _spoil_the_briefing(researched)
         folder = None if case == "no_research" else researched
         posting = None if case == "posting_missing" else REAL_POSTING
-        _job(db, "applied", folder=folder, briefing=case == "posting_missing", jd=posting)
+        _job(db, stage, folder=folder, briefing=case == "posting_missing", jd=posting)
         r = actions.request_interview(db, "fp")
-        assert (r.outcome, r.stage_changed, r.launch_note) == ("done", True, case)
+        assert (r.outcome, r.stage_changed, r.launch_note) == ("done", stage == "applied", case)
         assert "budget" not in (r.sentence or "")
         assert _stage(db) == "interview" and popen_calls == []
 

@@ -254,7 +254,7 @@ def test_redo_at_interview_launches_the_notes_again_and_comes_back_to_the_page(
 def test_redo_at_interview_stops_at_the_spend_ceiling(
     client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed_job(base, stage="interview")
+    seed_job(base, stage="interview", prep_folder_path=_research(base))
     launched: list[str] = []
     monkeypatch.setattr(actions, "_launch_interview_prep_subprocess", lambda _db, job: launched.append("x"))
     _spend_refuses(monkeypatch)
