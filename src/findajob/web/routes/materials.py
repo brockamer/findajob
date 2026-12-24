@@ -29,7 +29,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
-from findajob import actions, prep_queue_worker
+from findajob import actions, prep_queue, prep_queue_worker
 from findajob.classification import posting_missing
 from findajob.llm import free_mode
 from findajob.llm.free_mode import launch_refusal
@@ -41,6 +41,7 @@ from findajob.prep.docx_postprocess import _add_briefing_spacing, _linkify_conta
 from findajob.prep.docx_render import render_md_to_docx
 from findajob.prep.resume_markers import find_marked_text, split_marked_sections
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
+from findajob.web import job_actions, queue_words
 from findajob.web.folder_resolver import resolve_folder
 from findajob.web.htmx_guard import require_htmx
 from findajob.web.markdown import drop_repeated_title, render_markdown
@@ -1450,6 +1451,17 @@ def file_serve(
     )
 
 
+_REGENERATING = "prep is regenerating this folder; try again in a few minutes"
+
+
+def _save_answer(request: Request, next_name: str, outcome: str, message: str) -> HTMLResponse:
+    """The note ``edit_save`` swaps in under the editor, in the style of the page it was sent from."""
+    name = "jobs/_save_result.html" if wants_job_page(next_name) else "config/_save_result.html"
+    return request.app.state.templates.TemplateResponse(
+        request=request, name=name, context={"outcome": outcome, "message": message}
+    )
+
+
 @router.post("/materials/{fingerprint}/files/{filename}", response_class=HTMLResponse, dependencies=_HTMX)
 def edit_save(
     fingerprint: str,
@@ -1471,6 +1483,13 @@ def edit_save(
       - No prep run owns the job (409 — the prep subprocess may rmtree the
         folder out from under the save): the stage is not 'prep_in_progress'
         and no prep or prep_phase_b task of the job is running
+
+    A Redo of the job that waits in the prep queue (#1523) would delete the edit when it starts, so its
+    row is removed after the gates and before the first write, and then the running check is repeated:
+    if the Redo claimed first, the save is the same 409; if the delete landed first, that row can no
+    longer claim. The answer then says that the job left the queue. A refused save keeps the row, and a
+    database locked by another writer refuses the save with nothing written. Other queued actions stay:
+    they do not delete the folder.
 
     Mutations:
       - One-shot {file}.bak captures the pre-edit content if not already present
@@ -1503,10 +1522,26 @@ def edit_save(
 
     stage_row = db.execute("SELECT id, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
     if stage_row is not None and actions.prep_is_running(db, stage_row["id"], stage_row["stage"]):
-        raise HTTPException(
-            status_code=409,
-            detail="prep is regenerating this folder; try again in a few minutes",
-        )
+        raise HTTPException(status_code=409, detail=_REGENERATING)
+
+    left_queue = False
+    if stage_row is not None:
+        # Read first: with no Redo queued, a save needs no write lock on the database.
+        entry = prep_queue.entry(db, stage_row["id"])
+        if entry is not None and entry.action == "redo":
+            try:
+                left_queue = prep_queue.remove(db, stage_row["id"], action="redo")
+            except sqlite3.OperationalError as exc:
+                db.rollback()
+                if not actions._locked(exc):
+                    raise
+                return _save_answer(request, next, "error", job_actions.NOTICES["save_busy"])
+            if left_queue:
+                prep_queue_worker.wake()
+        # Checked again also with no row found: a Redo that has just claimed took its row along.
+        stage = db.execute("SELECT stage FROM jobs WHERE id = ?", (stage_row["id"],)).fetchone()["stage"]
+        if actions.prep_is_running(db, stage_row["id"], stage):
+            raise HTTPException(status_code=409, detail=_REGENERATING)
 
     bak = target.with_suffix(target.suffix + ".bak")
     if not bak.exists():
@@ -1547,6 +1582,12 @@ def edit_save(
             # Catch-all for other subprocess infra failures (permission denied, etc).
             pandoc_error = f"pandoc invocation failed: {exc.strerror or type(exc).__name__}"
 
+    if left_queue:
+        # One sentence for both pages: why the job is no longer queued matters more than the file name.
+        if pandoc_error:
+            return _save_answer(request, next, "error", queue_words.SAVED_TOOK_OUT_NO_WORD)
+        return _save_answer(request, next, "success", queue_words.SAVED_TOOK_OUT)
+
     if wants_job_page(next):
         # Opened from the job page (#1400): one plain sentence, no filename,
         # clock or tool name.
@@ -1557,11 +1598,7 @@ def edit_save(
             )
         else:
             outcome, message = "success", "Saved."
-        return request.app.state.templates.TemplateResponse(
-            request=request,
-            name="jobs/_save_result.html",
-            context={"outcome": outcome, "message": message},
-        )
+        return _save_answer(request, next, outcome, message)
 
     saved_at = datetime.now(UTC).strftime("%H:%M UTC")
     if pandoc_error:
@@ -1572,10 +1609,4 @@ def edit_save(
     else:
         outcome = "success"
         message = f"Saved {filename} at {saved_at}."
-
-    templates = request.app.state.templates
-    return templates.TemplateResponse(
-        request=request,
-        name="config/_save_result.html",
-        context={"outcome": outcome, "message": message},
-    )
+    return _save_answer(request, next, outcome, message)
