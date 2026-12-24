@@ -29,6 +29,7 @@ changes may land in minor version bumps; patch releases carry fixes and may carr
 
 ### Fixed
 
+- **A refused search or email no longer makes findajob skip mail.** When Gmail would not run one of the searches, or would not hand over one of the emails, findajob could move past mail it never read, so a rejection or a job alert was missed. It now keeps its place and tries again on later runs, without downloading again the emails it already has. After 3 days it moves on. No migration is required. (#1444)
 - **The rejection check no longer searches the whole mailbox when its first look finds nothing.** With no rejection email in the last 30 days, every later check searched all of your email, and old rejections could turn up for review. It now reads on from where the first look ended. A rescan with `--since-days` no longer moves that place. No migration is required. (#1444)
 - **Next steps no longer reads through every saved job posting.** With a large database that made the page slow to load. (#1593)
 - **findajob starts faster.** Its Python code is now prepared when the image is built, not at every start. The image to download is larger. No migration is required. (#1593)
