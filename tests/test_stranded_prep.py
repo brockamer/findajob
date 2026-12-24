@@ -463,6 +463,22 @@ def test_main_runs_the_pass_after_both_reapers(db, monkeypatch):
     assert _events("watchdog_run")[0]["stranded_prep_reset"] == 0
 
 
+@pytest.mark.parametrize("start", ["scored", "briefing_ready"])
+def test_a_stranded_redo_returns_to_the_start(db, tmp_path, start):
+    """#1584: a research redo keeps the old folder, and a briefing in it does not decide the stage."""
+    folder = tmp_path / "companies" / "Acme_1"
+    job_id = _job(db, start, folder=folder, briefing=True)
+    claim = {"from_stages": (start,), "audit_old_value": start, "changed_by": actions.RESEARCH_REDO}
+    assert actions.claim_prep_slot(db, job_id, **claim) == "claimed"
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    assert _row(db, job_id) == (start, str(folder))
+    assert _stage_audit(db, job_id) == [(start, "prep_in_progress"), ("prep_in_progress", start)]
+    assert [e["to_stage"] for e in _events("watchdog_stranded_prep_reset")] == [start]
+
+
 # ── the strand paths the pass recovers ──────────────────────────────────────────
 
 

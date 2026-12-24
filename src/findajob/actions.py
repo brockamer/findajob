@@ -60,7 +60,8 @@ from findajob.classification import posting_missing
 from findajob.list_digest import list_digest
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 from findajob.prep.briefing import research_state
-from findajob.prep.failure_words import _drafts_failed_body, _research_failed_body
+from findajob.prep.failure_words import RedoStanding, _drafts_failed_body, _research_failed_body
+from findajob.prep.redo import _APPLIED_SNAPSHOT_RE, folder_contents
 from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
 
@@ -78,9 +79,6 @@ def _log_quietly(event: str, **fields: object) -> None:
         log_event(event, **fields)
     except Exception:  # noqa: BLE001
         pass
-
-
-_APPLIED_SNAPSHOT_RE = re.compile(r"\.applied-\d{4}-\d{2}-\d{2}\.md$")
 
 
 def _prep_folder(stored: str | None) -> str | None:
@@ -1063,6 +1061,64 @@ def bring_back_posted_again(db: sqlite3.Connection, listed: Mapping[str, str | N
     return SweepResult("done", count=len(landed))
 
 
+# ── a research redo goes back to where it started (#1584) ──
+
+RESEARCH_REDO = "research_redo"
+"""``audit_log.changed_by`` of the claim that starts a research-only Redo. The claim's ``old_value`` is the stage
+that a failed run returns to."""
+
+
+def research_redo_origin(conn: sqlite3.Connection, job_id: str) -> str | None:
+    """The stage the job's last prep claim came from when that claim started a research redo, else ``None``.
+
+    While the job is at ``prep_in_progress`` the last claim is the current run's. After that it is the last run's.
+    """
+    row = conn.execute(
+        "SELECT old_value, changed_by FROM audit_log "
+        "WHERE job_id=? AND field_changed='stage' AND new_value='prep_in_progress' ORDER BY id DESC LIMIT 1",
+        (job_id,),
+    ).fetchone()
+    return row[0] if row is not None and row[1] == RESEARCH_REDO else None
+
+
+def _restore_research_redo(
+    conn: sqlite3.Connection, job_id: str, guard: str, guard_params: Sequence[object]
+) -> str | None:
+    """Return a failed research redo to its starting stage, with ``prep_folder_path`` as it is (#1584).
+
+    The old research and its folder were never touched, so only the stage goes back. ``guard`` is the caller's
+    own SQL to AND into the ``UPDATE`` on ``jobs``. The write also needs the run's claim to still be the
+    job's newest stage row, so a claim that lands meanwhile wins.
+
+    ``None``: not a research redo, or its old research is gone, so the caller's own reset is right. ``""``:
+    a research redo, but the job moved on and nothing was written. The caller must then write nothing
+    either, because its own reset clears the path. Otherwise the stage the job went back to.
+    """
+    claim = conn.execute(
+        "SELECT id, old_value, new_value, changed_by FROM audit_log "
+        "WHERE job_id=? AND field_changed='stage' ORDER BY id DESC LIMIT 1",
+        (job_id,),
+    ).fetchone()
+    if claim is None or claim[2] != "prep_in_progress" or claim[3] != RESEARCH_REDO or not claim[1]:
+        return None
+    job = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if job is None or research_state(job[0], os.path.join(BASE, "companies")) == "missing":
+        return None
+    stage: str = claim[1]
+    now = datetime.now(UTC).isoformat()
+    cur = conn.execute(
+        "UPDATE jobs SET stage=?, stage_updated=?, updated_at=? WHERE id=? AND stage='prep_in_progress' "
+        "AND (SELECT MAX(id) FROM audit_log WHERE job_id=jobs.id AND field_changed='stage') = ?" + guard,
+        (stage, now, now, job_id, claim[0], *guard_params),
+    )
+    if cur.rowcount == 0:
+        conn.commit()  # release the no-op transaction
+        return ""
+    # Stage UPDATE + audit row commit together (#958).
+    write_audit(conn, job_id, "stage", "prep_in_progress", stage)
+    return stage
+
+
 def reset_prep_to_scored(
     conn: sqlite3.Connection,
     job_id: str,
@@ -1087,10 +1143,19 @@ def reset_prep_to_scored(
     ``running``; see :func:`findajob.background_tasks.prep_run_guard`. Without
     it the guard is the stage alone.
 
+    A failed research redo goes back to the stage it started from instead, with its folder
+    path kept (:func:`_restore_research_redo`, #1584).
+
     Returns True if the reset actually happened.
     """
     now = datetime.now(UTC).isoformat()
     guard, guard_params = prep_run_guard(task_id, require_running=require_running)
+    if from_stage == "prep_in_progress":
+        restored = _restore_research_redo(conn, job_id, guard, guard_params)
+        if restored:
+            log_event("prep_failed_reset", job_id=job_id, reason=reason, to_stage=restored)
+        if restored is not None:
+            return bool(restored)
     cur = conn.execute(
         "UPDATE jobs SET stage='scored', prep_folder_path=NULL, "
         "stage_updated=?, updated_at=? WHERE id=? AND stage=?" + guard,
@@ -1177,6 +1242,9 @@ def reset_stranded_prep(
     (``prep_stranded_move_failed``) and left: the next Continue finds the folder missing
     and returns the job to ``scored``.
 
+    A stranded research redo goes back to the stage it started from instead, and its folder stays
+    where it is, a stage directory included (:func:`_restore_research_redo`, #1584).
+
     Returns the stage the job moved to, or ``None`` when nothing was written.
     """
     from findajob.prep.briefing import find_briefing
@@ -1185,6 +1253,10 @@ def reset_stranded_prep(
     if row is None:
         return None
     stored = row[0]
+    guard = f" AND stage_updated IS ? AND prep_folder_path IS ? AND NOT {running_prep_sql('jobs.id')}"
+    restored = _restore_research_redo(conn, job_id, guard, (seen_stage_updated, stored))
+    if restored is not None:
+        return restored or None
     briefing = find_briefing(stored) if stored else None
     target = "briefing_ready" if briefing is not None else "scored"
     new_path: str | None = stored if target == "briefing_ready" else None
@@ -2165,7 +2237,8 @@ def _reset_after_launch_failure(db: sqlite3.Connection, job_id: str, kind: str, 
     Phase B goes back to ``briefing_ready``. Phase A uses the stranded pass's rule: back
     to ``briefing_ready`` with the path kept when the job's current folder holds a briefing
     (a reactivate-and-prep launch has just moved its folder back), else to ``scored`` with
-    the path cleared. The task is already failed, so the reset passes
+    the path cleared. A research redo goes through :func:`reset_prep_to_scored`, which returns it
+    to its starting stage (#1584). The task is already failed, so the reset passes
     ``require_running=False`` and keeps only the "no newer prep run" half of the run token:
     a newer claim is never overwritten. Best-effort: the caller re-raises the launch error
     either way, and the watchdog's stranded-job pass backstops a reset that fails.
@@ -2175,7 +2248,7 @@ def _reset_after_launch_failure(db: sqlite3.Connection, job_id: str, kind: str, 
     reason = "launch_failed"
     try:
         keep_briefing = kind == "prep_phase_b"
-        if not keep_briefing:
+        if not keep_briefing and research_redo_origin(db, job_id) is None:
             row = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
             keep_briefing = bool(row and row[0] and find_briefing(row[0]) is not None)
         if keep_briefing:
@@ -2374,6 +2447,78 @@ def _folder_holds_applied_snapshot(folder: str | None) -> bool:
     if not folder or not os.path.isdir(folder):
         return False
     return any(_APPLIED_SNAPSHOT_RE.search(name) for name in os.listdir(folder))
+
+
+RedoScope = Literal["all", "research", "sent", "interview_files", "unreadable"]
+
+
+def redo_scope(job: Any) -> RedoScope:
+    """What a Redo of the job would do, or why it is refused (#1584). Reads the folder, writes nothing.
+
+    ``job`` needs ``stage``, ``synthetic`` and ``prep_folder_path``. After a claim, give the stage from before
+    it: a folder that is gone means a full Redo only with the drafts ready.
+
+    ``all``: delete the folder, then run both phases. ``research``: run the research only and delete
+    nothing. The other three refuse: ``sent`` (the folder holds sent drafts), ``interview_files`` (a real
+    job without drafts has interview files, which new research would take off its page) and
+    ``unreadable`` (findajob cannot tell what a Redo would replace).
+    """
+    contents = folder_contents(job["prep_folder_path"], os.path.join(BASE, "companies"))
+    if contents == "unknown":
+        return "unreadable"
+    if contents == "sent":
+        return "sent"
+    if job["synthetic"] or contents == "drafts":
+        return "all"
+    if contents == "interview":
+        return "interview_files"
+    if contents == "gone" and job["stage"] == "materials_drafted":
+        return "all"
+    return "research"
+
+
+RESEARCH_REDO_FROM: tuple[str, ...] = ("scored", "briefing_ready", "materials_drafted")
+"""The stages at which the job page offers "Redo the research…" (#1584)."""
+
+
+def research_redo_offered(job: Any) -> bool:
+    """Whether the job page offers "Redo the research…" for the job as it is now (#1584). Read-only.
+
+    ``job`` needs ``stage``, ``synthetic``, ``prep_folder_path``, ``dupe_of`` and ``archived_at``. The page and
+    the failure notice both ask this, so a notice never names a button the page does not have. A running
+    prep or a place in the queue also hides the button, but only for a while, so they are left to the page:
+    when the notice goes out, the task of the run that failed is still ``running``.
+    """
+    if job["synthetic"] or job["dupe_of"] or job["archived_at"] is not None or job["stage"] not in RESEARCH_REDO_FROM:
+        return False
+    return (
+        redo_scope(job) == "research"
+        and research_state(job["prep_folder_path"], os.path.join(BASE, "companies")) == "ready"
+    )
+
+
+def failed_redo_standing(db: sqlite3.Connection, job_id: str) -> RedoStanding:
+    """What the notice about a failed research redo may say (#1584). Ask after the reset, just before sending.
+
+    ``gone``: the job has no old research any more, so its reset was the usual one. ``unsure``: findajob
+    cannot tell. ``kept``: the old research is there and the job points at it. ``offered``: the same, and the job page
+    offers to redo it. Never raises.
+    """
+    try:
+        cur = db.cursor()
+        cur.row_factory = sqlite3.Row
+        job = cur.execute(
+            "SELECT stage, synthetic, prep_folder_path, dupe_of, archived_at FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+    except sqlite3.Error:
+        return "unsure"
+    if job is None:
+        return "unsure"
+    state = research_state(job["prep_folder_path"], os.path.join(BASE, "companies"))
+    if state == "ready":
+        return "offered" if research_redo_offered(job) else "kept"
+    # At another stage the usual text would name a button that is not there.
+    return "gone" if state == "missing" and job["stage"] == "scored" else "unsure"
 
 
 def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: str) -> None:

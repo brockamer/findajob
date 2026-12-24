@@ -154,6 +154,24 @@ def test_a_briefing_on_disk_is_kept(world, kind):
     assert folder.is_dir()
 
 
+@pytest.mark.parametrize("start", ["scored", "briefing_ready"])
+def test_a_killed_redo_returns_to_the_start(world, start):
+    """#1584: a briefing on disk is the old research, so it does not say where the run started."""
+    job_id, task_id = world.seed()
+    folder = world.base / "companies" / "Acme_Sr_Ops_2026-05-13_120000"
+    folder.mkdir()
+    (folder / "Tester Briefing - Acme - Sr Ops - 20260513-120000.md").write_text("# Briefing\n\nBody.")
+    world.db.execute("UPDATE jobs SET prep_folder_path=? WHERE id=?", (str(folder), job_id))
+    audit.write_audit(world.db, job_id, "stage", start, "prep_in_progress", changed_by=actions.RESEARCH_REDO)
+    _leftover(world, job_id, task_id)
+
+    assert _pass(world) == 1
+
+    _freed(world, job_id, task_id, to=start)
+    path = world.db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
+    assert path == str(folder)
+
+
 def test_a_full_run_killed_in_phase_b_frees_its_task_and_leaves_the_job(world):
     job_id, task_id = world.seed(stage="briefing_ready")
     _leftover(world, job_id, task_id)
