@@ -538,6 +538,7 @@ def test_after_a_hide_the_same_card_shows_and_the_count_stays(
     [
         ("?action_error=spend_ceiling", job_actions.NOTICES["spend_ceiling"]),
         ("?action_error=moved", decide.MOVED),
+        ("?action_error=interview_running", job_actions.NOTICES["interview_running"]),
         ("?action_error=hide_empty", job_actions.NOTICES["hide_empty"]),
         ("?action_error=hide_pattern", job_actions.NOTICES["hide_pattern"]),
         ("?action_error=hide_failed", job_actions.NOTICES["hide_failed"]),

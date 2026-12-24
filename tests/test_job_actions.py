@@ -825,6 +825,7 @@ EXPECTED_CODES = {
     "redo_unreadable",
     "redo_interview_files",
     "prep_running",
+    "interview_running",
     "undo_expired",
     "stale",
     "pick_job",

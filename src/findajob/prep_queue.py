@@ -60,20 +60,32 @@ def order_sql(job_ref: str) -> str:
     return f"COALESCE((SELECT 1 + (hold_reason IS NOT NULL) {row}), 0), (SELECT id {row})"
 
 
+# The queue's action -> the kinds of running task of the same job that refuse its start, here and in the claim
+# (:func:`findajob.actions.claim_prep_slot`). An interview-prep run can be buying the company research that
+# ``research`` and ``bring_back`` would buy again (#1614). A Redo deletes the folder the others write into.
+BLOCKED_BY: dict[str, tuple[str, ...]] = {
+    "research": (*PREP_TASK_KINDS, "interview_prep"),
+    "bring_back": (*PREP_TASK_KINDS, "interview_prep"),
+    "write": PREP_TASK_KINDS,
+    "redo": (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS),
+}
+
+
 def add(db: sqlite3.Connection, job_id: str, action: str, stage: str, agreed: Agreed | None = None) -> bool:
     """Put a job at the back of the line and commit. ``True`` when a row was added.
 
     One statement requires the job to be at ``stage`` (the one the caller read), not archived
-    and with no running prep task. A Redo deletes the job's folder, so it also needs no running
-    task that writes there, such as a podcast. ``False`` means one of those no longer holds, or
-    the job already has a row, which keeps its action, what was agreed and its place.
+    and with no running task that refuses this action (:data:`BLOCKED_BY`). ``False`` means one of
+    those no longer holds, or the job already has a row, which keeps its action, what was agreed and
+    its place.
 
     A Redo needs ``agreed``, written by the same statement, because its start may delete drafts only
     when the user was told so (#1584). A Redo without it, or another action with it, raises.
     """
     if (action == "redo") != (agreed is not None):
         raise ValueError(f"prep_queue.add: action {action!r} with agreed={agreed!r}")
-    blocked_by = (*PREP_TASK_KINDS, *FOLDER_TASK_KINDS) if action == "redo" else PREP_TASK_KINDS
+    # An unknown action goes on to the table's CHECK, which refuses it.
+    blocked_by = BLOCKED_BY.get(action, PREP_TASK_KINDS)
     cur = db.execute(
         "INSERT INTO prep_queue (job_id, action, agreed) "
         "SELECT id, ?, ? FROM jobs WHERE id = ? AND stage = ? AND archived_at IS NULL "

@@ -62,7 +62,8 @@ CHECK_UNSURE = "findajob wasn't sure about this one. Have a look yourself."
 
 
 # A choice route's refusal code, as the deck says it: the job has changed, so the deck moves on
-# (the job page's "Here's where it is now." would be false on a deck). Every other code passes through.
+# (the job page's "Here's where it is now." would be false on a deck). Every other code passes through:
+# ``interview_running`` keeps the card and says so, because the job is still in the deck (#1614).
 DECIDE_CODE_MAP = {"stale": "moved", "prep_running": "moved"}
 
 
@@ -74,6 +75,7 @@ DECIDE_CODE_MAP = {"stale": "moved", "prep_running": "moved"}
 # nothing and is never echoed.
 _ERROR_NOTICES: dict[str, str] = {
     "moved": MOVED,
+    "interview_running": job_actions.NOTICES["interview_running"],
     "search_failed": SEARCH_FAILED,
     "resume_failed": pause_words.RESUME_FAILED,
     **{

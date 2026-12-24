@@ -230,6 +230,7 @@ VARIANTS = [
         absent=("Your drafts stopped", "Check this one"),
     ),
     _notice("moved", MOVED),
+    _notice("interview_running", "findajob is still working on this job. Try again when it finishes."),
     _notice("spend_ceiling", BUDGET),
     _notice("hide_empty", "Write what to hide first."),
     _notice("hide_pattern", "findajob couldn't read that pattern."),
