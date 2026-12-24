@@ -124,6 +124,7 @@ PLAIN_FORM_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/keep-as-backup"),
         ("POST", "/jobs/{fingerprint}/keep"),
         ("POST", "/jobs/{fingerprint}/unarchive"),
+        ("POST", "/jobs/{fingerprint}/leave-queue"),
         ("POST", "/settings/archive-old/"),
         ("POST", "/settings/archive-old/undo/{batch}"),
         ("POST", "/jobs/{fingerprint}/hide-like-this"),

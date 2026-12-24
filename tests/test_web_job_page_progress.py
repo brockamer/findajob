@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from findajob import actions
 from tests.job_page_seed import client_for, make_base, seed_job
 
 TRIGGER = "every 10s [document.visibilityState === 'visible' && !document.querySelector('dialog[open]')]"
@@ -22,6 +23,24 @@ def _task(base: Path, job_id: str, kind: str, status: str = "running") -> None:
     conn = sqlite3.connect(base / "pipeline.db")
     try:
         conn.execute("INSERT INTO background_tasks (kind, job_id, status) VALUES (?, ?, ?)", (kind, job_id, status))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _enqueue(base: Path, job_id: str, hold: str | None = None) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, 'research', ?)", (job_id, hold))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _sql(base: Path, sql: str) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(sql)
         conn.commit()
     finally:
         conn.close()
@@ -121,3 +140,59 @@ def test_the_page_and_the_route_agree(base: Path) -> None:
             conn.commit()
         finally:
             conn.close()
+
+
+# ── a job that waits to be prepped (#1523) ─────────────────────────────────────
+
+QUEUED = "/jobs/fp/progress?queued=1"
+
+
+def test_a_job_in_line_answers_204_and_a_change_of_place_does_not_reload(base: Path) -> None:
+    _enqueue(base, seed_job(base, fingerprint="first"))
+    _enqueue(base, seed_job(base))
+    client = client_for(base)
+    assert client.get(QUEUED, headers=HX).status_code == 204
+    _sql(base, "DELETE FROM prep_queue WHERE job_id='id-first'")
+    assert client.get(QUEUED, headers=HX).status_code == 204
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE jobs SET stage='prep_in_progress' WHERE id='id-fp'",
+        "UPDATE prep_queue SET hold_reason='budget'",
+        "DELETE FROM prep_queue",
+    ],
+    ids=["started", "held", "left"],
+)
+def test_the_queued_page_reloads_once_the_job_is_no_longer_in_line(base: Path, change: str) -> None:
+    _enqueue(base, seed_job(base))
+    _sql(base, change)
+    r = client_for(base).get(QUEUED, headers=HX)
+    assert (r.status_code, r.headers.get("HX-Refresh")) == (200, "true")
+
+
+def test_the_queued_poll_without_htmx_redirects_and_an_unknown_job_is_404(base: Path) -> None:
+    _enqueue(base, seed_job(base))
+    client = client_for(base)
+    r = client.get(QUEUED, follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (303, "/jobs/fp/")
+    assert client.get("/jobs/nope/progress?queued=1", headers=HX).status_code == 404
+
+
+def test_the_page_polls_for_a_job_in_line_and_not_for_a_held_one(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(actions, "waiting_block", lambda db: None)
+    _enqueue(base, seed_job(base))
+    client = client_for(base)
+    assert f'hx-get="{QUEUED}"' in client.get("/jobs/fp/").text
+    _sql(base, "UPDATE prep_queue SET hold_reason='budget'")
+    assert "/jobs/fp/progress" not in client.get("/jobs/fp/").text
+
+
+def test_a_running_job_is_polled_as_running(base: Path) -> None:
+    """Prep of a job in line can only be running when something outside the queue started it."""
+    job_id = seed_job(base, stage="briefing_ready")
+    _enqueue(base, job_id)
+    _task(base, job_id, "prep")
+    text = client_for(base).get("/jobs/fp/").text
+    assert 'hx-get="/jobs/fp/progress"' in text and "queued=1" not in text

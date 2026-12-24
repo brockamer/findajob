@@ -25,15 +25,34 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from findajob import actions, config_loader, posting_tidy, prep_queue_worker, search_pause, urlcheck, user_rules
+from findajob import (
+    actions,
+    config_loader,
+    posting_tidy,
+    prep_queue,
+    prep_queue_worker,
+    search_pause,
+    urlcheck,
+    user_rules,
+)
 from findajob.background_tasks import find_active_for_subject
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
+from findajob.llm import free_mode
 from findajob.llm.tts import gemini_key_usable
 from findajob.prep.briefing import has_kept_briefing
 from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
-from findajob.web import accept_offer, decide, job_actions, job_documents, job_story, posting_view, return_to
+from findajob.web import (
+    accept_offer,
+    decide,
+    job_actions,
+    job_documents,
+    job_story,
+    posting_view,
+    queue_words,
+    return_to,
+)
 from findajob.web.all_jobs import ListState, origin_from
 from findajob.web.all_jobs_bulk import LIST_CHANGED
 from findajob.web.company_history import fetch_company_history, history_for_row
@@ -82,7 +101,7 @@ _COMMON_ERRORS = {
     "already_generating": "This is already being made. Give it a minute.",
     "spend_ceiling": job_actions.BUDGET_USED_UP,
     "generation_failed": "That didn't work. Try again later.",
-    "posting_missing": "This needs the job description, and the saved one is missing or too short.",
+    "posting_missing": job_actions.POSTING_NEEDED,
     "missing_artifacts": (
         "Your briefing and interview notes need to be ready first. "
         "If the notes are still being written, try again in a minute."
@@ -252,23 +271,44 @@ def _research_in_flight(db: sqlite3.Connection, job_id: str, stage: str) -> bool
     )
 
 
+def _daily_limit_line(action: str) -> str:
+    """The daily free limit's sentence while it stops a queued ``action`` from starting, else "" (#1523).
+
+    The pause is read first, so a page view with no pause asks nothing else. The "needs paid models"
+    refusal is not a daily limit, and is left out.
+    """
+    if free_mode.active_pause() is None:
+        return ""
+    sentence = _free_mode_notice("free_mode_refused", (actions._QUEUE_KINDS[action],))
+    return "" if sentence == free_mode.D6_SENTENCE else sentence
+
+
 @router.get("/jobs/{fingerprint}/progress")
 def job_progress(
     fingerprint: str,
     request: Request,
+    queued: str = "",
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
     """The job page's poll (#1138): 204 while work is in flight, else an empty 200 that reloads the page.
 
     htmx does not swap a 204, so the page stays as it is; ``HX-Refresh: true`` on the 200 makes
     htmx reload it. A request without ``HX-Request`` (a pasted address) goes to the job page.
+
+    The page of a job in line for prep (#1523) asks with ``queued=1``: 204 while the job is in line, so
+    the page reloads once it starts, is held or leaves the queue, and not when only its place changes.
     """
     row = db.execute("SELECT id, stage FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="job not found")
     if not request.headers.get("HX-Request"):
         return RedirectResponse(job_page_url(fingerprint), status_code=303)
-    if _research_in_flight(db, row["id"], row["stage"] or ""):
+    if queued == "1":
+        entry = prep_queue.entry(db, row["id"])
+        waits = entry is not None and entry.hold_reason is None
+    else:
+        waits = _research_in_flight(db, row["id"], row["stage"] or "")
+    if waits:
         return Response(status_code=204)
     return Response(status_code=200, headers={"HX-Refresh": "true"})
 
@@ -279,6 +319,8 @@ def job_page(
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> HTMLResponse:
+    # Read before the job: a job that starts in between then shows as running, not as New with no poll (#1523).
+    queue = prep_queue.rows(db)
     row = db.execute(f"SELECT {_COLUMNS} FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="job not found")
@@ -301,6 +343,9 @@ def job_page(
     dupe = bool(row["dupe_of"])
     drafting = stage == "prep_in_progress" and find_active_for_subject(db, row["id"], "prep_phase_b") is not None
     set_aside = job_actions.set_aside_by_findajob(db, row["id"], stage, dupe)
+    queue_entry = next((e for e in queue if e.job_id == row["id"]), None)
+    if stage == "prep_in_progress" or row["archived_at"] is not None:
+        queue_entry = None
     # A stored reason that has since been renamed shows in its current words; the row is not rewritten.
     try:
         reasons = load_reject_reasons()[0]
@@ -382,6 +427,7 @@ def job_page(
         drafting=drafting,
         set_aside=set_aside,
         accepted=accepted,
+        queue=None if queue_entry is None else "held" if queue_entry.hold_reason else "in_line",
     )
 
     learned = None
@@ -390,6 +436,7 @@ def job_page(
         if learned is not None and learned.count <= 0:
             learned = None
 
+    prep_running = actions.prep_is_running(db, row["id"], stage)
     panel = job_actions.build_panel(
         stage=stage,
         synthetic=synthetic,
@@ -397,16 +444,34 @@ def job_page(
         has_briefing=kept_briefing,
         interrupted=job_actions.interrupted_prep(db, row["id"], stage, kept_briefing),
         set_aside=set_aside,
-        prep_running=actions.prep_is_running(db, row["id"], stage),
+        prep_running=prep_running,
         reasons=reasons,
         current_reason=row["reject_reason"] or "",
         short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
         weak_match=actions.is_weak_match(row["relevance_score"]),
         accepted=accepted,
     )
+    posting_note = job_actions.posting_note(
+        stage=stage, synthetic=synthetic, dupe=dupe, prep_running=prep_running, posting=row["raw_jd_text"]
+    )
     if row["archived_at"] is not None:
         # An archived job offers only Bring back: no Research or Applied on a job the user's lists leave out (#1465).
         panel = job_actions.archived_panel()
+        posting_note = ""
+    if queue_entry is not None:
+        held = queue_entry.hold_reason is not None
+        panel = job_actions.queued_panel(
+            panel,
+            queue_words.waiting_rows(queue)[row["id"]],
+            queue_entry.action,
+            # Redo deletes the prep folder only, never an outreach job's own briefing folder.
+            has_drafts=prep_folder is not None and job_documents.has_kind(docs, "drafts"),
+            has_research=prep_folder is not None and has_briefing,
+            limit_line="" if held else _daily_limit_line(queue_entry.action),
+            # It can make a web request, so only for a held job. This connection has no open transaction.
+            block=actions.waiting_block(db) if held else None,
+            held_count=sum(e.hold_reason is not None for e in queue),
+        )
     # The sheet is read only when the panel offers the button: at Offer, not accepted, not archived.
     accept_sheet = None
     if any(b.sheet == job_actions.SHEET_ACCEPT for b in panel.buttons):
@@ -419,12 +484,16 @@ def job_page(
         paused = search_pause.state(request.app.state.base_root).paused
         accept_card = accept_offer.result_lines(db, row["id"], outcome, paused=paused)
     action_notice = _action_notice(query.get("action_error", ""))
+    if action_notice == job_actions.REDO_NO_POSTING:
+        posting_note = ""  # the notice already says it
     notes_notice = ""
     if query.get("done") == "notes_saved":
         # "Notes saved." shows by the notes (the redirect lands there); an error notice stays in the actions block.
         notes_notice = job_actions.done_notice("notes_saved")
     else:
         done = query.get("done", "")
+        if done == return_to.LEFT_QUEUE and queue_entry is not None:
+            done = ""  # back in the queue since
         action_notice = (
             action_notice or job_actions.done_notice(done) or accept_offer.done_notice(done, stage, accepted)
         )
@@ -466,6 +535,7 @@ def job_page(
         "voice_lines": job_documents.cover_voice_lines(folder, docs),
         "day_of": _saved_day,
         "panel": panel,
+        "posting_note": posting_note,
         "accept_sheet": accept_sheet,
         "accept_words": accept_offer,
         "accept_card": accept_card,
@@ -479,6 +549,7 @@ def job_page(
         "back": {"href": origin.list_url(), "label": origin.back_label},
         "origin_query": origin.query(),
         "in_flight": _research_in_flight(db, row["id"], stage),
+        "in_line": queue_entry is not None and queue_entry.hold_reason is None,
     }
     return request.app.state.templates.TemplateResponse(request=request, name="jobs/job.html", context=context)
 
@@ -506,10 +577,10 @@ def job_page(
 # A job page opened from a list carries its origin (``?from=jobs&<list state>``, ``?from=next`` or the deck's
 # ``?from=decide&n=…&skip=…``, #1461).
 # ``later``, ``pass``, ``they-passed`` and ``withdrew`` that finish (``outcome`` ``done``, or ``already`` for a
-# second click) with a valid origin answer 303 to that list instead, with ``?done=<code>&job=<fingerprint>`` for
-# its one-line result and Undo (``_to_list``). The order is ``next=decide``, then ``next=next``, then
-# ``_to_list``, then the job page; a refusal, ``lost_race``, an HTMX request and a post with no valid origin stay
-# on the job page.
+# second click), and ``leave-queue`` that took the job out (``done`` only, #1523), with a valid origin answer 303
+# to that list instead, with ``?done=<code>&job=<fingerprint>`` for its one-line result and Undo (``_to_list``).
+# The order is ``next=decide``, then ``next=next``, then ``_to_list``, then the job page; a refusal, ``lost_race``,
+# an HTMX request and a post with no valid origin stay on the job page.
 
 _ACTIONS_ANCHOR = "#actions"
 _NOTES_ANCHOR = "#notes"
@@ -955,6 +1026,29 @@ def unarchive(
             return to_list
     done = return_to.BROUGHT_BACK if result.outcome == "done" else None
     return _back(fingerprint, done=done, error=error, origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/leave-queue")
+def leave_queue(
+    request: Request,
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """Take the job out of the prep queue (#1523): one ``request_leave_prep_queue`` call.
+
+    A job that has just started answers ``stale`` on the job page, and its run goes on. ``already`` (no row
+    and nothing running) can be a second click, but also a job that ran since a list was loaded, so it goes
+    to the job page and claims nothing.
+    """
+    result = actions.request_leave_prep_queue(db, fingerprint)
+    error = _error_code(result)
+    if result.outcome != "done":
+        return _back(fingerprint, error=error, origin=origin)
+    prep_queue_worker.wake()
+    if (to_list := _to_list(request, fingerprint, "", origin, result, return_to.LEFT_QUEUE)) is not None:
+        return to_list
+    return _back(fingerprint, done=return_to.LEFT_QUEUE, origin=origin)
 
 
 @router.post("/jobs/{fingerprint}/bring-back-research")

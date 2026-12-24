@@ -5,6 +5,8 @@
   origin_query (the list the page was opened from, as "?from=...", appended to every form address, #1461).
   Every button is a one-button form to /jobs/{fp}/<route>. Pass and Change reason are menus of
   reason chips (one form each); the buttons that confirm first open a sheet (_sheets.html).
+  A job in the prep queue (#1523) also shows panel.queue_lines and, when it can, the start button, whose form
+  goes to /jobs/start-waiting. posting_note says that the saved posting is missing or too short, or is "".
   The block always renders so the #actions anchor works after a redirect.
 #}
 {% from "ui/_components.html" import button, sheet_trigger, toast %}
@@ -21,6 +23,10 @@
   {% if toast_message %}{{ toast(toast_message, base ~ "/undo-applied" ~ oq) }}{% endif %}
   {% if panel.heading %}<h2>{{ panel.heading }}</h2>{% endif %}
   {% if panel.line %}<p>{{ panel.line }}</p>{% endif %}
+  {% for line in panel.queue_lines %}<p>{{ line }}</p>{% endfor %}
+  {% if panel.see_spending and not labels.is_budget_notice(action_notice) %}<p>{{ button(labels.SEE_SPENDING, "ghost", href=labels.SPENDING_URL, size="sm") }}</p>{% endif %}
+  {% if panel.start_label %}<form class="inline-form" method="post" action="/jobs/start-waiting"><input type="hidden" name="job" value="{{ fp }}"><button class="btn primary" type="submit">{{ panel.start_label }}</button></form>{% endif %}
+  {% if posting_note %}<p>{{ posting_note }}</p>{% endif %}
   {% if not panel.empty %}
   <div class="job-buttons">
     {% for b in panel.buttons %}

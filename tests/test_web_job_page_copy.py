@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from findajob import config_loader
+from findajob import actions, config_loader
 from findajob.web import job_actions, job_story
 from tests.job_page_seed import add_stage, client_for, make_base, make_folder, seed_cost, seed_job
 from tests.plain_copy import assert_plain, visible_text
@@ -247,6 +247,33 @@ def _enriched(base: Path) -> None:
     _job(base, "enriched", None, [])
 
 
+def _queue(base: Path, action: str, hold: str | None = None) -> None:
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute(
+            "INSERT INTO prep_queue (job_id, action, hold_reason) VALUES ('id-fp', ?, ?)",
+            (action, hold),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _queued_redo(base: Path) -> None:
+    _drafts_ready(base)
+    _queue(base, "redo")
+
+
+def _held_for_budget(base: Path) -> None:
+    """Budget only: the approved credit words name OpenRouter, which ``assert_plain`` refuses."""
+    _found(base)
+    _queue(base, "research", "budget")
+
+
+def _no_posting(base: Path) -> None:
+    _job(base, "scored", None, [], raw_jd_text=None)
+
+
 def _seed_task(base: Path, job_id: str, kind: str, status: str) -> None:
     conn = sqlite3.connect(base / "pipeline.db")
     try:
@@ -283,6 +310,10 @@ VARIANTS: list[tuple[str, Callable[[Path], None], str]] = [
     ("writing-at-briefing-ready", _writing_while_briefing_ready, "Briefing ready"),
     ("rejected-with-the-old-label", _rejected_with_the_old_label, "You passed"),
     ("not-selected-after-a-reattribution", _not_selected_after_a_board_reattribution, "They passed"),
+    # Jobs that wait to be prepped, and one that cannot be (#1523).
+    ("queued-redo", _queued_redo, "Queued"),
+    ("held-for-budget", _held_for_budget, "Waiting"),
+    ("no-posting", _no_posting, "New"),
 ]
 
 # Stage codes that must never reach the page: every code with an underscore, plus the one-word
@@ -299,7 +330,10 @@ def test_the_code_list_is_the_one_in_the_ruling() -> None:
 
 
 @pytest.mark.parametrize(("name", "build", "pill"), VARIANTS, ids=[v[0] for v in VARIANTS])
-def test_copy_is_plain_in_every_job_state(base: Path, name: str, build: Callable[[Path], None], pill: str) -> None:
+def test_copy_is_plain_in_every_job_state(
+    base: Path, monkeypatch: pytest.MonkeyPatch, name: str, build: Callable[[Path], None], pill: str
+) -> None:
+    monkeypatch.setattr(actions, "waiting_block", lambda db: None)  # the real one can ask OpenRouter
     build(base)
     fp = "fp"
     r = client_for(base).get(f"/jobs/{fp}/")

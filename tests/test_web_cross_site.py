@@ -264,6 +264,7 @@ JOB_ROUTE_STAGES: dict[str, str] = {
     "keep-as-backup": "withdrawn",
     "keep": "manual_review",
     "unarchive": "applied",
+    "leave-queue": "scored",
     "hide-like-this": "scored",
     "notes": "scored",
     "posting": "applied",
@@ -298,6 +299,7 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/keep-as-backup"),
         ("POST", "/jobs/{fingerprint}/keep"),
         ("POST", "/jobs/{fingerprint}/unarchive"),
+        ("POST", "/jobs/{fingerprint}/leave-queue"),
         ("POST", "/jobs/{fingerprint}/hide-like-this"),
         ("POST", "/jobs/{fingerprint}/notes"),
         ("POST", "/jobs/{fingerprint}/posting"),
@@ -369,6 +371,13 @@ def _seed_for_route(base: Path, route: str) -> None:
         cols = {"raw_jd_text": None, "prep_folder_path": str(folder)}
     job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route], **cols)
     seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
+    if route == "leave-queue":  # there is a row to take out only if one is added first
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            conn.execute("INSERT INTO prep_queue (job_id, action) VALUES (?, 'research')", (job_id,))
+            conn.commit()
+        finally:
+            conn.close()
     if route == "not-accepted":  # there is a mark to take back only if one is written first
         conn = sqlite3.connect(base / "pipeline.db")
         try:
@@ -438,7 +447,7 @@ def test_every_job_page_post_rejects_cross_site(
     def snapshot() -> tuple[object, ...]:
         conn = sqlite3.connect(base / "pipeline.db")
         try:
-            tables = ("jobs", "audit_log", "feedback_log", "background_tasks", "notes_history")
+            tables = ("jobs", "audit_log", "feedback_log", "background_tasks", "notes_history", "prep_queue")
             rows = tuple(tuple(map(tuple, conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall())) for t in tables)
         finally:
             conn.close()

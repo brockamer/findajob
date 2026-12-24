@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 from findajob import actions, config_loader, prep_queue_worker
 from findajob.config_loader import title_pattern_matches
+from findajob.llm import free_mode
 from findajob.spend_ceiling import LaunchGateRefusal
 from findajob.web import job_actions
 from findajob.web.routes import jobs as jobs_routes
@@ -1947,3 +1948,236 @@ def test_return_to_helpers() -> None:
     assert return_to.decide_url(n=3, skip=[], error="moved") == "/decide/?n=3&action_error=moved"
     assert return_to.decide_url(n=1001, skip=["../x"]) == "/decide/"
     assert return_to.decide_url(n=-1, skip=[]) == "/decide/"
+
+
+# ── a job that waits to be prepped (#1523) ─────────────────────────────────────
+
+TAKE_OUT = "Take out of the queue"
+STALE = "This job changed since the page loaded. Here's where it is now."
+OVER_BUDGET = "Your monthly budget is used up, so this job is waiting. You can start it when there is budget again."
+BUDGET_BACK = "This job is waiting because your monthly budget ran out. There is budget again, so you can start it now."
+NO_CREDIT = "Your OpenRouter credit is used up, so this job is waiting. You can start it when you have added credit."
+CREDIT_ENDED = (
+    "This job is waiting because your OpenRouter credit ran out. If you have added credit, you can start it now."
+)
+KEEPS_DRAFTS = "Your current drafts stay until it starts. Then findajob deletes them and writes new ones."
+KEEPS_RESEARCH = "Your current research stays until it starts. Then findajob deletes it and does new research."
+NEEDS_POSTING = "This needs the job description, and the saved one is missing or too short."
+
+
+@pytest.fixture()
+def block(monkeypatch: pytest.MonkeyPatch) -> dict[str, typing.Any]:
+    """``waiting_block`` faked: ``block["now"]`` is its answer and ``block["calls"]`` counts it."""
+    state: dict[str, typing.Any] = {"now": None, "calls": 0}
+
+    def _fake(db: sqlite3.Connection) -> object:
+        assert not db.in_transaction
+        state["calls"] += 1
+        return state["now"]
+
+    monkeypatch.setattr(actions, "waiting_block", _fake)
+    return state
+
+
+def _pill(html: str) -> str:
+    found = re.search(r'<span class="pill[^"]*">([^<]*)</span>', html)
+    assert found
+    return found.group(1)
+
+
+@pytest.mark.parametrize(
+    ("ahead", "line"),
+    [(0, "Queued: starts next."), (1, "Queued: starts after 1 other."), (3, "Queued: starts after 3 others.")],
+)
+def test_a_job_in_line_shows_its_place_and_asks_no_block(
+    client: TestClient, base: Path, block: dict[str, typing.Any], ahead: int, line: str
+) -> None:
+    _enqueue(base, seed_job(base, fingerprint="held"), "research", hold="budget")
+    for i in range(ahead):
+        _enqueue(base, seed_job(base, fingerprint=f"a{i}"), "research")
+    _enqueue(base, seed_job(base), "research")
+    html = _page(client)
+    assert _pill(html) == "Queued" and line in visible_text(_actions_block(html))
+    assert _form_button(html, "leave-queue", TAKE_OUT)
+    assert "/jobs/start-waiting" not in html
+    assert block["calls"] == 0
+
+
+@pytest.mark.parametrize(
+    ("now", "hold", "line", "start"),
+    [
+        ("budget", "budget", OVER_BUDGET, False),
+        ("budget", "credit", OVER_BUDGET, False),
+        ("credit", "budget", NO_CREDIT, False),
+        (None, "budget", BUDGET_BACK, True),
+        (None, "credit", CREDIT_ENDED, True),
+    ],
+)
+def test_a_held_job_says_why_and_offers_the_start_only_when_nothing_blocks(
+    client: TestClient, base: Path, block: dict[str, typing.Any], now: str | None, hold: str, line: str, start: bool
+) -> None:
+    block["now"] = now
+    _enqueue(base, seed_job(base), "research", hold=hold)
+    html = _page(client)
+    text = visible_text(_actions_block(html))
+    assert _pill(html) == "Waiting" and line in text
+    assert ("Start the waiting job" in text) == start == ('action="/jobs/start-waiting"' in html)
+    assert ("See spending" in text) == (now == "budget")
+    assert _form_button(html, "leave-queue", TAKE_OUT)
+    assert block["calls"] == 1
+
+
+def test_the_start_button_counts_every_held_job_and_names_this_one(
+    client: TestClient, base: Path, block: dict[str, typing.Any]
+) -> None:
+    _enqueue(base, seed_job(base, fingerprint="line"), "research")
+    _enqueue(base, seed_job(base, fingerprint="other"), "research", hold="credit")
+    _enqueue(base, seed_job(base), "research", hold="budget")
+    assert re.search(
+        r'<form[^>]*action="/jobs/start-waiting"[^>]*><input type="hidden" name="job" value="fp">'
+        r"<button[^>]*>Start all 2 waiting jobs</button>",
+        _page(client),
+    )
+
+
+def test_a_budget_refusal_on_a_held_job_shows_one_spending_button(
+    client: TestClient, base: Path, block: dict[str, typing.Any]
+) -> None:
+    block["now"] = "budget"
+    _enqueue(base, seed_job(base), "research", hold="budget")
+    html = _page(client, "?action_error=spend_ceiling")
+    assert visible_text(_actions_block(html)).count("See spending") == 1
+
+
+def test_an_unqueued_job_asks_no_block_while_others_are_held(
+    client: TestClient, base: Path, block: dict[str, typing.Any]
+) -> None:
+    _enqueue(base, seed_job(base, fingerprint="other"), "research", hold="budget")
+    seed_job(base)
+    html = _page(client)
+    assert _pill(html) == "New" and TAKE_OUT not in html and block["calls"] == 0
+
+
+@pytest.mark.parametrize("hold", [None, "budget"], ids=["in-line", "held"])
+def test_a_waiting_redo_says_what_it_will_delete(
+    client: TestClient, base: Path, block: dict[str, typing.Any], hold: str | None
+) -> None:
+    drafts = make_folder(base, "drafts", {"Pat Doe Resume - Lakeside.md": "R", "Pat Doe Briefing - Lakeside.md": "B"})
+    research = make_folder(base, "research", {"Pat Doe Briefing - Lakeside.md": "B"})
+    for fp, stage, folder, action in (
+        ("d", "materials_drafted", drafts, "redo"),
+        ("r", "briefing_ready", research, "redo"),
+        ("w", "briefing_ready", research, "write"),
+    ):
+        _enqueue(base, seed_job(base, fingerprint=fp, stage=stage, prep_folder_path=str(folder)), action, hold=hold)
+    d, r, w = (visible_text(_actions_block(_page(client, fp=fp))) for fp in ("d", "r", "w"))
+    assert KEEPS_DRAFTS in d and KEEPS_RESEARCH not in d
+    assert KEEPS_RESEARCH in r and KEEPS_DRAFTS not in r
+    assert KEEPS_DRAFTS not in w and KEEPS_RESEARCH not in w
+
+
+@pytest.mark.parametrize(
+    ("stage", "action", "gone", "kept"),
+    [
+        ("scored", "research", ["research"], ["later"]),
+        ("manual_review", "research", ["research"], ["keep", "later"]),
+        ("briefing_ready", "write", ["write"], ["applied", "later"]),
+        ("materials_drafted", "redo", ["redo-drafts"], ["applied", "later"]),
+        ("waitlisted", "bring_back", ["bring-back", "bring-back-research"], []),
+    ],
+)
+def test_a_queued_page_drops_only_the_routes_that_start_prep(
+    client: TestClient, base: Path, stage: str, action: str, gone: list[str], kept: list[str]
+) -> None:
+    _enqueue(base, seed_job(base, stage=stage), action)
+    html = _page(client)
+    posts = {a.split("?")[0].rsplit("/", 1)[1] for a in re.findall(r'<form[^>]*action="(/jobs/fp/[^"]*)"', html)}
+    assert not posts & set(gone), posts
+    assert {"leave-queue", "pass", *kept} <= posts, posts
+
+
+@pytest.mark.parametrize("kind", ["prep", "prep_phase_b"])
+def test_the_daily_limit_follows_the_place_while_it_holds_the_job(
+    client: TestClient, base: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    asked: list[str] = []
+
+    def _refuse(asked_kind: str, **_kw: object) -> str:
+        asked.append(asked_kind)
+        return "The free limit is used up."
+
+    monkeypatch.setattr("findajob.web.routes.materials.launch_refusal", _refuse)
+    monkeypatch.setattr(free_mode, "active_pause", lambda *_a, **_k: None)
+    write = kind == "prep_phase_b"
+    _enqueue(base, seed_job(base, stage="briefing_ready" if write else "scored"), "write" if write else "research")
+    assert "The free limit" not in _page(client) and asked == []
+
+    monkeypatch.setattr(free_mode, "active_pause", lambda *_a, **_k: object())
+    assert "Queued: starts next. The free limit is used up." in visible_text(_actions_block(_page(client)))
+    assert asked == [kind]
+
+    monkeypatch.setattr("findajob.web.routes.materials.launch_refusal", lambda _k, **_kw: free_mode.D6_SENTENCE)
+    assert free_mode.D6_SENTENCE not in _page(client)
+
+
+def test_keep_on_a_queued_check_this_one_job_leaves_it_queued(client: TestClient, base: Path) -> None:
+    _enqueue(base, seed_job(base, stage="manual_review"), "research")
+    r = _post(client, "keep")
+    assert (r.status_code, r.headers["location"]) == (303, BACK)
+    assert _stage(base) == "scored" and _queue(base) == [("id-fp", "research", None)]
+
+
+@pytest.mark.parametrize("hold", [None, "credit"], ids=["in-line", "held"])
+def test_take_out_removes_the_row_wakes_the_worker_and_says_so(
+    client: TestClient, base: Path, wakes: list[None], hold: str | None
+) -> None:
+    _enqueue(base, seed_job(base), "research", hold=hold)
+    r = _post(client, "leave-queue")
+    assert (r.status_code, r.headers["location"]) == (303, "/jobs/fp/?done=left_queue#actions")
+    assert _queue(base) == [] and _stage(base) == "scored" and len(wakes) == 1
+    html = _page(client, "?done=left_queue")
+    assert "Taken out of the queue" in visible_text(_actions_block(html))
+    assert _form_button(html, "research", "Research it")
+
+
+def test_the_taken_out_notice_is_gone_once_the_job_is_queued_again(client: TestClient, base: Path) -> None:
+    _enqueue(base, seed_job(base), "research")
+    assert "Taken out of the queue" not in _page(client, "?done=left_queue")
+
+
+def test_take_out_of_a_job_that_just_started_says_it_changed_and_the_run_goes_on(
+    client: TestClient, base: Path, wakes: list[None]
+) -> None:
+    job_id = seed_job(base, stage="prep_in_progress")
+    _seed_task(base, job_id)
+    r = client.post("/jobs/fp/leave-queue?from=jobs&view=researching")
+    assert r.headers["location"] == "/jobs/fp/?from=jobs&view=researching&action_error=stale#actions"
+    assert _stage(base) == "prep_in_progress" and wakes == []
+    assert [t["status"] for t in _q(base, "SELECT status FROM background_tasks")] == ["running"]
+    assert STALE in visible_text(_page(client, "?action_error=stale"))
+
+
+def test_take_out_with_a_locked_database_says_busy_and_keeps_the_row(
+    client: TestClient, base: Path, wakes: list[None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enqueue(base, seed_job(base), "research")
+    monkeypatch.setattr(actions, "request_leave_prep_queue", lambda db, fp: actions.ActionResult("busy"))
+    r = _post(client, "leave-queue")
+    assert r.headers["location"] == "/jobs/fp/?action_error=save_busy#actions"
+    assert _queue(base) == [("id-fp", "research", None)] and wakes == []
+    text = visible_text(_page(client, "?action_error=save_busy"))
+    assert "findajob is busy right now. Try again in a minute." in text
+
+
+def test_take_out_of_an_unknown_job_is_404(client: TestClient) -> None:
+    assert _post(client, "leave-queue", fp="nope").status_code == 404
+
+
+def test_the_page_says_when_prep_has_no_posting_to_work_from(client: TestClient, base: Path) -> None:
+    seed_job(base, stage="materials_drafted", raw_jd_text=None)
+    seed_job(base, fingerprint="good", stage="materials_drafted")
+    seed_job(base, fingerprint="arch", raw_jd_text=None, archived_at="2026-03-11T10:00:00+00:00")
+    assert NEEDS_POSTING in visible_text(_actions_block(_page(client)))
+    assert NEEDS_POSTING not in _page(client, fp="good") and NEEDS_POSTING not in _page(client, fp="arch")
+    # The refused Redo says the same in its own words, so the page says it once.
+    assert NEEDS_POSTING not in _page(client, "?action_error=redo_no_posting")
