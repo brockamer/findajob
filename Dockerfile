@@ -66,11 +66,6 @@ FROM python:3.12-slim-bookworm
 ARG TARGETARCH
 ARG SUPERCRONIC_VERSION=v0.2.29
 
-# Build SHA — baked in at image build time so /config/gmail/ disclosure
-# banner links audit URLs to the exact commit running.
-ARG BUILD_SHA=main
-ENV FINDAJOB_BUILD_SHA=${BUILD_SHA}
-
 # System packages in a single layer. gosu is Debian's drop-privilege helper —
 # used by the entrypoint to exec the scheduler as a non-root user matching
 # the host's PUID:PGID.
@@ -146,6 +141,12 @@ RUN chmod +x /entrypoint.sh
 # Copied last among the app files: it changes on nearly every PR, and an earlier
 # layer would invalidate the cache for src/, scripts/, config/ and docs/.
 COPY CHANGELOG.md /app/CHANGELOG.md
+
+# Build SHA — baked in at image build time so /config/gmail/ disclosure
+# banner links audit URLs to the exact commit running. It differs in every build,
+# so keep it below every RUN and COPY: a RUN after it runs again each time (#1593).
+ARG BUILD_SHA=main
+ENV FINDAJOB_BUILD_SHA=${BUILD_SHA}
 
 # Path resolution — tell src/findajob/paths.py where we live.
 ENV JSP_BASE=/app
