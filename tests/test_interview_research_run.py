@@ -367,6 +367,7 @@ def test_a_name_too_long_to_save_stops_before_any_call(world: World) -> None:
 
 
 def test_a_slash_in_the_users_name_stops_before_any_call(world: World) -> None:
+    """``read_file_prefix`` takes a slash out of the name (#1616), so it is replaced here to test the check itself."""
     folder = world.folder(SENT)
     for stored in (str(folder), None):  # a slash in the job's own names is taken out of them
         assert can_save(stored, world.root, company="Lakeside/Supply", title="Rail/Road Coordinator")

@@ -683,12 +683,15 @@ def _clear_posting(client: TestClient, fingerprint: str) -> None:
 
 # ── /regenerate handler ───────────────────────────────────────────────────
 
+# A Redo deletes only a folder that holds drafts (#1584).
+REDO_DRAFT = "Tester Resume - Acme Corp - Senior Ops - 1.pdf"
+
 
 class TestRegenerate:
     def _seed_prep_folder(self, client: TestClient, fingerprint: str) -> Path:
         folder = client._tmp_path / "companies" / f"Acme_regen_{fingerprint}"
         folder.mkdir(parents=True)
-        (folder / "resume.pdf").touch()
+        (folder / REDO_DRAFT).touch()
         conn = sqlite3.connect(client._db_path)
         conn.execute(
             "UPDATE jobs SET prep_folder_path=? WHERE fingerprint=?",
@@ -729,6 +732,7 @@ class TestRegenerate:
         companies = client._tmp_path / "companies"
         own = companies / "Acme_regen_own"
         own.mkdir(parents=True)
+        (own / REDO_DRAFT).touch()
         neighbour = companies / "Acme_regen_neighbour"
         neighbour.mkdir()
         applied_twin = companies / "_applied" / "Acme_regen_own"
@@ -750,7 +754,11 @@ class TestRegenerate:
         ["", ".", "./", "_applied", "_rejected", "_waitlisted", ".stale", "_applied/_rejected", "_applied/"],
     )
     def test_stale_row_naming_root_or_stage_dir_deletes_nothing(self, client: TestClient, popen_calls, tail):
-        """#1388: a damaged stale row never remaps onto the companies root or a whole stage directory."""
+        """#1388: a damaged stale row never remaps onto the companies root or a whole stage directory.
+
+        A path that names no folder reads as gone, and the Redo starts. The others cannot be told, so they are
+        refused before anything is written (#1584).
+        """
         companies = client._tmp_path / "companies"
         kept = [
             companies / "Kept_top_2026-01-01_120000",
@@ -766,7 +774,8 @@ class TestRegenerate:
 
         response = client.post("/board/jobs/fp_drafted/regenerate")
 
-        assert response.status_code == 200
+        assert response.status_code == (409 if tail else 200)
+        assert len(popen_calls) == (0 if tail else 1)
         for folder in kept:
             assert folder.is_dir(), folder
 
@@ -803,7 +812,7 @@ class TestRegenerate:
             "Your drafts are unchanged."
         )
         assert response.headers[TOAST_DETAIL_HEADER] == "1"
-        assert (folder / "resume.pdf").is_file()
+        assert (folder / REDO_DRAFT).is_file()
         assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
         assert _fetch_queue(client) == [] and wakes == [] and popen_calls == []
 
@@ -883,7 +892,7 @@ class TestRegenerateFromMaterials:
 
         assert response.status_code == 303
         assert response.headers["location"] == "/jobs/fp_drafted/?action_error=redo_no_posting#actions"
-        assert (folder / "resume.pdf").is_file()
+        assert (folder / REDO_DRAFT).is_file()
         assert _fetch_stage(client, "fp_drafted") == "materials_drafted"
         assert _fetch_queue(client) == [] and wakes == [] and popen_calls == []
 

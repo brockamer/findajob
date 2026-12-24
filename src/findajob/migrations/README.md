@@ -57,6 +57,7 @@ Rules for the file:
 - **A rebuild of `prep_queue` drops `prep_queue_leave` first and recreates it last.** The
   trigger is on `jobs` and names `prep_queue`, so the rename fails while it points at a
   table that is not there.
+- **A rebuild of `prep_queue` copies `agreed`.** A queued Redo without it reads as one that may delete drafts.
 - **Rebuild unconditionally.** Every database, whether fresh, live, restored from an old
   backup or legacy, runs the same statements. Do not probe for a shape.
 

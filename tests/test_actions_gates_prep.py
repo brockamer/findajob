@@ -11,6 +11,7 @@ refusal that leaked a write or a launch shows up here and not only through a rou
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -26,6 +27,8 @@ from tests.fetch_stand_ins import FETCH_STAND_INS
 SPEND = LaunchGateRefusal(ceiling_usd=50.0, current_sum_usd=51.23)
 FREE_SENTENCE = "The free limit is used up for today."
 REAL_POSTING = "Coordinate weekly deliveries across two warehouses and lead the operations team."
+DRAFT = "Tester Resume - Acme - Sr Ops - 20260513-120000.md"
+GUIDE = "Tester Study Guide - Acme - Sr Ops - 20260513-120000.md"
 
 
 @pytest.fixture()
@@ -421,6 +424,7 @@ class TestRequestRegenerate:
     def test_done_deletes_folder_claims_and_launches_full_prep(self, db, popen_calls, tmp_path):
         folder = tmp_path / "companies" / "Acme_1"
         _job(db, "materials_drafted", folder=folder, briefing=True)
+        (folder / DRAFT).write_text("draft")
         r = actions.request_regenerate(db, "fp")
         assert (r.outcome, r.stage) == ("done", "prep_in_progress")
         assert not folder.exists()
@@ -500,6 +504,373 @@ class TestRequestRegenerate:
         assert actions.request_regenerate(db, "nope", refusals_first=True).outcome == "not_found"
         _job(db, "prep_in_progress")
         assert actions.request_regenerate(db, "fp", refusals_first=True).outcome == "already"
+
+
+# ── a Redo on a job without drafts redoes the research only (#1584) ───────────
+
+REDO_FROM = ["scored", "briefing_ready", "materials_drafted"]
+
+
+def _files(folder: Path) -> dict[str, str]:
+    return {p.name: p.read_text() for p in folder.iterdir()}
+
+
+def _stage_rows(db: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    return [
+        tuple(r)
+        for r in db.execute(
+            "SELECT old_value, new_value, changed_by FROM audit_log WHERE field_changed='stage' ORDER BY id"
+        )
+    ]
+
+
+@pytest.fixture()
+def removed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every folder a Redo tried to delete; none is."""
+    calls: list[str] = []
+    monkeypatch.setattr(actions.shutil, "rmtree", lambda path, *_a, **_k: calls.append(str(path)))
+    return calls
+
+
+def _refuse_to_list(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """``chmod`` does nothing for root, so listing ``folder`` is made to fail."""
+    real = os.scandir
+
+    def _scandir(path: object = ".") -> object:
+        if not isinstance(path, int) and os.fspath(path) == str(folder):  # type: ignore[call-overload]
+            raise PermissionError(str(folder))
+        return real(path)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+
+def _before_the_claim(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> None:
+    """``change`` happens after the gate's checks and just before its claim."""
+    real_claim = actions.claim_prep_slot
+
+    def _claim(*args, **kwargs) -> str:
+        change()
+        return real_claim(*args, **kwargs)
+
+    monkeypatch.setattr(actions, "claim_prep_slot", _claim)
+
+
+class TestResearchRedo:
+    def _researched(self, db: sqlite3.Connection, tmp_path: Path, stage: str = "briefing_ready", **job) -> Path:
+        folder = tmp_path / "companies" / "Acme_1"
+        _job(db, stage, folder=folder, briefing=True, **job)
+        return folder
+
+    def _assert_handed_back(self, db, popen_calls, removed, *, stage: str, mark: str) -> None:
+        """The claim landed and was undone: two audit rows, and nothing else is different."""
+        assert _stage(db) == stage
+        assert _flag_and_folder(db) == _AS_INSERTED[(id(db), "fp")]
+        assert _stage_rows(db) == [(stage, "prep_in_progress", mark), ("prep_in_progress", stage, "system")]
+        assert (_tasks(db), popen_calls, removed) == ([], [], [])
+        assert not db.in_transaction
+
+    @pytest.mark.parametrize("research_only", [False, True])
+    @pytest.mark.parametrize("stage", REDO_FROM)
+    def test_redo_without_drafts_runs_phase_a_and_deletes_nothing(
+        self, db, popen_calls, removed, tmp_path, stage, research_only
+    ):
+        folder = self._researched(db, tmp_path, stage)
+        files = _files(folder)
+
+        r = actions.request_regenerate(db, "fp", research_only=research_only)
+
+        assert r == ActionResult("done", stage="prep_in_progress")
+        assert _files(folder) == files and removed == []
+        assert _flag_and_folder(db) == (1, str(folder))
+        assert _tasks(db) == [("prep", "running")]
+        [launched] = popen_calls
+        assert "--phase=a" in launched
+        assert _stage_rows(db) == [(stage, "prep_in_progress", actions.RESEARCH_REDO)]
+        assert actions.research_redo_origin(db, "id_fp") == stage
+
+    @pytest.mark.parametrize("synthetic", [0, 1], ids=["real job with drafts", "outreach job without"])
+    def test_redo_with_drafts_is_unchanged(self, db, popen_calls, tmp_path, synthetic):
+        folder = self._researched(db, tmp_path, "materials_drafted", synthetic=synthetic)
+        if not synthetic:
+            (folder / DRAFT).write_text("draft")
+
+        assert actions.request_regenerate(db, "fp").outcome == "done"
+
+        assert not folder.exists()
+        assert _flag_and_folder(db) == (1, None)
+        [launched] = popen_calls
+        assert not any(a.startswith("--phase") for a in launched)
+        assert _stage_rows(db) == [("materials_drafted", "prep_in_progress", "system")]
+        assert actions.research_redo_origin(db, "id_fp") is None
+
+    def test_a_gone_folder_with_the_drafts_ready_runs_both_phases(self, db, popen_calls, tmp_path):
+        self._researched(db, tmp_path, "materials_drafted")
+        gone = str(tmp_path / "companies" / "Acme_gone")
+        db.execute("UPDATE jobs SET prep_folder_path=? WHERE id='id_fp'", (gone,))
+        db.commit()
+
+        assert actions.request_regenerate(db, "fp").outcome == "done"
+
+        assert _flag_and_folder(db) == (1, None)
+        assert not any(a.startswith("--phase") for a in popen_calls[0])
+
+    @pytest.mark.parametrize("refusals_first", [False, True])
+    @pytest.mark.parametrize("research_only", [False, True])
+    @pytest.mark.parametrize("synthetic", [0, 1])
+    def test_an_unreadable_folder_is_refused_and_nothing_changes(
+        self, db, popen_calls, removed, tmp_path, monkeypatch, synthetic, research_only, refusals_first
+    ):
+        folder = self._researched(db, tmp_path, "materials_drafted", synthetic=synthetic)
+        _refuse_to_list(monkeypatch, folder)
+
+        r = actions.request_regenerate(db, "fp", research_only=research_only, refusals_first=refusals_first)
+
+        assert r == ActionResult("redo_unreadable")
+        assert folder.is_dir() and removed == [] and _queue(db) == []
+        _assert_untouched(db, popen_calls, stage="materials_drafted")
+
+    @pytest.mark.parametrize("stage", REDO_FROM)
+    def test_drafts_that_land_before_the_claim_undo_it(self, db, popen_calls, removed, tmp_path, monkeypatch, stage):
+        """A run that failed back to the same stage can leave draft files between the two reads."""
+        folder = self._researched(db, tmp_path, stage)
+        _before_the_claim(monkeypatch, lambda: (folder / DRAFT).write_text("draft"))
+
+        assert actions.request_regenerate(db, "fp") == ActionResult("redo_changed")
+
+        assert (folder / DRAFT).read_text() == "draft"
+        self._assert_handed_back(db, popen_calls, removed, stage=stage, mark=actions.RESEARCH_REDO)
+
+    def test_drafts_that_go_before_the_claim_undo_it(self, db, popen_calls, removed, tmp_path, monkeypatch):
+        """The other way round: the user agreed to a full Redo, and the folder now holds research only."""
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        (folder / DRAFT).write_text("draft")
+        _before_the_claim(monkeypatch, (folder / DRAFT).unlink)
+
+        assert actions.request_regenerate(db, "fp") == ActionResult("redo_changed")
+
+        self._assert_handed_back(db, popen_calls, removed, stage="materials_drafted", mark="system")
+
+    def test_a_folder_that_goes_with_the_drafts_ready_undoes_a_research_redo(
+        self, db, popen_calls, removed, tmp_path, monkeypatch
+    ):
+        """The second answer needs the stage from before the claim, or a gone folder would still read as research."""
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        _before_the_claim(monkeypatch, lambda: folder.rename(tmp_path / "elsewhere"))
+
+        assert actions.request_regenerate(db, "fp") == ActionResult("redo_changed")
+
+        self._assert_handed_back(db, popen_calls, removed, stage="materials_drafted", mark=actions.RESEARCH_REDO)
+
+    @pytest.mark.parametrize("drafts", [False, True])
+    def test_a_folder_that_becomes_unreadable_after_the_claim_undoes_it(
+        self, db, popen_calls, removed, tmp_path, monkeypatch, drafts
+    ):
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        if drafts:
+            (folder / DRAFT).write_text("draft")
+        _before_the_claim(monkeypatch, lambda: _refuse_to_list(monkeypatch, folder))
+
+        assert actions.request_regenerate(db, "fp") == ActionResult("redo_unreadable")
+
+        assert folder.is_dir()
+        mark = "system" if drafts else actions.RESEARCH_REDO
+        self._assert_handed_back(db, popen_calls, removed, stage="materials_drafted", mark=mark)
+
+    @pytest.mark.parametrize("research_only", [False, True])
+    @pytest.mark.parametrize("stage", REDO_FROM)
+    def test_interview_files_refuse_a_research_redo(self, db, popen_calls, removed, tmp_path, stage, research_only):
+        folder = self._researched(db, tmp_path, stage)
+        (folder / GUIDE).write_text("guide")
+
+        r = actions.request_regenerate(db, "fp", research_only=research_only)
+
+        assert r == ActionResult("redo_interview_files")
+        assert (folder / GUIDE).is_file() and removed == [] and _queue(db) == []
+        _assert_untouched(db, popen_calls, stage=stage)
+
+    def test_interview_files_that_land_before_the_claim_undo_it(self, db, popen_calls, removed, tmp_path, monkeypatch):
+        folder = self._researched(db, tmp_path)
+        _before_the_claim(monkeypatch, lambda: (folder / GUIDE).write_text("guide"))
+
+        assert actions.request_regenerate(db, "fp") == ActionResult("redo_interview_files")
+
+        assert (folder / GUIDE).is_file()
+        self._assert_handed_back(db, popen_calls, removed, stage="briefing_ready", mark=actions.RESEARCH_REDO)
+
+    def test_a_full_redo_with_interview_files_is_unchanged(self, db, popen_calls, tmp_path):
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        (folder / DRAFT).write_text("draft")
+        (folder / GUIDE).write_text("guide")
+
+        assert actions.request_regenerate(db, "fp").outcome == "done"
+
+        assert not folder.exists()
+        assert not any(a.startswith("--phase") for a in popen_calls[0])
+
+    @pytest.mark.parametrize(
+        ("stage", "change"),
+        [
+            ("materials_drafted", "drafts"),
+            ("briefing_ready", "drafts"),
+            ("briefing_ready", "outreach"),
+            ("briefing_ready", "no folder"),
+            ("materials_drafted", "no folder"),
+            ("briefing_ready", "no briefing"),
+            ("briefing_ready", "archived"),
+            ("briefing_ready", "duplicate"),
+            ("manual_review", ""),
+            ("waitlisted", ""),
+            ("rejected", ""),
+        ],
+    )
+    def test_the_new_button_never_starts_a_full_redo(self, db, popen_calls, removed, tmp_path, stage, change):
+        folder = self._researched(db, tmp_path, stage)
+        if change == "drafts":
+            (folder / DRAFT).write_text("draft")
+        elif change == "no briefing":
+            [briefing] = folder.iterdir()
+            briefing.unlink()
+        elif change:
+            column = {
+                "outreach": "synthetic=1",
+                "no folder": "prep_folder_path=NULL",
+                "archived": "archived_at='2026-03-12T10:00:00+00:00'",
+                "duplicate": "dupe_of='x'",
+            }[change]
+            db.execute(f"UPDATE jobs SET {column} WHERE id='id_fp'")
+            db.commit()
+        before = _flag_and_folder(db)
+
+        assert actions.request_regenerate(db, "fp", research_only=True) == ActionResult("redo_changed")
+
+        assert folder.is_dir() and removed == [] and _queue(db) == []
+        assert (_stage(db), _flag_and_folder(db)) == (stage, before)
+        assert (_tasks(db), popen_calls, _stage_rows(db)) == ([], [], [])
+
+    @pytest.mark.parametrize("queue", ["free", "full", "others in line"])
+    @pytest.mark.parametrize("refusals_first", [False, True])
+    @pytest.mark.parametrize("change", ["drafts", "no folder"])
+    def test_a_click_agreed_as_research_never_starts_a_full_redo(
+        self, db, popen_calls, removed, tmp_path, change, refusals_first, queue
+    ):
+        """The older pages' confirm: the text said research only, and the scope is a full Redo by now."""
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        if change == "drafts":
+            (folder / DRAFT).write_text("draft")
+        else:
+            db.execute("UPDATE jobs SET prep_folder_path=NULL WHERE id='id_fp'")
+            db.commit()
+        if queue == "full":
+            _fill_queue(db)
+        elif queue == "others in line":
+            _job(db, "scored", fp="first")
+            _in_line(db, "first")
+        files, before = _files(folder), _flag_and_folder(db)
+
+        r = actions.request_regenerate(db, "fp", agreed="research", refusals_first=refusals_first)
+
+        assert r == ActionResult("redo_changed")
+        assert _files(folder) == files and removed == []
+        assert prep_queue.entry(db, "id_fp") is None
+        assert (_stage(db), _flag_and_folder(db)) == ("materials_drafted", before)
+        assert (_tasks(db), popen_calls, _stage_rows(db)) == ([], [], [])
+
+    def test_drafts_that_land_after_the_check_undo_a_click_agreed_as_research(
+        self, db, popen_calls, removed, tmp_path, monkeypatch
+    ):
+        folder = self._researched(db, tmp_path, "materials_drafted")
+        _before_the_claim(monkeypatch, lambda: (folder / DRAFT).write_text("draft"))
+
+        assert actions.request_regenerate(db, "fp", agreed="research") == ActionResult("redo_changed")
+
+        assert (folder / DRAFT).read_text() == "draft"
+        self._assert_handed_back(db, popen_calls, removed, stage="materials_drafted", mark=actions.RESEARCH_REDO)
+
+    @pytest.mark.parametrize(
+        ("asked", "drafts", "agreed"),
+        [
+            ({"research_only": True}, False, "research"),
+            ({"agreed": "research"}, False, "research"),
+            # Told "deleted", but there are no drafts: the page of the waiting job says the research stays.
+            ({}, False, "research"),
+            ({}, True, "all"),
+        ],
+    )
+    @pytest.mark.parametrize("full", [True, False])
+    def test_the_row_remembers_what_the_user_agreed_to(self, db, popen_calls, tmp_path, asked, drafts, agreed, full):
+        """Whether a full cap or a job in line sent the click to the queue. A second click changes nothing."""
+        folder = self._researched(db, tmp_path)
+        if drafts:
+            (folder / DRAFT).write_text("draft")
+        if full:
+            _fill_queue(db)
+        else:
+            _job(db, "scored", fp="first")
+            _in_line(db, "first")
+
+        assert actions.request_regenerate(db, "fp", **asked).outcome == "queued"
+        second = {"agreed": "all" if agreed == "research" else "research"}
+        # A click for less than the folder now asks for is refused before the queue. Either way the row stays.
+        assert actions.request_regenerate(db, "fp", **second).outcome == ("redo_changed" if drafts else "queued")
+
+        row = prep_queue.entry(db, "id_fp")
+        assert row is not None and (row.action, row.agreed) == ("redo", agreed)
+        assert popen_calls == []
+        assert db.execute("SELECT COUNT(*) FROM audit_log WHERE job_id='id_fp'").fetchone()[0] == 0
+
+    @pytest.mark.parametrize("research_only", [False, True])
+    @pytest.mark.parametrize(
+        ("refusal", "outcome"),
+        [
+            ("spend", "spend_ceiling"),
+            ("free", "free_refused"),
+            ("posting", "redo_research_no_posting"),
+            ("sent", "sent_kept"),
+            ("podcast", "prep_running"),
+            ("full", "queued"),
+        ],
+    )
+    def test_each_redo_refusal_applies_to_research(
+        self, db, popen_calls, removed, tmp_path, monkeypatch, refusal, outcome, research_only
+    ):
+        folder = self._researched(db, tmp_path, jd="too short" if refusal == "posting" else REAL_POSTING)
+        asked: list[str] = []
+        if refusal == "spend":
+            monkeypatch.setattr("findajob.spend_ceiling.check_launch_gate", lambda _db: SPEND)
+        elif refusal == "free":
+            # Free mode and used-up credit both answer here.
+            monkeypatch.setattr(
+                "findajob.llm.free_mode.launch_refusal", lambda kind, **_kw: asked.append(kind) or FREE_SENTENCE
+            )
+        elif refusal == "sent":
+            (folder / DRAFT.replace(".md", ".applied-2026-05-14.md")).write_text("sent")
+        elif refusal == "podcast":
+            _seed_running(db, "podcast")
+        elif refusal == "full":
+            _fill_queue(db)
+
+        assert actions.request_regenerate(db, "fp", research_only=research_only).outcome == outcome
+
+        assert asked == (["prep"] if refusal == "free" else [])
+        assert folder.is_dir() and removed == [] and popen_calls == []
+        assert _queue(db) == ([("id_fp", "redo", None)] if refusal == "full" else [])
+        assert _stage(db) == "briefing_ready"
+        assert _flag_and_folder(db) == _AS_INSERTED[(id(db), "fp")]
+        assert _stage_rows(db) == []
+
+    def test_a_launch_that_fails_returns_to_the_start(self, db, tmp_path, monkeypatch):
+        folder = self._researched(db, tmp_path, "scored")
+
+        def _boom(*_a, **_k):
+            raise OSError("no more processes")
+
+        monkeypatch.setattr(actions.subprocess, "Popen", _boom)
+        with pytest.raises(OSError, match="no more processes"):
+            actions.request_regenerate(db, "fp", research_only=True)
+
+        assert _stage(db) == "scored"
+        assert _flag_and_folder(db)[1] == str(folder)
+        assert folder.is_dir()
 
 
 # ── request_reactivate_and_prep ───────────────────────────────────────────────
@@ -602,7 +973,7 @@ _CLICKS: dict[str, tuple[Callable[..., ActionResult], str]] = {
 
 def _in_line(db: sqlite3.Connection, fp: str, action: str = "research", *, hold: str | None = None) -> None:
     """Give the job a queue row, in line or held."""
-    assert prep_queue.add(db, f"id_{fp}", action, _stage(db, fp))
+    assert prep_queue.add(db, f"id_{fp}", action, _stage(db, fp), "all" if action == "redo" else None)
     db.execute("UPDATE prep_queue SET hold_reason=? WHERE job_id=?", (hold, f"id_{fp}"))
     db.commit()
 
@@ -875,6 +1246,7 @@ class TestRedoNeedsAPosting:
             _fill_queue(db)
         folder = tmp_path / "companies" / "Acme_1"
         _job(db, "materials_drafted", folder=folder, briefing=True, jd=jd)
+        (folder / DRAFT).write_text("draft")
         files = sorted(p.name for p in folder.iterdir())
 
         assert actions.request_regenerate(db, "fp") == ActionResult("redo_no_posting")

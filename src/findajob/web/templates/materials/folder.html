@@ -168,7 +168,9 @@
 </aside>
 
 {# Regenerate action — replaces the prep folder and re-runs the entire prep
-   pipeline. Click reveals a warning + confirm to avoid accidental destruction. #}
+   pipeline, or without drafts re-runs the research only (#1584). Click reveals
+   what will happen + confirm to avoid accidental destruction. redo_refused says
+   why the server would refuse it, and then there is nothing to confirm. #}
 <aside class="mb-5 border border-amber-200 bg-amber-50 rounded-md px-4 py-3"
        x-data="{ confirming: false }">
   <div class="flex items-center justify-between gap-4">
@@ -202,13 +204,25 @@
   </div>
   {% if stage != 'prep_in_progress' and not prep_running %}
   <div class="mt-3 pt-3 border-t border-amber-200" x-show="confirming" x-cloak>
+    {% if redo_refused or redo_research_confirm %}
+    <p class="text-sm text-amber-900 mb-3">{{ redo_refused or redo_research_confirm }}</p>
+    {% else %}
     <p class="text-sm text-amber-900 mb-3">
       <span class="font-semibold">This replaces the existing materials.</span>
       The current resume, cover letter, briefing, recruiter critique, and
       outreach drafts in this folder will be deleted and rebuilt from scratch.
       The job description is preserved.
     </p>
+    {% endif %}
+    {% if redo_refused %}
+    <button type="button"
+            class="inline-flex items-center px-3 py-1.5 rounded text-sm font-medium border border-slate-300 text-slate-700 hover:bg-white"
+            @click="confirming = false">
+      Cancel
+    </button>
+    {% else %}
     <form method="POST" action="/materials/{{ fingerprint }}/regenerate" class="flex items-center gap-2">
+      {% if redo_research_confirm %}<input type="hidden" name="agreed" value="research">{% endif %}
       <button type="submit"
               class="inline-flex items-center px-3 py-1.5 rounded text-sm font-medium bg-amber-700 hover:bg-amber-800 text-white">
         Yes — replace and regenerate
@@ -219,6 +233,7 @@
         Cancel
       </button>
     </form>
+    {% endif %}
   </div>
   {% endif %}
 </aside>

@@ -103,6 +103,27 @@ def test_reap_prep_marks_failed_and_resets_jobs_stage(db, _patch_log):
     assert task_status == "failed"
 
 
+@pytest.mark.parametrize("start", ["scored", "briefing_ready"])
+def test_a_watchdog_stop_returns_to_the_start(db, tmp_path, start):
+    """#1584: a research redo stopped at the time limit goes back to its starting stage, old folder kept."""
+    folder = tmp_path / "companies" / "Acme_1"
+    folder.mkdir(parents=True)
+    (folder / "Tester Briefing - Acme - Ops - 1.md").write_text("# Briefing")
+    job_id = _insert_job(db, stage=start)
+    db.execute("UPDATE jobs SET prep_folder_path=? WHERE id=?", (str(folder), job_id))
+    db.commit()
+    claim = {"from_stages": (start,), "audit_old_value": start, "changed_by": actions.RESEARCH_REDO}
+    assert actions.claim_prep_slot(db, job_id, **claim) == "claimed"
+    task_id = record_start(db, job_id=job_id, kind="prep")
+    _backdate_task(db, task_id, minutes_ago=KIND_TIMEOUT_MINUTES["prep"] + 1)
+
+    assert watchdog.reap_prep(db) == 1
+
+    row = db.execute("SELECT stage, prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    assert tuple(row) == (start, str(folder))
+    assert db.execute("SELECT status FROM background_tasks WHERE id=?", (task_id,)).fetchone()[0] == "failed"
+
+
 def test_reap_prep_leaves_fresh_rows_alone(db, _patch_log):
     """A prep row inside the timeout window is not reaped."""
     job_id = _insert_job(db, stage="prep_in_progress")

@@ -750,7 +750,8 @@ def test_restore_of_pre_0021_backup_still_succeeds(fresh_base: Path, monkeypatch
             # (0022 and 0024 add jobs columns, 0025 adds rapidapi_quota, 0026 adds linkedin_company_waits,
             # 0027 adds dead_boards, 0028 adds title_rule_checks and title_rule_decisions, 0029 adds posting_checks,
             # 0030 adds an index on jobs.archived_at, which must go before the column,
-            # 0031 adds prep_queue and its trigger on jobs, 0032 adds two more indexes on the archive columns).
+            # 0031 adds prep_queue and its trigger on jobs, 0032 adds two more indexes on the archive columns,
+            # 0034 adds a column to prep_queue).
             conn.executescript(
                 "DROP TABLE gmail_credential_links; "
                 "DROP TABLE rapidapi_quota; "

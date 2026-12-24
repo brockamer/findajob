@@ -70,6 +70,33 @@ def _missing_body(what: str) -> str:
     )
 
 
+# #1584: a failed research redo. What stopped, then what to do next.
+REDO_TAIL = "Open the job from All jobs and choose Redo the research to try again."
+REDO_BODIES = {
+    "subprocess_failed": ("The research stopped because of an error.", REDO_TAIL),
+    "spend_ceiling": (
+        "The research stopped because you reached your monthly AI spending cap.",
+        "Raise the cap in Settings, or wait until next month, then open the job from All jobs "
+        "and choose Redo the research.",
+    ),
+    "db_error": ("The research stopped because findajob could not read its saved data.", REDO_TAIL),
+    "jd_unavailable": (
+        "The research could not start because the saved job description is missing or too short.",
+        "Add the job again on the Add a job page with the full description pasted in, "
+        "then choose Redo the research on the job.",
+    ),
+    "validation_failed": ("The research came back incomplete, so it was not kept.", REDO_TAIL),
+}
+
+
+STANDINGS: tuple[failure_words.RedoStanding, ...] = ("gone", "unsure", "kept", "offered")
+
+
+def _redo_texts(first: str, what_next: str) -> dict[str, str]:
+    kept = f"{first} Your earlier research is still there."
+    return {"unsure": first, "kept": kept, "offered": f"{kept} {what_next}"}
+
+
 # A reason code (``word_word``), a phase prefix (``A:``), a path, an exit code or a command.
 _CODE_SHAPES = re.compile(r"(?i)\w_\w|\b[AB]:|/|\bexit\b|\.md\b|\.py\b|\d|\bpandoc\b|\bstage\b")
 
@@ -79,6 +106,12 @@ def _all_bodies() -> list[str]:
     bodies += [orch._drafts_failed_body(r) for r in DRAFTS_BODIES]
     bodies += [orch._drafts_failed_body("some_new_reason")]
     bodies += [orch._missing_files_body(profile=p, resume=r) for p, r in MISSING_BODIES]
+    bodies += [orch._redo_failed_body(r, standing) for r in REDO_BODIES for standing in STANDINGS]
+    bodies += [
+        orch._missing_files_body(profile=p, resume=r, standing=standing)
+        for p, r in MISSING_BODIES
+        for standing in STANDINGS
+    ]
     bodies += [orch._drafts_unfinished_body(role) for role in ("resume_tailor", "cover_letter_writer", "x")]
     bodies += [orch._MISSING_FOLDER_BODY]
     return bodies
@@ -113,8 +146,36 @@ def test_missing_files_body_names_only_what_is_missing(profile: bool, resume: bo
     assert orch._missing_files_body(profile=profile, resume=resume) == _missing_body(MISSING_BODIES[profile, resume])
 
 
+@pytest.mark.parametrize("reason", sorted(REDO_BODIES))
+def test_the_redo_texts_are_the_agreed_ones(reason: str) -> None:
+    texts = _redo_texts(*REDO_BODIES[reason]) | {"gone": RESEARCH_BODIES[reason]}
+    assert {standing: orch._redo_failed_body(reason, standing) for standing in STANDINGS} == texts
+
+
+def test_a_redo_reason_with_a_command_or_an_unknown_one_reads_as_an_error() -> None:
+    expected = _redo_texts(*REDO_BODIES["subprocess_failed"])["offered"]
+    assert orch._redo_failed_body("subprocess_failed:pandoc", "offered") == expected
+    assert orch._redo_failed_body("some_new_reason", "offered") == expected
+
+
+@pytest.mark.parametrize(("profile", "resume"), sorted(MISSING_BODIES))
+def test_the_redo_text_for_missing_files_is_the_agreed_one(profile: bool, resume: bool) -> None:
+    what = MISSING_BODIES[profile, resume]
+    pronoun = "them" if profile and resume else "it"
+    texts = _redo_texts(
+        f"The research could not start because {what}.",
+        f"Add {pronoun} under Your profile and search files, "
+        "then open the job from All jobs and choose Redo the research.",
+    )
+    got = {
+        standing: orch._missing_files_body(profile=profile, resume=resume, standing=standing) for standing in STANDINGS
+    }
+    assert got == texts | {"gone": _missing_body(what)}
+
+
 def test_the_orchestrator_reads_the_shared_words() -> None:
     names = ("_RESEARCH_FAILED_BODIES", "_DRAFTS_FAILED_BODIES", "_research_failed_body", "_drafts_failed_body")
+    names += ("_redo_body", "_redo_failed_body")
     for name in names:
         assert getattr(orch, name) is getattr(failure_words, name), name
 

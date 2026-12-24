@@ -246,6 +246,7 @@ JOB_ROUTE_STAGES: dict[str, str] = {
     "applied": "materials_drafted",
     "undo-applied": "applied",
     "redo-drafts": "materials_drafted",
+    "redo-research": "briefing_ready",
     "interview": "applied",
     "interview-research": "interview",
     "offer": "interview",
@@ -281,6 +282,7 @@ EXPECTED_JOB_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/jobs/{fingerprint}/applied"),
         ("POST", "/jobs/{fingerprint}/undo-applied"),
         ("POST", "/jobs/{fingerprint}/redo-drafts"),
+        ("POST", "/jobs/{fingerprint}/redo-research"),
         ("POST", "/jobs/{fingerprint}/interview"),
         ("POST", "/jobs/{fingerprint}/interview-research"),
         ("POST", "/jobs/{fingerprint}/offer"),
@@ -371,6 +373,9 @@ def _seed_for_route(base: Path, route: str) -> None:
     if route == "posting":  # a save needs a missing posting and a kept briefing
         folder = make_folder(base, "Lakeside_Ops", {"briefing.md": "Notes."})
         cols = {"raw_jd_text": None, "prep_folder_path": str(folder)}
+    if route == "redo-research":  # it needs research to replace, or the action itself would refuse
+        folder = make_folder(base, "Lakeside_Ops", {"briefing.md": "Notes."})
+        cols = {"prep_folder_path": str(folder)}
     job_id = seed_job(base, fingerprint="fp", stage=JOB_ROUTE_STAGES[route], **cols)
     seed_job(base, fingerprint="other", stage="applied", title="Dock Supervisor")
     if route == "leave-queue":  # there is a row to take out only if one is added first

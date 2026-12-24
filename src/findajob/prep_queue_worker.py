@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from findajob import restore_lock
 from findajob.audit import log_event
+from findajob.prep.failure_words import REDO_FOLDER_UNREADABLE, REDO_INTERVIEW_FILES, REDO_RESEARCH_NO_POSTING
 
 if TYPE_CHECKING:
     from findajob.actions import QueuePass
@@ -30,8 +31,17 @@ COULD_NOT_START = (
     "{title} at {company} couldn't start, so findajob took it out of the queue. "
     "Nothing you made was deleted. Open the job to try again."
 )
-_TOLD_REASONS = frozenset({"redo_no_posting", "error"})
-"""Why a job left the queue unstarted, when the user has to be told. The other reasons are the user's own doing."""
+_LEFT_QUEUE = "findajob took this job out of the queue."
+_TOLD_REASONS = {
+    "redo_no_posting": COULD_NOT_START,
+    "redo_research_no_posting": f"{REDO_RESEARCH_NO_POSTING} {_LEFT_QUEUE}",
+    "redo_changed": COULD_NOT_START,
+    "redo_unreadable": f"{REDO_FOLDER_UNREADABLE} {_LEFT_QUEUE}",
+    "redo_interview_files": f"{REDO_INTERVIEW_FILES} {_LEFT_QUEUE}",
+    "error": COULD_NOT_START,
+}
+"""Why a job left the queue unstarted, when the user has to be told, and the notice that says so.
+The other reasons are the user's own doing."""
 
 _cond = threading.Condition()
 _target: tuple[Path, Path] | None = None  # (database, base); None until start()
@@ -53,14 +63,15 @@ def _tell_not_started(conn: sqlite3.Connection, result: QueuePass) -> None:
     from findajob.notifications import ntfy
 
     for job_id, reason in result.dropped:
-        if reason not in _TOLD_REASONS:
+        words = _TOLD_REASONS.get(reason)
+        if words is None:
             continue
         try:
             job = conn.execute("SELECT title, company FROM jobs WHERE id=?", (job_id,)).fetchone()
             if job is None:
                 continue
             title, company = job
-            body = COULD_NOT_START.format(title=title, company=company)
+            body = words.format(title=title, company=company)
             ntfy.send(f"Prep failed: {company} — {title}", body, kind="prep_failure")
         except Exception as e:  # noqa: BLE001 - the next job's notice must still go
             _safe_log("prep_queue_notice_failed", job_id=job_id, error=type(e).__name__)

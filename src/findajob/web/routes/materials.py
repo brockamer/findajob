@@ -610,6 +610,10 @@ def folder_view(
         reset_with_briefing = find_briefing(resolve_prep_folder(prep_folder, root) or prep_folder) is not None
     # A prep run of the job hides the gate and Regenerate: the server refuses both while it runs.
     prep_running = row is not None and actions.prep_is_running(db, row["id"], stage)
+    # What Regenerate would do now, for its confirm text (#1584). After applying it is always refused.
+    redo_scope = None
+    if row is not None and stage not in actions.APPLIED_ONWARD_STAGES:
+        redo_scope = actions.redo_scope(row)
     is_briefing_gate = (stage == BRIEFING_GATE_STAGE or reset_with_briefing) and not prep_running
     reject_reasons: tuple[str, ...] = ()
     if is_briefing_gate:
@@ -692,6 +696,10 @@ def folder_view(
             "applied_date": applied_date,
             "is_briefing_gate": is_briefing_gate,
             "prep_running": prep_running,
+            "redo_research_confirm": job_actions.CONFIRM_REDO_RESEARCH if redo_scope == "research" else "",
+            "redo_refused": job_actions.notice(f"redo_{redo_scope}")
+            if redo_scope in ("interview_files", "unreadable")
+            else "",
             "reject_reasons": reject_reasons,
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,
@@ -802,11 +810,16 @@ def _back(
 def podcast_note(request: Request, db: sqlite3.Connection, job_id: str | None, *, classic: bool = False) -> str:
     """The sentence for ``?podcast_note=took_out``, or "" for anything else or when the job is queued again.
 
-    ``classic`` names the button as the older materials page does."""
+    ``classic`` names the button as the older materials page does. The reason follows the job's folder as it is
+    now: a real job without drafts keeps its page's episodes, because its Redo would be refused (#1584)."""
     if job_id is None or request.query_params.get("podcast_note") != "took_out":
         return ""
-    words = queue_words.EPISODE_TOOK_OUT_CLASSIC if classic else queue_words.EPISODE_TOOK_OUT
-    return words if prep_queue.entry(db, job_id) is None else ""
+    if prep_queue.entry(db, job_id) is not None:
+        return ""
+    job = db.execute("SELECT stage, synthetic, prep_folder_path FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if job is not None and actions.redo_scope(job) in ("research", "interview_files"):
+        return queue_words.EPISODE_TOOK_OUT_RESEARCH_CLASSIC if classic else queue_words.EPISODE_TOOK_OUT_RESEARCH
+    return queue_words.EPISODE_TOOK_OUT_CLASSIC if classic else queue_words.EPISODE_TOOK_OUT
 
 
 def _take_out_waiting_redo(db: sqlite3.Connection, job_id: str) -> bool:
@@ -1238,11 +1251,28 @@ def _to_queued_job(fingerprint: str) -> RedirectResponse:
     return RedirectResponse(url=job_page_url(fingerprint), status_code=303)
 
 
+def agreed_redo(value: str) -> prep_queue.Agreed:
+    """The hidden ``agreed`` field of a Redo confirm (#1584). A confirm without it said "deleted", as every page from
+    before the field did. Any other value is taken as the research only, which deletes nothing."""
+    return "all" if value in ("", "all") else "research"
+
+
+# A refused Redo -> the job page's ``?action_error`` code that says why.
+_REDO_JOB_PAGE_CODES = {
+    "redo_no_posting": "redo_no_posting",
+    "redo_research_no_posting": "redo_research_no_posting",
+    "redo_unreadable": "redo_unreadable",
+    "redo_interview_files": "redo_interview_files",
+    "redo_changed": "stale",
+}
+
+
 @router.post("/materials/{fingerprint}/regenerate", response_class=RedirectResponse)
 def regenerate_from_materials(
     fingerprint: str,
     request: Request,  # noqa: ARG001 — kept for handler signature parity
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    agreed: str = Form(""),
 ) -> RedirectResponse:
     """Trigger prep regeneration from the per-job materials page.
 
@@ -1251,9 +1281,13 @@ def regenerate_from_materials(
     returning the dashboard's HTMX row. Gate order here: 404, idempotent on
     ``prep_in_progress`` or a running prep task, no usable posting (the job page says so), spend
     ceiling (``?regen_error=spend_ceiling``; this route had no budget check before #1401), free
-    mode. A job that waits in line goes to its job page.
+    mode. A job that waits in line goes to its job page, and so does a Redo that is refused for what the
+    job has or lacks (:data:`_REDO_JOB_PAGE_CODES`): that page has the sentence. ``agreed`` is what the
+    confirm said (:func:`agreed_redo`).
     """
-    result = actions.request_regenerate(db, fingerprint, source_event="web_regen_dispatched_from_materials")
+    result = actions.request_regenerate(
+        db, fingerprint, agreed=agreed_redo(agreed), source_event="web_regen_dispatched_from_materials"
+    )
     if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Job not found")
     # wrong_stage: the job is at or after applied, so its folder holds the sent
@@ -1266,8 +1300,8 @@ def regenerate_from_materials(
         return RedirectResponse(url="/materials/?regen_error=spend_ceiling", status_code=303)
     if result.outcome == "free_refused":
         return RedirectResponse(url=f"/materials/?regen_error={_FREE_REFUSED}", status_code=303)
-    if result.outcome == "redo_no_posting":
-        url = f"{job_page_url(fingerprint)}?action_error=redo_no_posting#actions"
+    if result.outcome in _REDO_JOB_PAGE_CODES:
+        url = f"{job_page_url(fingerprint)}?action_error={_REDO_JOB_PAGE_CODES[result.outcome]}#actions"
         return RedirectResponse(url=url, status_code=303)
     if result.outcome == "queued":
         return _to_queued_job(fingerprint)

@@ -77,6 +77,24 @@ def test_add_raises_on_an_unknown_action(db: sqlite3.Connection) -> None:
     db.rollback()
 
 
+@pytest.mark.parametrize("agreed", ["research", "all"])
+def test_a_redo_is_added_with_what_was_agreed(db: sqlite3.Connection, agreed: prep_queue.Agreed) -> None:
+    _job(db, "a")
+    assert prep_queue.add(db, "a", "redo", "scored", agreed)
+    entry = prep_queue.entry(db, "a")
+    assert entry is not None and entry.agreed == agreed
+
+
+@pytest.mark.parametrize(("action", "agreed"), [("redo", None), ("research", "all"), ("write", "research")])
+def test_a_redo_without_a_value_raises_and_so_does_a_value_elsewhere(
+    db: sqlite3.Connection, action: str, agreed: prep_queue.Agreed | None
+) -> None:
+    _job(db, "a")
+    with pytest.raises(ValueError, match="agreed"):
+        prep_queue.add(db, "a", action, "scored", agreed)
+    assert prep_queue.rows(db) == [] and not db.in_transaction
+
+
 def test_add_commits(db: sqlite3.Connection, db_path: Path) -> None:
     _add(db, "a")
     assert _count(db_path) == 1

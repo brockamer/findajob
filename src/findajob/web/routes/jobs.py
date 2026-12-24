@@ -41,7 +41,7 @@ from findajob.classification import posting_missing
 from findajob.config_loader import ConfigError, PatternError, ProfileSectionMissing, load_reject_reasons
 from findajob.llm import free_mode
 from findajob.llm.tts import gemini_key_usable
-from findajob.prep.briefing import has_kept_briefing
+from findajob.prep.briefing import has_kept_briefing, research_state
 from findajob.score_basis import is_lowered
 from findajob.scoring_loop import learned_adjustment_mode, read_evidence, turned_down_summary
 from findajob.timeutil import parse_utc
@@ -80,6 +80,7 @@ from findajob.web.routes.materials import (
     _latest_applied_date,
     _marked_content_warnings,
     _resolve_folder_with_speculative_fallback,
+    agreed_redo,
     get_db,
     podcast_note,
 )
@@ -487,6 +488,10 @@ def job_page(
             learned = None
 
     prep_running = actions.prep_is_running(db, row["id"], stage)
+    # What a Redo of the job would do now (#1584). It reads the folder, so it is asked only where the page uses it.
+    redo_scope = None
+    if stage == "materials_drafted" or (queue_entry is not None and queue_entry.action == "redo"):
+        redo_scope = actions.redo_scope(row)
     panel = job_actions.build_panel(
         stage=stage,
         synthetic=synthetic,
@@ -500,6 +505,9 @@ def job_page(
         short_posting=job_actions.is_short_posting(row["raw_jd_text"]),
         weak_match=actions.is_weak_match(row["relevance_score"]),
         accepted=accepted,
+        redo_research=actions.research_redo_offered(row),
+        redo_drafts=redo_scope != "interview_files",
+        redo_scope_research=redo_scope == "research",
     )
     posting_note = job_actions.posting_note(
         stage=stage,
@@ -517,13 +525,20 @@ def job_page(
         posting_note = ""
     if queue_entry is not None:
         held = queue_entry.hold_reason is not None
+        # A Redo queued as research only is refused when there are drafts by now, so it deletes nothing (#1584).
+        deletes = redo_scope == "all" and queue_entry.agreed in (None, "all")
         panel = job_actions.queued_panel(
             panel,
             queue_words.waiting_rows(queue)[row["id"]],
             queue_entry.action,
-            # Redo deletes the prep folder only, never an outreach job's own briefing folder.
-            has_drafts=prep_folder is not None and job_documents.has_kind(docs, "drafts"),
-            has_research=prep_folder is not None and has_briefing,
+            # A full Redo deletes the prep folder only, never an outreach job's own briefing folder. The
+            # documents alone do not say which Redo it is: a folder that cannot be read shows none.
+            has_drafts=deletes and prep_folder is not None and job_documents.has_kind(docs, "drafts"),
+            has_research=deletes and prep_folder is not None and has_briefing,
+            # Only for a row that can never delete: any other still does a full Redo if draft files appear.
+            research_only=queue_entry.agreed == "research"
+            and redo_scope == "research"
+            and research_state(row["prep_folder_path"], root) == "ready",
             limit_line="" if held else _daily_limit_line(queue_entry.action),
             # It can make a web request, so only for a held job. This connection has no open transaction.
             block=actions.waiting_block(db) if held else None,
@@ -541,7 +556,7 @@ def job_page(
         paused = search_pause.state(request.app.state.base_root).paused
         accept_card = accept_offer.result_lines(db, row["id"], outcome, paused=paused)
     action_notice = _action_notice(query.get("action_error", ""))
-    if action_notice == job_actions.REDO_NO_POSTING:
+    if action_notice in (job_actions.REDO_NO_POSTING, job_actions.REDO_RESEARCH_NO_POSTING):
         posting_note = ""  # the notice already says it
     notes_notice = ""
     if query.get("done") == "notes_saved":
@@ -663,6 +678,10 @@ _OUTCOME_CODES = {
     "sent_kept": "sent_kept",
     "prep_running": "prep_running",
     "redo_no_posting": "redo_no_posting",
+    "redo_research_no_posting": "redo_research_no_posting",
+    "redo_unreadable": "redo_unreadable",
+    "redo_interview_files": "redo_interview_files",
+    "redo_changed": "stale",
     "spend_ceiling": "spend_ceiling",
     "undo_expired": "undo_expired",
     "bad_target": "pick_job",
@@ -915,8 +934,26 @@ def redo_drafts(
     fingerprint: str,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
     origin: Origin | None = Depends(_origin),  # noqa: B008
+    agreed: str = Form(""),
 ) -> RedirectResponse:
-    result = actions.request_regenerate(db, fingerprint, source_event="job_page_regen_dispatched")
+    """Redo my drafts. With ``agreed=research``, the research of a job that has neither drafts nor research (#1584)."""
+    result = actions.request_regenerate(
+        db, fingerprint, agreed=agreed_redo(agreed), source_event="job_page_regen_dispatched"
+    )
+    _wake_if_queued(result)
+    return _back(fingerprint, error=_error_code(result, "free_prep"), origin=origin)
+
+
+@router.post("/jobs/{fingerprint}/redo-research")
+def redo_research(
+    fingerprint: str,
+    db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    origin: Origin | None = Depends(_origin),  # noqa: B008
+) -> RedirectResponse:
+    """Research the company again before there are drafts (#1584). It never starts a full Redo."""
+    result = actions.request_regenerate(
+        db, fingerprint, research_only=True, source_event="job_page_redo_research_dispatched"
+    )
     _wake_if_queued(result)
     return _back(fingerprint, error=_error_code(result, "free_prep"), origin=origin)
 

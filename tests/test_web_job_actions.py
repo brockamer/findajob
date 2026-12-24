@@ -569,6 +569,7 @@ PLAIN_ROUTES = [
     "write",
     "applied",
     "redo-drafts",
+    "redo-research",
     "interview",
     "interview-research",
     "offer",
@@ -715,10 +716,13 @@ def _queue(base: Path) -> list[tuple[str, str, str | None]]:
     return [tuple(r) for r in _q(base, "SELECT job_id, action, hold_reason FROM prep_queue ORDER BY id")]
 
 
-def _enqueue(base: Path, job_id: str, action: str, *, hold: str | None = None) -> None:
+def _enqueue(base: Path, job_id: str, action: str, *, hold: str | None = None, agreed: str | None = None) -> None:
     conn = sqlite3.connect(base / "pipeline.db")
     try:
-        conn.execute("INSERT INTO prep_queue (job_id, action, hold_reason) VALUES (?, ?, ?)", (job_id, action, hold))
+        conn.execute(
+            "INSERT INTO prep_queue (job_id, action, hold_reason, agreed) VALUES (?, ?, ?, ?)",
+            (job_id, action, hold, agreed),
+        )
         conn.commit()
     finally:
         conn.close()
@@ -753,11 +757,11 @@ def test_a_start_wakes_nothing(client: TestClient, base: Path, wakes: list[None]
 def test_redo_without_a_posting_says_so_and_keeps_the_drafts(
     client: TestClient, base: Path, popen_calls: list[list[str]], wakes: list[None]
 ) -> None:
-    folder = make_folder(base, "Lakeside_Supply_Operations_Coordinator", {"Resume.md": "Kept."})
+    folder = make_folder(base, "Lakeside_Supply_Operations_Coordinator", {"Pat Doe Resume - Lakeside.md": "Kept."})
     seed_job(base, stage="materials_drafted", prep_folder_path=str(folder), raw_jd_text=None)
     r = _post(client, "redo-drafts")
     assert r.headers["location"] == "/jobs/fp/?action_error=redo_no_posting#actions"
-    assert (folder / "Resume.md").read_text() == "Kept."
+    assert (folder / "Pat Doe Resume - Lakeside.md").read_text() == "Kept."
     assert _stage(base) == "materials_drafted" and popen_calls == [] and _queue(base) == [] and wakes == []
     assert (
         "findajob can't redo these drafts because the saved job description is missing or too short. "
@@ -1992,6 +1996,7 @@ CREDIT_ENDED = (
 )
 KEEPS_DRAFTS = "Your current drafts stay until it starts. Then findajob deletes them and writes new ones."
 KEEPS_RESEARCH = "Your current research stays until it starts. Then findajob deletes it and does new research."
+KEEPS_UNTIL_READY = "Your current research stays until the new research is ready."
 NEEDS_POSTING = "This needs the job description, and the saved one is missing or too short."
 
 
@@ -2089,21 +2094,25 @@ def test_an_unqueued_job_asks_no_block_while_others_are_held(
 
 
 @pytest.mark.parametrize("hold", [None, "budget"], ids=["in-line", "held"])
-def test_a_waiting_redo_says_what_it_will_delete(
+def test_a_waiting_redo_says_what_happens_to_what_the_job_has(
     client: TestClient, base: Path, block: dict[str, typing.Any], hold: str | None
 ) -> None:
     drafts = make_folder(base, "drafts", {"Pat Doe Resume - Lakeside.md": "R", "Pat Doe Briefing - Lakeside.md": "B"})
     research = make_folder(base, "research", {"Pat Doe Briefing - Lakeside.md": "B"})
-    for fp, stage, folder, action in (
-        ("d", "materials_drafted", drafts, "redo"),
-        ("r", "briefing_ready", research, "redo"),
-        ("w", "briefing_ready", research, "write"),
+    for fp, stage, folder, action, agreed, synthetic in (
+        ("d", "materials_drafted", drafts, "redo", "all", 0),
+        ("r", "briefing_ready", research, "redo", "research", 0),
+        ("o", "briefing_ready", research, "redo", "all", 1),
+        ("w", "briefing_ready", research, "write", None, 0),
     ):
-        _enqueue(base, seed_job(base, fingerprint=fp, stage=stage, prep_folder_path=str(folder)), action, hold=hold)
-    d, r, w = (visible_text(_actions_block(_page(client, fp=fp))) for fp in ("d", "r", "w"))
-    assert KEEPS_DRAFTS in d and KEEPS_RESEARCH not in d
-    assert KEEPS_RESEARCH in r and KEEPS_DRAFTS not in r
-    assert KEEPS_DRAFTS not in w and KEEPS_RESEARCH not in w
+        job_id = seed_job(base, fingerprint=fp, stage=stage, prep_folder_path=str(folder), synthetic=synthetic)
+        _enqueue(base, job_id, action, hold=hold, agreed=agreed)
+    said = {}
+    for fp in ("d", "r", "o", "w"):
+        text = visible_text(_actions_block(_page(client, fp=fp)))
+        said[fp] = [s for s in (KEEPS_DRAFTS, KEEPS_RESEARCH, KEEPS_UNTIL_READY) if s in text]
+    # Without drafts a real job's Redo deletes nothing (#1584); an outreach job's still deletes the folder.
+    assert said == {"d": [KEEPS_DRAFTS], "r": [KEEPS_UNTIL_READY], "o": [KEEPS_RESEARCH], "w": []}
 
 
 @pytest.mark.parametrize(

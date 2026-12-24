@@ -45,6 +45,8 @@ PASS = ("Pass ▾", "pass")
 LATER = ("Later", "later")
 APPLIED = ("I applied", "applied")
 KEEP = ("Looks fine — keep it", "keep")
+WRITE = ("Write my application", "write")
+REDO_RESEARCH = ("Redo the research…", "redo-research")
 
 # (stage, build_panel kwargs, buttons in order, hide sheet, different-job sheet)
 STATE_PANELS: list[tuple[str, dict[str, Any], list[tuple[str, str]], bool, bool]] = [
@@ -66,6 +68,17 @@ STATE_PANELS: list[tuple[str, dict[str, Any], list[tuple[str, str]], bool, bool]
         True,
         False,
     ),
+    # A real job with research and no drafts (#1584).
+    ("briefing_ready", {"redo_research": True}, [WRITE, APPLIED, REDO_RESEARCH, LATER, PASS], True, False),
+    (
+        "scored",
+        {"has_briefing": True, "weak_match": True, "redo_research": True},
+        [WRITE, APPLIED, REDO_RESEARCH, KEEP, LATER, PASS],
+        True,
+        False,
+    ),
+    ("materials_drafted", {"redo_research": True}, [APPLIED, REDO_RESEARCH, LATER, PASS], True, False),
+    ("materials_drafted", {"redo_drafts": False}, [APPLIED, LATER, PASS], True, False),
     (
         "manual_review",
         {},
@@ -234,6 +247,28 @@ def test_redo_drafts_asks_first():
     assert redo.sheet == ja.SHEET_REDO
 
 
+def test_redo_the_research_asks_first():
+    redo = next(b for b in _panel("briefing_ready", redo_research=True).buttons if b.route == "redo-research")
+    assert redo.confirm == "findajob will research this company again and replace the research you have. Redo it?"
+    assert redo.sheet == ja.SHEET_REDO_RESEARCH
+
+
+@pytest.mark.parametrize("stage", ["scored", "briefing_ready", "materials_drafted"])
+def test_drafts_ready_without_research_redoes_it_through_the_drafts_route(stage):
+    """Only that stage has a Redo for a folder that holds neither drafts nor research."""
+    redo = [b for b in _panel(stage, redo_scope_research=True).buttons if b.route.startswith("redo")]
+    if stage != "materials_drafted":
+        assert redo == []
+        return
+    [button] = redo
+    assert (button.label, button.route, button.agreed) == (ja.REDO_RESEARCH_LABEL, "redo-drafts", "research")
+    assert (button.confirm, button.sheet) == (ja.CONFIRM_REDO_RESEARCH, ja.SHEET_REDO_RESEARCH)
+    [offered] = [
+        b for b in _panel(stage, redo_research=True, redo_scope_research=True).buttons if b.route.startswith("redo")
+    ]
+    assert (offered.route, offered.agreed) == ("redo-research", None)
+
+
 def test_only_the_first_button_is_primary_and_no_two_routes_repeat():
     for stage, kw, _b, _h, _d in STATE_PANELS:
         panel = _panel(stage, **kw)
@@ -335,8 +370,17 @@ def test_no_button_that_moves_the_folder_while_prep_runs():
         ("scored", False),
         ("materials_drafted", False),
     ):
-        panel = _panel(stage, has_briefing=has_briefing, prep_running=True)
-        assert not {b.route for b in panel.buttons} & {"research", "write", "applied", "later", "pass", "redo-drafts"}
+        for redo_research in (False, True):
+            panel = _panel(stage, has_briefing=has_briefing, prep_running=True, redo_research=redo_research)
+            assert not {b.route for b in panel.buttons} & {
+                "research",
+                "write",
+                "applied",
+                "later",
+                "pass",
+                "redo-drafts",
+                "redo-research",
+            }
         assert panel.pass_reasons == ()
 
 
@@ -381,8 +425,17 @@ def test_no_interruption_no_line_and_the_usual_button():
 
 def test_an_interruption_that_does_not_fit_the_state_is_ignored():
     assert _panel("scored", interrupted="drafts").line is None
-    assert _panel("briefing_ready", interrupted="research").line is None
     assert _panel("applied", interrupted="drafts").line is None
+
+
+@pytest.mark.parametrize(
+    ("stage", "kw"), [("briefing_ready", {}), ("scored", {"has_briefing": True}), ("materials_drafted", {})]
+)
+def test_a_stopped_research_redo_shows_its_line_and_the_usual_buttons(stage, kw):
+    """#1584: the job still has its earlier research, so nothing about its drafts stopped."""
+    panel = _panel(stage, interrupted="research", redo_research=True, **kw)
+    assert panel.line == "Research stopped before it finished."
+    assert _buttons(panel) == _buttons(_panel(stage, redo_research=True, **kw))
 
 
 # ── reasons: chips and Q11 ─────────────────────────────────────────────────────
@@ -768,6 +821,9 @@ EXPECTED_CODES = {
     "spend_ceiling",
     "sent_kept",
     "redo_no_posting",
+    "redo_research_no_posting",
+    "redo_unreadable",
+    "redo_interview_files",
     "prep_running",
     "undo_expired",
     "stale",
@@ -892,6 +948,8 @@ def test_the_fixed_labels_are_plain():
         ja.LINE_RESEARCH_STOPPED,
         ja.LINE_DRAFTS_STOPPED,
         ja.CONFIRM_REDO,
+        ja.REDO_RESEARCH_LABEL,
+        ja.CONFIRM_REDO_RESEARCH,
         ja.CONFIRM_UNDO_PASS,
         ja.TOAST_APPLIED,
         ja.TOAST_SENT,
@@ -918,6 +976,7 @@ INVENTORY_ROUTES = {
     "write",
     "applied",
     "redo-drafts",
+    "redo-research",
     "interview",
     "offer",
     "they-passed",
@@ -969,7 +1028,7 @@ def test_they_passed_and_withdrew_backup_are_offered_only_where_the_handler_acce
 # route -> the gate function behind it, for every route whose gate refuses on the stage alone.
 # The routes not listed here have no stage gate (``applied``, ``later``, ``pass``, ``interview``,
 # ``offer``, ``withdrew``: #1413 owns their preconditions) or start prep (``research``, ``write``,
-# ``redo-drafts``, ``bring-back-research``), which this test must not launch.
+# ``redo-drafts``, ``redo-research``, ``bring-back-research``), which this test must not launch.
 STAGE_GATES = {
     "accepted": lambda db, fp: actions.request_accept_offer(
         db, fp, pause_search=False, withdraw=False, seen="", archive_waiting=False
@@ -989,7 +1048,7 @@ STAGE_GATES = {
     "keep": actions.request_promote,
 }
 NO_STAGE_GATE = {"applied", "later", "pass", "interview", "offer", "withdrew"}
-LAUNCHES_PREP = {"research", "write", "redo-drafts", "bring-back-research"}
+LAUNCHES_PREP = {"research", "write", "redo-drafts", "redo-research", "bring-back-research"}
 PANEL_VARIANTS = [
     {},
     {"has_briefing": True},
@@ -998,6 +1057,7 @@ PANEL_VARIANTS = [
     {"set_aside": True},
     {"synthetic": True},
     {"accepted": True},
+    {"has_briefing": True, "redo_research": True},
 ]
 
 
@@ -1075,6 +1135,7 @@ def test_the_folder_route_list_names_every_route_that_moves_a_folder():
         "later",
         "pass",
         "redo-drafts",
+        "redo-research",
         "bring-back",
         "bring-back-research",
         "undo-pass",
@@ -1252,6 +1313,8 @@ def _queued(panel: ja.ActionPanel, waiting: Waiting = NEXT, action: str = "resea
         ("briefing_ready", {"synthetic": True}, "write", [("I sent it", "applied"), LATER, PASS]),
         ("manual_review", {}, "research", [KEEP, LATER, PASS]),
         ("materials_drafted", {}, "redo", [APPLIED, LATER, PASS]),
+        ("briefing_ready", {"redo_research": True}, "redo", [APPLIED, LATER, PASS]),
+        ("materials_drafted", {"redo_research": True}, "redo", [APPLIED, LATER, PASS]),
         ("waitlisted", {}, "bring_back", [PASS]),
         ("rejected", {}, "redo", [("Undo pass", "undo-pass")]),
     ],
@@ -1263,7 +1326,7 @@ def test_a_queued_job_keeps_every_button_but_the_ones_that_start_prep(stage, kw,
     assert set(_buttons(before)) - set(_buttons(panel)) <= {
         (b.label, b.route)
         for b in before.buttons
-        if b.route in {"research", "write", "redo-drafts", "bring-back", "bring-back-research"}
+        if b.route in {"research", "write", "redo-drafts", "redo-research", "bring-back", "bring-back-research"}
     }
     assert (panel.pass_reasons, panel.change_reasons, panel.hide_like_this) == (
         before.pass_reasons,
@@ -1325,6 +1388,7 @@ def test_only_a_redo_says_what_it_will_delete(waiting):
 
     assert last("redo", has_drafts=True, has_research=True) == KEEPS_DRAFTS
     assert last("redo", has_research=True) == KEEPS_RESEARCH
+    assert last("redo", research_only=True) == "Your current research stays until the new research is ready."
     for text in (last("redo"), last("write", has_drafts=True, has_research=True)):
         assert text not in (KEEPS_DRAFTS, KEEPS_RESEARCH)
 

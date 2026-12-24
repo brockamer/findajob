@@ -32,10 +32,10 @@ from findajob.web.cron_registry import CRON_TILES_BY_SLUG, is_currently_running
 from findajob.web.filters import ColumnSpec, ordered_specs, parse_filter_params
 from findajob.web.filters import registry as filter_registry
 from findajob.web.htmx_guard import require_htmx
-from findajob.web.job_actions import NOTICES, REDO_NO_POSTING, SENT_KEPT
+from findajob.web.job_actions import CONFIRM_REDO_RESEARCH, NOTICES
 from findajob.web.launch_refusal import TOAST_DETAIL_HEADER, SearchPausedRefusal, free_mode_refusal
 from findajob.web.return_to import DECIDE_PATH, decide_url, job_page_url, wants_decide
-from findajob.web.routes.materials import get_db
+from findajob.web.routes.materials import agreed_redo, get_db
 
 router = APIRouter()
 # HX-Request gate for the HTMX-only POST routes in this module; see
@@ -105,6 +105,22 @@ _APPLIED_ONWARD_DETAIL = "Not available after the job is marked applied"
 # A stage action that finds the job no longer where the page said it was (a stale page or
 # a direct POST). Sent with TOAST_DETAIL_HEADER, so the toast shows this sentence.
 WRONG_STAGE_TOAST = "This job has changed since the page loaded. Reload the page to see what you can do now."
+
+# What a refused Regenerate says, sent the same way. The sentences are the job page's own.
+_REGENERATE_REFUSALS = {
+    **{
+        outcome: NOTICES[outcome]
+        for outcome in (
+            "sent_kept",
+            "redo_no_posting",
+            "redo_research_no_posting",
+            "redo_unreadable",
+            "redo_interview_files",
+            "prep_running",
+        )
+    },
+    "redo_changed": WRONG_STAGE_TOAST,
+}
 
 
 def _raise_for(
@@ -295,26 +311,24 @@ def regenerate(
     fingerprint: str,
     request: Request,
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
+    agreed: str = Form(""),
 ) -> HTMLResponse:
-    """Delete the existing prep folder and re-run prep from scratch.
+    """Redo the job's prep: from scratch when it has drafts, the research only when it has none (#1584).
 
     The refusals (402, 409) come before the 404, as they always did here
     (``refusals_first=True``); see :func:`findajob.actions.request_regenerate`.
-    A prep run of the job that is still going, and a job with no usable posting, are
-    409s with the job page's sentences.
+    Every refusal of the Redo itself is a 409 with its sentence (:data:`_REGENERATE_REFUSALS`).
+    ``agreed`` is what the confirm said (:func:`~findajob.web.routes.materials.agreed_redo`).
     """
-    result = actions_module.request_regenerate(db, fingerprint, refusals_first=True)
+    result = actions_module.request_regenerate(db, fingerprint, agreed=agreed_redo(agreed), refusals_first=True)
     error = _refusal_error(result)
     if error is not None:
         raise error
     if result.outcome == "wrong_stage":
         raise HTTPException(status_code=409, detail=_APPLIED_ONWARD_DETAIL, headers={TOAST_DETAIL_HEADER: "1"})
-    if result.outcome == "sent_kept":
-        raise HTTPException(status_code=409, detail=SENT_KEPT, headers={TOAST_DETAIL_HEADER: "1"})
-    if result.outcome == "redo_no_posting":
-        raise HTTPException(status_code=409, detail=REDO_NO_POSTING, headers={TOAST_DETAIL_HEADER: "1"})
-    if result.outcome == "prep_running":
-        raise HTTPException(status_code=409, detail=NOTICES["prep_running"], headers={TOAST_DETAIL_HEADER: "1"})
+    if result.outcome in _REGENERATE_REFUSALS:
+        detail = _REGENERATE_REFUSALS[result.outcome]
+        raise HTTPException(status_code=409, detail=detail, headers={TOAST_DETAIL_HEADER: "1"})
     if result.outcome == "queued":
         return _to_queued_job(fingerprint)
     # done, already (a live run), or lost_race (a concurrent claim): the current row.
@@ -334,9 +348,14 @@ def regenerate_confirm(
     Returns 404 for unknown fingerprint, 409 for stages other than
     materials_drafted and prep_in_progress. The cell hides Regenerate while a prep
     run owns the job, and the confirm POST is refused then.
+
+    With the drafts ready the text says what the confirm would do now (#1584), and the confirm sends that
+    along, so a folder that changes meanwhile cannot make it do more. A job without drafts whose
+    Redo would be refused gets that 409 here, with nothing to confirm. This is one job on a click, so
+    the folder read costs the list nothing.
     """
     row = db.execute(
-        "SELECT id, fingerprint, stage FROM jobs WHERE fingerprint=?",
+        "SELECT id, fingerprint, stage, synthetic, prep_folder_path FROM jobs WHERE fingerprint=?",
         (fingerprint,),
     ).fetchone()
     if row is None:
@@ -346,6 +365,10 @@ def regenerate_confirm(
             status_code=409,
             detail="Regenerate is only valid for prep_in_progress or materials_drafted",
         )
+    scope = actions_module.redo_scope(row) if row["stage"] == "materials_drafted" else "all"
+    if scope in ("interview_files", "unreadable"):
+        detail = _REGENERATE_REFUSALS[f"redo_{scope}"]
+        raise HTTPException(status_code=409, detail=detail, headers={TOAST_DETAIL_HEADER: "1"})
 
     # Pin on old_value='prep_in_progress' — handle_reactivate also writes a
     # ('waitlisted' → 'materials_drafted') audit row; without the old_value
@@ -368,13 +391,16 @@ def regenerate_confirm(
         request=request,
         name="board/_confirm_modal.html",
         context={
-            "copy": (
+            "copy": CONFIRM_REDO_RESEARCH
+            if scope == "research"
+            else (
                 "Regenerating will delete your tailored materials for this job "
                 "(resume, cover letter, recruiter critique, outreach drafts). Continue?"
             ),
             "context_lines": context_lines,
             "confirm_url": f"/board/jobs/{fingerprint}/regenerate",
             "confirm_target": "closest tr",
+            "confirm_vals": {"agreed": "research"} if scope == "research" else None,
             "cancel_url": f"/board/jobs/{fingerprint}/regenerate/cell",
             "modal_id": fingerprint,
         },

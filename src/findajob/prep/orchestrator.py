@@ -10,6 +10,7 @@ persistent kind-tagged delivery (#840). `abbrev_title()`
 was consolidated to `findajob.prep_naming` in #556.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -21,7 +22,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from findajob.actions import reset_prep_to_briefing_ready, reset_prep_to_scored, resurface_briefing
+from findajob.actions import (
+    failed_redo_standing,
+    research_redo_origin,
+    reset_prep_to_briefing_ready,
+    reset_prep_to_scored,
+    resurface_briefing,
+)
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import PAUSED_EXIT_CODE, pause_reason_from_stderr, prep_run_guard, writeback_subprocess
 from findajob.classification import posting_missing
@@ -42,7 +49,10 @@ from findajob.prep.failure_words import (  # noqa: F401 - the two tables are rea
     _DRAFTS_FAILED_BODIES,
     _DRAFTS_UNFINISHED_TAIL,
     _RESEARCH_FAILED_BODIES,
+    RedoStanding,
     _drafts_failed_body,
+    _redo_body,
+    _redo_failed_body,
     _research_failed_body,
 )
 from findajob.prep.letter_voice import find_ai_cadence, flagged_sentences, revision_note, write_flag
@@ -151,7 +161,8 @@ def _recover_from_unhandled_exception(
     ``prep_in_progress`` (#1142).
 
     A Phase B error resets to ``briefing_ready`` with the briefing folder kept,
-    so a retry does not re-pay Phase A; a Phase A error resets to ``scored``.
+    so a retry does not re-pay Phase A; a Phase A error resets to ``scored``
+    (a research redo: to its starting stage, #1584).
     Both resets are guarded on ``prep_in_progress``, so a job that already moved
     on is left alone. Best-effort: a recovery error is swallowed, and the
     watchdog's stale-prep reset is the backstop."""
@@ -185,19 +196,32 @@ _MISSING_FOLDER_BODY = (
 )
 
 
-def _missing_files_body(*, profile: bool, resume: bool) -> str:
-    """The notice text when the profile, the master résumé or both are missing. Names only what is."""
+def _missing_files_body(*, profile: bool, resume: bool, standing: RedoStanding = "gone") -> str:
+    """The notice text when the profile, the master résumé or both are missing. Names only what is.
+
+    ``standing`` is for a failed research redo (#1584); the default gives the text of an ordinary run.
+    """
     if profile and resume:
         what = "your profile and your master résumé are missing"
     elif profile:
         what = "your profile is missing"
     else:
         what = "your master résumé is missing"
-    return (
-        f"The research could not start because {what}. "
+    stopped = f"The research could not start because {what}."
+    add = (
         f"Add {'them' if profile and resume else 'it'} under Your profile and search files, "
-        "then open the job from All jobs and choose Research it."
+        "then open the job from All jobs and choose "
     )
+    if standing != "gone":
+        return _redo_body(stopped, f"{add}Redo the research.", standing)
+    return f"{stopped} {add}Research it."
+
+
+def _phase_a_failed_body(conn: sqlite3.Connection, job_id: str, reason: str, *, redo: bool) -> str:
+    """The notice text for a failed Phase A. A research redo's says only what is true now (#1584)."""
+    if redo:
+        return _redo_failed_body(reason, failed_redo_standing(conn, job_id))
+    return _research_failed_body(reason)
 
 
 def _handle_prep_subprocess_failure(
@@ -208,6 +232,8 @@ def _handle_prep_subprocess_failure(
     outdir: str,
     exc: subprocess.CalledProcessError,
     task_id: int | None = None,
+    *,
+    redo: bool = False,
 ) -> None:
     # The 4 must-succeed subprocesses (3× pandoc, 1× find_contacts) raise
     # CalledProcessError when they fail. Without this handler the prep folder
@@ -243,7 +269,7 @@ def _handle_prep_subprocess_failure(
         return  # the job moved on (a reject, or a newer run's claim): no "research it again" text (#1447)
     ntfy_send(
         f"Prep failed: {company} — {title}",
-        _research_failed_body("subprocess_failed"),
+        _phase_a_failed_body(conn, job_id, "subprocess_failed", redo=redo),
         kind="prep_failure",
     )
 
@@ -256,6 +282,8 @@ def _handle_prep_runtime_failure(
     outdir: str,
     reason: str,
     task_id: int | None = None,
+    *,
+    redo: bool = False,
 ) -> None:
     """Roll Phase A back to ``scored`` after a non-subprocess runtime failure.
 
@@ -272,12 +300,18 @@ def _handle_prep_runtime_failure(
     ntfy so a succeeded prep isn't mislabeled as failed. If the reset call
     itself errors (genuinely unavailable DB), still alert — the watchdog
     remains the backstop.
+
+    ``redo``: the run is a research redo, which goes back to its starting stage (#1584).
     """
     try:
         did_reset = reset_prep_to_scored(conn, job_id, reason=reason, task_id=task_id)
     except Exception as e:  # noqa: BLE001 — recovery is best-effort; watchdog backstops
         log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(e).__name__}: {e}")
         did_reset = True  # the reset itself errored mid-failure — alert the operator
+        if redo:
+            # The notice reads the job's row: a half-done reset must not look like a finished one.
+            with contextlib.suppress(sqlite3.Error):
+                conn.rollback()
     if not did_reset:
         return  # stage already advanced — a post-success hiccup, not a prep failure
     sentinel_path = os.path.join(outdir, ".failed_prep")
@@ -289,7 +323,7 @@ def _handle_prep_runtime_failure(
     log_event("prep_runtime_failed", company=company, title=title, job_id=job_id, reason=reason)
     ntfy_send(
         f"Prep failed: {company} — {title}",
-        _research_failed_body(reason),
+        _phase_a_failed_body(conn, job_id, reason, redo=redo),
         kind="prep_failure",
     )
 
@@ -307,8 +341,8 @@ def _handle_prep_pause(
 ) -> None:
     """Reset a prep the free-model limit stopped (#1355). Not a failure.
 
-    Phase A goes back to ``scored``, Phase B to ``briefing_ready`` with the
-    briefing kept, through the same guarded resets a failure uses. Unlike a
+    Phase A goes back to ``scored`` (a research redo: to its starting stage, #1584),
+    Phase B to ``briefing_ready`` with the briefing kept, through the same guarded resets a failure uses. Unlike a
     failure it writes no ``.failed_prep`` sentinel, logs no ``prep_failed`` event and
     sends no ``prep_failure`` notice (the guarded reset logs ``prep_failed_reset`` with a
     ``free_mode_`` reason); it logs ``prep_paused`` and sends one
@@ -556,14 +590,18 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
 
     Writes briefing.md + briefing.docx to the prep folder, stores fit_score
     and probability_score in the DB, and transitions stage to ``briefing_ready``.
-    On any failure, resets stage to ``scored`` (same as the pre-split path).
+    On any failure, resets stage to ``scored`` (a research redo: to its starting stage).
+
+    A research redo (:func:`findajob.actions.research_redo_origin`, #1584) researches although the job's
+    folder holds a briefing. The job points at the old folder until the final write, which is also what
+    keeps the clean-up below away from it. On a failure the job returns to its starting stage.
 
     Returns True when the job ends at ``briefing_ready`` (a new briefing, or a
     resumed one), False when materials were already drafted and nothing ran (a
     duplicate skip). ``--phase=all`` runs Phase B only on True.
 
     A handled failure (no usable JD, missing candidate files, failed validation)
-    resets the job to ``scored``, sends one notice, and raises ``SystemExit(1)``,
+    resets the job, sends one notice, and raises ``SystemExit(1)``,
     so the run's task is recorded ``failed`` and ``--phase=all`` does not run
     Phase B to send a second missing-folder notice (#1142, #1343).
 
@@ -577,6 +615,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     conn_check = connect(DB_PATH, timeout=30)
     conn_check.row_factory = sqlite3.Row
     existing = conn_check.execute("SELECT prep_folder_path, stage FROM jobs WHERE id=?", (job_id,)).fetchone()
+    redo = research_redo_origin(conn_check, job_id) is not None
     conn_check.close()
     if existing and existing["prep_folder_path"] and existing["stage"] == "materials_drafted":
         log_event("prep_skipped_duplicate", company=company, title=title, job_id=job_id)
@@ -603,9 +642,10 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     # briefing, Phase A's work is on disk. Launch paths that keep the folder —
     # reactivate-and-prep of a job waitlisted after its briefing, a manual CLI
     # run — land here. Runs before the quarantine and the new folder, so
-    # nothing is created, moved or billed. /regenerate clears the path first,
-    # so a requested fresh briefing still runs Phase A.
-    if existing and existing["stage"] == "prep_in_progress":
+    # nothing is created, moved or billed. A full Redo clears the path first, and
+    # a research redo is marked on its claim (#1584), so a requested fresh
+    # briefing still runs Phase A.
+    if not redo and existing and existing["stage"] == "prep_in_progress":
         resume_conn = connect(DB_PATH, timeout=30)
         try:
             resumed = resurface_briefing(resume_conn, job_id, from_stage="prep_in_progress", task_id=task_id)
@@ -669,7 +709,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             if reset_prep_to_scored(conn, job_id, reason="jd_unavailable", task_id=task_id):  # moved on: no notice
                 ntfy_send(
                     f"Prep failed: {company} — {title}",
-                    _research_failed_body("jd_unavailable"),
+                    _phase_a_failed_body(conn, job_id, "jd_unavailable", redo=redo),
                     kind="prep_failure",
                 )
             raise SystemExit(1)
@@ -704,7 +744,11 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             ):  # moved on: no notice
                 ntfy_send(
                     f"Prep failed: {company} — {title}",
-                    _missing_files_body(profile=profile_missing, resume=resume_missing),
+                    _missing_files_body(
+                        profile=profile_missing,
+                        resume=resume_missing,
+                        standing=failed_redo_standing(conn, job_id) if redo else "gone",
+                    ),
                     kind="prep_failure",
                 )
             raise SystemExit(1)
@@ -869,7 +913,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
             if reset_prep_to_scored(conn, job_id, reason="validation_failed", task_id=task_id):  # moved on: no notice
                 ntfy_send(
                     f"Prep failed: {company} — {title}",
-                    _research_failed_body("validation_failed"),
+                    _phase_a_failed_body(conn, job_id, "validation_failed", redo=redo),
                     kind="prep_failure",
                 )
             raise SystemExit(1)
@@ -919,16 +963,20 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
         # affordability gate), not exotic. run_role re-raises it (it is
         # deliberately NOT an OpenRouterError). Reset + notify immediately
         # instead of stranding the job in prep_in_progress for the watchdog.
-        _handle_prep_runtime_failure(conn, job_id, company, title, outdir, reason="spend_ceiling", task_id=task_id)
+        _handle_prep_runtime_failure(
+            conn, job_id, company, title, outdir, reason="spend_ceiling", task_id=task_id, redo=redo
+        )
         raise SystemExit(1) from exc
     except sqlite3.OperationalError as exc:
         # #956: the ceiling gate is fail-closed — a missing/half-initialized
         # pipeline.db propagates a raw OperationalError through complete().
         # Recover the same way rather than crash uncaught.
-        _handle_prep_runtime_failure(conn, job_id, company, title, outdir, reason="db_error", task_id=task_id)
+        _handle_prep_runtime_failure(
+            conn, job_id, company, title, outdir, reason="db_error", task_id=task_id, redo=redo
+        )
         raise SystemExit(1) from exc
     except subprocess.CalledProcessError as exc:
-        _handle_prep_subprocess_failure(conn, job_id, company, title, outdir, exc, task_id=task_id)
+        _handle_prep_subprocess_failure(conn, job_id, company, title, outdir, exc, task_id=task_id, redo=redo)
         raise SystemExit(1) from exc
 
 

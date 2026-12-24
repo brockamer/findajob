@@ -183,9 +183,10 @@ POST /jobs/{fp}/write (or POST /board/jobs/{fp}/continue-prep) → scripts/prep_
   Runs stages 4–7 and the outreach sidecar: stage → materials_drafted
 ```
 
-Research it runs Phase A only. `/regenerate` and `/reactivate-and-prep` (the job page's
-**Redo my drafts…** and **Bring back and research**) run
-both phases in one subprocess (`--phase=all`, the CLI default).
+Research it runs Phase A only, and so does a Redo of a real job without drafts (the job page's
+**Redo the research…**), which keeps the old research until the new one is saved. A Redo of a job
+with drafts and `/reactivate-and-prep` (the job page's **Redo my drafts…** and **Bring back and
+research**) run both phases in one subprocess (`--phase=all`, the CLI default).
 
 ### Sequential LLM stages
 

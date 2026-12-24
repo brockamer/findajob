@@ -463,6 +463,22 @@ def test_main_runs_the_pass_after_both_reapers(db, monkeypatch):
     assert _events("watchdog_run")[0]["stranded_prep_reset"] == 0
 
 
+@pytest.mark.parametrize("start", ["scored", "briefing_ready"])
+def test_a_stranded_redo_returns_to_the_start(db, tmp_path, start):
+    """#1584: a research redo keeps the old folder, and a briefing in it does not decide the stage."""
+    folder = tmp_path / "companies" / "Acme_1"
+    job_id = _job(db, start, folder=folder, briefing=True)
+    claim = {"from_stages": (start,), "audit_old_value": start, "changed_by": actions.RESEARCH_REDO}
+    assert actions.claim_prep_slot(db, job_id, **claim) == "claimed"
+    _age(db, job_id)
+
+    assert watchdog.reap_stranded_prep(db) == 1
+
+    assert _row(db, job_id) == (start, str(folder))
+    assert _stage_audit(db, job_id) == [(start, "prep_in_progress"), ("prep_in_progress", start)]
+    assert [e["to_stage"] for e in _events("watchdog_stranded_prep_reset")] == [start]
+
+
 # ── the strand paths the pass recovers ──────────────────────────────────────────
 
 
@@ -483,6 +499,7 @@ def test_worker_death_between_the_claim_and_record_start(db):
 def test_a_folder_delete_that_raised_in_redo(db, tmp_path, monkeypatch):
     folder = tmp_path / "companies" / "Acme_1"
     job_id = _job(db, "materials_drafted", folder=folder)
+    (folder / "Tester Resume - Acme - Sr Ops - 1.md").write_text("draft")  # Redo deletes only a folder with drafts
     # Redo is refused without a usable posting (#1523).
     posting = "Coordinate weekly deliveries across two warehouses and lead the operations team."
     db.execute("UPDATE jobs SET raw_jd_text=? WHERE id=?", (posting, job_id))

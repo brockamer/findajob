@@ -28,10 +28,13 @@ from findajob.actions import (
     INTERVIEW_POSTING_MISSING,
     INTERVIEW_POSTING_PASTE,
     POST_APPLICATION_STAGES,
+    RESEARCH_REDO_FROM,
+    research_redo_origin,
 )
 from findajob.background_tasks import PREP_TASK_KINDS
 from findajob.classification import MIN_USABLE_JD_CHARS, is_fetch_placeholder, posting_missing
 from findajob.config_loader import REJECT_REASON_ALIASES, legacy_reject_labels, title_pattern_matches
+from findajob.prep.failure_words import REDO_FOLDER_UNREADABLE, REDO_INTERVIEW_FILES, REDO_RESEARCH_NO_POSTING
 from findajob.timeutil import parse_utc
 from findajob.web import job_story, queue_words, return_to
 from findajob.web.title_drafting import draft_title_pattern, draft_title_tokens
@@ -53,10 +56,14 @@ LINE_RESEARCH_STOPPED = "Research stopped before it finished."
 LINE_DRAFTS_STOPPED = "Your drafts stopped before they finished."
 
 CONFIRM_REDO = "findajob will delete these drafts and write new ones. Redo them?"
+# A Redo that does the research only (#1584). The older pages' confirm uses the sentence too.
+REDO_RESEARCH_LABEL = "Redo the research…"
+CONFIRM_REDO_RESEARCH = "findajob will research this company again and replace the research you have. Redo it?"
 CONFIRM_UNDO_PASS = "findajob will forget why you passed. Undo?"
 
 # Sheet ids the templates open. A button with ``sheet`` set opens the sheet instead of posting.
 SHEET_REDO = "redo-drafts"
+SHEET_REDO_RESEARCH = "redo-research"
 SHEET_UNDO_PASS = "undo-pass"
 SHEET_DIFFERENT_JOB = "different-job"
 SHEET_ACCEPT = "accept-offer"
@@ -150,6 +157,9 @@ NOTICES: dict[str, str] = {
     "sent_kept": SENT_KEPT,
     "spend_ceiling": BUDGET_USED_UP,
     "redo_no_posting": REDO_NO_POSTING,
+    "redo_research_no_posting": REDO_RESEARCH_NO_POSTING,
+    "redo_unreadable": REDO_FOLDER_UNREADABLE,
+    "redo_interview_files": REDO_INTERVIEW_FILES,
     "prep_running": "findajob is still working on this job. Try again when it finishes.",
     "undo_expired": "It's too late to undo that here.",
     "save_busy": "findajob is busy right now. Try again in a minute.",
@@ -318,7 +328,7 @@ class Button:
     ``kind`` is the button style (``primary``, ``ghost``, ``danger`` or ``""``).
     ``sheet`` is the id of the sheet to open instead of posting at once; ``confirm`` is the
     sentence that sheet asks. The ``pass`` button opens the reason chips in
-    ``ActionPanel.pass_reasons`` instead of a sheet.
+    ``ActionPanel.pass_reasons`` instead of a sheet. ``agreed`` is sent along by the sheet's form.
     """
 
     label: str
@@ -326,6 +336,7 @@ class Button:
     kind: str = ""
     confirm: str | None = None
     sheet: str | None = None
+    agreed: str | None = None
 
 
 @dataclass
@@ -400,6 +411,7 @@ _FOLDER_ROUTES = frozenset(
         "later",
         "pass",
         "redo-drafts",
+        "redo-research",
         "bring-back",
         "bring-back-research",
         "undo-pass",
@@ -443,6 +455,9 @@ def build_panel(
     short_posting: bool = False,
     weak_match: bool = False,
     accepted: bool = False,
+    redo_research: bool = False,
+    redo_drafts: bool = True,
+    redo_scope_research: bool = False,
 ) -> ActionPanel:
     """The actions for one job, from its stage and a few facts about it.
 
@@ -456,6 +471,12 @@ def build_panel(
     as a weak match, so a ``scored`` job offers "Looks fine — keep it" as the Archive tab's
     Promote does. ``accepted`` is ``actions.offer_accepted``: at Offer it swaps the accept
     button (which opens its own sheet, ``_accept_sheet.html``) for the one that takes it back.
+    ``redo_research`` is ``actions.research_redo_offered``. With the drafts ready it takes the place of
+    "Redo my drafts…", because there are none. ``redo_drafts`` is false when a Redo at that stage would
+    be refused and there are no drafts, so "Redo my drafts…" would promise what cannot happen (#1584).
+    ``redo_scope_research``: a Redo would do the research only. With the drafts ready and no
+    ``redo_research`` the folder holds neither, and the button is still "Redo the research…", on the route
+    that accepts a job without research.
 
     A job findajob is working on gets no buttons that start work or move the folder. A job
     before research (found but not yet looked at), a job being researched and a duplicate get
@@ -467,6 +488,9 @@ def build_panel(
         return ActionPanel()
 
     panel = ActionPanel()
+    redo: list[Button] = []
+    if redo_research:
+        redo = [Button(REDO_RESEARCH_LABEL, "redo-research", confirm=CONFIRM_REDO_RESEARCH, sheet=SHEET_REDO_RESEARCH)]
     if stage in _PRE_APPLICATION:
         panel.hide_like_this = True
         keep = [Button(KEEP_LABEL, "keep")] if stage == "scored" and weak_match else []
@@ -475,20 +499,33 @@ def build_panel(
                 panel.line = LINE_RESEARCH_STOPPED
             # An outreach job can be sent from its speculative briefing alone (#1548).
             sent = [_applied_button(synthetic)] if synthetic else []
-            panel.buttons = [Button("Research it", "research", "primary"), *sent, *keep, Button("Later", "later")]
+            research = Button("Research it", "research", "primary")
+            panel.buttons = [research, *sent, *redo, *keep, Button("Later", "later")]
         elif stage in ("scored", "briefing_ready"):
             if interrupted == "drafts":
                 panel.line = LINE_DRAFTS_STOPPED
                 first = Button("Finish my drafts", "write", "primary")
             else:
+                if interrupted == "research":  # a research redo that stopped (#1584)
+                    panel.line = LINE_RESEARCH_STOPPED
                 first = Button("Write my application", "write", "primary")
-            panel.buttons = [first, _applied_button(synthetic), *keep, Button("Later", "later")]
+            panel.buttons = [first, _applied_button(synthetic), *redo, *keep, Button("Later", "later")]
         elif stage == "materials_drafted":
-            panel.buttons = [
-                _applied_button(synthetic, "primary"),
-                Button("Redo my drafts…", "redo-drafts", confirm=CONFIRM_REDO, sheet=SHEET_REDO),
-                Button("Later", "later"),
-            ]
+            if interrupted == "research":
+                panel.line = LINE_RESEARCH_STOPPED
+            if redo_scope_research and not redo:
+                redo = [
+                    Button(
+                        REDO_RESEARCH_LABEL,
+                        "redo-drafts",
+                        confirm=CONFIRM_REDO_RESEARCH,
+                        sheet=SHEET_REDO_RESEARCH,
+                        agreed="research",
+                    )
+                ]
+            if redo_drafts and not redo:
+                redo = [Button("Redo my drafts…", "redo-drafts", confirm=CONFIRM_REDO, sheet=SHEET_REDO)]
+            panel.buttons = [_applied_button(synthetic, "primary"), *redo, Button("Later", "later")]
         elif stage == "manual_review":
             panel.heading = HEADING_CHECK
             if short_posting:
@@ -538,7 +575,7 @@ def build_panel(
 
 # The buttons a job in the prep queue does not show (#1523): each starts a prep, except Bring back,
 # which would take a queued "Bring back and research" out of the queue without saying so.
-_QUEUED_DROPS = frozenset({"research", "write", "redo-drafts", "bring-back", "bring-back-research"})
+_QUEUED_DROPS = frozenset({"research", "write", "redo-drafts", "redo-research", "bring-back", "bring-back-research"})
 LEAVE_QUEUE_ROUTE = "leave-queue"
 
 
@@ -549,6 +586,7 @@ def queued_panel(
     *,
     has_drafts: bool,
     has_research: bool,
+    research_only: bool = False,
     limit_line: str = "",
     block: str | None = None,
     held_count: int = 0,
@@ -556,8 +594,9 @@ def queued_panel(
     """``build_panel``'s answer for a job that waits in the prep queue, in line or held (#1523).
 
     It drops :data:`_QUEUED_DROPS` and the "stopped" lines, and adds the job's line and "Take out of the
-    queue". Every other button stays. ``action`` is the row's: a queued Redo also says what it will delete,
-    from ``has_drafts`` and ``has_research`` (what the job's prep folder holds now).
+    queue". Every other button stays. ``action`` is the row's: a queued Redo also says what happens to what
+    the job has. ``has_drafts`` and ``has_research`` are what a Redo that deletes the prep folder would
+    delete now. ``research_only``: the Redo would do the research only, and there is research now (#1584).
 
     In line, ``limit_line`` is the daily free limit's sentence while it stops this job, else ``""``.
     Held, ``block`` is ``actions.waiting_block`` and ``held_count`` is every held job, because the one
@@ -569,7 +608,9 @@ def queued_panel(
     else:
         lines = [queue_words.held_job_line(block, waiting.hold_reason)]
     if action == "redo":
-        if has_drafts:
+        if research_only:
+            lines.append(queue_words.KEEPS_RESEARCH_UNTIL_READY)
+        elif has_drafts:
             lines.append(queue_words.KEEPS_DRAFTS)
         elif has_research:
             lines.append(queue_words.KEEPS_RESEARCH)
@@ -717,13 +758,31 @@ def interrupted_prep(
 ) -> Literal["research", "drafts"] | None:
     """Which prep run stopped early, from the newest prep task of the job, else ``None``.
 
-    Only a ``scored`` or ``briefing_ready`` job can read as interrupted, and only when
-    :func:`last_prep_stopped`. ``briefing_ready``, or ``scored`` with a kept briefing, gives
-    ``"drafts"``; ``scored`` with none gives ``"research"``.
+    Only when :func:`last_prep_stopped`. A research redo gives ``"research"`` at every stage it can
+    start from on this page (#1584). For any other run, only a ``scored`` or ``briefing_ready`` job can read as
+    interrupted: ``briefing_ready``, or ``scored`` with a kept briefing, gives ``"drafts"``; ``scored``
+    with none gives ``"research"``.
     """
-    if stage not in ("scored", "briefing_ready") or not last_prep_stopped(db, job_id):
+    if stage not in RESEARCH_REDO_FROM or not last_prep_stopped(db, job_id):
+        return None
+    task = _newest_prep_task(db, job_id)
+    # The run's own claim, not the newest one: a claim that was handed back started no run.
+    if task is not None and research_redo_origin(db, job_id, run_started_at=task[1]) is not None:
+        return "research"
+    if stage not in ("scored", "briefing_ready"):
         return None
     return "drafts" if stage == "briefing_ready" or has_briefing else "research"
+
+
+def _newest_prep_task(db: sqlite3.Connection, job_id: str) -> tuple[str, str | None, str | None] | None:
+    """``(status, started_at, finished_at)`` of the job's newest prep task, or ``None``."""
+    marks = ",".join("?" for _ in PREP_TASK_KINDS)
+    task = db.execute(
+        f"SELECT status, started_at, finished_at FROM background_tasks WHERE job_id=? AND kind IN ({marks}) "
+        "ORDER BY id DESC LIMIT 1",
+        (job_id, *PREP_TASK_KINDS),
+    ).fetchone()
+    return None if task is None else (task[0], task[1], task[2])
 
 
 def last_prep_stopped(db: sqlite3.Connection, job_id: str) -> bool:
@@ -738,12 +797,7 @@ def last_prep_stopped(db: sqlite3.Connection, job_id: str) -> bool:
     The times are compared as dates, never as text: the task table stores
     ``YYYY-MM-DD HH:MM:SS`` and the job stores ISO ``T`` with an offset.
     """
-    marks = ",".join("?" for _ in PREP_TASK_KINDS)
-    task = db.execute(
-        f"SELECT status, started_at, finished_at FROM background_tasks WHERE job_id=? AND kind IN ({marks}) "
-        "ORDER BY id DESC LIMIT 1",
-        (job_id, *PREP_TASK_KINDS),
-    ).fetchone()
+    task = _newest_prep_task(db, job_id)
     if task is None or task[0] not in ("failed", "paused"):
         return False
     job = db.execute("SELECT stage_updated FROM jobs WHERE id=?", (job_id,)).fetchone()
