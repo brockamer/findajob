@@ -52,7 +52,7 @@ from datetime import date
 from typing import Literal
 from urllib.parse import parse_qsl, quote, urlencode
 
-from findajob.actions import DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
+from findajob.actions import CLOSED_JOBS_SQL, DASHBOARD_SCORE_MIN, OFFER_ACCEPTED_SQL
 from findajob.audit import log_event
 from findajob.prep_queue import order_sql, queued_sql
 from findajob.score_basis import is_lowered
@@ -293,6 +293,7 @@ class ListState:
     applied_to: str = ""
     people: bool = False
     docs: bool = False
+    closed: bool = False
     show: tuple[str, ...] | None = None
     rows: str = ""
 
@@ -324,6 +325,7 @@ class ListState:
             applied_to=applied_to or "",
             people=params.get("people") == "1",
             docs=params.get("docs") == "1",
+            closed=params.get("closed") == "1",
             show=show,
             rows="compact" if params.get("rows") == "compact" else "",
         )
@@ -359,6 +361,8 @@ class ListState:
             pairs.append(("people", "1"))
         if self.docs:
             pairs.append(("docs", "1"))
+        if self.closed:
+            pairs.append(("closed", "1"))
         if self.show is not None:
             pairs.append(("show", ",".join(self.show)))
         if self.rows:
@@ -467,6 +471,8 @@ def active_filters(state: ListState, *, today: date) -> list[tuple[str, ListStat
         out.append((decide.PEOPLE_YOU_KNOW, state.without("people")))
     if state.docs:
         out.append(("Has documents", state.without("docs")))
+    if state.closed:
+        out.append(("Posting closed", state.without("closed")))
     return out
 
 
@@ -475,7 +481,7 @@ def _like_escape(text: str) -> str:
 
 
 def _state_clauses(state: ListState) -> Where:
-    """The search, the four framework filters, People and Documents, as `` AND ...`` and its params.
+    """The search, the four framework filters, People, Documents and Posting closed, as `` AND ...`` and its params.
 
     Not the view: the list adds the chip's own condition, and the counts add every chip's.
     """
@@ -492,6 +498,8 @@ def _state_clauses(state: ListState) -> Where:
         sql += (
             " AND (COALESCE(jobs.prep_folder_path, '') <> '' OR COALESCE(jobs.speculative_briefing_folder, '') <> '')"
         )
+    if state.closed:
+        sql += f" AND ({CLOSED_JOBS_SQL})"
     return sql, tuple(out_params)
 
 

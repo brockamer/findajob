@@ -30,6 +30,7 @@
 <div class="jfield">
   <label class="jcheck"><input type="checkbox" form="jobs-form" name="people" value="1"{% if state.people %} checked{% endif %}> People you know</label>
   <label class="jcheck"><input type="checkbox" form="jobs-form" name="docs" value="1"{% if state.docs %} checked{% endif %}> Has documents</label>
+  <label class="jcheck"><input type="checkbox" form="jobs-form" name="closed" value="1"{% if state.closed %} checked{% endif %}> Posting closed</label>
 </div>
 <div class="sheet-actions">
   <button class="btn primary" type="submit" form="jobs-form">Show jobs</button>

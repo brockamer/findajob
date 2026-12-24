@@ -316,6 +316,7 @@ def test_the_filters_sheet_is_a_dialog_with_every_field(base: Path, client: Test
         "To",
         "People you know",
         "Has documents",
+        "Posting closed",
         "Show jobs",
         "Clear filters",
     ):
@@ -329,6 +330,7 @@ def test_the_filters_sheet_is_a_dialog_with_every_field(base: Path, client: Test
     assert "checked" in inputs[("remote", "Hybrid")]
     assert inputs[("found_from", "2026-03-01")]["type"] == "date"
     assert "checked" in inputs[("people", "1")] and "checked" not in inputs[("docs", "1")]
+    assert "checked" not in inputs[("closed", "1")]
     assert 'href="/jobs/?view=all"' in sheet  # Clear filters
     assert "<form" not in sheet.replace('<form method="dialog">', "")  # no nested forms: the head's own
 
@@ -1281,3 +1283,105 @@ def test_the_busy_notice_survives_a_saved_row_choice(
 
     assert response.url.params["show"] == "pay"
     assert BUSY in visible_text(response.text)
+
+
+# ── Posting closed (#1485) ────────────────────────────────────────────────────
+
+
+def _seed_closed(base: Path) -> None:
+    """Two jobs the rule takes, and one of each kind with a closed posting that it leaves out."""
+    closed_at = "2026-03-11 08:00:00"
+    for fp, stage, cols in (
+        ("gone_a", "scored", {}),
+        ("gone_b", "waitlisted", {}),
+        ("applied", "applied", {}),
+        ("in_prep", "prep_in_progress", {}),
+        ("waiting", "scored", {}),
+        ("archived", "scored", {"archived_at": "2026-03-10T10:00:00+00:00"}),
+    ):
+        job_id = seed_job(base, fingerprint=fp, stage=stage, title=f"Role {fp}", **cols)
+        add_posting_check(base, job_id, missed=closed_at, closed=closed_at)
+    seed_job(base, fingerprint="open", title="Role open")
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        conn.execute("INSERT INTO prep_queue (job_id, action) VALUES ('id-waiting', 'research')")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _listed(html: str) -> set[str]:
+    return {
+        href.split("/")[2]
+        for tag, a in _tags(html)
+        if tag == "a" and (href := a.get("href") or "").startswith("/jobs/") and "from=jobs" in href
+    }
+
+
+def test_the_posting_closed_filter_lists_the_jobs_the_rule_takes(base: Path, client: TestClient) -> None:
+    _seed_closed(base)
+    conn = sqlite3.connect(base / "pipeline.db")
+    conn.row_factory = sqlite3.Row
+    try:
+        ids = actions.closed_job_ids(conn)
+        counts = all_jobs.counts(conn, all_jobs.ListState(closed=True))
+    finally:
+        conn.close()
+
+    html = _get(client, "/jobs/?view=all&closed=1&show=none")
+
+    assert ids == ["id-gone_a", "id-gone_b"]
+    assert counts["all"] == len(ids)
+    assert _listed(html) == {"gone_a", "gone_b"}
+
+
+def test_the_posting_closed_filter_survives_the_ways_round_the_list(base: Path, client: TestClient) -> None:
+    _seed_closed(base)
+    saved = client.post(
+        "/jobs/view-prefs",
+        data={"view": "all", "closed": "1", "do": "save", "show": "pay"},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303 and "closed=1" in saved.headers["location"]
+
+    cold = client.get("/jobs/?view=all&closed=1", follow_redirects=False)
+    assert cold.status_code == 303 and "closed=1" in cold.headers["location"]
+
+    page = _get(client, "/jobs/?view=all&closed=1&show=none")
+    hidden = [a for t, a in _tags(page) if t == "input" and a.get("name") == "closed" and a.get("type") == "hidden"]
+    assert hidden and hidden[0]["value"] == "1"  # the row-choices and bulk forms carry it
+    assert 'href="/jobs/gone_a/?from=jobs&amp;view=all&amp;closed=1' in page
+
+    job_page = _get(client, "/jobs/gone_a/?from=jobs&view=all&closed=1")
+    assert 'href="/jobs/?view=all&amp;closed=1"' in job_page
+
+
+def test_show_more_keeps_the_posting_closed_filter(base: Path, client: TestClient) -> None:
+    closed_at = "2026-03-11 08:00:00"
+    for i in range(all_jobs.PAGE_SIZE + 1):
+        job_id = seed_job(base, fingerprint=f"g{i:03d}")
+        add_posting_check(base, job_id, missed=closed_at, closed=closed_at)
+    page = _get(client, "/jobs/?view=all&closed=1&show=none")
+
+    (more,) = [a["hx-get"] for _t, a in _tags(page) if (a.get("hx-get") or "").startswith("/jobs/rows?")]
+
+    assert "closed=1" in more
+    assert len(_listed(_get(client, more, headers=HX))) == 1
+
+
+def test_archive_in_the_bulk_bar_of_the_closed_list_records_no_reason(base: Path, client: TestClient) -> None:
+    _seed_closed(base)
+
+    r = client.post(
+        "/jobs/bulk",
+        data={"view": "all", "closed": "1", "do": "archive", "fp": ["gone_a"]},
+        follow_redirects=False,
+    )
+
+    assert r.status_code == 303 and "closed=1" in r.headers["location"]
+    conn = sqlite3.connect(base / "pipeline.db")
+    try:
+        row = conn.execute("SELECT archived_at, archive_batch FROM jobs WHERE id='id-gone_a'").fetchone()
+    finally:
+        conn.close()
+    assert row[0] is not None and row[1] is None

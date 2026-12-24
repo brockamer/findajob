@@ -46,6 +46,7 @@ def test_a_full_state_round_trips_to_canonical_params_in_a_fixed_order() -> None
     scrambled = {
         "rows": "compact",
         "show": "pay,people",
+        "closed": "1",
         "docs": "1",
         "people": "1",
         "applied_to": "2026-11-30",
@@ -62,7 +63,7 @@ def test_a_full_state_round_trips_to_canonical_params_in_a_fixed_order() -> None
     expected = (
         "/jobs/?view=applied&q=dock&sort=company&match=strong,fair&remote=Remote,Hybrid"
         "&found_from=2026-11-02&found_to=2026-11-29&applied_from=2026-11-01&applied_to=2026-11-30"
-        "&people=1&docs=1&show=pay,people&rows=compact"
+        "&people=1&docs=1&closed=1&show=pay,people&rows=compact"
     )
     assert state.url() == expected
     # Parsing the canonical form again gives the same state and the same URL.
@@ -99,6 +100,7 @@ def test_show_present_but_empty_means_none_and_differs_from_absent() -> None:
         ({"found_from": "2026-02-30"}, "found_from", ""),
         ({"people": "yes"}, "people", False),
         ({"docs": "true"}, "docs", False),
+        ({"closed": "yes"}, "closed", False),
         ({"match": "huge"}, "match", ()),
         ({"remote": "Moon"}, "remote", ()),
     ],
@@ -415,6 +417,7 @@ _FULL = {
     "applied_to": "2026-11-30",
     "people": "1",
     "docs": "1",
+    "closed": "1",
     "show": "pay,people",
     "rows": "compact",
 }
@@ -447,6 +450,7 @@ def test_with_changes_only_the_named_fields() -> None:
         ("applied_to", "applied_to=2026-11-30"),
         ("people", "people=1"),
         ("docs", "docs=1"),
+        ("closed", "closed=1"),
     ],
 )
 def test_without_drops_only_its_own_key(key: str, gone: str) -> None:
@@ -485,6 +489,7 @@ def test_active_filters_name_each_filter_in_words_with_its_removal() -> None:
             "applied_to": "2026-03-10",
             "people": "1",
             "docs": "1",
+            "closed": "1",
             "sort": "company",
             "show": "pay",
         }
@@ -501,6 +506,7 @@ def test_active_filters_name_each_filter_in_words_with_its_removal() -> None:
         "Applied until Mar 10",
         "People you know",
         "Has documents",
+        "Posting closed",
     ]
     by_label = dict(active)
     # Each removal link lacks only its own filter; sort and show stay.
