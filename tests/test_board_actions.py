@@ -3764,6 +3764,9 @@ class _BackfillFails:
     def commit(self):
         return self._conn.commit()
 
+    def rollback(self):
+        return self._conn.rollback()
+
 
 def _launch_db(tmp_path):
     from findajob.db.migrate import apply_pending
