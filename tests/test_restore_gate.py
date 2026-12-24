@@ -995,6 +995,7 @@ _NOT_WRAPPED = {
     "analyze_feedback.py": "shim; run inside notify.py feedback-review",
     "critique_review.py": "manual CLI; /tools/ renders its output within a request",
     # Manual maintenance commands an operator runs by hand.
+    "check_compiled_modules.py": "CI only; reads the image's code files, no state",
     "read_env_value.py": "manual troubleshooting command; reads one .env value",
     "manual_prep.py": "manual command",
     "rescore_all.py": "manual command",

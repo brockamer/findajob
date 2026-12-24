@@ -41,7 +41,7 @@
 # the QEMU-emulated linux/arm64 build leg.
 FROM python:3.12-slim-bookworm AS builder
 # UV_COMPILE_BYTECODE=1 makes `uv sync` save compiled bytecode for the
-# dependencies; the runtime stage compiles the rest (see the compileall step).
+# dependencies; the runtime stage compiles the rest (see the compileall steps).
 ENV UV_PYTHON_DOWNLOADS=0 \
     UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/app/.venv
@@ -104,6 +104,14 @@ RUN set -eux; \
 
 WORKDIR /app
 
+# Ship compiled bytecode. The app runs as a non-root user that cannot write to the
+# image's code directories, so a module without a compiled file is compiled again
+# at every Python start (#1593). `uv sync` compiles the dependencies
+# (UV_COMPILE_BYTECODE in the builder stage) and a step after `COPY src/` compiles
+# findajob. The base image ships its standard library mostly without bytecode, so
+# compile it here, before the layers that change with the code.
+RUN python3 -m compileall -q /usr/local/lib/python3.12
+
 # Bring in the prebuilt virtualenv (findajob + locked deps, hash-verified) from
 # the builder stage, and put its bin dir at the front of PATH. This is the
 # mechanism that replaces the old --break-system-packages install into the
@@ -119,11 +127,8 @@ ENV PATH="/app/.venv/bin:$PATH"
 # static assets) that a built wheel would not carry.
 COPY src/ /app/src/
 
-# Compile what `uv sync` does not: the standard library, which the base image
-# ships mostly without bytecode, and the editable findajob source. The app runs as a
-# non-root user that cannot write to these directories, so without this step
-# every Python start compiles its modules again (#1593).
-RUN python3 -m compileall -q /usr/local/lib/python3.12 /app/src
+# The editable install is only a path entry, so `uv sync` does not compile this source.
+RUN python3 -m compileall -q /app/src
 
 # App code and bundled config.
 # /opt/findajob/bundled-config/ holds tracked config files (roles/,

@@ -14,6 +14,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+import uvicorn.main  # noqa: E402, F401
+
 import findajob.web.app  # noqa: E402, F401
 
 
