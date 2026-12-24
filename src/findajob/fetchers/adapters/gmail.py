@@ -101,11 +101,14 @@ class GmailLinkedInAdapter:
         # on success (gmail_imap.py:306-310); narrow for mypy.
         assert outcome.new_uid is not None and outcome.new_uidvalidity is not None
         now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        if self._since_days is None:
+            state = gmail_imap.apply_read(state, outcome, "alerts")
+        else:
+            # A backfill moves to the highest email it found and leaves a held stretch alone.
+            state = replace(state, last_uid=outcome.new_uid, last_uidvalidity=outcome.new_uidvalidity)
         gmail_imap.save_state(
             replace(
                 state,
-                last_uid=outcome.new_uid,
-                last_uidvalidity=outcome.new_uidvalidity,
                 auth_failure_streak=0,
                 last_fetched_at=now,
                 last_login_at=now,

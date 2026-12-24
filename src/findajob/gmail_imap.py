@@ -556,12 +556,16 @@ def fetch_new_messages(
         per sender (diagnostic/backfill use). Logs ``gmail_since_override``.
         State is still advanced to the highest UID found so the next
         incremental run picks up only new messages.
+      - Apart from ``since_days``, reads only up to the end the mailbox had before the
+        first search, and :func:`apply_read` sets the position there when the server
+        gave every search and email. Otherwise ``finished`` is False and a later run
+        downloads only the UIDs not yet in the held stretch (#1444).
       - ``floor`` (#1469, the pause windows) drops, on the incremental and cold-start
         paths, every found alert whose INTERNALDATE is in any ``[skip_from, skip_before)``,
         without fetching its body (an email moved back into the inbox keeps its old date
         and is skipped if that date is inside the window);
-        ``new_uid`` still covers the dropped UIDs so the checkpoint moves past them. One
-        batched INTERNALDATE fetch per sender. A UID whose date cannot be read is kept.
+        a dropped UID counts as read, so the checkpoint moves past it. One batched
+        INTERNALDATE fetch per sender. A UID whose date cannot be read is kept.
         ``since_days`` (an explicit backfill) ignores ``floor``.
       - Fetches via ``BODY.PEEK[]`` so the \\Seen flag is never set.
       - Logs out in finally.
@@ -578,6 +582,7 @@ def fetch_new_messages(
         if isinstance(uidvalidity_raw, tuple):
             uidvalidity_raw = uidvalidity_raw[0]
         current_uidvalidity = int(uidvalidity_raw) if uidvalidity_raw else 0
+        mailbox_end_uid = _mailbox_end_uid(client)
 
         override_since_date: str | None = None
         if since_days is not None:
@@ -585,18 +590,23 @@ def fetch_new_messages(
             log_event("gmail_since_override", days=since_days, since_date=override_since_date)
 
         cold_start = override_since_date is None and current_uidvalidity != state.last_uidvalidity
+        held = None if override_since_date else _held(state, "alerts", current_uidvalidity)
         if cold_start:
-            log_event(
-                "gmail_uidvalidity_reset",
-                old=state.last_uidvalidity,
-                new=current_uidvalidity,
-            )
+            if held is None:  # once, not on every run of a held stretch
+                log_event(
+                    "gmail_uidvalidity_reset",
+                    old=state.last_uidvalidity,
+                    new=current_uidvalidity,
+                )
             since_date = (datetime.now(UTC) - timedelta(days=_COLDSTART_WINDOW_DAYS)).strftime("%d-%b-%Y")
 
         all_messages: list[tuple[str, bytes]] = []
-        seen_uids: set[int] = set()
-        # A renumbered mailbox is read from its own start: the old position means nothing there.
-        max_uid = 0 if cold_start else state.last_uid
+        stretch = _Stretch(
+            client,
+            read=held[1] if held else (),
+            after=None if override_since_date or cold_start else state.last_uid,
+            end=None if override_since_date else mailbox_end_uid,
+        )
         windows = tuple(floor or ()) if override_since_date is None else ()
         skipped = 0
 
@@ -607,48 +617,36 @@ def fetch_new_messages(
                 criteria = f'(SINCE "{since_date}" FROM "{sender}")'
             else:
                 criteria = f'(UID {state.last_uid + 1}:* FROM "{sender}")'
-            typ, search_resp = client.uid("SEARCH", criteria)
-            if typ != "OK":
-                continue
-            uids = [u for u in _parse_search_uids(search_resp) if u not in seen_uids]
-            if not override_since_date and not cold_start:
-                # RFC 3501: ``n:*`` always returns the top message, even below n.
-                uids = [u for u in uids if u > state.last_uid]
+            uids = stretch.search(criteria)
             dates = _internaldates(client, uids) if windows else {}
             for uid in uids:
-                if uid in seen_uids:
-                    continue
-                seen_uids.add(uid)
                 if windows and uid in dates and any(w.covers(dates[uid]) for w in windows):
                     skipped += 1
-                    if uid > max_uid:
-                        max_uid = uid
+                    stretch.read.add(uid)
                     continue
-                fetch_typ, fetch_resp = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
-                if fetch_typ != "OK":
-                    continue
-                # imaplib FETCH returns [(metadata, raw_bytes), b')'] — first tuple
-                for entry in fetch_resp:
-                    if isinstance(entry, tuple) and len(entry) >= 2:
-                        all_messages.append((sender, entry[1]))
-                        if uid > max_uid:
-                            max_uid = uid
-                        break
+                raw = stretch.fetch(uid)
+                if raw is not None:
+                    all_messages.append((sender, raw))
 
-        if cold_start:
-            end_uid = _mailbox_end_uid(client)
-            if end_uid is not None:
-                # After a bounded cold-start scan the position is the mailbox end, as the rejection
-                # reader does (#1435): a 0 (nothing matched in 30 days) would make the next run
-                # search the mailbox's whole history with UID 1:*.
-                max_uid = max(max_uid, end_uid)
+        # A renumbered mailbox is read from its own start: the old position means nothing there.
+        max_uid = stretch.position(
+            0 if cold_start else state.last_uid,
+            None if override_since_date else mailbox_end_uid,
+            fresh=cold_start,
+        )
         if skipped:
             log_event("gmail_alerts_skipped", count=skipped)
         return FetchOutcome(
             result=TestResult.SUCCESS,
             messages=all_messages,
             new_uid=max_uid,
-            new_uidvalidity=current_uidvalidity,
+            # A fresh read without a mailbox end stores "not set": the next one starts over too.
+            new_uidvalidity=0 if cold_start and mailbox_end_uid is None else current_uidvalidity,
+            uid_reset=cold_start,
+            finished=not stretch.refused,
+            refused=stretch.refused,
+            uidvalidity=current_uidvalidity,
+            read_uids=tuple(sorted(stretch.read)),
         )
     except BaseException as exc:  # noqa: BLE001
         return FetchOutcome(result=_classify_error(exc))
