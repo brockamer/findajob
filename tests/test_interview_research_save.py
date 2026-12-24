@@ -404,6 +404,28 @@ def test_the_watchdog_and_quarantine_leave_the_folder(
     assert (folder / _briefing(0)).is_file()
 
 
+@pytest.mark.parametrize("gone", [False, True])
+def test_undo_apply_keeps_a_folder_linked_while_it_runs(
+    base: Path, root: Path, db: sqlite3.Connection, waits: Waits, monkeypatch: pytest.MonkeyPatch, gone: bool
+) -> None:
+    job_id = seed_job(base, stage="applied", prep_folder_path=str(root / "_applied" / OLD) if gone else None)
+    job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+    saved: list[SavedBriefing] = []
+    stage_before = actions._stage_before
+
+    def save_first(*args: Any) -> str:  # called after the path is read and before it is written
+        saved.append(_save(db, job_id, root))
+        return stage_before(*args)
+
+    monkeypatch.setattr(actions, "_stage_before", save_first)
+    actions.un_apply_job(db, job)
+
+    assert [s.outcome for s in saved] == ["saved"]
+    (stored,) = db.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job_id,)).fetchone()
+    assert stored == saved[0].folder
+    assert research_state(stored, root) == "ready"
+
+
 def test_undo_apply_and_pass_can_move_it(base: Path, root: Path, db: sqlite3.Connection, waits: Waits) -> None:
     def job() -> sqlite3.Row:
         return db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()

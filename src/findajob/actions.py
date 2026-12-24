@@ -1768,7 +1768,7 @@ def un_apply_job(
     # that has at least .id — matches handle_rejection's pattern.
     jd = conn.execute("SELECT prep_folder_path FROM jobs WHERE id=?", (job["id"],)).fetchone()
     folder = _prep_folder(jd["prep_folder_path"] if jd and jd["prep_folder_path"] else None)
-    new_path = folder  # default: keep whatever path is on the row (None: the write leaves the column alone)
+    new_path: str | None = None  # no folder to move: the write leaves the column alone
     if folder and os.path.isdir(folder):
         assert isinstance(folder, str)  # mypy narrowing — prep_folder_path is TEXT
         dest = os.path.join(BASE, "companies", os.path.basename(folder))

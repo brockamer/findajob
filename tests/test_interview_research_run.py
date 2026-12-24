@@ -366,6 +366,17 @@ def test_a_name_too_long_to_save_stops_before_any_call(world: World) -> None:
     assert (world.calls, [body for _t, body, _k in world.sent]) == ([], [N9])
 
 
+def test_a_slash_in_the_users_name_stops_before_any_call(world: World) -> None:
+    folder = world.folder(SENT)
+    for stored in (str(folder), None):  # a slash in the job's own names is taken out of them
+        assert can_save(stored, world.root, company="Lakeside/Supply", title="Rail/Road Coordinator")
+    world.monkeypatch.setattr(research, "read_file_prefix", lambda: "she/her")
+    assert not can_save(str(folder), world.root, company=COMPANY, title=TITLE)
+    world.seed(folder)
+    assert world.run() == "succeeded"
+    assert (world.calls, [body for _t, body, _k in world.sent]) == ([], [N9])
+
+
 def test_the_write_check_leaves_nothing_behind(world: World) -> None:
     folder = world.folder(SENT)
     before = _tree(world.root)
