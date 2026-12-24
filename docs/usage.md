@@ -249,6 +249,7 @@ The daily search reads each company job board you follow, and findajob notes whi
 | `Still open. Checked today.`, `Still open. Checked yesterday.` or `Still open. Checked 2 days ago.` | The board listed the posting within the last two days, findajob hasn't counted it as missing since, and you haven't applied |
 | `This posting has closed.` | The posting is gone and you haven't applied. Its row on All jobs shows **Closed** |
 | `The posting has closed since you applied.` | You have applied, and the posting went after that |
+| `Posted again on Dec 24.` and two longer forms | A closed job [came back](#when-a-closed-job-is-posted-again) and you haven't applied. It takes the place of "Still open" |
 
 A posting counts as closed after it has been seen on the board once and then missed by two daily searches, so it takes at least three. A search that can't read the whole board counts for nothing.
 
@@ -261,6 +262,12 @@ This works for the company boards you follow other than Workday. A Workday job, 
 When a job you haven't applied to has closed, Next steps offers to archive it. **See them** shows exactly which jobs, through the **Posting closed** filter on All jobs, and **Archive them** archives them together. findajob never archives them by itself. If the closed jobs changed since the page loaded, nothing is archived and the page says so. **Undo**, on the result or on the Archived list in All jobs, brings them back.
 
 The **Posting closed** filter lists the jobs you can still archive this way, so it is empty in lists such as Archived and Applied. Jobs you saved for later are included, and **Archive** in the bar of a list is an ordinary archive that does not record that the posting closed. A job findajob is researching, or one in [the queue](#the-queue), is not offered until that is over.
+
+#### When a closed job is posted again
+
+A job you archived with **Archive them** comes back by itself when the daily search finds it on a company board you follow: either the same posting has reopened, or a new one has the same title, company and location. It returns to the list it left, with your notes and documents. Its row on All jobs shows **Posted again on** and the date, and its page says the same. If the posting is at a new web address, **Open the posting** goes there; the job description, match and drafts you already had stay as they were, and the page tells you they are from the earlier posting. The label goes when the posting closes again, or when you apply, pass or archive the job.
+
+These do not come back: a job you archived any other way, one you applied to, passed on or withdrew from, and one that is posted with a different title or location. This works for the same company boards as "Closed", so not for Workday, and nothing comes back while your search is paused.
 
 ### What you can do with a job
 
