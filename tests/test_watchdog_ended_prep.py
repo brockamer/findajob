@@ -241,7 +241,7 @@ def test_a_newer_claim_is_not_reset_by_an_older_runs_file(world, newer_task):
     _leftover(world, job_id, task_id)
     if newer_task:
         # The newer run has failed and its own reset is still to come: only the task number tells.
-        background_tasks.record_failed(world.db, task_id, "reaped")
+        background_tasks.record_failed(world.db, task_id, watchdog._ENDED_PREP_ERROR)
         newer = background_tasks.record_start(world.db, job_id=job_id, kind="prep")
         background_tasks.record_failed(world.db, newer, "failed")
     else:
@@ -331,6 +331,45 @@ def test_a_prep_killed_alone_is_left_until_its_program_has_ended(world):
     os.kill(child, signal.SIGKILL)
     wait_until(lambda: _pass(world) == 1)
     _freed(world, job_id, task_id)
+
+
+@pytest.mark.parametrize("child", [False, True])
+def test_a_killed_prep_that_nobody_has_collected(world, child):
+    """The web app never waits for its preps, so a killed one stays as a zombie that leads its group."""
+    job_id, task_id = world.seed()
+    proc = world.start_prep(job_id, task_id, child=child)
+    proc.send_signal(signal.SIGKILL)
+    stat = Path(f"/proc/{proc.pid}/stat")
+    wait_until(lambda: stat.read_text().rpartition(")")[2].split()[0] == "Z")
+
+    if child:
+        assert _pass(world) == 0
+        _untouched(world, job_id, task_id)
+        os.kill(world.child_pid(task_id), signal.SIGKILL)
+
+    wait_until(lambda: _pass(world) == 1)
+    assert stat.exists()
+    _freed(world, job_id, task_id)
+
+
+def test_a_claim_after_a_clock_change_is_not_taken_for_an_old_failed_runs(world):
+    """The run failed by itself; then the clock went back, so the new claim looks older than the run."""
+    job_id, task_id = world.seed()
+    background_tasks.record_failed(world.db, task_id, "RuntimeError: no result")
+    _leftover(world, job_id, task_id)
+
+    assert _pass(world) == 0
+
+    assert world.stage(job_id) == "prep_in_progress"
+    assert not world.lock_file(task_id).exists()
+
+
+def test_a_database_error_in_the_pass_does_not_stop_the_watchdog(world):
+    world.db.close()
+
+    assert _pass(world) == 0
+
+    assert len(world.events("watchdog_ended_prep_unproven")) == 1
 
 
 def test_the_same_group_number_after_a_new_start_does_not_hold_the_job(world):

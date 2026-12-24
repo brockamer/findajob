@@ -295,7 +295,7 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
     many jobs went back (0 or 1). ``(False, 0)`` leaves everything as it is.
     """
     row = conn.execute(
-        "SELECT job_id, kind, status, started_at FROM background_tasks WHERE id=?", (task_id,)
+        "SELECT job_id, kind, status, started_at, error_message FROM background_tasks WHERE id=?", (task_id,)
     ).fetchone()
     # Task numbers repeat when an older database is put back by hand.
     if (
@@ -304,8 +304,10 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
         or (record.task_id, record.job_id, record.started_at) != (task_id, row["job_id"], row["started_at"])
     ):
         return True, 0
-    if row["status"] not in ("running", "failed"):
-        return True, 0  # the run saved its own result
+    # Settled by the run itself, or by another pass: only a pass like this one, stopped before its
+    # reset, leaves something to finish. The claim time alone could mislead after a clock change.
+    if row["status"] != "running" and (row["status"], row["error_message"]) != ("failed", _ENDED_PREP_ERROR):
+        return True, 0
     # A program the run started can outlive it, in its process group.
     if not run_lock.from_earlier_start(record) and _group_may_be_alive(record.pgid):
         return False, 0
@@ -346,15 +348,15 @@ def reap_ended_prep(conn: sqlite3.Connection) -> int:
     """
     unproven: list[str] = []
     count = 0
-    # Beside the database this connection has open, so that locks and rows are of one instance.
-    db_file = conn.execute("PRAGMA database_list").fetchone()[2]
-    if not db_file:
-        return 0  # an in-memory database has no folder
     try:
+        # Beside the database this connection has open, so that locks and rows are of one instance.
+        db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+        if not db_file:
+            return 0  # an in-memory database has no folder
         dir_fd = run_lock.open_lock_dir(db_file)
     except FileNotFoundError:
         return 0
-    except OSError as exc:
+    except (OSError, sqlite3.Error) as exc:
         log_event("watchdog_ended_prep_unproven", files=[run_lock.DIR_NAME], reason=str(exc))
         return 0
     try:
