@@ -36,7 +36,7 @@ def test_0029_adds_the_table_with_its_columns(tmp_path: Path) -> None:
         pk = [r[1] for r in sorted(conn.execute(f"PRAGMA table_info({TABLE})"), key=lambda r: r[5]) if r[5]]
         assert pk == ["job_id"]
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({TABLE})")]
-        assert cols == ["job_id", "board", "first_seen_at", "last_seen_at", "missed_at", "closed_at"]
+        assert cols[:6] == ["job_id", "board", "first_seen_at", "last_seen_at", "missed_at", "closed_at"]
         assert int(conn.execute("SELECT value FROM _meta WHERE key='schema_version'").fetchone()[0]) >= 29
     finally:
         conn.close()

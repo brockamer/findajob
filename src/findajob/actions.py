@@ -36,13 +36,13 @@ import sqlite3
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from findajob import prep_queue, search_pause
+from findajob import posting_checks, prep_queue, search_pause
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import (
     FOLDER_TASK_KINDS,
@@ -999,6 +999,70 @@ def closed_archives(db: sqlite3.Connection) -> list[tuple[str, int, str]]:
     return _batch_list(db, "closed-", CLOSED_BATCH_RE)
 
 
+# ── A closed job comes back when a board lists it again (#1485) ────────────────
+
+POSTED_AGAIN_CHANGED_BY = "posted_again"
+"""``audit_log.changed_by`` for bringing a job back because its posting is listed again."""
+
+# The range is the ``closed-`` prefix written so that SQLite can search the index with it
+# (``.`` is the character after ``-``). CLOSED_BATCH_RE then checks the whole id.
+_POSTED_AGAIN_SQL = (
+    "SELECT jobs.id, jobs.url, jobs.archive_batch FROM jobs INDEXED BY idx_jobs_archive_batch "
+    "WHERE jobs.archive_batch >= 'closed-' AND jobs.archive_batch < 'closed.' AND jobs.archived_at IS NOT NULL "
+    f"AND jobs.stage IN ({', '.join(f"'{s}'" for s in NOT_YET_APPLIED_STAGES)}) "
+    f"AND {_SWEEP_NOT_DUPLICATE_SQL} AND jobs.synthetic = 0 ORDER BY jobs.id"
+)
+
+
+def bring_back_posted_again(db: sqlite3.Connection, listed: Mapping[str, str | None], at: datetime) -> SweepResult:
+    """Bring back the jobs archived because their posting closed that a board offers again (#1485).
+
+    ``listed`` is ``posting_checks.RunCounts.listed``: job id to new address, or None. Only a job
+    that is still archived under a closed-postings batch, not yet applied to, not a duplicate and
+    not synthetic comes back. A new address replaces the stored one, with its own ``audit_log`` row
+    (field ``url``), and the job is marked posted again at ``at``. One transaction under the write
+    lock: all or nothing. ``nothing``, ``busy`` and the open-transaction ``RuntimeError`` are as in
+    :func:`request_archive_sweep`.
+
+    Changes no stage, score, folder or ``updated_at``, and writes no ``feedback_log`` row.
+    """
+    _require_no_transaction(db, "bring_back_posted_again")
+    if not listed:
+        return SweepResult("nothing")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        jobs = [
+            (str(job_id), old)
+            for job_id, old, batch in db.execute(_POSTED_AGAIN_SQL)
+            if job_id in listed and CLOSED_BATCH_RE.match(batch)
+        ]
+        ids = [job_id for job_id, _ in jobs]
+        landed = unarchive_jobs(db, ids, changed_by=POSTED_AGAIN_CHANGED_BY, commit=False) if ids else []
+        for job_id, old in jobs:
+            new = listed[job_id]
+            moved = new is not None and new != old
+            if moved:
+                db.execute("UPDATE jobs SET url=? WHERE id=?", (new, job_id))
+                write_audit(db, job_id, "url", old, new, changed_by=POSTED_AGAIN_CHANGED_BY, commit=False)
+            posting_checks.mark_posted_again(db, job_id, at, new_address=moved)
+        db.commit()  # explicit: no path may leave the write lock held
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not is_locked_error(exc):
+            raise
+        return SweepResult("busy")
+    except Exception:
+        db.rollback()
+        raise
+    if not landed:
+        return SweepResult("nothing")
+    try:
+        log_event("posted_again", count=len(landed))
+    except Exception:
+        pass  # the writes are committed; a log failure must not hide that they landed
+    return SweepResult("done", count=len(landed))
+
+
 def reset_prep_to_scored(
     conn: sqlite3.Connection,
     job_id: str,
@@ -1477,6 +1541,8 @@ def un_reject_job(
     cur = conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?{guard}", params)
     if expect_stage is not None:
         _require_landed(conn, cur)
+    if overwrite_fields.get("raw_jd_text"):
+        posting_checks.text_replaced(conn, job["id"])
     conn.execute("DELETE FROM feedback_log WHERE job_id=?", (job["id"],))
 
     folder = _prep_folder(job["prep_folder_path"] if job["prep_folder_path"] else None)
@@ -1890,6 +1956,8 @@ def reactivate_from_ingest(
     cur = conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?{guard}", params)
     if expect_stage is not None:
         _require_landed(conn, cur)
+    if overwrite_fields.get("raw_jd_text"):
+        posting_checks.text_replaced(conn, job["id"])
 
     folder = _prep_folder(job["prep_folder_path"] if job["prep_folder_path"] else None)
     if folder and os.path.isdir(folder):
@@ -1949,6 +2017,8 @@ def refresh_active_job(conn: sqlite3.Connection, job: Any, overwrite_fields: dic
     params.append(job["id"])
 
     conn.execute(f"UPDATE jobs SET {', '.join(set_parts)} WHERE id=?", params)
+    if overwrite_fields.get("raw_jd_text"):
+        posting_checks.text_replaced(conn, job["id"])
 
     # When the stage changes, its audit row commits in the same transaction as the
     # UPDATE (#958); with no stage change there's no audit row, so commit directly.
@@ -3539,6 +3609,7 @@ def _save_posting(db: sqlite3.Connection, fingerprint: str, pasted: str) -> Acti
         if _posting_may_be_pasted(now) and not posting_missing(now["raw_jd_text"]):
             return _posting_saved_already(now, pasted)
         return ActionResult("wrong_stage", stage=now["stage"])
+    posting_checks.text_replaced(db, job["id"])
     write_audit(
         db,
         job["id"],

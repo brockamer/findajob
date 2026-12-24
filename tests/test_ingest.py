@@ -43,6 +43,11 @@ CREATE TABLE jobs (
     archived_at TEXT,
     archive_batch TEXT
 );
+CREATE TABLE posting_checks (
+    job_id TEXT PRIMARY KEY,
+    posted_again_at TEXT,
+    text_is_older INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id TEXT NOT NULL,

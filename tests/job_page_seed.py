@@ -93,14 +93,16 @@ def add_posting_check(
     seen: str = "2026-03-12 08:00:00",
     missed: str | None = None,
     closed: str | None = None,
+    posted_again: str | None = None,
+    text_is_older: bool = False,
 ) -> None:
     """Add one ``posting_checks`` row: what a company board's list said about a job."""
     conn = _connect(base)
     try:
         conn.execute(
-            "INSERT INTO posting_checks (job_id, board, first_seen_at, last_seen_at, missed_at, closed_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (job_id, "greenhouse/lakeside", seen, seen, missed, closed),
+            "INSERT INTO posting_checks (job_id, board, first_seen_at, last_seen_at, missed_at, closed_at, "
+            "posted_again_at, text_is_older) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (job_id, "greenhouse/lakeside", seen, seen, missed, closed, posted_again, int(text_is_older)),
         )
         conn.commit()
     finally:

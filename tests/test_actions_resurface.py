@@ -32,6 +32,11 @@ CREATE TABLE jobs (
     updated_at TEXT DEFAULT (datetime('now')),
     synthetic INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE posting_checks (
+    job_id TEXT PRIMARY KEY,
+    posted_again_at TEXT,
+    text_is_older INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id TEXT NOT NULL,
