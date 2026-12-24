@@ -50,6 +50,11 @@ _CLOSED_STAGES = frozenset({"rejected", "not_selected", "withdrawn", "withdrawn_
 CHECK_LABEL = "Check this one"
 # The All jobs chip of the same name, and the pill every archived row wears (#1465).
 ARCHIVED_LABEL = "Archived"
+# What a batch archive says when it is done, and when its undo finds nothing (#1466, #1485). Here because
+# the sweep page's route and ``next_steps`` both read them.
+ARCHIVED_ONE = "Archived 1 job. It's in the Archived list on All jobs."
+ARCHIVED_MANY = "Archived {n} jobs. They're in the Archived list on All jobs."
+NOTHING_TO_UNDO = "Nothing to undo. Those jobs are already back in your lists."
 # The pill of an offer the user accepted (#1468): the job page, and the lists unless it is archived.
 OFFER_ACCEPTED_LABEL = "Offer accepted"
 

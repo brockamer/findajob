@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from findajob import cost_rollups, prep_queue, user_rules
+from findajob import actions, cost_rollups, prep_queue, user_rules
 from findajob.background_tasks import PREP_TASK_KINDS, running_prep_sql
 from findajob.openrouter_credits import CreditLookup
 from findajob.timeutil import local_tz, local_zoneinfo, parse_utc
@@ -193,7 +193,14 @@ NOTICES: dict[str, str] = {
     "rule_changed": learned.NOTICES["rule_changed"],
     "rule_not_saved": learned.NOTICES["rule_not_saved"],
     "resume_failed": pause_words.RESUME_FAILED,
+    "closed_changed": (
+        "Nothing was archived. The closed jobs have changed since this page loaded. Check them and try again."
+    ),
+    "closed_none": ("No closed jobs are left to archive. Any you archived are in the Archived list on All jobs."),
+    "closed_undo_none": job_story.NOTHING_TO_UNDO,
 }
+CLOSED_UNDONE_ONE = "Undone. The job is back in your lists."
+CLOSED_UNDONE = "Undone. The jobs are back in your lists."
 RULE_SKIPPED = "OK, findajob will keep showing them. It will ask again only if you pass on more jobs like these."
 RULE_HIDDEN = "Done. findajob hides jobs with “{words}” in the title now and any new ones it finds."
 RULE_HIDDEN_NO_WORDS = "Done. findajob hides jobs like these now and any new ones it finds."
@@ -243,6 +250,7 @@ SOURCES_URL = "/settings/active-sources/"
 BUDGET_URL = "/settings/spend-ceiling/"
 SPENDING_URL = "/spending/"
 TIMEZONE_URL = "/settings/timezone/"
+ARCHIVE_CLOSED_URL = "/archive-closed/"
 
 # The page (plan rows 2 to 6 and 37).
 GREETING_MORNING = "Good morning"
@@ -421,7 +429,8 @@ def page_notice(
     """The sentence for the ``done`` and ``action_error`` query values of ``/next/``, or ``""``.
 
     An error code is read from :data:`NOTICES`, then from ``job_actions.NOTICES``; ``done`` shows
-    ``update_started``, ``search_resumed`` (worded by ``when``, the next search's time or ``None``) and the
+    ``update_started``, ``closed_undone`` (worded by ``n``, the jobs brought back),
+    ``search_resumed`` (worded by ``when``, the next search's time or ``None``) and the
     title-rule answers (``learned.rule_notice``, worded by ``n``, the validated count of good matches
     that came back). A code in the wrong parameter and any unknown value
     show nothing and are never echoed. An error wins over ``done``.
@@ -434,6 +443,8 @@ def page_notice(
             return sentence
     if done in learned.TITLE_RULE_DONE:
         return learned.rule_notice(done, n)
+    if done == "closed_undone":
+        return CLOSED_UNDONE_ONE if n == 1 else CLOSED_UNDONE  # plural too when ``n`` was not carried
     if done in ("restore_paused", "restore_resumed"):
         # Shown only while it is still true: a reload or bookmark after the pause changed again shows nothing.
         # ``paused`` is the live pause state; a caller that does not pass it gets no restore sentence.
@@ -465,6 +476,22 @@ def rule_result(db: sqlite3.Connection, done: str | None, raw_rule: str | None) 
     words = learned.rule_phrase(str(row[0] or ""))
     text = RULE_HIDDEN.format(words=words) if words else RULE_HIDDEN_NO_WORDS
     return text, Action(UNDO_LABEL, f"{RULES_URL}{rule_id}/revert", "", method="post", fields=IN_PLACE)
+
+
+def closed_result(db: sqlite3.Connection, done: str | None, raw_batch: str | None) -> tuple[str, Action] | None:
+    """The confirmation after "Archive them" (#1485): its sentence and its Undo button, or ``None``.
+
+    Shown only for ``done=closed_archived`` and only while a job is still archived under that batch, with
+    the number that still is, so a reload after Undo and a malformed or unknown ``batch`` show nothing.
+    Nothing from the request is echoed. Undo is a plain form post.
+    """
+    if done != "closed_archived" or raw_batch is None or not actions.CLOSED_BATCH_RE.match(raw_batch):
+        return None
+    for batch, count, _at in actions.closed_archives(db):
+        if batch == raw_batch:
+            text = job_story.ARCHIVED_ONE if count == 1 else job_story.ARCHIVED_MANY.format(n=count)
+            return text, Action(UNDO_LABEL, f"{ARCHIVE_CLOSED_URL}undo/{batch}", "", method="post")
+    return None
 
 
 # ── Building blocks ───────────────────────────────────────────────────────────

@@ -599,6 +599,62 @@ def test_the_archive_sweep_posts_reject_cross_site(path: str, tmp_path: Path, mo
     assert snapshot() == before
 
 
+def test_archiving_closed_jobs_has_exactly_two_unsafe_routes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1485: the click and its undo. The test below posts to both."""
+    from fastapi.routing import APIRoute
+
+    from tests.job_page_seed import make_base
+
+    app = _job_app(make_base(tmp_path, monkeypatch))
+    found = {
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute) and route.path.startswith("/archive-closed/")
+        for method in route.methods & _UNSAFE
+    }
+    assert found == {("POST", "/archive-closed/"), ("POST", "/archive-closed/undo/{batch}")}
+
+
+@pytest.mark.parametrize("path", ["/archive-closed/", "/archive-closed/undo/closed-" + "a" * 32])
+def test_the_closed_jobs_posts_reject_cross_site(path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cross-site, neither runs: the jobs and the audit log are the same before and after."""
+    import sqlite3
+
+    from findajob.list_digest import list_digest
+    from tests.job_page_seed import add_posting_check, make_base, seed_job
+
+    base = make_base(tmp_path, monkeypatch)
+    gone = seed_job(base, fingerprint="gone", stage="scored")
+    add_posting_check(base, gone, missed="2026-03-11 08:00:00", closed="2026-03-11 08:00:00")
+    seed_job(
+        base,
+        fingerprint="back",
+        stage="scored",
+        archived_at="2026-03-11T10:00:00+00:00",
+        archive_batch="closed-" + "a" * 32,
+    )
+
+    def snapshot() -> tuple[list[tuple[object, ...]], list[tuple[object, ...]]]:
+        conn = sqlite3.connect(base / "pipeline.db")
+        try:
+            return (
+                conn.execute("SELECT fingerprint, archived_at, archive_batch FROM jobs ORDER BY id").fetchall(),
+                conn.execute("SELECT * FROM audit_log ORDER BY id").fetchall(),
+            )
+        finally:
+            conn.close()
+
+    before = snapshot()
+    headers = {"Origin": EVIL, "Sec-Fetch-Site": "cross-site"}
+    resp = TestClient(_job_app(base), follow_redirects=False).post(
+        path, data={"seen": list_digest([gone])}, headers=headers
+    )
+    assert resp.status_code == 403
+    assert "cross-site" in resp.text.lower()
+    assert "location" not in resp.headers
+    assert snapshot() == before
+
+
 def test_the_start_waiting_post_rejects_cross_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cross-site, no held row is released. The same post from the page does release it."""
     import sqlite3

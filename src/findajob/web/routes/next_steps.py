@@ -158,12 +158,14 @@ def next_page(
     job: str = Query(""),
     n: str = Query(""),
     rule: str = Query(""),
+    batch: str = Query(""),
     db: sqlite3.Connection = Depends(get_db),  # noqa: B008
 ) -> Response:
     """The page. ``done`` and ``action_error`` are fixed codes: only a known one shows its sentence.
 
     ``done=rule_hidden&rule=<id>`` shows the confirmation after Hide them with its Undo, while that rule
-    is still applied (#1559).
+    is still applied (#1559). ``done=closed_archived&batch=<id>`` shows the same kind of line after closed
+    jobs were archived, while any of them still is (#1485).
     """
     home = _home(request, background_tasks, db)
     context = {
@@ -178,7 +180,7 @@ def next_page(
             paused=search_pause.is_paused(request.app.state.base_root),
         ),
         "result": job_actions.list_result(db, done, job, NEXT_ORIGIN),
-        "rule_result": next_steps.rule_result(db, done, rule),
+        "undo_result": next_steps.rule_result(db, done, rule) or next_steps.closed_result(db, done, batch),
     }
     return request.app.state.templates.TemplateResponse(request=request, name="next_steps/next.html", context=context)
 
