@@ -145,6 +145,32 @@ def test_a_claim_removes_the_row_without_the_trigger(db, from_queue: bool) -> No
     assert prep_queue.rows(db) == []
 
 
+def test_the_row_and_the_claim_are_one_transaction(db, monkeypatch) -> None:
+    """A claim that fails before its commit leaves both the stage and the row as they were."""
+    _drop_trigger(db)
+    _job(db, "scored")
+    queue_id = _enqueue(db, "j1", "research")
+
+    class _FailsOnQueueDelete:
+        """The connection, with the claim's own DELETE failing."""
+
+        def execute(self, sql: str, *params):
+            if sql.startswith("DELETE FROM prep_queue"):
+                raise sqlite3.OperationalError("disk I/O error")
+            return db.execute(sql, *params)
+
+        def __getattr__(self, name: str):
+            return getattr(db, name)
+
+    with pytest.raises(sqlite3.OperationalError):
+        _claim(_FailsOnQueueDelete(), "j1", "research", queue_id)  # type: ignore[arg-type]
+    db.rollback()
+
+    assert _stage(db) == "scored"
+    assert db.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0
+    assert [r.id for r in prep_queue.rows(db)] == [queue_id]
+
+
 def test_a_missed_claim_keeps_the_row(db) -> None:
     _job(db, "scored")
     _running(db, "j1")
@@ -242,15 +268,42 @@ def test_a_queued_write_never_resurfaces_a_briefing(db, tmp_path, popen_calls) -
     assert popen_calls == []
 
 
-def test_queued_research_with_a_kept_briefing_resurfaces_and_bills_nothing(db, tmp_path, popen_calls) -> None:
-    _job(db, "scored", folder=tmp_path / "companies" / "Acme_1")
+def test_queued_research_with_a_kept_briefing_goes_through_the_claim(db, tmp_path, popen_calls) -> None:
+    """The run's own Phase A resurfaces the briefing before any LLM call."""
+    folder = tmp_path / "companies" / "Acme_1"
+    _job(db, "scored", folder=folder)
     queue_id = _enqueue(db, "j1", "research")
 
     result = actions.request_prep(db, "fp_j1", queue_id=queue_id)
 
-    assert (result.outcome, result.stage) == ("done", "briefing_ready")
-    assert popen_calls == []
+    assert (result.outcome, result.stage) == ("done", "prep_in_progress")
+    assert _stage(db) == "prep_in_progress"
+    assert db.execute("SELECT prep_folder_path FROM jobs").fetchone()[0] == str(folder)
+    assert len(popen_calls) == 1
     assert prep_queue.rows(db) == []
+
+
+def test_research_taken_out_first_does_not_resurface_its_briefing(db, tmp_path, popen_calls) -> None:
+    _job(db, "scored", folder=tmp_path / "companies" / "Acme_1")
+    queue_id = _enqueue(db, "j1", "research")
+    assert prep_queue.remove(db, "j1")
+
+    assert actions.request_prep(db, "fp_j1", queue_id=queue_id).outcome == "lost_race"
+
+    assert _stage(db) == "scored"
+    assert popen_calls == []
+
+
+def test_an_archived_job_is_not_claimed_from_the_queue_without_the_trigger(db) -> None:
+    _drop_trigger(db)
+    _job(db, "scored")
+    queue_id = _enqueue(db, "j1", "research")
+    db.execute("UPDATE jobs SET archived_at=datetime('now')")
+    db.commit()
+
+    assert _claim(db, "j1", "research", queue_id) == "invalid_stage"
+
+    assert _stage(db) == "scored"
 
 
 # ── the cap ──────────────────────────────────────────────────────────────────
@@ -391,6 +444,31 @@ def test_leave_without_a_row_is_already(db) -> None:
     _job(db, "scored")
 
     assert actions.request_leave_prep_queue(db, "fp_j1") == ActionResult("already", stage="scored")
+
+
+def test_leave_on_a_locked_database_is_busy_and_keeps_the_row(db, db_path) -> None:
+    _job(db, "scored")
+    _enqueue(db, "j1", "research")
+    db.execute("PRAGMA busy_timeout = 0")
+    other = _connect(db_path)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        assert actions.request_leave_prep_queue(db, "fp_j1") == ActionResult("busy")
+    finally:
+        other.rollback()
+        other.close()
+
+    assert not db.in_transaction
+    assert prep_queue.entry(db, "j1") is not None
+
+
+def test_leave_raises_any_other_database_error(db) -> None:
+    _job(db, "scored")
+    db.execute("DROP TABLE prep_queue")
+    db.commit()
+
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        actions.request_leave_prep_queue(db, "fp_j1")
 
 
 def test_leave_an_unknown_job_is_not_found(db) -> None:

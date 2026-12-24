@@ -16,9 +16,11 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from findajob import openrouter_credits, paths
 from findajob.audit import log_event
@@ -75,6 +77,7 @@ __all__ = [
     "check_call_gate",
     "classify_free_429",
     "clear_pause",
+    "credit_used_up",
     "launch_refusal",
     "message_for",
     "next_utc_midnight",
@@ -329,10 +332,19 @@ KIND_ROLES: dict[str, frozenset[str]] = {
 }
 
 # One credit lookup per key per five minutes, as ``openrouter_credits`` caches its
-# own lookup: (expires_at_monotonic, sha256 of the key, verdict). The key itself
+# own lookup: (expires_at_monotonic, sha256 of the key, answer). The key itself
 # is never held here.
 _CREDIT_TTL_S = openrouter_credits._CACHE_TTL_S
-_credit_cache: tuple[float, str, bool | None] | None = None
+
+
+class _CreditAnswer(NamedTuple):
+    no_credit: bool | None
+    """The account has no credit; None when unknown."""
+    limit_reached: bool
+    """The key's own spending limit is used up. False when unknown or when it has none."""
+
+
+_credit_cache: tuple[float, str, _CreditAnswer] | None = None
 
 
 def _reset_credit_cache_for_tests() -> None:
@@ -341,12 +353,12 @@ def _reset_credit_cache_for_tests() -> None:
     _credit_cache = None
 
 
-def _key_has_no_credit() -> bool | None:
-    """Does the current key have no credit? None when unknown. Cached, never raises."""
+def _credit_answer() -> _CreditAnswer:
+    """What OpenRouter says about the current key's credit and limit. Cached, never raises."""
     global _credit_cache
     key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not key:
-        return None
+        return _CreditAnswer(None, False)
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
     now = time.monotonic()
     cached = _credit_cache
@@ -354,11 +366,53 @@ def _key_has_no_credit() -> bool | None:
         return cached[2]
     try:
         check = openrouter_credits.check_key(key)
-        verdict = openrouter_credits.has_no_credit(key, check.info if check.status == "ok" else None)
+        info = check.info if check.status == "ok" else None
+        left = info.limit_remaining if info is not None else None
+        answer = _CreditAnswer(openrouter_credits.has_no_credit(key, info), left is not None and left <= 0)
     except Exception:  # noqa: BLE001 - a failed lookup must never block a launch
-        return None
-    _credit_cache = (now + _CREDIT_TTL_S, digest, verdict)
-    return verdict
+        return _CreditAnswer(None, False)
+    _credit_cache = (now + _CREDIT_TTL_S, digest, answer)
+    return answer
+
+
+def _key_has_no_credit() -> bool | None:
+    """Does the current key have no credit? None when unknown. Cached, never raises."""
+    return _credit_answer().no_credit
+
+
+def _split_roles(kind: str, cfg: Path) -> tuple[list[str], list[str]]:
+    """``(free, paid)``: the roles of ``kind`` by what they resolve to. A role with no readable file is in neither."""
+    try:
+        roles = KIND_ROLES[kind]
+    except KeyError:
+        raise ValueError(f"unknown launch kind: {kind!r}") from None
+    free_roles: list[str] = []
+    paid_roles: list[str] = []
+    for role in sorted(roles):
+        try:
+            api_id = resolve(role, config_dir=cfg).api_id
+        except ModelConfigError:
+            continue
+        parsed = parse_model_id(api_id)
+        (free_roles if parsed is not None and parsed.free else paid_roles).append(role)
+    return free_roles, paid_roles
+
+
+def credit_used_up(kinds: Iterable[str], *, config_dir: Path | None = None) -> bool:
+    """True when work of one of ``kinds`` needs a paid model that OpenRouter would refuse to bill (#1523).
+
+    That is: the account has no credit, or the key's own spending limit is used up. The limit counts
+    here only, because a refusal for it need not be a 402 and the limit can reset by itself.
+
+    In free and in paid mode: a free-mode prep still pays for the roles with no free model. An
+    unknown answer is False. Can make a web request (:func:`_credit_answer`, cached), so
+    never call it while holding the database's write lock.
+    """
+    cfg = config_dir if config_dir is not None else default_config_dir()
+    if not any(_split_roles(kind, cfg)[1] for kind in sorted(set(kinds))):
+        return False
+    answer = _credit_answer()
+    return answer.no_credit is True or answer.limit_reached
 
 
 def launch_refusal(
@@ -380,20 +434,8 @@ def launch_refusal(
 
     A role with no readable role file is skipped: it cannot run either way.
     """
-    try:
-        roles = KIND_ROLES[kind]
-    except KeyError:
-        raise ValueError(f"unknown launch kind: {kind!r}") from None
     cfg = config_dir if config_dir is not None else default_config_dir()
-    free_roles: list[str] = []
-    paid_roles: list[str] = []
-    for role in sorted(roles):
-        try:
-            api_id = resolve(role, config_dir=cfg).api_id
-        except ModelConfigError:
-            continue
-        parsed = parse_model_id(api_id)
-        (free_roles if parsed is not None and parsed.free else paid_roles).append(role)
+    free_roles, paid_roles = _split_roles(kind, cfg)
     if free_roles:
         pause = active_pause(now)
         if pause is not None:

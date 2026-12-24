@@ -9,12 +9,14 @@ instance's own secrets from being copied back.
 The coordination is an ``flock`` on ``data/.restore-lock``:
 
 * the restore holds it **exclusively** for its whole run, and refuses to start
-  while any job holds it;
+  while any job holds it (the upload route tries for about two seconds first);
 * every state-touching entry script holds it **shared** while it runs, and
   skips its run when a restore holds it;
 * the web process's learned re-rank worker (``learned_worker``) holds it
   **shared** through ``shared()`` while a pass runs, and waits and retries
-  while a restore holds it.
+  while a restore holds it;
+* the prep queue's worker (``prep_queue_worker``) holds it **shared** for each
+  short pass, and skips the pass while a restore holds it.
 
 The kernel drops a lock when its process exits, however it exits, so a crashed
 restore never leaves the scheduler stuck.  The restore leaves the lock file in

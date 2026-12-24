@@ -16,6 +16,8 @@ This is the canonical surface for any future caller that needs:
 import re
 import sqlite3
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from findajob.audit import log_event
@@ -29,6 +31,30 @@ from findajob.llm.openrouter import (
     complete,
 )
 from findajob.openrouter_models import fetch_models
+
+_on_no_credit: Callable[[], None] | None = None
+
+
+@contextmanager
+def on_no_credit(callback: Callable[[], None]) -> Iterator[None]:
+    """Inside the block, call ``callback`` each time a :func:`run_role` call is refused for no credit.
+
+    That is an HTTP 402, or the ``no_credit`` pause a 402 becomes in free mode; no other error
+    counts. For the whole process, so only a process that does one job's work may use it. The
+    callback must not raise. The call's own outcome does not change.
+    """
+    global _on_no_credit
+    before = _on_no_credit
+    _on_no_credit = callback
+    try:
+        yield
+    finally:
+        _on_no_credit = before
+
+
+def refused_for_no_credit(err: OpenRouterError | FreeModelsPaused) -> bool:
+    """True when OpenRouter answered 402: the account has no credit."""
+    return err.reason == "no_credit" if isinstance(err, FreeModelsPaused) else err.status_code == 402
 
 
 class RoleOutputIncomplete(Exception):
@@ -155,9 +181,15 @@ def _call_once(
             job_id=job_id,
             **overrides,
         )
-    except (LLMSpendCeilingExceeded, FreeModelsPaused):
+    except LLMSpendCeilingExceeded:
+        raise
+    except FreeModelsPaused as e:
+        if _on_no_credit is not None and refused_for_no_credit(e):
+            _on_no_credit()
         raise
     except OpenRouterError as e:
+        if _on_no_credit is not None and refused_for_no_credit(e):
+            _on_no_credit()
         log_event("openrouter_failure", role=role, kind=e.kind, status_code=e.status_code, message=str(e)[:300])
         # #955: OpenRouter bills for consumed tokens even when the response is
         # unusable (null content on finish_reason=length, etc). Record the

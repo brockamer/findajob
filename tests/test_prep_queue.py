@@ -70,6 +70,13 @@ def test_adding_twice_keeps_the_first_action_and_place(db: sqlite3.Connection, s
     assert [r.job_id for r in prep_queue.rows(db)] == ["a", "b"]
 
 
+def test_add_raises_on_an_unknown_action(db: sqlite3.Connection) -> None:
+    _job(db, "a")
+    with pytest.raises(sqlite3.IntegrityError):
+        prep_queue.add(db, "a", "no_such_action", "scored")
+    db.rollback()
+
+
 def test_add_commits(db: sqlite3.Connection, db_path: Path) -> None:
     _add(db, "a")
     assert _count(db_path) == 1

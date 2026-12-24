@@ -1,6 +1,6 @@
 """Monthly LLM spend-ceiling enforcement helpers (#671).
 
-Two surfaces:
+Three surfaces:
 
 - :func:`check_call_gate` — called inside ``openrouter.complete()`` before
   every HTTP request. Opens a short-lived DB connection, checks the current
@@ -17,6 +17,8 @@ Two surfaces:
   dataclass if the ceiling is exceeded, or ``None`` if OK. Takes a caller-
   supplied ``sqlite3.Connection`` so it participates in the route's existing
   DB session.
+
+- :func:`over_budget` — the launch gate's rule as a plain read, with no alert.
 
 Both gates fire threshold alerts (#876) at 80% and 100% of the ceiling via
 :func:`_maybe_fire_threshold_alerts`. Alerts fire at most once per threshold
@@ -181,3 +183,10 @@ def check_launch_gate(conn: sqlite3.Connection) -> LaunchGateRefusal | None:
         return LaunchGateRefusal(ceiling_usd=ceiling, current_sum_usd=current)
 
     return None
+
+
+def over_budget(conn: sqlite3.Connection) -> bool:
+    """True when this month's spend has reached the ceiling. The rule of :func:`check_launch_gate`,
+    read-only and without its alerts, so it may run while the caller holds the write lock (#1523)."""
+    ceiling = load_spend_ceiling()
+    return ceiling is not None and spend_this_month(conn, tz=local_tz()) >= ceiling

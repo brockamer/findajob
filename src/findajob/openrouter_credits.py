@@ -73,6 +73,7 @@ CREDITS_URL = "https://openrouter.ai/api/v1/credits"
 # Field names in the two responses, one constant each so a live shape
 # change is a one-line fix.
 _FREE_TIER_FIELD = "is_free_tier"
+_LIMIT_REMAINING_FIELD = "limit_remaining"
 _FREE_DAILY_FIELD = "free_model_daily_requests"
 _FREE_DAILY_REMAINING_FIELD = "remaining"
 _FREE_DAILY_LIMIT_FIELD = "limit"
@@ -228,6 +229,8 @@ class KeyInfo:
     is_free_tier: bool | None
     free_daily_remaining: int | None
     free_daily_limit: int | None
+    limit_remaining: float | None = None
+    """USD left under the key's own spending limit. ``None`` also when the key has no limit."""
 
 
 class KeyCheck(NamedTuple):
@@ -303,6 +306,16 @@ def _as_int(value: object) -> int | None:
     return value
 
 
+def _as_usd(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        dollars = float(value)
+    except OverflowError:
+        return None
+    return dollars if math.isfinite(dollars) else None
+
+
 def check_key(api_key: str) -> KeyCheck:
     """Ask ``GET /api/v1/key`` about ``api_key``. Never raises."""
     data, http_status = _get_data(KEY_URL, api_key, "openrouter_key_check_failed")
@@ -317,6 +330,7 @@ def check_key(api_key: str) -> KeyCheck:
         is_free_tier=free_tier if isinstance(free_tier, bool) else None,
         free_daily_remaining=_as_int(daily.get(_FREE_DAILY_REMAINING_FIELD)),
         free_daily_limit=_as_int(daily.get(_FREE_DAILY_LIMIT_FIELD)),
+        limit_remaining=_as_usd(data.get(_LIMIT_REMAINING_FIELD)),
     )
     return KeyCheck(status="ok", info=info)
 

@@ -45,9 +45,11 @@ from typing import TYPE_CHECKING, Any, Literal
 from findajob import prep_queue, search_pause
 from findajob.audit import log_event, write_audit
 from findajob.background_tasks import (
+    PREP_TASK_KINDS,
     TASK_ID_ENV_VAR,
     prep_run_guard,
     record_failed,
+    record_not_started,
     record_start,
     record_start_if_idle,
     running_prep_sql,
@@ -56,6 +58,7 @@ from findajob.classification import posting_missing
 from findajob.list_digest import list_digest
 from findajob.paths import BASE, IMAGE_ROOT, resolve_prep_folder
 from findajob.prep.briefing import read_briefing
+from findajob.prep.failure_words import _drafts_failed_body, _research_failed_body
 from findajob.score_basis import base_score
 from findajob.timeutil import day_window_start_utc
 
@@ -63,6 +66,16 @@ if TYPE_CHECKING:
     from findajob.spend_ceiling import LaunchGateRefusal
 
 FsOp = Callable[[], None]
+
+
+def _log_quietly(event: str, **fields: object) -> None:
+    """:func:`log_event` that never raises. Between a prep claim and its launch, and in the prep
+    queue: an unwritable log there would strand a claimed job or stop the line (#1523)."""
+    try:
+        log_event(event, **fields)
+    except Exception:  # noqa: BLE001
+        pass
+
 
 _APPLIED_SNAPSHOT_RE = re.compile(r"\.applied-\d{4}-\d{2}-\d{2}\.md$")
 
@@ -952,7 +965,7 @@ def reset_stranded_prep(
             dest = os.path.join(BASE, "companies", folder.name)
             if os.path.exists(dest):
                 target, new_path = "scored", None
-                log_event("prep_stranded_folder_kept", job_id=job_id, folder=str(folder), dest=dest)
+                _log_quietly("prep_stranded_folder_kept", job_id=job_id, folder=str(folder), dest=dest)
             else:
                 new_path, move_from = dest, str(folder)
     now = datetime.now(UTC).isoformat()
@@ -970,9 +983,9 @@ def reset_stranded_prep(
     if move_from is not None and new_path is not None:
         try:
             shutil.move(move_from, new_path)
-            log_event("prep_stranded_folder_moved", job_id=job_id, src=move_from, dest=new_path)
+            _log_quietly("prep_stranded_folder_moved", job_id=job_id, src=move_from, dest=new_path)
         except Exception as exc:  # noqa: BLE001 — the DB side is committed; leave the folder and say so
-            log_event(
+            _log_quietly(
                 "prep_stranded_move_failed",
                 job_id=job_id,
                 src=move_from,
@@ -1847,11 +1860,11 @@ def claim_prep_slot(
 
     **The queue (#1523).** ``queue_id`` is the ``prep_queue`` row a queued start claims from;
     a direct click passes none. With one, the same ``UPDATE`` also requires that row to still
-    be this job's and in line, so a row that was taken out, held or replaced claims nothing;
-    and the cap counts jobs at ``prep_in_progress`` *or* with a running prep task, because
-    Redo and "Bring back and research" go on writing drafts after the stage moves on. Every
-    won claim, direct or queued, deletes the job's row in the claim's transaction, so one row
-    launches at most once even without the ``prep_queue_leave`` trigger.
+    be this job's and in line, so a row that was taken out, held or replaced claims nothing,
+    and the job not to be archived; and the cap counts jobs at ``prep_in_progress`` *or* with
+    a running prep task, because Redo and "Bring back and research" go on writing drafts after
+    the stage moves on. Every won claim, direct or queued, deletes the job's row in the claim's
+    transaction, so one row launches at most once even without the ``prep_queue_leave`` trigger.
 
     Returns one of:
       ``"claimed"``       — this caller won; stage is now ``prep_in_progress`` and
@@ -1876,7 +1889,10 @@ def claim_prep_slot(
         busy_sql = (
             f"SELECT COUNT(*) FROM jobs AS busy WHERE busy.stage='prep_in_progress' OR {running_prep_sql('busy.id')}"
         )
-        row_sql = " AND EXISTS (SELECT 1 FROM prep_queue WHERE id = ? AND job_id = jobs.id AND hold_reason IS NULL)"
+        row_sql = (
+            " AND jobs.archived_at IS NULL"
+            " AND EXISTS (SELECT 1 FROM prep_queue WHERE id = ? AND job_id = jobs.id AND hold_reason IS NULL)"
+        )
         row_params = (queue_id,)
     cur = db.execute(
         f"UPDATE jobs SET stage='prep_in_progress', stage_updated=?, updated_at=? "
@@ -1924,7 +1940,7 @@ def _reset_after_launch_failure(db: sqlite3.Connection, job_id: str, kind: str, 
         else:
             reset_prep_to_scored(db, job_id, reason=reason, task_id=task_id, require_running=False)
     except Exception as exc:  # noqa: BLE001 — never mask the launch error being re-raised
-        log_event("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(exc).__name__}: {exc}")
+        _log_quietly("prep_reset_failed", job_id=job_id, reason=reason, error=f"{type(exc).__name__}: {exc}")
 
 
 def _launch_prep_subprocess(
@@ -1965,7 +1981,12 @@ def _launch_prep_subprocess(
             env={**os.environ, TASK_ID_ENV_VAR: str(task_id)},
         )
     except Exception as e:
-        record_failed(db, task_id, error_message=f"Popen failed: {e}")
+        try:
+            record_failed(db, task_id, error_message=f"Popen failed: {e}")
+        except Exception as task_exc:  # noqa: BLE001 - the reset and the launch error still go ahead
+            db.rollback()
+            error = f"{type(task_exc).__name__}: {task_exc}"
+            _log_quietly("prep_task_not_failed", job_id=job["id"], task_id=task_id, error=error)
         _reset_after_launch_failure(db, job["id"], kind, task_id)
         raise
     # Backfill the PID once we have it. Best-effort, and outside the Popen try:
@@ -1976,7 +1997,8 @@ def _launch_prep_subprocess(
         db.execute("UPDATE background_tasks SET pid=? WHERE id=?", (proc.pid, task_id))
         db.commit()
     except Exception as e:  # noqa: BLE001 — the pid is forensic and the watchdog's signal path only
-        log_event("prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}")
+        db.rollback()
+        _log_quietly("prep_pid_backfill_failed", job_id=job["id"], task_id=task_id, error=f"{type(e).__name__}: {e}")
     return task_id
 
 
@@ -2119,7 +2141,7 @@ def _undo_prep_claim(db: sqlite3.Connection, job: sqlite3.Row, restore_stage: st
         db.commit()
         return
     write_audit(db, job["id"], "stage", "prep_in_progress", restore_stage)  # commits with the UPDATE (#958)
-    log_event("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason="sent_materials_kept")
+    _log_quietly("prep_claim_undone", job_id=job["id"], stage=restore_stage, reason="sent_materials_kept")
 
 
 def _execute_regenerate(
@@ -2167,14 +2189,14 @@ def _execute_regenerate(
         return "sent_kept"
     if folder and os.path.isdir(folder):
         shutil.rmtree(folder)
-        log_event("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
+        _log_quietly("folder_removed_for_regen", job_id=job["id"], folder=os.path.basename(folder))
 
     db.execute(
         "UPDATE jobs SET prep_folder_path=NULL, apply_flag=1 WHERE id=?",
         (job["id"],),
     )
     db.commit()
-    log_event(
+    _log_quietly(
         source_event,
         job_id=job["id"],
         company=job["company"],
@@ -2261,6 +2283,7 @@ class ActionResult:
         "bad_target",
         "sent_kept",
         "redo_no_posting",
+        "no_credit",
         "busy",
         "posting_exists",
         "posting_too_short",
@@ -2268,7 +2291,8 @@ class ActionResult:
     stage: str | None = None
     """The restored or new stage on ``done``; the current stage on ``wrong_stage``."""
     spend: "LaunchGateRefusal | None" = None
-    """The refusal on ``spend_ceiling``: the board's 402 text needs the amounts."""
+    """The refusal on ``spend_ceiling``: the board's 402 text needs the amounts. Not set by
+    :func:`request_start_waiting_preps`."""
     sentence: str | None = None
     """The free-mode sentence on ``free_refused`` (and on an interview ``launch_note``)."""
     stage_changed: bool = False
@@ -2358,11 +2382,14 @@ def request_prep(
     ``briefing_ready`` or ``materials_drafted`` (``already``) -> a stage at or after applying
     or outside :data:`PREP_FROM` (``wrong_stage``) -> a kept briefing (#1222: resurface it to
     ``briefing_ready``, flag it, no spend, no launch; ``done`` with
-    ``stage='briefing_ready'``) -> spend ceiling -> free mode (``prep``) -> the atomic
+    ``stage='briefing_ready'``; a direct click only) -> spend ceiling -> free mode (``prep``) -> the atomic
     claim (``prep_running``, ``queue_full``, ``lost_race``, or ``wrong_stage`` when a
     concurrent apply won) -> flag, log, launch ``--phase=a``.
 
-    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`).
+    ``queue_id`` claims from that ``prep_queue`` row (:func:`claim_prep_slot`), and ``done`` then
+    always means a launch. It never resurfaces a kept briefing here: that stage write would not
+    check the row, so a job just taken out would still move. The run's Phase A resurfaces it
+    after the claim, before any LLM call.
     """
     job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
     if job is None:
@@ -2376,7 +2403,7 @@ def request_prep(
 
     # The resurface runs before the spend gate: Phase A's work is on disk, so
     # nothing is spent.
-    if resurface_briefing(db, job["id"]):
+    if queue_id is None and resurface_briefing(db, job["id"]):
         db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
         db.commit()
         return ActionResult("done", stage="briefing_ready")
@@ -2403,7 +2430,7 @@ def request_prep(
     # Stage change and its audit row were committed atomically inside the claim (#958).
     db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
     db.commit()
-    log_event(source_event, job_id=job["id"], company=job["company"], title=job["title"])
+    _log_quietly(source_event, job_id=job["id"], company=job["company"], title=job["title"])
 
     # Phase A only: the user continues from the briefing through continue-prep.
     _launch_prep_subprocess(db, job, extra_args=("--phase=a",))
@@ -2479,7 +2506,7 @@ def request_continue_prep(
     if missed is not None:
         return missed
 
-    log_event(source_event, job_id=job["id"], company=job["company"], title=job["title"])
+    _log_quietly(source_event, job_id=job["id"], company=job["company"], title=job["title"])
     _launch_prep_subprocess(db, job, kind="prep_phase_b", extra_args=("--phase=b",))
     return ActionResult("done", stage="prep_in_progress")
 
@@ -2608,7 +2635,7 @@ def request_reactivate_and_prep(
 
     db.execute("UPDATE jobs SET apply_flag=1 WHERE id=?", (job["id"],))
     db.commit()
-    log_event(source_event, job_id=job["id"], company=job["company"], title=job["title"])
+    _log_quietly(source_event, job_id=job["id"], company=job["company"], title=job["title"])
 
     # The launcher wants the full job row with the url.
     full_job = db.execute("SELECT id, title, company, url, stage FROM jobs WHERE id=?", (job["id"],)).fetchone()
@@ -2622,17 +2649,330 @@ def request_leave_prep_queue(db: sqlite3.Connection, fingerprint: str) -> Action
     Unknown fingerprint is ``not_found``. The delete comes first, so it and a start cannot
     both win: a deleted row claims nothing (``done``). With no row to delete, a job a prep
     run owns is ``wrong_stage`` and any other is ``already``. ``stage`` is the current stage.
+    A locked database is ``busy`` and takes nothing out.
     """
     job = db.execute("SELECT id FROM jobs WHERE fingerprint=?", (fingerprint,)).fetchone()
     if job is None:
         return ActionResult("not_found")
-    removed = prep_queue.remove(db, job["id"])
+    try:
+        removed = prep_queue.remove(db, job["id"])
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not _locked(exc):
+            raise
+        return ActionResult("busy")
     stage = db.execute("SELECT stage FROM jobs WHERE id=?", (job["id"],)).fetchone()["stage"]
     if removed:
         return ActionResult("done", stage=stage)
     if prep_is_running(db, job["id"], stage):
         return ActionResult("wrong_stage", stage=stage)
     return ActionResult("already", stage=stage)
+
+
+# ── the prep queue: start the jobs in line, hold them, start the held ones (#1523) ──
+#
+# These start paid work with no click behind it, so: every launch goes through its action's own
+# gate and claims its own queue row; a budget or credit stop holds the jobs in line, and only
+# :func:`request_start_waiting_preps` puts them back; and no alert, notice or web request runs
+# while this connection holds the write lock.
+
+_QUEUE_KINDS = {"research": "prep", "write": "prep_phase_b", "redo": "prep", "bring_back": "prep"}
+"""Queue action -> the ``free_mode.KIND_ROLES`` kind its gate asks about."""
+
+_QUEUE_DROPS = frozenset({"already", "wrong_stage", "sent_kept", "redo_no_posting", "not_found"})
+"""Outcomes that mean this job can no longer start from its row, so the row goes."""
+
+
+@dataclass(frozen=True)
+class QueuePass:
+    """What one :func:`start_queued_preps` pass did."""
+
+    started: tuple[str, ...] = ()
+    """Job ids launched, in order."""
+    dropped: tuple[tuple[str, str], ...] = ()
+    """``(job id, reason)`` for each row removed without starting: an outcome in
+    ``already``, ``wrong_stage``, ``sent_kept``, ``redo_no_posting``, ``not_found``, or ``error``."""
+    failed: bool = False
+    """An error other than a locked database stopped the pass; wait longer before the next one."""
+
+
+def _queue_kinds(rows: Iterable[prep_queue.QueueEntry]) -> set[str]:
+    return {_QUEUE_KINDS[row.action] for row in rows}
+
+
+def _start_from_row(db: sqlite3.Connection, fingerprint: str, row: prep_queue.QueueEntry) -> ActionResult:
+    """Run the gate of the row's action, claiming from the row."""
+    if row.action == "research":
+        return request_prep(db, fingerprint, queue_id=row.id)
+    if row.action == "write":
+        return request_continue_prep(db, fingerprint, queue_id=row.id)
+    if row.action == "redo":
+        return request_regenerate(db, fingerprint, queue_id=row.id)
+    return request_reactivate_and_prep(db, fingerprint, queue_id=row.id)
+
+
+def _hold_queue(db: sqlite3.Connection, queue_ids: Sequence[int], reason: Literal["budget", "credit"]) -> None:
+    """Hold the rows a pass read, as far as they are still in line. A locked database raises.
+
+    Only those ids: a job the user started after the pass read the line is not among them. For
+    ``budget`` the spend is read again under the write lock and nothing is held when there is
+    budget again, so a start click that landed first is not undone.
+    """
+    from findajob.spend_ceiling import over_budget
+
+    held = 0
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if reason != "budget" or over_budget(db):
+            held = prep_queue.hold(db, queue_ids, reason)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    if held:
+        _log_quietly("prep_queue_held", reason=reason, count=held)
+
+
+def _recent_preps_stopped(db: sqlite3.Connection) -> bool:
+    """True while the line waits: a prep paused, or the last two to finish both failed, within 10 minutes."""
+    kinds = ", ".join(f"'{k}'" for k in PREP_TASK_KINDS)
+    recent = "finished_at > datetime('now', '-10 minutes')"
+    if db.execute(
+        f"SELECT 1 FROM background_tasks WHERE kind IN ({kinds}) AND status='paused' AND {recent} LIMIT 1"
+    ).fetchone():
+        return True
+    last = db.execute(
+        f"SELECT status='failed' AND {recent} FROM background_tasks "
+        f"WHERE kind IN ({kinds}) AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 2"
+    ).fetchall()
+    return len(last) == 2 and all(row[0] for row in last)
+
+
+def _claimed_since(db: sqlite3.Connection, job_id: str, audit_id: int) -> bool:
+    """True when a prep claim of the job committed after ``audit_id``: the claim writes this audit row itself."""
+    row = db.execute(
+        "SELECT 1 FROM audit_log WHERE job_id=? AND id>? AND field_changed='stage' AND new_value='prep_in_progress'",
+        (job_id, audit_id),
+    ).fetchone()
+    return row is not None
+
+
+def _drop_queue_row(db: sqlite3.Connection, row: prep_queue.QueueEntry, reason: str) -> bool:
+    """Remove a row that cannot start, by its own id: the user may have queued the job again since."""
+    removed = prep_queue.remove_entry(db, row.id)
+    if removed:
+        _log_quietly("prep_queue_dropped", job_id=row.job_id, action=row.action, reason=reason)
+    return removed
+
+
+def _after_failed_start(
+    db: sqlite3.Connection,
+    row: prep_queue.QueueEntry,
+    job: sqlite3.Row,
+    before: tuple[int, int],
+    exc: Exception,
+) -> Literal["kept", "dropped", "started", "gone"]:
+    """Settle a queued job whose gate raised ``exc``. The caller has rolled back and stops the pass.
+
+    ``before`` is the newest audit and task id from just before the gate ran.
+
+    Row still there: nothing started. A locked database keeps it for the next pass; any other
+    error removes it (``dropped``), so one broken job cannot block the line for good.
+
+    Row gone and the claim landed: a job at ``prep_in_progress`` with a running prep task was
+    launched (``started``). Otherwise the job goes back to a stage the user can act on, unless the
+    launcher already put it there; its run is recorded as a failed prep task, so an error that
+    repeats makes the line wait (:func:`_recent_preps_stopped`) instead of emptying it; and one
+    "Prep failed" notice says so, because nobody is watching a request. A reset that raises is
+    logged and left to the watchdog's stranded pass, with no notice. Row gone without a claim
+    means the user took the job out meanwhile: nothing to do.
+    """
+    last_audit, last_task = before
+    locked = isinstance(exc, sqlite3.OperationalError) and _locked(exc)
+    if db.execute("SELECT 1 FROM prep_queue WHERE id=?", (row.id,)).fetchone() is not None:
+        return "dropped" if not locked and _drop_queue_row(db, row, "error") else "kept"
+    if not _claimed_since(db, row.job_id, last_audit):
+        return "gone"
+    # One statement, so the stage and the task are from the same moment: a click after the
+    # launcher's reset can have started a run of its own.
+    kinds = ", ".join(f"'{k}'" for k in PREP_TASK_KINDS)
+    now = db.execute(
+        "SELECT jobs.stage, jobs.stage_updated, task.id AS task_id, task.status FROM jobs "
+        "LEFT JOIN background_tasks AS task ON task.id = (SELECT MAX(id) FROM background_tasks "
+        f"WHERE job_id = jobs.id AND kind IN ({kinds}) AND id > ?) WHERE jobs.id = ?",
+        (last_task, row.job_id),
+    ).fetchone()
+    if now is None:
+        return "gone"
+    stage: str | None = now["stage"]
+    if stage == "prep_in_progress" and now["status"] == "running":
+        return "started"
+    # The failed task comes before the reset. After it the user can start a new run, and a newer
+    # task row than that run's would make ``prep_run_guard`` throw away its paid result.
+    message = f"Queued start failed: {type(exc).__name__}: {exc}"
+    try:
+        if stage == "prep_in_progress" and now["task_id"] is None:
+            record_not_started(db, job_id=row.job_id, kind=_QUEUE_KINDS[row.action], error_message=message)
+        elif now["status"] == "running":  # the launcher could not close it: it would block the next click
+            record_failed(db, now["task_id"], error_message=message)
+    except Exception as task_exc:  # noqa: BLE001 - the reset and the notice must still go ahead
+        db.rollback()
+        error = f"{type(task_exc).__name__}: {task_exc}"
+        _log_quietly("prep_task_not_failed", job_id=row.job_id, task_id=now["task_id"], error=error)
+    if stage == "prep_in_progress":
+        try:
+            stage = reset_stranded_prep(db, row.job_id, seen_stage_updated=now["stage_updated"])
+        except Exception as reset_exc:  # noqa: BLE001 - the watchdog's stranded pass is the backstop
+            db.rollback()
+            stage = None
+            error = f"{type(reset_exc).__name__}: {reset_exc}"
+            _log_quietly("prep_reset_failed", job_id=row.job_id, reason="queued_start_failed", error=error)
+    if stage not in ("scored", "briefing_ready"):
+        return "gone"  # not reset, or the job moved on: no "try again" text
+    from findajob.notifications import ntfy
+
+    words = _drafts_failed_body if stage == "briefing_ready" else _research_failed_body
+    ntfy.send(f"Prep failed: {job['company']} — {job['title']}", words("subprocess_failed"), kind="prep_failure")
+    return "gone"
+
+
+def start_queued_preps(db: sqlite3.Connection) -> QueuePass:
+    """One pass over the prep queue: start the jobs in line while slots are free (#1523).
+
+    With nobody in line it reads one table and returns. Then, in this order, so that a stop is
+    recorded even with every slot busy: budget used up -> hold the jobs in line for ``budget``;
+    credit used up -> hold them for ``credit``; preps pausing or failing (:func:`_recent_preps_stopped`)
+    -> wait. Otherwise each row in order goes through its action's gate with its ``queue_id``:
+
+    * ``done``: launched; the claim removed the row. ``queue_full``: stop.
+    * ``spend_ceiling``: hold for ``budget``, stop.
+    * ``free_refused``: with no credit, hold for ``credit`` and stop; otherwise it is the daily
+      free limit, so the row stays and later rows of that kind are passed over.
+    * ``prep_running``, ``lost_race`` (the row was held, taken out or replaced): keep, go on.
+    * an outcome in :data:`_QUEUE_DROPS`: remove the row by its id, go on.
+    * an exception: roll back, :func:`_after_failed_start`, stop.
+
+    Never raises for the queue's own work: an error outside a gate is rolled back, logged and
+    reported as ``failed``, and touches no row. The connection must have no open transaction.
+    """
+    from findajob.llm import free_mode
+
+    if db.in_transaction:
+        raise RuntimeError("start_queued_preps needs a connection with no open transaction")
+    started: list[str] = []
+    dropped: list[tuple[str, str]] = []
+    failed = False
+    try:
+        line = [row for row in prep_queue.rows(db) if row.hold_reason is None]
+        if not line:
+            return QueuePass()
+        ids = [row.id for row in line]
+        if _spend_refusal(db) is not None:
+            _hold_queue(db, ids, "budget")
+            return QueuePass()
+        if free_mode.credit_used_up(_queue_kinds(line)):
+            _hold_queue(db, ids, "credit")
+            return QueuePass()
+        if _recent_preps_stopped(db):
+            return QueuePass()
+
+        at_free_limit: set[str] = set()
+        for row in line:
+            kind = _QUEUE_KINDS[row.action]
+            if kind in at_free_limit:
+                continue
+            job = db.execute("SELECT fingerprint, title, company FROM jobs WHERE id=?", (row.job_id,)).fetchone()
+            before = db.execute(
+                "SELECT (SELECT COALESCE(MAX(id), 0) FROM audit_log), "
+                "(SELECT COALESCE(MAX(id), 0) FROM background_tasks)"
+            ).fetchone()
+            try:
+                result = ActionResult("not_found") if job is None else _start_from_row(db, job["fingerprint"], row)
+            except Exception as exc:  # noqa: BLE001 - one job's error must not lose the rest of the line
+                db.rollback()
+                failed = not (isinstance(exc, sqlite3.OperationalError) and _locked(exc))
+                settled = _after_failed_start(db, row, job, (before[0], before[1]), exc)
+                if settled != "kept":
+                    _log_quietly("prep_queue_start_failed", job_id=row.job_id, error=f"{type(exc).__name__}: {exc}")
+                if settled == "started":
+                    started.append(row.job_id)
+                elif settled == "dropped":
+                    dropped.append((row.job_id, "error"))
+                break
+            if result.outcome == "done":
+                started.append(row.job_id)
+            elif result.outcome == "queue_full":
+                break
+            elif result.outcome == "spend_ceiling":
+                _hold_queue(db, ids, "budget")
+                break
+            elif result.outcome == "free_refused":
+                if free_mode.credit_used_up([kind]):
+                    _hold_queue(db, ids, "credit")
+                    break
+                at_free_limit.add(kind)
+            elif result.outcome in _QUEUE_DROPS and _drop_queue_row(db, row, result.outcome):
+                dropped.append((row.job_id, result.outcome))
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        db.rollback()
+        if not (isinstance(exc, sqlite3.OperationalError) and _locked(exc)):
+            failed = True
+            _log_quietly("prep_queue_start_failed", error=f"{type(exc).__name__}: {exc}")
+    return QueuePass(tuple(started), tuple(dropped), failed)
+
+
+def request_start_waiting_preps(db: sqlite3.Connection) -> ActionResult:
+    """The user's click that puts every held job back in line (#1523). The only thing that clears a hold.
+
+    Gate order: nothing held (``already``) -> no credit (``no_credit``; asked before the lock,
+    because it can make a web request) -> under ``BEGIN IMMEDIATE``, over budget
+    (``spend_ceiling``) -> every hold is cleared (``done``). Rows keep their id, so these jobs go
+    ahead of newer ones. A refusal clears nothing; a locked database is ``busy``. It launches
+    nothing itself: the next pass does. The connection must have no open transaction.
+    """
+    from findajob.llm import free_mode
+    from findajob.spend_ceiling import over_budget
+
+    if db.in_transaction:
+        raise RuntimeError("request_start_waiting_preps needs a connection with no open transaction")
+    try:
+        waiting = prep_queue.rows(db)
+        if all(row.hold_reason is None for row in waiting):
+            return ActionResult("already")
+        if free_mode.credit_used_up(_queue_kinds(waiting)):
+            return ActionResult("no_credit")
+        db.execute("BEGIN IMMEDIATE")
+        if over_budget(db):
+            db.rollback()
+            return ActionResult("spend_ceiling")
+        count = prep_queue.release(db)
+        db.commit()
+    except sqlite3.OperationalError as exc:
+        db.rollback()
+        if not _locked(exc):
+            raise
+        return ActionResult("busy")
+    except BaseException:
+        db.rollback()
+        raise
+    if not count:
+        return ActionResult("already")  # taken out, or started by another click, since the read
+    _log_quietly("prep_queue_released", count=count)
+    return ActionResult("done")
+
+
+def waiting_block(db: sqlite3.Connection) -> Literal["budget", "credit"] | None:
+    """What stops the held jobs from being started now, for the pages; ``None`` when nothing does (#1523).
+
+    Read-only and sends no alert, but it can make a web request: call it only when a row is held,
+    and never inside a transaction.
+    """
+    from findajob.llm import free_mode
+    from findajob.spend_ceiling import over_budget
+
+    if over_budget(db):
+        return "budget"
+    return "credit" if free_mode.credit_used_up(_queue_kinds(prep_queue.rows(db))) else None
 
 
 _INTERVIEW_NO_NOTES = (

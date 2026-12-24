@@ -2,16 +2,20 @@
 
 A row is one job waiting to be prepped. With no ``hold_reason`` it is **in line**, with one
 it is **held**; ``id`` is the order. The ``prep_queue_leave`` trigger (migration 0029) also
-deletes a row when its job changes stage or is archived. SQL only: ``findajob.actions``
-decides what may queue and what starts, and this module imports nothing from it.
+deletes a row when its job changes stage or is archived. ``findajob.actions`` decides what may
+queue and what starts, and this module imports nothing from it.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
+from findajob.audit import log_event
 from findajob.background_tasks import running_prep_sql
+from findajob.db import connect
 
 _SELECT = "SELECT id, job_id, action, queued_at, hold_reason FROM prep_queue"
 
@@ -49,9 +53,10 @@ def add(db: sqlite3.Connection, job_id: str, action: str, stage: str) -> bool:
     already has a row, which keeps its action and place.
     """
     cur = db.execute(
-        "INSERT OR IGNORE INTO prep_queue (job_id, action) "
+        "INSERT INTO prep_queue (job_id, action) "
         "SELECT id, ? FROM jobs WHERE id = ? AND stage = ? AND archived_at IS NULL "
-        f"AND NOT {running_prep_sql('jobs.id')}",
+        f"AND NOT {running_prep_sql('jobs.id')} "
+        "ON CONFLICT(job_id) DO NOTHING",  # not OR IGNORE: that would also hide an unknown action
         (action, job_id, stage),
     )
     db.commit()
@@ -66,6 +71,48 @@ def remove(db: sqlite3.Connection, job_id: str, *, action: str | None = None) ->
     )
     db.commit()
     return cur.rowcount == 1
+
+
+def remove_entry(db: sqlite3.Connection, queue_id: int) -> bool:
+    """Delete the row with this id and commit. A row the same job has queued since is another id, and stays."""
+    cur = db.execute("DELETE FROM prep_queue WHERE id = ?", (queue_id,))
+    db.commit()
+    return cur.rowcount == 1
+
+
+def hold(db: sqlite3.Connection, queue_ids: Iterable[int], reason: str) -> int:
+    """Hold those of ``queue_ids`` still in line, for ``budget`` or ``credit``. The caller commits."""
+    sql = "UPDATE prep_queue SET hold_reason = ? WHERE id = ? AND hold_reason IS NULL"
+    return sum(db.execute(sql, (reason, queue_id)).rowcount for queue_id in queue_ids)
+
+
+def hold_line_for_credit(db_path: str | Path) -> None:
+    """A prep process was just refused for no credit (402): hold every row in line, at once.
+
+    Called before that run ends, so the slot it frees starts nothing. It holds whatever is in line
+    now, jobs the user has just released included: a 402 is fresh evidence, whenever the run began.
+    Rows queued later are in line as normal. On its own connection, in one short transaction.
+    Never raises: a locked or broken database is logged and the prep goes on.
+    """
+    try:
+        conn = connect(db_path)
+        try:
+            cur = conn.execute("UPDATE prep_queue SET hold_reason = 'credit' WHERE hold_reason IS NULL")
+            conn.commit()
+        finally:
+            conn.close()
+        if cur.rowcount:
+            log_event("prep_queue_held", reason="credit", count=cur.rowcount, source="payment_refused")
+    except Exception as e:  # noqa: BLE001 - the queue must never break a prep
+        try:
+            log_event("prep_queue_hold_failed", reason="credit", error=f"{type(e).__name__}: {e}")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def release(db: sqlite3.Connection) -> int:
+    """Put every held row back in line at its own place, and return how many. The caller commits."""
+    return db.execute("UPDATE prep_queue SET hold_reason = NULL WHERE hold_reason IS NOT NULL").rowcount
 
 
 def clear(db: sqlite3.Connection) -> int:

@@ -224,6 +224,15 @@ def record_start_if_idle(
     return task_id
 
 
+def record_not_started(conn: sqlite3.Connection, *, job_id: str, kind: str, error_message: str) -> None:
+    """Insert a row that is already ``failed``: the run was claimed, but its process never started (#1523)."""
+    conn.execute(
+        "INSERT INTO background_tasks (job_id, kind, status, finished_at, error_message) VALUES (?, ?, 'failed', ?, ?)",
+        (job_id, kind, _utcnow_iso(), (error_message or "")[:4000]),
+    )
+    conn.commit()
+
+
 def record_succeeded(conn: sqlite3.Connection, task_id: int) -> None:
     """Mark ``task_id`` as succeeded. Idempotent on already-finished rows."""
     conn.execute(
