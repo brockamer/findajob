@@ -1,7 +1,7 @@
 """#1586: the lock a prep run holds for its whole life.
 
-Real processes and real ``flock``s. The run's side under a real ``prep_application.py`` is
-tested here too; the watchdog's side is in ``test_watchdog_ended_prep.py``.
+Real processes and real ``flock``s. The run's side under a real ``prep_application.py`` and
+``interview_prep.py`` are tested here too; the watchdog's side is in ``test_watchdog_ended_prep.py``.
 """
 
 from __future__ import annotations
@@ -225,3 +225,15 @@ def test_a_prep_without_a_task_id_still_runs(world):
     assert world.parked_note(task_id="none") == "unlocked"
     assert not run_lock.lock_dir(world.db_path).exists()
     assert len(world.events("prep_run_lock_unavailable")) == 1
+
+
+def test_the_interview_script_holds_the_lock_before_any_paid_call(world):
+    job_id, task_id = world.seed(stage="interview", kind="interview_prep")
+
+    proc = world.start_interview(job_id, task_id)
+
+    assert world.parked_note(task_id) == "locked"
+    assert _locked(world, task_id)
+    proc.send_signal(signal.SIGKILL)
+    proc.wait(timeout=10)
+    assert not _locked(world, task_id)

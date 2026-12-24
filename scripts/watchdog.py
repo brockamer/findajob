@@ -19,7 +19,8 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    reset, a launch that raised (#1424).
    Before all of these, :func:`reap_ended_prep` returns a prep whose process is
    proven to have ended, without waiting for any age limit: its run lock is free
-   (:mod:`findajob.prep.run_lock`, #1586).
+   (:mod:`findajob.prep.run_lock`, #1586). It fails the task of an ended
+   interview-prep run the same way, and writes no job for it.
 2. **Reap stuck `interview_prep` and `speculative_research` rows.** Same
    pattern; per-kind timeouts from :data:`findajob.background_tasks.KIND_TIMEOUT_MINUTES`.
    Speculative research stamps the corresponding ``speculative_requests``
@@ -57,6 +58,7 @@ from findajob.actions import (
 from findajob.audit import cron_event_span, log_event
 from findajob.background_tasks import (
     KIND_TIMEOUT_MINUTES,
+    LOCKED_TASK_KINDS,
     PREP_PHASE_ALL_HARD_CAP_MINUTES,
     PREP_TASK_KINDS,
     find_stuck,
@@ -291,6 +293,8 @@ def _group_may_be_alive(pgid: int) -> bool:
 def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_id: int) -> tuple[bool, int]:
     """Settle one ended run. The caller holds its lock.
 
+    Only a prep run can move a job back. An interview-prep run only has its task failed.
+
     Returns ``(delete, reset)``: whether the lock file is finished with, and how
     many jobs went back (0 or 1). ``(False, 0)`` leaves everything as it is.
     """
@@ -300,7 +304,7 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
     # Task numbers repeat when an older database is put back by hand.
     if (
         row is None
-        or row["kind"] not in PREP_TASK_KINDS
+        or row["kind"] not in LOCKED_TASK_KINDS
         or (record.task_id, record.job_id, record.started_at) != (task_id, row["job_id"], row["started_at"])
     ):
         return True, 0
@@ -316,7 +320,9 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
     failed = record_failed(conn, task_id, _ENDED_PREP_ERROR)
     ours = failed or row["status"] == "failed"
     target = None
-    if ours and record.claimed_at is not None and not _newer_prep_task_exists(conn, job_id, task_id):
+    # An interview run claims no job, but one that started just after a prep claim records that claim.
+    claimed = row["kind"] in PREP_TASK_KINDS and record.claimed_at is not None
+    if ours and claimed and not _newer_prep_task_exists(conn, job_id, task_id):
         # Writes only while the job is still at this run's own claim, so a newer claim is never undone.
         target = reset_stranded_prep(conn, job_id, seen_stage_updated=record.claimed_at)
     if failed or target is not None:
@@ -325,10 +331,10 @@ def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_i
 
 
 def reap_ended_prep(conn: sqlite3.Connection) -> int:
-    """Return preps whose process has ended without a result (#1586). Returns the jobs reset.
+    """Settle runs whose process has ended without a result (#1586). Returns the jobs reset.
 
     A container restart or an out-of-memory kill leaves a task ``running``. Each
-    prep run holds a lock for its whole life (:mod:`findajob.prep.run_lock`), so
+    prep and interview-prep run holds a lock for its whole life (:mod:`findajob.prep.run_lock`), so
     a lock that can be taken proves that the process has ended, at any age. The
     job is left alone while a program the run started still lives. A run without
     a lock file is not looked at; the age limits of the other passes cover it.

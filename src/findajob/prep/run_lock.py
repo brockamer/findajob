@@ -1,6 +1,7 @@
-"""A lock each prep run holds for its whole life, so that a dead run can be proven dead (#1586).
+"""A lock a run holds for its whole life, so that a dead run can be proven dead (#1586).
 
-A prep run holds an exclusive ``flock`` on ``<data>/.prep-runs/<task id>.lock``,
+Prep runs and interview-prep runs take it (``background_tasks.LOCKED_TASK_KINDS``); "prep run" below
+means either. A prep run holds an exclusive ``flock`` on ``<data>/.prep-runs/<task id>.lock``,
 where ``<data>`` is the folder of the pipeline database. The kernel drops the
 lock when the last process holding its descriptor ends, however it ends:
 
@@ -61,7 +62,9 @@ class RunRecord:
     job_id: str
     started_at: str
     claimed_at: str | None
-    """The job's ``stage_updated`` at this run's own claim; ``None`` when the job was not at that claim."""
+    """The job's ``stage_updated`` at this run's own claim; ``None`` when the job was not at that claim.
+
+    The watchdog reads it only for a prep run. An interview run claims nothing, so a value here is another run's."""
     pgid: int
     boot_id: str | None
     init_start: str | None

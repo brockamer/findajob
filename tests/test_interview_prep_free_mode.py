@@ -163,6 +163,7 @@ def test_the_entry_script_exits_with_the_paused_code_and_logs_no_failure(tmp_pat
     with (
         patch("findajob.interview.orchestrator.main", side_effect=_paused()),
         patch("findajob.restore_lock.state_job") as state_job,
+        patch("findajob.prep.run_lock.hold"),  # no lock, and no line in the checkout's own log
     ):
         state_job.return_value.__enter__.return_value = None
         state_job.return_value.__exit__.return_value = False
@@ -179,6 +180,7 @@ def test_the_entry_script_still_logs_a_real_failure(tmp_path, monkeypatch):
     with (
         patch("findajob.interview.orchestrator.main", side_effect=RuntimeError("boom")),
         patch("findajob.restore_lock.state_job") as state_job,
+        patch("findajob.prep.run_lock.hold"),
     ):
         state_job.return_value.__enter__.return_value = None
         state_job.return_value.__exit__.return_value = False

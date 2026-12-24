@@ -42,13 +42,16 @@ from datetime import UTC, datetime, timedelta
 # - prep_phase_b: 60min, mirrors prep — Phase B is the more expensive
 #   half of the split orchestrator (#691); reset target is briefing_ready
 #   (NOT scored) so the operator can retry without losing the briefing.
-# - interview_prep: 30min, conservative ceiling for a one-shot LLM call
+# - interview_prep: 60min. A run may research the company first (#1585): up to
+#   five research calls of up to 5 minutes each, then the notes, study guide,
+#   flashcards and podcast. Reasoned from the call time limits, not measured.
+#   A run a restart killed does not wait for this (``LOCKED_TASK_KINDS``).
 # - speculative_research: 10min, matched by ``fail_stuck_speculative``
 # These are upper bounds — typical runtime is well below.
 KIND_TIMEOUT_MINUTES: dict[str, int] = {
     "prep": 60,
     "prep_phase_b": 60,
-    "interview_prep": 30,
+    "interview_prep": 60,
     "speculative_research": 10,
     "podcast": 30,
     "study_guide": 10,
@@ -64,6 +67,10 @@ PREP_PHASE_ALL_HARD_CAP_MINUTES: int = 120
 # run token (#1319): a newer task of these kinds for the same job means a newer
 # run owns the job.
 PREP_TASK_KINDS: tuple[str, ...] = ("prep", "prep_phase_b")
+
+# Task kinds whose run holds a lock for its whole life (:mod:`findajob.prep.run_lock`), so the
+# watchdog can prove that it has ended without waiting for the age limit (#1586).
+LOCKED_TASK_KINDS: tuple[str, ...] = (*PREP_TASK_KINDS, "interview_prep")
 
 # Task kinds that write a paid file into the job's prep folder without being a prep run. Redo deletes
 # that folder, so it does not start while one runs (#1523).

@@ -17,6 +17,7 @@ from tests.conftest import init_test_db
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PREP_SCRIPT = REPO_ROOT / "scripts" / "prep_application.py"
+INTERVIEW_SCRIPT = REPO_ROOT / "scripts" / "interview_prep.py"
 STANDIN = REPO_ROOT / "tests" / "fixtures" / "prep_standin.py"
 POSTING = "Coordinate weekly deliveries across two warehouses and lead the operations team."
 
@@ -68,6 +69,24 @@ class PrepWorld:
         self, job_id: str, task_id: int, *, child: bool = False, task_env: bool = True
     ) -> subprocess.Popen[bytes]:
         """The real prep script in its own process group, parked at its first model call."""
+        args = [str(PREP_SCRIPT), "--", f"Acme {job_id}", "Sr Ops", "https://x.test", job_id]
+        return self._start(args, task_id, child=child, task_env=task_env)
+
+    def start_interview(self, job_id: str, task_id: int) -> subprocess.Popen[bytes]:
+        """The real interview-prep script, parked at its first model call. The job gets a briefing first."""
+        folder = self.base / "companies" / f"Acme_{job_id}"
+        folder.mkdir()
+        (folder / "briefing.md").write_text("# Briefing\n\nBody.")
+        self.db.execute(
+            "UPDATE jobs SET prep_folder_path=?, raw_jd_text=? WHERE id=?", (str(folder), POSTING * 10, job_id)
+        )
+        self.db.commit()
+        args = [str(INTERVIEW_SCRIPT), "--", f"Acme {job_id}", "Sr Ops", job_id]
+        return self._start(args, task_id)
+
+    def _start(
+        self, args: list[str], task_id: int, *, child: bool = False, task_env: bool = True
+    ) -> subprocess.Popen[bytes]:
         env = dict(os.environ)
         env["PYTHONPATH"] = str(REPO_ROOT / "src")
         env["JSP_BASE"] = str(self.base)
@@ -77,10 +96,9 @@ class PrepWorld:
             env["FINDAJOB_BG_TASK_ID"] = str(task_id)
         if child:
             env["PREP_STANDIN_CHILD"] = "1"
-        argv = [sys.executable, str(STANDIN), str(PREP_SCRIPT), "--", f"Acme {job_id}", "Sr Ops"]
         with (self.base / "logs" / "prep.out").open("ab") as out:
             proc = subprocess.Popen(
-                [*argv, "https://x.test", job_id], env=env, start_new_session=True, stdout=out, stderr=out
+                [sys.executable, str(STANDIN), *args], env=env, start_new_session=True, stdout=out, stderr=out
             )
         self.procs.append(proc)
         name = f"standin-{task_id if task_env else 'none'}.parked"
