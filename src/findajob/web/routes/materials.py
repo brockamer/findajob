@@ -1515,12 +1515,8 @@ def file_serve(
         )
     if ext == ".txt":
         return PlainTextResponse(content=candidate.read_text(encoding="utf-8", errors="replace"))
-    return FileResponse(
-        path=candidate,
-        filename=candidate.name,
-        media_type="application/octet-stream",
-        headers={"content-disposition": f'attachment; filename="{candidate.name}"'},
-    )
+    # FileResponse writes the download header from ``filename`` and encodes it, so any letters work (#1619).
+    return FileResponse(path=candidate, filename=candidate.name, media_type="application/octet-stream")
 
 
 _REGENERATING = "prep is regenerating this folder; try again in a few minutes"
