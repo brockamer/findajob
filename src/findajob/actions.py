@@ -63,7 +63,7 @@ from findajob.prep.briefing import research_state
 from findajob.prep.failure_words import RedoStanding, _drafts_failed_body, _redo_failed_body, _research_failed_body
 from findajob.prep.redo import _APPLIED_SNAPSHOT_RE, folder_contents
 from findajob.score_basis import base_score
-from findajob.timeutil import day_window_start_utc
+from findajob.timeutil import day_window_start_utc, parse_utc
 
 if TYPE_CHECKING:
     from findajob.interview.research import InterviewResearch
@@ -1068,17 +1068,25 @@ RESEARCH_REDO = "research_redo"
 that a failed run returns to."""
 
 
-def research_redo_origin(conn: sqlite3.Connection, job_id: str) -> str | None:
+def research_redo_origin(conn: sqlite3.Connection, job_id: str, *, run_started_at: str | None = None) -> str | None:
     """The stage the job's last prep claim came from when that claim started a research redo, else ``None``.
 
-    While the job is at ``prep_in_progress`` the last claim is the current run's. After that it is the last run's.
+    While the job is at ``prep_in_progress`` the last claim is the current run's. After that it can be one that
+    was handed back and started no run. ``run_started_at`` (``background_tasks.started_at``) asks about that
+    run instead: the last claim made by then. SQLite stamps both times to the second, the claim first.
     """
-    row = conn.execute(
-        "SELECT old_value, changed_by FROM audit_log "
-        "WHERE job_id=? AND field_changed='stage' AND new_value='prep_in_progress' ORDER BY id DESC LIMIT 1",
+    started = parse_utc(run_started_at)
+    claims = conn.execute(
+        "SELECT old_value, changed_by, changed_at FROM audit_log "
+        "WHERE job_id=? AND field_changed='stage' AND new_value='prep_in_progress' ORDER BY id DESC",
         (job_id,),
-    ).fetchone()
-    return row[0] if row is not None and row[1] == RESEARCH_REDO else None
+    )
+    for old_value, changed_by, changed_at in claims:
+        claimed = parse_utc(changed_at)
+        if started is not None and claimed is not None and claimed > started:
+            continue
+        return old_value if changed_by == RESEARCH_REDO else None
+    return None
 
 
 def _restore_research_redo(

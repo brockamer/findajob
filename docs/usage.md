@@ -277,7 +277,7 @@ The buttons depend on where the job is.
 |---|---|
 | **New** | **Research it**, **Later**, **Pass ▾**; **I sent it** too for a speculative job; **Looks fine — keep it** when the job scored below the default cutoff |
 | **Check this one** | **Looks fine — keep it**, **Research it**, **Later**, **Pass ▾** |
-| **Briefing ready** | **Write my application** (Phase B: resume, cover letter, critique, outreach), **I applied**, **Later**, **Pass ▾** |
+| **Briefing ready** | **Write my application** (Phase B: resume, cover letter, critique, outreach), **I applied**, **Redo the research…** (asks first), **Later**, **Pass ▾** |
 | **Drafts ready** | **I applied**, **Redo my drafts…** (asks first), **Later**, **Pass ▾** |
 | **Later** | **Bring back**, **Bring back and research**, **Pass ▾** |
 | **Applied** | **Interview scheduled**, **Got an offer**, **They passed**, **I withdrew**, **I withdrew — keep as a backup** |
@@ -357,7 +357,11 @@ A reason you remove from the taxonomy doesn't break older rejections that used i
 
 Prep is the heaviest AI step: it researches the company, writes a tailored resume and cover letter, and drafts the outreach messages, each with an AI model chosen for that step. You pick the model for each step at **Settings → Models** (`/settings/models/`), where each step shows an estimated cost per use when one is available, and a change applies from the next call for that step, so a prep that is already running can use the new model at a later step. For what prep adds to your monthly spend and how to cap it, see [`getting-started/cost.md`](getting-started/cost.md).
 
-Prep runs in two phases in the background. **Research it** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's page, then click **Write my application** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or pass on the job. **Redo my drafts…** and **Bring back and research** (on a later job) run both phases in one go. If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your new matches, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
+Prep runs in two phases in the background. **Research it** runs Phase A (company research, briefing, fit analysis), and an ntfy notification arrives when the briefing is ready (~3–5 minutes). The job then waits at Briefing ready. Read the briefing on the job's page, then click **Write my application** to run Phase B (resume, cover letter, recruiter critique, outreach drafts), or pass on the job. **Redo my drafts…** and **Bring back and research** (on a later job) run both phases in one go.
+
+**Redo the research…** runs Phase A again on a job that has research but no drafts. Your current research stays until the new research is ready, and it stays if the run fails; the job then goes back to where it was. The new research replaces the old, with any edits you made to it. The button doesn't show on an outreach job, on a job that also has interview notes, a study guide, flashcards or a podcast, or when findajob can't open the job's folder.
+
+If a phase doesn't complete within an hour, the job returns automatically: a stuck Phase A returns to your new matches, and a stuck Phase B returns to Briefing ready with its briefing kept, so you can try again.
 
 ### The queue
 
@@ -365,9 +369,9 @@ findajob works on three jobs at a time. Ask for another and it waits in line, la
 
 If your monthly budget or your AI credit runs out, the jobs in line are labelled **Waiting** and do not start by themselves. (Without credit, a job that needs only free models may still start.) When there is budget or credit again, start them with the button on the job's page or above the Researching list.
 
-**Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept. Making a podcast episode for the job does the same, and a redo never starts while an episode is being made.
+**Redo my drafts** in the queue keeps your current drafts until it starts. If you edit and save one of them meanwhile, findajob takes the job out of the queue so your changes are kept. Making a podcast episode for the job does the same, and a redo never starts while an episode is being made. **Redo the research** in the queue keeps your current research until the new research is ready.
 
-If a waiting job can't start because its saved job description is unusable or something went wrong, findajob takes it out of the queue and sends a phone notice. This happens before the job starts, so nothing you made is deleted. A **Redo my drafts** that fails while it is starting is different: your old drafts may already be gone, and you get the usual "Prep failed" notice.
+If a waiting job can't start because its saved job description is unusable or something went wrong, findajob takes it out of the queue and sends a phone notice. It does the same with a redo when it can't open the job's folder, or when a job without drafts now has interview files. This happens before the job starts, so nothing you made is deleted. A **Redo my drafts** that fails while it is starting is different: your old drafts may already be gone, and you get the usual "Prep failed" notice.
 
 **Output:** a folder under `companies/{Company}_{AbbrevTitle}_{YYYY-MM-DD}_{HHMMSS}/` containing the files below. `{Prefix}` is the name prefix onboarding set from your name, and `{stamp}` is `YYYYMMDD-HHMMSS`:
 

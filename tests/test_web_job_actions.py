@@ -569,6 +569,7 @@ PLAIN_ROUTES = [
     "write",
     "applied",
     "redo-drafts",
+    "redo-research",
     "interview",
     "interview-research",
     "offer",
@@ -1992,6 +1993,7 @@ CREDIT_ENDED = (
 )
 KEEPS_DRAFTS = "Your current drafts stay until it starts. Then findajob deletes them and writes new ones."
 KEEPS_RESEARCH = "Your current research stays until it starts. Then findajob deletes it and does new research."
+KEEPS_UNTIL_READY = "Your current research stays until the new research is ready."
 NEEDS_POSTING = "This needs the job description, and the saved one is missing or too short."
 
 
@@ -2089,21 +2091,25 @@ def test_an_unqueued_job_asks_no_block_while_others_are_held(
 
 
 @pytest.mark.parametrize("hold", [None, "budget"], ids=["in-line", "held"])
-def test_a_waiting_redo_says_what_it_will_delete(
+def test_a_waiting_redo_says_what_happens_to_what_the_job_has(
     client: TestClient, base: Path, block: dict[str, typing.Any], hold: str | None
 ) -> None:
     drafts = make_folder(base, "drafts", {"Pat Doe Resume - Lakeside.md": "R", "Pat Doe Briefing - Lakeside.md": "B"})
     research = make_folder(base, "research", {"Pat Doe Briefing - Lakeside.md": "B"})
-    for fp, stage, folder, action in (
-        ("d", "materials_drafted", drafts, "redo"),
-        ("r", "briefing_ready", research, "redo"),
-        ("w", "briefing_ready", research, "write"),
+    for fp, stage, folder, action, synthetic in (
+        ("d", "materials_drafted", drafts, "redo", 0),
+        ("r", "briefing_ready", research, "redo", 0),
+        ("o", "briefing_ready", research, "redo", 1),
+        ("w", "briefing_ready", research, "write", 0),
     ):
-        _enqueue(base, seed_job(base, fingerprint=fp, stage=stage, prep_folder_path=str(folder)), action, hold=hold)
-    d, r, w = (visible_text(_actions_block(_page(client, fp=fp))) for fp in ("d", "r", "w"))
-    assert KEEPS_DRAFTS in d and KEEPS_RESEARCH not in d
-    assert KEEPS_RESEARCH in r and KEEPS_DRAFTS not in r
-    assert KEEPS_DRAFTS not in w and KEEPS_RESEARCH not in w
+        job_id = seed_job(base, fingerprint=fp, stage=stage, prep_folder_path=str(folder), synthetic=synthetic)
+        _enqueue(base, job_id, action, hold=hold)
+    said = {}
+    for fp in ("d", "r", "o", "w"):
+        text = visible_text(_actions_block(_page(client, fp=fp)))
+        said[fp] = [s for s in (KEEPS_DRAFTS, KEEPS_RESEARCH, KEEPS_UNTIL_READY) if s in text]
+    # Without drafts a real job's Redo deletes nothing (#1584); an outreach job's still deletes the folder.
+    assert said == {"d": [KEEPS_DRAFTS], "r": [KEEPS_UNTIL_READY], "o": [KEEPS_RESEARCH], "w": []}
 
 
 @pytest.mark.parametrize(

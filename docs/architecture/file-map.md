@@ -249,6 +249,8 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_interview_research_save.py, test_interview_research_run.py, test_web_interview_research.py # interview prep on a job without research: the save, the run, the job page (#1585)
 <repo>/tests/test_paste_posting.py            # the pasted posting (#1575): the gate, the box, the route and the four steps after a save
 <repo>/tests/test_web_job_actions.py, test_job_actions.py, test_title_drafting.py # the job page's actions (#1401): every route, refusal code, notice, sheet and Hide check; the pure action model; title drafting
+<repo>/tests/test_redo_research.py           # redoing the research (#1584): the folder answers, the resets to the starting stage, Phase A beside the old folder and its notices
+<repo>/tests/test_web_redo_research.py       # its pages (#1584): the button per state, the sheet, the click, each refusal, the queue sentence and the older pages
 <repo>/tests/test_web_job_return.py # the job page's way back to its list (#1461): the origin in the address, the back link, every form carrying it, crafted values, the return to All jobs or Next steps with the one-line result and Undo, and the `return_to` units
 <repo>/tests/test_web_job_return_decide.py # a job opened from the new-matches deck (#1461): the card's link carries the deck's place, Back to new matches, Pass and Later return to the deck one card on, crafted values dropped
 <repo>/tests/test_web_job_page_notes.py # editing notes on the job page (#1406): `actions.save_notes`, `POST /jobs/{fp}/notes` (303 `?done=notes_saved#notes`, 404), the form and the notice; the board route keeps its blur/keyup behaviour
@@ -285,8 +287,9 @@ When this map drifts from the actual code (renamed file, new route module, retir
 <repo>/tests/test_web_archive_closed.py      # the /archive-closed/ posts and their notices on Next steps (#1485)
 <repo>/src/findajob/prep/orchestrator.py     # prep_application implementation (called by scripts/prep_application.py shim)
 <repo>/src/findajob/prep/run_lock.py         # the flock each prep and interview-prep run holds on data/.prep-runs/<task id>.lock for its whole life: how the watchdog proves a run has ended (#1586)
-<repo>/src/findajob/prep/failure_words.py    # the research and drafts "Prep failed" notice texts and their readers, shared by the orchestrator and `actions` (#1523)
+<repo>/src/findajob/prep/failure_words.py    # the research and drafts "Prep failed" notice texts and their readers, shared by the orchestrator and `actions` (#1523); the texts for a failed or refused research redo (#1584)
 <repo>/src/findajob/prep/briefing.py         # canonical find_briefing()/read_briefing() resolver — single source of truth for the 4 briefing readers (podcast/study/interview-prep/Phase-B), handles Title-Cased + bare briefing.md (#1031); has_kept_briefing() is the drafts gate's test of a job's own folder, shared by resurface_briefing, the job page and new_matches (#1548); research_state() answers ready, missing or unknown for interview prep (#1585)
+<repo>/src/findajob/prep/redo.py             # folder_contents(): whether a prep folder holds sent files, drafts, interview files, none, is gone or cannot be read; actions.redo_scope decides from it (#1584)
 <repo>/src/findajob/prep/resume_markers.py   # split master-resume sections marked "not for submitted resumes"; find copied marked text in a tailored resume (#1098)
 <repo>/src/findajob/prep/resume_sections.py  # remove a tailored-resume Education section that holds only [MISSING: ...] flags (#1224)
 <repo>/src/findajob/prep/letter_voice.py      # find cover-letter sentence shapes that read as machine-written; rewrite request; the job page's flag file (#1478)

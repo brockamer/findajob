@@ -19,13 +19,15 @@ def test_the_fixed_words() -> None:
     assert words.KEEPS_RESEARCH == (
         "Your current research stays until it starts. Then findajob deletes it and does new research."
     )
+    assert words.KEEPS_RESEARCH_UNTIL_READY == "Your current research stays until the new research is ready."
     assert words.SAVED_TOOK_OUT == "Saved. findajob took this job out of the queue, so your changes are kept."
     assert words.SAVED_TOOK_OUT_NO_WORD == (
         "Saved. findajob took this job out of the queue, so your changes are kept. "
         "The Word copy could not be updated, so save again to try once more."
     )
     assert words.EPISODE_TOOK_OUT == (
-        "findajob took this job's Redo out of the queue, because a Redo deletes its podcast episodes."
+        "findajob took this job's Redo out of the queue, "
+        "because a Redo would remove its podcast episodes from this page."
     )
     assert words.EPISODE_TOOK_OUT_CLASSIC == words.EPISODE_TOOK_OUT.replace("Redo", "Regenerate")
 

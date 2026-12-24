@@ -8,7 +8,7 @@ A held job has two reasons to tell apart. ``block`` is what stops it from starti
 the words follow the reason each job was held for (``hold_reason``).
 
 Two related sentences live with their pages: the one Decide shows after "Research it" is queued
-(``web.decide``) and the one for a refused Redo (``web.job_actions``).
+(``web.decide``) and the ones for a refused Redo (``web.job_actions``, ``prep.failure_words``).
 """
 
 from __future__ import annotations
@@ -23,16 +23,21 @@ WAITING = "Waiting"
 TAKE_OUT = "Take out of the queue"
 TAKEN_OUT = "Taken out of the queue"
 
-# The job page, for a queued or held Redo: with drafts to lose, and with research only.
+# The job page, for a queued or held Redo that deletes the folder: with drafts to lose, and with research only.
 KEEPS_DRAFTS = "Your current drafts stay until it starts. Then findajob deletes them and writes new ones."
 KEEPS_RESEARCH = "Your current research stays until it starts. Then findajob deletes it and does new research."
+# The same, for a Redo that does the research only and deletes nothing (#1584).
+KEEPS_RESEARCH_UNTIL_READY = "Your current research stays until the new research is ready."
 
 SAVED_TOOK_OUT = "Saved. findajob took this job out of the queue, so your changes are kept."
 SAVED_TOOK_OUT_NO_WORD = f"{SAVED_TOOK_OUT} The Word copy could not be updated, so save again to try once more."
 # Making a podcast episode took a waiting Redo out. The older materials page calls the same button Regenerate.
-EPISODE_TOOK_OUT = "findajob took this job's Redo out of the queue, because a Redo deletes its podcast episodes."
+EPISODE_TOOK_OUT = (
+    "findajob took this job's Redo out of the queue, because a Redo would remove its podcast episodes from this page."
+)
 EPISODE_TOOK_OUT_CLASSIC = (
-    "findajob took this job's Regenerate out of the queue, because a Regenerate deletes its podcast episodes."
+    "findajob took this job's Regenerate out of the queue, because a Regenerate would remove its podcast episodes "
+    "from this page."
 )
 
 

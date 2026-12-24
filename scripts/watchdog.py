@@ -17,6 +17,8 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    has sat at ``prep_in_progress`` past the prep timeout with no running prep
    task: a worker that died between the claim and its task row, a failed
    reset, a launch that raised (#1424).
+   A research redo is returned to the stage it started from instead, by either pass,
+   and its folder and path stay as they are (#1584).
    Before all of these, :func:`reap_ended_prep` returns a prep whose process is
    proven to have ended, without waiting for any age limit: its run lock is free
    (:mod:`findajob.prep.run_lock`, #1586). It fails the task of an ended

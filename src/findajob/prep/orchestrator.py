@@ -590,7 +590,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
 
     Writes briefing.md + briefing.docx to the prep folder, stores fit_score
     and probability_score in the DB, and transitions stage to ``briefing_ready``.
-    On any failure, resets stage to ``scored`` (same as the pre-split path).
+    On any failure, resets stage to ``scored`` (a research redo: to its starting stage).
 
     A research redo (:func:`findajob.actions.research_redo_origin`, #1584) researches although the job's
     folder holds a briefing. The job points at the old folder until the final write, which is also what
@@ -601,7 +601,7 @@ def _run_prep_phase_a(company: str, title: str, url: str, job_id: str, *, task_i
     duplicate skip). ``--phase=all`` runs Phase B only on True.
 
     A handled failure (no usable JD, missing candidate files, failed validation)
-    resets the job to ``scored``, sends one notice, and raises ``SystemExit(1)``,
+    resets the job, sends one notice, and raises ``SystemExit(1)``,
     so the run's task is recorded ``failed`` and ``--phase=all`` does not run
     Phase B to send a second missing-folder notice (#1142, #1343).
 

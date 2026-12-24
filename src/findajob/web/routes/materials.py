@@ -610,6 +610,10 @@ def folder_view(
         reset_with_briefing = find_briefing(resolve_prep_folder(prep_folder, root) or prep_folder) is not None
     # A prep run of the job hides the gate and Regenerate: the server refuses both while it runs.
     prep_running = row is not None and actions.prep_is_running(db, row["id"], stage)
+    # What Regenerate would do now, for its confirm text (#1584). After applying it is always refused.
+    redo_scope = None
+    if row is not None and stage not in actions.APPLIED_ONWARD_STAGES:
+        redo_scope = actions.redo_scope(row)
     is_briefing_gate = (stage == BRIEFING_GATE_STAGE or reset_with_briefing) and not prep_running
     reject_reasons: tuple[str, ...] = ()
     if is_briefing_gate:
@@ -692,6 +696,10 @@ def folder_view(
             "applied_date": applied_date,
             "is_briefing_gate": is_briefing_gate,
             "prep_running": prep_running,
+            "redo_research_confirm": job_actions.CONFIRM_REDO_RESEARCH if redo_scope == "research" else "",
+            "redo_refused": job_actions.notice(f"redo_{redo_scope}")
+            if redo_scope in ("interview_files", "unreadable")
+            else "",
             "reject_reasons": reject_reasons,
             "is_interview_stage": is_interview_stage,
             "interview_prep_generating": interview_prep_generating,
@@ -1238,6 +1246,16 @@ def _to_queued_job(fingerprint: str) -> RedirectResponse:
     return RedirectResponse(url=job_page_url(fingerprint), status_code=303)
 
 
+# A refused Redo -> the job page's ``?action_error`` code that says why.
+_REDO_JOB_PAGE_CODES = {
+    "redo_no_posting": "redo_no_posting",
+    "redo_research_no_posting": "redo_research_no_posting",
+    "redo_unreadable": "redo_unreadable",
+    "redo_interview_files": "redo_interview_files",
+    "redo_changed": "stale",
+}
+
+
 @router.post("/materials/{fingerprint}/regenerate", response_class=RedirectResponse)
 def regenerate_from_materials(
     fingerprint: str,
@@ -1251,7 +1269,8 @@ def regenerate_from_materials(
     returning the dashboard's HTMX row. Gate order here: 404, idempotent on
     ``prep_in_progress`` or a running prep task, no usable posting (the job page says so), spend
     ceiling (``?regen_error=spend_ceiling``; this route had no budget check before #1401), free
-    mode. A job that waits in line goes to its job page.
+    mode. A job that waits in line goes to its job page, and so does a Redo that is refused for what the
+    job has or lacks (:data:`_REDO_JOB_PAGE_CODES`): that page has the sentence.
     """
     result = actions.request_regenerate(db, fingerprint, source_event="web_regen_dispatched_from_materials")
     if result.outcome == "not_found":
@@ -1266,8 +1285,8 @@ def regenerate_from_materials(
         return RedirectResponse(url="/materials/?regen_error=spend_ceiling", status_code=303)
     if result.outcome == "free_refused":
         return RedirectResponse(url=f"/materials/?regen_error={_FREE_REFUSED}", status_code=303)
-    if result.outcome == "redo_no_posting":
-        url = f"{job_page_url(fingerprint)}?action_error=redo_no_posting#actions"
+    if result.outcome in _REDO_JOB_PAGE_CODES:
+        url = f"{job_page_url(fingerprint)}?action_error={_REDO_JOB_PAGE_CODES[result.outcome]}#actions"
         return RedirectResponse(url=url, status_code=303)
     if result.outcome == "queued":
         return _to_queued_job(fingerprint)

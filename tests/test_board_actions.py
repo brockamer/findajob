@@ -754,7 +754,11 @@ class TestRegenerate:
         ["", ".", "./", "_applied", "_rejected", "_waitlisted", ".stale", "_applied/_rejected", "_applied/"],
     )
     def test_stale_row_naming_root_or_stage_dir_deletes_nothing(self, client: TestClient, popen_calls, tail):
-        """#1388: a damaged stale row never remaps onto the companies root or a whole stage directory."""
+        """#1388: a damaged stale row never remaps onto the companies root or a whole stage directory.
+
+        A path that names no folder reads as gone, and the Redo starts. The others cannot be told, so they are
+        refused before anything is written (#1584).
+        """
         companies = client._tmp_path / "companies"
         kept = [
             companies / "Kept_top_2026-01-01_120000",
@@ -770,7 +774,8 @@ class TestRegenerate:
 
         response = client.post("/board/jobs/fp_drafted/regenerate")
 
-        assert response.status_code == 200
+        assert response.status_code == (409 if tail else 200)
+        assert len(popen_calls) == (0 if tail else 1)
         for folder in kept:
             assert folder.is_dir(), folder
 
