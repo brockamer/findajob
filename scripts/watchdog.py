@@ -17,6 +17,9 @@ Runs every 10 min via supercronic. Three responsibilities, all driven by the
    has sat at ``prep_in_progress`` past the prep timeout with no running prep
    task: a worker that died between the claim and its task row, a failed
    reset, a launch that raised (#1424).
+   Before all of these, :func:`reap_ended_prep` returns a prep whose process is
+   proven to have ended, without waiting for any age limit: its run lock is free
+   (:mod:`findajob.prep.run_lock`, #1586).
 2. **Reap stuck `interview_prep` and `speculative_research` rows.** Same
    pattern; per-kind timeouts from :data:`findajob.background_tasks.KIND_TIMEOUT_MINUTES`.
    Speculative research stamps the corresponding ``speculative_requests``
@@ -62,6 +65,7 @@ from findajob.background_tasks import (
 )
 from findajob.db import connect
 from findajob.paths import BASE, load_env
+from findajob.prep import run_lock
 from findajob.prep.quarantine import (
     referenced_speculative_folder_names,
     restore_speculative_folder,
@@ -86,6 +90,9 @@ reset off."""
 
 _WATCHDOG_REASON = "watchdog_stale_reset"
 _BRIEFING_STALE_REASON = "watchdog_briefing_ready_stale"
+_ENDED_PREP_ERROR = "watchdog: the prep process ended without a result"
+UNREADABLE_LOCK_MAX_AGE_SECONDS = 86400
+"""How long a lock file with unreadable content is kept and reported."""
 
 
 PREP_SCRIPT_NAME = "prep_application.py"
@@ -245,6 +252,146 @@ def _extend_phase_all_run(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
         return False
     log_event("watchdog_prep_extended", job_id=job_id, task_id=row["id"], pid=pid, age_minutes=round(age, 1))
     return True
+
+
+def _group_may_be_alive(pgid: int) -> bool:
+    """False only when process group ``pgid`` is proven to have no running member.
+
+    Unlike :func:`_group_has_live_member`, every doubt counts as alive: an entry of ``/proc``
+    that cannot be read, or a group that exists but shows no member. Members that have exited
+    and only wait to be collected do not count; that answer is taken twice, because a program
+    can start another one while ``/proc`` is being read.
+    """
+    try:
+        for _ in range(2):
+            try:
+                os.killpg(pgid, 0)  # sends nothing
+            except ProcessLookupError:
+                return False
+            exited = 0
+            for entry in Path("/proc").iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    fields = (entry / "stat").read_text().rpartition(")")[2].split()
+                except (FileNotFoundError, ProcessLookupError):
+                    continue  # ended while we looked
+                if fields[2] == str(pgid):
+                    # "Z" with other threads left: only the main thread has ended.
+                    if fields[0] != "Z" or int(fields[17]) > 1:
+                        return True
+                    exited += 1
+            if not exited:
+                return True
+        return False
+    except Exception:  # noqa: BLE001 - a PermissionError too: the group is there, and not ours to see
+        return True
+
+
+def _reap_ended_run(conn: sqlite3.Connection, record: run_lock.RunRecord, task_id: int) -> tuple[bool, int]:
+    """Settle one ended run. The caller holds its lock.
+
+    Returns ``(delete, reset)``: whether the lock file is finished with, and how
+    many jobs went back (0 or 1). ``(False, 0)`` leaves everything as it is.
+    """
+    row = conn.execute(
+        "SELECT job_id, kind, status, started_at, error_message FROM background_tasks WHERE id=?", (task_id,)
+    ).fetchone()
+    # Task numbers repeat when an older database is put back by hand.
+    if (
+        row is None
+        or row["kind"] not in PREP_TASK_KINDS
+        or (record.task_id, record.job_id, record.started_at) != (task_id, row["job_id"], row["started_at"])
+    ):
+        return True, 0
+    # Settled by the run itself, or by another pass: only a pass like this one, stopped before its
+    # reset, leaves something to finish.
+    if row["status"] != "running" and (row["status"], row["error_message"]) != ("failed", _ENDED_PREP_ERROR):
+        return True, 0
+    # A program the run started can outlive it, in its process group.
+    if not run_lock.from_earlier_start(record) and _group_may_be_alive(record.pgid):
+        return False, 0
+
+    job_id = row["job_id"]
+    failed = record_failed(conn, task_id, _ENDED_PREP_ERROR)
+    ours = failed or row["status"] == "failed"
+    target = None
+    if ours and record.claimed_at is not None and not _newer_prep_task_exists(conn, job_id, task_id):
+        # Writes only while the job is still at this run's own claim, so a newer claim is never undone.
+        target = reset_stranded_prep(conn, job_id, seen_stage_updated=record.claimed_at)
+    if failed or target is not None:
+        log_event("watchdog_ended_prep", job_id=job_id, task_id=task_id, to_stage=target)
+    return True, int(target is not None)
+
+
+def reap_ended_prep(conn: sqlite3.Connection) -> int:
+    """Return preps whose process has ended without a result (#1586). Returns the jobs reset.
+
+    A container restart or an out-of-memory kill leaves a task ``running``. Each
+    prep run holds a lock for its whole life (:mod:`findajob.prep.run_lock`), so
+    a lock that can be taken proves that the process has ended, at any age. The
+    job is left alone while a program the run started still lives. A run without
+    a lock file is not looked at; the age limits of the other passes cover it.
+
+    The pass keeps the lock while it works and deletes the file last, so a pass
+    that stops half-way is finished by the next one. Anything it cannot prove it
+    leaves alone, and no error here stops the rest of the watchdog.
+    """
+    unproven: list[str] = []
+    count = 0
+    try:
+        # Beside the database this connection has open, so that locks and rows are of one instance.
+        db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+        if not db_file:
+            return 0  # an in-memory database has no folder
+        dir_fd = run_lock.open_lock_dir(db_file)
+    except FileNotFoundError:
+        return 0
+    except (OSError, sqlite3.Error) as exc:
+        log_event("watchdog_ended_prep_unproven", files=[run_lock.DIR_NAME], reason=str(exc))
+        return 0
+    try:
+        for name in sorted(os.listdir(dir_fd)):
+            task_id = run_lock.task_id_of(name)
+            if task_id is None:
+                run_lock.delete_old_temp(dir_fd, name)
+                continue
+            fd: int | None = None
+            try:
+                try:
+                    fd = run_lock.claim_ended(dir_fd, name)
+                except OSError:
+                    unproven.append(name)
+                    continue
+                if fd is None:
+                    continue  # the run is alive, or the file is gone
+                record = run_lock.read_record(fd)
+                if record is None:
+                    unproven.append(name)  # unreadable or half-written
+                    if time.time() - os.fstat(fd).st_mtime > UNREADABLE_LOCK_MAX_AGE_SECONDS:
+                        run_lock.delete_claimed(dir_fd, name, fd)  # no live run holds it; stop reporting it
+                    continue
+                delete, reset = _reap_ended_run(conn, record, task_id)
+                count += reset
+                if delete:
+                    run_lock.delete_claimed(dir_fd, name, fd)
+            except Exception as exc:
+                # Drop this row's open write so the next row's commit does not make it durable.
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+                log_event("watchdog_prep_row_error", task_id=task_id, error=str(exc), error_type=type(exc).__name__)
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        if unproven:
+            log_event("watchdog_ended_prep_unproven", files=unproven)
+    except Exception as exc:  # noqa: BLE001 — this pass must not stop the watchdog
+        log_event("watchdog_prep_row_error", error=str(exc), error_type=type(exc).__name__)
+    finally:
+        os.close(dir_fd)
+    return count
 
 
 def reap_prep(conn: sqlite3.Connection) -> int:
@@ -682,6 +829,7 @@ def main() -> None:
         conn = connect(DB_PATH, timeout=30)
         conn.row_factory = sqlite3.Row
         try:
+            ended_count = reap_ended_prep(conn)  # first: it needs no age limit
             prep_count = reap_prep(conn)
             phase_b_count = reap_prep_phase_b(conn)
             stranded_count = reap_stranded_prep(conn)
@@ -696,6 +844,7 @@ def main() -> None:
             conn.close()
         log_event(
             "watchdog_run",
+            ended_prep_reset=ended_count,
             stale_reset=prep_count,
             prep_phase_b_failed=phase_b_count,
             stranded_prep_reset=stranded_count,
