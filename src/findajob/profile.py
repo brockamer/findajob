@@ -125,8 +125,8 @@ def read_file_prefix(profile_path: str | None = None) -> str:
     profile.md narrative parsing, which can break when the LLM emits the
     "Name" / "Identity" section in a non-standard shape.
 
-    The result is safe in a file name, whatever the user typed (#1616): the files are written
-    after the model call is paid. A word with nothing safe in it is passed over for the word before
+    The result holds nothing that a file name cannot hold (#1616): the files are written after
+    the model call is paid. Its length is not limited. A word with nothing safe in it is passed over for the word before
     it, and a source with nothing safe in it for the next source.
     """
     if profile_path is None:
