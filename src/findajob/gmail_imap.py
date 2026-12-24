@@ -101,8 +101,8 @@ class GmailConfig:
     rejection_sender_allowlist: list[str] = field(default_factory=lambda: list(DEFAULT_REJECTION_ALLOWLIST))
 
 
-def _validate_config_payload(payload: dict) -> bool:
-    if payload.get("_schema") != _SCHEMA_VERSION:
+def _validate_config_payload(payload: object) -> bool:
+    if not isinstance(payload, dict) or payload.get("_schema") != _SCHEMA_VERSION:
         return False
     address = payload.get("address", "")
     if not isinstance(address, str) or "@" not in address or len(address) > 254:
@@ -120,7 +120,11 @@ def _validate_config_payload(payload: dict) -> bool:
         return False
     rej_senders = payload.get("rejection_sender_allowlist")
     if rej_senders is not None:
-        if not isinstance(rej_senders, list) or len(rej_senders) > 50:
+        if not isinstance(rej_senders, list):
+            return False
+        # The built-in senders don't count: load_config adds them, a Save writes them back (#1633),
+        # and a list that was accepted must not be refused after that.
+        if len([s for s in rej_senders if s not in DEFAULT_REJECTION_ALLOWLIST]) > 50:
             return False
         # Accept bare domains ("myworkday.com") and full addresses
         # ("no-reply@hire.lever.co"). Both are valid IMAP FROM substring inputs;
@@ -142,7 +146,7 @@ def load_config() -> GmailConfig | None:
         return None
     try:
         payload = json.loads(p.read_text())
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
         log_event("gmail_config_invalid", reason="json", error=str(e))
         return None
     except OSError as e:
@@ -151,7 +155,7 @@ def load_config() -> GmailConfig | None:
     if not _validate_config_payload(payload):
         log_event("gmail_config_invalid", reason="schema_or_validation")
         return None
-    persisted_rej = payload.get("rejection_sender_allowlist", [])
+    persisted_rej = payload.get("rejection_sender_allowlist") or []
     # Treat DEFAULT_REJECTION_ALLOWLIST as a floor: persisted ∪ DEFAULT, defaults
     # first for deterministic SEARCH order. Lets existing stacks pick up new
     # ATS senders when the tuple grows without a schema migration (#658).
@@ -159,8 +163,8 @@ def load_config() -> GmailConfig | None:
     return GmailConfig(
         address=payload["address"],
         app_password=payload["app_password"].replace(" ", ""),
-        sender_allowlist=list(payload["sender_allowlist"]),
-        configured_at=payload["configured_at"],
+        sender_allowlist=list(payload.get("sender_allowlist", [])),
+        configured_at=payload.get("configured_at", ""),
         rejection_sender_allowlist=merged_rej,
     )
 

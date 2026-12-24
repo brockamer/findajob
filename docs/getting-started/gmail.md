@@ -173,7 +173,7 @@ ingestion volume).
 | Status pill | Likely cause | Fix |
 |---|---|---|
 | `● Off` | No Gmail settings are saved | Enter your address and app password and click **Save**. |
-| `● Saved (not tested)` | Settings are saved but findajob has not tested them: you changed only the sender list, or no test has succeeded since you saved | Click **Test connection**. |
+| `● Saved (not tested)` | Settings are saved but no test has given a result yet, for example because Gmail could not be reached when you saved a new address or app password | Click **Test connection**. |
 | `● Login failed` | App password revoked, mistyped, or 2FA was disabled | Generate a new app password and re-save. |
 | `● Connection error` | Transient network or IMAP issue | Should clear on the next triage run. Persistent errors may indicate port 993 blocked at the deploy host. |
 | Status is `● Authorized` but no new jobs appear | Sender allowlist mismatch | Click into a real LinkedIn alert in your inbox; verify the From: header matches what's in the allowlist. |

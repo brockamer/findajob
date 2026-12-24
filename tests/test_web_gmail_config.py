@@ -6,6 +6,7 @@ import base64
 import json
 import re
 import sqlite3
+from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
@@ -202,6 +203,169 @@ def test_post_save_with_changed_password_runs_imap_test(client):
     assert r.status_code == 200
     assert m.called, "save with rotated app_password must auto-run the IMAP test"
     assert "Authorized" in r.text
+
+
+# ── #1206: the card tells the truth after a Save ──
+
+
+def _pill(html: str) -> str:
+    return re.search(r"● ([^<]+)</span>", html)[1]
+
+
+def _save(client, result=None, **changes):
+    """Save the form as `_write_config()` stored it, but for *changes*; Gmail answers *result*."""
+    data = {"address": "user@gmail.com", _PW: "", "sender_allowlist": "jobalerts-noreply@linkedin.com", **changes}
+    with patch("findajob.gmail_imap.test_login", return_value=result) as login:
+        response = client.post("/config/gmail/save", data=data)
+    assert login.called is (result is not None)
+    return response
+
+
+# Every field that is not the login result, each at a value of its own.
+_READ_POSITION = {
+    "last_uid": 41,
+    "last_uidvalidity": 7,
+    "auth_failure_streak": 2,
+    "last_fetched_at": "2026-04-30T01:00:00Z",
+    "rejection_last_uid": 39,
+    "rejection_backlog_scan_complete": True,
+    "rejection_backlog_window_days": 30,
+    "rejection_last_uidvalidity": 8,
+    "alerts_held_since": "2026-04-29T00:00:00Z",
+    "alerts_held_uidvalidity": 9,
+    "alerts_held_uids": (35, 36),
+    "rejection_held_since": "2026-04-28T00:00:00Z",
+    "rejection_held_uidvalidity": 10,
+    "rejection_held_uids": (31, 32),
+}
+
+
+@pytest.mark.parametrize(
+    ("login", "pill"),
+    [
+        ({"last_login_at": "2026-04-30T00:00:00Z"}, "Authorized"),
+        ({"last_login_at": "2026-04-30T00:00:00Z", "last_error": "auth_failed"}, "Login failed"),
+        ({}, "Saved (not tested)"),
+    ],
+)
+def test_saving_only_the_senders_keeps_the_status(client, login, pill):
+    _write_config()
+    gmail_imap.save_state(gmail_imap.GmailState(**login))
+
+    saved = _save(client, sender_allowlist="recruiter@example.com")
+
+    assert gmail_imap.load_config().sender_allowlist == ["recruiter@example.com"]
+    assert _pill(saved.text) == pill
+    assert _pill(client.get("/config/gmail/").text) == pill
+
+
+@pytest.mark.parametrize(
+    "login",
+    [{"last_login_at": "2026-04-30T00:00:00Z"}, {"last_login_at": "2026-04-30T00:00:00Z", "last_error": "auth_failed"}],
+)
+def test_a_new_password_gmail_never_saw_is_not_tested_on_every_page(client, login):
+    _write_config()
+    gmail_imap.save_state(gmail_imap.GmailState(**login))
+
+    form = {"address": "user@gmail.com", _PW: "ponmlkjihgfedcba", "sender_allowlist": "jobalerts-noreply@linkedin.com"}
+    with patch("findajob.gmail_imap.imaplib.IMAP4_SSL", side_effect=TimeoutError()) as gmail:
+        saved = client.post("/config/gmail/save", data=form)
+
+    assert gmail.called
+    assert _pill(saved.text) == "Connection error"
+    assert gmail_imap.load_config().app_password == "ponmlkjihgfedcba"
+    for page in ("/config/gmail/", "/config/", "/onboarding/gmail-config/1/"):
+        html = client.get(page).text
+        assert _pill(html) == "Saved (not tested)", page
+        assert "Connection authorized" not in html and "App password rejected" not in html, page
+
+
+def test_the_old_login_result_is_cleared_before_the_new_password_is_stored(client):
+    """The other way round, a failed write could leave the new password with the old one's result."""
+    _write_config()
+    _write_state()
+    with patch("findajob.gmail_imap.save_config", side_effect=OSError("disk full")), pytest.raises(OSError):
+        _save(client, **{_PW: "ponmlkjihgfedcba"})
+    assert gmail_imap.load_config().app_password == _SAVED_PW
+    assert gmail_imap.load_state().last_login_at is None
+
+
+@pytest.mark.parametrize("result", list(gmail_imap.TestResult))
+def test_a_new_password_keeps_the_read_position(client, result):
+    _write_config()
+    before = gmail_imap.GmailState(**_READ_POSITION, last_login_at="2026-04-30T00:00:00Z", last_error="auth_failed")
+    assert set(_READ_POSITION) | {"last_login_at", "last_error"} == set(asdict(before))
+    gmail_imap.save_state(before)
+
+    _save(client, result, **{_PW: "ponmlkjihgfedcba"})
+
+    after = asdict(gmail_imap.load_state())
+    assert {name: after[name] for name in _READ_POSITION} == _READ_POSITION
+
+
+@pytest.mark.parametrize(
+    ("result", "changes"),
+    [
+        (None, {"sender_allowlist": "recruiter@example.com"}),
+        (gmail_imap.TestResult.SUCCESS, {_PW: "ponmlkjihgfedcba"}),
+        (gmail_imap.TestResult.CONNECTION_ERROR, {"address": "other@example.com"}),
+    ],
+    ids=["senders", "password", "address"],
+)
+def test_a_save_keeps_rejection_senders_added_by_hand(client, result, changes):
+    _write_config()
+    path = Path(gmail_imap.GMAIL_CONFIG_PATH)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "rejection_sender_allowlist": ["ats.example.org"]}))
+
+    _save(client, result, **changes)
+
+    assert "ats.example.org" in json.loads(path.read_text())["rejection_sender_allowlist"]
+    used = gmail_imap.load_config().rejection_sender_allowlist
+    assert used == [*gmail_imap.DEFAULT_REJECTION_ALLOWLIST, "ats.example.org"]
+
+
+def test_a_first_save_writes_the_built_in_rejection_senders(client):
+    _save(client, gmail_imap.TestResult.SUCCESS, **{_PW: "ponmlkjihgfedcba"})
+    saved = json.loads(Path(gmail_imap.GMAIL_CONFIG_PATH).read_text())
+    assert saved["rejection_sender_allowlist"] == list(gmail_imap.DEFAULT_REJECTION_ALLOWLIST)
+
+
+def test_a_used_setup_link_keeps_rejection_senders_added_by_hand(auth_client, tmp_path):
+    """The setup link saves through ``write_verified``, not through the card's route."""
+    _write_config()
+    path = Path(gmail_imap.GMAIL_CONFIG_PATH)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "rejection_sender_allowlist": ["ats.example.org"]}))
+
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    _, token = links.create_link(conn, sender_allowlist=["recruiter@example.com"], ttl_hours=72)
+    conn.close()
+    with patch("findajob.gmail_imap.test_login", return_value=gmail_imap.TestResult.SUCCESS):
+        used = auth_client.post(f"/gmail-link/{token}", data={"address": "other@example.com", _PW: "ponmlkjihgfedcba"})
+
+    assert used.status_code == 200
+    saved = gmail_imap.load_config()
+    assert (saved.address, saved.sender_allowlist) == ("other@example.com", ["recruiter@example.com"])
+    assert saved.rejection_sender_allowlist == [*gmail_imap.DEFAULT_REJECTION_ALLOWLIST, "ats.example.org"]
+
+
+@pytest.mark.parametrize(
+    ("blank", "message"),
+    [
+        ("address", "Enter a valid email address."),
+        ("sender_allowlist", "Each sender must be a valid email address. Max 20."),
+    ],
+)
+def test_a_blank_field_gets_its_message_and_saves_nothing(client, blank, message):
+    _write_config()
+    _write_state()
+    before = [Path(p).read_bytes() for p in (gmail_imap.GMAIL_CONFIG_PATH, gmail_imap.GMAIL_STATE_PATH)]
+
+    r = _save(client, **{blank: ""})
+
+    assert r.status_code == 200
+    assert message in r.text
+    assert r.headers["HX-Retarget"] == "#gmail-config-error"
+    assert [Path(p).read_bytes() for p in (gmail_imap.GMAIL_CONFIG_PATH, gmail_imap.GMAIL_STATE_PATH)] == before
 
 
 def test_post_save_imap_auth_failed_renders_inline_recovery_hint(client):

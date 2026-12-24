@@ -97,6 +97,15 @@ def creds_changed(old: gmail_imap.GmailConfig | None, new: gmail_imap.GmailConfi
     return old.address != new.address or old.app_password != new.app_password
 
 
+def rejection_senders(old: gmail_imap.GmailConfig | None) -> list[str]:
+    """The rejection senders a Save writes: those already in use, or the built-in ones on a first save.
+
+    No page has a field for them, so a sender someone added to the file by hand is lost
+    unless each Save carries the list over (#1633).
+    """
+    return list(old.rejection_sender_allowlist if old else gmail_imap.DEFAULT_REJECTION_ALLOWLIST)
+
+
 def run_login_test(cfg: gmail_imap.GmailConfig) -> str:
     """Run the live IMAP login test and persist state. Returns the new status."""
     result = gmail_imap.test_login(cfg)
@@ -130,6 +139,7 @@ def write_verified(address: str, password: str, senders: list[str]) -> None:
     and the old config (if any) still pairs with a state that only forces a
     cold-start sync. Either write may raise ``OSError``; the caller handles it.
     """
+    old = gmail_imap.load_config()
     gmail_imap.save_state(gmail_imap.GmailState(last_login_at=now_iso()))
     gmail_imap.save_config(
         gmail_imap.GmailConfig(
@@ -137,5 +147,6 @@ def write_verified(address: str, password: str, senders: list[str]) -> None:
             app_password=password,
             sender_allowlist=list(senders),
             configured_at=now_iso(),
+            rejection_sender_allowlist=rejection_senders(old),
         )
     )
