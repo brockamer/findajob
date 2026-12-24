@@ -541,6 +541,7 @@ def job_page(
         archived=row["archived_at"] is not None,
         check=check,
         applied_at=applied_at,
+        has_drafts=job_documents.has_kind(docs, "drafts"),
     )
     lowered = is_lowered(row["relevance_score"], row["llm_relevance_score"], row["scored_by"])
     context: dict[str, Any] = {

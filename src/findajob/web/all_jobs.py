@@ -571,6 +571,7 @@ def list_query(
         f"SELECT {_LIST_COLUMNS}, {APPLIED_AT_SQL} AS applied_at, {SET_ASIDE_SQL} AS set_aside, "
         f"{_BLOCKED_SQL} AS blocked, {OFFER_ACCEPTED_SQL} AS accepted, {group_sql} AS match_group, "
         "(SELECT pc.closed_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_closed_at, "
+        "(SELECT pc.posted_again_at FROM posting_checks pc WHERE pc.job_id = jobs.id) AS posting_posted_again_at, "
         "(jobs.archived_at IS NOT NULL) AS is_archived "
         f"FROM jobs WHERE ({view_sql}){extra_sql} "
         f"ORDER BY {state.order_by} LIMIT ? OFFSET ?"
@@ -676,7 +677,7 @@ class RowView:
 
     ``story`` is ``"<step> <ago>"`` plus ``" · <detail>"``; ``ago`` is its date part alone (the
     compact row shows only that). ``score_for_mark`` is ``None`` when the row shows no match mark.
-    ``posting_pill`` is "Closed" or "" (``posting_state.row_pill``).
+    ``posting_pill`` is ``posting_state.row_pill``'s words or "".
     ``extras`` are the chosen "Show on each row" pills, in the D5 order.
     """
 
@@ -819,6 +820,9 @@ def row_view(
             dupe=dupe,
             archived=bool(row["is_archived"]),
             closed_at=row["posting_closed_at"],
+            posted_again_at=row["posting_posted_again_at"],
+            today=today,
+            tz=tz,
         ),
     )
 

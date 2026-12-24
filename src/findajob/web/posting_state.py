@@ -1,4 +1,4 @@
-"""The words a page shows about a job's posting (#1485): closed, or still open.
+"""The words a page shows about a job's posting (#1485): closed, posted again, or still open.
 
 Every string is here. What is known comes from ``findajob.posting_checks``; a job with nothing
 known shows nothing. A synthetic, duplicate, archived or passed-on job shows nothing either, and a
@@ -18,6 +18,10 @@ CLOSED_PILL = "Closed"
 CLOSED_LINE = "This posting has closed."
 CLOSED_SINCE_APPLIED_LINE = "The posting has closed since you applied."
 STILL_OPEN_LINE = "Still open. Checked {day}."
+POSTED_AGAIN_PILL = "Posted again on {day}"
+POSTED_AGAIN_LINE = "Posted again on {day}."
+POSTED_AGAIN_DRAFTS_LINE = "Posted again on {day}. Your drafts were written for the earlier posting."
+POSTED_AGAIN_TEXT_LINE = "Posted again on {day}. The job description here is from the earlier posting."
 
 # A sighting counts for two local days; after that the page says nothing.
 _RECENT_DAYS = frozenset({"today", "yesterday", "2 days ago"})
@@ -25,12 +29,23 @@ _NOT_YET_APPLIED = frozenset(NOT_YET_APPLIED_STAGES)
 
 
 def row_pill(
-    stage: str, *, synthetic: bool = False, dupe: bool = False, archived: bool = False, closed_at: str | None = None
+    stage: str,
+    *,
+    synthetic: bool = False,
+    dupe: bool = False,
+    archived: bool = False,
+    closed_at: str | None = None,
+    posted_again_at: str | None = None,
+    today: date | None = None,
+    tz: str | None = None,
 ) -> str:
-    """The list row's extra pill: "Closed" for a closed posting not yet applied to, else ""."""
-    if synthetic or dupe or archived or stage not in _NOT_YET_APPLIED or not closed_at:
+    """The list row's extra pill for a job not yet applied to: "Closed", "Posted again on …" or ""."""
+    if synthetic or dupe or archived or stage not in _NOT_YET_APPLIED:
         return ""
-    return CLOSED_PILL
+    if closed_at:
+        return CLOSED_PILL
+    day = job_story.format_day(parse_utc(posted_again_at), tz=tz, today=today)
+    return POSTED_AGAIN_PILL.format(day=day) if day else ""
 
 
 def job_line(
@@ -41,13 +56,15 @@ def job_line(
     archived: bool = False,
     check: PostingCheck | None = None,
     applied_at: str | None = None,
+    has_drafts: bool = False,
     today: date | None = None,
     tz: str | None = None,
 ) -> str:
     """The job page's one sentence about the posting, or "".
 
     ``applied_at`` is when the current application started; it is read only for a job already
-    applied to whose posting is closed.
+    applied to whose posting is closed. ``has_drafts`` picks the words for a job posted again at a
+    new address.
     """
     if synthetic or dupe or archived or check is None:
         return ""
@@ -61,6 +78,11 @@ def job_line(
         return ""
     if check.closed_at:
         return CLOSED_LINE
+    posted = job_story.format_day(parse_utc(check.posted_again_at), tz=tz, today=today)
+    if posted:
+        if not check.text_is_older:
+            return POSTED_AGAIN_LINE.format(day=posted)
+        return (POSTED_AGAIN_DRAFTS_LINE if has_drafts else POSTED_AGAIN_TEXT_LINE).format(day=posted)
     if check.missed_at:
         return ""
     day = job_story.days_ago(check.last_seen_at, today=today, tz=tz)

@@ -209,3 +209,66 @@ def test_an_offline_run_records_nothing(tmp_path: Path, monkeypatch) -> None:
 
     assert _named(events, "scoring_skipped")[-1]["reason"] == "network_down"
     assert _checks(tmp_path)["one"] == (LONG_AGO, None, None)
+
+
+# ── a closed job that is listed again comes back ─────────────────────────────
+
+
+def _archived_as_closed(tmp_path: Path, monkeypatch) -> None:
+    """Job "one" is stored, closed and archived with "Archive them"."""
+    _sighted_long_ago(tmp_path, monkeypatch)
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    conn.execute(
+        "UPDATE posting_checks SET missed_at = ?, closed_at = ? WHERE job_id IN (SELECT id FROM jobs WHERE url = ?)",
+        (LONG_AGO, LONG_AGO, _url("one")),
+    )
+    conn.execute(
+        "UPDATE jobs SET archived_at = ?, archive_batch = ? WHERE url = ?",
+        (LONG_AGO, "closed-" + "a" * 32, _url("one")),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _is_archived(tmp_path: Path) -> bool:
+    conn = sqlite3.connect(tmp_path / "pipeline.db")
+    row = conn.execute("SELECT archived_at FROM jobs WHERE url = ?", (_url("one"),)).fetchone()
+    conn.close()
+    return row[0] is not None
+
+
+def test_a_search_brings_back_a_listed_job(tmp_path: Path, monkeypatch) -> None:
+    _archived_as_closed(tmp_path, monkeypatch)
+
+    events = _run_triage(tmp_path, monkeypatch, [_Board("one", "two")])
+
+    assert not _is_archived(tmp_path)
+    assert "listed" not in _named(events, "posting_checks_recorded")[0]
+    assert not _named(events, "posted_again_error")
+
+
+def test_nothing_comes_back_when_recording_failed(tmp_path: Path, monkeypatch) -> None:
+    _archived_as_closed(tmp_path, monkeypatch)
+
+    def _boom(*_a: object, **_k: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(posting_checks, "record_run", _boom)
+
+    _run_triage(tmp_path, monkeypatch, [_Board("one", "two")])
+
+    assert _is_archived(tmp_path)
+
+
+def test_a_failure_while_bringing_back_does_not_stop_triage(tmp_path: Path, monkeypatch) -> None:
+    _archived_as_closed(tmp_path, monkeypatch)
+
+    def _boom(*_a: object, **_k: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(orchestrator.actions, "bring_back_posted_again", _boom)
+
+    events = _run_triage(tmp_path, monkeypatch, [_Board("one", "two")])  # returns: the run went on
+
+    assert _named(events, "posted_again_error") == [{"error": "ValueError: boom"}]
+    assert _is_archived(tmp_path)
